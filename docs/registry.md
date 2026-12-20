@@ -20,7 +20,7 @@ each host" and "A private registry".
 
 ## How a host knows it has the right one
 
-An image's reference is `ghcr.io/jadocee/estate/<name>:<tag>-<inputs>`:
+An image's reference is `ghcr.io/jadocee/purple-coral/<name>:<tag>-<inputs>`:
 
 - `<tag>` is the local tag, the upstream release.
 - `<inputs>` is the first twelve hex digits of a SHA-256 over the
@@ -58,6 +58,11 @@ not checked out, they build as before.
   `tools/images.sh` hands it to `podman login` on standard input. Podman keeps
   it in an auth file under `/run`, which a reboot empties, so each run logs in
   again. With no token set, the host builds every image itself.
+- **The registry's name** follows the repository's, since CI publishes to
+  `ghcr.io/` and the repository's name in lower case. Each `.env.example`
+  leaves `IMAGE_REGISTRY` empty, which `tools/images.sh` reads as that name.
+  A `.env` that still gives `ghcr.io/jadocee/estate`, the name before the
+  repository was renamed, is read as the new one, with a note to empty it.
 
 ## What it does not do
 

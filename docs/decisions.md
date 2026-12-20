@@ -921,6 +921,55 @@ home and the network. It takes away:
   out of that unit in the same change.
 - Widen the set for one unit. Leave that unit out instead, and say why here.
 
+### Root opens a container's files without following a link (2026-12-19)
+
+A script running as root that opens a file in a folder a container writes does
+so through `tools/nofollow.py`. It starts from a folder no container can
+replace, a volume's mountpoint or a VM's `CONFIG_ROOT`, and opens each folder
+beneath it and the file itself with `O_NOFOLLOW`, so a link anywhere below is
+refused. Then it:
+
+- reads a file only if it is a regular file, to the size it had when opened and
+  no more than 64 MiB
+- keeps a SQLite connection only if the file SQLite opened is the one it checked
+- connects to a socket through its descriptor's path in `/proc`.
+
+The gateway's `heartbeat.sh`, `backup.sh`, `wg-easy-config.sh`,
+`wg-easy-totp.sh` and `smoke.sh` use it, as do the media VM's `setup.sh` and
+`firstrun.sh`, the apps VM's `setup.sh` and the personal VM's `smoke.sh`. A file
+root makes in such a folder is made through the folder's descriptor, under a
+name that must not exist, and given its owner and mode through its own.
+
+**Why.**
+
+- A container that writes a folder can put a link, a FIFO or another file there.
+  Root follows a link by path wherever it leads, and an open of a FIFO waits
+  until something writes to it.
+- SQLite takes a path, and follows a link at the database's own name. It opens
+  the journal, the WAL and the WAL's index with `O_NOFOLLOW`, but only as it
+  first reads (SQLite 3.46.1). So the module compares the file SQLite opened as
+  it connected with the one it checked, before any query runs.
+- A socket's path is followed at each connect. The descriptor's path reaches the
+  socket checked, whatever has been put at its name since.
+- `install` sets a new file's mode by its path once the file is made (coreutils
+  9.7), so a link put in its place meanwhile takes the mode to the file it
+  names.
+- One module holds the walk for every host. Run with `python3 -I -B`, it writes
+  no bytecode into the checkout as root.
+
+Each host's records show its reads before and after the change.
+
+**Do not:**
+
+- Open a file in a container's folder as root by its path, or hand the path to
+  a tool that does: `open()`, `sqlite3.connect()`, `cp`, `install`, `chmod` and
+  a socket's connect each follow a link.
+- Test the name with `-f` or `-S` and then open it, since both follow a link. A
+  test that decides whether to open uses `-e` or `-L`, so a link reaches the
+  refusal rather than being passed over.
+- Start the module from a folder a container can replace. It opens that one by
+  its path.
+
 ### Every host's health checks run every two minutes (2026-12-12)
 
 Every container's health check, on every host, runs every 120 seconds, with a

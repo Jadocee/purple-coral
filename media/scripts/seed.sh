@@ -52,7 +52,7 @@ fi
 
 MODE="${mode}" QBT_CONF="${qbt_conf}" JF_NET="${jf_net}" SAB_INI="${sab_ini}" SAB_ON="${sab_on}" \
 PUID="${PUID}" PGID="${PGID}" QBT_USER_REFUSED="${QBT_USER_REFUSED}" python3 - <<'SEED'
-import base64, hashlib, hmac, os, re, secrets, sys
+import base64, hashlib, hmac, os, re, secrets, stat, sys
 
 mode = os.environ["MODE"]
 qbt_conf = os.environ["QBT_CONF"]
@@ -97,7 +97,8 @@ def verifies(stored):
 # Each file's directory is its application's, and so is anything planted in
 # it. Nothing there is followed: a link in the directory's place or the
 # file's fails, and one at the temporary name is removed, rather than take
-# root's read, write or chown to wherever it leads on the host.
+# root's read, write or chown to wherever it leads on the host. A FIFO in the
+# file's place would hold the read, so only a regular file is read.
 def refuse(path, exc):
     sys.exit(f"FAIL     {path} was left alone: {exc.strerror}, and root follows no link its application could put there")
 
@@ -108,7 +109,7 @@ def read(path):
     try:
         dfd = opendir(path)
         try:
-            fd = os.open(os.path.basename(path), os.O_RDONLY | os.O_NOFOLLOW, dir_fd=dfd)
+            fd = os.open(os.path.basename(path), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dfd)
         finally:
             os.close(dfd)
     except FileNotFoundError:
@@ -116,7 +117,11 @@ def read(path):
     except OSError as exc:
         refuse(path, exc)
     with os.fdopen(fd) as fh:
-        return fh.read()
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_size > 64 << 20:
+            sys.exit(f"FAIL     {path} was left alone: it is not a regular file of at most 64 MiB, and root reads nothing else"
+                     " its application could put there")
+        return fh.read(st.st_size)
 
 def write(path, text, mode_bits):
     name = os.path.basename(path)

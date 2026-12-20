@@ -2745,14 +2745,13 @@ SECRETSPY
   fi
 fi
 
-# NET_RAW crafts packets on every network a container shares, ARP on gw_edge
-# among them. Podman's defaults leave it out, Docker's held it, and a drop
-# keeps it out whatever a containers.conf grants. wg-easy adds it, and must:
-# its hooks run legacy iptables, which opens a raw socket, in the host's
-# namespace where NET_ADMIN already reaches further, and without it they fail
-# and WireGuard comes up masquerading nothing (docs/decisions.md, its row). Every
-# service has a PID limit, at most 2048, so a fork bomb or a thread leak in
-# one stops there rather than at the Pi's own (docs/decisions.md, its row).
+# Every service drops ALL and adds back exactly what HELD names, each set
+# found by a run of its start with every other capability gone
+# (docs/decisions.md, its row). A new service adds none until a run shows it
+# needs one. wg-easy's NET_ADMIN holds without NET_RAW because its hooks are
+# empty: the seeded ones run legacy iptables, which opens a raw socket. Every
+# service has a PID limit, at most 2048, so a fork bomb or a thread leak in one
+# stops there rather than at the Pi's own (docs/decisions.md, its row).
 if command -v python3 >/dev/null; then
   capabilities="$(python3 - "${RENDERED}/.compose.json" 2>&1 <<'CAPSPY'
 import json, sys
@@ -2762,17 +2761,24 @@ try:
 except (OSError, ValueError, KeyError):
     print("UNREADABLE")
     sys.exit(0)
+HELD = {
+    "adguardhome": {"NET_BIND_SERVICE"},
+    "authentik-postgres": {"CHOWN", "DAC_OVERRIDE", "FOWNER", "SETGID", "SETUID"},
+    "config-render": {"DAC_OVERRIDE"},
+    "traefik": {"NET_BIND_SERVICE"},
+    "unbound": {"NET_BIND_SERVICE", "SETGID", "SETUID"},
+    "wg-easy": {"NET_ADMIN"},
+}
 problems = []
 for name, svc in sorted(services.items()):
     caps = {key: {str(c).upper().removeprefix("CAP_") for c in svc.get(key) or []} for key in ("cap_drop", "cap_add")}
-    if name != "wg-easy" and not caps["cap_drop"] & {"ALL", "NET_RAW"}:
-        problems.append("%s keeps NET_RAW wherever its runtime's defaults hold it: drop ALL, or NET_RAW" % name)
-    for cap in sorted(caps["cap_add"] & {"NET_RAW", "NET_ADMIN", "SYS_ADMIN", "SYS_MODULE", "SYS_PTRACE", "SYS_RAWIO", "ALL"}):
-        if (name, cap) not in (("wg-easy", "NET_ADMIN"), ("wg-easy", "NET_RAW")):
-            problems.append("%s adds %s, which reaches past the container into the network or the host" % (name, cap))
-    if name == "wg-easy" and not {"NET_ADMIN", "NET_RAW"} <= caps["cap_add"] - caps["cap_drop"]:
-        problems.append("wg-easy does not add both NET_ADMIN and NET_RAW: its hooks run legacy iptables, which needs"
-                        " a raw socket, and Podman's default set holds no NET_RAW")
+    if "ALL" not in caps["cap_drop"]:
+        problems.append("%s keeps its runtime's default capabilities: drop ALL, and add back what a run of its start"
+                        " shows it needs" % name)
+    for cap in sorted(caps["cap_add"] - HELD.get(name, set())):
+        problems.append("%s adds %s, which no run of its start has needed" % (name, cap))
+    for cap in sorted(HELD.get(name, set()) - caps["cap_add"]):
+        problems.append("%s does not add %s, which its start needs" % (name, cap))
     if "no-new-privileges:true" not in (svc.get("security_opt") or []):
         problems.append("%s lacks no-new-privileges:true" % name)
     if svc.get("privileged"):
@@ -2785,7 +2791,7 @@ print("\n".join(problems) if problems else "CLEAN")
 CAPSPY
 )"
   if [[ "${capabilities}" == CLEAN ]]; then
-    pass "every service drops NET_RAW, wg-easy aside, none adds a capability that reaches the network or the host but wg-easy's NET_ADMIN and NET_RAW, and each has no-new-privileges and a PID limit of at most 2048"
+    pass "every service drops ALL and adds back only what its start needs, wg-easy NET_ADMIN alone, and each has no-new-privileges and a PID limit of at most 2048"
   elif [[ "${capabilities}" == UNREADABLE ]]; then
     bad "could not read the services from the stacks' model: their capabilities are unverified"
   else
@@ -3344,7 +3350,7 @@ if [[ -f "${RENDERED}/nftables/gateway.nft" ]]; then
                 ADMIN_SUBNET="${ADMIN_SUBNET:-}" NARROW="${NARROW}" WG_PORT="${WG_PORT:-}" \
                 IOT_SUBNET="${IOT_SUBNET:-}" GEO_ALLOW="${GEO_ALLOW:-}" \
                 env "${vm_env[@]}" VMS="${vms[*]}" python3 - "${NFT_LOADED}" 2>&1 <<'ORDERPY'
-import contextlib, ipaddress, os, re, sys
+import contextlib, functools, ipaddress, os, re, sys
 from fnmatch import fnmatchcase
 
 env = os.environ
@@ -3658,8 +3664,14 @@ def expand(values):
 
 
 def nets(values):
+    return _nets(tuple(values))
+
+
+@functools.lru_cache(maxsize=None)
+def _nets(values):
     # A range is valid nft. A concatenation or anything else raises, and
-    # judge() reads that as a rule that may match.
+    # judge() reads that as a rule that may match. Each rule's values are
+    # read once, however many packets ask about them.
     found = []
     for v in values:
         lo, dash, hi = v.partition("-")
@@ -3668,7 +3680,7 @@ def nets(values):
                                                            ipaddress.ip_address(hi.strip())))
         else:
             found.append(ipaddress.ip_network(v, strict=False))
-    return found
+    return tuple(found)
 
 
 def cover(have, of, overlaps, subtract):
@@ -3679,6 +3691,16 @@ def cover(have, of, overlaps, subtract):
     for o in of:
         rest = [piece for h in rest for piece in subtract(h, o)]
     return True if not rest else None
+
+
+@functools.lru_cache(maxsize=None)
+def addr_cover(have, of):
+    return cover(have, of, lambda h, o: h.overlaps(o), addr_cut)
+
+
+@functools.lru_cache(maxsize=None)
+def port_cover(have, of):
+    return cover(have, of, lambda h, o: h[0] <= o[1] and o[0] <= h[1], port_cut)
 
 
 def addr_cut(h, o):
@@ -3705,11 +3727,16 @@ def number(v):
 
 
 def spans(values):
+    return _spans(tuple(values))
+
+
+@functools.lru_cache(maxsize=None)
+def _spans(values):
     found = []
     for v in values:
         lo, _, hi = str(v).partition("-")
         found.append((number(lo), number(hi or lo)))
-    return found
+    return tuple(found)
 
 
 class Besides(tuple):
@@ -3722,6 +3749,7 @@ SELECTORS = {("ip", "saddr"), ("ip", "daddr"), ("ip", "protocol"), ("meta", "l4p
 # Selectors whose value is not modelled but whose shape is known: one operand,
 # so what follows is a match of its own. Each may match.
 UNMODELLED = {("icmp", "type"), ("icmp", "code")}
+KNOWN = SELECTORS | UNMODELLED
 # Where the flow was addressed before any DNAT.
 ORIGINAL = ("ct", "original", "ip", "daddr")
 
@@ -3746,12 +3774,11 @@ def field(sel, values, pkt):
             return None
         return any(fnmatchcase(name, v) for v in values)
     if sel in (("ip", "saddr"), ("ip", "daddr")):
-        return cover(pkt[sel[1]], nets(values), lambda h, o: h.overlaps(o), addr_cut)
+        return addr_cover(tuple(pkt[sel[1]]), nets(values))
     if sel == ORIGINAL:
         # None where the packet may or may not have been DNAT'd, and so may
         # have been addressed anywhere.
-        return None if pkt["orig"] is None else cover(pkt["orig"], nets(values), lambda h, o: h.overlaps(o),
-                                                      addr_cut)
+        return None if pkt["orig"] is None else addr_cover(tuple(pkt["orig"]), nets(values))
     if sel in (("ip", "protocol"), ("meta", "l4proto")):
         # A number as number() reads one, or a name this knows. Any other name
         # comes from the host's /etc/protocols, which this does not read.
@@ -3765,7 +3792,7 @@ def field(sel, values, pkt):
                 protos.add(PROTOS[v])
         return pkt["proto"] in protos
     if sel[1] in ("dport", "ttl"):
-        return cover(pkt[sel[1]], spans(values), lambda h, o: h[0] <= o[1] and o[0] <= h[1], port_cut)
+        return port_cover(tuple(pkt[sel[1]]), spans(values))
     if sel == ("ct", "state"):
         if not set(values) <= CT_STATES:
             return None
@@ -3820,7 +3847,7 @@ def judge(rule, pkt):
             sel = (t,)
         elif toks[i:i + len(ORIGINAL)] == list(ORIGINAL):
             sel = ORIGINAL
-        elif isinstance(nxt, str) and (t, nxt) in SELECTORS | UNMODELLED:
+        elif isinstance(nxt, str) and (t, nxt) in KNOWN:
             sel = (t, nxt)
         else:
             sel = None
@@ -6764,7 +6791,7 @@ for method, path, refused in (
 
 # Aurral's onboarding makes an administrator of whoever completes it while
 # Aurral has none, and links Aurral to an aurral.org account
-# (backend/routes/onboarding.ts at v3.4.0). The media VM completes it before
+# (backend/routes/onboarding.ts at v3.4.1). The media VM completes it before
 # Aurral serves, and each request below must still be taken on
 # music.${DOMAIN} by a router on noop@internal, in any case and with a
 # trailing slash, and Aurral's own pages, API, sign-in and Subsonic API by none.

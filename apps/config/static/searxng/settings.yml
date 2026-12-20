@@ -5,7 +5,7 @@
 # relies on, the latter spelled out so that an upstream change of default
 # cannot quietly undo it.
 # Option names are the pinned release's (searx/settings_defaults.py and
-# searx/settings.yml at 2026.12.16-8394d4f5b).
+# searx/settings.yml at 2026.12.18-d370bd309).
 #
 # No secret lives here. server.secret_key comes from SEARXNG_SECRET and
 # server.base_url from SEARXNG_BASE_URL, which Compose sets from .env and
@@ -29,7 +29,7 @@ outgoing:
   # contact Wikimedia's policy asks for, and SearXNG puts it in the
   # User-Agent of every engine that names itself unless this suffix is set,
   # taking the suffix first and then stripping it (searxng_useragent in
-  # searx/utils.py at 2026.12.16-8394d4f5b). Set to a space, those engines,
+  # searx/utils.py at 2026.12.18-d370bd309). Set to a space, those engines,
   # Marginalia, BASE, Unsplash, Photon, Sourcehut, the Arch wiki, Reader
   # Funded and Keenable, send SearXNG's name and version alone, as before
   # 2026.11.12, and the contact reaches Wikipedia and Wikidata alone, whose

@@ -64,7 +64,7 @@ as an account that can sudo:
 
 ```bash
 sudo mkdir -p /opt/selfhost && sudo chown "$USER": /opt/selfhost
-git clone --filter=blob:none --sparse https://github.com/Jadocee/Estate.git /opt/selfhost
+git clone --filter=blob:none --sparse https://github.com/Jadocee/purple-coral.git /opt/selfhost
 git -C /opt/selfhost sparse-checkout set renovate tools
 cd /opt/selfhost/renovate
 cp .env.example .env && chmod 600 .env

@@ -179,7 +179,7 @@ http:
     # p= in the clear or enc: and its hex, or as t=, its MD5 with the salt in
     # s=, so the log, its archive and Vector's copies would hold it once per
     # song and cover. A wrong password answers 200 with the error in the body
-    # (backend/routes/subsonic.ts at v3.4.0), so CrowdSec cannot tell a guess
+    # (backend/routes/subsonic.ts at v3.4.1), so CrowdSec cannot tell a guess
     # from a song in these lines anyway. Any case, as a player may write it.
     aurral-subsonic:
       rule: 'Host(`music.${DOMAIN}`) && PathRegexp(`(?i)^/rest(/|$)`)'
@@ -200,7 +200,7 @@ http:
 
     # Refused to everyone: Aurral's onboarding, which makes an administrator
     # for whoever finishes it first while Aurral has none
-    # (backend/routes/onboarding.ts at v3.4.0). media/scripts/aurral.sh
+    # (backend/routes/onboarding.ts at v3.4.1). media/scripts/aurral.sh
     # completes it on the VM's loopback before Aurral serves anyone, so no
     # page here needs it, and a reset database never offers it through the
     # gateway. noop@internal answers 418, above Aurral's own router.

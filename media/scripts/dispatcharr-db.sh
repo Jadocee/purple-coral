@@ -66,20 +66,47 @@ fi
 # (docker/entrypoint.sh and docker/entrypoint.celery.sh at v0.34.1). Made here
 # first, or handed to PUID where the web made it, it is read by both: the web
 # reads it as root. Celery would otherwise start with an empty secret, which
-# Django refuses.
-JWT="${CONFIG_ROOT}/dispatcharr/jwt"
+# Django refuses. The web writes the folder as root in its container, so
+# nothing in it is followed: the folder and the secret are opened without
+# following a link, a new secret is made under a name that must not exist
+# and renamed into place, and its owner and mode are set on what was opened.
 install -d -o "${PUID}" -g "${PGID}" -m 0750 "${CONFIG_ROOT}/dispatcharr"
-if [[ -L "${JWT}" || ( -e "${JWT}" && ! -f "${JWT}" ) ]]; then
-  echo "${JWT} is not a file, and Django's secret is kept there. Nothing was changed through it." >&2
-  exit 1
-fi
-if [[ ! -s "${JWT}" ]]; then
-  (umask 077 && python3 -c 'import secrets; print(secrets.token_urlsafe(64))' > "${JWT}.new")
-  mv -T -- "${JWT}.new" "${JWT}"
-  echo "made Django's secret for Dispatcharr in ${JWT}"
-fi
-chown -h "${PUID}:${PGID}" "${JWT}"
-chmod 0600 "${JWT}"
+PUID="${PUID}" PGID="${PGID}" python3 -I - "${CONFIG_ROOT}" <<'SECRET'
+import errno, os, secrets, stat, sys
+root = sys.argv[1]
+uid, gid = int(os.environ["PUID"]), int(os.environ["PGID"])
+path = root + "/dispatcharr/jwt"
+def refuse(why):
+    sys.exit("%s %s, and Django's secret is kept there. Nothing was changed through it." % (path, why))
+top = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+try:
+    folder = os.open("dispatcharr", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=top)
+except OSError:
+    sys.exit("%s/dispatcharr is a link or a file, not a directory. Nothing was changed through it." % root)
+try:
+    fd = os.open("jwt", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder)
+except FileNotFoundError:
+    fd = None
+except OSError as exc:
+    refuse("is a link" if exc.errno == errno.ELOOP else "could not be opened (%s)" % exc.strerror)
+if fd is not None and not stat.S_ISREG(os.fstat(fd).st_mode):
+    refuse("is not a file")
+if fd is None or os.fstat(fd).st_size == 0:
+    try:
+        try:
+            os.unlink("jwt.new", dir_fd=folder)
+        except FileNotFoundError:
+            pass
+        fd = os.open("jwt.new", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=folder)
+        os.write(fd, (secrets.token_urlsafe(64) + "\n").encode())
+        os.fsync(fd)
+        os.rename("jwt.new", "jwt", src_dir_fd=folder, dst_dir_fd=folder)
+    except OSError as exc:
+        refuse("could not be made (%s)" % exc.strerror)
+    print("made Django's secret for Dispatcharr in %s" % path)
+os.fchown(fd, uid, gid)
+os.fchmod(fd, 0o600)
+SECRET
 
 if [[ -d "${NEW}" ]]; then
   if [[ -s "${OLD}/PG_VERSION" ]]; then

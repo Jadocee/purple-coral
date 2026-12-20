@@ -10,11 +10,12 @@ services:
     image: ghcr.io/cyfershepard/jellystat:1.1.12@sha256:e61c759ec706da378bc8374e797da1dfd298ab30f804cefd82d192c301a888c7
     container_name: media-jellystat
     profiles: [stats]
-    # Root in its image, with Podman's other default capabilities. Those
-    # leave out NET_RAW, which would let it craft packets on each of its three
-    # networks, and the drop keeps it out should they change.
+    # Root in its image, for good: no init changes user, and it mounts
+    # nothing. With no capability it made its tables, answered and
+    # restarted as with the engine's set (docs/records.md, under
+    # capabilities).
     cap_drop:
-      - NET_RAW
+      - ALL
     environment:
       TZ: ${TZ:?TZ must be set in .env}
       POSTGRES_IP: jellystat-db

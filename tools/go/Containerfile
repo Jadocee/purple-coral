@@ -5,7 +5,7 @@
 # podman build --output on each host whose lines name one, and
 # tests/sandbox.sh into its box image. GO_PACKAGES lists each as
 # <module>/cmd/<command>@<version>.
-FROM docker.io/library/debian:trixie@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2 AS build
+FROM docker.io/library/debian:trixie@sha256:a6a49c76a9f57125e5351d1fabd20e68b6ee5a0d4a2346dc95e793f240f081c9 AS build
 
 ARG GO_PACKAGES=""
 

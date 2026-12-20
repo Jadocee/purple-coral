@@ -87,8 +87,11 @@ services:
     security_opt:
       - no-new-privileges:true
     pids_limit: 2048
+    # Root in its image, owning every file it reads or writes: with no
+    # capability its LAPI, AppSec, bouncers and parsing were as with the
+    # runtime's set (docs/records.md, under capabilities).
     cap_drop:
-      - NET_RAW
+      - ALL
 
 networks:
   security:

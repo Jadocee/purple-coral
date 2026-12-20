@@ -200,6 +200,184 @@ at mode 600 passed, and at 644, 640 and 604 each failed, naming the mode.
 
 Not run: on this VM.
 
+### The config tree's owners (2026-12-19)
+
+`host-prep.sh`'s trees step, cut out and run as root on scratch trees under
+Podman 4.9.3, then the whole script in the sandbox's media box on Podman
+5.4.2, built from this tree.
+
+- A bind follows a link. A container run as `PUID`, with the folder above an
+  app's mounted, renamed the app's folder and put a link to a host folder in
+  its place. A later container binding the app's folder read the host
+  folder's file.
+- Before the change, a link to a root-owned folder put at `sonarr` by a
+  container run as `PUID` was handed to `PUID` at 750 by the next run.
+- After it, a tree laid out as before took `CONFIG_ROOT`, `decluttarr`,
+  `janitorr`, `tdarr` and `rendered` as root's, group `PGID`, at 750. Each
+  app's folder stayed the account's at 750, `rendered`'s five at 700 and
+  `.empty` at 555, with every render kept. The data tree stayed the
+  account's at 2775. A second run changed nothing, and an empty tree came
+  out the same.
+- With links to root-owned folders put at `sonarr` and `tdarr` as `PUID`,
+  the run failed naming both. It changed neither target and still gave every
+  folder above an app's to root. A container run as `PUID` could then read
+  the tree and write within `rendered/unpackerr`, but put no link in
+  `CONFIG_ROOT`, `rendered` or `decluttarr`, and rename nothing in
+  `rendered`.
+- `render.sh` as `PUID` wrote all five trees into the new `rendered`, each
+  file the account's at 600. A sixth tree without its folder stopped it with
+  "Permission denied".
+- A restore's own steps, `config.tar` unpacked as root, `chown -R` and the
+  trees step, on a backup of each layout: the smoke check passed after both.
+- The smoke check passed on the new tree. It failed on the old one, naming
+  the five folders the account owned, and on the tree with links, naming
+  both.
+- `validate.sh` failed Tdarr binding `CONFIG_ROOT/tdarr`, `RENDER_TREES`
+  naming a tree with no folder and Unpackerr binding a folder inside
+  qBittorrent's.
+- In the box, every step of a run from nothing, and again after a purge,
+  passed but `packages` and `packages-check`, which could not reach Debian's
+  mirror. `CONFIG_ROOT`, `tdarr` and `rendered` were root's, group `media`,
+  at 750, `rendered/slskd` `media`'s at 700, `sonarr` `media`'s at 750 and
+  `.empty` at 555. With the old owners put back and links to `/etc` and
+  `/root` put at `sonarr` and `tdarr` as `media`, the script failed naming
+  both and left `/etc` and `/root` root's at 755 and 700. It gave
+  `CONFIG_ROOT`, `rendered` and `decluttarr` back to root, and `media` could
+  then put no link in `CONFIG_ROOT` or `rendered`.
+
+Not run: on this VM, a whole `restore.sh` with the stack, a bind through a
+link under Podman 5.4.2, or a race against the walk, which opens each
+folder as the data tree's did when it was raced (docs/decisions.md, the
+section on that walk).
+
+### The data tree's owners (2026-12-19)
+
+`host-prep.sh`'s trees step, cut out and run as root on scratch trees under
+Podman 4.9.3, with the line of Tdarr's start that owns `/temp` run from its
+image at 3.14.00, then the whole script in the sandbox's media box on
+Podman 5.4.2, built from this tree.
+
+- Before the change, a container run as `PUID` with `DATA_ROOT` mounted, as
+  an \*arr has it, renamed `transcode` and put a link to a root-owned folder
+  in its place. Tdarr's line (`find /temp ... -exec chown`), run as root
+  with `CHOWN` over the bind, then gave the folder and its file to `PUID`.
+- After it, `DATA_ROOT` was root's, group `PGID`, at 2755. `media`,
+  `torrents`, `usenet`, `usenet/complete` and `soulseek` were root's at
+  3775, the folders below them root's at 2775, and `transcode` and
+  `recordings` `PUID`'s at 2775. A second run changed nothing. A tree laid
+  out as before came out the same as an empty one, and the config tree as
+  it was.
+- In it, as `PUID` with `DATA_ROOT` mounted, these were refused: renaming
+  `transcode`, a link or a folder made in `DATA_ROOT`, renaming
+  `torrents/aurral`, `usenet/complete`, `usenet/complete/aurral`,
+  `media/music` or `soulseek/downloads`, removing `torrents/manual`, and a
+  chmod of `torrents` or `media/tv`. Making and removing its own entries in
+  `torrents`, `media` (a `leaving-soon` with a link in it) and
+  `usenet/complete` worked, as did renaming one, and writing in `transcode`
+  and `recordings`. A hardlink and a move from `torrents/tv` to `media/tv`
+  worked, the files in the group `PGID` and the folders setgid.
+- Tdarr's line over the new tree left a root-owned folder root's, though a
+  link to it had been put in `transcode`.
+- With a link put at `torrents/aurral` as `PUID` in a tree laid out as
+  before, the run failed naming it, left the folder it named root's and gave
+  every other folder its new owner. Put back, the next run passed.
+- A race: a container run as `PUID` with a second group, as linuxserver's
+  account in Sonarr's image has (`users`), swapped `transcode/x` between a
+  file in that group and a link to `/data/media`, while Tdarr's line ran
+  again and again with `media` and `transcode` mounted as in the stacks. The
+  seventh run gave `media` to `PUID`. With `CONFIG_ROOT/.empty` bound
+  read-only over `transcode`, as the stacks now have it, each of the
+  racer's writes failed with "Read-only file system", and 300 runs left
+  `media` root's.
+- Tdarr renaming a file from `/temp` into `/data/media` failed with
+  `EXDEV`: two mounts of one filesystem, so a finished transcode is copied.
+- The smoke check passed on the new tree and on one brought from the old
+  layout. It failed on the old layout, naming each folder and the link, on
+  `media` given to `PUID` and on a missing folder.
+- `validate.sh` failed Aurral mounting a folder below `torrents/aurral`,
+  `media_dirs` without `usenet/complete/aurral`, Tdarr mounting a folder in
+  `DATA_ROOT` that `media_dirs` does not name, Aurral mounting one in
+  `soulseek`, Radarr without `.empty` over `transcode`, Sonarr's writable
+  and Janitorr's at another path.
+- In the box, every step of a run from nothing, and again after a purge,
+  passed but `packages` and `packages-check`, which could not reach Debian's
+  mirror. The tree was as above. With the old owners put back and links to
+  `/etc` and `/root` put at `transcode` and `torrents/aurral` as `media`,
+  the script failed naming both and left `/etc` and `/root` root's at 755
+  and 700. `media` could then rename nothing in `DATA_ROOT` or `media`. Put
+  back, the next run through `sudo` passed with the same tree. A container
+  run as 2000 with `.empty` over `transcode` saw it empty and could not
+  write it, and wrote `torrents/tv`. A container binding a folder that one
+  run as 2000 had replaced with a link read the root-only file the link
+  named: Podman 5.4.2 follows the link too.
+
+Not run: on this VM, the stack on the new tree, linuxserver's and
+Dispatcharr's starts over it (their scripts were read), or Tdarr's whole
+start rather than its line.
+
+### Root's reads and writes in the apps' folders (2026-12-19)
+
+The changed code of `firstrun.sh`, the `env` step, `seed.sh`,
+`dispatcharr-db.sh` and `restore.sh`, cut out and run as root on scratch
+trees, then `dispatcharr-db.sh`, the `env` step, `backup.sh` and
+`restore.sh` whole in the sandbox's media box on Podman 5.4.2, built from
+this tree.
+
+- Before the change, `firstrun.sh`'s read of Seerr's and Bazarr's settings
+  read a root-only file through a link at the file and through one at
+  `bazarr/config`. It waited on a FIFO until it was killed and ran out of
+  memory on a link to `/dev/zero` under a memory limit. After it, each was
+  refused, the FIFO in 29 ms, and plain files were read as before. Bazarr's
+  adoption, run with the script's own code, put a plain file's key in `.env`
+  and failed naming the path for each link.
+- Before, the `env` step's reads followed a link at `config.xml` and one at
+  `qBittorrent`. A FIFO held them until they were killed at 5 s. After, each
+  failed naming the path, and plain files gave Sonarr's key, SABnzbd's NZB
+  key and qBittorrent's API key through the step's own parsing.
+- `seed.sh`'s read, before, waited on a FIFO at `qBittorrent.conf` until it
+  was killed at 5 s. After, it failed in 19 ms naming the path. A plain
+  file, a link and a missing file were read, refused and passed over as
+  before.
+- `dispatcharr-db.sh`, before, wrote Django's secret through a link at
+  `jwt.new` into the root-owned file it named and set that file's mode to
+  600. After, that file kept its text and mode 644, and `jwt` was made
+  `PUID`'s at 600. Each was refused: a link at `jwt`, a FIFO there, a folder
+  there and a link at `dispatcharr`. An empty `jwt` was replaced. The web's
+  own file, root's at 644, became `PUID`'s at 600 with its text kept, and a
+  second run kept the same secret.
+- `restore.sh`'s placement, with a link in a folder's place: `cp` refused,
+  and the new code failed with "Not a directory". With a link at a
+  snapshot's name, `cp` wrote the snapshot through it into the root-only
+  file it named, and the new code failed with "File exists", the file
+  untouched, as it did with a file there. A plain tree came out as `cp` left
+  it: files at 644 with the same contents, existing folders' modes kept and
+  a missing folder made at 755.
+- In the box, `host-prep.sh` through `sudo` left `CONFIG_ROOT` root's, group
+  `media`, at 750. The old `dispatcharr-db.sh`, with a link at `jwt.new` to
+  `/etc/victim` put there as `media`, left `/etc/victim` root's at 600
+  holding the secret. The new one left it at 644 with its text and made
+  `jwt` `media`'s at 600. A second run kept the secret. A link at `jwt` and
+  a FIFO there each failed the script, and the web's file, root's at 644,
+  became `media`'s at 600 with its text kept.
+- The `env` step, through `sudo` as the operator, adopted `SONARR_API_KEY`
+  from a plain `config.xml`. With a link there to a root-only file, it
+  failed naming the path and put no key in `.env`. A FIFO at `sabnzbd.ini`
+  failed it at once.
+- `backup.sh`, with the `stats` profile off, snapshotted three databases,
+  and `restore.sh` through `sudo` put the three back: `sonarr/sonarr.db`,
+  `radarr/radarr.db` and `jellyfin/data/data/jellyfin.db`, each `media`'s at
+  644 with its rows, with `CONFIG_ROOT` root's, group `media`, at 750 after
+  `host-prep.sh`.
+- The same day, with the reads of `firstrun.sh` and the `env` step moved to
+  `../tools/nofollow.py`, in Debian 13's image: a plain file, a link at it, a
+  link in a folder's place, a FIFO, a link to `/dev/zero`, a file of 64 MiB
+  and a byte and a missing file each gave what the code before the move
+  gave.
+
+Not run: `firstrun.sh` against Seerr and Bazarr themselves, which the box
+has no images for, and the restore's last step, the stack's start, which
+waited on those images until it was stopped.
+
 ### The secrets setup writes (2026-10-08)
 
 `setup.sh --only env` as the operator, on an `.env` with every secret empty,
@@ -923,11 +1101,21 @@ Radarr each holding one finished download, on a test host's Docker.
 
 Not run: against the real Starr apps.
 
-### The \*arrs and qBittorrent (2026-12-15)
+### The \*arrs and qBittorrent (2026-12-19)
 
 Each from an empty `/config`, with the stack's capabilities, account and Forms
 authentication, on a test host's Docker unless a line names Podman.
 
+- On 2026-12-19, Sonarr 4.0.20's build ls10, under Podman 4.9.3 with no
+  network, taken before the three days the estate waits. It changes
+  apk-tools to 3.0.12, krb5's libraries to 1.22.4 and SQLite's package to
+  3.54.1-r1, its library the same file, and its `/app/sonarr/bin` is ls9's
+  byte for byte. Its `lsiown` now changes a link's own owner, not its
+  target's (`chown -h`): with a link in `/config` to `/etc`, ls9's start
+  gave the container's `/etc` to `abc` and ls10's changed the link alone.
+  Every linuxserver image pinned here now carries that `lsiown`. It
+  answered `/ping` in 4 seconds, and its status 401 without the key and
+  4.0.20.3014 with it.
 - On 2026-12-15, Radarr 7.0.3's build ls331, taken before the three days the
   estate waits. It changes apk-tools to 3.0.12 and SQLite's library to 3.54.1,
   and its `lsiown` now changes a link's own owner, not its target's
@@ -1187,17 +1375,26 @@ Not run: Soulseek's sign-in or a search, an album through soularr into
 Lidarr, a real Usenet provider or indexer and Homarr's SABnzbd integration
 (docs/gaps.md, items 50 and 51).
 
-### Aurral (2026-12-12)
+### Aurral (2026-12-19)
 
-3.4.0, on 2026-12-12 and taken before the three days the estate waits,
-built from images/aurral under Podman 4.9.3, its patch applied to
-`api-KwhZsbx9.mjs`. Run as 1000:1000 on a read-only root with no capability:
-no cloudflared on `PATH`, and `/api/health/live` answered 200. The
-onboarding request `aurral.sh --onboard` makes answered 200, after which
-no onboarding was required and `onboardingComplete` read `true` from its
-database as the script reads it. Its settings, plugin and health routes
-and the plugin API's version are as 3.3.0's, so the converge below was not
-run again.
+3.4.1, on 2026-12-19 and taken before the three days the estate waits.
+Its one change from 3.4.0 moves upstream's image to Node 26.15.1, for a
+fix to `JSON.parse` (CVE-2026-143945). Its application, its lock file and
+every file cited here are 3.4.0's. Built from images/aurral under Podman
+4.9.3 with no network, it removed cloudflared, applied its patch once and
+parsed every module. Run as 1000:1000 on a read-only root with no
+capability: Node v26.15.1, no cloudflared on `PATH`, and
+`/api/health/live` answered 200 in 3 seconds. The onboarding request
+`aurral.sh --onboard` makes answered 200, after which no onboarding was
+required, a second was refused 401 and the password signed in.
+`onboardingComplete` read `true` from its database as the script reads it.
+Ten wrong Subsonic passwords were answered with error 40 and the next two
+with 429. It logged no error or warning. The converge below was not run
+again.
+
+3.4.0, on 2026-12-12, built the same way, its patch applied to
+`api-KwhZsbx9.mjs`. Its settings, plugin and health routes and the plugin
+API's version are as 3.3.0's.
 
 3.3.0, on 2026-12-08, under Podman in the sandbox: Aurral's image built
 from images/aurral and run as the stack runs it, as `PUID` on a read-only
@@ -1365,6 +1562,52 @@ taken out of a stack file's `x-hardening`, and `host-health.sh` named a
 container at 9 tasks of its 10.
 
 Not run: under a transcode, a scan or an import.
+
+### Capabilities at each root start (2026-12-19)
+
+Each pinned image under Podman 4.9.3 with `ALL` dropped and the set its
+stack now adds, beside a run with the engine's set:
+
+- Jellystat 1.1.12 with none answered, made its 19 tables in a Postgres
+  beside it and restarted.
+- Profilarr v1.1.5 with `CHOWN`, `DAC_OVERRIDE`, `SETGID` and `SETUID`
+  answered, gave `PUID` a root-owned file in a folder of `PUID`'s at mode
+  700 and restarted, as with `DAC_READ_SEARCH` in its place. Without either
+  its `chown -R` stopped at that folder.
+- Dispatcharr 0.34.1 in modular mode, with its Postgres and Valkey, with
+  `CHOWN`, `DAC_OVERRIDE`, `KILL`, `SETGID` and `SETUID` answered, ran its
+  189 migrations, stopped in 3 seconds and restarted. Without `KILL` a stop
+  took 10. With `DAC_READ_SEARCH` for `DAC_OVERRIDE` it could not write its
+  key into `/data`. Without `FOWNER`, which linuxserver's images keep,
+  nothing changed.
+- Tdarr 3.14.00, upstream's image, with the same five answered, ran its
+  server and node as `abc`, stopped in 3 seconds and restarted. Without
+  `FOWNER` nothing changed either.
+- Under either set Tdarr's node was refused by its server after a restart,
+  with the seeded key alone and no firstrun step.
+- The drill's `pg_restore` parse, on Postgres 19.0's image with every
+  capability dropped, read a custom-format dump that root owns at mode 600
+  through its read-only mount, and returned 3 for one cut to 300 bytes.
+- gluetun v3.41.3 as a custom provider's WireGuard client of a wg-easy
+  beside it, on wireguard-go, as this kernel has no WireGuard, its health
+  checks aimed at wg-easy, with a member in its namespace. With
+  `NET_ADMIN` and `NET_BIND_SERVICE`, its server list in a folder root
+  owns at mode 700, `/tmp/gluetun` the stack's tmpfs and `PUID` and `PGID`
+  0, it passed its health check, served DNS on 53, applied
+  `post-rules.txt` and its OUTPUT policy of DROP, and wrote `servers.json`.
+  The member reached wg-easy through the tunnel and answered on a
+  published port. A restart did the same. Its three ERROR lines were the
+  engine's set's, each for want of the internet at a stop.
+- Without `NET_BIND_SERVICE` gluetun's DNS could not bind 53. With its
+  folder `PUID`'s at mode 750 it stopped at once, unable to read
+  `servers.json`. Without a DAC capability it could not open
+  `/tmp/gluetun/ip`, in the folder it makes at mode 644, and with
+  `DAC_OVERRIDE` but not `CHOWN` it could not give that file to its
+  default `PUID`, 1000.
+- Not run: anything on the VM, the stack's members in gluetun's namespace
+  or beside Dispatcharr's Celery container, or gluetun on the kernel's
+  WireGuard or through Mullvad. Nor a recording, a transcode, the card or
+  Profilarr's pull of its database.
 
 ## The download side
 

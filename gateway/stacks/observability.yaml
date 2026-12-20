@@ -168,8 +168,11 @@ services:
     security_opt:
       - no-new-privileges:true
     pids_limit: 2048
+    # Root in its image, owning every file it reads or writes: with no
+    # capability it read the access log and archived it as with the
+    # runtime's set (docs/records.md, under capabilities).
     cap_drop:
-      - NET_RAW
+      - ALL
 
   uptime-kuma:
     # Upstream's image with the flag font its page adds served by Kuma

@@ -151,7 +151,7 @@ Leave the advertised DNS server alone until the end.
    ```bash
    sudo apt install git                         # if it is not there
    sudo install -d -o "$USER" -g "$USER" /opt/selfhost
-   git clone --filter=blob:none --sparse https://github.com/Jadocee/Estate.git /opt/selfhost
+   git clone --filter=blob:none --sparse https://github.com/Jadocee/purple-coral.git /opt/selfhost
    git -C /opt/selfhost sparse-checkout set standby tools   # standby/ and the shared tools/
    cd /opt/selfhost/standby
    ./scripts/setup.sh                           # installs the packages, creates .env, then stops

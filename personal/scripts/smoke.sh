@@ -40,7 +40,7 @@ case "${trace_host}" in
   *:*) trace_port="${trace_host##*:}"; trace_host="${trace_host%:*}" ;;
   *) trace_port=443; [[ "${TRACE}" == http://* ]] && trace_port=80 ;;
 esac
-probe_out() { pm run --rm --network "$1" "${PROBE}" sh -c "$2" 2>/dev/null; }
+probe_out() { pm run --rm --cap-drop ALL --network "$1" "${PROBE}" sh -c "$2" 2>/dev/null; }
 # Runs every LABEL=COMMAND at once in one probe container on NET and prints
 # "LABEL STATUS" for each as it ends. The status is read inside the
 # container, so a probe that never started (a missing network, say) prints
@@ -52,7 +52,7 @@ probe_each() {
   for pair in "$@"; do
     script+="( ${pair#*=} >/dev/null 2>&1; echo \"${pair%%=*} \$?\" ) & "
   done
-  pm run --rm --network "${net}" "${PROBE}" sh -c "${script}wait" 2>/dev/null
+  pm run --rm --cap-drop ALL --network "${net}" "${PROBE}" sh -c "${script}wait" 2>/dev/null
 }
 trace_ip() { sed -n 's/^ip=//p'; }
 # 0 when this VM opens ADDRESS:PORT, 1 when it is refused, 124 when nothing
@@ -1219,15 +1219,21 @@ elif [[ "${HOUSEHOLD_UP:-false}" == true ]]; then
   for p in A B; do
     token="HOUSEHOLD_${p}_UP_TOKEN" name="HOUSEHOLD_${p}_NAME"
     [[ -n "${!token:-}" ]] || continue
-    age="$(python3 -c '
+    # up-fetch writes the feeds as the stack's account, which could put a
+    # link or a FIFO where root reads: the state is read as
+    # ../tools/nofollow.py reads a container's file.
+    age="$(python3 -I -B - "${ROOT}/../tools" "${CONFIG_ROOT}" household feeds "${p}" .state.json 2>/dev/null <<'AGE'
 import datetime, json, sys
+sys.path.insert(0, sys.argv[1])
+import nofollow
 try:
-    last = json.load(open(sys.argv[1]))["lastOk"]
+    last = json.loads(nofollow.read(*sys.argv[2:]))["lastOk"]
     then = datetime.datetime.fromisoformat(last.replace("Z", "+00:00"))
     print(int((datetime.datetime.now(datetime.timezone.utc) - then).total_seconds() // 60))
 except Exception:
     print("")
-' "${feeds}/${p}/.state.json" 2>/dev/null)"
+AGE
+)"
     if [[ -z "${age}" ]]; then
       bad "${!name:-partner ${p}}'s Up feed has never fetched: make feeds, and journalctl -u personal-household.service"
     elif (( age > 360 )); then

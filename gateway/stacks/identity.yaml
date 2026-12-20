@@ -53,8 +53,20 @@ services:
     security_opt:
       - no-new-privileges:true
     pids_limit: 2048
+    # The image's entrypoint starts as root, gives the cluster to postgres and
+    # becomes it, which takes all five. Without DAC_OVERRIDE it cannot read
+    # the cluster at a restart, nor start.sh another major's PG_VERSION, and
+    # that guard would pass unseen. DAC_READ_SEARCH reads as much, but the
+    # engine's set leaves it out: it opens files by handle, past the mounts
+    # (docs/records.md, under capabilities).
     cap_drop:
-      - NET_RAW
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
 
   authentik-server:
     # Pinned here, as every other image is, and the worker at the same pin:
@@ -143,8 +155,10 @@ services:
     security_opt:
       - no-new-privileges:true
     pids_limit: 2048
+    # The image's user, 1000, holds no capability, so dropping them all
+    # empties only the bounding set.
     cap_drop:
-      - NET_RAW
+      - ALL
     labels:
       traefik.enable: "true"
       traefik.docker.network: gw_edge
@@ -251,8 +265,9 @@ services:
     security_opt:
       - no-new-privileges:true
     pids_limit: 2048
+    # As the server: the image's user holds none.
     cap_drop:
-      - NET_RAW
+      - ALL
 
 networks:
   edge:

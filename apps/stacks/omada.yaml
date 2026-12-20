@@ -11,7 +11,7 @@ services:
     security_opt:
       - no-new-privileges:true
     pids_limit: 2048
-    image: docker.io/mbentley/omada-controller:6.4.0.53@sha256:dfde6704d62710961f67e7bc41b28af3639ded99fe8b2a470f2b94fd095f2f99
+    image: docker.io/mbentley/omada-controller:6.4.0.53@sha256:89318ac89242de04ac07d27e1357a5f6b70b5270bbaf3f2f8d86f1d148e8002e
     container_name: apps-omada
     profiles: [omada]
     # Started as root, its entrypoint makes an account of PUID, chowns its

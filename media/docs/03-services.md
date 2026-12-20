@@ -10,10 +10,10 @@
 | slskd | `media-slskd` | 5030 | tunnel | `soulseek/`, at `/data/soulseek` |
 | Prowlarr | `media-prowlarr` | 9696 | tunnel | none |
 | FlareSolverr | `media-flaresolverr` | 8191, loopback only | tunnel | none |
-| Sonarr | `media-sonarr` | 8989 | tunnel | all of it, at `/data` |
-| Radarr | `media-radarr` | 7878 | tunnel | all of it, at `/data` |
-| Lidarr | `media-lidarr` | 8686 | tunnel | all of it, at `/data` |
-| Bookshelf | `media-bookshelf` | 8787 | tunnel | all of it, at `/data` |
+| Sonarr | `media-sonarr` | 8989 | tunnel | all of it but `transcode/`, at `/data` |
+| Radarr | `media-radarr` | 7878 | tunnel | all of it but `transcode/`, at `/data` |
+| Lidarr | `media-lidarr` | 8686 | tunnel | all of it but `transcode/`, at `/data` |
+| Bookshelf | `media-bookshelf` | 8787 | tunnel | all of it but `transcode/`, at `/data` |
 | Bazarr | `media-bazarr` | 6767 | tunnel | `media/` |
 | autobrr | `media-autobrr` | 7474 | tunnel | none |
 | Dispatcharr | `media-dispatcharr` | 9191 | tunnel | `recordings/`, at `/data/recordings` |
@@ -30,7 +30,7 @@
 | Unpackerr | `media-unpackerr` | none | none | `torrents/` |
 | soularr | `media-soularr` | none | none | `soulseek/`, at `/data/soulseek` |
 | Decluttarr | `media-decluttarr` | none | none | none |
-| Janitorr | `media-janitorr` | none | none | all of it, at `/data` |
+| Janitorr | `media-janitorr` | none | none | all of it but `transcode/`, at `/data` |
 | Jellystat's Postgres | `media-jellystat-db` | none | none, `media_db` only | none |
 | Dispatcharr's Celery | `media-dispatcharr-celery` | none | tunnel | `recordings/`, at `/data/recordings` |
 | Dispatcharr's Postgres | `media-dispatcharr-db` | 5432, loopback only | tunnel | none |

@@ -561,7 +561,7 @@ entries:
     # AURRAL_SSO_CLIENT_ID is this client_id, and its secret this secret.
     # Aurral asks for openid and profile with PKCE (S256) and a nonce, sends
     # its secret by HTTP Basic, and reads the groups claim again at each
-    # sign-in (backend/services/oidcAuth.ts at v3.4.0). It admits the
+    # sign-in (backend/services/oidcAuth.ts at v3.4.1). It admits the
     # household's media groups and gateway-admins, as its own
     # OIDC_ALLOWED_GROUPS does, and makes gateway-admins its administrators.
     # It keys an account on the issuer and sub, so a household member who

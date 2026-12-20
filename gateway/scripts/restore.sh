@@ -128,6 +128,8 @@ mapfile -t VOLUMES < <(manifest volumes | tr ' ' '\n' | sed '/^$/d')
 PG_IMAGE="$(pg_image)"
 [[ -n "${PG_IMAGE}" ]] ||
   { echo "stacks/identity.yaml names no docker.io/library/postgres image for the dump to replay into." >&2; exit 1; }
+PG_CAPS="$(pg_caps)"
+[[ -n "${PG_CAPS}" ]] || { echo "stacks/identity.yaml adds authentik-postgres no capability." >&2; exit 1; }
 # The mount target moves with the major: 18 refuses to start with a volume at
 # 16's /var/lib/postgresql/data. Read from the same file as the image, so a
 # drill cannot pair one major's image with another's path.
@@ -413,6 +415,7 @@ throwaway_replay() {
   pm run -d --name "${THROWAWAY_CONTAINER}" \
     --network none \
     --security-opt no-new-privileges:true \
+    --cap-drop ALL --cap-add "${PG_CAPS}" \
     -e POSTGRES_DB=authentik \
     -e POSTGRES_USER=authentik \
     -e POSTGRES_PASSWORD=drill \

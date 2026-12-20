@@ -4,7 +4,7 @@
 #   onboarding   until it is done, Aurral's onboarding makes the account of
 #                whoever completes it first, an administrator, and its folder
 #                browser answers anyone (backend/middleware/guards.ts and
-#                routes/filesystem.ts at v3.4.0). So the stack completes it
+#                routes/filesystem.ts at v3.4.1). So the stack completes it
 #                before Aurral first serves anyone, on a one-off that
 #                publishes no port: the account AURRAL_ADMIN_USER, with
 #                AURRAL_ADMIN_PASSWORD, the library at /data/media/aurral,

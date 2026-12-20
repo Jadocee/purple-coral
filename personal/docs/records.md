@@ -884,19 +884,33 @@ item 50).
 
 ## The household ledger
 
-### The harness on Node 26.15.0 (2026-12-11)
+### The harness and its lock on Node 26.15.1 (2026-12-19)
 
 Under root's Podman 4.9.3, the engine the harness runs unless told another.
 
-- The image on node:26.15.0-alpine, a security release with fixes in TLS,
-  HTTP/2 and undici, from a copy of the Dockerfile differing only in its
-  `npm ci` line, which read a cache filled that day from npm's registry,
-  `--offline`, with no network: Node v26.15.0 on Alpine 3.25.0, with
-  OpenSSL 3.5.10 and undici 8.14.1, `better-sqlite3` loading its prebuilt
-  binary, SQLite 3.54.1, no compiler and no npm cache, `/app` the tree's 18
-  files. As 2000, read-only, with no capability, the job answered with its
-  usage and `up-fetch` refused for want of tokens.
-- The tree as committed: 64 of 64 in 153 s through that image.
+- The lock, moved as docs/06-household.md, section 9, says, taken before
+  the three days the estate waits: es-toolkit 1.54.0, fflate 0.8.4,
+  lru-cache 11.6.3 and sax 2.0.0, each from registry.npmjs.org with a
+  sha512 integrity, and nothing else. sax 2.0.0 is a rewrite in TypeScript
+  for Node 22 and later, published from its repository's workflow with
+  provenance. It refuses white space before an XML declaration and reads
+  `\r\n` as `\n`.
+- None of the four is loaded. `@actual-app/api`'s Node bundle carries its
+  own xml2js and sax and requires nothing from `node_modules` but
+  `better-sqlite3`, with no computed `require`. xml2js 0.6.2 over sax 2.0.0
+  read an OFX and a CAMT file as over 1.6.1, apart from those two changes.
+- The image on node:26.15.1-alpine, from a copy of the Dockerfile differing
+  only in its `npm ci` line, which read a cache filled that day from npm's
+  registry, `--offline`, with no network: Node v26.15.1, with OpenSSL
+  3.5.10, `better-sqlite3` loading its prebuilt binary, SQLite 3.54.1, the
+  lock's 35 packages and no npm cache. As 2000, read-only, with no
+  capability, the job answered with its usage.
+- The tree with that lock: 64 of 64 in 155 s through that image, and 64 of
+  64 in 114 s from source on this host's Node 22.
+
+On 2026-12-11, the image on node:26.15.0-alpine, a security release with
+fixes in TLS, HTTP/2 and undici, built the same way, passed 64 of 64 in
+153 s.
 
 The runs below were made on Node 26.14.0.
 
@@ -919,8 +933,7 @@ The runs below were made on Node 26.14.0.
 
 Not run: the job through Podman against a running stack. The image built on
 the VM from npm's registry (docs/gaps.md, item 5). The P4 step against an
-older release. The tree from source on Node 26.15.0, as this host's Node is
-22.
+older release. The tree from source on Node 26, as this host's Node is 22.
 
 ### `make household` and 2Up (2026-12-01)
 
@@ -1085,6 +1098,37 @@ tree.
   naming docs/05-operations.md.
 
 Not run: on this VM. Against B2 (docs/gaps.md, item 11) or AWS itself.
+
+### The drill's parse and the probe with no capability (2026-12-19)
+
+Under Podman 4.9.3 with every capability dropped, as both now run:
+
+- `pg_restore` on Postgres 19.0's image read a custom-format dump on its
+  standard input, as the drill passes it, and returned 3 for one cut to
+  300 bytes.
+- The probe on Alpine 3.25.1 held no effective capability. In one
+  container, `nc` told an open port from a refused one and `wget` fetched
+  a page.
+
+Not run: as the VM's account, rootless.
+
+### The smoke test's read of Up's feeds (2026-12-19)
+
+The feed check in `smoke.sh`, before and after the change, cut out and run
+as root on a scratch tree, and then its whole block with the pass and fail
+helpers stubbed.
+
+- Before, a FIFO at a partner's `.state.json` held the check until it was
+  killed. After, a FIFO and a link there each read as no fetch, the FIFO in
+  29 ms, and a plain file last fetched 90 minutes before read as 90.
+- The block passed a plain feed, and said the feed had never fetched for a
+  FIFO and for `household/feeds` replaced with a link.
+- The same day, with the read moved to `../tools/nofollow.py`, in Debian
+  13's image: a plain file, a link at it, a link in a folder's place, a
+  FIFO, a link to `/dev/zero`, a file of 64 MiB and a byte and a missing file
+  each gave what the code before the move gave.
+
+Not run: in the personal box or on this VM.
 
 ### The smoke test's probe on Alpine 3.25.0 (2026-12-04)
 

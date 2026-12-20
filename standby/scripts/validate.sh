@@ -450,10 +450,10 @@ SVCPY
     bad "the services are wrong, or the check itself failed:"
     printf '%s\n' "${svc}" | sed 's/^/      /'
   fi
-  # NET_RAW crafts packets on every network a container shares. Podman's
-  # defaults leave it out, but a containers.conf can grant it back, so each
-  # service drops it itself. Neither opens a raw socket.
-  # Each has a PID limit, at most 2048, as every service on the Pi does.
+  # Each service drops ALL and adds back exactly the set the gateway's
+  # validate.sh holds for its twin, found by a run of each start (the
+  # gateway's docs/decisions.md, its row). Each has a PID limit, at most
+  # 2048, as every service on the Pi does.
   caps="$(python3 - "${RENDERED}/.compose.json" 2>&1 <<'CAPSPY'
 import json, sys
 
@@ -462,13 +462,17 @@ try:
 except (OSError, ValueError, KeyError):
     print("UNREADABLE")
     sys.exit(0)
+HELD = {"adguardhome": {"NET_BIND_SERVICE"}, "unbound": {"NET_BIND_SERVICE", "SETGID", "SETUID"}}
 problems = []
 for name, svc in sorted(services.items()):
     caps = {key: {str(c).upper().removeprefix("CAP_") for c in svc.get(key) or []} for key in ("cap_drop", "cap_add")}
-    if not caps["cap_drop"] & {"ALL", "NET_RAW"}:
-        problems.append("%s keeps NET_RAW, which a containers.conf can grant: drop ALL, or NET_RAW" % name)
-    for cap in sorted(caps["cap_add"] & {"NET_RAW", "NET_ADMIN", "SYS_ADMIN", "SYS_MODULE", "SYS_PTRACE", "SYS_RAWIO", "ALL"}):
-        problems.append("%s adds %s, which reaches past the container into the network or the host" % (name, cap))
+    if "ALL" not in caps["cap_drop"]:
+        problems.append("%s keeps its runtime's default capabilities: drop ALL, and add back what a run of its start"
+                        " shows it needs" % name)
+    for cap in sorted(caps["cap_add"] - HELD.get(name, set())):
+        problems.append("%s adds %s, which no run of its start has needed" % (name, cap))
+    for cap in sorted(HELD.get(name, set()) - caps["cap_add"]):
+        problems.append("%s does not add %s, which its start needs" % (name, cap))
     if "no-new-privileges:true" not in (svc.get("security_opt") or []):
         problems.append("%s lacks no-new-privileges:true" % name)
     if svc.get("privileged"):
@@ -481,7 +485,7 @@ print("\n".join(problems) if problems else "CLEAN")
 CAPSPY
 )"
   if [[ "${caps}" == CLEAN ]]; then
-    pass "every service drops NET_RAW, adds no capability that reaches the network or the host, and has no-new-privileges and a PID limit of at most 2048"
+    pass "every service drops ALL and adds back only what its start needs, and has no-new-privileges and a PID limit of at most 2048"
   elif [[ "${caps}" == UNREADABLE ]]; then
     bad "could not read the services from the stacks' model: their capabilities are unverified"
   else

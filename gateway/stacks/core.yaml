@@ -13,8 +13,12 @@ services:
     security_opt:
       - no-new-privileges:true
     pids_limit: 2048
+    # Root, writing into config/rendered, which the operator's checkout owns:
+    # DAC_OVERRIDE alone, as the volumes it writes are root's.
     cap_drop:
-      - NET_RAW
+      - ALL
+    cap_add:
+      - DAC_OVERRIDE
     environment:
       # Only what the container-side trees consume. The nftables, network and
       # bouncer templates are rendered on the host, by the scripts that own

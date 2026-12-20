@@ -1331,18 +1331,25 @@ else
   else
     pass "gw-dozzle-socket-proxy runs config/static/socket-proxy/dozzle.cfg as it stands"
   fi
-  dz_sock="$(pm volume inspect -f '{{.Mountpoint}}' gw_dozzle_socket 2>/dev/null)/docker.sock"
-  if [[ ! -S "${dz_sock}" ]]; then
-    bad "Dozzle's socket proxy was not probed: no socket at ${dz_sock}"
-  else
-    # Each request through the socket, its status printed. 000 when none came.
-    dz_policy="$(python3 -I - "${dz_sock}" gw-dozzle <<'DZPOLICY'
-import http.client, socket, sys
-path, cid = sys.argv[1:3]
+  dz_dir="$(pm volume inspect -f '{{.Mountpoint}}' gw_dozzle_socket 2>/dev/null)"
+  # Each request through the socket, its status printed. 000 when none came.
+  # The proxy writes the volume, so the socket is reached as
+  # ../tools/nofollow.py reaches a container's, never through a link: one to
+  # Podman's own socket would take the requests to refuse to the real API.
+  dz_policy="$(python3 -I -B - "${ROOT}/../tools" "${dz_dir}" gw-dozzle <<'DZPOLICY'
+import http.client, sys
+tools, folder, cid = sys.argv[1:4]
+sys.path.insert(0, tools)
+import nofollow
+try:
+    nofollow.unix(folder, "docker.sock").close()
+except OSError as exc:
+    print("unprobed", exc.strerror)
+    sys.exit()
 class Unix(http.client.HTTPConnection):
     def __init__(self): super().__init__("docker", timeout=10)
     def connect(self):
-        self.sock = socket.socket(socket.AF_UNIX); self.sock.settimeout(10); self.sock.connect(path)
+        self.sock = nofollow.unix(folder, "docker.sock", timeout=10)
 def ask(method, target):
     c = Unix()
     try:
@@ -1374,15 +1381,16 @@ for want, lines in (("allowed", allowed), ("refused", refused)):
         print(want, ask(method, target)[0], line.replace("%s", v))
 DZPOLICY
 )"
-    dz_wrong="$(awk '($1 == "allowed" && $2 != 200) || ($1 == "refused" && $2 != 403)' <<<"${dz_policy}")"
-    if [[ -z "${dz_policy}" ]]; then
-      bad "Dozzle's socket proxy was not probed: python3 printed nothing"
-    elif [[ -n "${dz_wrong}" ]]; then
-      bad "Dozzle's socket proxy answers otherwise than its policy:"
-      printf '%s\n' "${dz_wrong}" | sed 's/^/      /'
-    else
-      pass "Dozzle's socket proxy serves the list, a container's json, logs and stats, events, ping, version and info, and refuses stop, restart, exec, attach, delete, archive, export, pull, prune, images, disk usage, networks and volumes"
-    fi
+  dz_wrong="$(awk '($1 == "allowed" && $2 != 200) || ($1 == "refused" && $2 != 403)' <<<"${dz_policy}")"
+  if [[ -z "${dz_policy}" ]]; then
+    bad "Dozzle's socket proxy was not probed: python3 printed nothing"
+  elif [[ "${dz_policy}" == unprobed* ]]; then
+    bad "Dozzle's socket proxy was not probed: ${dz_dir}/docker.sock: ${dz_policy#unprobed }"
+  elif [[ -n "${dz_wrong}" ]]; then
+    bad "Dozzle's socket proxy answers otherwise than its policy:"
+    printf '%s\n' "${dz_wrong}" | sed 's/^/      /'
+  else
+    pass "Dozzle's socket proxy serves the list, a container's json, logs and stats, events, ping, version and info, and refuses stop, restart, exec, attach, delete, archive, export, pull, prune, images, disk usage, networks and volumes"
   fi
 fi
 

@@ -1337,13 +1337,13 @@ for name, s in sorted(services.items()):
              " process the VM can start")
     if s.get("privileged"):
         fail(f"{where} is privileged")
-    # NET_RAW crafts packets on any network a container shares. Podman's
-    # defaults leave it out, and a containers.conf can grant it back. Podman
-    # reads a name in any case, with or without CAP_.
+    # Every service drops ALL, so NET_RAW, which crafts packets on any
+    # network a container shares, is never held whatever a containers.conf
+    # grants. Podman reads a name in any case, with or without CAP_.
     caps = {key: {c.upper().removeprefix("CAP_") for c in s.get(key) or []} for key in ("cap_drop", "cap_add")}
-    if not caps["cap_drop"] & {"ALL", "NET_RAW"}:
-        fail(f"{where} keeps NET_RAW, which a containers.conf can grant: it could craft packets on every network"
-             " it shares: drop ALL, or NET_RAW")
+    if "ALL" not in caps["cap_drop"]:
+        fail(f"{where} keeps its runtime's default capabilities: drop ALL, and add back what a run of its start"
+             " shows it needs")
     beyond = caps["cap_add"] - CAP_ADD.get(name, set())
     if beyond:
         fail(f"{where} adds {', '.join(sorted(beyond))}: only Wallos and linkding add capabilities, those their"

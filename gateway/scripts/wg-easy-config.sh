@@ -80,7 +80,7 @@ KEEPALIVE=25
 # account's Basic login with the same 401 "Session failed" as a wrong password
 # (server/utils/session.ts L102-108), so a refusal cannot tell the two apart.
 db_check() {
-  local db live="" allowed="" shakes=""
+  local folder live="" allowed="" shakes=""
   # Under --check, the peers wg0 holds, as WireGuard reports them: each
   # public key, and whether a preshared key is set, never the key itself, the
   # sources wg0 takes from it and when it last completed a handshake. A read
@@ -92,13 +92,18 @@ db_check() {
     shakes="$(podman exec gw-wg-easy wg show wg0 latest-handshakes 2>/dev/null)" || shakes="unread"
   fi
   if ! command -v python3 >/dev/null; then echo "python3 is not installed"; return 2; fi
-  db="$(volume_path gw_wg_easy 2>/dev/null)/wg-easy.db"
-  WG_LIVE="${live}" WG_ALLOWED="${allowed}" WG_SHAKES="${shakes}" python3 - "${db}" "${MODE}" "${LAN_IF}" "${WG_SUBNET}" "${WG_PORT}" "${WG_HOST}" "${PI_LAN_IP}" "${KEEPALIVE}" \
+  # wg-easy writes its volume, so its database is opened as
+  # ../tools/nofollow.py opens a container's file, through no link it put there.
+  folder="$(volume_path gw_wg_easy 2>/dev/null)"
+  WG_LIVE="${live}" WG_ALLOWED="${allowed}" WG_SHAKES="${shakes}" python3 -I -B - "${ROOT}/../tools" "${folder}" "${MODE}" "${LAN_IF}" "${WG_SUBNET}" "${WG_PORT}" "${WG_HOST}" "${PI_LAN_IP}" "${KEEPALIVE}" \
       "${DOMAIN:-<DOMAIN>}" "${WG_ADMIN_SUBNET:-}" <<'WGPY'
 import base64, binascii, datetime, ipaddress, json, os, sqlite3, sys, time
-db, mode, lan_if, subnet, port, host, dns, keepalive, domain, admin_subnet = sys.argv[1:11]
+tools, folder, mode, lan_if, subnet, port, host, dns, keepalive, domain, admin_subnet = sys.argv[1:12]
+sys.path.insert(0, tools)
+import nofollow
+db = os.path.join(folder, "wg-easy.db")
 try:
-    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    con = nofollow.sqlite(folder, "wg-easy.db")
     step = con.execute("select setup_step from general_table").fetchone()[0]
     users = con.execute("select count(*) from users_table").fetchone()[0]
     dev, cidr, iport = con.execute("select device, ipv4_cidr, port from interfaces_table where name = 'wg0'").fetchone()
@@ -116,6 +121,9 @@ try:
                         " where enabled").fetchall()
 except (sqlite3.Error, TypeError) as exc:
     print(f"could not read {db}: {exc}")
+    sys.exit(4)
+except OSError as exc:
+    print(f"could not read {db}: {exc.strerror}")
     sys.exit(4)
 # With admin's TOTP on, make reload's login is refused, so each fix is in the UI.
 totp = bool(totp and totp[0])
@@ -381,24 +389,35 @@ fi
 
 # The hooks are emptied in the database with wg-easy stopped: while they fail,
 # wg-easy exits before its API can change them. Stopping it runs the old
-# PostDown first, and wg-quick runs an empty hook as nothing.
-empty_hooks() {
-  local db hooks
-  db="$(volume_path gw_wg_easy 2>/dev/null)/wg-easy.db"
-  [[ -f "${db}" ]] || return 0
-  hooks="$(python3 -c '
+# PostDown first, and wg-quick runs an empty hook as nothing. The database is
+# opened as db_check opens it, through no link wg-easy put in its volume.
+HOOKS_PY="$(cat <<'HOOKS'
 import sqlite3, sys
-con = sqlite3.connect(f"file:{sys.argv[1]}?mode=ro", uri=True)
-row = con.execute("select pre_up || post_up || pre_down || post_down from hooks_table where id = ?", ("wg0",)).fetchone()
-print((row[0] if row else "").strip())' "${db}")" || { echo "could not read wg-easy's hooks in ${db}" >&2; return 1; }
+sys.path.insert(0, sys.argv[1])
+import nofollow
+folder, action = sys.argv[2:4]
+try:
+    con = nofollow.sqlite(folder, "wg-easy.db", mode="rw" if action == "empty" else "ro")
+    with con:
+        if action == "empty":
+            con.execute("update hooks_table set pre_up = ?, post_up = ?, pre_down = ?, post_down = ? where id = ?",
+                        ("", "", "", "", "wg0"))
+        else:
+            row = con.execute("select pre_up || post_up || pre_down || post_down from hooks_table where id = ?",
+                              ("wg0",)).fetchone()
+            print((row[0] if row else "").strip())
+except (OSError, sqlite3.Error) as exc:
+    sys.exit("could not %s wg-easy's hooks in %s/wg-easy.db: %s" % (action, folder, getattr(exc, "strerror", None) or exc))
+HOOKS
+)"
+empty_hooks() {
+  local folder hooks
+  folder="$(volume_path gw_wg_easy 2>/dev/null)"
+  [[ -e "${folder}/wg-easy.db" || -L "${folder}/wg-easy.db" ]] || return 0
+  hooks="$(python3 -I -B -c "${HOOKS_PY}" "${ROOT}/../tools" "${folder}" read)" || return 1
   [[ -z "${hooks}" ]] && return 0
   systemctl stop gw-wg-easy.service || { echo "could not stop gw-wg-easy to empty its hooks" >&2; return 1; }
-  if ! python3 -c '
-import sqlite3, sys
-con = sqlite3.connect(sys.argv[1])
-with con:
-    con.execute("update hooks_table set pre_up = ?, post_up = ?, pre_down = ?, post_down = ? where id = ?", ("", "", "", "", "wg0"))' "${db}"; then
-    echo "could not empty wg-easy's hooks in ${db}" >&2
+  if ! python3 -I -B -c "${HOOKS_PY}" "${ROOT}/../tools" "${folder}" empty; then
     systemctl start gw-wg-easy.service
     return 1
   fi

@@ -73,14 +73,38 @@ fi
 # Every container with state runs as PUID:PGID (stacks/extras.yaml), so one
 # owner fits every tree, and restore.sh gives them all back to it. SearXNG and
 # the static tools have none: their writable places are tmpfs, and SearXNG's
-# one file is mounted read-only from config/static. media/ walks its
-# data tree by descriptor because many containers mount it whole. Here each
-# container mounts its own tree and none mounts CONFIG_ROOT, so nothing that
-# runs as PUID can put a link where these paths lead.
+# one file is mounted read-only from config/static.
+#
+# Below CONFIG_ROOT the walk is by file descriptor and never through a link.
+# The stack's account owns CONFIG_ROOT, and a process running as it can
+# replace any folder there with a link: a chown by path would follow it, and
+# hand that account whatever directory it names. CONFIG_ROOT itself sits in
+# a folder root owns, /srv/apps by default, so it is made by path.
 install -d -o "${PUID}" -g "${PGID}" -m 0750 "${CONFIG_ROOT}"
-while IFS= read -r dir; do
-  install -d -o "${PUID}" -g "${PGID}" -m 0750 "${dir}"
-done < <(apps_dirs)
+mapfile -t dirs < <(apps_dirs)
+PUID="${PUID}" PGID="${PGID}" python3 -I - "${CONFIG_ROOT}" "${dirs[@]#"${CONFIG_ROOT}"/}" <<'TREES'
+import os, sys
+root, uid, gid = sys.argv[1], int(os.environ["PUID"]), int(os.environ["PGID"])
+top = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+for rel in sys.argv[2:]:
+    fd, here = os.dup(top), root
+    for name in rel.split("/"):
+        here += "/" + name
+        try:
+            os.mkdir(name, 0o750, dir_fd=fd)
+        except FileExistsError:
+            pass
+        try:
+            below = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+        except OSError:
+            sys.exit(f"{here} is a link or a file, not a directory.\n"
+                     "Nothing was changed through it. See what replaced it, then run this again.")
+        os.close(fd)
+        fd = below
+        os.fchown(fd, uid, gid)
+        os.fchmod(fd, 0o750)
+    os.close(fd)
+TREES
 # backup.sh or restore.sh makes BACKUP_DEST at its first run. Until then,
 # the nearest directory that exists is the filesystem it will land on. A VM
 # made without a data disk keeps both on its OS disk (docs/01-proxmox.md,

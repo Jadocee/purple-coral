@@ -75,6 +75,9 @@ trap clean EXIT
 # command line, where every local account could read it.
 list="${work}/estate-images.txt"
 from="GitHub's default branch"
+if [[ -n "${RENOVATE_TOKEN:-}" && -n "${RENOVATE_REPOSITORY:-}" ]]; then
+  follow_rename "${GITHUB_API}"
+fi
 if [[ -z "${RENOVATE_TOKEN:-}" || -z "${RENOVATE_REPOSITORY:-}" ]] ||
    ! printf 'header = "Authorization: Bearer %s"\n' "${RENOVATE_TOKEN}" |
      curl -K - -fsS -m 30 -o "${list}" -H 'Accept: application/vnd.github.raw+json' \

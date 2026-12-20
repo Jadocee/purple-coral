@@ -31,8 +31,15 @@ services:
     security_opt:
       - no-new-privileges:true
     pids_limit: 2048
+    # Root in its image, to bind 53 and then become its own user, and with
+    # every other capability dropped it answered as with the runtime's set
+    # (docs/records.md, under capabilities).
     cap_drop:
-      - NET_RAW
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+      - SETGID
+      - SETUID
 
   adguardhome:
     image: docker.io/adguard/adguardhome:v1.0.2@sha256:bf07bd1fcdc47c4b5878897442d77ff8ed103de9cbe65c6b1d868829bf86d152
@@ -86,8 +93,13 @@ services:
     security_opt:
       - no-new-privileges:true
     pids_limit: 2048
+    # Root in its image, which needs only to bind 53: with every other
+    # capability dropped its wizard, answers and restart were as with the
+    # runtime's set (docs/records.md, under capabilities).
     cap_drop:
-      - NET_RAW
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
     labels:
       traefik.enable: "true"
       traefik.docker.network: gw_edge

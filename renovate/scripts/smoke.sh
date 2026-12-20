@@ -164,6 +164,13 @@ else
         bad "GitHub accepts RENOVATE_TOKEN but it may not push to ${RENOVATE_REPOSITORY}: give it Contents read and write"
       fi
       ;;
+    301)
+      # A renamed repository. Each run follows it under its new name
+      # (lib.sh), but the old name redirects only until another repository
+      # takes it, which the runs would then reach.
+      now="$(repository_now "${GITHUB_API}")"
+      bad "GitHub has renamed ${RENOVATE_REPOSITORY}${now:+ to ${now}}, which each run follows only while the old name redirects: set RENOVATE_REPOSITORY=${now:-<owner/name>} in .env"
+      ;;
     401) bad "GitHub refuses RENOVATE_TOKEN (401): it has expired or been revoked. Make a new one (docs/02-install.md, section 2)" ;;
     403|404) bad "RENOVATE_TOKEN cannot see ${RENOVATE_REPOSITORY} (${code}): it is another account's, or not given this repository" ;;
     '') bad "GitHub did not answer, so RENOVATE_TOKEN was NOT checked" ;;

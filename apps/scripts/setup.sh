@@ -172,14 +172,18 @@ PUT
   # changes neither signs nobody out. Where .env holds neither, a password
   # set in changedetection.io's Settings is kept: its hash is copied from the
   # datastore, root's to read, and the password stays the one the household
-  # chose. Only where there is none is one generated.
+  # chose. Only where there is none is one generated. The datastore is the
+  # app's account's, so it could put a link or a FIFO there: it is read as
+  # ../tools/nofollow.py reads a container's file.
   local hash before
   if [[ -z "${CHANGEDETECTION_PASSWORD:-}" && -z "${CHANGEDETECTION_SALTED_PASS:-}" ]]; then
-    hash="$(as_root python3 -I - "${CONFIG_ROOT:?CONFIG_ROOT must be set in .env}/changedetection/changedetection.json" <<'HELD' || true
+    hash="$(as_root python3 -I -B - "${ROOT}/../tools" "${CONFIG_ROOT:?CONFIG_ROOT must be set in .env}" \
+      changedetection changedetection.json <<'HELD' || true
 import base64, json, sys
+sys.path.insert(0, sys.argv[1])
+import nofollow
 try:
-    with open(sys.argv[1]) as f:
-        held = json.load(f)["settings"]["application"]["password"]
+    held = json.loads(nofollow.read(*sys.argv[2:]))["settings"]["application"]["password"]
     if isinstance(held, str) and len(base64.b64decode(held, validate=True)) == 64:
         print(held)
 except (OSError, ValueError, KeyError, TypeError):

@@ -150,8 +150,25 @@ fi
 # gateway-wake.path watches (scripts/schedule.sh): nobody's, as the page runs,
 # and 0700. The file is made here too, so that the path unit has a file to
 # watch from the start. The waker binds the directory with create_host_path off.
+# It is made through the folder's descriptor and given its owner and mode
+# through its own, never by install, which sets the mode by path once the file
+# is made: a link the waker put in its place meanwhile would take that mode to
+# the file it names.
 install -d -o 65534 -g 65534 -m 0700 /var/lib/gateway-wake
-[[ -e /var/lib/gateway-wake/request ]] || install -o 65534 -g 65534 -m 0600 /dev/null /var/lib/gateway-wake/request
+python3 -I - <<'REQUEST'
+import os
+folder = os.open("/var/lib/gateway-wake", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+try:
+    fd = os.open("request", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=folder)
+except FileExistsError:
+    pass
+else:
+    os.fchown(fd, 65534, 65534)
+    os.fchmod(fd, 0o600)
+    os.close(fd)
+finally:
+    os.close(folder)
+REQUEST
 
 # The pair Dozzle and its agents authenticate each other with
 # (scripts/dozzle-pair.sh), from .env's DOZZLE_AGENT_CERT and DOZZLE_AGENT_KEY,

@@ -56,20 +56,24 @@ each with `tools/`, the scripts the hosts share.
 sudo mkdir -p /opt/selfhost && sudo chown "$USER": /opt/selfhost
 
 # the Pi
-git clone https://github.com/Jadocee/Estate.git /opt/selfhost
+git clone https://github.com/Jadocee/purple-coral.git /opt/selfhost
 
 # the Zero, if there is one
-git clone --filter=blob:none --sparse https://github.com/Jadocee/Estate.git /opt/selfhost
+git clone --filter=blob:none --sparse https://github.com/Jadocee/purple-coral.git /opt/selfhost
 git -C /opt/selfhost sparse-checkout set standby tools
 
 # each VM: <dir> is media, apps, personal or renovate
-git clone --filter=blob:none --sparse https://github.com/Jadocee/Estate.git /opt/selfhost
+git clone --filter=blob:none --sparse https://github.com/Jadocee/purple-coral.git /opt/selfhost
 git -C /opt/selfhost sparse-checkout set <dir> tools
 ```
 
 Each directory's install page takes it from there, on a clean Debian 13. A
 host is never moved in place: it is installed again from nothing, and its
 backup restored where it holds anything worth keeping.
+
+A checkout cloned while the repository was named `Estate` still fetches,
+through GitHub's redirect. `git -C /opt/selfhost remote set-url origin
+https://github.com/Jadocee/purple-coral.git` names it directly.
 
 ## Changing it
 

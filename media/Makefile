@@ -68,12 +68,15 @@ update: validate tunnel-key pull build ## Pull and build, then recreate whatever
 	@sudo ./scripts/dispatcharr-db.sh
 	$(STACK) up
 
-# gluetun reads its key from the file host-prep.sh writes, which the host step
-# of make setup and make reload writes and these targets skip. Missing, Podman
-# would fail to create gluetun, the tunnel down until then.
+# gluetun reads its key from the file host-prep.sh writes, and keeps its
+# server list in the folder it makes, which the host step of make setup and
+# make reload makes and these targets skip. Missing, Podman would fail to
+# create gluetun, the tunnel down until then. The folder's parent may be
+# root's alone, hence sudo.
 tunnel-key:
 	@test -f /etc/selfhost-media/wireguard_private_key || { echo "/etc/selfhost-media/wireguard_private_key, gluetun's key, is missing: make reload writes it from .env" >&2; exit 1; }
 	@test -f /etc/selfhost-media/wireguard_preshared_key || { echo "/etc/selfhost-media/wireguard_preshared_key, gluetun's preshared key, empty without one, is missing: make reload writes it from .env" >&2; exit 1; }
+	@sudo test -d /var/lib/selfhost-media/gluetun || { echo "/var/lib/selfhost-media/gluetun, where gluetun keeps its server list, is missing: make reload makes it" >&2; exit 1; }
 
 logs: ## Follow every container's logs in the journal
 	@$(STACK) logs

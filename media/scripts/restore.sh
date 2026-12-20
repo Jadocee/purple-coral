@@ -94,7 +94,7 @@ for dump in "${scratch}"/postgres/*.dump; do
   # (podman-run(1), Exit Status). Any other status, pg_restore missing or
   # killed among them, leaves the dump unread.
   rc=0
-  pm run --rm -v "${dump}:/dump:ro" --network none "${pg_image}" \
+  pm run --rm --cap-drop ALL -v "${dump}:/dump:ro" --network none "${pg_image}" \
     sh -c 'pg_restore --file=/dev/null /dump; s=$?; [ "$s" -eq 1 ] && s=3; exit "$s"' || rc=$?
   case "${rc}" in
     0) echo "postgres: $(basename "${dump}") parses" ;;
@@ -131,11 +131,45 @@ earlier="$(cat "${MEDIA_RESTORE_STATE}" 2>/dev/null || true)"
 } > "${MEDIA_RESTORE_STATE}.new"
 mv "${MEDIA_RESTORE_STATE}.new" "${MEDIA_RESTORE_STATE}"
 mv "${CONFIG_ROOT}" "${aside}"
-install -d -o "${PUID}" -g "${PGID}" -m 0750 "${CONFIG_ROOT}"
+install -d -o root -g "${PGID}" -m 0750 "${CONFIG_ROOT}"
 tar -C "${CONFIG_ROOT}" -xf "${scratch}/config.tar"
-# Every directory keeps the mode config.tar recorded, not the one backup.sh's
-# umask gave its copy among the snapshots.
-cp -a --no-preserve=mode "${scratch}/sqlite/." "${CONFIG_ROOT}/"
+# The snapshots, each where its live database was, into the tree just
+# unpacked. It is as the containers left it, links included, so it is walked
+# by descriptor and never through a link. Each, and any folder config.tar
+# lacks, is made with the umask's mode, as anything new is: a snapshot's own
+# is backup.sh's, not the live file's.
+python3 -I - "${CONFIG_ROOT}" "${scratch}/sqlite" <<'PLACE'
+import os, shutil, sys
+root, snaps = sys.argv[1:]
+top = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+placed = 0
+for dirpath, _, files in os.walk(snaps):
+    for name in sorted(files):
+        parts = os.path.relpath(os.path.join(dirpath, name), snaps).split(os.sep)
+        fd = os.dup(top)
+        try:
+            for part in parts[:-1]:
+                try:
+                    os.mkdir(part, 0o777, dir_fd=fd)
+                except FileExistsError:
+                    pass
+                below = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+                os.close(fd)
+                fd = below
+            # config.tar left out the live file and its journals, so nothing
+            # is there. Something that is was not put there by this restore.
+            out = os.open(parts[-1], os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o666, dir_fd=fd)
+        except OSError as exc:
+            sys.exit(f"FAIL {'/'.join(parts)}: {exc.strerror}, so its snapshot was not put back")
+        finally:
+            os.close(fd)
+        with open(os.path.join(dirpath, name), "rb") as src, os.fdopen(out, "wb") as dst:
+            shutil.copyfileobj(src, dst)
+        placed += 1
+print(f"sqlite: {placed} databases put back")
+PLACE
+# host-prep.sh then gives CONFIG_ROOT, and each folder above an app's, back
+# to root, before anything runs as the stack's account.
 chown -R "${PUID}:${PGID}" "${CONFIG_ROOT}"
 ./scripts/host-prep.sh >/dev/null
 echo "Previous tree kept at ${aside}."

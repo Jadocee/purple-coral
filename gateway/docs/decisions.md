@@ -498,28 +498,30 @@ fixed at 15.4.0). Here they are reachable only from `lan-only` sources, and from
 `gw_edge`'s containers for about five minutes after an admin creates one, so
 downloading the `.conf` is preferred.
 
-### wg-easy adds `NET_ADMIN` and `NET_RAW` alone (2026-11-27)
+### wg-easy drops every capability but `NET_ADMIN` (2026-12-19)
 
-wg-easy adds `NET_ADMIN` and `NET_RAW` alone to the engine's default set.
+wg-easy drops `ALL` and adds `NET_ADMIN` alone, for `wg0`'s link, addresses and
+routes in the host's namespace.
 
 **Why.** `SYS_MODULE` in the host network namespace is host root by another
 name, since it can load an arbitrary kernel module. `host-prep.sh` inserts the
 wireguard module and pins it in `/etc/modules-load.d`, so the capability bought
 nothing.
 
-wg-easy is the one service here that keeps `NET_RAW` (Every service drops
-`NET_RAW`, and three drop every capability). Its image links legacy iptables,
-which opens a raw socket, and in the host's namespace `NET_ADMIN` already
-reaches further than `NET_RAW` would. Podman's default set lacks it, so the
-stack adds it, and `validate.sh` fails wg-easy without both. Its hooks no
-longer run iptables (wg-easy's hooks are empty, and the firewall masquerades
-peers), so `NET_RAW` may be needless now. Dropping it, and the rest of the set,
-waits for a run on the Pi, since nothing here can bring WireGuard up in a
-scratch namespace (docs/gaps.md, item 44).
+`NET_RAW` served the hooks wg-easy 15.5.0 seeds, whose legacy iptables opens a
+raw socket. Those hooks are empty here, and the firewall masquerades peers in
+their place (wg-easy's hooks are empty, and the firewall masquerades peers), so
+nothing in wg-easy opens one. The engine's other defaults served nothing either:
+wg-easy runs as root and writes only its own volume. With `ALL` dropped and
+`NET_ADMIN` alone, on wireguard-go in a namespace of its own, wg-easy brought
+`wg0` up, handshook with a peer that reached its UI through the tunnel and
+restarted (docs/records.md, under capabilities). `make smoke` fails hooks that
+are not empty, which this set relies on.
 
 **What a naive change would break.** Adding `SYS_MODULE` back to "fix" a
 module-loading error hands a container the kernel. Load the module on the host
-instead. Dropping `NET_RAW` breaks every peer's way out.
+instead. Putting the seeded hooks back stops `wg0` at their first `iptables`
+call: on the Pi for want of legacy tables, and anywhere for want of `NET_RAW`.
 
 ### wg-easy's hooks are empty, and the firewall masquerades peers (2026-12-11)
 
@@ -1108,41 +1110,71 @@ of `12-lan.network`, the bouncer's `ipv6` block, `geo_input`'s drop of WireGuard
 over IPv6 while `GEO_ALLOW` is set and AdGuard and Unbound on IPv6. This section
 would be rewritten with them.
 
-### Every service drops `NET_RAW`, and three drop every capability (2026-11-16)
+### Every service drops every capability and adds back what its start needs (2026-12-19)
 
-Every service but wg-easy drops `NET_RAW`. Traefik, Dozzle and
-`docker-socket-proxy` drop every capability, Traefik keeping `NET_BIND_SERVICE`
-alone, and `docker-socket-proxy` runs read-only with `/tmp` and `/run` on tmpfs.
-`config-render` runs with `no-new-privileges`.
+Every service drops `ALL` and adds back only what a run of its start, with
+every other capability gone, showed it needs:
 
-**Why.** `NET_RAW` lets a container craft packets on every network it shares. A
-compromised Authentik, CrowdSec or Vector could spoof ARP on `gw_edge`,
-`gw_security` or `gw_socket` and sit between Traefik and what it reaches.
-Podman's default set leaves it out, and each service drops it anyway, so the
-rule holds whatever a host's settings grant.
+| Service | Adds back | For |
+|---|---|---|
+| Traefik | `NET_BIND_SERVICE` | binding 80 and 443 as root |
+| AdGuard Home | `NET_BIND_SERVICE` | binding 53 as root |
+| Unbound | `NET_BIND_SERVICE`, `SETGID`, `SETUID` | binding 53 as root, then becoming its own user |
+| Authentik's Postgres | `CHOWN`, `DAC_OVERRIDE`, `FOWNER`, `SETGID`, `SETUID` | its entrypoint, which gives the cluster to `postgres` and becomes it |
+| `config-render` | `DAC_OVERRIDE` | writing into `config/rendered`, which the operator's checkout owns |
+| wg-easy | `NET_ADMIN` | `wg0`'s link, addresses and routes, in the host's namespace |
 
-Nothing on the gateway opens a raw socket but wg-easy's iptables: Squid's pinger
-is off (`pinger_enable off`), AdGuard serves no DHCP and no health check pings.
-Traefik with every capability dropped but `NET_BIND_SERVICE` gave the same
-answers, plugin, routers, bans, AppSec and access log, as with the engine's set.
-Dozzle's hub with none read both hosts and their logs. The socket proxy with
-none, read-only, answered as before (docs/records.md, under Capabilities
-dropped). Authentik runs as uid 1000 and Squid as 584792, so their default set
-was a bounding set that `no-new-privileges` already kept unusable. They drop
-`NET_RAW` too, so that the rule has one exception.
+The rest add none. `docker-socket-proxy` runs read-only with `/tmp` and `/run`
+on tmpfs.
 
-`validate.sh` fails a service but wg-easy that keeps `NET_RAW`. It fails one
-that adds `NET_RAW`, `NET_ADMIN`, `SYS_ADMIN`, `SYS_MODULE`, `SYS_PTRACE`,
-`SYS_RAWIO` or `ALL`, wg-easy's `NET_ADMIN` and `NET_RAW` aside, one without
-`no-new-privileges` and one that is privileged. The standby's holds its two
-services the same.
+**Why.** A root process with the engine's set reads and writes any file in its
+mounts whatever its mode, takes any file's ownership and becomes any user.
+AdGuard Home, CrowdSec and Vector run as root for good, so a compromise of any
+of them held all of that. With every capability dropped, root in each keeps
+only what its own files' modes give it. `NET_RAW` lets a container craft
+packets on every network it shares: a compromised Authentik, CrowdSec or Vector
+could spoof ARP on `gw_edge`, `gw_security` or `gw_socket` and sit between
+Traefik and what it reaches. Podman's default set leaves it out, and dropping
+`ALL` keeps it out whatever a host's settings grant.
+
+Each set is the image's to say, so each was found by a run of its pinned image
+(docs/records.md, under capabilities). Postgres without `CHOWN` cannot make a
+cluster, and without `SETGID` or `SETUID` cannot become `postgres`. Without
+`DAC_OVERRIDE` its entrypoint cannot read the cluster at a restart and stops,
+and `start.sh` cannot see another major's `PG_VERSION`, so its guard against an
+empty cluster would pass unseen. Without `FOWNER` every start logs the
+entrypoint's `chmod` failing. Authentik runs as uid 1000 and Squid as 584792,
+users that hold no capability, so dropping them all empties only a bounding set
+that `no-new-privileges` already kept unusable.
+
+Every set here is part of the engine's default set. `DAC_READ_SEARCH` would read
+the cluster too, but the default leaves it out: with it, `open_by_handle_at`
+opens any file on a filesystem that one of the container's mounts comes from,
+outside that mount. That was 2014's Shocker escape, from a Docker whose default
+set held it.
+
+Nothing on the gateway opens a raw socket: wg-easy's hooks run no iptables
+(wg-easy drops every capability but `NET_ADMIN`), Squid's pinger is off
+(`pinger_enable off`), AdGuard serves no DHCP and no health check pings.
+
+`validate.sh` holds each service to its row, in its table `HELD`. It fails a
+service that does not drop `ALL`, that adds a capability its row does not name
+or that lacks one its row names, and any service without `no-new-privileges` or
+that is privileged. The standby's holds its two services the same, at the
+gateway's sets.
+
+The Postgres servers that `pg-upgrade.sh` and the restore drill start beside
+the stack hold the same set. `pg_caps` in `scripts/pg-lib.sh` reads it from
+the service's `cap_add`, as `pg_image` reads its image, so neither copy can
+hold more than the other.
 
 **What a naive change would break.** Re-adding a capability to quiet an error
-widens a container for good. Find what the image needs at start and add that
-alone, as `NET_BIND_SERVICE` for Traefik. Dropping `ALL` from the root images
-still on the engine's default set, Postgres's entrypoint above all, which chowns
-its data directory before dropping to `postgres`, needs a run of its start
-first, since what it needs is the image's to say.
+widens a container for good. A new release that needs one more fails at the
+step that needs it, with "Operation not permitted" or "Permission denied" in
+its log, which names it. Find it with a run of the new image with every other
+capability dropped, and add that alone, to the stack and to `HELD`. Swapping
+`DAC_OVERRIDE` for `DAC_READ_SEARCH`, which reads as the narrower, hands a
+container that way out.
 
 ### Every service has a PID limit of 2048 (2026-11-16)
 
@@ -3955,14 +3987,14 @@ itself, through Authentik or its one local account, and its apps and Subsonic
 players reach `/rest` with Aurral's credentials, which forward auth would
 refuse. Its onboarding makes an administrator of whoever completes it while
 Aurral has none, and links Aurral to an aurral.org account
-(`backend/routes/onboarding.ts` at v3.4.0). The media VM completes it on
+(`backend/routes/onboarding.ts` at v3.4.1). The media VM completes it on
 Aurral's own port before Aurral serves, so no page here needs it, and a database
 reset there never offers it through the gateway. A Subsonic player signs every
 call with its password in the query, as `p=` in the clear or `enc:` and its hex,
 or as `t=`, its MD5 with the salt in `s=`, so an access log would hold it once
 for each song and cover, in the log, its archive and Vector's copies. A wrong
 password answers 200 with the error in the body (`backend/routes/subsonic.ts` at
-v3.4.0), so CrowdSec could not tell a guess from a song in those lines anyway.
+v3.4.1), so CrowdSec could not tell a guess from a song in those lines anyway.
 
 **What a naive change would break.** Dropping `aurral-refused`: a reset Aurral
 hands its administration, every source's key with it, to the first visitor. A
@@ -3984,7 +4016,7 @@ Its application, in the Media group, is bound to `jellyfin-users`,
 
 **Why.** Aurral asks for `openid` and `profile` with PKCE and a nonce, sends its
 secret by HTTP Basic and reads the groups claim again at each sign-in
-(`backend/services/oidcAuth.ts` at v3.4.0). It needs no address, so it gets no
+(`backend/services/oidcAuth.ts` at v3.4.1). It needs no address, so it gets no
 e-mail scope. It admits the household's media groups, as its own
 `OIDC_ALLOWED_GROUPS` does, and makes `gateway-admins` its administrators, who
 read every source's key in its settings. It keys an account on the issuer and
@@ -5492,7 +5524,8 @@ port too. It also fails an Uptime Kuma monitor or Homepage status that asks a
 container on no network it shares, and `INFO` or `stats` back on the shared
 proxy. `make smoke` has throwaway containers on `gw_edge` and `gw_socket` ask
 for Dozzle by name and at its address, which must fail. It also asks the proxy's
-socket for each read and each refusal.
+socket for each read and each refusal, never through a link (Root opens the
+containers' volumes without following a link).
 
 **What a naive change would break.** Putting Dozzle on `gw_edge` or `gw_socket`
 hands every container there every log, and so does adding any other container to
@@ -5735,8 +5768,9 @@ answers keepalived's rewrite probe and Unbound its TTL-0 record on
 `${PI_LAN_IP}:53`, Traefik answers HTTPS on `:443`, both bouncers pulled within
 two minutes and Kuma stored a check within five. Kuma publishes no port, so the
 last is read from its SQLite database, whose newest `heartbeat` row every check
-writes (`server/model/monitor.js`). Otherwise the reasons go to `/fail`, which
-alerts at once.
+writes (`server/model/monitor.js`), through no link Kuma could put in its
+volume (Root opens the containers' volumes without following a link).
+Otherwise the reasons go to `/fail`, which alerts at once.
 
 The first failed run goes to `/log`, which changes no state
 (`hc/api/models.py`), so a `make restart` pages nobody. The unit fails only when
@@ -6507,6 +6541,60 @@ later command as the operator could read.
 wider socket, hands root to every member, or to every local account, without
 sudo ever asking. Running the install under sudo leaves a root-owned `.env`.
 
+### Root opens the containers' volumes without following a link (2026-12-19)
+
+Each script that opens a file in a named volume as root does so through
+`../tools/nofollow.py` (the estate's docs/decisions.md, Root opens a container's
+files without following a link):
+
+- `heartbeat.sh` reads Uptime Kuma's `kuma.db`.
+- `backup.sh` snapshots CrowdSec's `crowdsec.db` and wg-easy's `wg-easy.db`.
+- `wg-easy-config.sh` reads `wg-easy.db` for `--check` and empties its hooks,
+  and `wg-easy-totp.sh` reads admin's TOTP from it.
+- `smoke.sh` sends each read and each refusal it tries to Dozzle's socket proxy
+  through `docker.sock` in `gw_dozzle_socket`.
+
+A link, a FIFO or anything else where the file or the socket should be fails the
+script or the check, naming the path, with nothing read through it.
+`host-prep.sh` makes the waker's request file through its folder's descriptor,
+under a name that must not exist, and sets its owner and mode through its own.
+
+**Why.** Each container writes its volume, and root, opening a path there,
+followed whatever it put at the name (docs/records.md, root's reads of the
+containers' volumes):
+
+- A link at `crowdsec.db` to another app's database put that database in the
+  archive under CrowdSec's name, for a restore to hand to CrowdSec. wg-easy's
+  holds the server's private key.
+- A link at the proxy's socket to Podman's own sent `smoke.sh`'s requests to
+  Podman's API, which carries out those the proxy refuses: stopping and
+  restarting Dozzle, pruning stopped containers and pulling an image. The proxy
+  holds Podman's socket itself, so this guards the probe, not Podman.
+- `empty_hooks` wrote through a link into the database it named. A FIFO at
+  `wg-easy.db` held `wg-easy-totp.sh` until it was killed, and one at `kuma.db`
+  held the heartbeat until its `timeout`.
+- `install` set the request file's mode by its path once the file was made, so
+  the waker, swapping a link in as each was made, had a host file set to 0600.
+
+For reads of their own databases, Kuma and wg-easy gain nothing through a link
+that they could not write in place. There the rule is kept so that no read of a
+volume rests on an argument of its own.
+
+**Checked and left as they are.** logrotate 3.22.0 rotates Traefik's access log
+in `gw_traefik_logs`, and refuses a link at the log or at a rotated name and a
+FIFO at a rotated name. `log-prune.sh` removes a link in `gw_logs_archive` as a
+link, never what it names. The dashboard's summaries are written to volumes
+only root writes, which Homepage mounts read-only, as `gw-adguard-theme` mounts
+its folder. The other changes of owner and mode act on a volume's mountpoint,
+which no container can replace, and the restores and Postgres's upgrade work
+inside helper containers.
+
+**What a naive change would break.** Opening a volume's file by its path again,
+or testing it with `-f` or `-S` first, follows a link the container put there:
+the backup archives another app's database, and the smoke test has Podman carry
+out what it asks to see refused. `install`, `chmod` or `chown` by path in the
+waker's folder lets the waker choose the file they change.
+
 ### `make reload` is `setup.sh --reload` (2026-10-03)
 
 `make reload` is `setup.sh --reload`, not a second script, and its stack step
@@ -6946,7 +7034,9 @@ erroring.
 backup that is the wrong kind of broken: it restores. The drill asserts both
 halves, so reverting one without the other fails loudly. `sqlite3.connect(path)`
 in place of `mode=rw` creates a missing file, so a wrong path yields an empty
-database that passes every check.
+database that passes every check. Opening the database by its path at all
+follows a link CrowdSec put at its name, and archives whatever it names (Root
+opens the containers' volumes without following a link).
 
 ### wg-easy's SQLite is taken with the online backup API (2026-10-03)
 

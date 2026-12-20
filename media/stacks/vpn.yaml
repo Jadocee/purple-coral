@@ -73,10 +73,22 @@ services:
       timeout: 5s
       start_period: 10s
       retries: 3
+    # NET_ADMIN for its firewall, routes and tunnel, NET_BIND_SERVICE for its
+    # DNS on 53, and nothing more (docs/records.md, under capabilities). Root
+    # with no DAC capability keeps to its files' modes, which takes three
+    # things here: a server list in a directory root owns, PUID and PGID of
+    # root's, since gluetun gives what it writes under /tmp/gluetun to them,
+    # and that folder made in advance, since gluetun makes it at mode 644,
+    # which root without one cannot enter.
+    cap_drop:
+      - ALL
     cap_add:
       - NET_ADMIN
+      - NET_BIND_SERVICE
     devices:
       - /dev/net/tun:/dev/net/tun
+    tmpfs:
+      - /tmp/gluetun:size=1m,mode=0700,noexec,nosuid,nodev
     environment:
       TZ: ${TZ:?TZ must be set in .env}
       VPN_SERVICE_PROVIDER: ${VPN_SERVICE_PROVIDER:?VPN_SERVICE_PROVIDER must be set in .env}
@@ -116,8 +128,19 @@ services:
       HTTP_CONTROL_SERVER_ADDRESS: 127.0.0.1:8000
       HTTP_CONTROL_SERVER_AUTH_CONFIG_FILEPATH: /gluetun-auth/config.toml
       UPDATER_PERIOD: 24h
+      PUID: "0"
+      PGID: "0"
     volumes:
-      - ${CONFIG_ROOT:?CONFIG_ROOT must be set in .env}/gluetun:/gluetun
+      # The provider's servers and their WireGuard keys, which choose where
+      # the tunnel goes, in a folder root owns at 0700 that host-prep.sh
+      # makes, outside CONFIG_ROOT, whose folders the stack's account owns.
+      # gluetun rebuilds the list from its image and its updater, so no
+      # backup carries it.
+      - type: bind
+        source: /var/lib/selfhost-media/gluetun
+        target: /gluetun
+        bind:
+          create_host_path: false
       - ../config/static/gluetun/auth.toml:/gluetun-auth/config.toml:ro
       - ../config/static/gluetun/qbittorrent-port.sh:/gluetun-hooks/qbittorrent-port.sh:ro
       - ../config/static/gluetun/post-rules.txt:/iptables/post-rules.txt:ro
@@ -196,7 +219,7 @@ services:
       <<: *lsio-env
       WEBUI_PORT: "8080"
     volumes:
-      - ${CONFIG_ROOT}/qbittorrent:/config
+      - ${CONFIG_ROOT:?CONFIG_ROOT must be set in .env}/qbittorrent:/config
       # The download client sees downloads and nothing else: it can neither
       # read nor damage the library.
       - ${DATA_ROOT:?DATA_ROOT must be set in .env}/torrents:/data/torrents
@@ -332,7 +355,7 @@ services:
 
   sonarr:
     <<: [*hardening, *lsio-caps, *namespace]
-    image: ghcr.io/linuxserver/sonarr:4.0.20@sha256:b1741c12b620ed9345bafd5b0266c28ac8c44b46a3ee8548ab0f15c501d54156
+    image: ghcr.io/linuxserver/sonarr:4.0.20@sha256:cc6192b35a9e29b784f7ea5f5d0aed048efbecc31289283c502814c51cb56ec7
     container_name: media-sonarr
     environment:
       <<: *lsio-env
@@ -344,6 +367,10 @@ services:
       # The whole tree in one mount, so an import is a hardlink or an atomic
       # move. Two mounts of the same filesystem are two devices to link().
       - ${DATA_ROOT}:/data
+      # Tdarr's cache, hidden. Tdarr's start owns what is in it by path, as
+      # root, so an entry swapped for a link there as it starts hands PUID
+      # whatever Tdarr mounts (docs/decisions.md, on DATA_ROOT's owners).
+      - ${CONFIG_ROOT}/.empty:/data/transcode:ro
     healthcheck:
       test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost:8989/ping"]
       interval: 120s
@@ -364,6 +391,8 @@ services:
     volumes:
       - ${CONFIG_ROOT}/radarr:/config
       - ${DATA_ROOT}:/data
+      # Tdarr's cache, hidden here as in Sonarr.
+      - ${CONFIG_ROOT}/.empty:/data/transcode:ro
     healthcheck:
       test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost:7878/ping"]
       interval: 120s
@@ -385,6 +414,8 @@ services:
     volumes:
       - ${CONFIG_ROOT}/lidarr:/config
       - ${DATA_ROOT}:/data
+      # Tdarr's cache, hidden here as in Sonarr.
+      - ${CONFIG_ROOT}/.empty:/data/transcode:ro
       # From 3.1.6 Lidarr loads any plugin under /config/plugins at every
       # start, code run as Lidarr with the whole of /data, and installs one
       # from any GitHub repository for whoever holds its key: Homarr,
@@ -417,6 +448,8 @@ services:
     volumes:
       - ${CONFIG_ROOT}/bookshelf:/config
       - ${DATA_ROOT}:/data
+      # Tdarr's cache, hidden here as in Sonarr.
+      - ${CONFIG_ROOT}/.empty:/data/transcode:ro
     healthcheck:
       test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost:8787/ping"]
       interval: 120s
@@ -497,12 +530,19 @@ services:
         condition: service_healthy
       dispatcharr-cache:
         condition: service_healthy
-    # Its init, which makes PUID's account (docker/init/01-user-setup.sh at
-    # v0.34.1), keeps Podman's other default capabilities. Those leave out
-    # NET_RAW, which would let it craft packets in the namespace, and the drop
-    # keeps it out should they change.
+    # Its init makes PUID's account (docker/init/01-user-setup.sh at
+    # v0.34.1), writes its key into /data, which PUID owns, starts nginx
+    # and uWSGI as that account and, at a stop, signals them, which is
+    # KILL's: without it a stop took 10 seconds rather than 3. FOWNER it
+    # never needed (docs/records.md, under capabilities).
     cap_drop:
-      - NET_RAW
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - KILL
+      - SETGID
+      - SETUID
     environment:
       <<: *dispatcharr-env
       PUID: ${PUID}

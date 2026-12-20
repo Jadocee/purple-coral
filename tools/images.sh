@@ -21,11 +21,11 @@
 # never replaced. A pull request into main builds what it would publish, so a
 # release that breaks a patch fails there.
 #
-# .env may set IMAGE_REGISTRY (ghcr.io/jadocee/estate unless it does, where CI
-# publishes, ghcr.io/ and the repository's name in lower case), and GHCR_USER
-# and GHCR_TOKEN, a token that reads packages and nothing else. With no token,
-# every image is built here. The token goes to podman login on stdin, never in
-# an argument.
+# .env may set IMAGE_REGISTRY (ghcr.io/jadocee/purple-coral unless it does,
+# where CI publishes, ghcr.io/ and the repository's name in lower case), and
+# GHCR_USER and GHCR_TOKEN, a token that reads packages and nothing else. With
+# no token, every image is built here. The token goes to podman login on stdin,
+# never in an argument.
 set -euo pipefail
 
 usage() { echo "usage: tools/images.sh <dir> [--list|--push|--build]" >&2; exit 2; }
@@ -47,11 +47,18 @@ if [[ "${mode}" == pull && $EUID -ne 0 ]]; then
   exit 1
 fi
 
-# The value .env gives a key, the last line's, as the stacks read it.
-env_value() { sed -n "s/^$1=//p" .env 2>/dev/null | tail -n1; }
+# The value .env gives a key, the last line's, as the stacks read it. None
+# without a .env, where every image is built.
+env_value() { [[ -f .env ]] || return 0; sed -n "s/^$1=//p" .env | tail -n1; }
 
 registry="${IMAGE_REGISTRY:-$(env_value IMAGE_REGISTRY)}"
-registry="${registry:-ghcr.io/jadocee/estate}"
+# A .env made before the repository was renamed names its old registry, where
+# CI has published nothing since, so every image would be built here.
+if [[ "${registry}" == ghcr.io/jadocee/estate ]]; then
+  echo "note: IMAGE_REGISTRY names the repository's old name, so ghcr.io/jadocee/purple-coral is read. Empty it in .env" >&2
+  registry=""
+fi
+registry="${registry:-ghcr.io/jadocee/purple-coral}"
 case "$(basename "${dir}")" in
   gateway|standby) platform=linux/arm64 ;;
   *) platform=linux/amd64 ;;

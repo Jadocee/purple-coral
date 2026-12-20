@@ -566,7 +566,7 @@ fi
 
 # Aurral's onboarding makes an administrator of whoever completes it first,
 # and until then its folder browser answers anyone (backend/routes/
-# onboarding.ts and filesystem.ts at v3.4.0). aurral.sh completes it on a
+# onboarding.ts and filesystem.ts at v3.4.1). aurral.sh completes it on a
 # one-off before Aurral serves. Its image has no cloudflared, so a share link
 # opens no tunnel past the gateway, and limits wrong passwords at its Subsonic
 # API (images/aurral). Its sources, security and Lidarr plugin are as aurral.sh
@@ -949,6 +949,68 @@ fi
 [[ "$(stat -c %d "${DATA_ROOT}/torrents")" == "$(stat -c %d "${DATA_ROOT}/media")" ]] \
   && pass "torrents/ and media/ share a filesystem: imports are hardlinks" \
   || bad "torrents/ and media/ are on different filesystems: every import is a copy"
+# CONFIG_ROOT and each folder above an app's are root's, and no app's folder
+# is a link, so no container can redirect another's mount (host-prep.sh, the
+# trees).
+if loose="$(media_dirs | CONFIG_ROOT="${CONFIG_ROOT}" PGID="${PGID}" python3 -I -c '
+import os, stat, sys
+root, gid = os.path.normpath(os.environ["CONFIG_ROOT"]), int(os.environ["PGID"])
+apps = {os.path.normpath(p) for p in sys.stdin.read().splitlines() if p.startswith(root + "/")}
+apps.add(root + "/.empty")
+above = {root}
+for d in apps:
+    while (d := os.path.dirname(d)) != root:
+        above.add(d)
+for path in sorted(above | apps):
+    try:
+        st = os.stat(path) if path == root else os.lstat(path)
+    except FileNotFoundError:
+        print(f"{path} is missing")
+        continue
+    if stat.S_ISLNK(st.st_mode):
+        print(f"{path} is a link")
+    elif not stat.S_ISDIR(st.st_mode):
+        print(f"{path} is not a folder")
+    elif path in above and (st.st_uid, st.st_gid, stat.S_IMODE(st.st_mode)) != (0, gid, 0o750):
+        print(f"{path} is {st.st_uid}:{st.st_gid} at {stat.S_IMODE(st.st_mode):o}, not 0:{gid} at 750")
+')" && [[ -z "${loose}" ]]; then
+  pass "CONFIG_ROOT and each folder above an app's are root's, and no app's folder is a link: no container can redirect another's mount"
+else
+  bad "the config tree is not as host-prep.sh leaves it, so a container may redirect another's mount: sudo make reload"
+  [[ -z "${loose}" ]] || printf '%s\n' "${loose}" | sed 's/^/      /'
+fi
+# DATA_ROOT, each folder below it that holds another and each folder below
+# those are root's, and none host-prep.sh makes is a link. A container's start
+# that gave one of them to PUID would let a container rename what is in it.
+if loose="$(media_dirs | DATA_ROOT="${DATA_ROOT}" PGID="${PGID}" python3 -I -c '
+import os, stat, sys
+root, gid = os.path.normpath(os.environ["DATA_ROOT"]), int(os.environ["PGID"])
+made = {os.path.normpath(p) for p in sys.stdin.read().splitlines() if p.startswith(root + "/")}
+holding = set()
+for d in made:
+    while (d := os.path.dirname(d)) != root:
+        holding.add(d)
+want = {d: 0o2775 for d in made if os.path.dirname(d) != root}
+want.update({d: 0o3775 for d in holding})
+want[root] = 0o2755
+for path in sorted(want.keys() | made):
+    try:
+        st = os.stat(path) if path == root else os.lstat(path)
+    except FileNotFoundError:
+        print(f"{path} is missing")
+        continue
+    if stat.S_ISLNK(st.st_mode):
+        print(f"{path} is a link")
+    elif not stat.S_ISDIR(st.st_mode):
+        print(f"{path} is not a folder")
+    elif path in want and (st.st_uid, st.st_gid, stat.S_IMODE(st.st_mode)) != (0, gid, want[path]):
+        print(f"{path} is {st.st_uid}:{st.st_gid} at {stat.S_IMODE(st.st_mode):o}, not 0:{gid} at {want[path]:o}")
+')" && [[ -z "${loose}" ]]; then
+  pass "DATA_ROOT and each folder in it that holds another are root's, and no folder host-prep.sh makes is a link: no container can redirect another's mount"
+else
+  bad "the data tree is not as host-prep.sh leaves it, so a container may redirect another's mount: sudo make reload"
+  [[ -z "${loose}" ]] || printf '%s\n' "${loose}" | sed 's/^/      /'
+fi
 
 # --- backups ------------------------------------------------------------------
 # A restore that stopped part-way leaves CONFIG_ROOT half restored, and

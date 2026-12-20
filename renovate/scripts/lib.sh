@@ -205,3 +205,31 @@ send_alert() {
 # prefix are not checked here. smoke.sh asks GitHub whether it is accepted.
 # shellcheck disable=SC2034  # read by validate.sh and smoke.sh
 RENOVATE_TOKEN_FORM='^(github_pat_|ghp_)[A-Za-z0-9_-]{8,}$'
+
+# The repository's name as GitHub gives it now, asked of the API at $1 with
+# the token in a header on curl's standard input, never on its command line.
+# Nothing should GitHub not answer or not know it. A renamed repository's old
+# name answers 301, to the repository's number, which curl follows here.
+repository_now() {
+  printf 'header = "Authorization: Bearer %s"\n' "${RENOVATE_TOKEN}" |
+    curl -K - -sSL -m 20 -H 'Accept: application/vnd.github+json' \
+      -H 'X-GitHub-Api-Version: 2022-11-28' "$1/repos/${RENOVATE_REPOSITORY}" 2>/dev/null |
+    python3 -I -c 'import json, re, sys
+name = json.load(sys.stdin).get("full_name") or ""
+if re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", name):
+    print(name)' 2>/dev/null || true
+}
+
+# Renovate stops at a renamed repository's old name, and the scan would take
+# GitHub's answer that it moved for its list. So a run, a refresh and a scan
+# go on under the name GitHub gives now, and say so, while smoke.sh fails
+# until .env names it: the old name redirects only until another repository
+# takes it.
+follow_rename() {
+  local now
+  now="$(repository_now "$1")"
+  if [[ -n "${now}" && "${now,,}" != "${RENOVATE_REPOSITORY,,}" ]]; then
+    echo "GitHub has renamed ${RENOVATE_REPOSITORY} to ${now}, which this follows: set RENOVATE_REPOSITORY=${now} in .env." >&2
+    RENOVATE_REPOSITORY="${now}"
+  fi
+}

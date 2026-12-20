@@ -173,6 +173,22 @@ PUT
          return 1 ;;
     esac
   }
+  # A file below CONFIG_ROOT, as root reads it. An app's account owns all
+  # below its folder, so it could put a link or a FIFO there: the file is read
+  # as ../tools/nofollow.py reads a container's.
+  held_file() {
+    as_root python3 -I -B - "${ROOT}/../tools" "${CONFIG_ROOT}" "$1" <<'HELD'
+import sys
+tools, root, rel = sys.argv[1:4]
+sys.path.insert(0, tools)
+import nofollow
+try:
+    data = nofollow.read(root, *rel.split("/"))
+except OSError as exc:
+    sys.exit("%s/%s could not be read: %s. Nothing was adopted from it." % (root, rel, exc.strerror))
+sys.stdout.buffer.write(data)
+HELD
+  }
 
   local app key file existing held
   for pair in sonarr:SONARR_API_KEY radarr:RADARR_API_KEY prowlarr:PROWLARR_API_KEY \
@@ -182,7 +198,7 @@ PUT
     file="${CONFIG_ROOT}/${app}/config.xml"
     held="$(state '[ -e "$1" ]' "${file}")" || return 1
     if [[ "${held}" == yes ]]; then
-      existing="$(as_root cat "${file}" | python3 -c 'import re,sys; m=re.search(r"<ApiKey>([0-9a-f]{32})</ApiKey>", sys.stdin.read()); print(m.group(1) if m else "")')"
+      existing="$(held_file "${app}/config.xml" | python3 -I -c 'import re,sys; m=re.search(r"<ApiKey>([0-9a-f]{32})</ApiKey>", sys.stdin.read()); print(m.group(1) if m else "")')" || return 1
       if [[ -z "${existing}" ]]; then
         echo "${file} exists and holds no API key this can adopt. Set ${key} by hand." >&2
         return 1
@@ -217,7 +233,7 @@ PUT
     if [[ "${held}" == yes ]]; then
       # Where qBittorrent reads it, as seed.sh does: [WebUI]'s APIKey, or in a
       # file 5.3.0 has not yet moved, [Preferences]' WebUI\APIKey if present.
-      existing="$(as_root cat "${file}" | python3 -c '
+      existing="$(held_file qbittorrent/qBittorrent/qBittorrent.conf | python3 -I -c '
 import re, sys
 section, keys = None, {}
 for line in sys.stdin.read().splitlines():
@@ -317,7 +333,7 @@ print(key if re.fullmatch(r"qbt_[A-Za-z0-9]{28}", key) else "")')" || return 1
     [[ -z "${!key:-}" ]] || continue
     held="$(state '[ -e "$1" ]' "${file}")" || return 1
     if [[ "${held}" == yes ]]; then
-      existing="$(as_root cat "${file}" | python3 -c '
+      existing="$(held_file sabnzbd/sabnzbd.ini | python3 -I -c '
 import re, sys
 m = re.search(r"^%s = ([0-9a-f]{32})[ \t]*$" % sys.argv[1], sys.stdin.read(), re.M)
 print(m.group(1) if m else "")' "${app}")" || return 1

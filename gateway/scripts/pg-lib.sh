@@ -10,6 +10,18 @@ pg_image() {
     "${ROOT}/stacks/identity.yaml" | head -n1
 }
 
+# The capabilities stacks/identity.yaml adds back to Authentik's Postgres,
+# joined for podman run's --cap-add. Each run here of that image drops the
+# rest as the service does, so neither can hold more than the other.
+pg_caps() {
+  awk '
+    /^  [a-z]/ { svc = ($1 == "authentik-postgres:") }
+    svc && /^    cap_add:/ { list = 1; next }
+    list && /^      - [A-Z_]+$/ { printf "%s%s", sep, $2; sep = ","; next }
+    list { exit }
+  ' "${ROOT}/stacks/identity.yaml"
+}
+
 # Over TCP, never the socket. On an empty volume the entrypoint runs initdb,
 # then a temporary server that listens on the socket alone, creates the
 # database and stops with a fast shutdown before the real server starts

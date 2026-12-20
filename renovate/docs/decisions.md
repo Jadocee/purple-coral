@@ -175,6 +175,31 @@ environment for the length of one run.
 - Write the value into `compose.yaml`, which puts it in git.
 - Pass it as an argument, which puts it in `/proc/<pid>/cmdline`.
 
+### A renamed repository is followed under its new name (2026-12-19)
+
+Each run, status refresh and scan asks GitHub for the repository `.env`
+names, then goes on under the name GitHub gives back and says so in the
+journal (`scripts/lib.sh`, `follow_rename`). `make smoke` fails until
+`.env` names it.
+
+**Why.**
+
+- GitHub redirects a renamed repository's old name, but Renovate stops at
+  it as renamed. A rename would stop every Monday run until `.env` changed.
+- Under the old name the refresh put GitHub's 301 on the dashboard in place
+  of the proposals, and the scan took GitHub's answer that the repository
+  had moved for its list of images, and scanned nothing.
+- The old name redirects only until another repository takes it. The runs
+  would then reach that one, should the token reach it, so the smoke test
+  fails while `.env` names the old one.
+
+**Do not:**
+
+- Rewrite `.env` from a script. It is the operator's file.
+- Follow the redirect with curl's `-L` in each call alone. Renovate itself
+  would still stop.
+- Pass the smoke test while the two names differ.
+
 ### Its clone in memory (2026-11-19)
 
 Renovate's clone sits on a tmpfs of 256 MiB, mode 1777, at

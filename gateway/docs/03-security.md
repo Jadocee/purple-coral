@@ -1253,27 +1253,26 @@ until the next boot. The Proxmox host gets the same file through
 
 Every container runs with `no-new-privileges`, and none holds `NET_RAW`, the
 capability that crafts packets on every network a container shares. Podman's
-default set leaves it out besides. The exception is wg-easy, which adds it
-because its legacy iptables opens a raw socket in the host's namespace
-(docs/decisions.md, wg-easy adds `NET_ADMIN` and `NET_RAW` alone).
+default set leaves it out besides.
 
-Traefik, Dozzle and the main `docker-socket-proxy` drop every capability,
-Traefik keeping `NET_BIND_SERVICE` for 80 and 443. So do the other two socket
-proxies, Homepage, Uptime Kuma, the DDNS updater, security.txt and
-adguardhome-sync. AdGuard Home, Unbound, CrowdSec, Vector, Postgres and
-`config-render` run as root on the rest of Podman's default set, which their
-entrypoints use. That set also lacks Docker's `MKNOD` and `AUDIT_WRITE`.
-Authentik and Squid run unprivileged. `make validate` holds the rule service by
-service (docs/decisions.md, Every service drops `NET_RAW`, and three drop every
-capability). The runs are in docs/records.md, under Capabilities dropped.
+Every service drops every capability and adds back what a run of its start
+showed it needs. Traefik and AdGuard Home keep `NET_BIND_SERVICE` alone.
+Unbound keeps it with `SETGID` and `SETUID`, to become its own user. Authentik's
+Postgres keeps the five its entrypoint uses to give the cluster to `postgres`,
+and `config-render` keeps `DAC_OVERRIDE`, to write into the operator's checkout.
+wg-easy keeps `NET_ADMIN` alone, for `wg0` in the host's namespace, as its hooks
+run no iptables (docs/decisions.md, wg-easy drops every capability but
+`NET_ADMIN`). CrowdSec and Vector run as root with none, and Authentik and Squid
+run unprivileged. `make validate` holds each service to its set
+(docs/decisions.md, Every service drops every capability). The runs are in
+docs/records.md, under Capabilities at each root start.
 
 Every container also has a PID limit of 2048, its processes and threads
 together. A fork bomb or a thread leak in one stops there, rather than at the
 Pi's own limit, where sshd, systemd and DNS could start nothing more.
 `make validate` holds it on every service, and `gateway-health.timer` names any
 container past `HEALTH_PIDS_PCT`, 75 per cent, of its limit (docs/decisions.md,
-Every service has a PID limit of 2048, and docs/records.md, under Capabilities
-dropped).
+Every service has a PID limit of 2048).
 
 ## Authenticating services on the Proxmox host
 

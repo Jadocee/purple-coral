@@ -199,13 +199,14 @@ grows. `df -h /srv/backup` shows how much is left.
 
 A disk that already holds a library worth keeping, on ext4 or XFS, needs no
 formatting. Label its filesystem `media` (`e2label`, or `xfs_admin -L`), and
-the step mounts it as it is, with a filesystem labelled `backup` beside it if
-the disk has one. Without one, `BACKUP_DEST` stays on the VM's own disk. Then
-rearrange the library's tree as docs/05-operations.md describes. Any other
-disk that is not blank is refused untouched, with a list of what it holds. On
-NTFS or exFAT a library cannot serve: copy it off, start the disk blank and
-copy it back. Starting it blank erases it: `wipefs -a` on each of its
-partitions, then on the disk.
+the step mounts it as it is, with a filesystem labelled `backup` beside it
+if the disk has one. Without one, `BACKUP_DEST` stays on the VM's own disk.
+Then, with `sudo`, move what it holds into the folders the `host` step makes
+under `media/`: `DATA_ROOT` is root's, so nothing else can take an entry out
+of it (docs/decisions.md). Any other disk that is not blank is refused
+untouched, with a list of what it holds. On NTFS or exFAT a library cannot
+serve: copy it off, start the disk blank and copy it back. Starting it blank
+erases it: `wipefs -a` on each of its partitions, then on the disk.
 
 The host still sees the physical disk, so it goes on watching its
 S.M.A.R.T. health in the same **Disks** list. Its notifications report a

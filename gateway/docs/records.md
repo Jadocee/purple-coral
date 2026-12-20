@@ -486,6 +486,30 @@ trixie-backports, Go's module proxy and its checksum database: 17 of 17.
   module proxy through a proxy of its own, whose certificate its Podman settings
   gave the build.
 
+### The tests' Debian image (2026-12-19)
+
+`debian:trixie`'s build of 2026-12-18, Debian 13.8 with 78 packages, in place
+of that of 2026-11-23, taken before the three days the estate waits. It is the
+image of each test below, of `tools/go/Containerfile` and of the sandbox's box.
+It moves glibc from 2.41-12+deb13u5 to 2.41-12+deb13u6, OpenSSL's library from
+3.5.9-1~deb13u1 to 3.5.10-1~deb13u1, zstd's to 1.5.7+dfsg-1+deb13u1, and
+`login.defs` and `passwd` from 1:4.17.4-2 to 1:4.17.5-0+deb13u1. Each test ran
+under Podman 4.9.3 on this build:
+
+- `tests/sudo-rs.sh`: 94 of 94.
+- `tests/ssh.sh`: 123 of 123.
+- `tests/host-health.sh`: 34 of 34.
+- `tests/proxmox-host.sh`: 240 of 240.
+- `tests/proxmox-vm.sh --quick`: 69 of 69.
+- `tests/data-disk.sh`: 58 passed, 0 failed and 1 skipped, as before.
+- `tests/media-vm.sh`: 88 passed, 0 failed and 0 skipped, DKMS building
+  NVIDIA's module for trixie's kernel.
+- `tests/age.sh`: 17 of 17, age built afresh at its pin.
+- `tests/sandbox.sh build`: the box's image, with every package
+  `tools/host-packages.txt` names and age at its pin.
+
+Not run: `tests/proxmox-vm.sh` whole, which boots each VM under QEMU.
+
 ### Debian's floors (2026-12-04)
 
 `tools/estate.py floors` against trixie, its point updates and its security
@@ -677,6 +701,19 @@ under the units of the stacks before the change and after it.
 - Not run: the Pi.
 
 ## The network and the firewall
+
+### The order check's caches (2026-12-19)
+
+`validate.sh`'s check of the firewall's rule order, before and after it kept
+each rule's parsed addresses, ports and coverage for every packet that asks,
+on the fixtures' rendered `gateway.nft`:
+
+- The check took 4.5 to 5.4 seconds before and 1.5 to 2.2 after, on this
+  host.
+- Both gave the same output, byte for byte, on the file as rendered and on 12
+  mutations of it: rules deleted, drops turned to accepts, an accept put first
+  and a chain's policy turned to accept. Eight of them failed it.
+- Not run: on the Pi.
 
 ### The rendered firewall, walked in namespaces (2026-12-03)
 
@@ -1654,17 +1691,62 @@ requests, twice, and the CPU is Traefik's own.
   uncompressed.
 - Not run: the Pi, HTTP/3, or an answer under Traefik's 1,024-byte minimum.
 
-### Capabilities dropped (2026-11-16)
+### Capabilities at each root start (2026-12-19)
 
-- Traefik v3.7.19 with every capability dropped but `NET_BIND_SERVICE` answered
-  its 25 probes as with Docker's default set: the plugin, routers, compression,
-  bans, AppSec, forged headers and the access log.
-- The socket proxy v0.5.0 answered alike with every capability dropped, and on a
-  read-only root once `/tmp` and `/run` were tmpfs.
-- AdGuard Home, Postgres 18, CrowdSec, Unbound and Vector passed their health
-  checks with `NET_RAW` dropped.
-- wg-easy keeps `NET_RAW`, as its image links `iptables` to `iptables-legacy`.
-- Not run: on the Pi or arm64.
+Each pinned image under Podman 4.9.3 with `ALL` dropped and the set its stack
+now adds, beside a run with the engine's set:
+
+- Unbound 1.26.3 on `unbound.conf` with `NET_BIND_SERVICE`, `SETGID` and
+  `SETUID` answered `alive.gw-health` as `unbound`, with no effective
+  capability, and logged as with the engine's set. Without `SETGID` and
+  `SETUID` it stopped, unable to set its group, and without
+  `NET_BIND_SERVICE` it could not bind 53.
+- AdGuard Home v1.0.2 with `NET_BIND_SERVICE` alone completed its wizard,
+  bound 53, answered, passed its health check and restarted, its log as with
+  the engine's set but for timings and addresses.
+- Postgres 19.0 through `start.sh` with `CHOWN`, `DAC_OVERRIDE`, `FOWNER`,
+  `SETGID` and `SETUID` made a cluster, kept a row through a restart and ran as
+  `postgres` with none, and `start.sh` refused to make an empty cluster beside
+  one of 18, as with `DAC_READ_SEARCH` in its place. Without `CHOWN` the first
+  start failed, and without `SETGID` it could not become `postgres`. Without
+  either DAC capability the restart failed at the entrypoint's `find`, and
+  `start.sh` did not see the cluster of 18. Without `FOWNER` each start logged
+  two failed `chmod`s.
+- CrowdSec v1.8.3 through `start.sh` with none, on fresh volumes with the
+  Central API off, brought up its LAPI with both bouncers, answered AppSec's
+  probe of `/.env` with 403, parsed three lines of a root-owned `access.log` at
+  mode 600 and restarted.
+- Vector 0.64.0 with none, on the fixture's render, archived three lines of a
+  root-owned `access.log` at mode 600 and kept its checkpoints.
+- `config-render` with `DAC_OVERRIDE` alone rendered 29 files and pruned one
+  into a checkout that uid 1000 owns, as with the engine's set. With none it
+  could not write `config/rendered/crowdsec`.
+- Authentik 2026.11.1 and Squid 7.2 ran as 1000 and 584792 with no permitted
+  or effective capability under either set.
+- wg-easy 15.5.0 on wireguard-go, as this kernel has no WireGuard, in a
+  namespace of its own: with `ALL` dropped and `NET_ADMIN` alone, its hooks
+  emptied as `wg-easy-config.sh` leaves them, it brought `wg0` up, answered its
+  API, handshook with a peer made through that API, which reached the UI
+  through the tunnel, and restarted. With the engine's set, `NET_ADMIN`
+  and `NET_RAW`, and with `ALL` dropped for those two, its seeded hooks applied
+  their iptables rules too. With the seeded hooks and `NET_ADMIN` alone, legacy
+  iptables could not open the `nat` table and wg-easy exited.
+- On 2026-11-16, Traefik v3.7.19 with every capability dropped but
+  `NET_BIND_SERVICE` answered its 25 probes as with Docker's default set, and
+  the socket proxy v0.5.0 answered alike with none, on a read-only root once
+  `/tmp` and `/run` were tmpfs.
+- `validate.sh` failed a model with a capability taken from Unbound,
+  `SYS_ADMIN` added to Vector, CrowdSec back on the engine's set and
+  `SYS_MODULE` added to wg-easy, each by name.
+- The one-shot servers on Postgres 19.0, with `ALL` dropped and the five
+  `pg_caps` reads from the stack: the drill's throwaway made a cluster on an
+  empty volume, took a replay as `postgres` and restarted. `pg-upgrade.sh`'s
+  new cluster, in a subdirectory with its password from a file at mode 400,
+  took the replay and `vacuumdb`. Its old cluster started on that data. Each
+  stopped with status 0.
+- Not run: on the Pi or arm64, AdGuard's answers through Unbound, CrowdSec's
+  Central API or Authentik's or Squid's whole start. Nor wg-easy on the kernel's
+  WireGuard or in the host's namespace, or a whole `pg-upgrade.sh` from 18.
 
 ### The routes the apps keep to themselves (2026-12-02)
 
@@ -2005,7 +2087,7 @@ while no Vector ran were not archived, the limit `docker_logs` has.
   archive once for each of Vector's repeated asks: 85 times at 0.59.0, 128 at
   0.60.0 and 69 in the run that proved the fix. With it, once.
 
-### Squid (2026-12-14)
+### Squid (2026-12-19)
 
 - In an isolated box (`tests/sandbox.sh up gateway --isolated --images`),
   Podman 5.4.2 and netavark 1.14.0 with its nftables driver, the box's `eth0`
@@ -2024,17 +2106,26 @@ while no Vector ran were not archived, the limit `docker_logs` has.
 - Not run: the firewall step itself under a running Squid, AdGuard loading
   the filters step's lists while Squid asks it and 172.28.0.12 on the Pi.
 
-- The tag's build of 2026-12-13 against the pin's of 2026-12-11, under Podman
-  4.9.3, taken before the three days the estate waits. Of 5,352 files, only
-  the chisel manifest and the package list changed size. They move Ubuntu's
-  GCC runtime, `gcc-16-base`, `libgcc-s1` and `libstdc++6`, from
-  16-20260322-1ubuntu1 to 16-20260322-1ubuntu1.1. Squid itself was not run.
+- The tag's build of 2026-12-19 against the pin's of 2026-12-17, under Podman
+  4.9.3, taken before the three days the estate waits. Of 5,352 files in the
+  amd64 build and 5,357 in the Pi's arm64 build, 82 changed in each and none
+  was added or removed. They move Perl from 5.40.1-7ubuntu0.6 to
+  5.40.1-7ubuntu0.7, `libtdb1` from 2:1.4.14+samba4.23.6+dfsg-1ubuntu2.4 to
+  2:1.4.14+samba4.23.6+dfsg-1ubuntu2.8 and Pebble from v1.33.4 to v1.33.5. No
+  file of Squid's changed, and both are Squid 7.7.
+- In each amd64 build, `squid-gnutls -k parse` read the `gateway.conf`
+  rendered from `tests/fixtures/gateway.env`, exited 0 and printed the same
+  five warnings. Under Pebble, with `PEBBLE_VERBOSE`, no capability,
+  `no_new_privs` and 2048 PIDs, the new build started Squid 7.7 as
+  `_daemon_`, accepting on port 3128, and stopped with exit 0. Not run: a
+  request through it, or the arm64 build, which this machine cannot run.
 - On 2026-12-02, with its logs on stderr, on Docker 29.9.2, each request's line
   reached the container's log once and Pebble's restart repeated none. Squid's
   stop lines arrived once. `cache-report.sh` read its copy.
 - On 2026-12-02, `log-prune.sh`, on a scratch archive in Sydney's zone at 14
   days, kept today's directory and the 14 before it, and removed the day a
   repeat had written to again, which the old `find` kept.
+
 ### Uptime Kuma 2.5.13 (2026-12-06)
 
 Built as `images/uptime-kuma` builds it, under Podman 4.9.3, the image held no
@@ -2170,6 +2261,53 @@ acquisition, and stand-ins on loopback for the Central API and
 - Not run: the Central API and the console themselves, or a Pi.
 
 ## Backups and checks
+
+### Root's reads of the containers' volumes (2026-12-19)
+
+`../tools/nofollow.py`, and the Python of each script that opens a volume's file
+as root, cut out and run as root against scratch folders, before the change and
+after it. Each ran in a container of the sandbox's Debian 13 image, with Python
+3.13.5, SQLite 3.46.1, coreutils 9.7 and logrotate 3.22.0, as did logrotate's
+rotation of Traefik's log and `log-prune.sh`.
+
+- `nofollow.py` read a regular file and refused a link, a folder on the way that
+  was a link, a FIFO, a link to `/dev/zero`, a folder and a file of 64 MiB and a
+  byte, each within a millisecond. A link at a database's journal or WAL failed
+  SQLite's query and left the file it named as it was. A link put at the
+  database, or another database renamed there, after the check and before
+  SQLite connected, was refused with nothing read. A socket swapped for a link
+  after the check was still the one reached.
+- `heartbeat.sh`, with Kuma's newest row an hour old: a link at `kuma.db` to
+  another database read that one's, 5 seconds old, and a FIFO held the read
+  until it was killed at 8 seconds. After, both were refused at once, which the
+  heartbeat reports as Kuma's database unread.
+- `backup.sh`: a link at `crowdsec.db` to another app's database put that
+  database's rows in the snapshot. After, the snapshot failed naming the link,
+  with nothing copied. A FIFO there, which the backup passed over as no
+  database before, now fails it as not a regular file.
+- `wg-easy-config.sh`: `--check` read another database through a link, and
+  `empty_hooks` read another database's hooks through one, stopped wg-easy and
+  emptied them there. After, each failed naming the link, the other database as
+  it was, and a FIFO at `wg-easy.db`, passed over before, failed `empty_hooks`
+  too. Its own database's hooks were emptied, and a second run left them.
+- `wg-easy-totp.sh`: a link to a database with admin's TOTP off read as off, and
+  a FIFO held it until it was killed. After, both were refused.
+- `smoke.sh`'s Dozzle check, with stand-ins for the proxy and for Podman: a link
+  at the proxy's socket to Podman's sent all 23 requests there, the stop,
+  restart, exec and attach among them. After, the check failed unprobed, and
+  Podman's stand-in took none. Through the proxy's own socket, both versions
+  sent all 23 to the proxy.
+- `host-prep.sh`'s request file, with the waker's account swapping a link to a
+  host file in as each was made, in two runs of 20 seconds: `install` set that
+  file to 0600 in both, 13 times in 4,900 runs and 6 in 5,132. Made by its
+  descriptor, the file was swapped 1,280 and 1,358 times and the host file
+  stayed at 0644. A link already at the name was left, and a missing file was
+  made nobody's at 0600.
+- logrotate skipped a link at Traefik's log, failed on a link at `access.log.1`
+  and refused a FIFO there in 4 ms. `log-prune.sh` removed a link in the archive
+  as a link and kept what it named.
+
+Not run: on the Pi, or in the sandbox's gateway box against its containers.
 
 ### Alpine 3.25.0 (2026-12-04)
 

@@ -10,7 +10,7 @@ a user and enable SSH with a public key rather than a password. Then, over SSH:
 
 ```bash
 sudo mkdir -p /opt/selfhost && sudo chown $USER: /opt/selfhost
-git clone https://github.com/Jadocee/Estate.git /opt/selfhost   # the whole estate, of which the Pi's part is gateway/
+git clone https://github.com/Jadocee/purple-coral.git /opt/selfhost   # the whole estate, of which the Pi's part is gateway/
 cd /opt/selfhost/gateway
 make setup
 ```
@@ -1882,22 +1882,17 @@ make pg-upgrade DROP_OLD=1
    other's records. To turn it off, empty both lines and `make reload`. The
    record stays as the updater last left it.
 
-   **Check `acme.json` after first issuance.** Every router asks for the same
-   `${DOMAIN}` and `*.${DOMAIN}` pair, so ACME should deduplicate them into a
-   single wildcard certificate:
-
-   ```bash
-   sudo podman exec gw-traefik cat /var/lib/traefik/acme.json |
-     python3 -c 'import json,sys; d=json.load(sys.stdin);
-     print([c["domain"] for c in d["letsencrypt"]["Certificates"]])'
-   ```
-
-   One entry with `{"main": "<domain>", "sans": ["*.<domain>"]}` is correct. A
-   list with one entry per hostname means a router lost its `domains` block:
-   `make validate` fails on that, so it should not be reachable.
-7. **Confirm the host bouncer enforces**: see docs/03-security.md. A bouncer
-   that registered but is not banning is indistinguishable from one that works
-   until the day it matters.
+   **The certificate**: nothing to check by hand. Every router asks for the
+   same `${DOMAIN}` and `*.${DOMAIN}` pair, so ACME issues one wildcard.
+   `make smoke` reads `acme.json` and fails unless it holds that certificate
+   alone, since one per hostname would publish the service map to Certificate
+   Transparency. `make validate` fails a router without its `domains` block,
+   which is how one would be ordered.
+7. **The host bouncer**: nothing to check by hand. A bouncer that registered
+   but does not ban looks like one that works until the day it matters, so
+   `make smoke` bans an address no client holds for two minutes and checks
+   that the kernel drops a datagram forged from it (docs/03-security.md,
+   "Beyond HTTP: the host bouncer").
 8. **Uptime Kuma** at `https://status.<domain>`, past Authentik, then its own
    login: `admin` and `UPTIME_KUMA_PASSWORD`. Nothing needs setting. Every
    monitor is already there, grouped. Add one in `config/templates/uptime-kuma`,

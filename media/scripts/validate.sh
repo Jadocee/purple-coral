@@ -1779,7 +1779,7 @@ invariants() {
   NETWORKS="$(printf '%s\n' "${MEDIA_NETWORKS[@]}")" VM_MEDIA_HOST="${VM_MEDIA_HOST:-}" \
     PI_LAN_IP="${PI_LAN_IP:-}" DNS_SERVERS="${DNS_SERVERS:-}" \
     DATA_ROOT="${DATA_ROOT:-}" CONFIG_ROOT="${CONFIG_ROOT:-}" TUNNELLED="${MEDIA_TUNNELLED[*]}" UMASK="${UMASK:-}" DOMAIN="${DOMAIN:-}" \
-    python3 - "$1" config/templates/nftables/media.nft.tmpl \
+    MEDIA_DIRS="$(media_dirs)" python3 - "$1" config/templates/nftables/media.nft.tmpl \
     "${work}/nft.json" <<'INVARIANTS'
 import ipaddress, json, os, re, sys
 
@@ -1882,6 +1882,19 @@ else:
     if "jsdelivr" in re.sub(r"(?m)(^|\s)#.*$", r"\1", declaration).lower():
         fail("config/static/homarr/dashboard.yaml names jsDelivr outside its comments")
 
+# What each service adds back after dropping ALL, each set found by a run of
+# its start with every other capability gone (docs/decisions.md, its row).
+# Every other service adds none.
+LSIO = {"CHOWN", "DAC_OVERRIDE", "FOWNER", "KILL", "SETGID", "SETUID"}
+HELD = {name: LSIO for name in ("bazarr", "bookshelf", "jellyfin", "lidarr", "prowlarr", "qbittorrent", "radarr",
+                                "sabnzbd", "sonarr")}
+HELD.update({
+    "dispatcharr": {"CHOWN", "DAC_OVERRIDE", "KILL", "SETGID", "SETUID"},
+    "gluetun": {"NET_ADMIN", "NET_BIND_SERVICE"},
+    "homarr": {"CHOWN", "DAC_OVERRIDE", "SETGID", "SETUID"},
+    "profilarr": {"CHOWN", "DAC_OVERRIDE", "SETGID", "SETUID"},
+    "tdarr": {"CHOWN", "DAC_OVERRIDE", "KILL", "SETGID", "SETUID"},
+})
 for name, s in sorted(services.items()):
     where = f"service {name}"
     mode = s.get("network_mode")
@@ -1899,18 +1912,18 @@ for name, s in sorted(services.items()):
              " process the VM can start")
     if s.get("privileged"):
         fail(f"{where} is privileged")
-    # NET_RAW crafts packets on any network a container shares, gluetun's
-    # namespace among them. Podman's defaults leave it out, Docker's held it,
-    # and a drop keeps it out whatever they hold. A name is read in any
+    # Every service drops ALL and adds back exactly what HELD names, so
+    # NET_RAW, which crafts packets on any network a container shares,
+    # gluetun's namespace among them, is never held. A name is read in any
     # case, with or without CAP_.
     caps = {key: {c.upper().removeprefix("CAP_") for c in s.get(key) or []} for key in ("cap_drop", "cap_add")}
-    if name != "gluetun" and not caps["cap_drop"] & {"ALL", "NET_RAW"}:
-        fail(f"{where} keeps NET_RAW wherever its runtime's defaults hold it: it could craft packets on every network"
-             " it shares: drop ALL, or NET_RAW")
-    for c in sorted(caps["cap_add"] & {"NET_RAW", "NET_ADMIN", "SYS_ADMIN", "SYS_MODULE", "SYS_PTRACE", "SYS_RAWIO", "ALL"}):
-        if (name, c) != ("gluetun", "NET_ADMIN"):
-            fail(f"{where} adds {c}: a compromised container could reach past itself, into the network or the host."
-                 " gluetun's NET_ADMIN, for its firewall, is the one such grant")
+    if "ALL" not in caps["cap_drop"]:
+        fail(f"{where} keeps its runtime's default capabilities: drop ALL, and add back what a run of its start"
+             " shows it needs")
+    for c in sorted(caps["cap_add"] - HELD.get(name, set())):
+        fail(f"{where} adds {c}, which no run of its start has needed")
+    for c in sorted(HELD.get(name, set()) - caps["cap_add"]):
+        fail(f"{where} does not add {c}, which its start needs")
     # An exact release names its version whole: major.minor.patch, or
     # major.minor for Postgres, and for Jellyfin from 12, whose releases have
     # two parts. A shorter tag (alpine:3.25, gluetun:v3) is an alias that moves
@@ -2147,14 +2160,25 @@ for path, target, what in ((KEY_FILE, KEY_TARGET, "its key"), (PSK_FILE, PSK_TAR
             or (kb[0].get("bind") or {}).get("create_host_path") is not False:
         fail(f"gluetun does not bind {path} read-only at {target} with create_host_path: false. host-prep.sh"
              f" writes {what} there, and a missing one must stop gluetun, never stand in as an empty directory")
+# Its server list, the provider's servers and their keys, which choose where
+# the tunnel goes, is in a folder host-prep.sh gives root alone, outside
+# CONFIG_ROOT, whose folders the stack's account owns: gluetun holds no DAC
+# capability to read any other.
+LIST_DIR = "/var/lib/selfhost-media/gluetun"
+lb = [v for v in gluetun.get("volumes") or [] if v.get("target") == "/gluetun"]
+if len(lb) != 1 or lb[0].get("type") != "bind" or lb[0].get("source") != LIST_DIR \
+        or (lb[0].get("bind") or {}).get("create_host_path") is not False:
+    fail(f"gluetun does not bind {LIST_DIR} at /gluetun with create_host_path: false. host-prep.sh makes it root's,"
+         " and gluetun, with no DAC capability, could read no folder of the stack's account")
 secret_values = {k: os.environ.get(k, "").strip() for k in ("WIREGUARD_PRIVATE_KEY", "WIREGUARD_PRESHARED_KEY")}
 for name, s in sorted(services.items()):
     if name != "gluetun":
         for v in s.get("volumes") or []:
             source = os.path.normpath(v.get("source") or "") if v.get("type") == "bind" else ""
-            for path in (KEY_FILE, PSK_FILE):
-                if source and (source == path or path.startswith(source.rstrip("/") + "/")):
-                    fail(f"service {name} mounts {path}, gluetun's, or a directory above it: gluetun alone may")
+            for path in (KEY_FILE, PSK_FILE, LIST_DIR):
+                if source and (source == path or path.startswith(source.rstrip("/") + "/")
+                               or source.startswith(path + "/")):
+                    fail(f"service {name} mounts {source}, which reaches {path}, gluetun's: gluetun alone may")
         if any((ref.split(":")[1] if ref.startswith("container:") else ref.split(":")[0]) in ("gluetun", "media-gluetun")
                for ref in s.get("volumes_from") or []):
             fail(f"service {name} takes gluetun's mounts by volumes_from, and with them its keys")
@@ -2279,6 +2303,74 @@ if "lidarr" in services:
             or os.path.normpath(plugins[0].get("source") or "") != os.path.normpath(empty):
         fail("lidarr does not bind CONFIG_ROOT/.empty read-only at /config/plugins: it would install a plugin from"
              " GitHub for whoever holds LIDARR_API_KEY, and run it as Lidarr, with all of DATA_ROOT, at its next start")
+# The config tree. host-prep.sh keeps CONFIG_ROOT and each folder above an
+# app's root's, so no container can put a link in place of a folder another
+# mounts. config-render alone mounts one of those, rendered, and writes as
+# PUID within the folders host-prep.sh makes there, one for each tree.
+config_root = os.path.normpath(os.environ["CONFIG_ROOT"])
+made = {os.path.normpath(d) for d in os.environ["MEDIA_DIRS"].splitlines() if within(d, config_root)}
+above = {config_root}
+for d in made:
+    while (d := os.path.dirname(d)) != config_root and within(d, config_root):
+        above.add(d)
+rendered = os.path.join(config_root, "rendered")
+for name in sorted(services):
+    for source, target, _ in sorted(binds(name)):
+        source = os.path.normpath(source)
+        if not within(source, config_root) or (name, source) == ("config-render", rendered):
+            continue
+        if source in above:
+            fail(f"{name} mounts {source} at {target}, which root keeps above the apps' folders: it could put"
+                 " a link in place of a folder another service mounts")
+        elif os.path.dirname(source) not in above:
+            fail(f"{name} mounts {source} at {target}, in a folder the stack's account owns, where a container"
+                 " could put a link in its place: mount a folder whose parent host-prep.sh keeps root's")
+if "config-render" in services:
+    trees = set(str((services["config-render"].get("environment") or {}).get("RENDER_TREES") or "").split())
+    folders = {os.path.basename(d) for d in made if os.path.dirname(d) == rendered}
+    if trees != folders:
+        fail(f"config-render renders {', '.join(sorted(trees)) or 'nothing'}, and media_dirs makes rendered/"
+             f"{', rendered/'.join(sorted(folders))}: it can make no folder in rendered, which is root's")
+# The data tree. host-prep.sh keeps DATA_ROOT, each folder in it that holds
+# one media_dirs names and each folder below those root's, so no container
+# can rename a folder it makes. Below one, where the apps write, a container
+# could.
+data_dirs = {os.path.normpath(d) for d in os.environ["MEDIA_DIRS"].splitlines() if within(d, data_root)}
+holding = {os.path.normpath(data_root)}
+for d in data_dirs:
+    while (d := os.path.dirname(d)) != os.path.normpath(data_root) and within(d, data_root):
+        holding.add(d)
+for name in sorted(services):
+    for source, target, _ in sorted(binds(name)):
+        source = os.path.normpath(source)
+        if not within(source, data_root) or source in data_dirs | holding:
+            continue
+        if os.path.dirname(source) in holding:
+            fail(f"{name} mounts {named(source)} at {target}, which media_dirs does not name, so host-prep.sh"
+                 " neither makes it nor keeps it root's: name it in media_dirs")
+        else:
+            fail(f"{name} mounts {named(source)} at {target}, in a folder the apps write, where a container could"
+                 " put a link in its place: mount a folder media_dirs names, or one that holds one")
+# Tdarr's start owns each entry under /temp by path, as root, with
+# find -exec chown (/etc/cont-init.d/01-setup-perms at 3.14.00), and a chown
+# by path follows a link. A service that wrote DATA_ROOT/transcode as Tdarr
+# started could swap an entry it found for a link, and have Tdarr hand PUID
+# whatever it mounts, DATA_ROOT/media among them. So no other service sees
+# it: one that mounts a folder holding it binds CONFIG_ROOT/.empty read-only
+# over it.
+transcode = os.path.join(os.path.normpath(data_root), "transcode")
+empty = os.path.join(config_root, ".empty")
+for name in sorted(services):
+    if name == "tdarr":
+        continue
+    mounts = {(os.path.normpath(s), os.path.normpath(t or ""), r) for s, t, r in binds(name)}
+    for source, target, read_only in sorted(mounts):
+        if within(transcode, source) and source != empty and not read_only:
+            over = os.path.normpath(os.path.join(target, os.path.relpath(transcode, source)))
+            if (empty, over, True) not in mounts:
+                fail(f"{name} mounts {named(source)} at {target}, and so writes transcode, which Tdarr's start owns"
+                     f" by path as root: bind CONFIG_ROOT/.empty read-only at {over}, or a link put there as"
+                     " Tdarr starts hands PUID whatever Tdarr mounts")
 # Unpackerr reads no UMASK, and Podman starts it under 0022, which takes the
 # group's write from file_mode and dir_mode (pkg/unpackerr/start.go at 1.1.1).
 # The model keeps the stack file's $$, which the container is handed as $.

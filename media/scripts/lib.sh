@@ -257,7 +257,8 @@ KNOWN_PROFILES="flaresolverr subtitles requests unpack declutter music books aut
 QBT_USER_REFUSED='[,;="\\\x00-\x1f]|^[@\s]|\s$'
 
 # The trees every container expects to find. Podman refuses a bind-mount
-# source that does not exist, so host-prep.sh makes each.
+# source that does not exist, so host-prep.sh makes each, config-render's
+# output among them, as it could make none in a folder root owns.
 media_dirs() {
   printf '%s\n' \
     "${DATA_ROOT}/torrents/tv" "${DATA_ROOT}/torrents/movies" \
@@ -271,10 +272,11 @@ media_dirs() {
     "${DATA_ROOT}/media/aurral" \
     "${DATA_ROOT}/transcode" "${DATA_ROOT}/recordings"
   local app
-  for app in gluetun qbittorrent sabnzbd slskd soularr prowlarr sonarr radarr lidarr \
+  for app in qbittorrent sabnzbd slskd soularr prowlarr sonarr radarr lidarr \
              bookshelf bazarr autobrr dispatcharr jellyfin seerr homarr profilarr qui \
              decluttarr/logs janitorr/logs tdarr/server tdarr/configs tdarr/logs \
-             jellystat-db aurral ollama rendered; do
+             jellystat-db aurral ollama rendered/decluttarr rendered/unpackerr \
+             rendered/janitorr rendered/slskd rendered/soularr; do
     printf '%s\n' "${CONFIG_ROOT}/${app}"
   done
 }

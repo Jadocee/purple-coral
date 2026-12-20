@@ -117,9 +117,13 @@ Debian 13's Podman under systemd.
 
 ### Security and settings
 
-- **Capabilities.** Podman's defaults leave out `NET_RAW`, `MKNOD` and
-  `AUDIT_WRITE`, which Docker's held. Each stack still drops `NET_RAW`, or all,
-  and each `validate.sh` holds it to that.
+- **Capabilities.** Every service drops all of them and adds back what a run
+  of its start showed it needs, which each `validate.sh` holds service by
+  service, and every set is part of Podman's default. wg-easy holds `NET_ADMIN`
+  alone, for its tunnel, and gluetun `NET_BIND_SERVICE` with it, for its DNS.
+  Podman's defaults leave out `NET_RAW`, `MKNOD` and `AUDIT_WRITE`, which
+  Docker's held, and `DAC_READ_SEARCH`, which opens files past a container's
+  mounts.
 - **The API the socket proxies read** is Podman's, from `podman.socket`, on the
   Pi and the media VM. It speaks Docker's. Unconfined, it would answer every
   read the proxies refuse, so each proxy's policy is what stands between a

@@ -55,6 +55,7 @@ holds for all of them.
 | `tools/vm-env.py` | carries the values a VM's `.env` shares with the gateway's, the seed and its secrets among them, through a pipe: `export` prints them on the Pi, refusing a terminal, and `import` writes them into the VM's `.env`, made from `.env.example` where there is none | the gateway's `make vm-env`, piped from the admin machine into a VM's `make env-import` |
 | `tools/healthchecks.py` | makes a host's heartbeat check on healthchecks.io from `HEALTHCHECKS_API_KEY`, or finds it by its name, then stores its ping URL as `HEARTBEAT_URL` and empties the key | the gateway's and the standby's `heartbeat` step |
 | `tools/envfile.py` | reads a host's `.env` and writes it back in one step, its owner and mode kept | `tools/sso-secret.py`, `tools/healthchecks.py`, `tools/vm-env.py` and the media VM's `scripts/gpu.sh` |
+| `tools/nofollow.py` | opens, as root, a file in a folder a container writes, through no link: a regular file read whole up to 64 MiB, a SQLite connection kept only to the file it checked, or a socket reached by its descriptor | the gateway's `heartbeat.sh`, `backup.sh`, `wg-easy-config.sh`, `wg-easy-totp.sh` and `smoke.sh`, the media VM's `setup.sh` and `firstrun.sh`, the apps VM's `setup.sh` and the personal VM's `smoke.sh` |
 | `tools/reinstall.sh` | removes a host's install (`purge`) and makes it again (`reinstall`) | `make purge` and `make reinstall` on the standby and the VMs |
 
 `tools/estate.py check` holds:

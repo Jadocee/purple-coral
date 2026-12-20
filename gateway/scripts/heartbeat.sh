@@ -116,13 +116,17 @@ fi
 # 'YYYY-MM-DD HH:mm:ss.SSS' (uptime-kuma 2.5.13 server/model/monitor.js
 # L459-L461 and L1070, redbean-node 0.3.3 isoDateTimeMillis), and its monitors
 # check every minute, so a newest row five minutes old is a Kuma that stopped
-# checking: wedged, stopped, or with every monitor paused.
+# checking: wedged, stopped, or with every monitor paused. Kuma writes the
+# volume, so the database is opened as ../tools/nofollow.py opens a
+# container's file, through no link it could put there.
 KUMA_PY="$(cat <<'PY'
-import pathlib, sqlite3, sys
+import sys
 from datetime import datetime, timezone
 
-uri = pathlib.Path(sys.argv[1]).as_uri() + "?mode=ro"
-row = sqlite3.connect(uri, uri=True, timeout=10).execute(
+sys.path.insert(0, sys.argv[1])
+import nofollow
+
+row = nofollow.sqlite(sys.argv[2], "kuma.db", timeout=10).execute(
     "SELECT time FROM heartbeat ORDER BY id DESC LIMIT 1").fetchone()
 if row is None:
     print("never")
@@ -134,7 +138,7 @@ PY
 kuma="$(timeout 10 podman volume inspect --format '{{ .Mountpoint }}' gw_uptime_kuma 2>/dev/null)"
 if [[ -z "${kuma}" ]]; then
   reasons+=("Uptime Kuma's volume could not be found: podman did not answer, or gw_uptime_kuma is gone")
-elif ! age="$(timeout 15 python3 -c "${KUMA_PY}" "${kuma}/kuma.db" 2>/dev/null)" ||
+elif ! age="$(timeout 15 python3 -I -B -c "${KUMA_PY}" "${ROOT}/../tools" "${kuma}" 2>/dev/null)" ||
      [[ ! "${age}" =~ ^([0-9]+|never)$ ]]; then
   reasons+=("Uptime Kuma's database could not be read, so whether it still checks is unknown")
 elif [[ "${age}" == never ]]; then

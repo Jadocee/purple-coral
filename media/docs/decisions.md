@@ -699,12 +699,15 @@ compromise write as the admin.
 
 ### `host-prep.sh` walks the data tree by file descriptor, never through a link (2026-10-08)
 
-**Why.** That account owns every directory under `DATA_ROOT`, so any
-container that mounts one can replace an entry in it with a link to a host
-directory. Root's `install -d`, `chown` and `chmod` by path would follow the
-link and hand its target to `PUID` at 2775 on the next `make reload`. Each
-component is opened beneath the one before with `O_NOFOLLOW`, and a link or
-a file stops the script with nothing changed through it.
+**Why.** The stack's account writes in the folders the apps use, and owned
+every directory under `DATA_ROOT` on a host installed before 2026-12-19, so
+a container that mounts one can put a link in place of an entry there.
+Root's `install -d`, `chown` and `chmod` by path would follow the link and
+give its target the walk's owner and mode, writable by the stack's group, on
+the next `make reload`. Each component is opened beneath the one before with
+`O_NOFOLLOW`. A link or a file is passed by with nothing changed through it,
+and the script fails, naming it, once the rest of the tree has its owners
+(the section below).
 
 A test with `-L` in front would lose the race to a container exchanging the
 entry between the test and the change: with `renameat2(RENAME_EXCHANGE)` in
@@ -715,27 +718,217 @@ none by descriptor.
 path, or guarding it with a test, turns a compromised container into
 ownership of any directory on the VM.
 
-### `cap_drop: ALL` plus CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID, KILL for linuxserver images (2026-10-08)
+### `CONFIG_ROOT` is root's above each app's folder (2026-12-19)
 
-`NET_RAW` is dropped from every service but gluetun.
+`CONFIG_ROOT` is root's, group `PGID`, at mode 750, as is each folder in it
+above an app's folder: `decluttarr`, `janitorr`, `tdarr` and `rendered`.
+Each folder a container mounts is the stack's account's, `rendered`'s five
+at 700, `.empty` at 555 and the rest at 750. `host-prep.sh` makes the tree
+and gives each folder its owner by file descriptor, as it does the data
+tree's (the section above), so a host installed before takes this at its
+next `make reload`. `restore.sh` makes `CONFIG_ROOT` root's before it
+unpacks a backup into it.
 
-**Why.** That is enough for their init to chown `/config` and drop to
-`PUID`, and every one passes its health check. `NET_RAW` is the notable
-absence: nothing may craft packets on a shared bridge or in the namespace. A
-service run as `PUID` drops `ALL`, Jellystat's Postgres included: as that
-account it holds no capability anyway. Jellystat, Dispatcharr, Profilarr and
-Tdarr start as root under an init of their own and keep the engine's other
-defaults for it, but not `NET_RAW`, which Podman's leave out besides.
+**Why.** Podman follows a link at a bind mount's source, so whoever can
+write the folder that holds a service's source can send that service any
+folder on the VM at its next start. A container run as `PUID` renamed a
+folder another bound and put a link to a host folder in its place, and the
+other then read the host folder's file (docs/records.md, under the config
+tree's owners). `config-render` mounts `rendered` and writes as `PUID`, so
+it could have put any folder, `/etc` among them, where Unpackerr,
+Decluttarr, Janitorr, slskd or soularr read their configuration. The stack's
+account owned `CONFIG_ROOT` and the four folders, and `host-prep.sh` gave
+them their owners by path, so a link put there by a process running as that
+account would have handed its target to the account at the next
+`make reload`. With them root's, neither `config-render` nor that account
+can put a link there. Group `PGID` lets what reads the tree as `PUID` still
+read it, as Homarr's step does to learn where its onboarding stands.
 
-`validate.sh` fails a service but gluetun whose `cap_drop` holds neither
-`ALL` nor `NET_RAW`, and any `cap_add` of `NET_RAW`, `NET_ADMIN`,
-`SYS_ADMIN`, `SYS_MODULE`, `SYS_PTRACE`, `SYS_RAWIO` or `ALL` but gluetun's
-`NET_ADMIN`, in any spelling the engine reads.
+Each folder is opened beneath the one before with `O_NOFOLLOW`. A link or a
+file in a folder's place is passed by with nothing changed through it, and
+the walk goes on, so every other folder still gets its owner before
+`host-prep.sh` fails, naming each. Stopping at the first would leave each
+folder after it the account's on a host installed before, open to the next
+link.
 
-**What a naive change would break.** Default capabilities include `NET_RAW`,
-which is ARP spoofing on `media_apps`: from a root container with the
-defaults `arping` went out, and without `NET_RAW` it was refused its socket,
-while `chown` and a change of user still worked (section 8).
+`validate.sh` fails a service that mounts `CONFIG_ROOT` or a folder above an
+app's, but `config-render`'s `rendered`, or a folder whose parent the
+stack's account owns. It fails `RENDER_TREES` unless it names the folders
+`media_dirs` makes in `rendered`, as `config-render` can make none.
+`make smoke` fails while `CONFIG_ROOT` or a folder above an app's is not
+root's at 750, or an app's folder is a link.
+
+**What a naive change would break.** Giving `CONFIG_ROOT` or a folder above
+an app's back to the account, or mounting one into a service, lets the
+account or that service send another service any folder on the VM. Giving
+the tree its owners by path again hands that folder to the account at the
+next `make reload`. A new rendered tree without its folder in `media_dirs`
+stops `config-render` with "Permission denied", and `validate.sh` before it.
+A folder nested deeper in `media_dirs` takes root's folders above it from
+the walk alone.
+
+### `DATA_ROOT` is root's down to each folder a service mounts (2026-12-19)
+
+`DATA_ROOT` is root's, group `PGID`, at mode 2755. Each folder below it
+that holds another `media_dirs` names is root's at 3775, setgid and
+sticky: `media`, `torrents`, `usenet`, `usenet/complete` and `soulseek`.
+Each folder below those that holds none, such as `torrents/aurral` or
+`media/music`, is root's at 2775. `transcode` and `recordings` are
+`PUID`'s at 2775. `host-prep.sh` gives each its owner by file descriptor,
+as it does the config tree's (the section above), so a host installed
+before takes this at its next `make reload`. Sonarr, Radarr, Lidarr,
+Bookshelf and Janitorr mount `DATA_ROOT` whole, and each has
+`CONFIG_ROOT/.empty` bound read-only over `transcode`.
+
+**Why.** Podman follows a link at a bind mount's source (the section
+above). The stack's account owned all of `DATA_ROOT`, and those five write
+in it as that account. One could rename `transcode` and put a link in its
+place. Tdarr's start owns all of `/temp` as root
+(`/etc/cont-init.d/01-setup-perms` at 3.14.00), so at its next start it
+gave the link's target, and all in it, to the account: a root-owned folder
+went to `PUID` in a test (docs/records.md, under the data tree's owners).
+With `/etc` there, the account would own the VM. With `DATA_ROOT` closed
+to the group, nothing but root can rename an entry in it. The sticky bit
+lets the apps make and remove their own entries in a folder that holds
+others, such as an uncategorised torrent, a SABnzbd job or Janitorr's
+`leaving-soon`, but not rename root's folders there. Root's folders below
+those are writable by the group, so the apps' files still go in, and
+imports stay hardlinks and atomic moves. `transcode` and `recordings` stay
+the account's because Tdarr's and Dispatcharr's starts give them back to
+it, and `DATA_ROOT` alone holds them in place.
+
+Tdarr's start owns `/temp` by path, with `find -exec chown`, and a chown by
+path follows a link. A service writing `transcode` as Tdarr started could
+swap an entry `find` had listed for a link to a folder Tdarr mounts. In a
+test race, Tdarr's seventh start handed `media` to `PUID`, which could then
+rename root's folders in it. With `.empty` over `transcode`, no service but
+Tdarr writes there, and Tdarr's own processes are stopped while its start
+runs.
+
+`validate.sh` fails a service that mounts a folder in `DATA_ROOT` that
+`media_dirs` neither names nor holds, and a service but Tdarr that sees
+`transcode` without `.empty` read-only over it. `make smoke` fails while
+`DATA_ROOT` or a folder that holds another is not root's at its mode, a
+folder below those is not root's at 2775, or a folder `media_dirs` names
+is missing or a link.
+
+**What a naive change would break.** Giving a folder that holds another
+back to the account lets the account rename root's folders in it, and so
+send a service any folder on the VM. An image whose start gives its mounts
+to `PUID` does the same if it mounts one: `make smoke` names the folder,
+and `make reload` gives it back to root. A mount of a folder `media_dirs`
+does not name sits where an app could rename it. Dropping `.empty` over
+`transcode` lets that service race Tdarr's start. In a sticky folder, an
+operator in the group `PGID` removes an app's entry with sudo alone.
+
+### Root reads and writes in an app's folder by file descriptor, never through a link (2026-12-19)
+
+Where a script running as root reads a file in an app's folder or makes one
+there, it opens `CONFIG_ROOT` and then each folder beneath the one before
+with `O_NOFOLLOW`, and the file with `O_NOFOLLOW` too. A file is read only
+if it is then a regular file, to the size it had then and no more than
+64 MiB. A file is made under a name that must not exist, with `O_EXCL`, and
+renamed into place within its folder, and its owner and mode are set on what
+was opened. So the `env` step reads the keys it adopts from the \*arrs',
+qBittorrent's and SABnzbd's settings, the `firstrun` step reads Seerr's and
+Bazarr's, `dispatcharr-db.sh` makes Django's secret or hands it to `PUID`,
+and `restore.sh` puts each snapshot back, making any folder `config.tar`
+lacks as `cp` made it. `seed.sh` opens the folders it seeds without
+following a link, and reads only a regular file there. A link, a file in a
+folder's place or a FIFO stops the step, naming the path, with nothing read
+or changed through it.
+
+The reads go through `../tools/nofollow.py`, which the gateway's scripts
+share (the estate's docs/decisions.md, Root opens a container's files
+without following a link).
+
+**Why.** Each app's account owns all below its folder, and Dispatcharr's web
+writes there as root in its container, so a compromised app can put a link
+or a FIFO where root reads or writes, and root, by path, follows it.
+`dispatcharr-db.sh` wrote Django's secret through a link put at `jwt.new`
+and then set mode 600 through `jwt`, so a link there to a host file had that
+file's text replaced and its mode set to 600. The `env` and `firstrun` steps
+read whatever file a link named, into `.env` where its text had a key's
+form, a FIFO held either step until it was killed, and a link to `/dev/zero`
+ran the read out of memory (section 8). `cp -a` refuses to copy a folder
+over a link but writes through one at a file's name, so the restore was safe
+only while an archive held nothing where a snapshot goes, as `backup.sh`
+ensures. Placing each by descriptor does not rest on that.
+
+**What a naive change would break.** Reading or writing an app's file by
+path again, or guarding the path with a test first, lets a compromised app
+have root read a host file into `.env`, hang a step, or overwrite a host
+file and change its mode. Making a file without `O_EXCL` writes through a
+link put at its name. Setting a mode by path after a rename follows a link
+swapped in after it.
+
+### Every service drops `ALL` and adds back what its start needs (2026-12-19)
+
+Every service drops `ALL` and adds back only what a run of its start,
+with every other capability gone, showed it needs:
+
+| Service | Adds back |
+|---|---|
+| The nine on the stacks' `lsio-caps`, linuxserver's images and Bookshelf | `CHOWN`, `DAC_OVERRIDE`, `FOWNER`, `KILL`, `SETGID`, `SETUID` |
+| Dispatcharr and Tdarr | `CHOWN`, `DAC_OVERRIDE`, `KILL`, `SETGID`, `SETUID` |
+| Homarr | `CHOWN`, `DAC_OVERRIDE`, `SETGID`, `SETUID` |
+| Profilarr | `CHOWN`, `DAC_OVERRIDE`, `SETGID`, `SETUID` |
+| gluetun | `NET_ADMIN`, `NET_BIND_SERVICE` |
+
+The rest add none, Jellystat among them, root in its image for good. A
+service run as `PUID` holds no capability anyway. gluetun's two are for
+its firewall, routes and tunnel, and for its DNS on 53.
+
+**Why.** Each set is what an init needs to chown `/config` and become
+`PUID`, and every one passes its health check under it. A root process
+with the engine's set reads and writes any file in its mounts whatever its
+mode and becomes any user, so a compromise of Jellystat, root for good, or
+of an init held all of that. `KILL` lets Dispatcharr's and Tdarr's stop
+signal what they started as `PUID`: without it Dispatcharr took 10 seconds
+to stop rather than 3. Neither needed `FOWNER`, and Profilarr needs only
+to read `PUID`'s folders as it takes them (docs/records.md, under
+capabilities). `NET_RAW` is the notable absence: nothing may craft packets
+on a shared bridge or in the namespace.
+
+Every set here is part of the engine's default set. `DAC_READ_SEARCH`
+would serve Profilarr too, but the default leaves it out: with it,
+`open_by_handle_at` opens any file on a filesystem that one of the
+container's mounts comes from, outside that mount. That was 2014's Shocker
+escape, from a Docker whose default set held it.
+
+gluetun is root in a namespace of its own, and with no DAC capability it
+keeps to its files' modes, which takes three things of the stack. Its server
+list, the provider's servers and their WireGuard keys, which choose where
+the tunnel goes, is in `/var/lib/selfhost-media/gluetun`, root's at mode
+700, which `host-prep.sh` makes. In a folder of `CONFIG_ROOT`, which the
+stack's account owns, gluetun could not read it, and that account could swap
+a list in. gluetun rebuilds the list from its image and its updater, so no
+backup carries it. A host installed before keeps `CONFIG_ROOT/gluetun`,
+which nothing reads now, in its backups until it is removed. `/tmp/gluetun`
+is a tmpfs made in advance, as gluetun makes that folder at mode 644, which
+root with no DAC capability cannot enter. Its `PUID` and `PGID` are 0, as
+gluetun gives what it writes there to them, which takes `CHOWN` for anyone
+else.
+
+`validate.sh` holds each service to its row, in its table `HELD`. It fails
+a service that does not drop `ALL`, that adds a capability its row does
+not name or that lacks one its row names, in any spelling the engine
+reads. It fails gluetun's list bound from anywhere but its folder, and any
+other service that mounts that folder. `make up`, `restart` and `update`
+stop, naming `make reload`, while the folder is missing.
+
+**What a naive change would break.** Docker's default set holds
+`NET_RAW`, which is ARP spoofing on `media_apps`: from a root container
+with that set `arping` went out, and without `NET_RAW` it was refused its
+socket, while `chown` and a change of user still worked.
+A new release that needs one more capability fails at the step that needs
+it, with "Operation not permitted" or "Permission denied" in its log. Find
+it with a run of the new image with every other capability dropped, and
+add that alone, to the stack and to `HELD`. Swapping `DAC_OVERRIDE` for
+`DAC_READ_SEARCH`, which reads as the narrower, hands a container that way
+out. Binding gluetun's list from `CONFIG_ROOT` again stops gluetun at its
+first start, unable to read `servers.json`. Without the tmpfs, or with
+another `PUID`, it logs an error each time it writes its public address.
 
 ### Every service has a PID limit of 2048 (2026-11-16)
 
@@ -1111,8 +1304,9 @@ back.
 
 ### One `/data` tree (2026-10-08)
 
-The \*arrs mount it whole. qBittorrent, Unpackerr and qui see `torrents/`,
-Jellyfin reads `media/` and Dispatcharr writes `recordings/`.
+The \*arrs and Janitorr mount it whole, with Tdarr's `transcode/` hidden
+(the section on `DATA_ROOT`'s owners). qBittorrent, Unpackerr and qui see
+`torrents/`, Jellyfin reads `media/` and Dispatcharr writes `recordings/`.
 
 **Why.** `link` refuses to cross mounts, so two mounts of one filesystem are
 two devices to it. One mount makes every import a hardlink or an atomic
@@ -1143,8 +1337,9 @@ Only that directory, because Dispatcharr streams IPTV in the tunnel and has
 no use for the library or the downloads: the narrowest mount is the one a
 taken-over Dispatcharr damages least. It stays out of the backup, as the
 library does: media, too large for a nightly copy and growing while a
-recording runs. `host-prep.sh` makes it, owned by `PUID` and setgid like the
-rest of `DATA_ROOT`.
+recording runs. `host-prep.sh` makes it `PUID`'s and setgid, directly in
+`DATA_ROOT`, where nothing but root can rename it (the section on
+`DATA_ROOT`'s owners).
 
 **What a naive change would break.** Dropping the mount sends recordings
 back to the OS disk, where one long enough stops every database on the VM.
@@ -1275,7 +1470,9 @@ failure, and fails the run.
 Each app's account owns its tree and can swap a database there for a link,
 and SQLite, given a path, follows one, so the snapshot step finds databases
 by descriptor, never through a link, and keeps a copy only if SQLite opened
-the very file it checked, by device and inode.
+the very file it checked, by device and inode. `restore.sh` puts each copy
+back by descriptor too (the section on root's reads and writes in an app's
+folder).
 
 **What a naive change would break.** Treating 1 as a failure fails every
 night a writer overlaps the run, such as qBittorrent saving resume data or
@@ -2577,7 +2774,9 @@ every key in place. A refused key means the app was reset or set up again, and
 its own is then the right one, so the step takes it rather than fail until a
 person empties `.env`'s. A Seerr reset and set up again makes another Jellyfin
 key and leaves the earlier one valid, and each Jellyfin key acts as an
-administrator, so one that nothing holds is removed.
+administrator, so one that nothing holds is removed. The app's account owns
+the settings, so they are read by descriptor (the section on root's reads
+and writes in an app's folder).
 
 **What a naive change would break.** Generating Seerr's or Bazarr's key in the
 `env` step: neither app would know it. Failing on a refused key: a reset app
@@ -2685,7 +2884,9 @@ The same script makes Django's secret, `/data/jwt`, or hands it to `PUID`,
 before every start. The web makes it as root, mode 0600, and only while it
 is missing (`docker/entrypoint.sh`), and Celery, as `PUID`, would read it
 empty and wait on its migrations until it gave up (section 8). The web reads
-it as root whoever owns it.
+it as root whoever owns it. The web writes the folder as root, so the script
+makes and hands over the secret by descriptor (the section on root's reads
+and writes in an app's folder).
 
 **What a naive change would break.** Making the directory by hand on a host
 that ran the all-in-one image: Dispatcharr migrates an empty database and
@@ -4125,7 +4326,7 @@ fall to whichever container took it.
 
 ### Aurral, the household's music app, with the `aurral` profile (2026-12-08)
 
-Aurral 3.4.0 serves `music.${DOMAIN}` on `chain-internal`, built here from
+Aurral 3.4.1 serves `music.${DOMAIN}` on `chain-internal`, built here from
 upstream's image pinned by tag and digest. It runs as `PUID` with no
 capability on a read-only root, `/tmp` a tmpfs, on `media_direct` at
 `172.30.1.97` and `media_apps` at `172.30.3.21`. Of `DATA_ROOT` it sees its
@@ -4145,7 +4346,7 @@ discovery reads and, from a fixed address, the Pi's 443 for Authentik. What
 Lidarr files, Aurral plays and never rewrites. `/config` holds every
 integration's key, so the folder browser stays out of it. Unset,
 `TRUST_PROXY` trusts every private address
-(`backend/middleware/clientAddress.ts` at v3.4.0), and the address it
+(`backend/middleware/clientAddress.ts` at v3.4.1), and the address it
 settles on is the one Aurral's limits count, on sign-in and on every
 request, the Subsonic API's included, and its sessions record. Every request
 from the Pi, Traefik's and its containers' alike, arrives from `PI_LAN_IP`,
@@ -4169,7 +4370,7 @@ on `PATH`. `make smoke` fails a running Aurral that holds it.
 
 **Why.** For a listen link with files, a friend's grant or a lounge, Aurral
 starts a Cloudflare quick tunnel to its own port
-(`backend/services/shareLinks/tunnel.ts` at v3.4.0). That reaches Aurral
+(`backend/services/shareLinks/tunnel.ts` at v3.4.1). That reaches Aurral
 from the internet past the gateway, its sign-in and its LAN rule, and no
 setting turns it off. Without the program, Aurral marks the tunnel
 unavailable and runs on (section 8). The estate's docs/upstream.md holds the
@@ -4193,7 +4394,7 @@ fails a running Aurral without it.
 `/api/auth/login`, but its Subsonic API answers a wrong password with 200
 and the error in the body, under no limit but its 5000 requests a quarter
 hour from one address (`backend/routes/subsonic.ts` and `backend/app.ts`
-at v3.4.0). That was 20,000 guesses an hour from one address inside
+at v3.4.1). That was 20,000 guesses an hour from one address inside
 `chain-internal`, and CrowdSec cannot see a 200, nor `aurral-subsonic`,
 which writes no access log so that no password in a query is kept. A
 limit at Traefik sized to a player's bursts of covers would allow nearly
@@ -4227,7 +4428,7 @@ validate` holds the refusal.
 whoever completes it first and links Aurral to an aurral.org account, and
 its folder browser answers anyone (`backend/routes/onboarding.ts`,
 `backend/middleware/guards.ts` and `backend/routes/filesystem.ts` at
-v3.4.0). Done first, it is offered to no one. A password in the one-off's
+v3.4.1). Done first, it is offered to no one. A password in the one-off's
 arguments or environment would show in inspect, and on its standard input it
 does not. The gateway's refusal covers a database reset and started outside
 these commands.
@@ -4288,7 +4489,7 @@ revoked alone.
 
 **Why.** Aurral lets one origin besides its own call its API from a browser
 with credentials, music.aurral.org, its hosted player, unless told otherwise
-(`backend/middleware/security.ts` at v3.4.0). A page there, or anything
+(`backend/middleware/security.ts` at v3.4.1). A page there, or anything
 served as it, would act with a household member's session. Run, a preflight
 from music.aurral.org was refused and one from `music.${DOMAIN}` allowed
 (section 8).
@@ -4311,12 +4512,12 @@ form stays. The firewall lets Aurral's fixed `172.30.1.97` on
 
 **Why.** One Authentik session, second factor and all, opens Aurral, and the
 groups, read again at each sign-in, decide who listens and who administers
-(`backend/services/oidcAuth.ts` at v3.4.0). Aurral names an account by
+(`backend/services/oidcAuth.ts` at v3.4.1). Aurral names an account by
 `preferred_username` and needs no address, so no e-mail scope. The password
 form keeps `AURRAL_ADMIN_USER` able to sign in while Authentik is down.
 Without the secret Aurral keeps that account alone, so the VM needs nothing
 from the gateway to start. Aurral hands its front end `OIDC_LOGOUT_URL`
-while OpenID is on (`backend/services/oidcAuth.ts` at v3.4.0), and signing
+while OpenID is on (`backend/services/oidcAuth.ts` at v3.4.1), and signing
 out ends Aurral's session, then opens that page. Authentik says the member
 has left Aurral and offers to end the PurpleCoral session as well, so a
 shared device need not stay signed in to everything (section 8).

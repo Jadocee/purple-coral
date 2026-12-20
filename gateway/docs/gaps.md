@@ -154,17 +154,12 @@ switch, which holds both docks, and AdGuard for its DNS. Five are open, and the
 network is not built. Until the switch's VLANs are set, the docks are on VLAN 1
 like every other port.
 
-### 44. Six security findings stay open on the Pi
+### 44. Four security findings stay open on the Pi
 
 - **No service on the Pi has a memory limit.** Every service has a PID limit,
   but a limit under a service's peak is an OOM kill of DNS, Authentik, Postgres
   or a transcode. So each waits for its peak to be read on its own host, at its
   busiest, from cgroup v2's `memory.peak`.
-- **wg-easy keeps the engine's default capabilities** in the host's network
-  namespace, with `NET_ADMIN` and `NET_RAW` added, as Podman's default set
-  leaves `NET_RAW` out. `NET_ADMIN` there already reaches the host's routes and
-  firewall, so the rest adds little. Dropping them waits for a run on the Pi,
-  since nothing here can bring WireGuard up in a scratch namespace.
 - **Uptime Kuma 2.5.13 bundles jsonata 2.2.0 and protobufjs 7.2.6**, which carry
   CVEs of code execution, with node-tar 6.2.1, by its `package-lock.json`.
   jsonata's expressions are the JSON-query monitors', and every monitor here is
