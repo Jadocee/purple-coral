@@ -5,10 +5,11 @@ household does not manage. Someone else administers them, installs what they run
 and decides what they report. Today, on the household passphrase, they are LAN
 members with everything that grants. This page sets out where they belong
 instead, on Ethernet and on Wi-Fi. It also says how to look after them (§9).
-Four decisions are taken: a network of their own, one 802.1Q switch, a work
-SSID on the household's Omada EAP723 and AdGuard as its resolver (§11). The
-switch is in, with both work docks on it (§6). The network itself is not built
-yet, and five decisions are still open.
+Four decisions are taken: a network of their own, one 802.1Q switch, a work SSID
+on the household's Omada EAP723 and AdGuard as its resolver (§11). The switch is
+in, with both work docks on it (§6). The network itself is not built yet, and
+five decisions are still open. The changes a review found since, not yet made,
+are in [docs/plans/work-vlan.md](../../docs/plans/work-vlan.md).
 
 The short answers:
 

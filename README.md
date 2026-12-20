@@ -107,3 +107,4 @@ person to read and merge ([renovate/](renovate/)).
 | [docs/sandbox.md](docs/sandbox.md) | each host as a box of Debian 13 under systemd, to install into, snapshot, break and restore |
 | [docs/secrets.md](docs/secrets.md) | every secret: where it lives, who can read it and how to rotate it |
 | [docs/upstream.md](docs/upstream.md) | what each image made here changes in upstream's, and what would retire it |
+| [docs/plans/work-vlan.md](docs/plans/work-vlan.md) | the work network's open changes: isolation, the router under several tunnels, the employer's VPN and Netskope's data centre |
