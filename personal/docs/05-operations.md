@@ -77,9 +77,9 @@ renders them, the household timer's, `make smoke`'s and a restore's
 included, until `.env` holds it: `tools/quadlet.py` reads every stack file
 whatever the profiles, as Compose did. After such a pull, run `make reload`
 first, whose `env` step generates a secret it
-can, or put in the value the message names. The household job's image is
-built again by `make household` and by the `stack` step of `make reload`,
-never by `make update`.
+can, or put in the value the message names. The household job's image and
+Up's fetch's are built again by `make household` and by the `stack` step of
+`make reload`, never by `make update`.
 
 ## Backups
 

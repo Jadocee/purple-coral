@@ -26,14 +26,16 @@ linkding or Nametag, and any but openGym's with the gateway's wildcard
 certificate in front. Each of those five was driven over HTTP by a script,
 never clicked in a browser.
 
-### 5. The household job's image has not been built on the VM
+### 5. The household job's and Up's fetch's images have not been built on the VM
 
 Build containers here reach npm's registry only through the test
-environment's proxy, so each build here used a copy of the Dockerfile
-differing only in its `npm ci` line, which read an npm cache filled from the
-lock, `--offline`, with no network (docs/records.md). On the VM the build's
-steps leave through pasta as the account's own sockets, which table inet
-personal's output chain holds to `DNS_SERVERS`, the Pi's 443 and the
+environment's proxy, so each build of the job's image here used a copy of
+the Dockerfile differing only in its `npm ci` line, which read an npm cache
+filled from the lock, `--offline`, with no network. Up's fetch's image was
+built here from its own Dockerfile, on the host's network with the proxy's
+certificate mounted over the image's own (docs/records.md). On the VM each
+build's steps leave through pasta as the account's own sockets, which table
+inet personal's output chain holds to `DNS_SERVERS`, the Pi's 443 and the
 internet, and then through Proxmox's grant of the internet. That path was
 read from the template and walked by `validate.sh`, not run on a VM. `make
 setup` on the VM is the proof (item 41).

@@ -6,7 +6,9 @@
 # account reads:
 #
 #   ./scripts/household.sh build               build personal-household:26.12.0
-#                                              from tools/household's lock file
+#                                              from tools/household's lock file,
+#                                              and up-fetch's image from
+#                                              tools/up-fetch's
 #   ./scripts/household.sh identity            the job's own account in Actual,
 #                                              actual-bot, its session in .env
 #                                              as HOUSEHOLD_TOKEN, and its access
@@ -73,14 +75,15 @@ load_env "${ROOT}/.env"
 
 say() { printf '%-5s %s\n' "$1" "$2"; }
 
-# The job's image, from the estate's registry where CI published it for
-# exactly these files, else built here, in the account's own images
-# (../tools/images.sh). The build pulls its base image itself. npm ci, a step
-# of it, fetches the lock file's packages from npm's registry,
-# better-sqlite3's prebuilt binary inside its own, as the account's own
-# connections, which table inet personal holds to the resolvers and the
-# internet, no other host at home, and Proxmox's firewall grants the
-# internet like any egress.
+# The job's image and up-fetch's, from the estate's registry where CI
+# published them for exactly these files, else built here, in the account's
+# own images (../tools/images.sh). Each build pulls its base image itself.
+# The job's npm ci fetches the lock file's packages from npm's registry,
+# better-sqlite3's prebuilt binary inside its own, and up-fetch's cargo
+# fetches its crates from crates.io and Up's client from GitHub, as the
+# account's own connections, which table inet personal holds to the
+# resolvers and the internet, no other host at home, and Proxmox's firewall
+# grants the internet like any egress.
 build() { COMPOSE_PROFILES="jobs" "${ROOT}/../tools/images.sh" "${ROOT}"; }
 if [[ "${command}" == build ]]; then
   build
@@ -315,11 +318,13 @@ if [[ "${command}" == converge || "${command}" == check ]]; then
   identity "${command}" || exit 1
 fi
 
-# The job's image, up-fetch's too, built first if it is missing, as Compose
-# built it.
-image="$(COMPOSE_PROFILES="jobs" python3 -I "${STACK_TOOLS}/quadlet.py" config "${ROOT}" --format json |
-  python3 -I -c 'import json, sys; print(json.load(sys.stdin)["services"]["household"]["image"])')"
-pm image exists "localhost/${image}" || build >&2
+# The job's image and up-fetch's, built first if either is missing, as
+# Compose built them.
+images="$(COMPOSE_PROFILES="jobs" python3 -I "${STACK_TOOLS}/quadlet.py" config "${ROOT}" --format json |
+  python3 -I -c 'import json, sys; s = json.load(sys.stdin)["services"]; print(s["household"]["image"], s["up-fetch"]["image"])')"
+for image in ${images}; do
+  pm image exists "localhost/${image}" || { build >&2; break; }
+done
 
 fetched=0
 if [[ "${fetch}" == true ]]; then
@@ -327,8 +332,7 @@ if [[ "${fetch}" == true ]]; then
   # before the feed, as the stack's account, which up-fetch writes as.
   feeds="${CONFIG_ROOT}/household/feeds"
   [[ -d "${feeds}" ]] || install -d -o "${PUID}" -g "${PGID}" -m 0750 "${feeds}"
-  # up-fetch is never pulled: it is the job's own image, which make household
-  # builds.
+  # up-fetch is never pulled: its image is built here, by make household.
   stack_run up-fetch || fetched=$?
 fi
 

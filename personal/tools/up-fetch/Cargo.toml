@@ -1,0 +1,19 @@
+[package]
+name = "up-fetch"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.85"
+publish = false
+description = "Each fed partner's Up transactions, written where the household job imports them"
+
+[dependencies]
+getrandom = "0.4.4"
+jiff = { version = "1.1.1", default-features = false, features = ["std", "tz-system", "tzdb-bundle-always"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+up-banking = { git = "https://github.com/Jadocee/up-banking-rs", rev = "b8d7248f4857a686b7f7778b6c637a1da2a384c2" }
+
+[profile.release]
+codegen-units = 1
+lto = true
+strip = true

@@ -129,13 +129,14 @@ token ([registry.md](registry.md)).
 
 ### Patched upstream images are kept (2026-11-06)
 
-Thirteen of the fourteen images made here change upstream's image, and the
-fourteenth, the personal VM's household job, is this tree's own. Nine serve a
-file from the household's own origin that a page or job asked a third party
-for. The others run Valkey in Redis's place, Debian's current Chromium or Inbox
-Zero on a read-only root, leave out Aurral's tunnel program and limit guesses at
-its Subsonic API, or carry Traefik's CrowdSec plugin. Each change is small, and
-its build asserts what it changes ([upstream.md](upstream.md)).
+Thirteen of the fifteen images made here change upstream's image, and the
+other two, the personal VM's household job and its Up fetch, are this tree's
+own. Nine serve a file from the household's own origin that a page or job
+asked a third party for. The others run Valkey in Redis's place, Debian's
+current Chromium or Inbox Zero on a read-only root, leave out Aurral's tunnel
+program and limit guesses at its Subsonic API, or carry Traefik's CrowdSec
+plugin. Each change is small, and its build asserts what it changes
+([upstream.md](upstream.md)).
 
 **Why.**
 

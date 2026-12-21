@@ -8,8 +8,9 @@ This file is for changing it.
 
 On the VM it runs only through `scripts/household.sh`, as the service
 `household` in `stacks/budget.yaml`, image `personal-household:<version>`,
-built from this directory. The same image's second entrypoint,
-`src/up-fetch.js`, is the service `up-fetch`, which reads Up's API on
+built from this directory. Up's feed is fetched by the service `up-fetch`,
+a Rust binary in an image of its own, built from `../up-fetch`
+([its README](../up-fetch/README.md)). It reads Up's API on
 `personal_direct` and never loads the budget engine.
 
 ```
@@ -19,8 +20,6 @@ package-lock.json   every package beneath it, pinned
 .npmrc              no package's install script runs, here or in the image
 src/main.js         the command line: converge [--check], mirror [--dry-run], feeds [--dry-run], balance
 src/config.js       the HOUSEHOLD_* values, every one checked before anything connects
-src/up-fetch.js     up-fetch's command line: each fed partner's settled Up transactions, to a file
-src/up.js           Up's API, GET requests alone, every field it uses checked
 src/feeds.js        the feeds phase: up-fetch's files imported, each Up transaction once
 src/day.js          a moment as the local day Actual writes
 src/actual.js       the connection, budgets opened by name and made, the awaited batch write
@@ -51,8 +50,9 @@ split by the job exactly as rule S or G split a twin given the same at
 import (a dry run, a run, a rerun), and a split made by hand at another
 ratio, copied as a rule's is. The lock is tested in-process.
 
-`test/up.test.mjs` runs `up-fetch` against a stand-in for Up's API on a
-loopback port, which serves what Up publishes two to a page behind each
+`test/up.test.mjs` runs `up-fetch`, the release build in `../up-fetch`,
+against a stand-in for Up's API on a loopback port, which serves what Up
+publishes two to a page behind each
 partner's token, and the job's `feeds` and `mirror` against a server of its
 own: the files and their modes, the windows and the long read, the requests,
 a refused token, Up out of reach within and past its grace, an answer unlike
@@ -72,7 +72,8 @@ it reads 2Up once, with either partner's token, into the joint budget, with
 each partner's money moved in as their contribution and the starting
 balances. It also needs `python3`, as the VM has.
 
-All need Podman and Node 22 or later (26 is the image's). They remove their
+All need Podman and Node 22 or later (26 is the image's), and the up-fetch
+build that `cargo build --release` makes in `../up-fetch`. They remove their
 containers when done, or when Ctrl-C or SIGTERM ends the run. Run rootless,
 each container is given the caller's own IDs (`--userns keep-id`), so what
 the job writes to the work directory is the caller's.
@@ -83,14 +84,17 @@ node-gyp over better-sqlite3, whose prebuilt binary needs no build, so no
 Python or compiler is needed either:
 
 ```bash
+(cd tools/up-fetch && cargo build --release)
 cd tools/household && npm ci && npm test
 ```
 
-`HOUSEHOLD_TEST_IMAGE=personal-household:<version> npm test` runs each step
-in the built image instead, read-only, with every capability dropped, as
-the stack runs it. `up-fetch` there runs on the host's network, where the
-stand-in listens. `HOUSEHOLD_TEST_SERVER_IMAGE` overrides the server's image,
-and `HOUSEHOLD_TEST_PREFIX` the test container's name.
+`HOUSEHOLD_TEST_IMAGE=personal-household:<version> npm test` runs each of
+the job's steps in its built image instead, read-only, with every capability
+dropped, as the stack runs it. `HOUSEHOLD_TEST_UP_FETCH_IMAGE` does the same
+for `up-fetch` with `personal-up-fetch:<version>`, on the host's network,
+where the stand-in listens, and `HOUSEHOLD_TEST_UP_FETCH` names another
+build of it. `HOUSEHOLD_TEST_SERVER_IMAGE` overrides the server's image, and
+`HOUSEHOLD_TEST_PREFIX` the test container's name.
 
 actual-server allows one address 500 requests a minute, and the whole run
 makes more than that: before each of the later steps the harness reads how

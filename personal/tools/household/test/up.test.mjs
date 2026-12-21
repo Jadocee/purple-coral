@@ -7,11 +7,14 @@
 // transfers and Round Ups between the owner's accounts, cashback, a foreign
 // amount, a note and a message. The steps run in order and build on each
 // other, as the household's own use would. Each check that guards something
-// is also made to fail here, on purpose.
+// is also made to fail here, on purpose. up-fetch is the Rust build in
+// ../up-fetch, made there first with cargo build --release.
 //
-//   npm test                                     both from src/, with node
+//   npm test                                     the job from src/, with node
 //   HOUSEHOLD_TEST_IMAGE=personal-household:26.12.0 npm test
-//                                                both in the built image
+//                                                the job in its built image
+//   HOUSEHOLD_TEST_UP_FETCH_IMAGE=personal-up-fetch:<tag> npm test
+//                                                up-fetch in its built image
 
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -35,7 +38,8 @@ process.env.TZ = TZ;
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const MAIN = path.join(here, '..', 'src', 'main.js');
-const FETCH = path.join(here, '..', 'src', 'up-fetch.js');
+const FETCH = process.env.HOUSEHOLD_TEST_UP_FETCH || path.resolve(here, '..', '..', 'up-fetch', 'target', 'release', 'up-fetch');
+const FETCH_IMAGE = process.env.HOUSEHOLD_TEST_UP_FETCH_IMAGE || '';
 const CONFIG = path.resolve(here, '..', '..', '..', 'config', 'static', 'household');
 const IMAGE = process.env.HOUSEHOLD_TEST_IMAGE || '';
 const PREFIX = process.env.HOUSEHOLD_TEST_PREFIX || 'household-up-test';
@@ -212,6 +216,9 @@ process.on('SIGINT', onSignal).on('SIGTERM', onSignal);
 for (const stream of [process.stdout, process.stderr]) stream.on('error', () => {});
 
 before(async () => {
+  if (!FETCH_IMAGE && !fs.existsSync(FETCH)) {
+    throw new Error(`${FETCH} is missing: run cargo build --release in tools/up-fetch, or name a build with HOUSEHOLD_TEST_UP_FETCH`);
+  }
   quietConsole(false);
   server = await startServer(PREFIX);
   upServer = http.createServer(serveUp);
@@ -316,16 +323,16 @@ function job(args, extra = {}) {
 
 /**
  * Runs up-fetch with what the stack gives it alone: no Actual URL, token or
- * password reaches it. From src/, its environment is that and PATH. In the
- * image, it is the values named with -e.
+ * password reaches it. From its build, its environment is that and PATH. In
+ * the image, it is the values named with -e.
  */
 function fetchUp(extra = {}) {
   const vars = { ...fetchEnv, ...extra };
-  if (!IMAGE) return run(process.execPath, [FETCH], { PATH: process.env.PATH, ...vars });
+  if (!FETCH_IMAGE) return run(FETCH, [], { PATH: process.env.PATH, ...vars });
   // On the host's network, where the fake listens, for personal_direct.
   vars.HOUSEHOLD_FEEDS_DIR = '/feeds';
   return run(ENGINE, ['run', '--rm', ...OWN_IDS, '--network', 'host', ...contained, '-v', `${feeds}:/feeds`,
-    ...Object.keys(vars).flatMap((k) => ['-e', k]), '--entrypoint', 'node', IMAGE, '/app/src/up-fetch.js'], { ...process.env, ...vars });
+    ...Object.keys(vars).flatMap((k) => ['-e', k]), FETCH_IMAGE], { ...process.env, ...vars });
 }
 
 const feedFiles = (key) => {
@@ -747,7 +754,7 @@ test('up-fetch: Up out of reach is a note while the last read is recent, and a f
   try {
     let r = await fetchUp(alone);
     assert.equal(r.code, 0, r.out);
-    assert.match(r.out, /^note  Up did not answer for Alice \(Up answered 503\); the next run tries again$/m);
+    assert.match(r.out, /^note  Up did not answer for Alice \(Up answered 503\): the next run tries again$/m);
     assert.equal(readState('A').lastOk, lastOk);
     const stale = new Date(Date.now() - 3 * 3_600_000).toISOString();
     fs.writeFileSync(statePath('A'), JSON.stringify({ ...readState('A'), lastOk: stale }));
@@ -787,7 +794,7 @@ test("up-fetch: an answer unlike Up's published API, or a link off its host, fai
     const sent = up.requests.length;
     r = await fetchUp(alone);
     assert.equal(r.code, 1, r.out);
-    assert.match(r.out, /^FAIL  Alice's Up feed: Up's answer pointed at another host, up\.example:\d+; nothing was sent there$/m);
+    assert.match(r.out, /^FAIL  Alice's Up feed: Up's answer pointed at another host, up\.example:\d+, so nothing was sent there$/m);
     assert.equal(up.requests.length, sent + 1, 'the first page alone was asked for');
     assert.equal(feedFiles('A').length, files);
   } finally {

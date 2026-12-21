@@ -1,12 +1,13 @@
 # The estate's registry
 
-Fourteen images are made here, each from a Dockerfile in its directory
+Fifteen images are made here, each from a Dockerfile in its directory
 ([facts.md](facts.md)):
 
 - the Pi: Uptime Kuma's and Traefik's
 - the media VM: Homarr's, Tdarr's, Bazarr's, FlareSolverr's and Aurral's
 - the apps VM: BentoPDF's, SearXNG's, changedetection.io's and IT-Tools'
-- the personal VM: Wallos's, Inbox Zero's and the household job's
+- the personal VM: Wallos's, Inbox Zero's, the household job's and its Up
+  fetch's
 
 CI builds each once, into this repository's packages on GHCR, private as the
 repository is. A host pulls the image built from exactly its own files, and

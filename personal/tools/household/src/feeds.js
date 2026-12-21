@@ -18,7 +18,7 @@
 // the mirror gives the lines of shares (ledger.js).
 //
 // The joint accounts, such as 2Up, come in once, into the joint budget, from
-// FEEDS/J (up-fetch.js). There, money a partner moved in from an account of
+// FEEDS/J (tools/up-fetch). There, money a partner moved in from an account of
 // their own is that partner's contribution: an income row with their name as
 // payee, in Contributions. In each partner's own budget, money they moved
 // into a joint account their budget does not hold is spending, in the joint
@@ -43,6 +43,25 @@ import * as log from './log.js';
 import { CONTRIBUTIONS, JOINT_GROUP } from './config.js';
 import { api, openBudget, query, sync, writeTransactions } from './actual.js';
 import { localDay } from './day.js';
+
+/**
+ * One transaction as up-fetch writes it to a feed (tools/up-fetch/src/feed.rs).
+ * @typedef {object} Transaction
+ * @property {string} id
+ * @property {'HELD'|'SETTLED'} status
+ * @property {string} createdAt when it was made: the day it was paid
+ * @property {string|null} settledAt
+ * @property {number} amount cents, negative for money out
+ * @property {string} description Up's cleaned name for the merchant or person
+ * @property {string|null} rawText the merchant's own text
+ * @property {string|null} by the customer who made it, whose card it was on a joint account
+ * @property {string|null} message a payment's or transfer's message, its reference included
+ * @property {{currencyCode: string, value: string}|null} foreign
+ * @property {{description: string, amount: number}|null} cashback paid back instantly, in cents
+ * @property {string|null} note the owner's own note, for Up High subscribers
+ * @property {string|null} category Up's category ID
+ * @property {string|null} transferAccount the other of the owner's accounts, for a transfer between them
+ */
 import { lineStamps } from './ledger.js';
 
 const FILE = /^up-\d{8}T\d{6}Z-[0-9a-f]{8}\.json$/;
@@ -101,7 +120,7 @@ export function readFeed(file, key) {
  * The rows one Up transaction becomes: itself, and a cashback paid back
  * against it, which Up reports inside the purchase and pays in as money of
  * its own.
- * @param {import('./up.js').Transaction} t
+ * @param {Transaction} t
  * @param {{date: string, payee: string|null, tags: boolean, payeeName?: string|null,
  *   category?: string|null, by?: boolean}} options
  *   payee: the transfer payee of the partner's other fed account, for a transfer between them.

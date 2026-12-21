@@ -185,7 +185,8 @@ internal network cuts an app off from its own database.
 ### The account's own sockets held to the resolvers, the Pi's 443 and the internet (2026-11-27)
 
 What the account starts outside the declared networks, an ad hoc `podman
-run` or the household job's build, leaves through pasta as its own sockets.
+run` or the household job's or Up's fetch's build, leaves through pasta as
+its own sockets.
 The VM's output chain holds the account's UID to DNS to `DNS_SERVERS`, the
 Pi's 443 and the public internet, never another address at home.
 
@@ -966,6 +967,42 @@ hold's amount after it settles and breaks a shared purchase's split.
 budgets one hop from the internet. Re-importing what is there rewrites every
 split purchase every 15 minutes and refills what the household emptied.
 Dropping the stamps lets a new purchase vanish into a split's line.
+
+### Up's fetch is Rust, alone in its image, on a client of its own (2026-12-21)
+
+`up-fetch` is a Rust binary built from `tools/up-fetch` into an image of its
+own: the binary alone, `FROM scratch`, tagged with the Rust release it
+builds with. It reads Up through `up-banking`, a crate in the up-banking-rs
+repository, named by its commit in `Cargo.toml` and by its checksum in
+`Cargo.lock`. The job's image carries no fetcher. The import stays in Node,
+since `@actual-app/api` is Actual's own budget engine, in JavaScript.
+
+**Why.**
+
+- The fetch is the half that holds the Up tokens on the internet, so what
+  runs beside them is the fetcher alone: no shell, no package manager, no
+  Node and none of the job's code or the packages beneath its API. The job's
+  image carried all of them. The fetch's image is some 5 MB.
+- Nothing in Up's client is the household's, so it is a crate of its own,
+  tested in its own repository, which other code can read Up through.
+- Rust builds one static binary that needs no runtime in its image, and its
+  compiler refuses a field used as the wrong type, which Node meets on a run.
+- The Rust fetch says what the Node one said, so the household's end-to-end
+  tests run against it as they ran against Node, but for two messages whose
+  semicolons the estate's typography refuses. It also refuses a token
+  holding a character no token has and a `TZ` that names no zone, before
+  anything connects. A redirect is a failure naming its status, where Node
+  took it for Up out of reach and tried again. Each file is flushed to disk
+  before it is renamed, as Node's were not.
+
+**What a naive change would break.** Running `up-fetch` from the job's
+image again puts the job's code and every package beneath its API beside
+the Up tokens. A base with a shell, or a certificate store, gives a fetch
+that was compromised tools it has no use for: the client trusts the Web
+PKI's roots it was compiled with. Naming `up-banking` by a branch rather
+than a commit lets a `cargo update` change what the fetch runs with no
+change here to read. A build without `--locked` resolves crates the lock
+does not name.
 
 ### 2Up: a joint budget of its own, fed once (2026-12-01)
 

@@ -196,8 +196,9 @@ neither of you (Privacy, below).
 | `HOUSEHOLD_MIRROR` | `true` | installs `personal-household.timer` |
 | `HOUSEHOLD_TOKEN` | empty | the job's session, which `make household` writes here |
 
-4. **`make household`.** It builds the job's image from `tools/household`,
-   then, in this order, each step only where something is missing:
+4. **`make household`.** It builds the job's image from `tools/household`
+   and `up-fetch`'s from `tools/up-fetch`, then, in this order, each step
+   only where something is missing:
 
    - **The job's own account in Actual**, `actual-bot`: an ordinary user,
      and a session that never expires (`ACTUAL_TOKEN_EXPIRATION=never`),
@@ -461,7 +462,8 @@ migrations. Three pins therefore move together: the server's image in
    declared for it allows, and read `git diff package-lock.json`: nothing
    else should move. The lock is kept once step 4 passes.
 3. Set both tags in `stacks/budget.yaml`.
-4. `cd tools/household && npm ci && npm test`, which starts a throwaway
+4. `cargo build --release` in `tools/up-fetch`, then
+   `cd tools/household && npm ci && npm test`, which starts a throwaway
    server at the new version and runs every step of this document against
    it (`tools/household/README.md`). Should a release run rules on a saved
    edit, its step "the edit runs no rule" fails: the job's own splits are
@@ -541,9 +543,10 @@ Up's own API instead of a statement they download, and import them into
 their own budget before every mirror run. CommBank and ANZ offer a household
 no such API. docs/plans/bank-feeds.md weighs open banking for them.
 
-**Two containers, by what each holds.** `up-fetch` runs on
-`personal_direct`, which reaches the internet and nothing at home, Actual
-included. It holds each fed partner's Up token and nothing of Actual's. It
+**Two containers, by what each holds.** `up-fetch`, a Rust binary alone
+in an image of its own (`tools/up-fetch`), runs on `personal_direct`, which
+reaches the internet and nothing at home, Actual included. It holds each fed
+partner's Up token and nothing of Actual's. It
 asks `api.up.com.au`, with GET requests alone, for the accounts that partner
 names. It fetches their settled transactions from the last 30 days (once a
 day the last 90, never before the partner's cut-over date) and every hold,
@@ -606,9 +609,9 @@ a statement's would be, so your own rules and rules S, G and T run on it:
 | `HOUSEHOLD_A_UP_SINCE` | `2026-11-01` | the cut-over: the day after the last Up statement A imported by hand. Nothing dated earlier is read or imported |
 | `HOUSEHOLD_B_UP_...` | | the same three for B |
 
-3. `make household`, which builds the image `up-fetch` runs too, and makes
-   each account the maps name where the budget lacks it, on budget and
-   empty.
+3. `make household`, which builds `up-fetch`'s image beside the job's, and
+   makes each account the maps name where the budget lacks it, on budget
+   and empty.
 4. `make feeds DRY_RUN=1`: it fetches, then says for each account how many
    transactions it would add and how many it would match to rows already
    there, imports nothing and leaves the files for the next run. A transfer
@@ -645,12 +648,12 @@ more than six hours old or a file has waited a day.
 | The run says | Meaning | What to do |
 |---|---|---|
 | `Up refused HOUSEHOLD_<X>_UP_TOKEN` | the token was revoked, or mistyped | step 1 again, and the new token in `.env` |
-| `Up did not answer for ...; the next run tries again` (note) | Up was out of reach for one run | nothing |
+| `Up did not answer for ...: the next run tries again` (note) | Up was out of reach for one run | nothing |
 | `Up has not answered for ... since ...` | out of reach for two hours or more | Up's own status, and the VM's internet |
 | `...'s Up has no account named ...: its accounts are ...` | an account renamed in the Up app | correct `HOUSEHOLD_<X>_UP_ACCOUNTS` |
 | `...'s Up has two accounts named ...` | two Up accounts share a name | rename one in the app |
 | `the budget "..." has no open account ... for Up's ...` | the Actual account was renamed or closed. The files wait | correct the account or `.env` |
-| `Up's answer differs from its published API at ...` | Up changed a field the feed reads. Nothing was written | the job needs changing: tools/household/src/up.js |
+| `Up's answer differs from its published API at ...` | Up changed a field the feed reads. Nothing was written | `up-fetch` needs changing, in Up's client (`tools/up-fetch/README.md`) |
 | `... is not a feed this job reads, at ...` | a file in `CONFIG_ROOT/household/feeds` is not one `up-fetch` wrote | delete it. The next fetch reads those days again |
 | `... the balance in Actual differs from Up's without its holds` (note) | the balance check, above | find the transaction |
 | `... no longer in HOUSEHOLD_<X>_UP_ACCOUNTS: left out` (note) | an account taken out of `.env` while its files waited | nothing |
@@ -661,14 +664,15 @@ feeding them. What was imported stays.
 
 **What it trusts.** `up-fetch` can read the fed partners' Up transactions,
 and reach the internet with them, but holds no way into Actual and mounts the
-feeds folder alone. The job, which holds Actual's token, reaches no
-internet. `make validate` holds the two apart: the images, networks, mounts
-and which secrets each is given. The tokens live in `.env`, mode 0600, with
-the job's own. Neither container prints one, nor any amount or payee. Up
-calls its API beta, for personal use: `up-fetch` checks every field it reads
-against the published API, and fails naming the field, never its value, if
-one changes. Tested end to end against a stand-in for Up's API and
-actual-server 26.10.0 to 26.12.0 (`tools/household/README.md`). <!-- not a pin -->
+feeds folder alone. Its image holds the binary alone: no shell, no package
+manager and none of the job's code. The job, which holds Actual's token,
+reaches no internet. `make validate` holds the two apart: the images,
+networks, mounts and which secrets each is given. The tokens live in `.env`,
+mode 0600, with the job's own. Neither container prints one, nor any amount
+or payee. Up calls its API beta, for personal use: `up-fetch` checks every
+field it reads against the published API, and fails naming the field, never
+its value, if one changes. Tested end to end against a stand-in for Up's API
+and actual-server 26.10.0 to 26.12.0 (`tools/household/README.md`). <!-- not a pin -->
 
 ## 12. The joint budget and 2Up
 

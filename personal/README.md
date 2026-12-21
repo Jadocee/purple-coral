@@ -258,6 +258,7 @@ config/
   static/household/       the Shared group's categories, read by the household job
   templates/nftables/     table inet personal, rendered by scripts/render.sh from .env
 tools/household/          the household ledger's job and its tests: Node, with @actual-app/api pinned to the server
+tools/up-fetch/           Up's feed, up-fetch: Rust on Up's client, the binary alone in its image
 tools/inbox-zero/         Inbox Zero's image, its settings written in at build, with its bridge and relay
 tools/wallos/             Wallos's image, its logo search asking GitHub, not jsDelivr
 scripts/                  setup.sh owns the install order, and each script says what it does

@@ -35,9 +35,9 @@ leaves at all. `PUID:PGID` is the stack's account, `personal`, 2000:2000 by
 default. 33 is the images' www-data. AGENTS.md section 5 says why each runs
 as it does. No service here leaves as the account's own sockets outside the
 declared networks: those carry a container run by hand, for troubleshooting,
-and the household job's build, through pasta, and the VM's output chain
-holds them to `DNS_SERVERS` on 53, the Pi's 443 and the internet, and
-nothing else at home.
+and the household job's and Up's fetch's builds, through pasta, and the VM's
+output chain holds them to `DNS_SERVERS` on 53, the Pi's 443 and the
+internet, and nothing else at home.
 
 ## Reaching one service from another
 
@@ -368,11 +368,12 @@ access to each, which `make household` makes (docs/06-household.md,
 section 3). `CONFIG_ROOT/household` keeps its copy of each budget, which the
 backup leaves out, and its lock. docs/06-household.md is the whole of it.
 
-**Up's fetch.** The job's own image, run with its second entrypoint,
-`up-fetch.js`, by `scripts/household.sh` before the job, for `make feeds`
-and every mirror run while `HOUSEHOLD_UP=true`. On `personal_direct`, as the
-stack's account, read-only, with no capability, it reads each fed partner's
-settled Up transactions with their own token and writes them to
+**Up's fetch.** A Rust binary alone in an image of its own, built from
+`tools/up-fetch` by `make household` and run by `scripts/household.sh`
+before the job, for `make feeds` and every mirror run while
+`HOUSEHOLD_UP=true`. On `personal_direct`, as the stack's account,
+read-only, with no capability, it reads each fed partner's settled Up
+transactions with their own token and writes them to
 `CONFIG_ROOT/household/feeds`, its only mount, which the job imports and
 empties and the backup leaves out. It holds nothing of Actual's, and the job
 no Up token. docs/06-household.md, section 11, is the whole of it.

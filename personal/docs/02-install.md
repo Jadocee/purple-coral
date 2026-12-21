@@ -350,9 +350,9 @@ once it is set, and all of them once the mirror is on.
 ## 6. Changing things later
 
 Edit `.env`, then `make reload`: it re-runs the install order without
-preflight and the backup, applies the firewall only when
-what it would load differs from what is loaded or from what the next boot
-would load, builds the household job's image, and restarts each unit the
+preflight and the backup, applies the firewall only when what it would load
+differs from what is loaded or from what the next boot would load, builds
+the household job's and Up's fetch's images and restarts each unit the
 change touched. A change to the account's Podman settings, which a new
 `DNS_SERVERS` makes, restarts every unit: a container keeps the DNS servers
 it started with. After a `git pull` that raises a floor in

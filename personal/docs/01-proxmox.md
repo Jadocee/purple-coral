@@ -212,8 +212,8 @@ leave it where it is in step 4. Otherwise it comes from off the VM:
    owners it recorded, loads each database's dump into a fresh server and
    starts the stack (docs/05-operations.md, Backups).
 7. Finish the install against the restored apps:
-   `./scripts/setup.sh --from stack`. It builds the household job's image,
-   waits for every container, checks the ledger if `HOUSEHOLD_MIRROR` is
+   `./scripts/setup.sh --from stack`. It builds the household job's image
+   and Up's fetch's, waits for every container, checks the ledger if `HOUSEHOLD_MIRROR` is
    true, installs the timers, which the restore does not, and takes a
    fresh archive of the restored tree. Then `sudo make smoke`, whose
    Proxmox block fails on a new host until step 8. With
