@@ -6060,10 +6060,11 @@ every monitors step and every smoke test at the login.
 
 Homepage is the admin dashboard at `admin.${DOMAIN}`, on `chain-admin`. It shows
 a link and a status per tool, Dozzle's in its container tile, Uptime Kuma's
-tally, a Security group summarising CrowdSec, an Updates group naming the pins
-with a release three days old, every container's state and the Pi's own figures,
-with no credential. It runs as nobody on a read-only root, and its `Host` check
-admits `admin.${DOMAIN}` and `homepage:3000` alone.
+tally, a Security group summarising CrowdSec, a Hardware group with the Pi's
+temperature over the last day and its firmware's throttling, an Updates group
+naming the pins with a release three days old, every container's state and the
+Pi's own figures, with no credential. It runs as nobody on a read-only root,
+and its `Host` check admits `admin.${DOMAIN}` and `homepage:3000` alone.
 
 **Why.** Every widget that shows a tool's own figures needs that tool's
 administrator: AdGuard's signs in with its admin password, CrowdSec's machine
@@ -6384,6 +6385,46 @@ fields in it, and a status (`siteMonitor`, `ping`) on a tile that links nowhere.
 Mounting the file alone shows the first summary for ever. A summary written
 after Homepage's start answers 404, which `make smoke` names. Listing every
 decision with `-a` costs the Pi the whole community blocklist every two minutes.
+
+### The Hardware group reads the Pi's sensors from a summary (2026-12-21)
+
+The admin dashboard's Hardware group shows the Pi's temperature over the last
+day and its firmware's account of throttling, from a summary the host writes.
+`gateway-hardware-summary.timer` runs `scripts/hardware-summary.sh` every two
+minutes, ten seconds into each odd minute. Each run samples the hottest thermal
+zone, keeps the last 24 hours of samples in `/run/gateway-hardware/samples`,
+asks `vcgencmd get_throttled` and writes `hardware.json` into
+`gw_dashboard_hardware`. Homepage mounts that volume read-only at
+`/app/public/hardware`, and its two `customapi` widgets read it at
+`http://homepage:3000/hardware/hardware.json`. Temperature gives the highest and
+the lowest sample with the time of each, beside `HEALTH_TEMP_C`. Throttling
+gives each of the firmware's four states as *No*, *Since boot* or *Now*. The Pi
+tile above the groups keeps the temperature now, which the resources widget
+reads.
+
+**Why.** The resources widget reads one thermal zone as it is and keeps
+nothing, and Homepage can neither run `vcgencmd` nor hold a key for a tool that
+could (Homepage is the admin dashboard, on `chain-admin`). Glances was weighed
+and left: a container and an API more, for figures one script reads. The
+summary is the Security group's pattern, so the dashboard holds nothing and no
+new widget type is allowed. The hottest zone is the one
+`../tools/host-health.sh` alerts on, so the tile and the alert read the same
+sensor, on a Pi 4 its only one. A day of samples says whether the Pi runs hot
+now. The flags say whether it reached a limit at any moment since boot, which
+samples two minutes apart can miss. Two minutes is the Security group's cadence,
+on the minutes it leaves free. Each figure is rounded half up to a tenth, as
+Homepage rounds the Pi tile's, so both show one figure for one reading. The
+samples live in `/run`, so the card takes the summary alone, and a reboot
+starts them afresh, as it does the flags. The times are in `.env`'s `TZ`, which
+the timers name too.
+
+**What a naive change would break.** Python's own rounding takes half to even,
+so a reading of 71.25°C would show 71.2 here and 71.3 in the Pi tile. A fixed
+zone such as `thermal_zone0` in place of the hottest would part from the alert
+on a board with more than one. A summary without the seed answers 404 until
+Homepage restarts, and mounting the file alone shows the first summary for
+ever, as for the Security group. Run every minute it doubles the journal's
+lines for a view, and on the even minutes it starts with the Security group's.
 
 ### The Updates group names the pins with a newer release (2026-10-24)
 

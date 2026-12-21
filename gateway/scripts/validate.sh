@@ -1375,9 +1375,11 @@ fi
 # rebound to the Pi reaching it from a browser elsewhere. Its header is a file
 # of config/static/homepage it serves itself, and its stylesheet asks the
 # browser for nothing else. Its Security group reads a summary of CrowdSec,
-# and its Updates group a summary of the pins, which the host writes into
-# gw_dashboard_security and gw_dashboard_updates and Homepage serves itself,
-# so those widgets ask Homepage's own address and hold nothing. Where each
+# its Updates group one of the pins and its Hardware group one of the Pi's
+# temperature and throttling, which the host writes into
+# gw_dashboard_security, gw_dashboard_updates and gw_dashboard_hardware and
+# Homepage serves itself, so those widgets ask Homepage's own address and
+# hold nothing. Where each
 # tile leads is checked with the routes, and the server its tiles read and
 # their containers with the stacks, below.
 if python3 -c 'import yaml' 2>/dev/null; then
@@ -1414,8 +1416,9 @@ if len(conf) != 1 or conf[0].get("type") != "bind" or os.path.realpath(conf[0].g
 # The images custom.css draws, each one file of config/static/homepage,
 # read-only, at its own name in /app/public/images, which Homepage serves at
 # /images/, since a directory mounted there would hide the files the image
-# ships in it, and the summaries, the Security group's of CrowdSec and the
-# Updates group's of the pins, each a volume, read-only at its directory of
+# ships in it, and the summaries, the Security group's of CrowdSec, the
+# Hardware group's of the Pi's temperature and throttling and the Updates
+# group's of the pins, each a volume, read-only at its directory of
 # /app/public, which Homepage serves and the host alone writes.
 art = os.path.realpath(os.path.join(root, "config/static/homepage")) + os.sep
 # Each summary: where Homepage serves it from, the volume, its address, what it
@@ -1424,6 +1427,9 @@ SUMMARIES = {
     "/app/public/security": ("gw_dashboard_security", "http://homepage:3000/security/crowdsec.json",
                              "the Security group's summary of CrowdSec", "crowdsec-summary.sh",
                              "gateway-crowdsec-summary.timer"),
+    "/app/public/hardware": ("gw_dashboard_hardware", "http://homepage:3000/hardware/hardware.json",
+                             "the Hardware group's summary of the Pi's temperature and throttling",
+                             "hardware-summary.sh", "gateway-hardware-summary.timer"),
     "/app/public/updates": ("gw_dashboard_updates", "http://homepage:3000/updates/updates.json",
                             "the Updates group's summary of the pins", "updates-summary.sh",
                             "gateway-updates-summary.timer"),
@@ -1569,9 +1575,9 @@ if "custom.css" not in missing:
 
 # The one widget for a tool: Uptime Kuma's tally, which reads the status page
 # the monitors step declares, from no other address than its tile's own status
-# asks, and holds nothing but where to look. Beside it, the Security and
-# Updates groups', which read the summaries Homepage serves itself, and hold
-# nothing but how to show them.
+# asks, and holds nothing but where to look. Beside it, the Security,
+# Hardware and Updates groups', which read the summaries Homepage serves
+# itself, and hold nothing but how to show them.
 page = None
 for path in sorted(glob.glob(os.path.join(rendered, "uptime-kuma", "*.yaml"))):
     page = ((yaml.safe_load(open(path)) or {}).get("status_page") or {}).get("slug") or page
@@ -1674,13 +1680,14 @@ for target, count in summaries.items():
             or not any("enable --now %s" % timer in l for l in bash("scripts/schedule.sh")):
         problems.append("schedule.sh installs no %s running %s, so %s shows the placeholder for ever"
                         % (timer, script, what))
-print("\n".join("FAIL " + p for p in problems) or "OK %d %s %d %d" % (
-    tiles, ",".join(sorted(served)) or "-", summaries["/app/public/security"], summaries["/app/public/updates"]))
+print("\n".join("FAIL " + p for p in problems) or "OK %d %s %d %d %d" % (
+    tiles, ",".join(sorted(served)) or "-", summaries["/app/public/security"], summaries["/app/public/hardware"],
+    summaries["/app/public/updates"]))
 HOMEPAGEPY
   )"
   case "${homepage}" in
-    OK*) read -r _ hp_tiles hp_art hp_security hp_updates <<<"${homepage}"
-         pass "config-render renders the admin dashboard's ${hp_tiles} tiles, with no credential among them and no widget but Uptime Kuma's tally from its declared status page, ${hp_security} reading the summary of CrowdSec and ${hp_updates} the summary of the pins, which it serves itself from gw_dashboard_security and gw_dashboard_updates, read-only, into the directory Homepage reads read-only, as nobody, on gw_edge alone, its API answering admin.${DOMAIN} and Uptime Kuma alone. Its stylesheet asks for $([[ "${hp_art}" == - ]] && echo "no image" || echo "${hp_art//,/, } alone, one file of config/static/homepage mounted read-only")" ;;
+    OK*) read -r _ hp_tiles hp_art hp_security hp_hardware hp_updates <<<"${homepage}"
+         pass "config-render renders the admin dashboard's ${hp_tiles} tiles, with no credential among them and no widget but Uptime Kuma's tally from its declared status page, ${hp_security} reading the summary of CrowdSec, ${hp_hardware} the summary of the Pi's temperature and throttling and ${hp_updates} the summary of the pins, which it serves itself from gw_dashboard_security, gw_dashboard_hardware and gw_dashboard_updates, read-only, into the directory Homepage reads read-only, as nobody, on gw_edge alone, its API answering admin.${DOMAIN} and Uptime Kuma alone. Its stylesheet asks for $([[ "${hp_art}" == - ]] && echo "no image" || echo "${hp_art//,/, } alone, one file of config/static/homepage mounted read-only")" ;;
     UNREADABLE|"") bad "could not read homepage from the stacks' model: unverified, not passed" ;;
     *) while IFS= read -r line; do
          case "${line}" in
@@ -10923,7 +10930,7 @@ fi
 # ---------------------------------------------------------------------------
 # Deliberately not setup steps: sourced libraries, things other scripts call,
 # work the schedule timers run, and operator tools.
-outside=(lib.sh pg-lib.sh trusted-admin.sh render.sh setup.sh gateway-ctl.sh backup.sh backup-push.sh restore.sh cache-report.sh check-tags.sh alert.sh heartbeat.sh client-check.sh lan-inventory.sh failover-ctl.sh standby-sync.sh invite.sh authentik-password.sh wg-easy-totp.sh geo-allow.sh crowdsec-summary.sh updates-summary.sh renovate-key.sh personal-profile.sh log-prune.sh proxmox-host.sh proxmox-vm.sh wan.sh smoke.sh wake.sh)
+outside=(lib.sh pg-lib.sh trusted-admin.sh render.sh setup.sh gateway-ctl.sh backup.sh backup-push.sh restore.sh cache-report.sh check-tags.sh alert.sh heartbeat.sh client-check.sh lan-inventory.sh failover-ctl.sh standby-sync.sh invite.sh authentik-password.sh wg-easy-totp.sh geo-allow.sh crowdsec-summary.sh hardware-summary.sh updates-summary.sh renovate-key.sh personal-profile.sh log-prune.sh proxmox-host.sh proxmox-vm.sh wan.sh smoke.sh wake.sh)
 uncovered=""
 for script in scripts/*.sh; do
   base="$(basename "${script}")"

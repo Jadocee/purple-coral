@@ -183,6 +183,42 @@ systemctl daemon-reload
 systemctl enable --now gateway-crowdsec-summary.timer
 systemctl start --no-block gateway-crowdsec-summary.service
 
+# The admin dashboard's Hardware group: the Pi's temperature over the last day
+# and its firmware's account of throttling, as the file Homepage serves from
+# gw_dashboard_hardware (scripts/hardware-summary.sh). Every two minutes, each
+# run a sample of the day's, ten seconds into each odd minute, clear of the jobs
+# that start on the minute and of the Security group's on the even ones. As
+# for that group's, no OnFailure= and no push monitor: it is a view, and heat
+# and throttling are gateway-health.timer's to raise. It needs no container,
+# so it waits for none. One run now.
+cat >/etc/systemd/system/gateway-hardware-summary.service <<HWSUMMARY
+[Unit]
+Description=Summarise the Pi's temperature and throttling for the admin dashboard's Hardware group
+
+[Service]
+Type=oneshot
+ExecStart=${ROOT}/scripts/hardware-summary.sh
+Nice=10
+TimeoutStartSec=1min
+HWSUMMARY
+
+cat >/etc/systemd/system/gateway-hardware-summary.timer <<HWSUMMARYTIMER
+[Unit]
+Description=Two-minute summary of the Pi's temperature and throttling for the admin dashboard
+
+[Timer]
+OnCalendar=*:1/2:10 ${TZ}
+AccuracySec=1s
+Persistent=false
+
+[Install]
+WantedBy=timers.target
+HWSUMMARYTIMER
+
+systemctl daemon-reload
+systemctl enable --now gateway-hardware-summary.timer
+systemctl start --no-block gateway-hardware-summary.service
+
 # CrowdSec's own upkeep (scripts/crowdsec-setup.sh --hub): the hub's index and
 # every item installed moved to the hub's newest, and a reload when one moved,
 # which the entrypoint does only at a start, so new virtual patches arrive
@@ -810,6 +846,7 @@ Installed:
   gateway-health.timer                  every 5 minutes: disks, memory, PIDs, temperature (HEALTH_*)
   gateway-log-prune.timer               archive kept ${LOG_RETENTION_DAYS} days
   gateway-crowdsec-summary.timer        every 2 minutes, for the admin dashboard's Security group
+  gateway-hardware-summary.timer        every 2 minutes, for the admin dashboard's Hardware group
   gateway-crowdsec-hub.timer            daily at 05:15: CrowdSec's hub items, Central API, console options and allowlist
   gateway-updates-summary.timer         every 6 hours, for the admin dashboard's Updates group
   gateway-backup.timer                  nightly at 03:00

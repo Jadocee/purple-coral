@@ -18,11 +18,11 @@ so it is never stale.
 | gateway | cloudflare-ddns | `docker.io/favonia/cloudflare-ddns` | `1.18.0` | `sha256:345b41895a88` | ddns | gateway/stacks/access.yaml:119 |
 | gateway | config-render | `docker.io/library/alpine` | `3.25` | `sha256:deacde40308b` | always | gateway/stacks/core.yaml:3 |
 | gateway | crowdsec | `docker.io/crowdsecurity/crowdsec` | `v1.8.3` | `sha256:37c8e8120838` | always | gateway/stacks/security.yaml:3 |
-| gateway | dashboard-socket-proxy | `ghcr.io/tecnativa/docker-socket-proxy` | `v0.5.0` | `sha256:1f5038b54f06` | always | gateway/stacks/observability.yaml:362 |
+| gateway | dashboard-socket-proxy | `ghcr.io/tecnativa/docker-socket-proxy` | `v0.5.0` | `sha256:1f5038b54f06` | always | gateway/stacks/observability.yaml:367 |
 | gateway | docker-socket-proxy | `ghcr.io/tecnativa/docker-socket-proxy` | `v0.5.0` | `sha256:1f5038b54f06` | always | gateway/stacks/core.yaml:76 |
 | gateway | dozzle | `docker.io/amir20/dozzle` | `v11.6.3` | `sha256:c72706ef0535` | always | gateway/stacks/observability.yaml:3 |
-| gateway | dozzle-socket-proxy | `ghcr.io/tecnativa/docker-socket-proxy` | `v0.5.0` | `sha256:1f5038b54f06` | always | gateway/stacks/observability.yaml:385 |
-| gateway | homepage | `docker.io/gethomepage/homepage` | `v2.10.0` | `sha256:4bc3722255a9` | always | gateway/stacks/observability.yaml:263 |
+| gateway | dozzle-socket-proxy | `ghcr.io/tecnativa/docker-socket-proxy` | `v0.5.0` | `sha256:1f5038b54f06` | always | gateway/stacks/observability.yaml:390 |
+| gateway | homepage | `docker.io/gethomepage/homepage` | `v2.10.0` | `sha256:4bc3722255a9` | always | gateway/stacks/observability.yaml:264 |
 | gateway | security-txt | `docker.io/library/busybox` | `1.38.0-musl` | `sha256:d08c8fa1bd2f` | always | gateway/stacks/core.yaml:218 |
 | gateway | squid | `docker.io/ubuntu/squid` | `7.2-26.04_edge` | `sha256:120e9cf87b3b` | always | gateway/stacks/access.yaml:73 |
 | gateway | unbound | `docker.io/klutchell/unbound` | `1.26.3` | `sha256:708f2bb58bf9` | always | gateway/stacks/dns.yaml:6 |

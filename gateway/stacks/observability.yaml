@@ -248,17 +248,18 @@ services:
 
   # The admin dashboard at admin.${DOMAIN}: a tile and a link for each admin
   # tool, with a live status for each it can reach, Dozzle not among them,
-  # Uptime Kuma's tally from its status page, a Security
-  # group summarising CrowdSec, an Updates group naming the pins with a
-  # release three days old, every container's state, and the Pi's own CPU,
+  # Uptime Kuma's tally from its status page, a Security group summarising
+  # CrowdSec, a Hardware group with the Pi's temperature over the last day
+  # and its firmware's throttling, an Updates group naming the pins with a
+  # release three days old, every container's state and the Pi's own CPU,
   # memory, disk, temperature and uptime. It reads config/rendered/homepage,
   # which config-render writes from config/templates/homepage, read-only, as
   # nobody, with no capabilities and no port of its own. It holds no
-  # credential and is on no socket network:
-  # every other widget for a tool here wants that tool's admin password or a
-  # token, and docker-socket-proxy would make it a fourth reader of every
-  # container's environment. Podman's API reaches it through
-  # dashboard-socket-proxy below instead (AGENTS.md §5).
+  # credential and is on no socket network: every other widget for a tool
+  # here wants that tool's admin password or a token, and docker-socket-proxy
+  # would make it a fourth reader of every container's environment. Podman's
+  # API reaches it through dashboard-socket-proxy below instead (AGENTS.md
+  # §5).
   homepage:
     image: docker.io/gethomepage/homepage:v2.10.0@sha256:4bc3722255a9265326a963ec0897fd4281a3431f7506e0b4f72dd51187f2242f
     container_name: gw-homepage
@@ -300,6 +301,10 @@ services:
       # file, since each summary replaces the last by a rename, which a mount
       # of the file alone would never see.
       - dashboard-security:/app/public/security:ro
+      # The Hardware group's summary of the Pi's temperature and throttling,
+      # which gateway-hardware-summary.timer writes and Homepage serves at
+      # /hardware/hardware.json, as the Security group's above.
+      - dashboard-hardware:/app/public/hardware:ro
       # The Updates group's summary of the pins with a release at least three
       # days old, which gateway-updates-summary.timer writes and Homepage
       # serves at /updates/updates.json, as the Security group's above.
@@ -436,6 +441,9 @@ volumes:
   dashboard-security:
     external: true
     name: gw_dashboard_security
+  dashboard-hardware:
+    external: true
+    name: gw_dashboard_hardware
   dashboard-updates:
     external: true
     name: gw_dashboard_updates

@@ -2189,6 +2189,45 @@ jsDelivr's, and no tile here names an icon.
 - Renovate's two tiles, on 2026-11-20, drew from a summary of the fixture's.
 - Not run: on the Pi, or in Safari.
 
+### The Hardware group (2026-12-21)
+
+In a box under Podman 4.9.3, with the pinned Homepage as nobody on a read-only
+root with no capabilities, over a stand-in for a Pi 4's `/sys`: one thermal
+zone of type `cpu-thermal`, its hwmon with no label and `rpi_volt`'s with only
+its alarm, as Raspberry Pi OS gives them.
+
+- The Pi tile's temperature, through the call the tile makes, read the zone:
+  52582 gave 52.6°C and 61835 gave 61.8°C.
+- `scripts/hardware-summary.sh`, with the fixture's `.env`, a zone bound over
+  `/sys/class/thermal` and a stand-in `vcgencmd`: the seed wrote dashes as a
+  644 file in a 755 directory and left a real summary as it was. A run in
+  Sydney's zone gave "52.6°C at 12:15", *Alerts at* 80°C and *No* for each
+  flag. A sample over a day old, one dated ahead and a line of junk were each
+  dropped. Of equal readings the latest was named, one from the day before was
+  marked *yesterday*, and 75050 gave 75.1°C, as the Pi tile rounds it.
+- `get_throttled` 0x50000 gave *Since boot* for under-voltage and throttling,
+  0x20000 for the cap, 0x80008 *Now* for the soft limit and 0xF000F *Now* for
+  all four. Output of another shape, or no `vcgencmd`, gave *Not read*, as did
+  the temperatures with no zone and no samples.
+- `HEALTH_TEMP_C` at 70 and then 75 gave 75°C, the last, as `host-health.sh`
+  reads it. A word gave a dash and none gave 80°C. A wrong argument printed the
+  usage with status 1, and no run left a temporary file.
+- `../tests/validate.sh --strict gateway` counted the group's two tiles on the
+  summary with no new note and failed each of three faults planted in turn:
+  the seed gone from `host-prep.sh`, the mount from the stack and the timer
+  from `schedule.sh`.
+- End to end, Homepage on the rendered configuration and the three summaries:
+  the service proxy served both tiles, and the groups drew as Gateway,
+  Security, Hardware, Servers, Updates and Containers. The loop `make smoke`
+  runs over the summaries passed, and failed a summary made 20 minutes old,
+  naming the timer. `systemd-analyze calendar` put the timer ten seconds into
+  each odd minute.
+- In Chromium at 1280, 1024, 820 and 390 px, the four columns lined up with the
+  Security group's. At 1024 px *yesterday* took a second line, as other tiles'
+  text does there.
+- Not run: the Pi's own zone and `vcgencmd`, the timer under systemd, a reboot
+  or Safari.
+
 ### CrowdSec v1.8.3 (2026-12-09)
 
 The image at the pin under Podman 4.9.3, with the estate's environment,

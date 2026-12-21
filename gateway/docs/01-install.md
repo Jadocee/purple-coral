@@ -1910,7 +1910,11 @@ make pg-upgrade DROP_OLD=1
    simulation, the bans in force and the community blocklist's size, then the
    scenarios and sources seen most and the newest alerts, from a summary
    the schedule step's `gateway-crowdsec-summary.timer` writes every two
-   minutes. Its Updates group names, for this Pi and each VM, the pins with a
+   minutes. Its Hardware group gives the Pi's temperature at its highest and
+   lowest in the last day beside the `HEALTH_TEMP_C` it alerts at, with the
+   firmware's account of under-voltage and throttling, now and since boot,
+   from a summary `gateway-hardware-summary.timer` writes every two minutes.
+   Its Updates group names, for this Pi and each VM, the pins with a
    newer release at least three days old, from each directory's own
    `check-tags.sh`, which `gateway-updates-summary.timer` runs every six hours
    in this checkout and the VMs' directories beside it (or where `MEDIA_REPO`,
@@ -1920,7 +1924,7 @@ make pg-upgrade DROP_OLD=1
    `make validate` fails one whose link no route takes from the admin range, or
    whose status asks something other than that route's monitor, and a container
    the stacks run without its tile. It holds no credential, so it shows no
-   tool's own figures but that summary, which the host writes for it
+   tool's own figures but the summaries the host writes for it
    (docs/03-security.md).
 
 ### Outside the repository

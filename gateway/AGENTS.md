@@ -52,10 +52,12 @@ change that widens exposure *silently* is not.
 - Uptime Kuma, declared rather than clicked: every route watched at its backend,
   the certificate, DNS and every scheduled job by the success it reports.
 - An admin dashboard at `admin.${DOMAIN}`: every admin tool's link and live
-  status, Uptime Kuma's tally, a Security group summarising CrowdSec, an Updates
-  group naming the pins with a release three days old (and, with the Renovate VM
-  set, Renovate's last run and open pull requests), every container's state and
-  the Pi's own figures. It holds no credential.
+  status, Uptime Kuma's tally, a Security group summarising CrowdSec, a
+  Hardware group with the Pi's temperature over the last day and its
+  firmware's throttling, an Updates group naming the pins with a release three
+  days old (and, with the Renovate VM set, Renovate's last run and open pull
+  requests), every container's state and the Pi's own figures. It holds no
+  credential.
 - The router hardened and checked: nothing on the Pi can administer it or open a
   port through it, and `make smoke` proves it daily.
 - Firewall bouncer on the host (nftables), enforcing Ip-scoped decisions in the
@@ -115,6 +117,9 @@ Raspberry Pi 4 ── eth0    192.168.0.2   LAN
    ├── gateway-crowdsec-hub.timer (host) ──► CrowdSec's hub items, Central API,
    │                                         console and allowlist, each
    │                                         morning (crowdsec-setup.sh)
+   ├── gateway-hardware-summary.timer (host) ──► gw_dashboard_hardware,
+   │                                             likewise, from the thermal
+   │                                             zones and vcgencmd
    ├── gateway-updates-summary.timer (host) ──► gw_dashboard_updates, likewise,
    │                                            from each checkout's check-tags,
    │                                            and the Renovate VM's status.sh
@@ -757,7 +762,8 @@ absolute path:
 - `gateway-backup.timer`, `gateway-log-prune.timer`,
   `gateway-restore-drill.timer`, `gateway-smoke.timer`,
   `gateway-crowdsec-summary.timer`, `gateway-crowdsec-hub.timer`,
-  `gateway-updates-summary.timer` and `gateway-health.timer`.
+  `gateway-hardware-summary.timer`, `gateway-updates-summary.timer` and
+  `gateway-health.timer`.
 - `gateway-backup-push.timer`, `gateway-offbox-verify.timer`,
   `gateway-standby-sync.timer` and `gateway-heartbeat.timer`, when
   configured.

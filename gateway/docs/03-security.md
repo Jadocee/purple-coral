@@ -1819,13 +1819,15 @@ the Pi, both those silences and a Kuma that has stopped recording its checks
 
 ## Homepage: the admin dashboard
 
-`admin.${DOMAIN}`, on `chain-admin`, is a page of tiles in five groups, under
+`admin.${DOMAIN}`, on `chain-admin`, is a page of tiles in six groups, under
 the Pi's own CPU, memory, disk, temperature and uptime:
 
 - **Gateway**: a tile for each admin tool, with its link and, where Homepage can
   reach it, a live status. Dozzle, on `gw_logs`, shows its health in Containers
   instead. Uptime Kuma's tile counts the monitors up and down.
 - **Security**: a summary of CrowdSec.
+- **Hardware**: the Pi's temperature over the last day and its firmware's
+  account of under-voltage and throttling.
 - **Servers**: the Proxmox host and a tile for each VM.
 - **Updates**: the pins and Debian floors with a newer release and, with the
   Renovate VM set, its last run and what it proposes.
@@ -1847,14 +1849,18 @@ the page, its tiles from its API.
 So there is no provider key, cluster or Proxmox token, and no `HOMEPAGE_VAR_` or
 `HOMEPAGE_FILE_` variable to fill one in. There is one widget for a tool: Uptime
 Kuma's tally of monitors up and down. It reads the status page the monitors step
-declares, which Kuma serves without a login (above). The Security and Updates
-groups' widgets read summaries Homepage serves itself (below). `make validate`
-fails any other widget, and any key in the tree named for a credential.
+declares, which Kuma serves without a login (above). The Security, Hardware and
+Updates groups' widgets read summaries Homepage serves itself (below).
+`make validate` fails any other widget, and any key in the tree named for a
+credential.
 
 The Pi's figures come from the resources widget, which needs no credential.
 Inside the container, `/proc`, the root filesystem and `/sys/class/thermal` are
 the host's. So it shows the Pi's CPU, memory and uptime, the disk Podman keeps
-its data on and the SoC's temperature.
+its data on and the SoC's temperature. The temperature is the thermal zone
+`cpu-thermal`, the one sensor a Pi 4 has: Homepage's systeminformation takes
+the first zone whose type names the CPU, as nobody, with the container's root
+read-only and no capability (docs/records.md, under The Hardware group).
 
 **The Security group, from a summary.** CrowdSec's own widget signs in to the
 LAPI as a machine, and a machine can add and delete decisions, so Homepage
@@ -1886,6 +1892,33 @@ anything but how to show the summary. It fails a mapping with a `target`, which
 would make each row a link, a status on a tile there and a mount there other
 than that volume, read-only. `make smoke` reads the summary through Homepage's
 own proxy, as a browser's request does, and fails one more than ten minutes old.
+
+**The Hardware group, from a summary too.** The Pi tile shows the temperature
+now, but Homepage keeps no history and cannot ask the firmware, so
+`gateway-hardware-summary.timer` runs `scripts/hardware-summary.sh` on the host
+every two minutes. Each run samples the hottest thermal zone, the one
+`../tools/host-health.sh` holds to `HEALTH_TEMP_C`, keeps the last day of
+samples in `/run/gateway-hardware` and asks `vcgencmd get_throttled`. It writes
+what the group shows into `gw_dashboard_hardware`, which Homepage mounts
+read-only and serves at `/hardware/hardware.json` as it does the CrowdSec
+summary. Two tiles:
+
+- **Temperature**: the highest and the lowest of the last 24 hours with the
+  time of each, beside `HEALTH_TEMP_C`, at which `gateway-health.timer` alerts.
+- **Throttling**: the firmware's four states, *Under-voltage*, *Arm frequency
+  capped*, *Throttled* and *Soft temperature limit*, each *No*, *Since boot* or
+  *Now*, as the low bits of `get_throttled` say now and the high bits since
+  boot.
+
+A spike between two samples escapes them but not the firmware, whose flags keep
+any limit it reached since boot. A reboot starts the samples afresh, as it does
+the flags, and nothing but the summary is written to the card. Without
+`vcgencmd`, which Raspberry Pi OS ships in `raspi-utils-core`, the Throttling
+rows read *Not read*. The Pi boots from an SD card, which reports no
+temperature, so the SoC is the one reading. The group is a view: heat and
+throttling alert through `gateway-health.timer`. `make validate` holds its
+widgets, mount, seed and timer as it does the Security group's, and
+`make smoke` fails a summary more than ten minutes old.
 
 **The Updates group, from a summary as well.** Five tiles say which pins have a
 newer release at least three days old: one with the count, how many of them are
