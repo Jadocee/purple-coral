@@ -28,12 +28,21 @@
 #                                              transactions and import them,
 #                                              and nothing else
 #   ./scripts/household.sh balance             say who owes whom
+#   ./scripts/household.sh rent [--show] [--dry-run]
+#                                              where rent stands, kept in
+#                                              rent.json for scripts/rent.sh
+#                                              and in Actual as a schedule
+#                                              and a dashboard page.
+#                                              --show prints the book. While
+#                                              HOUSEHOLD_UP is true, fetch
+#                                              and import Up's feed first
 #
-# make household, make household-check, make mirror, make feeds and make
-# settle run these. personal-household.timer runs mirror every 15 minutes
-# while HOUSEHOLD_MIRROR is true (scripts/schedule.sh), and a failure, the two
-# IOU accounts disagreeing included, reaches ALERT_URL through
-# personal-alert@.service.
+# make household, make household-check, make mirror, make feeds, make settle
+# and make rent run these. personal-household.timer runs mirror every 15
+# minutes while HOUSEHOLD_MIRROR is true, and personal-rent.timer runs
+# scripts/rent.sh each morning while HOUSEHOLD_RENT is true
+# (scripts/schedule.sh). A failure, the two IOU accounts disagreeing
+# included, reaches ALERT_URL through personal-alert@.service.
 #
 # Up's feed is two containers, by what each holds (docs/06-household.md,
 # section 11): up-fetch, on personal_direct with the Up tokens and no Actual
@@ -50,8 +59,9 @@
 # first. The job's own
 # exit status is this script's: 0, 1 for any failure or difference, 2 for a
 # configuration that cannot work, 75 when another run held its lock
-# throughout. Nothing it prints carries an amount or a payee but balance's own
-# answer, as the timer's journal keeps every line.
+# throughout. Nothing it prints carries an amount or a payee but balance's
+# answer and the book rent --show prints, as the timer's journal keeps every
+# line.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -60,7 +70,7 @@ cd "${ROOT}"
 source "${ROOT}/scripts/lib.sh"
 
 usage() {
-  echo "usage: $0 build | identity | converge | check | mirror [--dry-run] | feeds [--dry-run] | balance" >&2
+  echo "usage: $0 build | identity | converge | check | mirror [--dry-run] | feeds [--dry-run] | balance | rent [--show] [--dry-run]" >&2
   exit 2
 }
 command="${1:-}"
@@ -68,6 +78,12 @@ command="${1:-}"
 case "${command}" in
   build|identity|converge|check|balance) (( $# == 0 )) || usage ;;
   mirror|feeds) [[ $# -eq 0 || ( $# -eq 1 && "$1" == --dry-run ) ]] || usage ;;
+  rent)
+    (( $# <= 2 )) || usage
+    for flag in "$@"; do
+      [[ "${flag}" == --show || "${flag}" == --dry-run ]] || usage
+    done
+    [[ $# -lt 2 || "$1" != "$2" ]] || usage ;;
   *) usage ;;
 esac
 require_root
@@ -279,25 +295,29 @@ fi
 # budgets by name with the bot's token, which converge makes first when .env
 # has none. Converge builds the rules, which name the accounts, the split and
 # the settlement text. The mirror starts at the cut-over date, and first
-# splits what the rules left whole on those accounts by that split. The job
-# then checks each value's shape.
+# splits what the rules left whole on those accounts by that split. The rent
+# book starts from the last statement and the reference on each payment. The
+# job then checks each value's shape.
 need=(HOUSEHOLD_A_NAME HOUSEHOLD_A_BUDGET HOUSEHOLD_B_NAME HOUSEHOLD_B_BUDGET)
 [[ "${command}" == converge ]] || need+=(HOUSEHOLD_TOKEN)
 case "${command}" in
   converge|check)
     need+=(HOUSEHOLD_SPLIT HOUSEHOLD_A_ACCOUNTS HOUSEHOLD_A_SETTLE_MATCH HOUSEHOLD_B_ACCOUNTS HOUSEHOLD_B_SETTLE_MATCH) ;;
   mirror) need+=(HOUSEHOLD_SINCE HOUSEHOLD_SPLIT HOUSEHOLD_A_ACCOUNTS HOUSEHOLD_B_ACCOUNTS) ;;
+  rent) need+=(HOUSEHOLD_RENT_REFERENCE HOUSEHOLD_RENT_STATEMENT HOUSEHOLD_RENT_OWING HOUSEHOLD_RENT_WEEKLY) ;;
 esac
 missing=()
 for var in "${need[@]}"; do
   [[ -n "${!var:-}" ]] || missing+=("${var}")
 done
 if (( ${#missing[@]} )); then
-  say FAIL "${command} needs ${missing[*]} in .env: docs/06-household.md, section 3, says where each comes from" >&2
+  section=3
+  [[ "${command}" == rent ]] && section=13
+  say FAIL "${command} needs ${missing[*]} in .env: docs/06-household.md, section ${section}, says where each comes from" >&2
   exit 2
 fi
 fetch=false
-if [[ "${command}" == feeds || ( "${command}" == mirror && "${HOUSEHOLD_UP:-false}" == true ) ]]; then
+if [[ "${command}" == feeds || ( ( "${command}" == mirror || "${command}" == rent ) && "${HOUSEHOLD_UP:-false}" == true ) ]]; then
   fetch=true
   if [[ -z "${HOUSEHOLD_A_UP_TOKEN:-}${HOUSEHOLD_B_UP_TOKEN:-}" ]]; then
     say FAIL "Up's feed needs HOUSEHOLD_A_UP_TOKEN or HOUSEHOLD_B_UP_TOKEN in .env: docs/06-household.md, section 11, says where each comes from" >&2

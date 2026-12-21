@@ -31,6 +31,9 @@ purchases.
 - **Sharing a 2Up account?** It has a budget of its own that both of you
   can open, filled for you, and what each of you moves into it shows in
   your own budget under `Joint` (section 12).
+- **Renting?** Type the landlord's reference on every rent payment. The
+  dashboard page `Rent` in Actual says where rent stands, and your phones
+  hear when it is due, paid or behind (section 13).
 - If the ledger stops, an alert reaches both your phones, and whoever looks
   after the server looks into it (section 8).
 
@@ -49,11 +52,15 @@ make mirror DRY_RUN=1   # say what that would change, change nothing
 make feeds              # fetch Up's feed and import it, once, now (section 11)
 make feeds DRY_RUN=1    # fetch it, and say what the import would add
 make settle             # who owes whom, from both budgets
+make rent               # where rent stands, printed, its schedule and page kept (section 13)
+make rent DRY_RUN=1     # print it, change nothing
 ```
 
 With `HOUSEHOLD_MIRROR=true`, `personal-household.timer` runs the mirror
 every 15 minutes, with Up's feed first while `HOUSEHOLD_UP=true`, and
-reports a failure to `ALERT_URL`.
+reports a failure to `ALERT_URL`. With `HOUSEHOLD_RENT=true`,
+`personal-rent.timer` keeps the rent book each morning and sends its
+notices there.
 
 ## 1. The model
 
@@ -443,7 +450,8 @@ make settle
 | `personal-actual is exited` (or `starting`, `unhealthy`) | Actual is down. The job never starts it | `make up` |
 | `... shares changed during this run` (note) | someone edited the payer's budget mid-run | nothing: the next run copies it |
 
-What Up's feed says when it fails, and what to do, is in section 11.
+What Up's feed says when it fails, and what to do, is in section 11, and
+the rent book's in section 13.
 
 ## 9. Upgrading in lockstep
 
@@ -736,3 +744,145 @@ nothing, one token revoked and the other reading 2Up, and an account of one
 partner's own named as the joint one. How Up names the other partner's own
 account on a 2Up transfer, read with one partner's token, is the stand-in's
 assumption, not read from Up (docs/gaps.md).
+
+## 13. Rent
+
+For a household that rents, the job keeps where rent stands, from the
+landlord's last statement and each payment made since. It finds each
+payment in the budget rent is paid from by the reference the landlord gave,
+wherever a bank's file or Up's feed leaves it. Each morning it keeps:
+
+- **The schedule `Rent due`**, once, on the first day rent is not paid for,
+  at the usual payment, to the payee and from the account of the latest
+  payment. Actual shows it as upcoming in the week before that day, due on
+  it and missed after it. A payment Actual links to it shows it paid, and
+  the next run moves it on.
+- **The dashboard page `Rent`**, with two cards. The overview says how far
+  rent is paid, what is owed to today and to the end of the week, the usual
+  payment, the last payment and the last 12 months' payments, then the ways
+  to catch up while rent is behind. The history lists the statement and each
+  charge and payment since, newest first, with what was owed after each and
+  how far rent was then paid.
+- **The day's notices**, which `scripts/rent.sh` sends to `ALERT_URL`, each
+  once.
+
+The job owns both cards, and the next run puts back any edit to either. A
+card of your own on the page is left alone.
+
+**How it counts.** Rent is charged a week ahead, on one weekday, and a
+payment pays the oldest rent first. So the balance alone says how far rent
+is paid, and a day part paid counts as paid, as a landlord's statement
+counts it. With $455.00 a week charged on Mondays, $1,105.00 owed on the
+statement of Monday 9 March 2026 is 17 days unpaid before Monday 16 March:
+rent is paid to Thursday 26 February, 11 days behind. A payment of $910.00
+on Thursday 12 March then pays it to that day. The usual payment is the
+rent for the days between payments, here $910.00 a fortnight. A payment of
+another amount leaves the account short, or ahead, by the difference, which
+the overview and the payment's notice name.
+
+**Setting it up.**
+
+1. From the landlord's latest statement: the reference for rent, the
+   statement's date, what the rent account owed on it and the weekly rent.
+   A second account at the same landlord, such as parking, has a reference
+   and a balance of its own.
+2. `.env`. `make validate` checks each value.
+
+| Variable | Example | What it is |
+|---|---|---|
+| `HOUSEHOLD_RENT` | `true` | install `personal-rent.timer`. `make rent` runs whatever this says |
+| `HOUSEHOLD_RENT_BUDGET` | `A` | the budget rent is paid from: `A`, `B` or `JOINT` |
+| `HOUSEHOLD_RENT_REFERENCE` | `RENT4711` | the landlord's reference for rent, at least 4 characters, found in any case anywhere in a payment's imported payee or notes |
+| `HOUSEHOLD_RENT_STATEMENT` | `2026-03-09` | the statement's date |
+| `HOUSEHOLD_RENT_OWING` | `1105.00` | what the rent account owed on it, negative in credit |
+| `HOUSEHOLD_RENT_WEEKLY` | `455.00` | the rent for a week |
+| `HOUSEHOLD_RENT_CHARGE_DAY` | `Monday` | the weekday it is charged on |
+| `HOUSEHOLD_RENT_EVERY` | `14` | the days between payments: 7, 14, 21 or 28 |
+| `HOUSEHOLD_RENT_REMIND` | `2` | how many days before a payment is due the first reminder comes |
+| `HOUSEHOLD_RENT_FUNDS` | `Rent Saver` | the accounts rent is paid from, comma-separated, held against the usual payment. Empty, the latest payment's |
+| `HOUSEHOLD_RENT_ALERT_AMOUNTS` | `false` | whether a notice may carry an amount and an account's name |
+| `HOUSEHOLD_RENT_OTHER_REFERENCE` | `RENT4711NR` | the second account's reference. Empty keeps none |
+| `HOUSEHOLD_RENT_OTHER_OWING` | `120.00` | what it owed on the same statement |
+| `HOUSEHOLD_RENT_OTHER_WEEKLY` | `20.00` | its weekly charge, if it has one |
+
+3. `make rent DRY_RUN=1`, which prints the book, amounts and all, and says
+   what it would change in Actual. The history's first row is the
+   statement: it should say rent was paid to the day the statement says. A
+   day apart means the charge day or the balance is not the statement's.
+   Then `make rent`, which makes the schedule and the page.
+4. `make reload`, which installs `personal-rent.timer`.
+
+**Paying.** Type the reference on every payment: in a bank transfer's
+description or reference, or in an Up payment's message, which the feed
+keeps. A payment without it is not counted, so rent reads further behind
+than it is. A transfer between your own accounts is never counted, whatever
+it carries.
+
+- **Pay the usual payment**, which the overview names, so the account
+  does not drift.
+- **A repeating payment** set up in your bank's app, at the usual payment
+  and with the reference, pays on time without anyone remembering.
+- **A saver for rent**, fed by Up's feed or your statements: name it in
+  `HOUSEHOLD_RENT_FUNDS`, and the overview and a notice say when it holds
+  less than the next payment.
+- **With Up's feed** (`HOUSEHOLD_UP=true`, section 11), each run fetches
+  first, so a payment counts the morning after Up settles it.
+- **A day apart.** A payment counts from the day your bank dates it. The
+  landlord may receive it a business day later, so the book can read a day
+  ahead of the landlord's.
+
+**The notices.** `personal-rent.timer` runs the book each morning between
+08:15 and 08:30 in `TZ`. Then `scripts/rent.sh` sends `ALERT_URL` each of
+the day's notices it has not sent before. Subscribe both phones to its
+topic, as in section 8.
+
+| Notice | When | ntfy priority |
+|---|---|---|
+| `Rent due Wed 18 Mar` | once, `HOUSEHOLD_RENT_REMIND` days before the next payment is due | default |
+| `Rent due tomorrow` | once, the day before | high |
+| `Rent due today` | once, on the day | high |
+| `Rent 3 days behind` | each morning from two days behind | default, high from 7 days, urgent from 14 |
+| `Rent payment in` | once for each payment dated in the last week, with how far rent is now paid | default |
+| `Rent: funds low` | once for each payment due, from its first reminder on, while the funds hold less than the usual payment | high |
+| `Non-rent account owing` | once a week while the second account owes | default |
+
+While `HOUSEHOLD_RENT_ALERT_AMOUNTS=false`, no notice names an amount or an
+account: `ALERT_URL` is a third party's service, and a notice shows on a
+locked phone. The cards in Actual hold the amounts. `scripts/rent.sh` sends
+only from a `rent.json` the job wrote that day, and keeps the key of each
+notice it sent in `/var/lib/personal-rent/sent.json` for 400 days.
+
+**A new statement.** Set `HOUSEHOLD_RENT_STATEMENT` and
+`HOUSEHOLD_RENT_OWING` from each one. When the rent changes, set
+`HOUSEHOLD_RENT_WEEKLY` too, from the first statement that charges the new
+rent. Payments dated on or before the statement's day are in its balance,
+and those after it are counted. The next run reads `.env`, so no
+`make reload` is needed. Once the statement is 120 days old, each run
+notes it.
+
+**When it fails.** A failed run alerts as in section 8, every time, as the
+timer runs daily. The reason is in
+`journalctl -u personal-rent -n 30 --no-pager` and in `make rent DRY_RUN=1`.
+
+| The run says | Meaning | What to do |
+|---|---|---|
+| `rent needs HOUSEHOLD_RENT_... in .env` | a value the book needs is empty | set it from the statement |
+| `HOUSEHOLD_RENT_STATEMENT=... is after today, ...` | the date was typed wrong | correct it |
+| `no payment in the budget "..." carries HOUSEHOLD_RENT_REFERENCE since ...` (note) | the reference is wrong, the payments do not carry it or rent is paid from another budget | find a payment in Actual and read its notes and imported payee |
+| `the schedule Rent due repeats, so it is the household's own and not the job's: ...` | a repeating schedule of yours has the job's name | rename yours. The next run makes the job's |
+| `the rent budget has no open account named ..., which HOUSEHOLD_RENT_FUNDS lists` | an account was renamed or closed. The page is written all the same | correct `HOUSEHOLD_RENT_FUNDS` |
+| `the statement is ... days old: ...` (note) | 120 days or more since the statement | set both values from the next one |
+| `rent.json is not today's, so no rent notice is sent: ...` (note) | the job failed before writing it | the journal says why |
+| `ALERT_URL did not take a rent notice: curl ended ..., with the answer ...` | ntfy refused it or was out of reach | check the topic's URL. The next run sends that day's notices |
+| `rent.json holds a notice this script does not send: ...` | the job's image and `scripts/rent.sh` are from different commits | `make household`, which builds the job from this checkout |
+
+**What it holds.** The book reads the budget rent is paid from with the
+job's own access (section 3) and writes there the schedule and the page
+alone, never a transaction. `CONFIG_ROOT/household/rent.json`, mode 0600,
+holds the day's notices and how far rent is paid. `scripts/rent.sh` reads it
+as root through no link (`../tools/nofollow.py`) and gives each notice to
+curl on its standard input, never as an argument. Neither prints an amount
+or a payee, as the timer's journal keeps every line. `make rent` prints the
+book to the terminal that ran it. Tested end to end against actual-server
+26.12.0 (`tools/household/test/rent.test.mjs`) and against a stand-in for
+ntfy (docs/records.md). It has not run on the VM (docs/gaps.md, item 53).

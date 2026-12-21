@@ -10,16 +10,17 @@
 #   personal-drill.timer         weekly            scripts/restore.sh --drill
 #   personal-smoke.timer         daily             scripts/smoke.sh
 #   personal-household.timer     every 15 minutes  scripts/household.sh mirror
+#   personal-rent.timer          daily             scripts/rent.sh
 #   personal-wealth.timer        every 5 minutes   scripts/wealth.sh
 #   personal-circle.timer        daily             scripts/circle.sh --run
 #
 # The push is installed only with BACKUP_OFFBOX_REMOTE and BACKUP_AGE_RECIPIENT
-# both set, the household mirror only with HOUSEHOLD_MIRROR=true, and
-# Nametag's calls only with the profile circle on. With its setting off, each
-# is removed, so no timer fails nightly for a reason that is
-# nowhere in .env. With ALERT_URL set, each service names
-# personal-alert@%n.service in OnFailure=; with it unset, the handler is
-# removed and no unit refers to it.
+# both set, the household mirror only with HOUSEHOLD_MIRROR=true, the rent
+# book only with HOUSEHOLD_RENT=true and Nametag's calls only with the
+# profile circle on. With its setting off, each is removed, so no timer fails
+# nightly for a reason that is nowhere in .env. With ALERT_URL set, each
+# service names personal-alert@%n.service in OnFailure=; with it unset, the
+# handler is removed and no unit refers to it.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -240,6 +241,19 @@ if [[ "${HOUSEHOLD_MIRROR:-false}" == true ]]; then
   timers+=(personal-household)
 else
   retire personal-household
+fi
+
+# The rent book each morning (scripts/rent.sh): the job keeps the schedule
+# and the page in Actual, then today's notices go to ALERT_URL, each once. By
+# half past eight in TZ, so a payment due today is known in time to make it.
+# Daily, so alert.sh reports every failure.
+if [[ "${HOUSEHOLD_RENT:-false}" == true ]]; then
+  service personal-rent 15min "${ROOT}/scripts/rent.sh" "Keep the rent book in Actual and send its notices"
+  timer personal-rent "Each morning, the rent book and its notices" \
+    "OnCalendar=*-*-* 08:15 ${TZ}" "RandomizedDelaySec=15min" "Persistent=true"
+  timers+=(personal-rent)
+else
+  retire personal-rent
 fi
 
 # Ghostfolio's settings and each new account's currency (scripts/wealth.sh),

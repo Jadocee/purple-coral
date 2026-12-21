@@ -71,9 +71,9 @@ unit for each service it enables, as Compose would have chosen them
 (`../tools/quadlet.py`), and stops and removes the units of the rest.
 `.env.example` ships `gym`, `circle` and `nutrition`. `jobs` is never listed
 there: its two services are one-shots that `make household`, `make mirror`,
-`make feeds` and `personal-household.timer` run once each, a container removed
-when it ends (`../tools/podman.sh`, `stack_run`), and `make validate` refuses
-it in `COMPOSE_PROFILES`.
+`make feeds`, `make rent`, `personal-household.timer` and `personal-rent.timer`
+run once each, a container removed when it ends (`../tools/podman.sh`,
+`stack_run`), and `make validate` refuses it in `COMPOSE_PROFILES`.
 
 ## How it fits together
 
@@ -235,6 +235,7 @@ make household-check  # report where either budget differs from the model
 make mirror           # copy each partner's shares across once, now (DRY_RUN=1 changes nothing)
 make feeds            # fetch and import Up's feed once, now (DRY_RUN=1 imports nothing)
 make settle           # who owes whom, from both budgets
+make rent             # where rent stands, with its schedule and page in Actual (DRY_RUN=1 changes nothing)
 make backup           # CONFIG_ROOT now, and nightly on a timer
 make backup-push      # copy the newest archive off the VM, encrypted
 make drill            # prove the newest backup restores, touching nothing

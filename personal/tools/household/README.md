@@ -2,9 +2,9 @@
 
 The household ledger's job: it converges both partners' Actual budgets on the
 shared model, imports Up's feed, splits the shared purchases the rules never
-saw, mirrors each partner's shares into the other's IOU account, and says who
-owes whom. docs/06-household.md is the whole of it for the people who use it.
-This file is for changing it.
+saw, mirrors each partner's shares into the other's IOU account, says who
+owes whom and keeps the rent book. docs/06-household.md is the whole of it for
+the people who use it. This file is for changing it.
 
 On the VM it runs only through `scripts/household.sh`, as the service
 `household` in `stacks/budget.yaml`, image `personal-household:<version>`,
@@ -18,7 +18,7 @@ Dockerfile          node:26.15.1-alpine, npm ci from the lock file, src/
 package.json        @actual-app/api, pinned to the server's exact version
 package-lock.json   every package beneath it, pinned
 .npmrc              no package's install script runs, here or in the image
-src/main.js         the command line: converge [--check], mirror [--dry-run], feeds [--dry-run], balance
+src/main.js         the command line: converge [--check], mirror [--dry-run], feeds [--dry-run], balance, rent [--show] [--dry-run]
 src/config.js       the HOUSEHOLD_* values, every one checked before anything connects
 src/feeds.js        the feeds phase: up-fetch's files imported, each Up transaction once
 src/day.js          a moment as the local day Actual writes
@@ -29,8 +29,10 @@ src/ledger.js       an IOU account's shares and settlements, the mirror's reconc
 src/split.js        the split S or G would have made, for a purchase categorised or tagged after its import
 src/mirror.js       one mirror run: the missing splits, then the copies both ways, then the check
 src/balance.js      who owes whom
+src/rentbook.js     the rent book's arithmetic, cards and notices, pure
+src/rent.js         the rent book's payments, schedule, page and rent.json
 src/lock.js         one run at a time
-src/log.js          the only output: never an amount or a payee, but balance's answer
+src/log.js          the only output: never an amount or a payee, but balance's answer and rent --show's book
 test/               the harness below
 ```
 
@@ -72,16 +74,32 @@ it reads 2Up once, with either partner's token, into the joint budget, with
 each partner's money moved in as their contribution and the starting
 balances. It also needs `python3`, as the VM has.
 
-All need Podman and Node 22 or later (26 is the image's), and the up-fetch
-build that `cargo build --release` makes in `../up-fetch`. They remove their
+`test/rentbook.test.mjs` holds the rent book's arithmetic to worked cases
+and needs no server. It covers where rent is paid to across charges, part
+days and credit, the ways to catch up, both cards and each notice, with
+amounts and without. `test/rent.test.mjs` runs the job's `rent` against a server of its
+own, a budget for the rent and one beside it: the configuration refused
+before anything connects, payments found by the reference in a statement's
+row, a split and Up's feed, and never a refund, a transfer, a deleted row,
+the mirror's row, a later day or the other budget. Then the schedule made,
+kept and moved, a repeating one of the household's refused, the page and an
+edited card put back with the household's own card kept, `rent.json` left as
+it is when nothing changed, the funds and their notice with and without
+amounts, a dry run and a stale statement.
+
+Each needs Node 22 or later (26 is the image's), and all but
+`rentbook.test.mjs` need Podman. `up.test.mjs` and `setup.test.mjs` also
+need the up-fetch build that `cargo build --release` makes in
+`../up-fetch`. They remove their
 containers when done, or when Ctrl-C or SIGTERM ends the run. Run rootless,
 each container is given the caller's own IDs (`--userns keep-id`), so what
 the job writes to the work directory is the caller's.
 `HOUSEHOLD_TEST_ENGINE=docker` runs them on Docker instead. All 52 then in
-the suite passed under rootless Podman 5.4.2 on 2026-11-27, and all 64 on
-Docker on 2026-12-02 (docs/records.md). `.npmrc` keeps `npm ci` from running
-node-gyp over better-sqlite3, whose prebuilt binary needs no build, so no
-Python or compiler is needed either:
+the suite passed under rootless Podman 5.4.2 on 2026-11-27, all 64 on Docker
+on 2026-12-02 and all 94 under root's Podman 4.9.3 on 2026-12-21
+(docs/records.md). `.npmrc` keeps `npm ci` from running node-gyp over
+better-sqlite3, whose prebuilt binary needs no build, so no Python or
+compiler is needed either:
 
 ```bash
 (cd tools/up-fetch && cargo build --release)

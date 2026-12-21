@@ -160,10 +160,26 @@ services:
       HOUSEHOLD_B_UP_SINCE: ${HOUSEHOLD_B_UP_SINCE:-}
       HOUSEHOLD_JOINT_UP_ACCOUNTS: ${HOUSEHOLD_JOINT_UP_ACCOUNTS:-}
       HOUSEHOLD_JOINT_UP_SINCE: ${HOUSEHOLD_JOINT_UP_SINCE:-}
+      # The rent book (docs/06-household.md, section 13), kept in the budget
+      # HOUSEHOLD_RENT_BUDGET names. Empty while HOUSEHOLD_RENT is false, and
+      # the job's own defaults where one is left empty.
+      HOUSEHOLD_RENT_BUDGET: ${HOUSEHOLD_RENT_BUDGET:-}
+      HOUSEHOLD_RENT_REFERENCE: ${HOUSEHOLD_RENT_REFERENCE:-}
+      HOUSEHOLD_RENT_STATEMENT: ${HOUSEHOLD_RENT_STATEMENT:-}
+      HOUSEHOLD_RENT_OWING: ${HOUSEHOLD_RENT_OWING:-}
+      HOUSEHOLD_RENT_WEEKLY: ${HOUSEHOLD_RENT_WEEKLY:-}
+      HOUSEHOLD_RENT_CHARGE_DAY: ${HOUSEHOLD_RENT_CHARGE_DAY:-}
+      HOUSEHOLD_RENT_EVERY: ${HOUSEHOLD_RENT_EVERY:-}
+      HOUSEHOLD_RENT_REMIND: ${HOUSEHOLD_RENT_REMIND:-}
+      HOUSEHOLD_RENT_FUNDS: ${HOUSEHOLD_RENT_FUNDS:-}
+      HOUSEHOLD_RENT_ALERT_AMOUNTS: ${HOUSEHOLD_RENT_ALERT_AMOUNTS:-}
+      HOUSEHOLD_RENT_OTHER_REFERENCE: ${HOUSEHOLD_RENT_OTHER_REFERENCE:-}
+      HOUSEHOLD_RENT_OTHER_OWING: ${HOUSEHOLD_RENT_OTHER_OWING:-}
+      HOUSEHOLD_RENT_OTHER_WEEKLY: ${HOUSEHOLD_RENT_OTHER_WEEKLY:-}
     volumes:
-      # The API's copy of each budget, the job's lock, and the Up feed's
-      # files in feeds/, kept between runs so a run downloads only what
-      # changed.
+      # The API's copy of each budget, the job's lock, the Up feed's files in
+      # feeds/ and the rent book's rent.json, kept between runs so a run
+      # downloads only what changed.
       - ${CONFIG_ROOT}/household:/data
       # The shared model the job converges on, such as the Shared group's
       # categories, from the repository, read-only.

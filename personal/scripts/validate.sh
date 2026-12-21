@@ -469,6 +469,87 @@ if up == "true":
     if mirror != "true":
         note("HOUSEHOLD_UP is true and HOUSEHOLD_MIRROR is false: the feed runs only by hand, make feeds")
 
+# The rent book (docs/06-household.md, section 13), checked as the job checks
+# it (tools/household/src/config.js). Its timer runs while HOUSEHOLD_RENT is
+# true, which needs the reference and the last statement.
+rent = h("RENT") or "false"
+if rent not in ("true", "false"):
+    fail("HOUSEHOLD_RENT must be true or false")
+if rent == "true":
+    lacking = ["HOUSEHOLD_" + k for k in ("A_NAME", "A_BUDGET", "B_NAME", "B_BUDGET", "RENT_REFERENCE", "RENT_STATEMENT",
+                                         "RENT_OWING", "RENT_WEEKLY") if not h(k)]
+    if lacking:
+        fail("HOUSEHOLD_RENT is true, and the rent book needs " + ", ".join(lacking) + " (docs/06-household.md, section 13)")
+    if not h("TOKEN"):
+        note("HOUSEHOLD_RENT is true and HOUSEHOLD_TOKEN is empty: make household makes the job's session, which the"
+             " rent book signs in with (docs/06-household.md, section 3)")
+    if not env.get("ALERT_URL"):
+        note("HOUSEHOLD_RENT is true and ALERT_URL is empty: the rent book keeps its schedule and page in Actual, and"
+             " sends no notice")
+    if h("RENT_ALERT_AMOUNTS") == "true":
+        note("HOUSEHOLD_RENT_ALERT_AMOUNTS is true: each rent notice carries amounts and an account's name to"
+             " ALERT_URL's service")
+rent_budget = h("RENT_BUDGET") or "A"
+if rent_budget not in ("A", "B", "JOINT"):
+    fail(f"HOUSEHOLD_RENT_BUDGET={rent_budget!r} is not A, B or JOINT")
+elif rent_budget == "JOINT" and not h("JOINT_BUDGET"):
+    fail("HOUSEHOLD_RENT_BUDGET is JOINT, and HOUSEHOLD_JOINT_BUDGET is empty")
+# Matched anywhere in a payment's imported payee or notes, in any case.
+for k in ("RENT_REFERENCE", "RENT_OTHER_REFERENCE"):
+    if h(k) and len(h(k).strip()) < 4:
+        fail(f"HOUSEHOLD_{k} is shorter than 4 characters, which would match ordinary payments")
+if h("RENT_OTHER_REFERENCE") and h("RENT_OTHER_REFERENCE").strip().lower() == h("RENT_REFERENCE").strip().lower():
+    fail("HOUSEHOLD_RENT_OTHER_REFERENCE is HOUSEHOLD_RENT_REFERENCE, so no payment could tell the two accounts apart")
+if (h("RENT_OTHER_OWING") or h("RENT_OTHER_WEEKLY")) and not h("RENT_OTHER_REFERENCE"):
+    fail("HOUSEHOLD_RENT_OTHER_OWING and HOUSEHOLD_RENT_OTHER_WEEKLY need HOUSEHOLD_RENT_OTHER_REFERENCE, the non-rent"
+         " account's own reference")
+elif h("RENT_OTHER_REFERENCE") and not h("RENT_OTHER_OWING"):
+    fail("HOUSEHOLD_RENT_OTHER_REFERENCE is set, and HOUSEHOLD_RENT_OTHER_OWING, the non-rent account's balance on the"
+         " statement, is empty")
+# Dollars and cents, as rentbook.js's centsOf reads them.
+for k, signed, positive in (("RENT_OWING", True, False), ("RENT_WEEKLY", False, True),
+                            ("RENT_OTHER_OWING", True, False), ("RENT_OTHER_WEEKLY", False, False)):
+    value = h(k).strip()
+    m = re.fullmatch(r"(-?)(\d{1,7})(?:\.(\d{1,2}))?", value)
+    if value and (not m or (m.group(1) and not signed) or (positive and not int(m.group(2) + (m.group(3) or "0")))):
+        fail(f"HOUSEHOLD_{k}={value!r} is not an amount, such as "
+             + ("1234.50 or -80.00 in credit" if signed else "455.00"))
+if h("RENT_STATEMENT"):
+    try:
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", h("RENT_STATEMENT")):
+            raise ValueError
+        statement = datetime.date.fromisoformat(h("RENT_STATEMENT"))
+    except ValueError:
+        fail(f"HOUSEHOLD_RENT_STATEMENT={h('RENT_STATEMENT')!r} is not a day as YYYY-MM-DD")
+    else:
+        # Today in TZ, as the job reads it. A TZ no zone file knows is
+        # failed below, by systemd's own parser.
+        try:
+            import zoneinfo
+            here = datetime.datetime.now(zoneinfo.ZoneInfo(env.get("TZ") or "UTC")).date()
+        except Exception:
+            here = datetime.date.today()
+        if statement > here:
+            fail(f"HOUSEHOLD_RENT_STATEMENT={statement} is after today, {here}")
+weekdays = ("sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday")
+day_name = (h("RENT_CHARGE_DAY") or "Monday").strip().lower()
+if not any(w == day_name or (len(day_name) == 3 and w.startswith(day_name)) for w in weekdays):
+    fail(f"HOUSEHOLD_RENT_CHARGE_DAY={h('RENT_CHARGE_DAY')!r} is not a weekday, such as Monday")
+every_raw = h("RENT_EVERY") or "14"
+every_ok = bool(re.fullmatch(r"\d+", every_raw)) and int(every_raw) in (7, 14, 21, 28)
+if not every_ok:
+    fail(f"HOUSEHOLD_RENT_EVERY={every_raw!r} is not 7, 14, 21 or 28 days")
+remind_raw = h("RENT_REMIND") or "2"
+if not re.fullmatch(r"\d{1,2}", remind_raw) or int(remind_raw) >= (int(every_raw) if every_ok else 7):
+    fail(f"HOUSEHOLD_RENT_REMIND={remind_raw!r} is not a whole number of days fewer than HOUSEHOLD_RENT_EVERY")
+funds = [x.strip() for x in h("RENT_FUNDS").split(",")] if h("RENT_FUNDS") else []
+if any(not x for x in funds):
+    fail("HOUSEHOLD_RENT_FUNDS has an empty name between commas")
+if len(set(funds)) != len(funds):
+    fail("HOUSEHOLD_RENT_FUNDS names an account twice")
+if (h("RENT_ALERT_AMOUNTS") or "false") not in ("true", "false"):
+    fail("HOUSEHOLD_RENT_ALERT_AMOUNTS must be true or false")
+
 # --- backups --------------------------------------------------------------------
 # A post-quantum age recipient, checked to its checksum, as a mistyped one
 # would fail only at night, failing that night's backup
@@ -1902,6 +1983,10 @@ elif job:
     tokens = sorted(k for k in jenv if k.endswith("_UP_TOKEN"))
     if tokens:
         fail("the household job is given " + ", ".join(tokens) + ", but it reaches Actual, and must hold no Up token")
+    # The rent book's reference and amounts stay with the job.
+    rent_values = sorted(k for k in fenv if k.startswith("HOUSEHOLD_RENT"))
+    if rent_values:
+        fail("up-fetch is given " + ", ".join(rent_values) + ", but it reaches the internet, and the rent book is the job's alone")
     feeds = os.path.normpath(os.path.join(config_root, "household", "feeds"))
     mounts = [(os.path.normpath(v.get("source") or ""), v.get("target")) for v in fetcher.get("volumes") or []]
     if mounts != [(feeds, "/feeds")]:
