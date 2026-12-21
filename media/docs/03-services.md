@@ -174,26 +174,35 @@ for that indexer alone.
 of 0. It also refuses a private indexer (since each requires seeding) and an
 indexer's seed limit. `QBITTORRENT_SEED_RATIO=0` gives qBittorrent one share
 limit, a ratio of 0, with the action Stop, matched as any, its default, so
-each torrent stops the moment it completes. Sonarr and Radarr then find it
-complete and past its limit: they import it by moving the file, a rename on
-the one filesystem, and, with Remove Completed on as it is by default,
-remove the torrent and whatever is left of it. A ratio of 1 would seed each
-torrent until it had uploaded its own size. Empty seeds without limit.
-`make seeding` applies a change and `make smoke` compares it daily. On a
-running install, whatever was seeding stops within ten seconds, and the
-\*arrs then remove the torrents they grabbed. The library keeps its
-hardlinked copies.
+each torrent stops the moment it completes. Its queue holds no completed
+torrent either, so libtorrent pauses each as it completes, before the share
+limit stops it. Sonarr and Radarr then find it complete and past its limit:
+they import it by moving the file, a rename on the one filesystem, and, with
+Remove Completed on as it is by default, remove the torrent and whatever is
+left of it. A ratio of 1 would seed each torrent until it had uploaded its
+own size. Empty seeds without limit. `make seeding` applies a change and
+`make smoke` compares it daily. On a running install, the queue pauses
+whatever was seeding at once and the share limit stops it within ten
+seconds. The \*arrs then remove the torrents they grabbed, and the library
+keeps its hardlinked copies.
 
-- **A public torrent never seeds.** Anyone can join its swarm, so with the
-  ratio at 0 the check fails while a torrent not marked private seeds on: by
-  a ratio limit of its own or its category's, such as the Seed Ratio an
-  indexer hands it or an autobrr action's Ratio limit, by a share limit
-  action of Enable super seeding, which keeps a torrent seeding once it
-  reaches a limit, or by a time limit matched as all, which keeps it seeding
-  until that time too. `make seeding` holds the global matching at any, and
-  fails too while an enabled public indexer in Prowlarr has a Seed Ratio,
-  which the \*arrs would hand each of its torrents. A semi-private indexer's
-  is noted, and so is a private tracker's torrent that seeds on.
+- **No torrent seeds on.** With the ratio at 0, the check fails while a
+  torrent seeds on: by a ratio limit of its own or its category's, such as
+  the Seed Ratio an indexer hands it or an autobrr action's Ratio limit, by
+  a share limit action of Enable super seeding, which keeps a torrent
+  seeding once it reaches a limit, or by a time limit matched as all, which
+  keeps it seeding until that time too. `make seeding` holds the global
+  matching at any. It fails too while an enabled indexer in Prowlarr has a
+  Seed Ratio, which the \*arrs would hand each of its torrents, or is
+  private. With `seeding: true`, only a torrent not marked private fails,
+  since anyone can join its swarm, and only a public indexer's Seed Ratio.
+  A semi-private indexer's is noted then, and so is a private tracker's
+  torrent that seeds on.
+- **The queue holds no seed** while `seeding` is false. `make seeding` turns
+  off every place a completed torrent could take in qBittorrent's queue,
+  and counts slow torrents, so even a torrent whose own limits would seed
+  it stays paused until the share limit stops it. With `seeding: true`, it
+  gives the queue qBittorrent's default of three places back.
 - **Private trackers**, only with `seeding: true`, count seeding against the
   account, and a torrent that stops as it completes is a hit-and-run. Give
   each private indexer a Seed Ratio in Prowlarr (Indexers, edit), and a Seed
@@ -201,13 +210,16 @@ hardlinked copies.
   \*arrs, which hand them to qBittorrent with each torrent, and that torrent
   seeds to them. A Seed Time alone is not enough, since a blank ratio falls
   back to the global 0, and `make seeding` fails while an enabled private
-  indexer has no Seed Ratio.
+  indexer has no Seed Ratio. While `seeding` is false, it fails an enabled
+  private indexer outright.
 - **autobrr** pushes straight to qBittorrent with the limits in each
-  action's Limits, so give every action for a private tracker a Ratio limit
-  at least the Seed Ratio its indexer has in Prowlarr. A Ratio limit of 0,
-  which autobrr's form calls no limit, sends none: the torrent takes its
-  category's limit in qBittorrent, or the global 0, and stops as it
-  completes. A Seed time limit stops the torrent too, at whichever comes
+  action's Limits. While `seeding` is false, `make seeding` fails an action
+  that takes a private tracker's releases, and a qBittorrent action with a
+  Ratio limit. With `seeding: true`, give every action for a private tracker
+  a Ratio limit at least the Seed Ratio its indexer has in Prowlarr. A Ratio
+  limit of 0, which autobrr's form calls no limit, sends none: the torrent
+  takes its category's limit in qBittorrent, or the global 0, and stops as
+  it completes. A Seed time limit stops the torrent too, at whichever comes
   first, and so does a time limit on its category: leave the action's at 0
   unless the indexer in Prowlarr has a Seed Time, and then make it no
   shorter, nor shorter than a longer Pack Seed Time. Prowlarr gives the Pack
@@ -228,15 +240,41 @@ hardlinked copies.
   Identifier, `<name> (Prowlarr)` for one synced from Prowlarr, and with no
   such indexer, none. Radarr and Lidarr were not read, and are presumed the
   same.
-- **A force-started torrent** ignores every share limit. Keep the \*arrs'
-  qBittorrent client at Initial State "Started". The check fails while one
-  seeds.
+- **A force-started torrent** ignores every share limit and the queue. Keep
+  the \*arrs' qBittorrent client at Initial State "Started". The check fails
+  while one seeds.
 - **The time limits stay off**, and are switched off again if set in
   qBittorrent's options. The \*arrs pass only what an indexer sets, and never
   the inactive-seeding limit, so a global time limit would cut a private
   tracker's seeding short whatever its indexer says.
 - Uploading while a torrent downloads is how BitTorrent trades pieces, not
-  seeding. Capping it would slow every download.
+  seeding. It is capped through the working hours alone, since a cap at all
+  hours would slow every download.
+
+**Working hours.** On weekdays from 08:30 to 19:00, by `TZ`, qBittorrent
+keeps to its alternative speed limits, so the work network's calls and
+tunnels keep the line: 250 KiB/s up and 2500 KiB/s down, about 2 and
+20 Mb/s. qBittorrent's own scheduler switches them on and off.
+`make downloads` sets the hours from `working_hours` in `downloads.yaml`,
+and the limits from `QBITTORRENT_WORK_UP_LIMIT` and
+`QBITTORRENT_WORK_DOWN_LIMIT` in `.env`, in KiB/s as qBittorrent's options
+show them. Outside the hours, its global limits hold, none by default.
+
+- Size the limits from the line's measured speed, leaving the work network
+  most of the upstream. One Mb/s is about 122 KiB/s.
+- Empty a limit to leave that way uncapped: an empty
+  `QBITTORRENT_WORK_DOWN_LIMIT` caps upload alone. Empty both to lift the
+  cap and keep the hours.
+- `days` is `every_day`, `weekdays`, `weekends` or one day's name, such as
+  `friday`. Quote `from` and `to`, and keep `from` the earlier: the hours
+  cannot span midnight.
+- A switch of the limits by hand, in qBittorrent's page or qui, holds until
+  the hours next begin or end. `make downloads` puts it back, and
+  `make smoke` notes it.
+- Deleting the block leaves the scheduler as it is. Turn the schedule off
+  in qBittorrent's options too, under Speed.
+- Only qBittorrent is capped. SABnzbd, slskd and the rest keep their own
+  speeds.
 
 **qui**, with the `qui` profile, is autobrr's web interface for qBittorrent
 and the household's frontend for it: the gateway's `qbit.${DOMAIN}` answers

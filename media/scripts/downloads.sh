@@ -10,6 +10,10 @@
 #   qBittorrent's categories, each saving under /data/torrents, with
 #     automatic torrent management on and its default save path there, and
 #     the file names it never downloads.
+#   qBittorrent's working hours: its alternative speed limits,
+#     QBITTORRENT_WORK_UP_LIMIT and QBITTORRENT_WORK_DOWN_LIMIT from .env,
+#     and its scheduler, which holds it to them on the days and between the
+#     times working_hours gives.
 #   each *arr's root folder, hardlinks and completed download handling on,
 #     and its qBittorrent client, signed in by qBittorrent's API key, sending
 #     to its category and removing a torrent once it is imported or failed.
@@ -72,7 +76,7 @@ dirs="$(DATA_ROOT=/data CONFIG_ROOT=/config media_dirs | grep '^/data/')"
 
 MODE="${mode}" DECL="${ROOT}/config/static/downloads/downloads.yaml" STACK="${ROOT}/stacks/vpn.yaml" DIRS="${dirs}" \
 FORKS="${ROOT}/config/static/prowlarr" SLSKD_TEMPLATE="${ROOT}/config/templates/slskd/slskd.yml.tmpl" python3 - <<'PY'
-import glob, json, os, re, sys, time, urllib.error, urllib.parse, urllib.request
+import datetime, glob, json, os, re, sys, time, urllib.error, urllib.parse, urllib.request, zoneinfo
 import yaml
 
 env = os.environ
@@ -117,6 +121,15 @@ SAB_CLIENT = "SABnzbd"
 SLSKD = dict(port=5030, title="slskd")
 # Seerr's media server type for Jellyfin (server/constants/server.ts).
 SEERR_JELLYFIN = 2
+# qBittorrent's scheduler days, Scheduler::Days (src/base/preferences.h at
+# 5.3.1), and the ISO weekdays each covers.
+DAYS = {"every_day": 0, "weekdays": 1, "weekends": 2, "monday": 3, "tuesday": 4, "wednesday": 5, "thursday": 6,
+        "friday": 7, "saturday": 8, "sunday": 9}
+WEEKDAYS = {"every_day": set(range(1, 8)), "weekdays": set(range(1, 6)), "weekends": {6, 7}}
+# In KiB/s, as qBittorrent's options show them. Absent means .env.example's
+# default, and present and empty no limit.
+WORK_LIMITS = {"QBITTORRENT_WORK_UP_LIMIT": "250", "QBITTORRENT_WORK_DOWN_LIMIT": "2500"}
+work_limit = lambda name: env.get(name, WORK_LIMITS[name])
 
 
 def say(kind, text):
@@ -369,8 +382,8 @@ def declaration():
     problems = []
     stack = (yaml.safe_load(open(env["STACK"], encoding="utf-8")) or {}).get("services") or {}
     dirs = set(env["DIRS"].split())
-    known = {"seeding", "categories", "excluded_files", "prowlarr", "arrs", "indexers", "quality", "requests",
-             "subtitles", "qui", "usenet"}
+    known = {"seeding", "working_hours", "categories", "excluded_files", "prowlarr", "arrs", "indexers", "quality",
+             "requests", "subtitles", "qui", "usenet"}
     unknown = sorted(set(decl) - known)
     if unknown:
         problems.append("it holds %s, which nothing reads: %s alone" % (", ".join(unknown), ", ".join(sorted(known))))
@@ -385,6 +398,26 @@ def declaration():
     if seeding is False and seeds:
         problems.append("seeding is false, and QBITTORRENT_SEED_RATIO is %s, at which qBittorrent seeds each torrent"
                         " on: make it 0" % ratio_given)
+    hours = decl.get("working_hours")
+    clock = lambda v: isinstance(v, str) and re.fullmatch(r"([01][0-9]|2[0-3]):[0-5][0-9]", v)
+    if hours is None:
+        pass
+    elif not isinstance(hours, dict) or set(hours) != {"days", "from", "to"}:
+        problems.append("working_hours gives days, from and to, and nothing else")
+    elif not isinstance(hours["days"], str) or hours["days"] not in DAYS:
+        problems.append("working_hours' days is one of %s" % ", ".join(DAYS))
+    elif not clock(hours["from"]) or not clock(hours["to"]):
+        problems.append('working_hours\' from and to are quoted times of day such as "08:30": unquoted, YAML reads'
+                        " 19:00 as the number 1140")
+    elif hours["from"] >= hours["to"]:
+        problems.append("working_hours' from is earlier than its to: qBittorrent reads a span past midnight as its"
+                        " alternative limits all day on each day the span does not name (bandwidthscheduler.cpp)")
+    # qBittorrent takes each in bytes a second, as a 32-bit int.
+    for name in WORK_LIMITS if hours is not None else ():
+        given = work_limit(name)
+        if given and not (re.fullmatch(r"[0-9]+", given) and int(given) <= 2097151):
+            problems.append("%s in .env is a speed in KiB/s, a whole number up to 2097151, or empty for no limit"
+                            % name)
     excluded = decl.get("excluded_files")
     if excluded is not None and (not isinstance(excluded, list) or not all(
             isinstance(x, str) and x.strip() == x and x and "\n" not in x for x in excluded)):
@@ -688,6 +721,56 @@ try:
                     n for n in str(kept.get("excluded_file_names") or "").split("\n") if n) != sorted(excluded):
                 raise Refused("qBittorrent did not keep its excluded file names")
             say("SET", what)
+    hours = decl.get("working_hours")
+    if hours is not None:
+        start, end = (datetime.time(*map(int, hours[k].split(":"))) for k in ("from", "to"))
+        up, down = (int(work_limit(name) or 0) for name in WORK_LIMITS)
+        want = {"schedule_from_hour": start.hour, "schedule_from_min": start.minute, "schedule_to_hour": end.hour,
+                "schedule_to_min": end.minute, "scheduler_days": DAYS[hours["days"]], "alt_up_limit": up * 1024,
+                "alt_dl_limit": down * 1024, "limit_utp_rate": True, "scheduler_enabled": True}
+        speed = lambda kib, way: "%d KiB/s %s" % (kib, way) if kib else "no limit %s" % way
+        when = {"every_day": "every day", "weekdays": "on weekdays", "weekends": "at weekends"}.get(
+            hours["days"], "on %ss" % hours["days"].capitalize())
+        what = "qBittorrent holds itself to %s and %s %s, %s to %s, by its scheduler" % (
+            speed(up, "up"), speed(down, "down"), when, hours["from"], hours["to"])
+        wrong = sorted(k for k, v in want.items() if prefs.get(k) != v)
+        if not wrong:
+            say("OK", what)
+        elif check:
+            say("FAIL", "qBittorrent's working hours differ from the file's and .env's in %s: make downloads"
+                % ", ".join(wrong))
+        else:
+            # Enabled in the same request, the scheduler would judge the hour by
+            # the times it held before, until its next tick half a minute on
+            # (appcontroller.cpp, setPreferences, bandwidthscheduler.cpp).
+            times = {k: v for k, v in want.items() if k != "scheduler_enabled"}
+            qbt("/app/setPreferences", {"json": json.dumps(times)})
+            qbt("/app/setPreferences", {"json": json.dumps({"scheduler_enabled": True})})
+            kept = qbt("/app/preferences")
+            if any(kept.get(k) != v for k, v in want.items()):
+                raise Refused("qBittorrent did not keep its working hours, in %s"
+                              % ", ".join(sorted(k for k, v in want.items() if kept.get(k) != v)))
+            say("SET", what)
+        # The scheduler switches only as the hours begin or end, by TZ, which
+        # the container shares, and half a minute late at most. So a switch by
+        # hand holds until the next, and the minute after each is not judged.
+        try:
+            now = datetime.datetime.now(zoneinfo.ZoneInfo(env.get("TZ", "")))
+        except (ValueError, zoneinfo.ZoneInfoNotFoundError):
+            raise Refused("TZ in .env names no time zone, by which qBittorrent keeps its working hours") from None
+        inside = now.isoweekday() in WEEKDAYS.get(hours["days"], {DAYS[hours["days"]] - 2}) and (
+            start <= now.time() <= end)
+        turning = any(0 <= (now - now.replace(hour=t.hour, minute=t.minute, second=0, microsecond=0)).total_seconds()
+                      < 60 for t in (start, end))
+        state = "within" if inside else "outside"
+        if not (wrong and check) and not turning and bool(qbt("/transfer/speedLimitsMode")) != inside:
+            if check:
+                say("note", "qBittorrent's alternative limits are %s %s working hours, switched by hand, until the"
+                    " hours next %s: make downloads switches them back" % (
+                        "off" if inside else "on", state, "begin" if inside else "end"))
+            else:
+                qbt("/transfer/setSpeedLimitsMode", {"mode": int(inside)})
+                say("SET", "qBittorrent's alternative limits %s, %s working hours" % ("on" if inside else "off", state))
 except Refused as error:
     say("FAIL", str(error))
 

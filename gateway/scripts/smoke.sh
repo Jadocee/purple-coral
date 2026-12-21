@@ -1543,9 +1543,9 @@ else
   # what it serves and for each thing it must refuse, inspect, whose Config.Env
   # is every container's environment, above all. Homepage itself for each
   # container tile's state. Uptime Kuma's tally through its widget, and the
-  # Security and Updates groups' summaries through their widgets, by their
-  # age. A proxy started without its mounted policy runs upstream's template,
-  # which refuses every container path, so the list fails too.
+  # Security, Hardware and Updates groups' summaries through their widgets, by
+  # their age. A proxy started without its mounted policy runs upstream's
+  # template, which refuses every container path, so the list fails too.
   hp_sock="$(pm inspect -f '{{range .Mounts}}{{if eq .Name "gw_dashboard_socket"}}{{.Destination}}{{end}}{{end}}' gw-homepage 2>/dev/null)"
   # shellcheck disable=SC2016
   hp_inside="$(timeout 90 podman exec gw-homepage node -e '
@@ -1643,17 +1643,17 @@ else
     done < <(grep '^KUMA ' <<<"${hp_inside}")
     grep -q '^STATES ' <<<"${hp_inside}" || bad "the admin dashboard shows no container: config/templates/homepage has no tile with a container"
     grep -q '^KUMA ' <<<"${hp_inside}" || bad "no tile on the admin dashboard reads Uptime Kuma's status page"
-    # gateway-crowdsec-summary.timer replaces the summary of CrowdSec every two
-    # minutes, so ten minutes is five runs missed, and
-    # gateway-updates-summary.timer the summary of the pins every six hours, so
-    # thirteen hours is two. A tile that cannot read its summary at all sits on
-    # a Homepage started before host-prep.sh seeded the file.
-    for summary_group in Security Updates; do
-      if [[ "${summary_group}" == Security ]]; then
-        summary_of="the summary of CrowdSec" summary_by=crowdsec-summary summary_max=600
-      else
-        summary_of="the summary of the pins" summary_by=updates-summary summary_max=46800
-      fi
+    # gateway-crowdsec-summary.timer and gateway-hardware-summary.timer replace
+    # their summaries every two minutes, so ten minutes is five runs missed.
+    # gateway-updates-summary.timer replaces the summary of the pins every six
+    # hours, so thirteen hours is two. A tile that cannot read its summary at
+    # all sits on a Homepage started before host-prep.sh seeded the file.
+    for summary_group in Security Hardware Updates; do
+      case "${summary_group}" in
+        Security) summary_of="the summary of CrowdSec" summary_by=crowdsec-summary summary_max=600 ;;
+        Hardware) summary_of="the summary of the Pi's temperature and throttling" summary_by=hardware-summary summary_max=600 ;;
+        *) summary_of="the summary of the pins" summary_by=updates-summary summary_max=46800 ;;
+      esac
       summary_tiles=0 summary_old=0 summary_err=""
       while read -r _ age group name; do
         [[ "${group}" == "${summary_group}" ]] || continue

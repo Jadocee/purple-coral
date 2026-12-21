@@ -174,7 +174,7 @@ make up           # start what COMPOSE_PROFILES enables
 make reload       # apply a changed .env: every step but preflight and smoke
 make update       # pull the pinned images and recreate what changed
 make downloads    # the download side as config/static/downloads/downloads.yaml declares it
-make seeding      # qBittorrent's share limit: by default, nothing is seeded
+make seeding      # qBittorrent's share limit and queue: by default, nothing is seeded
 make plugins      # Jellyfin's pinned plugins: Intro Skipper
 make jellyfin     # Jellyfin's first run: wizard, administrator, libraries, API key, Janitorr's account
 make firstrun     # the other apps' first runs and the keys they make, then Janitorr

@@ -1706,6 +1706,49 @@ from their tags, with stand-ins for Prowlarr.
 
 Not run: a private tracker, or a download through the tunnel.
 
+### Working hours and the queue (2026-12-21)
+
+Against qBittorrent 5.3.1 on libtorrent 2.1.3, the pinned image, under
+Podman: one container seeding a 64 MiB public torrent, one with the
+estate's settings and one more peer. Prowlarr and autobrr were stand-ins
+serving their APIs from a file. The scripts ran from a copy of this
+directory with the fixture's `.env` and `TZ` at Australia/Sydney, on a
+Monday.
+
+- `downloads.sh` set the hours and the limits, and qBittorrent took its
+  alternative limits at once. `--check` passed. Switched off by hand, they
+  were noted, and the converge switched them back on.
+- With the hours moved to begin a minute on, the converge set the limits
+  off, and the scheduler switched them on 13 seconds after the hours began.
+- In Europe/London at 00:24 on a Monday and in Pago Pago at 13:25 on a
+  Sunday, the converge left the limits off and `--check` passed.
+- An empty `QBITTORRENT_WORK_DOWN_LIMIT` was set as no limit, with the
+  upload's kept.
+- `downloads.sh --expected` refused unquoted times, a `from` after its
+  `to`, an unknown day, a list of days, an unknown key, a limit of 2.5 and
+  one of 2097152.
+- Within the hours, the estate's container fetched the torrent at about
+  2.5 MB/s, its limit being 2,560,000 bytes a second. It showed `queuedUP`
+  1.5 seconds after it completed and `stoppedUP` 1.4 seconds later, having
+  uploaded nothing. The third peer, with the seeder stopped, stayed at 0%
+  for 30 seconds.
+- With the share limit off, the queue alone held the torrent at `queuedUP`
+  and the third peer at 0% for 30 seconds. Given three places for seeds,
+  it seeded at once, and `--check` failed the preferences. The converge
+  paused it within two seconds, and the share limit stopped it 11 seconds
+  after the converge.
+- Force-started, it seeded, and `--check` failed it.
+- Against a Prowlarr with an enabled private indexer and a Seed Ratio on a
+  public and a semi-private one, and an autobrr with a Ratio limit on one
+  action and two actions for the private tracker, `--check` failed all
+  four. With `seeding: true`, it failed the private indexer's missing Seed
+  Ratio, the public one's ratio and the private tracker's qBittorrent
+  action, and noted the semi-private one and the action outside
+  qBittorrent. The converge then gave the queue its three places back.
+
+Not run: a whole working day, Sonarr importing a queued torrent, the VM's
+own line or a private tracker.
+
 ## Backups and checks
 
 ### Backups, the drill and a restore (2026-10-09)

@@ -14,6 +14,12 @@
 # (scripts/crowdsec-summary.sh). Its tiles link nowhere, since CrowdSec has no
 # page of its own here, and make validate fails one that asks anything else.
 #
+# Then the Hardware group, read the same way: the file
+# gateway-hardware-summary.timer writes every two minutes, with the highest
+# and lowest of the Pi's temperature over the last day and its firmware's
+# throttling, now and since boot (scripts/hardware-summary.sh). The Pi tile
+# above the groups shows the temperature now, which Homepage reads itself.
+#
 # After the servers, the Updates group, read the same way: the summary that
 # gateway-updates-summary.timer writes every six hours from each checkout's own
 # check-tags.sh, a release left off until it is three days old by its
@@ -119,6 +125,41 @@
             label: at
             format: relativeDate
             limit: 5
+
+- Hardware:
+    - Temperature:
+        description: The Pi's SoC over the last 24 hours
+        widget:
+          type: customapi
+          url: http://homepage:3000/hardware/hardware.json
+          refreshInterval: 60000
+          display: list
+          mappings:
+            - field: high
+              label: Highest
+            - field: low
+              label: Lowest
+            - field: alert
+              label: Alerts at
+            - field: generated
+              label: Updated
+              format: relativeDate
+    - Throttling:
+        description: The firmware's account of heat and supply
+        widget:
+          type: customapi
+          url: http://homepage:3000/hardware/hardware.json
+          refreshInterval: 60000
+          display: list
+          mappings:
+            - field: undervoltage
+              label: Under-voltage
+            - field: capped
+              label: Arm frequency capped
+            - field: throttled
+              label: Throttled
+            - field: soft_limit
+              label: Soft temperature limit
 
 # The Proxmox host and each VM are optional (docs/08-proxmox.md §13): each
 # tile below is kept while the address it asks is set, and the group while

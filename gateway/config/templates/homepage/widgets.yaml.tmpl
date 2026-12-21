@@ -1,7 +1,9 @@
 ---
 # The Pi itself. Homepage reads /proc, the root filesystem and
 # /sys/class/thermal from inside its container, which show the host's, its own
-# network apart. No search widget: its suggestions are fetched server-side.
+# network apart. The temperature is the SoC's, the Pi's one sensor, whose day
+# and whose throttling the Hardware group shows. No search widget: its
+# suggestions are fetched server-side.
 - resources:
     label: Pi
     cpu: true

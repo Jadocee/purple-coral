@@ -21,9 +21,10 @@ under systemd:
   monitors declared in the repository.
 - **Homepage**, the admin dashboard, which holds no credential. It shows every
   admin tool's link and live status, Dozzle's in its container tile, Uptime
-  Kuma's tally, a Security group summarising CrowdSec, an Updates group naming
-  the pins with a release three days old, every container's state and the Pi's
-  own figures.
+  Kuma's tally, a Security group summarising CrowdSec, a Hardware group with
+  the Pi's temperature over the last day and its firmware's throttling, an
+  Updates group naming the pins with a release three days old, every
+  container's state and the Pi's own figures.
 - **docker-socket-proxy**, so only the proxies hold the raw socket. Narrower
   ones serve the dashboard the container list and its stats alone, and Dozzle
   its reads and no write.
@@ -358,6 +359,7 @@ matches the resolved address.
 │   ├── alert.sh              reports a failed unit to ALERT_URL, via systemd OnFailure=
 │   ├── heartbeat.sh          tells HEARTBEAT_URL, off-site, every 5 minutes that this Pi is healthy, or why not
 │   ├── crowdsec-summary.sh   CrowdSec's last day and active decisions, every 2 minutes, for the dashboard's Security group
+│   ├── hardware-summary.sh   the Pi's temperature over the last day and its throttling, every 2 minutes, for the dashboard's Hardware group
 │   ├── updates-summary.sh    every checkout's pins with a release 3 days old, every 6 hours, for the dashboard's Updates group
 │   ├── renovate-key.sh       the key this Pi reads the Renovate VM's state with, for the dashboard
 │   ├── proxmox-host.sh       the Proxmox host's repositories, OpenSSH, updates, kernel settings, SSH policy and firewall, sent over SSH
