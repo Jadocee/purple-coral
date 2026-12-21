@@ -35,9 +35,6 @@ const NEEDS = {
   balance: [],
 };
 
-/** Where Up's API is, unless a test points the fetch at its own. */
-export const UP_API = 'https://api.up.com.au/api/v1';
-
 /**
  * A partner's Up accounts, as HOUSEHOLD_<X>_UP_ACCOUNTS writes them: `Up
  * name=Actual name`, comma-separated, each Up account by the name its owner
@@ -201,60 +198,6 @@ export function readConfig(command, env = process.env) {
     configDir: get('HOUSEHOLD_CONFIG_DIR') || '/config',
     feedsDir: path.join(dataDir, 'feeds'),
     debug: get('HOUSEHOLD_DEBUG') === '1',
-    partners,
-    joint,
-  };
-}
-
-/**
- * Reads and checks what up-fetch needs: for each partner fed, a token, the
- * accounts and the cut-over date. A partner with neither a token nor
- * accounts is not fed. It never reads HOUSEHOLD_TOKEN, which it is never
- * given (stacks/budget.yaml).
- * @param {NodeJS.ProcessEnv} env
- * @returns {{feedsDir: string, apiURL: string,
- *   partners: Array<{key: 'A'|'B', name: string, token: string, accounts: Map<string, string>, since: string}>}}
- * @throws {ConfigError} naming every missing or malformed value
- */
-export function readFetchConfig(env = process.env) {
-  const problems = [];
-  const get = (name) => (env[name] ?? '').trim();
-  const partners = [];
-  // The joint accounts, such as 2Up, which either partner's token sees.
-  const jointRaw = get('HOUSEHOLD_JOINT_UP_ACCOUNTS');
-  let joint = null;
-  if (jointRaw) {
-    const accounts = parseUpAccounts(jointRaw, 'HOUSEHOLD_JOINT_UP_ACCOUNTS', problems);
-    const since = get('HOUSEHOLD_JOINT_UP_SINCE');
-    if (!since) problems.push('HOUSEHOLD_JOINT_UP_SINCE is empty, and HOUSEHOLD_JOINT_UP_ACCOUNTS is set');
-    else if (!isDate(since)) problems.push(`HOUSEHOLD_JOINT_UP_SINCE=${since} is not a date as YYYY-MM-DD`);
-    joint = { key: 'J', name: 'the joint accounts', accounts, since };
-  }
-  for (const key of ['A', 'B']) {
-    const token = get(`HOUSEHOLD_${key}_UP_TOKEN`);
-    const raw = get(`HOUSEHOLD_${key}_UP_ACCOUNTS`);
-    if (!token && !raw) continue;
-    if (!token) problems.push(`HOUSEHOLD_${key}_UP_TOKEN is empty, and HOUSEHOLD_${key}_UP_ACCOUNTS is set`);
-    if (/\s/.test(token)) problems.push(`HOUSEHOLD_${key}_UP_TOKEN holds a space: copy the token alone`);
-    const accounts = parseUpAccounts(raw, `HOUSEHOLD_${key}_UP_ACCOUNTS`, problems);
-    // A token alone reads the joint accounts, and feeds no budget of its own.
-    if (!raw && !joint) problems.push(`HOUSEHOLD_${key}_UP_ACCOUNTS is empty, and HOUSEHOLD_${key}_UP_TOKEN is set`);
-    const since = get(`HOUSEHOLD_${key}_UP_SINCE`);
-    if (raw && !since) problems.push(`HOUSEHOLD_${key}_UP_SINCE is empty`);
-    else if (since && !isDate(since)) problems.push(`HOUSEHOLD_${key}_UP_SINCE=${since} is not a date as YYYY-MM-DD`);
-    partners.push({ key, name: get(`HOUSEHOLD_${key}_NAME`) || `partner ${key}`, token, accounts, since });
-  }
-  if (!partners.length) problems.push('HOUSEHOLD_A_UP_TOKEN and HOUSEHOLD_B_UP_TOKEN are both empty, so there is nothing to fetch');
-  // The token goes in every request: never in clear, but to a test's own
-  // server on this machine.
-  const apiURL = (get('HOUSEHOLD_UP_API_URL') || UP_API).replace(/\/+$/, '');
-  if (!/^https:\/\/[^\s/]+/.test(apiURL) && !/^http:\/\/127\.0\.0\.1:\d+(\/|$)/.test(apiURL)) {
-    problems.push(`HOUSEHOLD_UP_API_URL=${apiURL} is neither https nor this machine's loopback`);
-  }
-  if (problems.length) throw new ConfigError(problems.join('\n'));
-  return {
-    feedsDir: get('HOUSEHOLD_FEEDS_DIR') || '/feeds',
-    apiURL,
     partners,
     joint,
   };

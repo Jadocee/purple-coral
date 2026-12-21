@@ -15,8 +15,9 @@ linux/amd64 docker.io/c4illin/convertx:v0.20.0@sha256:6259e0c1e063120b1ddbc69373
 linux/amd64 docker.io/dgtlmoon/changedetection.io:0.71.4@sha256:444db9ddda32fbec09b1026d3f9664367209fa1376b7e4f6cb11660fff45eb05 apps/changedetection's build
 linux/amd64 docker.io/ghostfolio/ghostfolio:3.106.0@sha256:0a1563c364c045fc4fc416a29c2e80c098fc6ab38364e7579f563b6aa680945b personal/ghostfolio
 linux/amd64 docker.io/library/alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e media/config-render
-linux/amd64 docker.io/library/node:26.15.1-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 personal/household's build, personal/up-fetch's build
+linux/amd64 docker.io/library/node:26.15.1-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 personal/household's build
 linux/amd64 docker.io/library/postgres:19.0-alpine@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8 media/dispatcharr-db, media/jellystat-db, personal/ghostfolio-db, personal/inbox-zero-db, personal/nametag-db, personal/opennutrition-db
+linux/amd64 docker.io/library/rust:1.100.1-alpine@sha256:1906bb6dd3d6de828a5b0707f06fb35c1f1de4e79c3bceb0193df54e7caa6d32 personal/up-fetch's build
 linux/amd64 docker.io/mbentley/omada-controller:6.4.0.53@sha256:89318ac89242de04ac07d27e1357a5f6b70b5270bbaf3f2f8d86f1d148e8002e apps/omada
 linux/amd64 docker.io/mrusse08/soularr:v1.2.3@sha256:e448d49d0ca6091a35653ff9198ebb4a3acf42abfc2f2056490a9a0f0cffd210 media/soularr
 linux/amd64 docker.io/ollama/ollama:0.40.24@sha256:f9a92abdf334d4b28a0f4549ba42b155382ed8cfb154e9a88411daa61fad8c60 media/ollama

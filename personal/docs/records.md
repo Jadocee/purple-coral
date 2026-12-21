@@ -988,27 +988,42 @@ The closed account's first run found the mirror would write into it:
 `openIou` now refuses a closed account as converge does. All 56 of the job's
 tests then passed.
 
-### Up's feed (2026-10-27)
+### Up's feed (2026-12-21)
+
+`up-fetch` rewritten in Rust on Up's client, `up-banking` at commit b8d7248,
+under root's Podman 4.9.3.
 
 - `tools/household/test/up.test.mjs`, against a stand-in for Up's API on a
-  loopback port: 19 of 19, from source and again with each step in the built
-  image.
-- What the first runs found, each fixed and then held by a step: Actual's
-  import counts a split's lines among the rows it adds. Re-importing a row
-  already there wrote a split purchase's category again at every run.
-  ActualQL's default `inline` splits leave a split's parent out. The feed
-  now skips every row whose Up ID the account holds, read with `splits:
-  'all'` and the deleted rows.
-- P5's hazard: with a split's lines unstamped, a dry run counted a new
-  purchase of a line's amount as a match. Stamped first, the run added it.
-- `validate.sh` failed each of 23 changes for its own reason alone. Among
-  them were the feed's switches neither true nor false or on with no partner
-  fed, malformed tokens and accounts, impossible cut-overs and the job's
-  secrets given to `up-fetch` or Up's to the job. The rest changed
-  `up-fetch` itself: its network, image, entrypoint, mounts or root.
+  loopback port: 19 of 19 with the release build of `tools/up-fetch`, and 19
+  of 19 again with each fetch in its built image. `setup.test.mjs` passed 7
+  of 7, and the whole tree 64 of 64 in 103 s from source on this host's Node
+  22.
+- Two messages lost their semicolons, and the steps reading them changed to
+  match: the note for a 503 from Up ends `(Up answered 503): the next run
+  tries again`, and the failure for an answer pointing at another host ends
+  `, so nothing was sent there`.
+- A build that took Up's balance as the settled one, holds and all, failed 3
+  of the 19.
+- The image: Rust 1.100.1 on Alpine 3.25.1 compiled the fetcher, and its 9
+  unit tests passed in the build. What is left is the static binary alone,
+  5.2 MB in one layer, run as 65534:65534 by its own entrypoint. With no
+  network, a read-only root, no capability and `no-new-privileges`, it made
+  the partner's feed folder with mode 0700, said Up had not answered since
+  the feed began and exited 1.
+- Up's client passed rustfmt, Clippy with warnings denied and its 21 tests
+  on Rust 1.100.1, and its tests on Rust 1.85, the oldest it supports.
+- `validate.sh` failed each of 13 planted changes, naming it: the image's
+  tag behind the Dockerfile's release, the job's own image, an entrypoint
+  set, a pull allowed, another build context, a last stage other than
+  `scratch`, a base with no digest, a token holding a character no Up token
+  has, Actual's token given to `up-fetch`, an Up token given to the job, a
+  second mount, a writable root and a second network. The job's image also
+  failed the tag check.
 
 Not run: Up itself (docs/gaps.md, item 38). `household.sh`'s fetch and
-`smoke.sh`'s Up block against a running stack.
+`smoke.sh`'s Up block against a running stack. The image built by the VM's
+account (docs/gaps.md, item 5). Quadlet's render of the stack, which wants
+the hosts' Podman 5.4.2.
 
 ### The tests under Podman (2026-11-27)
 

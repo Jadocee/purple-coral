@@ -256,18 +256,19 @@ Inbox Zero's 8484:3000, Nametag's 8585:3000 and openNutrition's
     holds each against actual-server 26.12.0, the rows it must leave alone
     among them (section 5).
 18. **Up's feed is split by what each half holds, and `validate.sh` holds
-    the split.** `up-fetch` is the household job's own image, never
-    pulled, with `node /app/src/up-fetch.js` as its entrypoint, on
-    `personal_direct` alone, mounting `CONFIG_ROOT/household/feeds` at
-    `/feeds` and nothing else, on a read-only root, and given no
-    `HOUSEHOLD_TOKEN`, `ACTUAL_SERVER_URL` or budget password. The job,
-    also read-only, is given no Up token. An `up-fetch` that reached Actual
-    or held its token would put both budgets one hop from the internet. A
-    job holding an Up token would put that token one hop from Actual's
-    compromise. The feed imports settled transactions alone, never one
-    whose Up ID the account already holds, deleted or not, and stamps every
-    split line in a fed account that an import could merge into, first.
-    `tools/household/test/up.test.mjs` holds each.
+    the split.** `up-fetch` is an image of its own, built from
+    `tools/up-fetch` and never pulled: the Rust binary alone, FROM scratch,
+    run by the image's own entrypoint. It is on `personal_direct` alone,
+    mounting `CONFIG_ROOT/household/feeds` at `/feeds` and nothing else, on
+    a read-only root and given no `HOUSEHOLD_TOKEN`, `ACTUAL_SERVER_URL` or
+    budget password. The job, also read-only, is given no Up token. An
+    `up-fetch` that reached Actual or held its token would put both budgets
+    one hop from the internet. A job holding an Up token would put that
+    token one hop from Actual's compromise. The feed imports settled
+    transactions alone, never one whose Up ID the account already holds,
+    deleted or not, and stamps every split line in a fed account that an
+    import could merge into, first. `tools/household/test/up.test.mjs`
+    holds each.
 
 ---
 
@@ -438,8 +439,9 @@ make smoke
 
 A change to a published port, a health path, a sign-in setting or a shared
 value: run the gateway's `make validate` with this directory beside it as
-well. A change under `tools/household`, or a move of Actual's pin:
-`cd tools/household && npm ci && npm test` (docs/06-household.md,
+well. A change under `tools/household` or `tools/up-fetch`, or a move of
+Actual's pin: `cargo test` and `cargo build --release` in `tools/up-fetch`,
+then `cd tools/household && npm ci && npm test` (docs/06-household.md,
 section 9).
 
 ---

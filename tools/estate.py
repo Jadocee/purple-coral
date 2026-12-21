@@ -270,7 +270,8 @@ def services(d):
 
 
 def dockerfile_bases(context, compose_file):
-    """The upstream images a build context's Dockerfile starts from."""
+    """The upstream images a build context's Dockerfile starts from: not its
+    own stages, nor scratch, which is no image."""
     base = ((ROOT / compose_file).parent / context).resolve()
     df = base / "Dockerfile"
     if not df.is_file():
@@ -283,7 +284,7 @@ def dockerfile_bases(context, compose_file):
         m = re.match(r"^FROM\s+(?:--platform=\S+\s+)?(\S+)(?:\s+AS\s+(\S+))?", line, re.I)
         if m:
             ref = re.sub(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?", lambda v: args.get(v.group(1), v.group(0)), m.group(1))
-            if ref not in stages:
+            if ref not in stages and ref != "scratch":
                 out.append((ref, str(df.relative_to(ROOT)), n))
             if m.group(2):
                 stages.add(m.group(2))
@@ -394,9 +395,9 @@ def facts_text():
         "",
         "## Images built here",
         "",
-        "Each is upstream's image with this tree's changes over it. Its tag names",
-        "the upstream release it starts from, and no registry is asked for it by",
-        "that name.",
+        "Each is built from an upstream image with this tree's changes. Its tag",
+        "names the upstream release it starts from, and no registry is asked for",
+        "it by that name.",
         "",
         "| Directory | Service | Image | Built from | Upstream | Profiles |",
         "|---|---|---|---|---|---|",
@@ -456,8 +457,7 @@ def scan_list_text():
         used.setdefault((PLATFORMS[s["dir"]], s["image"]), set()).add("%s/%s" % (s["dir"], s["service"]))
     for s in built:
         for ref, _, _ in s["bases"]:
-            if ref != "scratch":
-                used.setdefault((PLATFORMS[s["dir"]], ref), set()).add("%s/%s's build" % (s["dir"], s["service"]))
+            used.setdefault((PLATFORMS[s["dir"]], ref), set()).add("%s/%s's build" % (s["dir"], s["service"]))
     lines = [
         "# The estate's images, which the Renovate VM scans each week",
         "# (scripts/scan.sh): each image a directory pulls, and each one a build here",

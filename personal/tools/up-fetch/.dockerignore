@@ -1,0 +1,6 @@
+# Only Cargo.toml, Cargo.lock and src/ go into the build: target/ is a
+# local build's, and the image makes its own.
+*
+!Cargo.toml
+!Cargo.lock
+!src/

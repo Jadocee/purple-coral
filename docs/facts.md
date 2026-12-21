@@ -82,9 +82,9 @@ so it is never stale.
 
 ## Images built here
 
-Each is upstream's image with this tree's changes over it. Its tag names
-the upstream release it starts from, and no registry is asked for it by
-that name.
+Each is built from an upstream image with this tree's changes. Its tag
+names the upstream release it starts from, and no registry is asked for
+it by that name.
 
 | Directory | Service | Image | Built from | Upstream | Profiles |
 |---|---|---|---|---|---|
@@ -103,7 +103,7 @@ that name.
 | personal | inbox-zero | `personal-inbox-zero:2.30.0` | personal/tools/inbox-zero | `ghcr.io/elie222/inbox-zero:2.30.0@sha256:e9970c499a79b8a15bbab21363d1b87ea247c75b2721f036c7cee0e2c78d1fcc` (personal/tools/inbox-zero/Dockerfile:23) | inbox |
 | personal | inbox-zero-kv | `personal-inbox-zero:2.30.0` | personal/tools/inbox-zero | `ghcr.io/elie222/inbox-zero:2.30.0@sha256:e9970c499a79b8a15bbab21363d1b87ea247c75b2721f036c7cee0e2c78d1fcc` (personal/tools/inbox-zero/Dockerfile:23) | inbox |
 | personal | inbox-zero-relay | `personal-inbox-zero:2.30.0` | personal/tools/inbox-zero | `ghcr.io/elie222/inbox-zero:2.30.0@sha256:e9970c499a79b8a15bbab21363d1b87ea247c75b2721f036c7cee0e2c78d1fcc` (personal/tools/inbox-zero/Dockerfile:23) | inbox |
-| personal | up-fetch | `personal-household:26.12.0` | personal/tools/household | `docker.io/library/node:26.15.1-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33` (personal/tools/household/Dockerfile:12) | jobs |
+| personal | up-fetch | `personal-up-fetch:1.100.1-alpine` | personal/tools/up-fetch | `docker.io/library/rust:1.100.1-alpine@sha256:1906bb6dd3d6de828a5b0707f06fb35c1f1de4e79c3bceb0193df54e7caa6d32` (personal/tools/up-fetch/Dockerfile:16) | jobs |
 | personal | wallos | `personal-wallos:6.2.0` | personal/tools/wallos | `docker.io/bellamy/wallos:6.2.0@sha256:2bafb54e0068af7a7841a4d88769c485ae6d155c4b7fcfcf3f1086dfb6621842` (personal/tools/wallos/Dockerfile:14) | always |
 
 ## Packages on each host

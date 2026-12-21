@@ -10,11 +10,14 @@
 // balances. The partners' own accounts in Actual are made as its OpenID
 // sign-in makes them (accounts/openid.ts at 26.12.0), there being no
 // Authentik here. The steps run in order and build on each other. Each check
-// that guards something is also made to fail here, on purpose.
+// that guards something is also made to fail here, on purpose. up-fetch is
+// the Rust build in ../up-fetch, made there first with cargo build --release.
 //
-//   npm test                                     from src/, with node
+//   npm test                                     the job from src/, with node
 //   HOUSEHOLD_TEST_IMAGE=personal-household:26.12.0 npm test
-//                                                in the built image
+//                                                the job in its built image
+//   HOUSEHOLD_TEST_UP_FETCH_IMAGE=personal-up-fetch:<tag> npm test
+//                                                up-fetch in its built image
 
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -34,7 +37,8 @@ process.env.TZ = TZ;
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const MAIN = path.join(here, '..', 'src', 'main.js');
-const FETCH = path.join(here, '..', 'src', 'up-fetch.js');
+const FETCH = process.env.HOUSEHOLD_TEST_UP_FETCH || path.resolve(here, '..', '..', 'up-fetch', 'target', 'release', 'up-fetch');
+const FETCH_IMAGE = process.env.HOUSEHOLD_TEST_UP_FETCH_IMAGE || '';
 const CONFIG = path.resolve(here, '..', '..', '..', 'config', 'static', 'household');
 const SCRIPT = path.resolve(here, '..', '..', '..', 'scripts', 'household.sh');
 const IMAGE = process.env.HOUSEHOLD_TEST_IMAGE || '';
@@ -225,10 +229,10 @@ function job(args, extra = {}) {
 /** Runs up-fetch with what the stack gives it alone. */
 function fetchUp(extra = {}) {
   const vars = { ...fetchEnv, ...extra };
-  if (!IMAGE) return run(process.execPath, [FETCH], { PATH: process.env.PATH, ...vars });
+  if (!FETCH_IMAGE) return run(FETCH, [], { PATH: process.env.PATH, ...vars });
   vars.HOUSEHOLD_FEEDS_DIR = '/feeds';
   return run(ENGINE, ['run', '--rm', ...OWN_IDS, '--network', 'host', ...contained, '-v', `${feeds}:/feeds`,
-    ...Object.keys(vars).flatMap((k) => ['-e', k]), '--entrypoint', 'node', IMAGE, '/app/src/up-fetch.js'], { ...process.env, ...vars });
+    ...Object.keys(vars).flatMap((k) => ['-e', k]), FETCH_IMAGE], { ...process.env, ...vars });
 }
 
 const feedFiles = (key) => {
@@ -285,6 +289,9 @@ const quiet = (out) => {
 };
 
 before(async () => {
+  if (!FETCH_IMAGE && !fs.existsSync(FETCH)) {
+    throw new Error(`${FETCH} is missing: run cargo build --release in tools/up-fetch, or name a build with HOUSEHOLD_TEST_UP_FETCH`);
+  }
   quietConsole(false);
   work = fs.mkdtempSync(path.join(os.tmpdir(), 'household-setup-test-'));
   for (const d of ['actual', 'job', 'harness']) fs.mkdirSync(path.join(work, d));

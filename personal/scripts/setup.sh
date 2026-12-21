@@ -266,13 +266,14 @@ step_firewall() {
 step_stack() {
   local stack="${ROOT}/../tools/stack.sh"
   as_root "${stack}" "${ROOT}" pull
-  # The household job's image, and Wallos's, pulled from the estate's
-  # registry where CI published them for exactly these files, else built
-  # here (tools/images.sh), into the account's own images. No pin names the
-  # job's, so the pull passes over it. Every time, not once: its tag names
-  # the server it was built for, not the job's own code, and a cached build
-  # that nothing changed takes seconds. Otherwise the timer would build it in
-  # the middle of a run, or run code older than the checkout.
+  # The household job's, up-fetch's and Wallos's images, pulled from the
+  # estate's registry where CI published them for exactly these files, else
+  # built here (tools/images.sh), into the account's own images. No pin
+  # names the jobs', so the pull passes over them. Every time, not once:
+  # each one's tag names what it was built for or with, not its own code,
+  # and a cached build that nothing changed takes seconds. Otherwise the
+  # timer would build them in the middle of a run, or run code older than
+  # the checkout.
   as_root ./scripts/household.sh build
   as_root "${ROOT}/../tools/images.sh" "${ROOT}"
   # The units, rendered from the stacks and .env into the account's: those of

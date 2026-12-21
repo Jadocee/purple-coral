@@ -179,15 +179,18 @@ services:
 
   # Up's feed (docs/06-household.md, section 11): each partner's settled Up
   # transactions, read from api.up.com.au with their own token and written
-  # to CONFIG_ROOT/household/feeds, which the household job imports. The
-  # job's own image with its second entrypoint, run by scripts/household.sh
-  # before the job, never by up. It holds the Up tokens and no Actual token,
-  # mounts the feeds and nothing else, and is on personal_direct alone: the
-  # internet, and no address at home, Actual's included.
+  # to CONFIG_ROOT/household/feeds, which the household job imports. A Rust
+  # binary alone in its image, run by scripts/household.sh before the job,
+  # never by up. It holds the Up tokens and no Actual token, and mounts the
+  # feeds alone. It is on personal_direct alone: the internet, and no
+  # address at home, Actual's included.
   up-fetch:
-    image: personal-household:26.12.0
-    # Built by make household, as the job's. Never fetched from a registry,
-    # where no image of this name is the household's.
+    image: personal-up-fetch:1.100.1-alpine
+    # Built here by make household from tools/up-fetch, and tagged with the
+    # Rust release it builds with. Never fetched from a registry, where no
+    # image of this name is the household's.
+    build:
+      context: ../tools/up-fetch
     pull_policy: never
     container_name: personal-up-fetch
     profiles: [jobs]
@@ -195,14 +198,11 @@ services:
     user: ${PUID}:${PGID}
     init: true
     read_only: true
-    tmpfs:
-      - /tmp
     cap_drop:
       - ALL
     security_opt:
       - no-new-privileges:true
     pids_limit: 2048
-    entrypoint: ["node", "/app/src/up-fetch.js"]
     environment:
       TZ: ${TZ}
       HOUSEHOLD_FEEDS_DIR: /feeds

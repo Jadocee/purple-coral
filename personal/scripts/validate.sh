@@ -398,8 +398,9 @@ if (h("JOINT_OWNER") or "A") not in ("A", "B"):
     fail(f"HOUSEHOLD_JOINT_OWNER={h('JOINT_OWNER')!r} is not A or B")
 
 # Up's feed (docs/06-household.md, section 11), checked as up-fetch and the
-# job check it (tools/household/src/config.js): a partner is fed with a token,
-# accounts and a cut-over date together, or with none of them.
+# job check it (tools/up-fetch/src/config.rs and tools/household/src/config.js):
+# a partner is fed with a token, accounts and a cut-over date together, or with
+# none of them.
 up = h("UP") or "false"
 if up not in ("true", "false"):
     fail("HOUSEHOLD_UP must be true or false")
@@ -436,6 +437,8 @@ for p, o in (("A", "B"), ("B", "A")):
         continue
     if re.search(r"\s", token):
         fail(f"HOUSEHOLD_{p}_UP_TOKEN holds a space: copy the token alone")
+    elif token and not re.fullmatch(r"[!-~]+", token):
+        fail(f"HOUSEHOLD_{p}_UP_TOKEN holds a character no Up token has: copy the token alone")
     # A token alone reads the joint accounts and feeds nothing of the partner's.
     if token and not raw and not since and joint_raw:
         readers.append(p)
@@ -1467,13 +1470,36 @@ for name, s in sorted(services.items()):
         # Inbox Zero's own image with a helper as its command, never pulled:
         # checked with Inbox Zero below.
         pass
+    elif name == "up-fetch":
+        # Up's feed, built here from tools/up-fetch: Rust compiled on the
+        # pinned Rust image, and the binary alone in an image FROM scratch.
+        # Tagged personal-up-fetch:<the Rust release it builds with>, never
+        # pulled. What it holds is checked with the job below.
+        try:
+            dockerfile = open(os.path.join(repo, "tools/up-fetch/Dockerfile"), encoding="utf-8").read()
+        except OSError:
+            dockerfile = ""
+        froms = re.findall(r"(?mi)^FROM\s+(?:--\S+\s+)*(\S+)", dockerfile)
+        base = froms[0] if froms else ""
+        base_ref, _, base_digest = base.partition("@")
+        if not re.match(r"^(ghcr\.io|docker\.io)/[^:@]+:[^:@]+$", base_ref) or \
+                not re.search(r"(?<![\d.])\d+(\.\d+){2,}(?![\d.])", base_ref.rpartition(":")[2]) or \
+                not re.fullmatch(r"sha256:[0-9a-f]{64}", base_digest):
+            fail(f"tools/up-fetch/Dockerfile builds FROM {base or 'nothing'}, not an exact tag on an explicit registry"
+                 " pinned by its digest")
+        elif image != f"personal-up-fetch:{base_ref.rpartition(':')[2]}":
+            fail(f"{where} image {image!r} is not personal-up-fetch:{base_ref.rpartition(':')[2]}, the release"
+                 " tools/up-fetch/Dockerfile builds with")
+        if froms[1:] != ["scratch"]:
+            fail("tools/up-fetch/Dockerfile's image is not the binary FROM scratch alone: what runs beside the Up"
+                 " tokens would be more than the fetcher")
+        if s.get("pull_policy") != "never":
+            fail(f"{where} may be pulled: personal-up-fetch is built here, and a registry's image of that name is no one's here")
+        if os.path.realpath(str((s.get("build") or {}).get("context") or "")) != os.path.realpath(os.path.join(repo, "tools/up-fetch")):
+            fail(f"{where} is not built from tools/up-fetch")
     elif s.get("build"):
         if name != "household":
-            fail(f"{where} is built here: the household job, Wallos and Inbox Zero are the three images made here")
-    elif name == "up-fetch":
-        # The job's own image with its second entrypoint, never pulled:
-        # checked with the job below.
-        pass
+            fail(f"{where} is built here: the household job, Up's fetch, Wallos and Inbox Zero are the four images made here")
     else:
         parts = 2 if repo_ == "docker.io/library/postgres" else 3
         if not re.match(r"^(ghcr\.io|docker\.io)/[^:@]+:[^:@]+$", ref) or \
@@ -1862,12 +1888,13 @@ fetcher = services.get("up-fetch")
 if not fetcher:
     fail("there is no up-fetch service: Up's feed (docs/06-household.md, section 11)")
 elif job:
-    if fetcher.get("image") != job.get("image"):
-        fail(f"up-fetch runs {fetcher.get('image')!r}, not the household job's own {job.get('image')!r}")
-    if fetcher.get("pull_policy") != "never":
-        fail("up-fetch may be pulled: personal-household is built here, and a registry's image of that name is no one's here")
-    if fetcher.get("entrypoint") != ["node", "/app/src/up-fetch.js"]:
-        fail(f"up-fetch's entrypoint is {fetcher.get('entrypoint')!r}, not node /app/src/up-fetch.js")
+    if fetcher.get("image") == job.get("image"):
+        fail(f"up-fetch runs {fetcher.get('image')!r}, the household job's own image, which carries the job's code"
+             " and Actual's API beside the Up tokens")
+    ran = {k: fetcher.get(k) for k in ("entrypoint", "command") if fetcher.get(k) is not None}
+    if ran:
+        fail(f"up-fetch sets {', '.join(f'{k} {v!r}' for k, v in ran.items())}: its image's own entrypoint, the"
+             " fetcher alone, is what runs")
     fenv, jenv = fetcher.get("environment") or {}, job.get("environment") or {}
     held = sorted(k for k in fenv if k in ("HOUSEHOLD_TOKEN", "ACTUAL_SERVER_URL") or "E2E" in k)
     if held:

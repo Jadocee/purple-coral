@@ -1,8 +1,8 @@
 # Upstream: what each image made here changes, and what would retire it
 
-Fourteen images are made here ([registry.md](registry.md)). The personal
-VM's household job is this tree's own. The other thirteen are upstream's
-image with a change over it:
+Fifteen images are made here ([registry.md](registry.md)). The personal
+VM's household job and its Up fetch are this tree's own. The other thirteen
+are upstream's image with a change over it:
 
 - **Nine serve a file from the household's own origin**, or ask the file's
   publisher for it. A page or job that asked a third party for the file told
