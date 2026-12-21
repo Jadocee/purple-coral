@@ -3,7 +3,7 @@
 The gaps still open on the personal VM. Each keeps its number, so a
 reference such as "section 7, item 17" reads here. A gap that closes is
 removed, and its fix is described where it now lives. A new gap takes the
-next number, 53.
+next number, 54.
 
 ### 3. Five apps' sign-ins here have not run through Authentik itself
 
@@ -246,3 +246,13 @@ image, its data disk a file, and grew `podman` into a loop disk that grew
 (apps/docs/records.md, The data disk, by script). Not run: on a thin volume
 of storage `hdd` on the host's HDD, or on one grown there by `qm resize`. It
 closes with a run on the host.
+
+### 53. The rent book has not run on the VM or through ntfy
+
+The job's `rent` ran against actual-server 26.12.0 and its page and
+schedule were read back in Actual's own web app. `scripts/rent.sh` sent its
+notices to a stand-in for ntfy on a loopback port (docs/records.md). Not
+run: `personal-rent.timer` on the VM. `household.sh rent` through
+`stack_run`, with Up's feed fetched first. A notice through ntfy.sh to a
+phone. The first mornings on the VM settle each, with `make rent DRY_RUN=1`
+read beside the landlord's latest statement.

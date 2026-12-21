@@ -1131,8 +1131,8 @@ else
 fi
 
 # The timers .env asks for, enabled and waiting, and none it does not: a
-# household timer left behind writes to both budgets after .env turned it
-# off, and a push timer with nowhere to push fails every night.
+# household timer left behind writes to a budget after .env turned it off,
+# and a push timer with nowhere to push fails every night.
 want=(personal-backup personal-drill personal-smoke)
 unwanted=()
 if [[ -n "${BACKUP_OFFBOX_REMOTE:-}" && -n "${BACKUP_AGE_RECIPIENT:-}" ]]; then
@@ -1144,6 +1144,11 @@ if [[ "${HOUSEHOLD_MIRROR:-false}" == true ]]; then
   want+=(personal-household)
 else
   unwanted+=(personal-household)
+fi
+if [[ "${HOUSEHOLD_RENT:-false}" == true ]]; then
+  want+=(personal-rent)
+else
+  unwanted+=(personal-rent)
 fi
 if profile_on circle; then
   want+=(personal-circle)

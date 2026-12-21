@@ -1025,6 +1025,64 @@ Not run: Up itself (docs/gaps.md, item 38). `household.sh`'s fetch and
 account (docs/gaps.md, item 5). Quadlet's render of the stack, which wants
 the hosts' Podman 5.4.2.
 
+### The rent book (2026-12-21)
+
+The job's `rent` command and `scripts/rent.sh` (docs/06-household.md,
+section 13), under root's Podman 4.9.3 with actual-server 26.12.0.
+
+- `tools/household/test/rentbook.test.mjs`, the arithmetic, cards and
+  notices with no server: 19 of 19. `rent.test.mjs`, the job against two
+  budgets holding payments from a bank's file and from Up's feed: 11 of 11
+  from source and 11 of 11 with the job in its built image. The whole tree
+  then passed 94 of 94 in 115 s from source on this host's Node 22.
+- Eleven faults, each planted alone in a copy, failed at least one step: no
+  transfer guard, no guard for the mirror's rows, split lines counted apart,
+  money in counted, both date bounds in one object, the job's cards never
+  found again, `rent.json` rewritten on every run, a repeating schedule
+  named `Rent due` taken over, the first reference winning over a longer
+  one, a reminder a day earlier than `HOUSEHOLD_RENT_REMIND` says and a
+  funds notice a day early.
+- Both date bounds in one object counted a payment typed ahead as made.
+  ActualQL applies the first operator of an object and drops the rest
+  unsaid (`compileConditions`, `@actual-app/core` 26.12.0), so the job
+  gives each bound an object of its own (docs/decisions.md).
+- `scripts/rent.sh`, with a stub `household.sh`, against a stand-in for
+  ntfy on a loopback port: today's four notices were sent, their keys kept
+  in `/var/lib/personal-rent/sent.json`, mode 0600 in a folder of 0700. A
+  second run sent none, nor did a `rent.json` of yesterday's.
+- One notice answered with 500 failed the run with exit 1 and kept no key.
+  The next run sent that one alone. A title and a body holding CR, LF and
+  quotes each arrived on one line, with no header added.
+- `rent.json` as a link, a priority of 9 or `true`, 21 notices, notices as
+  an object and a key holding a slash were each refused, with nothing sent.
+  20 notices were all sent. With `ALERT_URL` empty, with no `rent.json` and
+  with no notice today it said so and exited 0. With the job failing it
+  still sent the day's notices, then exited with the job's status.
+- `restore.sh`'s stop of the household's timers and its `finish`, against a
+  stub `systemctl` with neither timer enabled, one or both: each enabled one
+  was stopped and started again, and a restore left half done kept them
+  stopped, naming each.
+- `validate.sh` named each of 20 wrong values planted across three `.env`
+  files, among them a reference under four characters, the non-rent
+  reference the rent's own, a statement after today, a
+  `HOUSEHOLD_RENT_REMIND` not under `HOUSEHOLD_RENT_EVERY` and a budget of
+  `C`. It also failed `up-fetch` given `HOUSEHOLD_RENT_REFERENCE`.
+- In Actual's web app, under Chromium, the page `Rent` drew both cards'
+  tables, and with a statement 200 days old the history card scrolled
+  within its box. The schedule `Rent due` showed as Missed, at `~910.00`.
+- The arithmetic agreed to the cent with a landlord's real statement: its
+  paid-to day, its days behind and its rent accrued. Its figures stay off
+  this page.
+- The job's image, built from the tree's Dockerfile with this host's proxy
+  certificate mounted for `npm ci`: the lock's 35 packages, `rent.js` and
+  `rentbook.js` in it and `Australia/Sydney` resolved. The mounts left two
+  empty files behind, so that image served the test alone.
+
+Not run: `personal-rent.timer` under systemd. `household.sh rent` through
+`stack_run`, with Up's feed fetched first (docs/gaps.md, item 53). A notice
+through ntfy.sh to a phone. `smoke.sh`'s check of the timer on a host.
+Quadlet's render of the stack, which wants the hosts' Podman 5.4.2.
+
 ### The tests under Podman (2026-11-27)
 
 The tests run their containers with Podman unless `HOUSEHOLD_TEST_ENGINE`

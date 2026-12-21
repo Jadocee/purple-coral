@@ -63,21 +63,25 @@ pinned() {
 # can grow, and held in RAM beside the running stack.
 scratch="$(mktemp -d "${BACKUP_DEST}/.unpack-XXXXXX")"
 restoring=false
-mirror_was=false
-# The household timer, if the restore stopped it, is started again on every
-# way out but one that leaves CONFIG_ROOT half a restore: before the tree is
-# moved (a refusal, a down that failed) nothing it reads has changed, and
-# after the restore finishes it is whole. Half a restore keeps it stopped
-# until a run of this finishes it.
+held=()
+# The household's timers, if the restore stopped them, are started again on
+# every way out but one that leaves CONFIG_ROOT half a restore: before the
+# tree is moved (a refusal, a down that failed) nothing they read has
+# changed, and after the restore finishes it is whole. Half a restore keeps
+# them stopped until a run of this finishes it.
 finish() {
   rm -rf "${scratch}"
   if ! ${restoring}; then
-    ! ${mirror_was} || systemctl start personal-household.timer
+    (( ${#held[@]} == 0 )) || systemctl start "${held[@]/%/.timer}"
     return 0
   fi
   echo "The restore did not finish: ${CONFIG_ROOT} is part of one, which backup.sh refuses to" >&2
   echo "archive, and the tree it replaced is at ${aside}. Run this again to finish it." >&2
-  ! ${mirror_was} || echo "personal-household.timer stays stopped until then." >&2
+  if (( ${#held[@]} == 1 )); then
+    echo "${held[0]}.timer stays stopped until then." >&2
+  elif (( ${#held[@]} > 1 )); then
+    echo "${held[0]}.timer and ${held[1]}.timer stay stopped until then." >&2
+  fi
 }
 trap finish EXIT
 tar -C "${scratch}" -xzf "${archive}"
@@ -164,13 +168,16 @@ read -r -p "Type 'restore' to stop the stack and replace CONFIG_ROOT: " answer
 cd "${ROOT}"
 # The household mirror's timer would fail every fifteen minutes with Actual
 # down, and its job would write a budget the moment Actual came back, before
-# the restore had finished. Stopped here, and started again by finish.
-# Enabled, not active, says whether it runs: a restore that failed stopped it,
-# and the one that finishes after it starts it again.
-if [[ "$(systemctl is-enabled personal-household.timer 2>/dev/null)" == enabled ]]; then
-  mirror_was=true
-  systemctl stop personal-household.timer personal-household.service
-fi
+# the restore had finished. The rent book's writes the same budget and
+# rent.json. Each is stopped here and started again by finish. Enabled, not
+# active, says whether one runs: a restore that failed stopped it, and the
+# one that finishes after it starts it again.
+for timer in personal-household personal-rent; do
+  if [[ "$(systemctl is-enabled "${timer}.timer" 2>/dev/null)" == enabled ]]; then
+    held+=("${timer}")
+    systemctl stop "${timer}.timer" "${timer}.service"
+  fi
+done
 # A run of a job (make mirror, make settle) is no unit's container, and down
 # leaves it running with its mount of the tree.
 runs="$(pm ps --filter 'name=^personal-.*-run-[0-9a-f]+$' --format '{{.Names}}' | paste -sd ' ' -)"
@@ -295,7 +302,7 @@ done
 
 "${ROOT}/../tools/stack.sh" "${ROOT}" up
 rm -f "${RESTORE_STATE}"
-# finish starts personal-household.timer again, as it was.
+# finish starts the household's timers again, as they were.
 restoring=false
 echo "Restored. Check the apps, then remove ${aside} once satisfied."
 if [[ -n "${earlier}" ]]; then

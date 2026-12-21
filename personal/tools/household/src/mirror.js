@@ -12,7 +12,7 @@
 // to ALERT_URL. Every line printed is a count or a date.
 
 import * as log from './log.js';
-import { iouName } from './config.js';
+import { iouName, today } from './config.js';
 import { api, openBudget, sync, writeTransactions } from './actual.js';
 import { compare, readIou, reconcile } from './ledger.js';
 import { splitLeftovers } from './split.js';
@@ -21,15 +21,6 @@ import { splitLeftovers } from './split.js';
 export const GRACE_DAYS = 14;
 /** How far apart the two sides' dates of one bank transfer may be. */
 export const MATCH_DAYS = 7;
-
-/**
- * Today in the job's time zone (TZ, from .env), as Actual writes dates.
- * @returns {string} YYYY-MM-DD
- */
-export function today() {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-}
 
 /**
  * The first day settlements are read from. One is judged until it is

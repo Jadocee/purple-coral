@@ -161,8 +161,9 @@ make restore ARCHIVE=/srv/backup/personal/personal-20261009-023012.tar.gz
 ```
 
 It drills the archive first, and a restore of one that fails does not begin.
-Then, once you type `restore`, it stops `personal-household.timer` if it is
-enabled and refuses if a run of the household job is under way. It stops
+Then, once you type `restore`, it stops `personal-household.timer` and
+`personal-rent.timer`, each if it is enabled, and refuses if a run of the
+household job is under way. It stops
 every profile's containers, records that a restore has begun and moves
 `CONFIG_ROOT` aside rather than deleting it. It unpacks the archive in its
 place, every file with the owner and mode it was archived with. It starts
@@ -170,7 +171,7 @@ each database server on its own and empty, then loads its dump. Postgres
 loads in one transaction, so a load that fails commits nothing. A database
 whose profile is off is loaded all the same, ready for the day it is on,
 then removed again. Then it starts the stack, removes its record, starts the
-household timer again and names the tree it set aside. Remove that tree once
+household's timers again and names the tree it set aside. Remove that tree once
 the apps are checked.
 
 A restore that stops before moving `CONFIG_ROOT` (refused for a run of the
@@ -314,13 +315,14 @@ time).
 | `personal-smoke.timer` | daily at 05:00, likewise | `scripts/smoke.sh` | 30 minutes |
 | `personal-health.timer` | five minutes after boot, then every five. Always | `../tools/host-health.sh` | 2 minutes |
 | `personal-household.timer` | five minutes after boot, then fifteen after each run ends. With `HOUSEHOLD_MIRROR=true` | `scripts/household.sh mirror` | 10 minutes |
+| `personal-rent.timer` | daily at 08:15 (up to 15 minutes later), and at boot if a day was missed. With `HOUSEHOLD_RENT=true` | `scripts/rent.sh` | 15 minutes |
 | `personal-wealth.timer` | five minutes after boot, then five after each run ends. Always | `scripts/wealth.sh` | 5 minutes |
 | `personal-circle.timer` | daily at 07:45 (up to 15 minutes later), and at boot if a day was missed. With the profile `circle` | `scripts/circle.sh --run` | 15 minutes |
 
 `scripts/schedule.sh`, the `schedule` step of `make setup` and
-`make reload`, installs each one `.env` asks for and removes the push's and
-the household mirror's when their settings are off, so none keeps firing on
-a setting that is gone. `make smoke` fails a timer `.env` asks for that is
+`make reload`, installs each one `.env` asks for and removes the push's, the
+household mirror's and the rent book's when their settings are off, so none
+keeps firing on a setting that is gone. `make smoke` fails a timer `.env` asks for that is
 not waiting, and one it does not ask for that is. The backup's time keeps
 clear of the apps VM's backup at about 02:40 and the media VM's at about
 03:15 (each with its own twenty minutes), all reading the same host's SSD.

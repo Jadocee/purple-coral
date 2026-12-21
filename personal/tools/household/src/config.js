@@ -4,6 +4,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { centsOf, weekdayNamed } from './rentbook.js';
 
 /** The category group whose purchases are split between the two. */
 export const SHARED_GROUP = 'Shared';
@@ -22,18 +23,31 @@ export class ConfigError extends Error {}
 // A real day as YYYY-MM-DD: Date.parse takes 2026-02-30 as 2 March.
 const isDate = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(s)) && new Date(s).toISOString().startsWith(s);
 
+/**
+ * Today in the job's time zone (TZ, from .env), as Actual writes dates.
+ * @returns {string} YYYY-MM-DD
+ */
+export function today() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
 // What each command needs. Every command opens both budgets by name with the
 // bot's token. Converge also builds the rules, which name the accounts, the
 // split and the settlement text. The mirror needs the day it starts from,
 // and splits what the rules left whole on those accounts by that split.
-// feeds imports what up-fetch wrote, and the mirror does too first while
-// HOUSEHOLD_UP is true.
+// feeds imports what up-fetch wrote, and the mirror and the rent book do
+// too first while HOUSEHOLD_UP is true. The rent book needs its statement.
 const NEEDS = {
   converge: ['SPLIT', 'ACCOUNTS', 'SETTLE_MATCH', 'MAP'],
   mirror: ['SINCE', 'SPLIT', 'ACCOUNTS'],
   feeds: ['UP'],
   balance: [],
+  rent: ['RENT'],
 };
+
+/** How many days apart the usual rent payment may come. */
+export const RENT_EVERY = [7, 14, 21, 28];
 
 /**
  * A partner's Up accounts, as HOUSEHOLD_<X>_UP_ACCOUNTS writes them: `Up
@@ -63,10 +77,11 @@ export function parseUpAccounts(raw, name, problems) {
 
 /**
  * Reads and checks the configuration a command needs.
- * @param {'converge'|'mirror'|'feeds'|'balance'} command
+ * @param {'converge'|'mirror'|'feeds'|'balance'|'rent'} command
  * @param {NodeJS.ProcessEnv} env
  * @returns {{serverURL: string, dataDir: string, configDir: string, feedsDir: string, token: string,
- *   since: string|null, up: boolean, upTags: boolean, debug: boolean, partners: Array<Partner>}}
+ *   since: string|null, up: boolean, upTags: boolean, debug: boolean, partners: Array<Partner>,
+ *   rent: Rent|null}}
  * @throws {ConfigError} naming every missing or malformed value
  */
 export function readConfig(command, env = process.env) {
@@ -86,7 +101,7 @@ export function readConfig(command, env = process.env) {
 
   const up = get('HOUSEHOLD_UP') || 'false';
   if (!['true', 'false'].includes(up)) problems.push(`HOUSEHOLD_UP=${up} is not true or false`);
-  if (command === 'mirror' && up === 'true') needs.push('UP');
+  if ((command === 'mirror' || command === 'rent') && up === 'true') needs.push('UP');
   const upTags = get('HOUSEHOLD_UP_TAGS') || 'true';
   if (!['true', 'false'].includes(upTags)) problems.push(`HOUSEHOLD_UP_TAGS=${upTags} is not true or false`);
 
@@ -182,6 +197,7 @@ export function readConfig(command, env = process.env) {
       joint.up = { accounts: joint.upMap, since: upSince };
     }
   }
+  const rent = needs.includes('RENT') ? readRent(get, need, problems, { A: a, B: b, JOINT: joint }) : null;
   if (needs.includes('UP') && !partners.some((p) => p.up) && !joint?.up) {
     problems.push('HOUSEHOLD_A_UP_ACCOUNTS, HOUSEHOLD_B_UP_ACCOUNTS and HOUSEHOLD_JOINT_UP_ACCOUNTS are all empty, so there is no Up feed to import');
   }
@@ -200,7 +216,97 @@ export function readConfig(command, env = process.env) {
     debug: get('HOUSEHOLD_DEBUG') === '1',
     partners,
     joint,
+    rent,
   };
+}
+
+/**
+ * The rent book's settings (docs/06-household.md, section 13): the budget
+ * rent is paid from, the reference on every payment, the last statement and
+ * the rhythm of payments. A non-rent account beside it has a reference, a
+ * balance on the same statement and a weekly charge of its own.
+ * @param {(name: string) => string} get
+ * @param {(name: string) => string} need
+ * @param {string[]} problems
+ * @param {{A: Partner, B: Partner, JOINT: object|null}} budgets
+ * @returns {Rent}
+ */
+function readRent(get, need, problems, budgets) {
+  const key = get('HOUSEHOLD_RENT_BUDGET') || 'A';
+  if (!['A', 'B', 'JOINT'].includes(key)) problems.push(`HOUSEHOLD_RENT_BUDGET=${key} is not A, B or JOINT`);
+  else if (!budgets[key]) problems.push('HOUSEHOLD_RENT_BUDGET is JOINT, and HOUSEHOLD_JOINT_BUDGET is empty');
+
+  // Matched anywhere in a payment's imported payee or notes, in any case.
+  const reference = (name) => {
+    const value = need(name);
+    if (value && value.length < 4) problems.push(`${name} is shorter than 4 characters, which would match ordinary payments`);
+    return value;
+  };
+  const amount = (name, value, { signed = false, positive = false } = {}) => {
+    const cents = value ? centsOf(value, { signed }) : null;
+    if (value && (cents === null || (positive && cents === 0))) {
+      problems.push(`${name}=${value} is not ${signed ? 'an amount, such as 1234.50 or -80.00 in credit' : 'an amount, such as 455.00'}`);
+    }
+    return cents ?? 0;
+  };
+  const statement = need('HOUSEHOLD_RENT_STATEMENT');
+  if (statement && !isDate(statement)) problems.push(`HOUSEHOLD_RENT_STATEMENT=${statement} is not a date as YYYY-MM-DD`);
+  else if (statement > today()) problems.push(`HOUSEHOLD_RENT_STATEMENT=${statement} is after today, ${today()}`);
+  const dayName = get('HOUSEHOLD_RENT_CHARGE_DAY') || 'Monday';
+  const chargeDay = weekdayNamed(dayName);
+  if (chargeDay < 0) problems.push(`HOUSEHOLD_RENT_CHARGE_DAY=${dayName} is not a weekday, such as Monday`);
+  const everyRaw = get('HOUSEHOLD_RENT_EVERY') || '14';
+  const every = Number(everyRaw);
+  if (!RENT_EVERY.includes(every) || !/^\d+$/.test(everyRaw)) problems.push(`HOUSEHOLD_RENT_EVERY=${everyRaw} is not 7, 14, 21 or 28 days`);
+  const remindRaw = get('HOUSEHOLD_RENT_REMIND') || '2';
+  const remind = Number(remindRaw);
+  if (!/^\d{1,2}$/.test(remindRaw) || remind >= (RENT_EVERY.includes(every) ? every : 7)) {
+    problems.push(`HOUSEHOLD_RENT_REMIND=${remindRaw} is not a whole number of days fewer than HOUSEHOLD_RENT_EVERY`);
+  }
+  const fundsRaw = get('HOUSEHOLD_RENT_FUNDS');
+  const funds = fundsRaw ? fundsRaw.split(',').map((s) => s.trim()) : [];
+  if (funds.some((s) => !s)) problems.push('HOUSEHOLD_RENT_FUNDS has an empty name between commas');
+  if (new Set(funds).size !== funds.length) problems.push('HOUSEHOLD_RENT_FUNDS names an account twice');
+  const amounts = get('HOUSEHOLD_RENT_ALERT_AMOUNTS') || 'false';
+  if (!['true', 'false'].includes(amounts)) problems.push(`HOUSEHOLD_RENT_ALERT_AMOUNTS=${amounts} is not true or false`);
+
+  const rent = {
+    budget: budgets[key] ?? null,
+    reference: reference('HOUSEHOLD_RENT_REFERENCE'),
+    terms: {
+      statement,
+      owing: amount('HOUSEHOLD_RENT_OWING', need('HOUSEHOLD_RENT_OWING'), { signed: true }),
+      weekly: amount('HOUSEHOLD_RENT_WEEKLY', need('HOUSEHOLD_RENT_WEEKLY'), { positive: true }),
+      chargeDay,
+      every,
+    },
+    remind,
+    funds,
+    amounts: amounts === 'true',
+    other: null,
+  };
+  // The non-rent account, such as parking, beside the rent account at the
+  // same landlord: a reference of its own, charged on the same day.
+  const others = ['REFERENCE', 'OWING', 'WEEKLY'].filter((k) => get(`HOUSEHOLD_RENT_OTHER_${k}`));
+  if (others.length && !others.includes('REFERENCE')) {
+    problems.push('HOUSEHOLD_RENT_OTHER_OWING and HOUSEHOLD_RENT_OTHER_WEEKLY need HOUSEHOLD_RENT_OTHER_REFERENCE, the non-rent account\'s own reference');
+  } else if (others.length) {
+    const otherRef = reference('HOUSEHOLD_RENT_OTHER_REFERENCE');
+    if (otherRef && rent.reference && otherRef.toLowerCase() === rent.reference.toLowerCase()) {
+      problems.push('HOUSEHOLD_RENT_OTHER_REFERENCE is HOUSEHOLD_RENT_REFERENCE, so no payment could tell the two accounts apart');
+    }
+    rent.other = {
+      reference: otherRef,
+      terms: {
+        statement,
+        owing: amount('HOUSEHOLD_RENT_OTHER_OWING', need('HOUSEHOLD_RENT_OTHER_OWING'), { signed: true }),
+        weekly: amount('HOUSEHOLD_RENT_OTHER_WEEKLY', get('HOUSEHOLD_RENT_OTHER_WEEKLY') || '0'),
+        chargeDay,
+        every,
+      },
+    };
+  }
+  return rent;
 }
 
 /**
@@ -245,4 +351,15 @@ export function readCategories(configDir) {
  * @property {{accounts: Map<string, string>, since: string}|null} up Up accounts by
  *   name to Actual accounts by name, and the first day the feed imports, or null when not fed
  * @property {Partner} other
+ */
+
+/**
+ * @typedef {object} Rent
+ * @property {Partner|object} budget the partner's or the joint budget rent is paid from and kept in
+ * @property {string} reference text on every rent payment, such as the landlord's payment reference
+ * @property {import('./rentbook.js').Terms} terms
+ * @property {number} remind days before a payment is due to begin reminding
+ * @property {string[]} funds the accounts rent is paid from, by name, or none for the account of the latest payment
+ * @property {boolean} amounts whether the household's notices may carry amounts
+ * @property {{reference: string, terms: import('./rentbook.js').Terms}|null} other the non-rent account
  */

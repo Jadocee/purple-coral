@@ -2,10 +2,11 @@
 // five characters, then the line.
 //
 // Whatever the job prints lands in the journal of personal-household.service
-// on the VM, which keeps it for months. So nothing here carries an amount or a
-// payee: counts, dates, rule and account names the household chose, and the
-// partners' names from .env. The one exception is `balance`, whose answer is
-// an amount and which a person runs to read it.
+// or personal-rent.service on the VM, which keeps it for months. So nothing
+// here carries an amount or a payee: counts, dates, rule and account names
+// the household chose, and the partners' names from .env. The exceptions are
+// `balance` and `rent --show`, whose answers carry amounts and which a person
+// runs to read them.
 //
 // The API logs freely to the console, and some of it is the household's data:
 // importTransactions prints every row it reconciles, payee and amount
@@ -45,7 +46,7 @@ export const fail = (message) => {
   failures += 1;
   say('FAIL', message);
 };
-/** @param {string} line balance's own answer, amounts and all */
+/** @param {string} line an answer a person runs the job to read, amounts and all: balance's, or rent --show's */
 export const answer = (line) => out(`${line}\n`);
 
 /** @returns {number} how many failures have been reported */

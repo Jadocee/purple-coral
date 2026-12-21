@@ -359,14 +359,15 @@ never archived as files. openNutrition's migrations add the `pg_trgm`
 extension, for its food search.
 
 **The household job.** Not a service that runs: `scripts/household.sh`, its
-`make` targets and `personal-household.timer` run it once, a container of
-the `jobs` profile's service removed when it ends (`stack_run`,
-../tools/podman.sh), once Actual is healthy.
-It reads and writes both partners' budgets, and the joint budget, with the
-session of its own account in Actual, `actual-bot`, an ordinary user given
-access to each, which `make household` makes (docs/06-household.md,
-section 3). `CONFIG_ROOT/household` keeps its copy of each budget, which the
-backup leaves out, and its lock. docs/06-household.md is the whole of it.
+`make` targets, `personal-household.timer` and `personal-rent.timer` run it
+once, a container of the `jobs` profile's service removed when it ends
+(`stack_run`, ../tools/podman.sh), once Actual is healthy. It reads and
+writes both partners' budgets, and the joint budget, with the session of its
+own account in Actual, `actual-bot`, an ordinary user given access to each,
+which `make household` makes (docs/06-household.md, section 3).
+`CONFIG_ROOT/household` keeps its copy of each budget, which the backup
+leaves out, its lock and the rent book's `rent.json`. docs/06-household.md
+is the whole of it.
 
 **Up's fetch.** A Rust binary alone in an image of its own, built from
 `tools/up-fetch` by `make household` and run by `scripts/household.sh`

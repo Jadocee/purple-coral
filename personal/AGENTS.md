@@ -15,8 +15,9 @@ The personal stack for one Proxmox VM on the LAN, behind the Raspberry Pi
 that runs gateway/. The Pi terminates TLS, authenticates and routes. This VM
 runs the couple's own apps: Actual Budget, Ghostfolio with its Postgres and
 Valkey, Wallos, linkding and the household ledger's job, which keeps the two
-partners' private budgets agreeing on who owes whom. openGym, Inbox Zero,
-Nametag and openNutrition are installs of their own, each behind a profile.
+partners' private budgets agreeing on who owes whom and keeps the rent book.
+openGym, Inbox Zero, Nametag and openNutrition are installs of their own,
+each behind a profile.
 
 The gateway's design assumes two things about the VM that only the VM can
 enforce: that it answers the Pi and nothing else, and that what runs on it,
@@ -31,9 +32,10 @@ follows: each app's own way round Authentik is shut, and the data leaves the
 VM only encrypted.
 
 Still open: nothing has run on a Proxmox host or on the VM itself, only
-openGym's sign-in here has run through Authentik itself and neither of Up's
-feeds has run against Up (section 7, items 3, 38, 41 and 42). openGym's
-backup and restore have not run, nor has its memory been measured (item 39).
+openGym's sign-in here has run through Authentik itself, neither of Up's
+feeds has run against Up and no rent notice has gone through ntfy (section
+7, items 3, 38, 41, 42 and 53). openGym's backup and restore have not run,
+nor has its memory been measured (item 39).
 
 ---
 
@@ -252,9 +254,13 @@ Inbox Zero's 8484:3000, Nametag's 8585:3000 and openNutrition's
     Actual's own import. That import gives a row typed by hand, or a
     transfer's far side, the matching transaction's ID. It also stamps those
     accounts' split lines (invariant 18), with a starting balance only in an
-    account that holds nothing yet. The harness in `tools/household/test`
-    holds each against actual-server 26.12.0, the rows it must leave alone
-    among them (section 5).
+    account that holds nothing yet. The rent book changes no transaction.
+    In the budget `HOUSEHOLD_RENT_BUDGET` names, it keeps the one-time
+    schedule `Rent due`, found by its name, and the two cards of the
+    dashboard page `Rent`, each found by its first line. It leaves a
+    repeating schedule of that name and every other card alone. The harness in `tools/household/test` holds
+    each against actual-server 26.12.0, the rows it must leave alone among
+    them (section 5).
 18. **Up's feed is split by what each half holds, and `validate.sh` holds
     the split.** `up-fetch` is an image of its own, built from
     `tools/up-fetch` and never pulled: the Rust binary alone, FROM scratch,

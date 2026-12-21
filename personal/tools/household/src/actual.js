@@ -127,14 +127,33 @@ export async function writeTransactions({ added = [], updated = [], deleted = []
 }
 
 /**
- * Runs an ActualQL query over every transaction, split lines included.
+ * Runs an ActualQL query over every transaction, split lines included unless
+ * splits says otherwise.
  * @param {Record<string, unknown>} filter
  * @param {string[]} fields
+ * @param {'all'|'none'} [splits] none: whole transactions, a split purchase once at its whole amount
  * @returns {Promise<object[]>}
  */
-export async function query(filter, fields) {
-  const { data } = await api.aqlQuery(api.q('transactions').filter(filter).select(fields).options({ splits: 'all' }));
+export async function query(filter, fields, splits = 'all') {
+  const { data } = await api.aqlQuery(api.q('transactions').filter(filter).select(fields).options({ splits }));
   return data;
+}
+
+/**
+ * Makes a schedule, or changes one and works its next date out again, through
+ * the handlers Actual's own interface calls, which take the conditions as
+ * given. The API's createSchedule makes a payee and an account condition of
+ * whatever it is passed, one it is not given included.
+ * @param {{id?: string, name: string, posts_transaction: boolean, completed?: boolean}} schedule
+ * @param {object[]} conditions
+ * @returns {Promise<string>} the schedule's ID
+ */
+export async function saveSchedule(schedule, conditions) {
+  const result = schedule.id
+    ? await lib.send('schedule/update', { schedule, conditions, resetNextDate: true })
+    : await lib.send('schedule/create', { schedule, conditions });
+  if (result?.error) throw new Error(`Actual refused the schedule ${schedule.name}: ${result.error.message || result.error}`);
+  return result;
 }
 
 export { api };

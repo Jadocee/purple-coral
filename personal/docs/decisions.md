@@ -1039,6 +1039,65 @@ which the balance check would name at every run.
 hand. One worked out without a file that reaches the cut-over counts what
 the feed never read.
 
+### The rent book: counted from the last statement, kept in Actual, told once (2026-12-21)
+
+The job works out where rent stands from the landlord's last statement
+(its date and balance in `.env`) and the payments made since
+(docs/06-household.md, section 13). A payment is money out of the budget
+rent is paid from that carries the landlord's reference in its imported
+payee or notes, and never a transfer, a refund, a deleted row or the
+mirror's row. One carrying both references is the longer's. Rent is charged
+a week ahead and a payment pays the oldest first, so the balance alone says
+how far rent is paid, a day part paid counting as paid. In that budget the
+job keeps:
+
+- one schedule, `Rent due`, once, on the first day not paid for, moved
+  when that day moves. A repeating schedule of that name is refused as the
+  household's own
+- the dashboard page `Rent`, with two markdown cards, each known by its
+  first line and written whole. Any other card there is left alone.
+
+It changes no transaction. It writes the day's notices to
+`CONFIG_ROOT/household/rent.json`, and `scripts/rent.sh`, as root, sends
+each to `ALERT_URL` once, by its key, from a file written that day alone.
+No notice carries an amount or an account's name unless
+`HOUSEHOLD_RENT_ALERT_AMOUNTS=true`. The query bounds a payment's date with
+an object for each operator, as `[{ $gte: from }, { $lte: today }]`.
+
+**Why.**
+
+- The statement is the landlord's own reckoning. Counted from it, nothing
+  before it needs to be right in Actual, and a payment missed or mistyped
+  is put right by the next one. A day part paid counts as the statement
+  counts it, so the book's "paid to" is the landlord's.
+- Payments come on varied days and at varied amounts. A repeating schedule
+  would show a payment made early as missed, or move on with nothing paid.
+  One dated the first day not paid for is the day that matters, and
+  Actual's own statuses then say it: upcoming in the week before, due on
+  the day, missed after it and paid once a payment is linked (`getStatus`,
+  `@actual-app/core` 26.12.0).
+- No report of Actual's counts rent in days paid. The job works it out and
+  writes the answer as markdown, which a card shows as it is.
+- The job is on `personal_apps`, which reaches nothing out, and is given no
+  `ALERT_URL`. Root's script sends from the file instead, so the job stays
+  off the internet. A key per notice makes a daily run say each thing once:
+  a reminder once for each day due and a payment once. While rent is behind,
+  that is said once a day.
+- `ALERT_URL` is a third party's service, and a notice shows on a locked
+  phone, so by default neither learns what the household owes.
+- ActualQL reads one operator from a field's object and drops the rest
+  without a word (`compileConditions`, `@actual-app/core` 26.12.0). Both
+  bounds in one object let a payment typed ahead of its day become the
+  last payment, the one the schedule takes its account from. The job's
+  test found it.
+
+**What a naive change would break.** A repeating schedule marks a payment
+made early as a miss. Taking over a repeating schedule of the household's
+destroys their own. A page rewritten whole deletes the household's cards.
+Sending from the job puts it one hop from the internet. Amounts on by
+default hand the household's arrears to a third party. Both bounds in one
+object show a payment typed ahead as the last one made.
+
 ### The household job runs as a one-off of its service alone, never starting Actual (2026-11-27)
 
 The job runs as `PUID`, on `personal_apps` alone, through `stack_run`
@@ -1908,23 +1967,23 @@ copies. A key that can delete leaves them to whoever takes root here.
 before it moves `CONFIG_ROOT` aside and removes it once the stack is back,
 and the backup refuses while it stands. A second attempt keeps the first's
 line. The restore refuses at once, changing nothing, while a one-off run of
-the household job holds a mount of the tree, and stops
-`personal-household.timer` for its length, keyed on its being enabled so a
-retry starts it again.
+the household job holds a mount of the tree. It stops
+`personal-household.timer` and `personal-rent.timer` for its length, each
+keyed on its being enabled so a retry starts it again.
 
 **Why.** A restore that fails after the move leaves half a restore in its
 place, and the next night's archive of it would become the newest and, night
 by night, prune the good ones. The first attempt's line names the tree that
 holds the stack as it was before either. Every way out before the tree is
-moved, and the restore's end, start the timer again, since the tree it reads
-is then whole. Only half a restore leaves it stopped. A container still
+moved starts the timers again, as does the restore's end, since the tree
+they read is then whole. Only half a restore leaves them stopped. A container still
 running after the stop also says that the rest of the stack was stopped, and
 that `make up` starts it.
 
 **What a naive change would break.** Without the marker, a failed restore
-becomes the newest archive and pushes the good ones out. Without the timer
-stopped, the mirror writes a budget the moment Actual returns, before the
-restore has finished.
+becomes the newest archive and pushes the good ones out. Without the timers
+stopped, the mirror or the rent book writes a budget the moment Actual
+returns, before the restore has finished.
 
 ### `make purge` and `make reinstall` remove what the install made and install it again (2026-12-01)
 
