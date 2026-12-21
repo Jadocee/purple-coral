@@ -3361,6 +3361,8 @@ converges it, from setup's `downloads` step and `make downloads`, and
   each saving to `/data/torrents/<category>` with automatic torrent
   management on
 - the file names qBittorrent never downloads
+- qBittorrent's working hours, with its scheduler and its alternative
+  limits from `.env` (the section on working hours)
 - each \*arr's root folder in `/data/media`, with hardlinks and completed
   download handling on
 - each \*arr's qBittorrent client, by qBittorrent's API key, in its
@@ -3762,7 +3764,52 @@ close. It returned in 82 ms.
 **What a naive change would break.** A hook that waits for qBittorrent can
 lose the forwarded port it is waiting to set.
 
-### Nothing seeds (2026-12-01)
+### qBittorrent keeps to its alternative limits through the working hours, by its own scheduler (2026-12-21)
+
+`working_hours` in `downloads.yaml` gives the household's working hours,
+weekdays from 08:30 to 19:00, by `TZ`. `downloads.sh` sets qBittorrent's
+alternative limits from `QBITTORRENT_WORK_UP_LIMIT` and
+`QBITTORRENT_WORK_DOWN_LIMIT`, 250 and 2500 KiB/s by default, with µTP held
+to them, and turns its scheduler on for those days and times. Empty or 0 is
+no limit. The global limits, none by default, hold outside the hours. The
+converge then sets the mode the hours give, and `--check` notes one switched
+by hand. Without the block, the scheduler is left as it is.
+
+**Why.** The work network's calls and tunnels share the line, and a full
+upload queues each of them behind it ([the work network's
+plan](../../docs/plans/work-vlan.md), section 2.3). Nothing here seeds, but
+a torrent uploads while it downloads, trading pieces, and a full download
+delays the tunnels' replies too. qBittorrent's own scheduler switches its
+limits by the container's clock, which runs in `TZ`, so the cap holds with
+nothing else running.
+
+qBittorrent 5.3.1's scheduler reads the clock every 30 seconds and switches
+only when its answer changes (`bandwidthscheduler.cpp`), and turning it on
+while it is on does nothing (`sessionimpl.cpp`,
+`setBandwidthSchedulerEnabled`). A request that turns it on and moves its
+times turns it on first, by the times it held (`appcontroller.cpp`,
+`setPreferences`). So the converge sends the times, then turns the scheduler
+on, then switches the mode itself where it differs from the hours. It skips
+the minute after the hours begin or end, which the scheduler may not yet
+have reached. A switch made by hand holds until the scheduler's next, so
+`--check` notes it and `make downloads` puts it back.
+
+A span past midnight with its days named holds the alternative limits all
+day on every day it does not name (`bandwidthscheduler.cpp`,
+`isTimeForAlternative`), so `from` comes before `to`. qBittorrent takes each
+limit in bytes a second, reads it as a 32-bit integer and keeps whole KiB
+(`appcontroller.cpp`). So `.env` gives KiB/s, as its options show them, up
+to 2097151. µTP is held to the limits, qBittorrent's default, or a peer on
+it would pass them.
+
+**What a naive change would break.** A cap at all hours, or the global
+limits in place of the alternative ones: every download slows, since a
+swarm favours the peers that give (the next section). Leaving µTP out: the
+cap holds only TCP's peers. Times unquoted: YAML reads `19:00` as 1140,
+which `make validate` refuses. A span past midnight with days named: the cap
+holds all day on the days it does not name.
+
+### Nothing seeds (2026-12-21)
 
 `seeding: false` in `downloads.yaml`, which `downloads.sh --expected` holds
 to a `QBITTORRENT_SEED_RATIO` of 0. It refuses a private indexer, an
@@ -3770,25 +3817,40 @@ indexer's `seed_ratio` or `seed_time` and a share in slskd's template, since
 sharing on Soulseek is seeding. A Usenet indexer, `usenet: true`, passes:
 Usenet uploads nothing.
 
-**Why.** qBittorrent stops each torrent as it completes, by a ratio of 0
-(the next section), and the rule makes that a declaration the checks hold,
-so a later edit cannot quietly seed. A private tracker requires seeding, and
-each of its downloads would be a hit-and-run, so none may be declared until
-the rule changes. Uploading while a torrent downloads is how BitTorrent
-trades pieces, and stays: capping it slows every download, since a swarm
-favours the peers that give.
+`qbittorrent-seeding.sh` holds the running apps to the rule too. It fails a
+torrent that would seed on, a private tracker's among them. In Prowlarr, it
+fails an enabled private indexer and any indexer's Seed Ratio, a
+semi-private one's included. In autobrr, it fails an action that takes a
+private tracker's releases, whatever it hands them to, and a qBittorrent
+action with a Ratio limit.
 
-**What a naive change would break.** Capping qBittorrent's upload to stop
-the pieces it trades while downloading: every download slows. Declaring a
-private tracker with a seed limit while `seeding` is false: `make validate`
-refuses it, rightly, since nothing would seed it.
+**Why.** qBittorrent's queue pauses each torrent the moment it completes,
+and its share limit, a ratio of 0, stops it (the next two sections). The
+rule makes that a declaration the checks hold, so a later edit cannot
+quietly seed. The file declares only what the estate adds, so what an app's
+own page adds is read from the app: an indexer's Seed Ratio, or an autobrr
+action's Ratio limit, reaches each torrent as a limit of its own, over the
+global 0. A private tracker requires seeding, and each of its downloads
+would be a hit-and-run, so none may be declared or enabled until the rule
+changes. Uploading while a torrent downloads is how BitTorrent trades
+pieces, and stays: a swarm favours the peers that give, so a cap slows
+every download. It is capped through the working hours alone (the section
+on them).
+
+**What a naive change would break.** Capping qBittorrent's upload at all
+hours to stop the pieces it trades while downloading: every download slows.
+Declaring a private tracker with a seed limit while `seeding` is false:
+`make validate` refuses it, rightly, since nothing would seed it. Noting a
+private indexer, or an autobrr action for one, rather than failing it: each
+of its downloads is a hit-and-run.
 
 ### No seeding by default (2026-12-01)
 
 One global share limit, a ratio of `QBITTORRENT_SEED_RATIO`, 0, with the
 action Stop, both time limits off and the limits matched as any, converged
-through qBittorrent's API by `qbittorrent-seeding.sh`. It is how qBittorrent
-keeps the household's rule (the section on nothing seeding).
+through qBittorrent's API by `qbittorrent-seeding.sh`. With the queue, it is
+how qBittorrent keeps the household's rule (the sections on nothing seeding
+and on the queue).
 
 **Why.** qBittorrent 5.3.1 applies share limits as a torrent finishes and
 every ten seconds after, and, matched as any, its default, stops a torrent
@@ -3817,13 +3879,47 @@ it, and Sonarr then refuses the client. A limit set only in qBittorrent's
 options has nothing to put it back. Matching as all turns any indexer's Seed
 Time into seeding.
 
+### With seeding false, qBittorrent's queue holds no completed torrent (2026-12-21)
+
+`qbittorrent-seeding.sh` holds qBittorrent's queue, which `seed.sh` turns
+on, at no active uploads, `max_active_uploads` 0, with slow torrents
+counted. With `seeding` true, a queue left so gets qBittorrent's default of
+3 back.
+
+**Why.** The share limit stops a torrent at qBittorrent's next status
+update after it completes, within one and a half seconds, and every ten
+seconds after (`sessionimpl.cpp`, `processPendingFinishedTorrents` and
+`processTorrentShareLimits`). It stops it only by the limits that torrent
+answers to, so a ratio of its own, such as an indexer's Seed Ratio, seeds it
+on. libtorrent 2.1.3 sorts its queue again the moment an auto-managed
+torrent completes, and with no place for a seed pauses it, whatever its
+share limits, and drops its peers (`torrent.cpp`, `finished`,
+`session_impl.cpp`, `auto_manage_torrents`). Slow torrents are counted, or a
+seed uploading to no one would take no place and start again for the next
+peer (`torrent.cpp`, `is_inactive`). qBittorrent 5.3.1 hands libtorrent the
+three settings as they are, 0 included (`sessionimpl.cpp`,
+`loadLTSettings`). Sonarr 4.0.20 reads a queued seed, `queuedUP`, as
+complete (`QBittorrent.cs`, `GetItems`), so it imports as before, and
+removes the torrent once the share limit has stopped it.
+
+**What a naive change would break.** Leaving slow torrents out of the
+count: a seed with no peers starts again and seeds whoever asks next.
+Holding the queue at 0 with `seeding` true: nothing seeds, a private
+tracker's torrent included, and each download from one is a hit-and-run.
+Turning the queue off in qBittorrent's options: until `make reload` puts it
+back, a torrent with a ratio of its own seeds to it. A force-started torrent
+is outside the queue, as it is outside the share limits, and fails the
+check while it seeds.
+
 ### With the ratio at 0, only a private tracker's torrent seeds (2026-10-08)
 
 `qbittorrent-seeding.sh` fails a torrent not marked private that seeds on,
 by a ratio limit of its own or its category's, a share limit action of
 Enable super seeding or a time limit matched as all. It fails an enabled
 public indexer in Prowlarr with a Seed Ratio too. It notes a private
-tracker's torrent seeding so, and a semi-private indexer's Seed Ratio.
+tracker's torrent seeding so, and a semi-private indexer's Seed Ratio. With
+`seeding` false, the default, it fails both (the section on nothing
+seeding).
 
 **Why.** Anyone can join a public torrent's swarm. qBittorrent 5.3.1 reports
 each torrent's private flag from its metadata and the ratio and time limits
@@ -3914,7 +4010,10 @@ qBittorrent.
 ### autobrr's qBittorrent actions are held to the Seed Ratio and Seed Time Prowlarr gives the same tracker (2026-10-08)
 
 `qbittorrent-seeding.sh` reads them through `AUTOBRR_API_KEY`, the key the
-`stack` step makes (the section on autobrr's account above).
+`stack` step makes (the section on autobrr's account above). This holds with
+`seeding` true. With it false, the default, no action may take a private
+tracker's releases, and none may give a torrent a Ratio limit (the section
+on nothing seeding).
 
 **Why.** autobrr v1.93.0 sends a torrent's ratio and seeding time only when
 its action's are above 0, the ratio to two decimal places
@@ -3982,8 +4081,9 @@ case that arises only when an indexer is added outside Prowlarr, which syncs
 the household's. `make seeding` fails a public indexer's ratio in Prowlarr,
 and `qbittorrent-seeding.sh` names an autobrr action for a private tracker.
 
-**What a naive change would break.** Adding an indexer in an \*arr directly,
-or an action for a public tracker in autobrr, passes every check.
+**What a naive change would break.** Adding an indexer in an \*arr directly
+passes every check until one of its torrents seeds, and so, with `seeding`
+true, does an autobrr action for a public tracker.
 
 ### SABnzbd, every \*arr's Usenet client, with the `usenet` profile on (2026-12-15)
 

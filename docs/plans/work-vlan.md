@@ -1,7 +1,8 @@
 # The work network: open changes
 
-Backlogged on 2026-12-17. Nothing on this page is built. It holds what a review
-of the work network found, ready for when the network itself is built
+Backlogged on 2026-12-17. Only §2.3's second step is built, on 2026-12-21. The
+page holds what a review of the work network found, ready for when the network
+itself is built
 ([gateway/docs/10-work-devices.md](../../gateway/docs/10-work-devices.md),
 planned). The devices on it run Netskope, a secure web gateway, and Citrix
 Secure Access, a VPN, and several may be connected at once.
@@ -81,15 +82,20 @@ anything else in the house.
 ### 2.3 Keep the upload clear
 
 A full upload queues every tunnel behind it. That adds more delay than any
-choice of data centre. qBittorrent on the media VM seeds with no upload cap,
-since `media/scripts/downloads.sh` sets none, and the router's Bandwidth
-Control is optional (05-router.md §6).
+choice of data centre. qBittorrent on the media VM seeds nothing, but uploads
+while it downloads, since that is how BitTorrent trades pieces. The router's
+Bandwidth Control is optional (05-router.md §6).
 
 1. Make Bandwidth Control required once work devices use the network, at 90 to
-   95% of the measured line rate.
-2. Optionally, cap qBittorrent's upload in working hours with its alternative
-   speed limits and scheduler. `make downloads` would hold them, from a value
-   in the media VM's `.env`.
+   95% of the measured line rate. Unlike step 2, it holds the queue for the
+   whole house's traffic, Usenet and Soulseek included.
+2. Built: qBittorrent keeps to its alternative speed limits on weekdays from
+   08:30 to 19:00, by its own scheduler, 250 KiB/s up and 2500 KiB/s down by
+   default. `make downloads` holds them, from `working_hours` in the media VM's
+   `downloads.yaml` and `QBITTORRENT_WORK_UP_LIMIT` and
+   `QBITTORRENT_WORK_DOWN_LIMIT` in its `.env`
+   ([media/docs/03-services.md](../../media/docs/03-services.md), working
+   hours). Resize both from the line's measured rate.
 
 ### 2.4 Fit the employer's VPN to the house
 
@@ -210,7 +216,7 @@ Checked on 2026-12-16:
 1. **With the network's build:** §2.1, §2.2 and the checks in §2.5, which
    10-work-devices.md §10's proofs need.
 2. **Before work devices move:** §2.4's questions to the employer's IT.
-3. **Once work devices use the network:** §2.3.
+3. **Once work devices use the network:** §2.3's first step.
 4. **Only on a symptom:** §3.
 
 Each change follows [AGENTS.md](../../AGENTS.md):

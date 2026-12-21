@@ -121,7 +121,7 @@ proxmox-firewall: ## Print the firewall Proxmox keeps around this VM, for /etc/p
 downloads: ## Converge the download side's wiring to config/static/downloads/downloads.yaml (CHECK=1 compares only)
 	@./scripts/downloads.sh $(if $(filter 1,$(CHECK)),--check)
 
-seeding: ## Converge qBittorrent's share limit: by default, no seeding
+seeding: ## Converge qBittorrent's share limit and queue: by default, no seeding
 	@./scripts/qbittorrent-seeding.sh
 
 storage: ## Partition a blank library disk, or take one labelled media, and mount it for DATA_ROOT and BACKUP_DEST
