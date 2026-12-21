@@ -235,7 +235,7 @@ make household-check  # report where either budget differs from the model
 make mirror           # copy each partner's shares across once, now (DRY_RUN=1 changes nothing)
 make feeds            # fetch and import Up's feed once, now (DRY_RUN=1 imports nothing)
 make settle           # who owes whom, from both budgets
-make rent             # where rent stands, with its schedule and page in Actual (DRY_RUN=1 changes nothing)
+make rent             # where rent stands, kept in Actual (DRY_RUN=1 changes nothing there)
 make backup           # CONFIG_ROOT now, and nightly on a timer
 make backup-push      # copy the newest archive off the VM, encrypted
 make drill            # prove the newest backup restores, touching nothing

@@ -53,7 +53,7 @@ make feeds              # fetch Up's feed and import it, once, now (section 11)
 make feeds DRY_RUN=1    # fetch it, and say what the import would add
 make settle             # who owes whom, from both budgets
 make rent               # where rent stands, printed, its schedule and page kept (section 13)
-make rent DRY_RUN=1     # print it, change nothing
+make rent DRY_RUN=1     # print it, change nothing in Actual
 ```
 
 With `HOUSEHOLD_MIRROR=true`, `personal-household.timer` runs the mirror
@@ -805,11 +805,13 @@ the overview and the payment's notice name.
 | `HOUSEHOLD_RENT_OTHER_OWING` | `120.00` | what it owed on the same statement |
 | `HOUSEHOLD_RENT_OTHER_WEEKLY` | `20.00` | its weekly charge, if it has one |
 
-3. `make rent DRY_RUN=1`, which prints the book, amounts and all, and says
-   what it would change in Actual. The history's first row is the
-   statement: it should say rent was paid to the day the statement says. A
-   day apart means the charge day or the balance is not the statement's.
-   Then `make rent`, which makes the schedule and the page.
+3. `make rent DRY_RUN=1`. It builds the job's image first, as
+   `make household` does, so one from before the rent book is replaced.
+   Then it prints the book, amounts and all, and says what it would change
+   in Actual. The history's first row is the statement: it should say rent
+   was paid to the day the statement says. A day apart means the charge day
+   or the balance is not the statement's. Then `make rent`, which makes the
+   schedule and the page.
 4. `make reload`, which installs `personal-rent.timer`.
 
 **Paying.** Type the reference on every payment: in a bank transfer's

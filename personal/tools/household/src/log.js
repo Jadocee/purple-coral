@@ -2,10 +2,11 @@
 // five characters, then the line.
 //
 // Whatever the job prints lands in the journal of personal-household.service
-// or personal-rent.service on the VM, which keeps it for months. So nothing here carries an amount or a
-// payee: counts, dates, rule and account names the household chose, and the
-// partners' names from .env. The exceptions are `balance` and `rent --show`,
-// whose answers carry amounts and which a person runs to read them.
+// or personal-rent.service on the VM, which keeps it for months. So nothing
+// here carries an amount or a payee: counts, dates, rule and account names
+// the household chose, and the partners' names from .env. The exceptions are
+// `balance` and `rent --show`, whose answers carry amounts and which a person
+// runs to read them.
 //
 // The API logs freely to the console, and some of it is the household's data:
 // importTransactions prints every row it reconciles, payee and amount

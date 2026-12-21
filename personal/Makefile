@@ -117,7 +117,11 @@ feeds: ## Fetch each fed partner's Up transactions and import them into their bu
 # ways to catch up and the history. It keeps the schedule and the page in
 # Actual as the timer's run does, and sends no notice, which the timer's run
 # does (scripts/rent.sh). DRY_RUN=1 changes nothing in Actual or rent.json.
+# A run builds the job's image only when it is missing, so this builds first,
+# as household does: an image from before the rent book has no rent command,
+# and the timer's runs use the image this leaves.
 rent: ## Say where rent stands, from the last statement and the payments since, and keep its schedule and page
+	@sudo ./scripts/household.sh build
 	@sudo ./scripts/household.sh rent --show $(if $(DRY_RUN),--dry-run)
 
 # Inbox Zero is an install of its own: off, nothing of it is generated, built
