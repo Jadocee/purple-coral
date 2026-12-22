@@ -165,7 +165,7 @@ services:
   # written, so a restart starts it empty and Ghostfolio fills it again.
   ghostfolio-cache:
     <<: *hardening
-    image: docker.io/valkey/valkey:9.2.2-alpine@sha256:ae04a5023e8dcdcf6aee74542ca38e1e55769bad888e7b2fb99c232b6a63b21a
+    image: docker.io/valkey/valkey:9.2.2-alpine@sha256:63acba13b60aa26caba528dd1db935fc635607daf043cd49f76162187059784c
     container_name: personal-ghostfolio-cache
     user: ${PUID}:${PGID}
     read_only: true

@@ -279,7 +279,7 @@ minutes.
 
 **Nametag.** The people in each partner's life: who each is, how they know
 one another, the groups they belong to, the dates worth remembering and a
-reminder before each, by mail. Upstream's 0.69.0 image, run as the stack's
+reminder before each, by mail. Upstream's 0.70.0 image, run as the stack's
 account on a read-only root with no capability, its entrypoint migrating the
 database and seeding the relationship types at each start, after which its
 health at `/api/health` answers 200 only while the database does. Sign-in is
@@ -299,7 +299,7 @@ reminder waits, unsent and not lost. On 587 it insists on STARTTLS. Each
 partner can also point it at a server of their own, for CardDAV, a webhook,
 ntfy, a browser's push service or a photo by its URL, private addresses
 included, as upstream means a self-hosted install to
-(`lib/net/url-validation.ts` at 0.69.0). Here none of those works: the
+(`lib/net/url-validation.ts` at 0.70.0). Here none of those works: the
 firewall holds Nametag to the Pi's 443, where every route but Authentik's
 asks for a session it does not hold, and to public 465 and 587, so set each
 reminder to mail. `personal-circle.timer`, daily at 07:45 in `TZ`, makes its

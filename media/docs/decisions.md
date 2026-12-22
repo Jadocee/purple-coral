@@ -3959,14 +3959,14 @@ replaced, and one made by hand that is replaced is noted, since it still
 works.
 
 **Why.** autobrr's onboarding makes its one account for whoever opens it
-first while it has none (`internal/http/auth.go` at v1.93.0), as Homarr's
+first while it has none (`internal/http/auth.go` at v1.94.0), as Homarr's
 and qui's would, so the account is made before autobrr first serves. autobrr
-holds one account at most (`internal/user/service.go`), so one that exists
-is left alone, its password with it. `create-user` reads the password from
-its standard input when that is not a terminal (`cmd/autobrrctl/main.go`),
-so it is never an argument. The one-off only writes autobrr's database, and
-autobrr's own namespace is gluetun's, which exists only while gluetun runs,
-so it joins none.
+holds one account at most (`internal/database/user.go` at v1.94.0), so one
+that exists is left alone, its password with it. `create-user` reads the
+password from its standard input when that is not a terminal
+(`cmd/autobrrctl/main.go`), so it is never an argument. The one-off only
+writes autobrr's database, and autobrr's own namespace is gluetun's, which
+exists only while gluetun runs, so it joins none.
 
 autobrr makes every key itself, replacing one a request supplies
 (`internal/api/service.go`, `Store`), keeps each in its database, hashed and
@@ -4016,7 +4016,7 @@ qBittorrent.
 tracker's releases, and none may give a torrent a Ratio limit (the section
 on nothing seeding).
 
-**Why.** autobrr v1.93.0 sends a torrent's ratio and seeding time only when
+**Why.** autobrr v1.94.0 sends a torrent's ratio and seeding time only when
 its action's are above 0, the ratio to two decimal places
 (`internal/action/run_qbittorrent.go`, go-qbittorrent's `domain.go`), and
 never an inactive limit. A limit sent none comes from the torrent's

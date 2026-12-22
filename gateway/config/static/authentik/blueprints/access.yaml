@@ -1142,7 +1142,7 @@ entries:
     # Nametag asks for openid, email and profile with PKCE, refuses a sign-in
     # whose email_verified is not true, and finds an account by e-mail
     # address, making one where none has it, whatever its registration switch
-    # says (handleOAuthSignIn in lib/auth.ts at 0.69.0): the binding to
+    # says (handleOAuthSignIn in lib/auth.ts at 0.70.0): the binding to
     # personal, and an address an administrator has vouched for, decide who
     # has one.
     - model: authentik_providers_oauth2.oauth2provider

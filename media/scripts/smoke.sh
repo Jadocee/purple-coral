@@ -537,7 +537,7 @@ if profile_on tdarr; then
 fi
 
 # autobrr's onboarding makes its one account for whoever opens it first
-# (internal/http/auth.go at v1.93.0). autobrr-account.sh makes it first, and
+# (internal/http/auth.go at v1.94.0). autobrr-account.sh makes it first, and
 # then the key, each scope of which a read here proves.
 if profile_on autobrr; then
   autobrr_onboard="$(curl -s -m 10 -w ' %{http_code}' "http://${VM_MEDIA_HOST}:7474/api/auth/onboard")" || autobrr_onboard=""

@@ -26,10 +26,10 @@ linux/amd64 docker.io/santiagosayshey/profilarr:v1.1.5@sha256:8033e9c6d6995f3762
 linux/amd64 docker.io/searxng/searxng:2026.12.20-7338ddb46@sha256:2b47da01dfc34514f5ccd2f1e20e0577393ab357647e1aeeef3154b8b34275e7 apps/searxng's build
 linux/amd64 docker.io/sharevb/it-tools:2026.11.22@sha256:bcbb29086ca71f1ff23c7dc061f8c9b6e50f1267b4dc704327bb29ba55a8b87d apps/it-tools's build
 linux/amd64 docker.io/sissbruecker/linkding:1.47.0@sha256:e35cb50e0581178f245125ffaa909c565416c94c9f22ace305a7d234a4345522 personal/linkding
-linux/amd64 docker.io/valkey/valkey:9.2.2-alpine@sha256:ae04a5023e8dcdcf6aee74542ca38e1e55769bad888e7b2fb99c232b6a63b21a media/dispatcharr-cache, personal/ghostfolio-cache, personal/inbox-zero-cache
-linux/amd64 docker.io/valkey/valkey:9.2.2-trixie@sha256:1789cb9924bde095461d6d1f4543deefa5929aaff7808a86f4b8f0f275a60b91 media/homarr's build
+linux/amd64 docker.io/valkey/valkey:9.2.2-alpine@sha256:63acba13b60aa26caba528dd1db935fc635607daf043cd49f76162187059784c media/dispatcharr-cache, personal/ghostfolio-cache, personal/inbox-zero-cache
+linux/amd64 docker.io/valkey/valkey:9.2.2-trixie@sha256:4f4df4329a2987d49cc51196136f523cbba2f8bd331cca23a7d85ca058e2d28d media/homarr's build
 linux/amd64 ghcr.io/advplyr/audiobookshelf:3.0.0@sha256:fa87af8f53744247b52ccefbfa7a99e825eb561acad2012e41fe562387db97ef media/audiobookshelf's build
-linux/amd64 ghcr.io/autobrr/autobrr:v1.93.0@sha256:c6ef24a1a9d04161e2f27889a7fb2628e4188340bc5d59c0ce122c7081930285 media/autobrr
+linux/amd64 ghcr.io/autobrr/autobrr:v1.94.0@sha256:f2349a4f6065a77123495195e1b6f4055817488f846b0515a749c5d2d5ead0a4 media/autobrr
 linux/amd64 ghcr.io/autobrr/qui:v1.39.0@sha256:3ad3ceb59fafe6789d7081eb88790c8a9a33d49b7dc868103639bf5c9edf7064 media/qui
 linux/amd64 ghcr.io/cyfershepard/jellystat:1.1.12@sha256:e61c759ec706da378bc8374e797da1dfd298ab30f804cefd82d192c301a888c7 media/jellystat
 linux/amd64 ghcr.io/dispatcharr/dispatcharr:0.35.0@sha256:edc4167e5fc344145ca8d5ce6db3d61a399bd8bc637fda0e1e12c60f8dbd9a66 media/dispatcharr, media/dispatcharr-celery
@@ -52,7 +52,7 @@ linux/amd64 ghcr.io/linuxserver/sabnzbd:5.2.0@sha256:21977cca8cc4a4ff31b0c0ae146
 linux/amd64 ghcr.io/linuxserver/sonarr:4.0.20@sha256:cc6192b35a9e29b784f7ea5f5d0aed048efbecc31289283c502814c51cb56ec7 media/sonarr
 linux/amd64 ghcr.io/lklynet/aurral:3.4.1@sha256:1e516567425226bbb61adb770c8746170c576b1e401f6cb7c2f973f200868399 media/aurral's build
 linux/amd64 ghcr.io/manimatter/decluttarr:v2.2.0@sha256:fd3dc206c17df32190cda1bed2ef3ee1cb9726bd108aa7e97e83e47cb3e72d78 media/decluttarr
-linux/amd64 ghcr.io/mattogodoy/nametag:0.69.0@sha256:d54f529e0416a038a2fdd958f9301cdb21b2bcb4caf182e5e95d03389018addd personal/nametag
+linux/amd64 ghcr.io/mattogodoy/nametag:0.70.0@sha256:59e05df23686a7b38e76b0002aae077afa7031f18973620ac86c50297ef6371b personal/nametag
 linux/amd64 ghcr.io/pennydreadful/bookshelf:softcover-v0.4.21.182@sha256:23defe59522d0591ade31b2a59c674648f43be47fae769d93d32bb1e038c7170 media/bookshelf
 linux/amd64 ghcr.io/qdm12/gluetun:v3.41.3@sha256:fa19cc76b2af13d57a8d3dc3066f2ada061b1c761b8aecf989b3877c0486e027 media/gluetun
 linux/amd64 ghcr.io/renovatebot/renovate:45.47.3@sha256:e7d8d757b5638921e429fb76f7e4bb36ce6b34b7ff737ab028cac272997405a5 renovate/renovate

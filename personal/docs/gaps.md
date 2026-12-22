@@ -203,7 +203,7 @@ token passed another way needs a change upstream.
 
 ### 49. Nametag's and Inbox Zero's Next.js lack upstream's fixes
 
-Nametag 0.69.0 runs Next.js 16.1.6 and Inbox Zero 2.30.0 runs 16.2.6, each
+Nametag 0.70.0 runs Next.js 16.1.6 and Inbox Zero 2.30.0 runs 16.2.6, each
 the newest release of its app. Both carry flaws of code execution that
 Next.js 16.4.1 fixes: an AVIF image optimised through `sharp`'s `libheif`,
 a `use cache` function returning typed arrays and, in Inbox Zero,

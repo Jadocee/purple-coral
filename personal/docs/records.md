@@ -532,11 +532,19 @@ With IPv6 (docs/gaps.md, item 6). A logo search from a browser behind the
 gateway. On this VM. 6.1.0 under Podman 5.4.2 and the account's systemd, or
 over a database holding subscriptions.
 
-### Valkey (2026-12-09)
+### Valkey (2026-12-22)
 
-9.2.2 as the stack runs it, as uid 1000 on a read-only root with no
-capability: healthy after half a second, a key set and read with the
+On 2026-12-22, 9.2.2 rebuilt on 2026-12-21 on Alpine 3.25.1, with the flags
+and password Ghostfolio's and Inbox Zero's stacks give it, as uid 1000 on a
+read-only root with no capability: healthy within a second, with a key set
+and read with the password. A request with no password was refused as
+`NOAUTH` and one with a wrong password as `WRONGPASS`.
+
+On 2026-12-09, 9.2.2 as the stack runs it, as uid 1000 on a read-only root
+with no capability: healthy after half a second, a key set and read with the
 password and refused without it.
+
+Not run: beside Ghostfolio or Inbox Zero, under the stacks' units.
 
 ### PostgreSQL 19.0 (2026-12-07)
 
@@ -790,10 +798,28 @@ Not run: the gateway's routes, forward authentication and certificate in
 front, and Authentik's second factor and look, which the run left out.
 Google's consent and the linking's return (docs/gaps.md, items 3 and 45).
 
-### Nametag (2026-12-02)
+### Nametag (2026-12-22)
 
-Under Docker with Postgres 18.7 and the settings `stacks/circle.yaml` gives
-them, as the stack's account on a read-only root with no capability.
+On 2026-12-22, under Podman 4.9.3 beside Postgres 19.0, with the settings
+`stacks/circle.yaml` gives them, as the stack's account on a read-only root
+with no capability.
+
+- 0.69.0 from an empty database applied 36 migrations, was healthy in 6
+  seconds and stopped with exit 0. 0.70.0 over its data found no migration
+  pending and was healthy in 6 seconds. 0.70.0 from an empty database
+  applied the same 36 and was healthy in 5.
+- At 0.70.0, `/api/health` reported its database connected, and
+  `/api/auth/providers` listed `oidc` alone, named Authentik. The scheduled
+  geocoding call answered 401 without the secret or with a wrong one. With
+  it, the call answered 200, reporting geocoding off. 0.70.0's one change is
+  a second geocoder, Photon, chosen by `GEOCODER_PROVIDER`.
+  `DISABLE_GEOCODING` still keeps either from being asked.
+- From empty, Postgres logged one error, `relation "users" does not exist`,
+  from the query Nametag makes before it migrates, as at 0.69.0.
+
+On 2026-12-02, under Docker with Postgres 18.7 and the settings
+`stacks/circle.yaml` gives them, as the stack's account on a read-only root
+with no capability.
 
 - 0.68.0 from an empty database applied 35 migrations and was healthy in 16
   seconds. 0.69.0 over it applied its one new migration and was healthy in 3

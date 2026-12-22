@@ -10516,7 +10516,7 @@ if os.environ["CLIENTS"] == "1":
         # OIDC_CALLBACK_URL names one, linkding's (mozilla-django-oidc) the
         # host it was asked at + LD_CONTEXT_PATH + "oidc/callback/", and
         # Nametag's (NextAuth) NEXTAUTH_URL + "/api/auth/callback/" + its
-        # provider's ID, oidc (lib/auth.ts at 0.69.0). Each is a list of
+        # provider's ID, oidc (lib/auth.ts at 0.70.0). Each is a list of
         # (address, or None for a base not given, how it is built). None for
         # an app this does not know.
         def built_returns(svc, names):

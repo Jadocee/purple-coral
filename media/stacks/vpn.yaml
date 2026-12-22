@@ -488,7 +488,7 @@ services:
 
   autobrr:
     <<: [*hardening, *namespace]
-    image: ghcr.io/autobrr/autobrr:v1.93.0@sha256:c6ef24a1a9d04161e2f27889a7fb2628e4188340bc5d59c0ce122c7081930285
+    image: ghcr.io/autobrr/autobrr:v1.94.0@sha256:f2349a4f6065a77123495195e1b6f4055817488f846b0515a749c5d2d5ead0a4
     container_name: media-autobrr
     profiles: [autobrr]
     user: ${PUID}:${PGID}
@@ -649,7 +649,7 @@ services:
   # shell, so the password is on no command line a unit writes.
   dispatcharr-cache:
     <<: *hardening
-    image: docker.io/valkey/valkey:9.2.2-alpine@sha256:ae04a5023e8dcdcf6aee74542ca38e1e55769bad888e7b2fb99c232b6a63b21a
+    image: docker.io/valkey/valkey:9.2.2-alpine@sha256:63acba13b60aa26caba528dd1db935fc635607daf043cd49f76162187059784c
     container_name: media-dispatcharr-cache
     profiles: [iptv]
     network_mode: service:gluetun

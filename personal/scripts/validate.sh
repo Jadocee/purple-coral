@@ -236,7 +236,7 @@ for k, why in (("GHOSTFOLIO_DB_PASSWORD", ", as DATABASE_URL carries it unescape
     if env.get(k) and not re.fullmatch(r"[0-9a-f]{32,}", env[k]):
         fail(f"{k} is not 32 or more lowercase hex characters, the form setup.sh generates{why}")
 # Nametag refuses to start with a session key under 32 characters or a cron
-# secret under 16 (lib/env.ts at 0.69.0).
+# secret under 16 (lib/env.ts at 0.70.0).
 for k, least in (("GHOSTFOLIO_ACCESS_TOKEN_SALT", 32), ("GHOSTFOLIO_JWT_SECRET", 32), ("NAMETAG_AUTH_SECRET", 32),
                  ("NAMETAG_CRON_SECRET", 16)):
     if env.get(k) and len(env[k]) < least:
@@ -303,7 +303,7 @@ for i, a in enumerate(secrets):
 
 # --- Nametag's mail -------------------------------------------------------------
 # Nametag will not start with any of a port, an account or a password and no
-# host (lib/env.ts at 0.69.0), so without a host all three stay empty. With
+# host (lib/env.ts at 0.70.0), so without a host all three stay empty. With
 # one, it sends by nodemailer: TLS from the first byte when secure, else
 # STARTTLS, which SMTP_REQUIRE_TLS makes it insist on. The firewall lets it
 # reach 465 and 587 on the internet alone.
@@ -2153,7 +2153,7 @@ PINS["opengym-api"] = {
     "TRAINERS": ("0", "openGym would let trainer and gym accounts read and change what a member shares"),
 }
 # Nametag signs in through Authentik alone, and reaches nothing on the
-# internet but its mail (lib/env.ts and lib/auth.ts at 0.69.0).
+# internet but its mail (lib/env.ts and lib/auth.ts at 0.70.0).
 PINS["nametag"] = {
     "NEXTAUTH_URL": (f"https://circle.{domain}", "its sign-in would return to an address the route does not serve"),
     "OIDC_ISSUER_URL": (f"https://auth.{domain}/application/o/nametag/",

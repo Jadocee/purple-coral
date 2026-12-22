@@ -926,6 +926,13 @@ Not run: TMDB, which the test network refused.
 
 ### Homarr v2.17.1 (2026-12-22)
 
+Later on 2026-12-22, with Valkey 9.2.2 rebuilt for Debian 13 on 2026-12-21,
+the image was built with no network as below and passed its own checks. From
+an empty `/appdata`, with the stack's flags, Homarr was live in 6 seconds.
+Valkey's server ran as `PUID` with no capability and answered. A key it
+saved to `valkey.rdb` was there after a restart. An icon was served from
+Homarr's own origin as `image/svg+xml`. Nothing was logged as an error.
+
 On 2026-12-22, under Podman 4.9.3 on a test host, with the stack's flags and
 secrets: `homarr.sh`'s own API code against Homarr, and stand-ins for the
 five integrations the `homarr` profile keeps, each refusing a request without
@@ -1101,6 +1108,11 @@ gluetun's namespace. The box's cgroups have no pids controller, so
   channel, loaded into 0.34.1's emptied schema, and after its restart 0.34.1
   migrated it with both kept. A dump cut in half failed and left the database
   as it was.
+- Later on 2026-12-22, the cache the stack gives Dispatcharr, Valkey 9.2.2
+  rebuilt on Alpine 3.25.1, with its flags and password as 1000:1000 on a
+  read-only root with no capability: it answered `PING` with the password
+  within a second and kept its 300-second idle limit. It refused a request
+  with no password as `NOAUTH` and one with a wrong password as `WRONGPASS`.
 
 Not run: 0.35.0 in modular mode, with the estate's Postgres and Valkey. On
 this VM, gluetun's own namespace, the stack's units starting the four in
@@ -1351,7 +1363,19 @@ Postgres under a memory limit.
 Not run: qui reaching Authentik through this VM's firewall, or its sign-in
 through the gateway's TLS in a real browser (docs/gaps.md, item 44).
 
-### autobrr v1.93.0 (2026-12-18)
+### autobrr v1.94.0 (2026-12-22)
+
+On 2026-12-22, the published v1.94.0, built that day and taken before the
+three days the estate waits, on Podman 4.9.3 as 1000:1000 with no capability
+and the stack's environment. From empty, `autobrrctl create-user` made the
+account. A second run failed with "only 1 user account is supported", which
+`autobrr-account.sh` takes as done. autobrr then answered
+`/api/healthz/liveness` with 200 within 2 seconds and `/api/auth/onboard`
+with 503, "user already registered". Over v1.93.0's `/config`, made by it
+with its account, it applied its one new migration, for one IRC network's
+settings. It then answered the same and logged no error. v1.94.0 checks for
+an account within the insert that makes one (`internal/database/user.go`),
+so two onboardings at once no longer make two.
 
 On 2026-12-18, the published v1.93.0, built on 2026-12-16 and taken before
 the three days the estate waits, on Podman 4.9.3 as 1000:1000 with no
