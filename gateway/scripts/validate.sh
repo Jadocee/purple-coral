@@ -7747,6 +7747,7 @@ if python3 -c 'import yaml' 2>/dev/null; then
   else
     watched_rc=0
     watched="$(DOMAIN="${DOMAIN}" PI_LAN_IP="${PI_LAN_IP}" WG_HOST="${WG_HOST:-}" DDNS="${ddns_token:+on}" \
+                 EMAIL_ALIAS_DOMAIN="${EMAIL_ALIAS_DOMAIN:-}" \
                  python3 - "${RENDERED}/.kuma.json" "${TRAEFIK_MODEL}" \
                  scripts/schedule.sh config/templates/uptime-kuma stacks/*.yaml 2>&1 <<'KUMAPY'
 import glob, ipaddress, json, os, re, sys, yaml
@@ -7874,6 +7875,17 @@ if os.environ.get("DDNS") and not any(
     problems.append("the DDNS updater runs, and no dns monitor asks a public resolver for WG_HOST (%s): a "
                     "record deleted or a zone lapsed is heard only when a peer away from home fails"
                     % os.environ["WG_HOST"])
+# The email aliases likewise: their MX record, as the internet resolves it,
+# pointing at Cloudflare's hosts, or every alias refuses mail unheard until
+# the day's smoke.
+alias_domain = os.environ.get("EMAIL_ALIAS_DOMAIN", "").strip().lower()
+if alias_domain and not any(
+        m["type"] == "dns" and m.get("record") == "MX" and str(m.get("hostname", "")).lower() == alias_domain
+        and is_public(str(m.get("server", ""))) and str(m.get("suffix") or "").endswith("mx.cloudflare.net")
+        for m in declared["monitors"].values()):
+    problems.append("the email aliases are on, and no dns monitor asks a public resolver for %s's MX record "
+                    "ending in mx.cloudflare.net: a record deleted or moved refuses every alias's mail unheard"
+                    % alias_domain)
 
 names = {}
 for key, m in watched.items():

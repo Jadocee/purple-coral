@@ -2179,9 +2179,9 @@ in Cloudflare's dashboard.
 `make smoke` fails an MX record at the domain that is not Cloudflare's, routing
 off or misconfigured, a mailbox whose link was never opened, a catch-all that
 differs from `EMAIL_CATCH_ALL` and a burnt or missing alias for the gateway's
-own addresses. Its lines name no alias and no mailbox. Uptime Kuma does not
-watch the MX records, since its DNS monitors here read A records alone, so the
-daily smoke test does.
+own addresses. Its lines name no alias and no mailbox. Between its runs,
+Uptime Kuma asks `1.1.1.1` for the domain's MX records each minute and alerts
+when none is one of Cloudflare's hosts.
 
 To turn the aliases off in `.env`, empty `EMAIL_ALIAS_DOMAIN`,
 `EMAIL_FORWARD_TO` and `CF_EMAIL_API_TOKEN`. `make email` and `make smoke` then

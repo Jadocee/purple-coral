@@ -2475,6 +2475,14 @@ rendered unit carries the check at upstream's timings.
   monitors showed under maintenance, Jellyfin, Proxmox VE and Actual Budget
   among them, while the Pi's were still checked. With the variable empty, the
   converge removed the window.
+- On 2026-12-22, the email aliases' MX monitor, under Podman 4.9.3 with the
+  fixture and `EMAIL_ALIAS_DOMAIN` set. The converge added it, and Kuma held it
+  as an MX lookup at `1.1.1.1` ending in `.mx.cloudflare.net`. Kuma's own
+  evaluator passed Cloudflare's two hosts and failed `mx.mailbox.test` and
+  `route1.mx.cloudflare.net.evil.test`. Set back to an A lookup with no
+  condition, it was named by `--check` and put back. With the variable empty,
+  the converge removed it. `make validate` refused a TXT lookup and a suffix
+  that is not Cloudflare's.
 - Not run: on the Pi, in Safari or against real targets.
 
 ### Homepage v2.10.0 (2026-12-11)

@@ -210,7 +210,13 @@ for key, m in monitors.items():
                  ignore_tls=bool(m.get("ignore_tls")), expiry=bool(m.get("expiry")),
                  domain_expiry=bool(m.get("domain_expiry")))
     elif kind == "dns":
-        d.update(hostname=m["hostname"], server=m["server"], expect=m.get("expect"))
+        d.update(hostname=m["hostname"], server=m["server"], record=str(m.get("record", "A")),
+                 expect=m.get("expect"), suffix=m.get("suffix"))
+        # Kuma matches an MX record by its host alone (server/monitor-types/
+        # dns.js at 2.5.13), so an address to equal means nothing there.
+        if d["record"] not in ("A", "MX") or (d["record"] == "MX" and d["expect"]):
+            sys.exit("monitor %s asks for record %s%s: A, or MX with a suffix to match"
+                     % (key, d["record"], " to equal an address" if d["record"] == "MX" else ""))
     elif kind == "port":
         d.update(hostname=m["hostname"], port=int(m["port"]))
     elif kind == "push":
@@ -298,8 +304,9 @@ function payload(d, parent, notificationID) {
         });
     } else if (d.type === "dns") {
         Object.assign(p, {
-            hostname: d.hostname, port: 53, dns_resolve_server: d.server, dns_resolve_type: "A",
-            conditions: d.expect ? [{ type: "expression", andOr: "and", variable: "record", operator: "equals", value: d.expect }] : [],
+            hostname: d.hostname, port: 53, dns_resolve_server: d.server, dns_resolve_type: d.record,
+            conditions: [["equals", d.expect], ["ends_with", d.suffix]].filter(([, value]) => value)
+                .map(([operator, value]) => ({ type: "expression", andOr: "and", variable: "record", operator, value })),
         });
     } else if (d.type === "port") {
         Object.assign(p, { hostname: d.hostname, port: d.port });

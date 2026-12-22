@@ -26,7 +26,8 @@ CROWDSEC_BOUNCER_KEY CROWDSEC_FIREWALL_BOUNCER_KEY
 LOG_REMOTE_URL LOG_REMOTE_TOKEN
 SECURITY_CONTACT SECURITY_EXPIRES
 NTFY_UPSTREAM
-WEEKLY_REBOOT ROUTER_REBOOT'
+WEEKLY_REBOOT ROUTER_REBOOT
+EMAIL_ALIAS_DOMAIN'
 
 # Derived here, never set in .env: the VMs whose addresses are set, for what
 # names every VM at once. The gateway's nft set of them and Traefik's

@@ -267,8 +267,10 @@ that forwards to another mailbox, or to a Worker, as it is, until
 `make smoke` asks `1.1.1.1` for the domain's MX records, which must all be
 Cloudflare's, and reads the routing through the tool, whose lines name no alias
 and no mailbox, since the daily smoke test's output stays in the journal.
-Uptime Kuma's DNS monitors read A records alone here, so it does not watch the
-MX records.
+Uptime Kuma asks `1.1.1.1` for them each minute, and passes while any one ends
+in `.mx.cloudflare.net`, as Kuma judges an MX monitor by any record
+(server/monitor-types/dns.js at 2.5.13). A stray record beside Cloudflare's is
+the smoke test's alone to find.
 
 **What a naive change would break.** Deleting a burnt alias's rule hands its
 mail back to the catch-all. A subdomain as `EMAIL_ALIAS_DOMAIN` has no
