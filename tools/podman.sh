@@ -515,7 +515,7 @@ stack_route_metric() {
 # Its gateway is the subnet's first address, always. Podman picks that for a
 # network that is not internal and gives an internal one none unless told,
 # and its Docker API then reports that gateway as the string <nil>. Traefik
-# v3.8.3 and Dozzle v11.6.3, its agent too, read that API with Docker's Go
+# v3.8.3 and Dozzle v11.6.4, its agent too, read that API with Docker's Go
 # client, which parses every gateway as an address: one <nil> and each lists
 # no container at all, so Traefik builds no route from a label and Dozzle
 # stops at start (observed at v11.5.0, and both releases' moby client, v0.6.4,
@@ -578,9 +578,26 @@ stack_network() {
   echo "Created network ${name} on ${bridge}, ${subnet}$([[ -n "${range}" ]] && echo ", handing out ${range}")$([[ "${internal}" == true ]] && echo ", internal")."
 }
 
-# A named volume, made in the stacks' Podman if missing. Root.
+# A named volume, made in the stacks' Podman if missing. Root. With OWNER,
+# UID:GID, it is made that owner's for good. Podman otherwise gives an empty
+# volume the owner and mode of the directory an image mounts it on, at every
+# start until it holds a file (libpod/container_internal_common.go,
+# fixVolumePermissionsUnlocked, at v5.4.2), which a process that is root
+# with no capability to override permissions then cannot write. An empty
+# volume made without OWNER is made again with it, as it holds nothing.
 stack_volume() {
-  pm volume exists "$1" || { pm volume create "$1" >/dev/null && echo "Created volume $1."; }
+  local name="$1" owner="${2:-}" args=(volume create)
+  if pm volume exists "${name}"; then
+    [[ -n "${owner}" ]] || return 0
+    [[ "$(pm volume inspect --format '{{ index .Options "o" }}' "${name}")" == "uid=${owner%%:*},gid=${owner#*:}" ]] &&
+      return 0
+    [[ -z "$(ls -A "$(pm volume inspect --format '{{ .Mountpoint }}' "${name}")")" ]] || return 0
+    pm volume rm "${name}" >/dev/null ||
+      { echo "Volume ${name} is empty and not ${owner}'s: stop what uses it, then run this again." >&2; return 1; }
+  fi
+  [[ -n "${owner}" ]] && args+=(--opt "o=uid=${owner%%:*},gid=${owner#*:}")
+  pm "${args[@]}" "${name}" >/dev/null || return 1
+  echo "Created volume ${name}$([[ -n "${owner}" ]] && echo ", ${owner}'s")."
 }
 
 # A rootless host's account: made if missing, with a home for its images and

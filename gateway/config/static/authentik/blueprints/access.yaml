@@ -1,9 +1,10 @@
 # Who reaches what, declared here rather than clicked together in Authentik's
 # UI: the four groups, a forward-auth provider and application for every
 # route that carries forward auth, the embedded outpost that answers for them,
-# and the OpenID clients Jellyfin's SSO plugin, Homarr, qui, Aurral and the
-# personal VM's Actual, Ghostfolio, Wallos, linkding, Nametag, openGym and
-# Inbox Zero sign in through. openNutrition there has forward auth alone.
+# and the OpenID clients Jellyfin's SSO plugin, Homarr, qui, Aurral,
+# Audiobookshelf and the personal VM's Actual, Ghostfolio, Wallos, linkding,
+# Nametag, openGym and Inbox Zero sign in through. openNutrition there has
+# forward auth alone.
 #
 # Every chain-admin router has an application here bound to gateway-admins,
 # and every chain-personal router one bound to personal. An application with
@@ -597,6 +598,67 @@ entries:
       identifiers: {target: !KeyOf app-aurral, group: !KeyOf gateway-admins}
       attrs: {order: 2}
 
+  audiobookshelf:
+    # The client the media repository's Audiobookshelf signs in through, at
+    # audiobooks.DOMAIN with no forward auth, as Jellyfin's: its
+    # AUDIOBOOKSHELF_SSO_CLIENT_ID is this client_id, and its secret this
+    # secret, which media/scripts/audiobookshelf.sh puts in Audiobookshelf's
+    # settings. Its web client returns to /auth/openid/callback, and its
+    # phone apps to /auth/openid/mobile-redirect, which hands the code on to
+    # the app (server/auth/OidcAuthStrategy.js at v3.0.0). It asks for
+    # openid, profile and email, and for the scope its group claim names,
+    # which decides each account's role at every sign-in. It makes an account
+    # for a newcomer, keyed on sub and named by preferred_username, and
+    # refuses no name already taken. So its profile is Jellyfin's, with
+    # sso-<username>: an invitee who chose the name of the media VM's local
+    # administrator would otherwise get an account beside it of that name,
+    # which a password sign-in may then find instead. No e-mail scope: it
+    # needs no address.
+    - model: authentik_providers_oauth2.scopemapping
+      id: scope-audiobookshelf-role
+      identifiers: {name: Audiobookshelf role}
+      attrs:
+        scope_name: audiobookshelf_role
+        description: Your role in Audiobookshelf
+        expression: |
+          if ak_is_group_member(request.user, name="gateway-admins"):
+              return {"audiobookshelf_role": ["admin"]}
+          if ak_is_group_member(request.user, name="jellyfin-users") or ak_is_group_member(request.user, name="jellyfin-admins"):
+              return {"audiobookshelf_role": ["user"]}
+          return {}
+    - model: authentik_providers_oauth2.oauth2provider
+      id: provider-audiobookshelf
+      identifiers: {name: Audiobookshelf}
+      attrs:
+        <<: *provider-flows
+        client_type: confidential
+        client_id: audiobookshelf
+        client_secret: !Env AUDIOBOOKSHELF_OIDC_CLIENT_SECRET
+        grant_types: [authorization_code]
+        redirect_uris:
+          - matching_mode: strict
+            url: !Format [https://audiobooks.%s/auth/openid/callback, !Context domain]
+          - matching_mode: strict
+            url: !Format [https://audiobooks.%s/auth/openid/mobile-redirect, !Context domain]
+        signing_key: !Find [authentik_crypto.certificatekeypair, [name, authentik Self-signed Certificate]]
+        property_mappings:
+          - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-openid]]
+          - !KeyOf scope-jellyfin-profile
+          - !KeyOf scope-audiobookshelf-role
+    - model: authentik_core.application
+      id: app-audiobookshelf
+      identifiers: {slug: audiobookshelf}
+      attrs: {name: Audiobookshelf, group: Media, provider: !KeyOf provider-audiobookshelf, meta_icon: fa://fa-headphones}
+    - model: authentik_policies.policybinding
+      identifiers: {target: !KeyOf app-audiobookshelf, group: !KeyOf jellyfin-users}
+      attrs: {order: 0}
+    - model: authentik_policies.policybinding
+      identifiers: {target: !KeyOf app-audiobookshelf, group: !KeyOf jellyfin-admins}
+      attrs: {order: 1}
+    - model: authentik_policies.policybinding
+      identifiers: {target: !KeyOf app-audiobookshelf, group: !KeyOf gateway-admins}
+      attrs: {order: 2}
+
   apps:
     # Until 2026-10-09 apps.DOMAIN was the apps VM's placeholder route, on
     # chain-admin, and this was its application. Gone, it takes its binding
@@ -1080,7 +1142,7 @@ entries:
     # Nametag asks for openid, email and profile with PKCE, refuses a sign-in
     # whose email_verified is not true, and finds an account by e-mail
     # address, making one where none has it, whatever its registration switch
-    # says (handleOAuthSignIn in lib/auth.ts at 0.69.0): the binding to
+    # says (handleOAuthSignIn in lib/auth.ts at 0.70.0): the binding to
     # personal, and an address an administrator has vouched for, decide who
     # has one.
     - model: authentik_providers_oauth2.oauth2provider

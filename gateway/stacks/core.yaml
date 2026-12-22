@@ -23,7 +23,7 @@ services:
       # Only what the container-side trees consume. The nftables, network and
       # bouncer templates are rendered on the host, by the scripts that own
       # those concerns.
-      RENDER_TREES: traefik squid vector crowdsec security-txt homepage
+      RENDER_TREES: traefik squid vector crowdsec security-txt homepage ntfy
       DOMAIN: ${DOMAIN:?DOMAIN must be set in .env}
       ACME_EMAIL: ${ACME_EMAIL:?ACME_EMAIL must be set in .env}
       LAN_SUBNET: ${LAN_SUBNET:?LAN_SUBNET must be set in .env}
@@ -53,6 +53,8 @@ services:
       LOG_REMOTE_TOKEN: ${LOG_REMOTE_TOKEN:-}
       SECURITY_CONTACT: ${SECURITY_CONTACT:?SECURITY_CONTACT must be set in .env}
       SECURITY_EXPIRES: ${SECURITY_EXPIRES:?SECURITY_EXPIRES must be set in .env}
+      # Empty, it renders no relay, and no iPhone is woken (docs/01-install.md).
+      NTFY_UPSTREAM: ${NTFY_UPSTREAM:-}
     volumes:
       - ../config/templates:/templates:ro
       - ../scripts/render.sh:/render.sh:ro
@@ -69,6 +71,8 @@ services:
       # So is the admin dashboard's configuration, which Homepage reads in
       # place: a tile at the next request, a setting at the next rebuild.
       - ../config/rendered/homepage:/out/homepage
+      # And ntfy's, which it reads at its start, as the stack step knows.
+      - ../config/rendered/ntfy:/out/ntfy
 
   docker-socket-proxy:
     # Upstream tags carry a v from v0.4.0 on. The unprefixed 0.3 line stopped

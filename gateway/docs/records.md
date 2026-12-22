@@ -486,7 +486,11 @@ trixie-backports, Go's module proxy and its checksum database: 17 of 17.
   module proxy through a proxy of its own, whose certificate its Podman settings
   gave the build.
 
-### The tests' Debian image (2026-12-19)
+### The tests' Debian image (2026-12-22)
+
+On 2026-12-22 the tag's index was published again with its riscv64 build
+alone changed. Its amd64 and arm64 manifests are those of 2026-12-18, byte for
+byte, so the pin moved to the new index and each run below holds.
 
 `debian:trixie`'s build of 2026-12-18, Debian 13.8 with 78 packages, in place
 of that of 2026-11-23, taken before the three days the estate waits. It is the
@@ -510,12 +514,20 @@ under Podman 4.9.3 on this build:
 
 Not run: `tests/proxmox-vm.sh` whole, which boots each VM under QEMU.
 
-### Debian's floors (2026-12-04)
+### Debian's floors (2026-12-22)
 
-`tools/estate.py floors` against trixie, its point updates and its security
-suite, on amd64 and arm64: openssl's floor was behind trixie-security's
-3.5.10-1~deb13u1, a security release of thirteen fixes, and was raised. The
-other 38 stood at the archive's newest builds.
+On 2026-12-22, `tools/estate.py floors` against trixie, its point updates, its
+security suite and its backports, on amd64 and arm64: sudo's floor was behind
+trixie-security's 1.9.16p2-3+deb13u8 and was raised. Its three builds since
+1.9.16p2-3+deb13u5 copy the environment even when it is empty, stop sudoedit at
+`..` and fix CVE-2026-149763, CVE-2026-150135, CVE-2026-155918 and
+CVE-2026-155025, by its changelog. The other 40 stood at the archive's newest
+builds. Not run: the new build on a host or in a box.
+
+On 2026-12-04, `tools/estate.py floors` against trixie, its point updates and
+its security suite, on amd64 and arm64: openssl's floor was behind
+trixie-security's 3.5.10-1~deb13u1, a security release of thirteen fixes, and
+was raised. The other 38 stood at the archive's newest builds.
 
 - In the gateway's box, openssl and libssl3t64 moved from 3.5.9-1~deb13u1 to
   the security archive's packages. Their hashes matched its index, whose
@@ -837,6 +849,56 @@ read-write and a read-only key made as healthchecks makes them:
 - Not run: against healthchecks.io itself, which needs an account's key, on the
   Pi or the Zero, or a timer pinging the stored URL.
 
+### ntfy, where every alert goes (2026-12-22)
+
+ntfy v2.38.4 at its pin, run as `stacks/observability.yaml` runs it, under
+Podman 4.9.3: UID 2586, a read-only root, every capability dropped,
+`no-new-privileges`, the rendered `server.yml`, `config/static/ntfy/start.sh`
+as its entry and the two passwords as root's files of group 2586, mode 0440.
+It had no network, and each request came from inside its namespace.
+
+- It started healthy, `/v1/health` answering `{"healthy":true}`. `estate`
+  published to `alerts` and `household` and was refused another topic (403)
+  and every read (403). `reader` read both and was refused every publish
+  (403). An anonymous request was refused (403), a wrong password (401) and
+  a sign-up (400).
+- A password in the URL's user part, given to curl's configuration on
+  stdin, and Kuma's form, a Basic header to `ntfy:8080` with no user part,
+  were each taken.
+- No line of its log held a password or a hash. `/proc` showed UID and GID
+  2586, no capability effective or permitted and `NoNewPrivs` 1. A write to
+  its root was refused.
+- A password changed in its file was in force after a restart, the old one
+  answering 401. An empty file stopped the start with exit 1, naming it.
+- Each publish made a poll request to `NTFY_UPSTREAM`, refused here for
+  want of a network. It named the message's ID and a SHA-256 of the topic's
+  URL, never the message.
+- `scripts/ntfy-setup.sh`, on a copy of the fixture with the four keys emptied,
+  made both passwords, 24 letters and digits, and pointed both URLs. A second
+  run changed nothing. It left a third party's `ALERT_URL`, saying so, and
+  replaced a stale password. With `DOMAIN` still `example.com` it changed no
+  URL. `.env` kept mode 0600.
+- Uptime Kuma's notification, from `scripts/uptime-kuma.sh`'s own code: the
+  Pi's URL, `:443` or not, went to `http://ntfy:8080/alerts` with a Basic
+  header. ntfy.sh's went as it was, with none. Another service's user part
+  became a header, decoded. Kuma 2.5.13 holds axios 0.32.0, whose
+  `lib/adapters/http.js` drops a header given beside a user part, so the
+  user part is taken out of the URL.
+- The heartbeat's test of `ALERT_URL` took the Pi's ntfy with a user part,
+  without one and at `:443`, and not `xntfy.<domain>` or ntfy.sh.
+- `validate.sh`'s ntfy checks failed, each by name, empty passwords, a
+  short one with a `$`, the same password twice, an `http:` relay, a stale
+  password, the wrong topic, `reader` as publisher, an `http:` URL and
+  `?auth=`. They noted an empty relay, another service's URL and no URL.
+  The standby's `validate.sh` failed an `ALERT_URL` under `DOMAIN`.
+- `tests/validate.sh --strict`: no FAIL, and each host's notes on checks
+  this machine cannot run, as before.
+- `tests/proxmox-host.sh`: 249 of 249, as The Proxmox host's script says.
+
+Not run: ntfy on the Pi behind Traefik, the phones' apps and an iPhone woken
+through ntfy.sh. The heartbeat's probe on a Pi. Kuma's notification from a
+running Kuma.
+
 ### wg-easy's TOTP and password by command (2026-12-07)
 
 `make wg-easy-totp`'s script, against wg-easy 15.5.0 at its pin, seeded from
@@ -992,14 +1054,43 @@ no list's host, so no topic of a list was named.
 - Not run: against a PlayStation 5 or a delivery app, on the Pi, or with the
   Game Console list from its own host.
 
-### The Proxmox host's script (2026-12-15)
+### The Proxmox host's script (2026-12-22)
 
 `tests/proxmox-host.sh` ran `scripts/proxmox-host.sh` in a Debian 13 container
 dressed as a fresh Proxmox VE 9 host, its enterprise repositories on, trixie's
 OpenSSH running, root's `authorized_keys` a link into `/etc/pve` and the node's
-name its address in `/etc/hosts`: 240 of 240. Earlier on 2026-12-15, before
+name its address in `/etc/hosts`: 281 of 281. Earlier the same day, before
+the disks were watched, 249 of 249. On 2026-12-15, before `ALERT_URL` could
+carry a user part, 240 of 240. Earlier that day, before
 `--hdd`, 215 of 215, and before `--gpu auto`, 210 of 210, and on 2026-12-14,
 before the quiet hours' new holds and the refusal below, 201 of 201.
+
+- An `ALERT_URL` with a user part, as the Pi's own ntfy takes it, made the
+  webhook send a Basic `Authorization` header built from a secret `auth`,
+  `estate` and the password in base64, with the topic the secret `path`. The
+  password was nowhere in the public file, and `--check` passed against the
+  URL. A URL without a user part took the header and the secret away again.
+- With stand-ins for `smartctl`, `df`, `systemctl` and `apt-get`, and three
+  disks, `--check` failed smartd's file, smartd, `/usr/bin/mail`, root's
+  forward and `selfhost-disks`, passed a disk that passes, noted one asleep
+  without waking it and failed one that says it is failing. A run installed
+  `bsd-mailx`, wrote smartd's own file with every disk's daily short and
+  monthly long self-test and the drop-in that keeps `$smartd_opts`, started
+  smartd on it, enabled the timer and mailed root one test. A second run
+  changed nothing and mailed nothing, and `--check` passed each part. smartd
+  stopped and root's mail sent elsewhere each failed, and a run started
+  smartd again, writing nothing and mailing no test.
+- `selfhost-disks` mailed root at once when the HDD's pool reached 93%, the
+  pool in the subject, kept quiet within the day as it filled and reminded a
+  day on. The root filesystem past 85%, its inodes, the pool's metadata alone
+  and the pool gone were each told at once. A mail that failed exited 1 and
+  kept what was found, so the next run told it, and all well again was told
+  once, then not again.
+- The quiet hours held while a disk ran its self-test, naming it, and a disk
+  asleep was not asked, so nothing held.
+- `--quiet-hours` without `--sleep`, on a host that had never had the quiet
+  hours, ended at once without a word, as reading their missing settings
+  failed under `pipefail`. Fixed, it powers off, the default.
 
 - With no key for root it exited 1, naming `ssh-copy-id`, and wrote no policy.
   It had turned the enterprise repositories off, in deb822 files and a `.list`,
@@ -1150,7 +1241,9 @@ before the quiet hours' new holds and the refusal below, 201 of 201.
   No card was bound to `vfio-pci` by a real boot. No host slept, woke by its
   alarm or by a magic packet, or ran its cores on `schedutil`. No real radio
   was blocked, and no host booted with the radios' file. No HDD became a pool
-  on a Proxmox host, and Proxmox never read the storage added for it.
+  on a Proxmox host, and Proxmox never read the storage added for it. No
+  disk ran a self-test, and no mail went through postfix and
+  `proxmox-mail-forward` to a notification target.
   The files follow Proxmox's own writer (proxmox-section-config), which
   writes each property as a tab, its name and its value, in order of name.
 
@@ -1574,7 +1667,12 @@ with the fixture's `.env` and Authentik's own blueprints alone:
 
 ## Traefik and the routes
 
-### Traefik v3.8.3 (2026-12-18)
+### Traefik v3.8.3 (2026-12-22)
+
+On 2026-12-22, v3.8.3's index was published again with a riscv64 build added.
+Its amd64, arm64, arm/v6, ppc64le and s390x manifests are the pin's, byte for
+byte, so the pin moved to the new index and what ran on 2026-12-18 holds. The
+amd64 build gave v3.8.3 and Go 1.27.5.
 
 On 2026-12-18, under Podman 4.9.3, taken before the three days the estate waits
 for a release. `images/traefik/Dockerfile` built on it with the plugin's v1.8.5
@@ -1800,6 +1898,64 @@ Traefik v3.8.1 on a file holding `opennutrition-integration` and
 - Not run: the refusals and the preflight through the Pi
   (personal/docs/gaps.md, item 50).
 
+### The bills' calendar's route (2026-12-22)
+
+Traefik v3.8.3 on `personal-polled.yaml.tmpl` and the four middlewares of
+`chain-internal` as rendered, `lan-only` admitting 127.0.0.1 alone for the
+test, in front of the calendar's server in the household job's image, read
+only with no capability. Only the TLS was the test's own, a certificate
+made for it, which curl verified on every request:
+
+- The address answered 200, the file byte for byte, with the headers
+  `security-headers` sets, `text/calendar` and an ETag. `HEAD` answered 200, a
+  `POST` 405 and another 64 characters the server's own 404.
+- Before `bills-refused`, a path holding the real address with a trailing
+  slash, or another file's name, matched no router and was logged in full.
+  With it, those and the address in capitals, 63 characters, the host's
+  root, `/health` and `/.well-known/caldav` each answered 418, and none
+  was logged. A router added for the test on another host was.
+- From 127.0.0.2, outside `lan-only`, both the address and a mistyped one
+  answered 403.
+- With the server stopped, the address answered 503 within 16 s, and 200
+  within 28 s of its start.
+- `validate.sh`, given six faults by `tests/validate.sh --patch`, each in a
+  fresh copy, failed each by name: the rule widened to the whole host, the
+  route's access log on, `wake` on it, `bills-refused` removed, its access log
+  on and it given a priority above the route's.
+
+Not run: through the Pi, or from a phone on the LAN and the VPN
+(personal/docs/gaps.md, item 54).
+
+### Audiobookshelf's routes and client (2026-12-22)
+
+Traefik v3.8.3 on `media.yaml.tmpl` as rendered, without `wake`, in front of
+Audiobookshelf 3.0.0 still without an account. Only the TLS was the test's own,
+a certificate made for it:
+
+- `POST /init` in nine spellings, `/init`, `/INIT`, `/init/`, `/Init/`,
+  `//init`, `/%69nit`, `/init?x=1`, `/./init` and `/a/../init`, each answered
+  418 from `audiobookshelf-refused`, and Audiobookshelf was still without an
+  account.
+- A token in the query, alone, after another key or with its key
+  percent-encoded, reached `audiobookshelf-token`, answered 200 and wrote no
+  line. An empty one answered 401 and wrote none. `TOKEN`, `tokenx` and `x`
+  reached `audiobookshelf`, wrote a line each and answered 401. `/status` and
+  `/login` were logged as on any route.
+- Its Authentik button, asked through Traefik, returned to
+  `/auth/openid/callback` on the host it was asked at, and the phone apps'
+  request to `/auth/openid/mobile-redirect`.
+- `../tests/validate.sh gateway` with the media checkout beside it passed, then
+  failed each of nine faults planted one at a time, by name:
+  `audiobookshelf-token` with its access log on, `audiobookshelf-refused` at
+  priority 1, the token rule on the key `TOKEN`, the refusal without `(?i)`,
+  `AUDIOBOOKSHELF_OIDC_CLIENT_SECRET` empty, the media VM's secret differing,
+  the client's phone return moved and the media VM's script asking another
+  application or reading its roles from another claim.
+
+Not run: the blueprint applied to Authentik, a sign-in completed through it,
+the routes through the Pi and `make smoke`'s refusal asked from it
+(media/docs/gaps.md, item 61).
+
 ### Aurral's routes and client (2026-12-08)
 
 `../tests/validate.sh gateway` with the media checkout beside it, clean and with
@@ -1906,14 +2062,24 @@ had nothing listening, and Actual's route kept no access log.
 
 ## The services
 
-### AdGuard Home v1.0.2 (2026-12-07)
+### AdGuard Home v1.0.3 (2026-12-22)
 
-A security release, taken the day it came out. It fixes panics in the library
-AdGuard Home builds on (GHSA-8xv2-p3c9-j63f), the statistics of parallel
-requests answered `SERVFAIL` and the TLS handshake timeout HTTPS upstreams left
-unset. Of the eight files changed since v1.0.1, none is an endpoint, a client or
-a file the scripts on either host cite, and the schema stays 35. So what v1.0.1
-showed below holds. The standby's docs/records.md holds its run at v1.0.2.
+A security release, taken the day after it came out. It keeps the contents of
+an upstream file out of the web interface and the logs (GHSA-m4q5-2f42-6fcx),
+is built with Go 1.27.5, takes ML-DSA certificates and compares ClientIDs in the
+allowed and disallowed lists in any case. The TLS settings' `port_dnscrypt` and
+`dnscrypt_config_file` are now the configuration file's alone: the API reads
+them and keeps the file's values whatever a request sends
+(`confFromTLSSettings` in `internal/home/tls.go`), so `adguard-setup.sh`, which
+sends back what it read, changes neither. Every line the scripts on both hosts
+cite holds at v1.0.3, each citation moved with its lines, and the schema stays
+35. The standby's docs/records.md holds its run at v1.0.3, in which a fresh work
+volume stopped AdGuard's first start under Podman 5.4.2 (AdGuard's work volume,
+there).
+
+On 2026-12-07, v1.0.2 fixed panics in the library AdGuard Home builds on
+(GHSA-8xv2-p3c9-j63f), the statistics of parallel requests answered `SERVFAIL`
+and the TLS handshake timeout HTTPS upstreams left unset.
 
 At v1.0.1 (2026-12-02), read against v1.0.0 for every endpoint the scripts on
 both hosts call: the query log reads `limit` and `offset` as numbers, and naming
@@ -1952,17 +2118,23 @@ the standby's ran side by side, each set up by its own scripts.
   standby rebuilt from nothing it sent all five settings, then nothing again. A
   wrong password failed the check.
 
-### Unbound 1.26.3 (2026-12-11)
+### Unbound 1.26.3 (2026-12-22)
 
-A release of security fixes alone, read from its source against 1.26.2: CNAME
-and RRSIG parsing, the query mesh under pressure, TCP replies and per-netblock
-connection limits, DNSCrypt's refusals and DNS64's PTR names. No option or
-default changed, nor the configuration parser the standby's file relies on.
-`unbound-checkconf` passed with this Pi's file and the standby's. Each, under
-the stack's flags, started as `unbound` with no effective capability, logged no
-error and answered `alive.gw-health`, and the health check's lookup returned.
-It was taken before the three days the estate waits for a release. Not run:
-recursion, which the test host could not reach, or the Pi.
+On 2026-12-22 the tag was built again. Of its 41 files only `root.key` changed,
+in its comments, and it holds the same two root keys. In the standby's box,
+behind AdGuard v1.0.3, it started as Unbound 1.26.3 and answered
+`alive.gw-health`. It read unhealthy there, as Unbound does in an isolated box,
+which it cannot recurse from.
+
+On 2026-12-11, a release of security fixes alone, read from its source against
+1.26.2: CNAME and RRSIG parsing, the query mesh under pressure, TCP replies and
+per-netblock connection limits, DNSCrypt's refusals and DNS64's PTR names. No
+option or default changed, nor the configuration parser the standby's file
+relies on. `unbound-checkconf` passed with this Pi's file and the standby's.
+Each, under the stack's flags, started as `unbound` with no effective
+capability, logged no error and answered `alive.gw-health`, and the health
+check's lookup returned. It was taken before the three days the estate waits for
+a release. Not run: recursion, which the test host could not reach, or the Pi.
 
 ### PostgreSQL 19 on the Pi (2026-12-09)
 
@@ -2018,7 +2190,15 @@ its entrypoint. The box held Authentik as setup made it from empty: 241 tables,
 Not run: the Pi, a memory limit under cgroup v2, which this machine's cgroups
 do not give a container, or a database larger than the box's.
 
-### Dozzle (2026-12-15)
+### Dozzle (2026-12-22)
+
+On 2026-12-22, v11.6.4, read against v11.6.3 and taken the day it came out.
+Under Podman 4.9.3 the hub, with the mounted `dozzle.yml`, this stack's
+settings and Podman's API in the engine's place, gave its version, served its
+page and passed its health check, and listed the socket's two containers.
+`GET /api/setup` answered 200, and each of the seven setup routes refused a
+JSON write with 403 and a form with 403 or 415, as before. The agent was not
+run.
 
 On 2026-12-15, v11.6.3, read against v11.6.2 and taken before the three days
 the estate waits for a release. It waits for a slow health check while it
@@ -2087,8 +2267,14 @@ while no Vector ran were not archived, the limit `docker_logs` has.
   archive once for each of Vector's repeated asks: 85 times at 0.59.0, 128 at
   0.60.0 and 69 in the run that proved the fix. With it, once.
 
-### Squid (2026-12-19)
+### Squid (2026-12-22)
 
+- The tag's build of 2026-12-22 against the pin's of 2026-12-19, under Podman
+  4.9.3. Of 4,763 regular files in the amd64 build, only `.rock/metadata.yaml`
+  changed, and its package list is the same. It is Squid 7.7.
+  `squid-gnutls -k parse` read the `gateway.conf` rendered from
+  `tests/fixtures/gateway.env`, exited 0 and printed the same five warnings.
+  Not run: the arm64 build, which this machine cannot run.
 - In an isolated box (`tests/sandbox.sh up gateway --isolated --images`),
   Podman 5.4.2 and netavark 1.14.0 with its nftables driver, the box's `eth0`
   at 192.168.0.2 and the host step's networks: a stand-in DNS server that

@@ -3,7 +3,7 @@
 The gaps still open on the media VM. Each keeps its number, so a reference
 such as "section 7, item 17" reads here. A gap that closes is removed, and
 its fix is described where it now lives. A new gap takes the next number,
-61.
+62.
 
 ### 5. No GPU has run here
 
@@ -124,15 +124,6 @@ CVE-2026-88092 (docs/records.md). Sonarr 4.0.20 runs on .NET 6.0.13, out of
 support. Each moves with its next release, behind `chain-admin` and its own
 Forms sign-in until then.
 
-### 47. Dispatcharr's nginx is behind
-
-Dispatcharr 0.34.1's image carries Ubuntu's nginx 1.28.3-2ubuntu1.12.
-Ubuntu's next build adds the fixes for five of November's nginx advisories,
-in the mail proxy, HTTP/2, HTTP/3 and the resolver, none of which its
-configuration uses (`docker/nginx.conf` at v0.34.1). The image built here
-keeps upstream's packages apart from Redis's, so the fix arrives with
-upstream's next release. It sits behind `chain-admin` until then.
-
 ### 48. The stack has not run whole, on Podman or on the VM
 
 Each piece the move to Podman rests on ran in a Debian 13 test host, and
@@ -219,3 +210,12 @@ on Pascal against CUDA's has not been measured here, and its answers on the
 card not seen (item 5). It closes when trixie or its backports carry driver
 570 or newer and Ollama's CUDA runner keeps the card: `nvidia-smi` then
 names 570 or newer, and Ollama's log names CUDA.
+
+### 61. Audiobookshelf has met no Authentik
+
+Audiobookshelf ran on its pin with its account, library and settings as
+`make audiobooks` gives them, and its Authentik button led to Authentik's
+authorize address with its client's return (docs/records.md). No sign-in
+has completed through Authentik, in the browser or the phone apps, and no
+book Bookshelf filed has reached it. Each is first seen on the VM, where
+`make smoke` runs its checks daily.

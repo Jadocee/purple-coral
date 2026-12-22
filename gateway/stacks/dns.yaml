@@ -3,7 +3,7 @@ services:
     # Multi-arch, arm64 included. mvance/unbound stopped at 1.22.0 and only
     # ever published amd64, so it could not run on the Pi at all. FROM scratch:
     # no shell, and no zoneinfo, so TZ would do nothing here.
-    image: docker.io/klutchell/unbound:1.26.3@sha256:708f2bb58bf9e3939f01b2a56007fbf07a306b966188a651b783d9816135d1cc
+    image: docker.io/klutchell/unbound:1.26.3@sha256:327a63933b64ec218b1e5908904ea84ba49995a04fff3b867f7c17e6bc754856
     container_name: gw-unbound
     restart: unless-stopped
     volumes:
@@ -42,7 +42,7 @@ services:
       - SETUID
 
   adguardhome:
-    image: docker.io/adguard/adguardhome:v1.0.2@sha256:bf07bd1fcdc47c4b5878897442d77ff8ed103de9cbe65c6b1d868829bf86d152
+    image: docker.io/adguard/adguardhome:v1.0.3@sha256:3b4649c9b1488ba0f4aca57c9a054bf70af1d712d34accd061c7d6fb7e450eb5
     container_name: gw-adguardhome
     restart: unless-stopped
     depends_on:

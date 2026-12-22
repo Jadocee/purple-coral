@@ -62,6 +62,8 @@ Pi (PI_LAN_IP) ──► VM_PERSONAL_HOST:<port> ──► table inet personal, 
 
  personal_folio (internal): ghostfolio, ghostfolio-db, ghostfolio-cache.
  personal_apps (internal): actual, and the household job while it runs.
+ personal_ingress: the bills' calendar too, from a dynamic address, with
+   no egress at all.
  personal_gym (internal): opengym, and opengym-api at 172.29.6.10.
  personal_inbox (internal): inbox-zero, inbox-zero-db, inbox-zero-cache,
    inbox-zero-kv, inbox-zero-relay. inbox-zero and its relay are on
@@ -93,8 +95,8 @@ The eight rows are `PERSONAL_NETWORKS` in `scripts/lib.sh`, the fixed
 addresses `PERSONAL_FIXED` there, and the ports each app publishes on
 `VM_PERSONAL_HOST`, host to container, are Actual's 5006:5006, Ghostfolio's
 3333:3333, Wallos's 8282:80, linkding's 9090:9090, openGym's 8383:8080,
-Inbox Zero's 8484:3000, Nametag's 8585:3000 and openNutrition's
-8686:3000.
+Inbox Zero's 8484:3000, Nametag's 8585:3000, openNutrition's 8686:3000 and
+the bills' calendar's 8787:8080.
 
 ---
 
@@ -294,33 +296,38 @@ The contract, all of it:
   openNutrition while `nutrition` is.
   The router reserves `VM_PERSONAL_HOST`, 192.168.0.23 in the examples,
   outside its DHCP pool (the gateway's docs/05-router.md).
-- Each port the gateway routes to (5006, 3333, 8282, 9090, 8383, 8484, 8585
-  and 8686) is published here on `VM_PERSONAL_HOST`, in short syntax. Its
-  `personal.yaml.tmpl` has one router per service here, named for it:
-  `actual` at `budget.${DOMAIN}`, `ghostfolio` at `wealth.${DOMAIN}`,
-  `wallos` at `subs.${DOMAIN}`, `linkding` at `links.${DOMAIN}`, `opengym`
-  at `gym.${DOMAIN}`, `inbox-zero` at `inbox.${DOMAIN}`, `nametag` at
-  `circle.${DOMAIN}` and `opennutrition` at `nutrition.${DOMAIN}`, with
-  `opennutrition-integration` beside it. Each router's health check, and its
-  Uptime Kuma monitor keyed by the same name, asks the path the service's
-  healthcheck here asks, read from
+- Each port the gateway routes to (5006, 3333, 8282, 9090, 8383, 8484,
+  8585, 8686 and 8787) is published here on `VM_PERSONAL_HOST`, in short
+  syntax. Its `personal.yaml.tmpl` has one router per service here, named
+  for it: `actual` at `budget.${DOMAIN}`, `ghostfolio` at
+  `wealth.${DOMAIN}`, `wallos` at `subs.${DOMAIN}`, `linkding` at
+  `links.${DOMAIN}`, `opengym` at `gym.${DOMAIN}`, `inbox-zero` at
+  `inbox.${DOMAIN}`, `nametag` at `circle.${DOMAIN}` and `opennutrition` at
+  `nutrition.${DOMAIN}`, with `opennutrition-integration` beside it. Its
+  `personal-polled.yaml.tmpl` has `bills` at `bills.${DOMAIN}`, which
+  devices poll in the background, so it wakes no sleeping host. Each
+  router's health check, and its Uptime Kuma monitor keyed by the same
+  name, asks the path the service's healthcheck here asks, read from
   `http://127.0.0.1:<container port><path>`: `/health`, `/api/v1/health`,
-  `/health.php`, `/health`, `/api/health`, `/api/health`, `/api/health` and
-  `/api/v1/health`. Inbox Zero's webhooks and scheduled routes are refused
-  there, 418, as only its relay here calls them, and so are Nametag's
-  scheduled calls, which `scripts/circle.sh` makes on the VM, its billing
-  and its own password sign-up and reset. Ghostfolio's sign-in by security
-  token, its anonymous sign-up and the routes that issue a token are refused
-  there too, so its sign-in through Authentik is the one way to an account.
-  openNutrition's AI settings and its sign-in for another device are refused
-  there as well, as `AI_PROVIDER=none` here holds only until one save of the
-  first.
-- Every route but `opennutrition-integration` is on `chain-personal`,
-  chain-household's composition (security-headers, lan-only, compress,
-  authentik), and every application on it admits the group `personal` alone.
-  `opennutrition-integration` serves openNutrition's pairing redeem and
-  summary to openGym's web app on `chain-internal`, by their exact paths and
-  methods, for the origin `INTEGRATION_ORIGINS` names here. Every chain's
+  `/health.php`, `/health`, `/api/health`, `/api/health`, `/api/health`,
+  `/api/v1/health` and `/health`. Inbox Zero's webhooks and scheduled
+  routes are refused there, 418, as only its relay here calls them, and so
+  are Nametag's scheduled calls, which `scripts/circle.sh` makes on the VM,
+  its billing and its own password sign-up and reset. Ghostfolio's sign-in
+  by security token, its anonymous sign-up and the routes that issue a token
+  are refused there too, so its sign-in through Authentik is the one way to
+  an account. openNutrition's AI settings and its sign-in for another device
+  are refused there as well, as `AI_PROVIDER=none` here holds only until one
+  save of the first.
+- Every route but `opennutrition-integration` and `bills` is on
+  `chain-personal`, chain-household's composition (security-headers,
+  lan-only, compress, authentik), and every application on it admits the
+  group `personal` alone. `opennutrition-integration` serves openNutrition's
+  pairing redeem and summary to openGym's web app on `chain-internal`, by
+  their exact paths and methods, for the origin `INTEGRATION_ORIGINS` names
+  here. `bills` serves the calendar's one secret path on `chain-internal`,
+  as a phone's calendar passes no forward auth, and `bills-refused` answers
+  the rest of its host with Traefik's 418. Every chain's
   `security-headers` empties `CF-Connecting-IP`, which openNutrition's
   throttles would read first. Membership is given by hand in Authentik,
   never by an invitation, which lands in `jellyfin-users` or another group

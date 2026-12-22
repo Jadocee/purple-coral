@@ -1564,7 +1564,7 @@ with `WORK_SUBNET` set, the first answered for the work network. `make smoke`
 holds AdGuard to it daily. The latest run is in docs/records.md, under The
 topics of names files.
 
-**Why.** AdGuard v1.0.2's catalogue of 296 services holds no delivery service,
+**Why.** AdGuard v1.0.3's catalogue of 296 services holds no delivery service,
 and its `playstation` service refuses the whole of PSN, sign-in and the store
 among it. No maintained list of delivery services was found on 2026-12-14, and
 HaGeZi's native lists name no Sony host. A names file is the repository's own
@@ -3746,7 +3746,7 @@ Authentik, wherever a token was made. The other three routes make one. The
 anonymous sign-up, `POST /api/v1/user`, makes an account and hands back its
 token, and the two `access-token` routes issue an account a new one, its own
 and, for an administrator, any account's (`user.controller.ts` and
-`users.controller.ts` at 3.106.0). The administrator's route has been under
+`users.controller.ts` at 3.108.0). The administrator's route has been under
 `/api/v1/users/` since 3.96.0, and 3.106.0 removed the one under
 `/api/v1/user/` that the refusal named until 2026-12-18.
 Sign-up stays on in Ghostfolio, since its OpenID sign-in makes a partner's
@@ -4038,6 +4038,89 @@ returned elsewhere. An administrator group beyond `gateway-admins`: its members
 read every key Aurral holds. No sign-out page, or another client's: signing out
 of Aurral leaves Authentik's session unmentioned, and the next sign-in passes
 through it unasked.
+
+### Audiobookshelf is at `audiobooks.${DOMAIN}` on `chain-internal`, with `/init` refused (2026-12-22)
+
+`audiobookshelf`, Audiobookshelf's router at `audiobooks.${DOMAIN}`, is on
+`chain-internal` with no forward auth and forwards to
+`${VM_MEDIA_HOST}:13378`. `audiobookshelf-refused`, on Traefik's
+`noop@internal` and `chain-internal` at priority 500, answers 418 to `/init`,
+in any case and with or without a trailing slash. Uptime Kuma's
+`audiobookshelf` monitor asks Audiobookshelf's `/healthcheck` while
+`MEDIA_PROFILES` names `audiobooks`.
+
+**Why.** Audiobookshelf faces the household, as Jellyfin does. It signs people
+in itself, through Authentik or its one local account, and its phone apps reach
+it with its own tokens, which forward auth would refuse. Its `/init` makes a
+root account for whoever asks while it has none (`server/Server.js` at v3.0.0).
+The media VM makes that account on a one-off before Audiobookshelf serves, so no
+page here needs `/init`, and a database reset there never offers it through the
+gateway. Priority 500 keeps the refusal ahead of every other router on the
+host, `audiobookshelf-token` among them, whose rule is a single character
+shorter than its own, a margin any edit to either would undo.
+
+**What a naive change would break.** Dropping `audiobookshelf-refused`: a reset
+Audiobookshelf hands its root account to the first visitor. A rule without
+`(?i)` or the anchors: a spelling in another case reaches Audiobookshelf, or a
+path of its own that starts the same is refused. `make validate` walks refused
+spellings and Audiobookshelf's own pages, API and sign-in against the routers,
+and `make smoke` asks two spellings from the Pi.
+
+### Audiobookshelf's tokens in a query write no access log (2026-12-22)
+
+`audiobookshelf-token` takes every request at `audiobooks.${DOMAIN}` with
+`token` in its query, `QueryRegexp` on that key with any value, for the same
+service and chains as `audiobookshelf`, and writes no access log. Uptime Kuma's
+`audiobookshelf` monitor names both routers.
+
+**Why.** Audiobookshelf's web client and phone apps put the session's token in
+the query of each cover, file and stream they fetch, as `?token=`, which it
+reads beside a bearer header (`server/Auth.js` at v3.0.0). A token signs in as
+its account for an hour, or for an API key's whole life, so an access log would
+hold one for each cover and stream, in the log, its archive and Vector's
+archive on the Pi, where only the off-box copy blanks it. A bearer header is no
+risk there, as the log keeps no header but `User-Agent`. Traefik reads the query as Go does, the key decoded and in its
+own case, and so does Audiobookshelf, so a key spelt otherwise is no token to
+either and is logged and refused 401 as any other request.
+
+**What a naive change would break.** Folding `audiobookshelf-token` into
+`audiobookshelf`, or giving it an access log: every listener's token lands in
+the log and its archives on the Pi. A rule on the key in another case: the
+tokens are logged again. `make validate` sends requests with a token in their
+query, an empty one among them, to `audiobookshelf-token` alone and every other
+request to `audiobookshelf`. It fails the router with an access log.
+
+### Audiobookshelf signs in through its own OpenID client (2026-12-22)
+
+`access.yaml` declares the client `audiobookshelf`: confidential, the redirect
+URIs `https://audiobooks.${DOMAIN}/auth/openid/callback` and
+`https://audiobooks.${DOMAIN}/auth/openid/mobile-redirect` matched strictly, the
+`openid`, `profile` and `audiobookshelf_role` scopes and
+`AUDIOBOOKSHELF_OIDC_CLIENT_SECRET`, derived from `MEDIA_SSO_SEED`. Its profile
+scope is Jellyfin's, so `preferred_username` is `sso-<username>`. The scope
+`audiobookshelf_role` gives `gateway-admins` the role `admin` and the media
+groups, `jellyfin-users` and `jellyfin-admins`, the role `user`. Anyone else
+gets none. Its application, in the Media group, is bound to the same three
+groups.
+
+**Why.** Audiobookshelf makes an account at its first sign-in under
+`preferred_username`, and finds it after that by its subject alone, as the media
+VM sets it. Jellyfin's scope keeps every such name apart from the local account,
+which may not begin `sso-`. It reads its role from the claim it is told at each
+sign-in and takes the highest of `admin`, `user` and `guest`. It turns away an
+account given none (`server/auth/OidcAuthStrategy.js` at v3.0.0), so the groups
+decide who administers it. Its phone apps return through
+`/auth/openid/mobile-redirect`, which hands the code on to the app, with PKCE.
+It needs no address, so it gets no e-mail scope. `make validate` compares the
+client with the media VM's Audiobookshelf: the ID and secret, the application
+`scripts/audiobookshelf.sh` names, the claim it reads and the two return
+addresses.
+
+**What a naive change would break.** The role scope dropped: Audiobookshelf
+turns everyone away. `admin` for the media groups: every listener
+administers it. A third redirect URI: a code could be returned elsewhere. The
+application renamed alone: the issuer Audiobookshelf asks for is no longer
+Authentik's, and every sign-in fails.
 
 ### The personal apps sign in through OpenID clients of their own (2026-12-02)
 
@@ -5766,7 +5849,9 @@ hosted elsewhere takes the same URL.
 The ping means healthy, not powered. `heartbeat.sh` sends it only while AdGuard
 answers keepalived's rewrite probe and Unbound its TTL-0 record on
 `${PI_LAN_IP}:53`, Traefik answers HTTPS on `:443`, both bouncers pulled within
-two minutes and Kuma stored a check within five. Kuma publishes no port, so the
+two minutes and Kuma stored a check within five, and, while `ALERT_URL` is the
+Pi's own ntfy, ntfy answers its health check at its address on `gw_edge`
+(Alerts go to the Pi's own ntfy). Kuma publishes no port, so the
 last is read from its SQLite database, whose newest `heartbeat` row every check
 writes (`server/model/monitor.js`), through no link Kuma could put in its
 volume (Root opens the containers' volumes without following a link).
@@ -6053,6 +6138,44 @@ already asked for a second factor before Kuma is reached.
 
 **What a naive change would break.** Turning Kuma's own two-factor on fails
 every monitors step and every smoke test at the login.
+
+### Alerts go to the Pi's own ntfy (2026-12-22)
+
+The Pi runs ntfy, at `ntfy.${DOMAIN}` on `chain-internal`, and setup's ntfy
+step, which `make reload` repeats, points an empty `ALERT_URL` and
+`HOUSEHOLD_ALERT_URL` at it, `https://estate:<NTFY_PASSWORD>@ntfy.<domain>/`
+then `alerts` or `household`. Two accounts, `estate` to publish and `reader`
+to read, are provisioned at each start from bcrypt hashes ntfy makes of the
+passwords it is handed as files (`config/static/ntfy/start.sh`), and every
+other account and topic is refused. Uptime Kuma posts to it on `gw_edge` with
+a Basic header. Proxmox keeps the user part as a secret and sends the same
+header. iPhones are woken through `NTFY_UPSTREAM`, which is told a message's
+ID and a hash of its topic's URL alone.
+
+**Why.** Every alert went to ntfy.sh, a third party, and the household's rent
+notices left their amounts out for that reason. A failure's text names units,
+hosts and the age of backups, and a notice names what is owed. On the Pi, each
+stays in the house, and the rent book can say what it knows
+(personal/docs/decisions.md). ntfy is one small Go binary the phones' apps
+already speak, and it needs no database server. Its own accounts work with apps
+that cannot pass Authentik's forward auth. The password rides in the URL's user
+part because every sender already takes a URL: curl and Proxmox turn it into a
+header, and only Kuma needs it moved into one.
+
+**What a naive change would break.** A token in `?auth=`, which ntfy's
+documentation offers, lands in Traefik's access log, which keeps the query
+whole and which Vector ships. A route on `chain-admin` locks the phones out,
+as their apps cannot pass Authentik. Hashes written into `.env` or the
+rendered `server.yml` make a password change a two-step edit that drifts, and
+put a credential in a file the config renderer and its readers share. Kuma
+posting to `ntfy.<domain>` fails: its containers resolve no name under
+`DOMAIN`, and through Traefik it would arrive from `gw_edge`, which
+`lan-only` refuses. The standby's `ALERT_URL` on the Pi is an alert that the
+Pi has stopped sent to the Pi, and the Pi refuses the standby on every route
+under `DOMAIN` besides, so the standby's `make validate` fails one under
+`DOMAIN`. Without the heartbeat's probe a stopped ntfy is silent, since every
+alert of it would go through it. Without `NTFY_UPSTREAM` an iPhone shows
+nothing until its app is opened.
 
 ## The admin dashboard
 
@@ -7551,6 +7674,35 @@ connection to it, happens to be open. systemd's default start limit on
 wake until the next boot. A refusal left unread keeps the alarm set and, under
 suspend, the media VM shut down until the host next boots.
 
+### A route devices poll wakes nothing (2026-12-22)
+
+`config/templates/traefik/dynamic/personal-polled.yaml.tmpl` holds the
+personal VM's routes that the household's devices poll in the background:
+the bills' calendar, `bills` at `bills.${DOMAIN}`, alone for now. It is not
+one of the guests' files, so `make validate` holds its routes to carrying no
+`wake`, and the waker counts none of their requests. While the host sleeps,
+such a route answers 503 once its health check has failed. The calendar's
+rule passes its one secret path on `chain-internal` and writes no access log
+(personal/docs/decisions.md, The bills).
+
+**Why.**
+
+- A phone refreshes a subscribed calendar every few hours, and overnight on
+  its charger above all. Counted, those refreshes would keep the host up
+  through the quiet hours. With `wake`, each would boot a sleeping host for
+  a file that changes once a morning.
+- Nobody waits on a background refresh. A calendar that cannot refresh keeps
+  the events it has, and the next refresh after the hours brings the
+  morning's.
+- A file of its own makes that structural: the waker's list of files and
+  the check's guests stay one list, with no exception kept in two places.
+  The comparison with personal/ reads every template named for the VM, so
+  its ports are still checked.
+
+**What a naive change would break.** The route in `personal.yaml.tmpl` keeps
+the host up all night, or wakes it at each refresh. A route someone waits
+on, a page or an app's own sync, in this file never wakes the host for them.
+
 ### Wi-Fi and Bluetooth off on the Proxmox host (2026-12-14)
 
 `scripts/proxmox-host.sh` writes `/etc/modprobe.d/selfhost-radios.conf`, which
@@ -7594,6 +7746,52 @@ which then fails on the symbols `cfg80211` never gave it, at every boot. The
 file deleted by hand brings the drivers back at the next boot but not the
 radios, which systemd-rfkill restores blocked. `--radios on` clears its saved
 blocks as well.
+
+### The Proxmox host's disks warn through root's mail (2026-12-22)
+
+`scripts/proxmox-host.sh` starts smartd on a file of its own,
+`/etc/smartmontools/selfhost.conf`, by a drop-in for `smartmontools.service`,
+with a short self-test of every disk daily and a long one monthly. It installs
+`bsd-mailx` where `/usr/bin/mail` is missing, and adds `selfhost-disks`, an
+hourly check of the thin pools and filesystems that mails root
+(docs/08-proxmox.md §15).
+
+**Why.**
+
+- **One way out.** Proxmox hands root's mail to its notifications, which the
+  script already sends to `ALERT_URL` (docs/08-proxmox.md §9). smartd mails
+  root already, so the disks' warnings take the way every other notification
+  of the host takes, and a test of one is a test of all.
+- **smartd's mail went nowhere.** Proxmox's smartd sends its warning by
+  `/usr/bin/mail`, from `/etc/smartmontools/run.d/10mail`, and nothing in
+  Proxmox VE 9 installs it: pve-manager 9.3.1 depends on postfix and on no mail
+  client. Without it smartd logs that it cannot, and nobody is told.
+- **A file of its own.** `/etc/smartd.conf` is a conffile of Proxmox's
+  smartmontools, 7.5-pve2. An edit would stop each upgrade that changes it to
+  ask, and keeping the edit would keep Proxmox's next change out. The drop-in
+  keeps `$smartd_opts`, which `/etc/default/smartmontools` sets.
+- **Self-tests.** smartd's checks read what a disk says of itself, and a bad
+  sector that nothing reads stays unknown until a guest needs it. A long test
+  reads every sector once a month, and a short one each day tests the rest.
+  13:00 keeps them clear of the quiet hours most homes would choose, and smartd
+  runs a test that the host or the disk slept through once it wakes.
+- **The quiet hours wait for a self-test.** A power-off or a suspend ends one
+  unfinished, and a long test of a large HDD takes most of a day, so a test
+  that always met the night would never finish.
+- **Pools and filesystems, hourly.** Proxmox warns of neither, and LVM's own
+  monitor writes a filling pool's warning to the journal alone. A full thin
+  pool fails every write of every guest disk on it, so an hour's notice
+  matters, and a daily reminder keeps it in view without one each hour.
+- **A test at the first run.** One mail shows the whole way works, from `mail`
+  through postfix and root's forward to the notification target.
+
+**What a naive change would break.** `-n standby` dropped wakes a sleeping disk
+at each check, every 30 minutes, and without its `,48` a disk that sleeps all
+day goes unasked for days. `/etc/smartd.conf` edited in place makes each
+upgrade that changes it ask. The self-test hold taken out of selfhost-quiet
+leaves a long test that meets the night never finishing. A check that compares
+each run's percentages, not which limits are passed, mails hourly while a pool
+fills.
 
 ## The house's network
 

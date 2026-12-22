@@ -281,8 +281,8 @@ fi
 # docs/02-networking.md's coverage matrix depend on that rewrite, and without it
 # a fresh install resolves every internal name publicly and looks healthy.
 #
-# Until its setup wizard is done AdGuard runs no DNS server at all (v1.0.2
-# internal/home/home.go L903-L912), so every lookup here would fail for that one
+# Until its setup wizard is done AdGuard runs no DNS server at all (v1.0.3
+# internal/home/home.go L912-L921), so every lookup here would fail for that one
 # reason, each with a different wrong diagnosis. Its install API answers 200 in
 # exactly that state, so it is asked first. dig prints its own errors on stdout,
 # so only address lines count as answers (ask, above).
@@ -904,6 +904,26 @@ elif need curl; then
     pass "Traefik refuses Aurral's onboarding at music.${DOMAIN} in any case (418, asked from ${PI_LAN_IP})"
   else
     bad "music.${DOMAIN} answered ${au_wrong[*]}, not Traefik's 418: aurral-refused is not loaded, or not ahead of Aurral's route"
+  fi
+fi
+
+# Audiobookshelf's /init, which makes a root account for whoever asks while it
+# has none, is Traefik's to answer, 418 from audiobookshelf-refused, whatever
+# its case and whether or not Audiobookshelf runs: the media VM makes that
+# account on a one-off that publishes no port, before it serves anyone.
+if [[ -z "${VM_MEDIA_HOST:-}" ]]; then
+  skip "Audiobookshelf's refused /init: VM_MEDIA_HOST is empty, so no media route is rendered"
+elif need curl; then
+  ab_wrong=()
+  for ab_path in /init /INIT/; do
+    code="$(http 8 -k --resolve "audiobooks.${DOMAIN}:443:${PI_LAN_IP}" -X POST -H 'Content-Type: application/json' \
+      -d '{}' "https://audiobooks.${DOMAIN}${ab_path}")"
+    [[ "${code}" == 418 ]] || ab_wrong+=("POST ${ab_path} -> ${code}")
+  done
+  if (( ${#ab_wrong[@]} == 0 )); then
+    pass "Traefik refuses Audiobookshelf's /init at audiobooks.${DOMAIN} in any case (418, asked from ${PI_LAN_IP})"
+  else
+    bad "audiobooks.${DOMAIN} answered ${ab_wrong[*]}, not Traefik's 418: audiobookshelf-refused is not loaded, or not ahead of Audiobookshelf's routes"
   fi
 fi
 

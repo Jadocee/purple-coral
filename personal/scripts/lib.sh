@@ -351,7 +351,7 @@ PERSONAL_NAMED=(
 # in COMPOSE_PROFILES, where a typo starts nothing and says nothing, and holds
 # the invariants to the model with all of these on.
 # shellcheck disable=SC2034  # read by validate.sh
-KNOWN_PROFILES="gym inbox circle nutrition jobs"
+KNOWN_PROFILES="gym inbox circle nutrition bills jobs"
 
 # The profiles whose services are never started by `up`: each is a one-shot
 # that scripts/household.sh and its timer run once each time, as the
@@ -386,7 +386,7 @@ PERSONAL_DATABASES=(
 # every profile on.
 personal_dirs() {
   local app
-  for app in actual ghostfolio-db wallos wallos/db wallos/logos opengym household household/feeds; do
+  for app in actual ghostfolio-db wallos wallos/db wallos/logos opengym household household/feeds household/calendar; do
     printf '%s\n' "${CONFIG_ROOT}/${app}"
   done
   if profile_on inbox; then printf '%s\n' "${CONFIG_ROOT}/inbox-zero-db"; fi

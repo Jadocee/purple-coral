@@ -288,7 +288,7 @@ if probe media_apps "wget -q -T 5 -O /dev/null http://sonarr:8989/ping"; then
   if profile_on iptv; then
     # Every server post-rules.txt refuses for it: each listens on every
     # interface of the namespace (docker/uwsgi.modular.ini at Dispatcharr
-    # v0.34.1, and the postgres and valkey images' own settings).
+    # v0.35.0, and the postgres and valkey images' own settings).
     for server in Postgres:5432 uWSGI:5656 Valkey:6379 Daphne:8001; do
       probe media_apps "nc -z -w 5 dispatcharr ${server#*:}" \
         && bad "Dispatcharr's ${server%:*} answers on media_apps (${server#*:}): post-rules.txt does not refuse it, or gluetun did not apply the file" \
@@ -537,7 +537,7 @@ if profile_on tdarr; then
 fi
 
 # autobrr's onboarding makes its one account for whoever opens it first
-# (internal/http/auth.go at v1.93.0). autobrr-account.sh makes it first, and
+# (internal/http/auth.go at v1.94.0). autobrr-account.sh makes it first, and
 # then the key, each scope of which a read here proves.
 if profile_on autobrr; then
   autobrr_onboard="$(curl -s -m 10 -w ' %{http_code}' "http://${VM_MEDIA_HOST}:7474/api/auth/onboard")" || autobrr_onboard=""
@@ -600,6 +600,36 @@ if profile_on aurral; then
   else
     bad "Aurral differs from what aurral.sh gives it:"
     grep -v '^OK' <<<"${aurral_out}" | sed 's/^/      /'
+  fi
+fi
+
+# Audiobookshelf's /init makes a root account for whoever asks first while it
+# has none (server/Server.js at v3.0.0). audiobookshelf.sh makes it on a
+# one-off before Audiobookshelf serves, and the gateway refuses /init to
+# everyone. Its web client serves at the root of its host, as its image is
+# built (images/audiobookshelf). Its sign-in, its covers and its library are
+# as audiobookshelf.sh gives them, its Authentik button followed to Authentik.
+if profile_on audiobooks; then
+  abs_status="$(curl -s -m 10 "http://${VM_MEDIA_HOST}:13378/status")" || abs_status=""
+  case "${abs_status}" in
+    *'"isInit":true'*) pass "Audiobookshelf has its root account, so /init makes no other" ;;
+    *'"isInit":false'*) bad "Audiobookshelf has no root account, so /init makes one for whoever asks first: sudo make up makes it before Audiobookshelf serves" ;;
+    *) bad "Audiobookshelf did not answer /status at ${VM_MEDIA_HOST}:13378: ${abs_status:-no answer}" ;;
+  esac
+  abs_home="$(curl -s -m 10 -o /dev/null -w '%{redirect_url}' "http://${VM_MEDIA_HOST}:13378/")" || abs_home=""
+  if [[ "${abs_home%%\?*}" == "http://${VM_MEDIA_HOST}:13378/login" ]]; then
+    pass "Audiobookshelf's web client serves at the root of its host"
+  else
+    bad "Audiobookshelf's home leads to ${abs_home:-nowhere}, not /login: it runs an image not built from images/audiobookshelf: make build, then make up"
+  fi
+  if abs_out="$("${ROOT}/scripts/audiobookshelf.sh" --check 2>&1)"; then
+    pass "Audiobookshelf's sign-in, covers and library are as audiobookshelf.sh gives them, $(grep -c '^OK' <<<"${abs_out}") checks"
+    while IFS= read -r line; do
+      note "${line#note  }"
+    done < <(grep '^note ' <<<"${abs_out}")
+  else
+    bad "Audiobookshelf differs from what audiobookshelf.sh gives it:"
+    grep -v '^OK' <<<"${abs_out}" | sed 's/^/      /'
   fi
 fi
 

@@ -103,7 +103,7 @@ def changed(noun, done, gone):
     parts += ["removed the %s%s %s" % (noun, "s" if len(gone) > 1 else "", listed(gone))] if gone else []
     return "; ".join(parts)
 
-# What this script can converge, from Homarr's own definitions at v2.16.0: the
+# What this script can converge, from Homarr's own definitions at v2.17.1: the
 # integration kinds whose one secret is an API key (packages/definitions/src/
 # integration.ts, secretKinds), and the widgets, each with the kinds it takes,
 # whether it refuses to save without one, and how many it takes at most
@@ -142,7 +142,7 @@ LATER = {"BAZARR_API_KEY": "make firstrun adopts Bazarr's from its settings",
 # other field is held to them. The analytics identity is Homarr's own, which
 # no call sets, and so is the last release an administrator was shown as new,
 # which with NO_EXTERNAL_CONNECTION Homarr never learns of
-# (packages/request-handler/src/update-checker.ts at v2.16.0).
+# (packages/request-handler/src/update-checker.ts at v2.17.1).
 DEFAULTS = {"analytics": {"enableGeneral": True},
             "crawlingAndIndexing": {"noIndex": True, "noFollow": True, "noTranslate": True, "noSiteLinksSearchBox": False},
             "board": {"homeBoardId": None, "mobileHomeBoardId": None, "enableStatusByDefault": True, "forceDisableStatus": False},
@@ -217,15 +217,15 @@ def image_type(data):
 
 # What Homarr's sanitiser keeps of an SVG as it serves it: DOMPurify's svg and
 # svgFilters profiles (apps/nextjs/src/app/api/user-medias/[id]/route.ts at
-# v2.16.0, dompurify 3.4.17 as its image ships it, src/tags.ts, the same as
-# at 3.4.11). Every other element goes, <use> among them, which
-# Illustrator's symbols, Figma's image fills and cairo's glyphs draw through,
-# and a banner drawn so comes out an empty box.
+# v2.17.1, dompurify 3.5.1 as its image ships it, src/tags.ts, which drops
+# four attribute names 3.4.17 listed as elements). Every other element goes,
+# <use> among them, which Illustrator's symbols, Figma's image fills and
+# cairo's glyphs draw through, and a banner drawn so comes out an empty box.
 SVG_NS = "{http://www.w3.org/2000/svg}"
 SVG_KEPT = {n.lower() for n in (
     "svg a altglyph altglyphdef altglyphitem animatecolor animatemotion animatetransform circle clippath defs desc ellipse"
-    " enterkeyhint exportparts filter font g glyph glyphref hkern image inputmode line lineargradient marker mask metadata"
-    " mpath part path pattern polygon polyline radialgradient rect stop style switch symbol text textpath title tref tspan"
+    " filter font g glyph glyphref hkern image line lineargradient marker mask metadata"
+    " mpath path pattern polygon polyline radialgradient rect stop style switch symbol text textpath title tref tspan"
     " view vkern feBlend feColorMatrix feComponentTransfer feComposite feConvolveMatrix feDiffuseLighting"
     " feDisplacementMap feDistantLight feDropShadow feFlood feFuncA feFuncB feFuncG feFuncR feGaussianBlur feImage feMerge"
     " feMergeNode feMorphology feOffset fePointLight feSpecularLighting feSpotLight feTile feTurbulence").split()}
@@ -248,7 +248,7 @@ def svg_elements(data):
     return counted, None
 
 # And of their attributes, those the same profiles name, DOMPurify's svg and
-# xml lists (src/attrs.ts at 3.4.17), matched by their names in lower case,
+# xml lists (src/attrs.ts at 3.5.1), matched by their names in lower case,
 # with any data- or aria- attribute (src/regexp.ts). Every other goes: fr,
 # a radial gradient's focal radius, among them, and a drawing that rests on
 # one comes out otherwise. One in a namespace but xlink's or xml's,
@@ -404,7 +404,7 @@ def load():
 
     # The custom CSS lives in its own file beside the declaration, read as it
     # is but for a byte-order mark, which would void its first rule. Homarr
-    # keeps 16,384 characters (packages/validation/src/theme.ts at v2.16.0)
+    # keeps 16,384 characters (packages/validation/src/theme.ts at v2.17.1)
     # and puts the text in a <style>.
     css = None
     if "css" in top:
@@ -777,7 +777,7 @@ def load():
                         place[layout] = [x + n % per * w, y + n // per * h, w, h]
                     # From v2.9.0 an app opens by openIn, and a save rewrites
                     # the openInNewTab before it, which would differ at every
-                    # run (packages/validation/src/app-model.ts at v2.16.0).
+                    # run (packages/validation/src/app-model.ts at v2.17.1).
                     items.append(dict({"id": "%s-app-%s" % (name, a), "kind": "app", "app": a, "integrations": [],
                                        "options": {"openIn": "newTab", "pingEnabled": bool(out["apps"][a]["pingUrl"])}}, **place))
             for key, w in (b.get("widgets") or {}).items():
@@ -1002,7 +1002,7 @@ def bootstrap():
         api.m("apiKeys.delete", {"apiKeyId": key["id"]})
     # A key that writes, as the converge does. From v2.11 the call takes an
     # object or nothing, and refuses the null a call without one sends
-    # (packages/api/src/router/apiKeys.ts at v2.16.0). Before, it took none.
+    # (packages/api/src/router/apiKeys.ts at v2.17.1). Before, it took none.
     key = (api.m("apiKeys.create", {"readOnly": False}) or {}).get("apiKey", "")
     if not re.fullmatch(r"[0-9a-f]{8}\.[0-9a-f]{48}", key):
         fail("Homarr made no API key of the form it should")
@@ -1127,7 +1127,7 @@ def header_part(api, want):
         fail("config/static/homarr/%s changed while homarr.sh read it: make dashboard again" % want["file"])
         return None, []
     # Each file uploaded, as {id, url} from v2.9.0, its ID alone before
-    # (packages/api/src/router/medias/media-router.ts at v2.16.0).
+    # (packages/api/src/router/medias/media-router.ts at v2.17.1).
     ids = api.upload(want["media"], want["type"], content) or []
     made = ids[0]["id"] if len(ids) == 1 and isinstance(ids[0], dict) and isinstance(ids[0].get("id"), str) else ""
     # The ID goes into the CSS, so it must be what createId makes.
@@ -1198,7 +1198,7 @@ def jobs_part(api):
 
 # Homarr seeds its assistant at every start that finds none, on and asking
 # Homarr's own hosted provider at homarr.dev, whatever NO_EXTERNAL_CONNECTION
-# says (packages/db/migrations/seed.ts at v2.16.0), and every signed-in user is
+# says (packages/db/migrations/seed.ts at v2.17.1), and every signed-in user is
 # then offered a chat that would send what they can read there. Nothing here
 # declares one. clearCredentials turns it off without asking the provider
 # anything, as updateConfiguration would (packages/api/src/router/assistant.ts).
@@ -1215,7 +1215,7 @@ def assistant_part(api):
 
 def widgets_part(api):
     # Homarr seeds its sample custom widgets by id and puts back any that is
-    # missing at each start (seedDefaultCustomWidgetsAsync at v2.16.0). A copy
+    # missing at each start (seedDefaultCustomWidgetsAsync at v2.17.1). A copy
     # stored by upstream's image names jsDelivr, so it is removed, and the
     # next start seeds it again from the image built here, its addresses
     # Homarr's own (images/homarr). One someone made that names jsDelivr is

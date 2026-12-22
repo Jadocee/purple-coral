@@ -210,9 +210,9 @@ backup_lock() {
 # limit. The dynamic range leaves the bottom of each subnet for fixed
 # addresses, so no container Podman addresses itself can inherit one: the
 # firewall's Authentik exceptions are keyed on Jellyfin's 172.30.1.96,
-# Aurral's 172.30.1.97 and Homarr's and qui's 172.30.2.75 and .76. Each
-# service on media_apps holds one there too, the address the stacks'
-# extra_hosts give its name.
+# Aurral's 172.30.1.97, Audiobookshelf's 172.30.1.98 and Homarr's and qui's
+# 172.30.2.75 and .76. Each service on media_apps holds one there too, the
+# address the stacks' extra_hosts give its name.
 #
 # None has a name service. Podman's, aardvark-dns, answers on an internal
 # network for its containers alone, and NXDOMAIN for any other name, which
@@ -248,7 +248,7 @@ MEDIA_TUNNELLED=(qbittorrent sabnzbd slskd prowlarr flaresolverr sonarr radarr l
 # the invariants to the model with all of these on. homarr.sh refuses a
 # declared entry whose profile is not here.
 # shellcheck disable=SC2034  # read by validate.sh and homarr.sh
-KNOWN_PROFILES="flaresolverr subtitles requests unpack declutter music books autobrr stats profilarr tdarr iptv janitorr homarr logs qui usenet soulseek aurral ollama"
+KNOWN_PROFILES="flaresolverr subtitles requests unpack declutter music books autobrr stats profilarr tdarr iptv janitorr homarr logs qui usenet soulseek aurral ollama audiobooks"
 
 # What qBittorrent.conf would not keep in QBITTORRENT_USER as written, as a
 # Python pattern. seed.sh says why. Here so that validate.sh, the gate, refuses
@@ -275,7 +275,8 @@ media_dirs() {
   for app in qbittorrent sabnzbd slskd soularr prowlarr sonarr radarr lidarr \
              bookshelf bazarr autobrr dispatcharr jellyfin seerr homarr profilarr qui \
              decluttarr/logs janitorr/logs tdarr/server tdarr/configs tdarr/logs \
-             jellystat-db aurral ollama rendered/decluttarr rendered/unpackerr \
+             jellystat-db aurral audiobookshelf/config audiobookshelf/metadata ollama \
+             rendered/decluttarr rendered/unpackerr \
              rendered/janitorr rendered/slskd rendered/soularr; do
     printf '%s\n' "${CONFIG_ROOT}/${app}"
   done

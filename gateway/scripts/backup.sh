@@ -89,6 +89,9 @@ OUT_MOUNT="type=bind,\"src=${OUT//\"/\"\"}\",dst=/backup"
 # declared in config/templates/uptime-kuma, and on an empty volume the monitors
 # step of make reload makes the admin account and every monitor again. What
 # is lost is their history, and any monitor made by hand in Kuma's UI.
+#
+# So is gw_ntfy: its two accounts are made again from .env at its start, and
+# what is lost is the last 72 hours of messages, already on the phones.
 VOLUMES=(
   gw_traefik_acme
   gw_adguard_conf

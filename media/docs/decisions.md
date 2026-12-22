@@ -318,7 +318,7 @@ default role opens every route the file does not name.
 **Why.** gluetun admits its container networks on every port. Dispatcharr's
 Postgres and Valkey listen on every interface of the namespace, as their
 images set them, and so do its uWSGI and Daphne (`docker/uwsgi.modular.ini`
-at v0.34.1), which nginx otherwise stands in front of. FlareSolverr is an
+at v0.35.0), which nginx otherwise stands in front of. FlareSolverr is an
 unauthenticated browser. Their only clients are on loopback.
 
 **What a naive change would break.** Without them, any container on
@@ -1326,7 +1326,7 @@ for the download side, or a writable one for Jellyfin, hands it the library.
 Dispatcharr's only mount of `DATA_ROOT`, and is in no backup.
 
 **Why.** Dispatcharr records to `/data/recordings`, fixed
-(`apps/channels/tasks.py` at v0.34.1), inside the config tree it mounts at
+(`apps/channels/tasks.py` at v0.35.0), inside the config tree it mounts at
 `/data`, which is `CONFIG_ROOT` on the 64 GiB OS disk: a long recording
 could fill the disk every database and the system share. Its init makes and
 owns `/data/recordings` like its other data directories, and allows any of
@@ -2059,10 +2059,10 @@ whenever the SSO pin moves, on the very version `sso` replaces (section 8).
 
 ## Homarr
 
-### Homarr v2.16.0, rebuilt here without jsDelivr (2026-12-06)
+### Homarr v2.17.1, rebuilt here without jsDelivr (2026-12-22)
 
-`media-homarr:v2.16.0`, built from `images/homarr` over
-`ghcr.io/homarr-labs/homarr:v2.16.0`, which is pinned by tag and digest.
+`media-homarr:v2.17.1`, built from `images/homarr` over
+`ghcr.io/homarr-labs/homarr:v2.17.1`, which is pinned by tag and digest.
 `setup.sh`'s stack step and `make build` build it in under 30 seconds, and
 it is never pulled.
 
@@ -2127,7 +2127,7 @@ and its dump is `valkey.rdb`.
 **Why.** The estate runs Valkey in Redis's place, as Dispatcharr's cache
 here and the personal VM do. Homarr's image copies Redis's binaries in from
 the redis image and `run.sh` starts the server unless `REDIS_IS_EXTERNAL` is
-set (Dockerfile and `scripts/run.sh` at v2.16.0), so the swap keeps one
+set (Dockerfile and `scripts/run.sh` at v2.17.1), so the swap keeps one
 process, the same protected mode and the same directory. Homarr asks only
 what Valkey serves: strings, lists, publish and subscribe, transactions and
 scripts through `redis.call` (`packages/redis/src/lib/channel.ts`).
@@ -2521,7 +2521,7 @@ element and attribute outside the profiles' lists and writes what is left
 back as HTML. A banner drawn through `<use>`, as Illustrator's symbols,
 Figma's image fills and cairo's glyphs are, comes out as the empty fallback
 box, which a check of the Content-Type alone passes. The lists in
-`homarr.sh` are DOMPurify 3.4.17's, which Homarr v2.16.0's image ships, and
+`homarr.sh` are DOMPurify 3.5.1's, which Homarr v2.17.1's image ships, and
 refuse such a file before anything is uploaded.
 
 What is served is judged as well, because two files the lists pass came out
@@ -2696,7 +2696,7 @@ container beside Homarr.
 SABnzbd is an integration by its API key, on boards `gateway-admins` alone
 view, and slskd has its tile and status alone.
 
-**Why.** Homarr v2.16.0 tests an slskd integration's key on slskd's
+**Why.** Homarr v2.17.1 tests an slskd integration's key on slskd's
 `/api/v0/server`, which slskd 0.26.2 answers for an administrator's key
 alone (403 for a readwrite or readonly key, section 8), and a dashboard
 holds no administrator's key. SABnzbd's key runs its whole queue, so it goes
@@ -2724,7 +2724,7 @@ first Jellyfin administrator to sign in its owner (`server/routes/auth.ts` at
 v3.5.2). Jellystat sets its account and its Jellyfin for whoever asks first
 while either is missing (`backend/routes/auth.js` at 1.1.12), and Dispatcharr
 makes its first administrator for whoever opens it first
-(`apps/accounts/api_views.py` at v0.34.1). Left to a person, each was a race
+(`apps/accounts/api_views.py` at v0.35.0). Left to a person, each was a race
 the install could lose. Seerr's setup signs in to a running Jellyfin as its
 administrator, and Jellystat's needs Jellyfin's key, so neither can be made
 before the app serves, as autobrr's and qui's are. The step follows the
@@ -2739,7 +2739,7 @@ as typed. Tdarr's libraries carry every setting its page gives a new library
 at 3.14.00 (`static/js/main.*.js`), which neither scan nor watch the folder,
 so nothing is transcoded until the household chooses each library's plugins or
 flow and scans it. Dispatcharr takes three sign-ins a minute from one address,
-every attempt counted (its `login` rate in `settings.py` at v0.34.1), so a
+every attempt counted (its `login` rate in `settings.py` at v0.35.0), so a
 call it refuses with 429 waits once for the time Dispatcharr names, at most 65
 seconds.
 
@@ -2791,7 +2791,7 @@ postgres image's initdb trusts loopback, and Valkey's protected mode admits
 it. So the cluster is made with `--auth-host=scram-sha-256`, its socket
 alone trusted, which only its own container has, and Valkey starts with
 `--requirepass`. Dispatcharr gives both passwords from its environment
-(`dispatcharr/settings.py` and `core/redis_connection.py` at v0.34.1).
+(`dispatcharr/settings.py` and `core/redis_connection.py` at v0.35.0).
 `make smoke` connects to each on loopback without its password and wants a
 refusal.
 
@@ -2803,11 +2803,11 @@ next start, but Postgres takes one only at initdb: a changed
 `DISPATCHARR_DB_PASSWORD` must be set on the role as well, or Dispatcharr is
 refused.
 
-### Dispatcharr 0.34.1, pinned by tag and digest (2026-11-19)
+### Dispatcharr 0.35.0, pinned by tag and digest (2026-12-22)
 
 GHCR's image, not the dated builds Docker Hub carries beside it.
 
-**Why.** It was read at its tag, commit 7448c4ad, and what this stack relies
+**Why.** It was read at its tag, commit 6e9e7420, and what this stack relies
 on holds there: the password default and the migration under `set -e`
 (`docker/entrypoint.sh`), the servers' binds (`docker/uwsgi.modular.ini`),
 the Celery container's start (`docker/entrypoint.celery.sh`) and
@@ -2822,7 +2822,8 @@ administrators.
 address is the `X-Forwarded-For` it reports, which a client's own
 `X-Real-IP` does not override, and the Pi's Traefik replaces any
 `X-Forwarded-For` a client sends. Each migration has a reverse, though
-0041's fails on a stream URL longer than the old limit.
+0041's fails on a stream URL longer than the old limit, and the guide's
+0029 leaves the dates it made compact as they are.
 
 **What a naive change would break.** Turning on its Reverse Proxy Auth, off
 by default: with `DISPATCHARR_TRUSTED_PROXIES` naming the Pi, it signs in
@@ -2843,7 +2844,7 @@ Valkey. No image is built here for it.
 
 **Why.** The all-in-one image ran PostgreSQL 17 from Postgres's own
 repository, started by `pg_ctl` with upstream's settings
-(`docker/init/02-postgres.sh` at v0.34.1), and Redis beside it, which this
+(`docker/init/02-postgres.sh` at v0.35.0), and Redis beside it, which this
 tree rebuilt the image to replace with Valkey. Modular mode is upstream's
 own. The web container waits for an outside Postgres with `pg_isready`,
 takes a newer major than its own client, and starts nginx, uWSGI and Daphne
@@ -3958,21 +3959,21 @@ replaced, and one made by hand that is replaced is noted, since it still
 works.
 
 **Why.** autobrr's onboarding makes its one account for whoever opens it
-first while it has none (`internal/http/auth.go` at v1.93.0), as Homarr's
+first while it has none (`internal/http/auth.go` at v1.94.0), as Homarr's
 and qui's would, so the account is made before autobrr first serves. autobrr
-holds one account at most (`internal/user/service.go`), so one that exists
-is left alone, its password with it. `create-user` reads the password from
-its standard input when that is not a terminal (`cmd/autobrrctl/main.go`),
-so it is never an argument. The one-off only writes autobrr's database, and
-autobrr's own namespace is gluetun's, which exists only while gluetun runs,
-so it joins none.
+holds one account at most (`internal/database/user.go` at v1.94.0), so one
+that exists is left alone, its password with it. `create-user` reads the
+password from its standard input when that is not a terminal
+(`cmd/autobrrctl/main.go`), so it is never an argument. The one-off only
+writes autobrr's database, and autobrr's own namespace is gluetun's, which
+exists only while gluetun runs, so it joins none.
 
 autobrr makes every key itself, replacing one a request supplies
 (`internal/api/service.go`, `Store`), keeps each in its database, hashed and
 scoped, and takes none from its environment (`internal/config/config.go`).
 So only autobrr can make the key, for an account signed in, once it serves.
 The fourth scope is Homarr's: its autobrr widget reads release statistics
-(`packages/integrations/src/stats/providers/autobrr.ts` at Homarr v2.16.0),
+(`packages/integrations/src/stats/providers/autobrr.ts` at Homarr v2.17.1),
 which autobrr refuses a key with the other three alone (403).
 
 **What a naive change would break.** Leaving the account to autobrr's
@@ -4015,7 +4016,7 @@ qBittorrent.
 tracker's releases, and none may give a torrent a Ratio limit (the section
 on nothing seeding).
 
-**Why.** autobrr v1.93.0 sends a torrent's ratio and seeding time only when
+**Why.** autobrr v1.94.0 sends a torrent's ratio and seeding time only when
 its action's are above 0, the ratio to two decimal places
 (`internal/action/run_qbittorrent.go`, go-qbittorrent's `domain.go`), and
 never an inactive limit. A limit sent none comes from the torrent's
@@ -4200,7 +4201,7 @@ It has Lidarr import from `/data/soulseek/downloads`, the path both see.
 
 **Why.** Its web interface, on by default, serves `config.ini`, Lidarr's and
 slskd's keys in it, to anyone who asks, and replaces it with whatever is
-posted, with no login (`webui/webui.py` at v1.2.3). Its image runs as root,
+posted, with no login (`webui/webui.py` at v1.2.4). Its image runs as root,
 and needs nothing of root. `download_filtering` keeps a shared folder's
 programs out of an album. Lidarr 3.1.6's Standard takes lossy formats from
 192 kbit/s and its Lossless FLAC, ALAC, APE and WavPack, so `validate.sh`
@@ -4645,6 +4646,151 @@ the household browses two music libraries, and an artist both hold appears
 in each. Removing the folder from the library by hand: the next
 `make reload` adds it back, so turn the `aurral` profile off instead.
 
+## Audiobookshelf
+
+### Audiobookshelf, the household's audiobook and ebook app, with the `audiobooks` profile (2026-12-22)
+
+Audiobookshelf 3.0.0 serves `audiobooks.${DOMAIN}` on `chain-internal`,
+built here from upstream's image pinned by tag and digest. It runs as `PUID`
+with no capability on a read-only root, `/tmp` and its web client's cache
+on tmpfs, on `media_direct` alone at `172.30.1.98`. Of `DATA_ROOT` it sees
+Bookshelf's root, `media/books/`, read-only, and nothing else. Its database
+is under `CONFIG_ROOT/audiobookshelf/config`, and its covers, details and
+own backups under `CONFIG_ROOT/audiobookshelf/metadata`. None of the
+variables that widen what it allows is set: `ALLOW_CORS`, `ALLOW_IFRAME`,
+`EXP_PROXY_SUPPORT`, `DISABLE_SSRF_REQUEST_FILTER`,
+`SSRF_REQUEST_FILTER_WHITELIST`, `JWT_SECRET_KEY` and `USE_X_ACCEL`.
+`validate.sh` holds each of these. The profile is on in `.env.example`.
+
+**Why.** Bookshelf files the household's books, and nothing here read or
+played them. Audiobookshelf plays audiobooks and opens ebooks. It downloads
+books to play offline and keeps each listener's place across the browser and
+its phone apps. Jellyfin's route is the model. It faces the household and
+signs people in itself through Authentik, and its phone apps arrive with
+Audiobookshelf's own tokens, which forward auth would refuse. `media_direct`
+gives it the internet for covers and book details and, from a fixed address,
+the Pi's 443 for Authentik, whose name AdGuard's rewrite already gives the
+Pi, so no `extra_hosts` line pins it. It calls nothing on `media_apps` and
+nothing there calls it, so it joins no other network, and Homarr, which
+cannot reach it, shows its tile with no status dot while Uptime Kuma on the
+Pi watches it. Each of those variables loosens what `server/Server.js` and
+`server/auth/` hold by default at v3.0.0: its API answering pages on any
+origin with a session, a podcast or cover address reaching the LAN past its
+filter of private addresses, its tokens signed with a key in `.env` and the
+units rather than its database alone, each file handed to an nginx the
+gateway is not or its pages framed. The books stay Bookshelf's, which
+Audiobookshelf reads and never writes.
+
+**What a naive change would break.** Forward auth on its route: the phone
+apps stop. Bookshelf's root writable: Audiobookshelf can write in the
+folders Bookshelf files and renames. `media_apps` joined: a compromised
+Audiobookshelf reaches every service there by name. Any of those variables
+set: the protection it removes is gone, for every listener.
+
+### Audiobookshelf's image is built for the root of its host (2026-12-22)
+
+images/audiobookshelf runs the release's own
+`scripts/rewriteBuildBasePath.mjs` once at build, for an empty
+`ROUTER_BASE_PATH`, and removes the copy it keeps of each file it changes.
+The build fails unless a second run would write nothing and no file the
+rewrite reads still holds the placeholder. `validate.sh` fails a service
+that sets `ROUTER_BASE_PATH` to anything but empty, and `make smoke` fails a
+running Audiobookshelf whose home leads elsewhere than `/login`.
+
+**Why.** At every start, upstream's image rewrites its web client's build
+in place for `ROUTER_BASE_PATH`, by default `/audiobookshelf`, writing in
+`/app/client-react` (`scripts/rewriteBuildBasePath.mjs` there at v3.0.0).
+On a read-only root that write stops the server. The route is a host of its
+own, so the client belongs at its root, and done once at build, the start
+writes nothing.
+
+**What a naive change would break.** Upstream's image on a read-only root:
+Audiobookshelf does not start. A writable root in its place: a compromised
+Audiobookshelf can rewrite the code it serves. `ROUTER_BASE_PATH` set: each
+start rewrites the client again, which the read-only root refuses.
+
+### Audiobookshelf's root account is made before it serves anyone (2026-12-22)
+
+`scripts/audiobookshelf.sh --init`, which `make up`, `make restart`, `make
+update` and the `stack` step run before any unit starts, reads whether
+Audiobookshelf's database holds a root account with the image's own node,
+in a container with no network and the database mounted read-only. Where
+none does, it starts a one-off Audiobookshelf that publishes no port and
+posts `/init` from inside it: `AUDIOBOOKSHELF_ADMIN_USER` with
+`AUDIOBOOKSHELF_ADMIN_PASSWORD`, the password on the one-off's standard
+input. A database with a root account is left alone. `validate.sh`
+requires the password, of 16 characters or more. The gateway refuses
+`/init` at `audiobooks.${DOMAIN}` in any case, and its `make validate` and
+`make smoke` hold the refusal.
+
+**Why.** While no root account exists, `/init` makes one for whoever asks,
+with the password sent, an empty one included, and `/status` tells anyone
+where its configuration and metadata are kept (`server/Server.js` at
+v3.0.0). Made first, it is offered to no one. A password in the one-off's
+arguments or environment would show in inspect, and on its standard input
+it does not. The gateway's refusal covers a database reset and started
+outside these commands.
+
+**What a naive change would break.** Audiobookshelf's unit started before
+the one-off: the first visitor on the LAN or over WireGuard becomes its
+root. An empty `AUDIOBOOKSHELF_ADMIN_PASSWORD`: a root account that signs
+in with no password.
+
+### Audiobookshelf signs in through Authentik, and its own form stays (2026-12-22)
+
+`make audiobooks`, `make smoke` through `--check` and the `audiobooks` step
+after `aurral` give Audiobookshelf Authentik's client `audiobookshelf`
+beside its password form. Each endpoint is named, as Audiobookshelf reads no
+discovery document. Tokens are signed `RS256`, and nothing launches
+Authentik unasked. An account is made at its first sign-in and matched after
+that by Authentik's subject alone, never by a name or an address. Its role
+comes from the claim `audiobookshelf_role`, which the client gives
+`gateway-admins` as `admin` and the media groups as `user`, and an account
+given none is turned away. The phone apps return through
+`audiobookshelf://oauth`. A changed OpenID setting is applied by turning
+OpenID off and on again in the same run. `validate.sh` refuses an
+`AUDIOBOOKSHELF_ADMIN_USER` that begins `sso-`.
+
+**Why.** Authentik holds the household's accounts and their second factor,
+so a person joins Audiobookshelf by joining a group, not by an account made
+in it. Audiobookshelf builds its OpenID client once and keeps it until
+OpenID is turned off, so a new secret or endpoint saved while OpenID stays
+on is stored and not used until a restart (`server/auth/OidcAuthStrategy.js`
+at v3.0.0). Turning it off and on makes it read them at once. It names each
+account Authentik makes after `preferred_username`, which the gateway's
+profile scope gives as `sso-<username>`, without asking whether the name is
+free, and its form finds an account by name in any case
+(`server/models/User.js` at v3.0.0). A root account named `sso-` anything
+could so share its name with an invitee's, and the form find the invitee's,
+which has no password, in the root's place. The form stays as the way in
+while Authentik is down and for `AUDIOBOOKSHELF_ADMIN_USER`, the account
+`make audiobooks` signs in as.
+
+**What a naive change would break.** Matching by name or address: an
+Authentik user is handed an account made here that shares one. The form
+turned off: `make audiobooks` and the operator lose their way in while
+Authentik is down. A setting saved without the off and on: the new secret is
+stored but the old one used, and sign-in fails until Audiobookshelf
+restarts. A root account named `sso-` anything: the form may refuse it.
+
+### Audiobookshelf keeps each book's cover and details in its own folder (2026-12-22)
+
+`make audiobooks` holds `storeCoverWithItem` and `storeMetadataWithItem`
+off, so a book's cover and details go to `/metadata`, and `make smoke`
+fails either turned on. It makes the library Books on `/data/media/books`
+and scans it once, unless a library already holds that folder, and
+Audiobookshelf's watcher reads what Bookshelf files after that. `backup.sh`
+leaves out `metadata/streams`, the segments of what is being played.
+
+**Why.** Bookshelf's root is mounted read-only, so a cover or details
+written beside a book would fail. The library is made once rather than
+held, as the household may rename it or add others, which are its own. The
+segments are made again for each play.
+
+**What a naive change would break.** Either setting on: Audiobookshelf
+fails to save a book's cover or details. `metadata/streams` backed up:
+each backup carries pieces of whatever was playing.
+
 ## Ollama
 
 ### Ollama on the card through Vulkan (2026-12-15)
@@ -4657,7 +4803,7 @@ digest, with 16384 tokens of context.
 
 **Why.** Ollama's CUDA build for Linux is CUDA 12.8, and it sets aside a
 card below compute capability 7.0 while the driver is older than 570
-(`discover/cuda_compat.go` at v0.40.24), with no setting to keep it. Its own
+(`discover/cuda_compat.go` at v0.40.25), with no setting to keep it. Its own
 docs say cards of compute capability 5.0 to 6.2 need driver 570 or newer.
 The 1070 Ti is 6.1, and trixie, its backports and sid carry 550.163.01
 alone. NVIDIA's own repository for Debian 13 starts at 590, which drives no
@@ -4675,7 +4821,7 @@ with tools, and this build calls them without the thinking the hybrid Qwen3
 builds spend before each answer. Qwen3.5 4B adds vision and thinking Inbox
 Zero does not use, in 3.3 GB, and Gemma 4's small models take 4.6 to 6.6 GB
 before any context. The context is four times Ollama's own on a card under
-23 GiB (`server/routes.go` at v0.40.24), which a long mail with Inbox Zero's
+23 GiB (`server/routes.go` at v0.40.25), which a long mail with Inbox Zero's
 rules and tools outgrows.
 
 **What a naive change would break.** CUDA asked for by a setting or a newer
@@ -4698,7 +4844,7 @@ forward authentication.
 **Why.** Every mail Inbox Zero reads passes through the model. On
 `media_ingress` the server that holds it has no route out of the VM, and
 with `OLLAMA_NO_CLOUD` it sends nothing to ollama.com's hosted models, its
-search or its recommendations (`envconfig/config.go` at v0.40.24). Only a
+search or its recommendations (`envconfig/config.go` at v0.40.25). Only a
 pull needs the internet, and the second server is up for that pull alone.
 Inbox Zero's client sends no session, so forward authentication would refuse
 it, and Ollama has no login of its own: the personal VM's address is the

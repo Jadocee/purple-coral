@@ -213,6 +213,12 @@ GEN
     bound OPENNUTRITION_DB_PASSWORD opennutrition-db hex \
       "Postgres took it when it made the database, and no other opens it."
   fi
+  # The bills' calendar's secret address, only while its profile is on
+  # (docs/06-household.md, section 14). A new one ends every phone's
+  # subscription, so one already set is kept.
+  if profile_on bills; then
+    unbound HOUSEHOLD_BILLS_CALENDAR_TOKEN hex32
+  fi
 
   # Each OpenID client's secret, derived from SSO_SEED, the gateway's
   # PERSONAL_SSO_SEED, as the gateway derives its own copy: the seed is the

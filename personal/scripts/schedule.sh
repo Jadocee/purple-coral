@@ -11,13 +11,14 @@
 #   personal-smoke.timer         daily             scripts/smoke.sh
 #   personal-household.timer     every 15 minutes  scripts/household.sh mirror
 #   personal-rent.timer          daily             scripts/rent.sh
+#   personal-bills.timer         daily             scripts/bills.sh
 #   personal-wealth.timer        every 5 minutes   scripts/wealth.sh
 #   personal-circle.timer        daily             scripts/circle.sh --run
 #
 # The push is installed only with BACKUP_OFFBOX_REMOTE and BACKUP_AGE_RECIPIENT
 # both set, the household mirror only with HOUSEHOLD_MIRROR=true, the rent
-# book only with HOUSEHOLD_RENT=true and Nametag's calls only with the
-# profile circle on. With its setting off, each is removed, so no timer fails
+# book only with HOUSEHOLD_RENT=true, the bills only with HOUSEHOLD_BILLS=true
+# and Nametag's calls only with the profile circle on. With its setting off, each is removed, so no timer fails
 # nightly for a reason that is nowhere in .env. With ALERT_URL set, each
 # service names personal-alert@%n.service in OnFailure=; with it unset, the
 # handler is removed and no unit refers to it.
@@ -254,6 +255,20 @@ if [[ "${HOUSEHOLD_RENT:-false}" == true ]]; then
   timers+=(personal-rent)
 else
   retire personal-rent
+fi
+
+# The bills each morning (scripts/bills.sh): the job reads every bill
+# scheduled in Actual and writes the calendar, then today's notices go to
+# ALERT_URL, each once. By eight in TZ, ahead of the rent book's run, which
+# waits on the same lock, and in time to move money before a debit is taken.
+# Daily, so alert.sh reports every failure.
+if [[ "${HOUSEHOLD_BILLS:-false}" == true ]]; then
+  service personal-bills 15min "${ROOT}/scripts/bills.sh" "Read the bills scheduled in Actual and send their notices"
+  timer personal-bills "Each morning, the bills, their calendar and their notices" \
+    "OnCalendar=*-*-* 07:45 ${TZ}" "RandomizedDelaySec=15min" "Persistent=true"
+  timers+=(personal-bills)
+else
+  retire personal-bills
 fi
 
 # Ghostfolio's settings and each new account's currency (scripts/wealth.sh),

@@ -219,6 +219,70 @@ http:
             sans:
               - '*.${DOMAIN}'
 
+    # Audiobookshelf, with the audiobooks profile on: household-facing like
+    # Jellyfin, and on chain-internal for the same reason. It signs people in
+    # itself, through Authentik or with its one local account, and its phone
+    # apps send its own tokens, which forward auth would refuse.
+    audiobookshelf:
+      rule: 'Host(`audiobooks.${DOMAIN}`)'
+      entryPoints:
+        - websecure
+      service: audiobookshelf
+      middlewares:
+        - chain-internal
+        - wake
+      tls:
+        certResolver: letsencrypt
+        domains:
+          - main: '${DOMAIN}'
+            sans:
+              - '*.${DOMAIN}'
+
+    # Audiobookshelf's requests that carry a token in the query, a router of
+    # their own only to write no access log. A browser's player and image
+    # tags send no header, so the web client and the phone apps add ?token=
+    # to each cover, file and stream they fetch: an access token, good for an
+    # hour, or an API key, good until revoked (server/Auth.js at v3.0.0),
+    # which the log, its archive and Vector's copies would otherwise hold.
+    audiobookshelf-token:
+      rule: 'Host(`audiobooks.${DOMAIN}`) && QueryRegexp(`token`, `.*`)'
+      entryPoints:
+        - websecure
+      service: audiobookshelf
+      middlewares:
+        - chain-internal
+        - wake
+      observability:
+        accessLogs: false
+      tls:
+        certResolver: letsencrypt
+        domains:
+          - main: '${DOMAIN}'
+            sans:
+              - '*.${DOMAIN}'
+
+    # Refused to everyone: Audiobookshelf's /init, which makes a root account
+    # for whoever asks first while it has none, in any case and with or
+    # without a trailing slash, as Express routes it (server/Server.js at
+    # v3.0.0). media/scripts/audiobookshelf.sh makes that account on a
+    # one-off that publishes no port, before Audiobookshelf serves anyone, so
+    # no page here needs it, and a reset database never offers it through
+    # the gateway. noop@internal answers 418, above both routers above.
+    audiobookshelf-refused:
+      rule: 'Host(`audiobooks.${DOMAIN}`) && PathRegexp(`(?i)^/init/?$`)'
+      entryPoints:
+        - websecure
+      service: noop@internal
+      middlewares:
+        - chain-internal
+      priority: 500
+      tls:
+        certResolver: letsencrypt
+        domains:
+          - main: '${DOMAIN}'
+            sans:
+              - '*.${DOMAIN}'
+
     bazarr:
       rule: 'Host(`bazarr.${DOMAIN}`)'
       entryPoints:
@@ -326,7 +390,7 @@ http:
 
     # Refused: Dispatcharr's API pages, Swagger UI at /api/swagger/ and ReDoc
     # at /api/redoc/, and the redirects to them at /swagger and /redoc
-    # (dispatcharr/urls.py and apps/api/urls.py at v0.34.1). They take their
+    # (dispatcharr/urls.py and apps/api/urls.py at v0.35.0). They take their
     # scripts from cdn.jsdelivr.net, drf-spectacular's SWAGGER_UI_DIST and
     # REDOC_DIST defaults, and no browser here reaches jsDelivr. The schema
     # itself, /api/schema/ and /api/swagger.json, still answers. Above
@@ -509,6 +573,12 @@ http:
         passHostHeader: true
         servers:
           - url: 'http://${VM_MEDIA_HOST}:3001'
+
+    audiobookshelf:
+      loadBalancer:
+        passHostHeader: true
+        servers:
+          - url: 'http://${VM_MEDIA_HOST}:13378'
 
     bazarr:
       loadBalancer:

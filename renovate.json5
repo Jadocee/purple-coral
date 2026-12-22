@@ -21,7 +21,7 @@
   // for an Action's, typed by the first two package rules. The action is
   // written in lower case and the line left as it is, since Renovate would
   // otherwise lower all of it, a name's capitals too (compileCommitMessage,
-  // lib/workers/repository/updates/generate.ts at 45.43.4). The scope is not
+  // lib/workers/repository/updates/generate.ts at 45.47.3). The scope is not
   // a directory: a branch takes its scope from whichever move sorts first by
   // its place in its own file (generateBranchConfig, in the same file), so a
   // pin two directories share, AdGuard's or Postgres's, would carry either
@@ -150,7 +150,7 @@
     // Not here: Chromium's floor in media/images/flaresolverr/Dockerfile,
     // nor Debian's floors in tools/host-packages.txt. Debian's security
     // archive publishes Packages.xz alone, and the deb datasource asks for
-    // Packages.gz (lib/modules/datasource/deb/packages.ts at 45.43.4), so
+    // Packages.gz (lib/modules/datasource/deb/packages.ts at 45.47.3), so
     // the media VM's check-tags.sh reports the first, and tools/estate.py
     // floors, on the dashboard, the rest.
   ],
@@ -281,6 +281,10 @@
     {
       matchPackageNames: ["ghcr.io/lklynet/aurral"],
       prBodyNotes: ["Move the media-aurral tag in media/stacks/library.yaml with this pin. media/images/aurral/Dockerfile removes this release's cloudflared, and its build fails when that program moves. Read the release's notes for a change to Aurral's settings, its onboarding or its Lidarr plugin's API, which media/scripts/aurral.sh drives."],
+    },
+    {
+      matchPackageNames: ["ghcr.io/advplyr/audiobookshelf"],
+      prBodyNotes: ["Move the media-audiobookshelf tag in media/stacks/library.yaml with this pin. media/images/audiobookshelf/bake-base-path.mjs runs this release's own scripts/rewriteBuildBasePath.mjs, and its build fails when that script's exports or its state file change. Read the release's notes for a change to its sign-in settings, its /init, its library API or its environment, which media/scripts/audiobookshelf.sh drives and media/scripts/validate.sh holds it to."],
     },
     {
       matchPackageNames: ["docker.io/valkey/valkey"],

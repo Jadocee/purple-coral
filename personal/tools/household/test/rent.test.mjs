@@ -24,7 +24,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import api from '@actual-app/api';
 import { quietConsole } from '../src/log.js';
-import { HISTORY, OVERVIEW, historyCard, longDate, notices, overview, rentBook } from '../src/rentbook.js';
+import { HISTORY, OVERVIEW, bothBodies, historyCard, longDate, overview, rentBook } from '../src/rentbook.js';
 import { ENGINE, OWN_IDS, startServer, stopServers } from './server.mjs';
 
 const TZ = 'Australia/Sydney';
@@ -265,9 +265,9 @@ const cardsOf = (widgets) => Object.fromEntries(widgets.filter((w) => w.type ===
  * What the job should have made of budget A: the payments by the import IDs
  * the harness gave them, read back through the harness, put through
  * rentbook.js as the job would.
- * @param {{rent?: string[], other?: string[], funds?: string[], amounts?: boolean}} options
+ * @param {{rent?: string[], other?: string[], funds?: string[]}} options
  */
-async function expected({ rent = RENT, other = NON_RENT, funds = [], amounts = false } = {}) {
+async function expected({ rent = RENT, other = NON_RENT, funds = [] } = {}) {
   const b = await openA();
   const all = [];
   for (const a of b.accounts) {
@@ -291,7 +291,7 @@ async function expected({ rent = RENT, other = NON_RENT, funds = [], amounts = f
     latest,
     cards: { [OVERVIEW]: overview(book, { history: payments, funds: held, other: otherBook }), [HISTORY]: historyCard(book) },
     state: { today: day(0), paidTo: book.paidTo, ahead: book.ahead, due: book.due,
-      notices: notices(book, { remind: 2, amounts, funds: held, other: otherBook }) },
+      notices: bothBodies(book, { remind: 2, funds: held, other: otherBook }) },
   };
 }
 
@@ -330,8 +330,8 @@ const quiet = (out) => {
   assert.doesNotMatch(out, /\d+\.\d\d/, 'printed an amount');
   assert.doesNotMatch(out, /HOUSING|RENT4711/i, 'printed a payee or the reference');
 };
-// Nor may a notice, unless HOUSEHOLD_RENT_ALERT_AMOUNTS is true: ALERT_URL
-// is a third party's.
+// Nor may a notice's title or plain body, which scripts/rent.sh sends to a
+// third party's URL: its full body alone carries them.
 const discreet = (state) => {
   for (const n of state.notices) assert.doesNotMatch(`${n.title} ${n.body}`, /\$|\d+\.\d\d|Housing|Everyday|Saver|Up Spending|RENT4711/i, n.key);
 };
@@ -342,7 +342,7 @@ test('a rent configuration that cannot work is refused before anything connects'
   let r = await job(['rent'], {
     HOUSEHOLD_RENT_REFERENCE: 'R47', HOUSEHOLD_RENT_STATEMENT: '2026-02-30', HOUSEHOLD_RENT_OWING: '12,50', HOUSEHOLD_RENT_WEEKLY: '0',
     HOUSEHOLD_RENT_CHARGE_DAY: 'Mon day', HOUSEHOLD_RENT_EVERY: '10', HOUSEHOLD_RENT_FUNDS: 'Saver,,Saver',
-    HOUSEHOLD_RENT_ALERT_AMOUNTS: 'yes', HOUSEHOLD_RENT_BUDGET: 'C',
+    HOUSEHOLD_RENT_BUDGET: 'C',
   });
   assert.equal(r.code, 2);
   for (const line of [
@@ -355,7 +355,6 @@ test('a rent configuration that cannot work is refused before anything connects'
     'HOUSEHOLD_RENT_EVERY=10 is not 7, 14, 21 or 28 days',
     'HOUSEHOLD_RENT_FUNDS has an empty name between commas',
     'HOUSEHOLD_RENT_FUNDS names an account twice',
-    'HOUSEHOLD_RENT_ALERT_AMOUNTS=yes is not true or false',
   ]) assert.ok(r.out.split('\n').includes(`FAIL  ${line}`), line);
 
   r = await job(['rent'], { HOUSEHOLD_RENT_BUDGET: 'JOINT', HOUSEHOLD_RENT_REMIND: '14', HOUSEHOLD_RENT_OTHER_REFERENCE: 'rent4711',
@@ -379,7 +378,7 @@ test('a rent configuration that cannot work is refused before anything connects'
   for (const args of [['rent', '--show', '--show'], ['rent', '--check'], ['rent', 'now']]) {
     r = await job(args);
     assert.equal(r.code, 2, args.join(' '));
-    assert.match(r.out, /^usage: household .* rent \[--show\] \[--dry-run\]$/m);
+    assert.match(r.out, /^usage: household .* \| rent \[--show\] \[--dry-run\]( \|.*)?$/m);
   }
   assert.ok(!fs.existsSync(RENT_JSON()), 'a refused run wrote nothing');
   assert.equal(fs.readdirSync(path.join(feeds, 'A')).length, 1, 'nor imported the feed');
@@ -441,24 +440,19 @@ test('rent --show prints the book, amounts and all, after the quiet lines', asyn
   assert.match(e.cards[OVERVIEW], /### Non-rent account\n\n\$\d+\.\d\d owed, with \$20\.00 charged each week\./);
 });
 
-test('the accounts HOUSEHOLD_RENT_FUNDS names are what rent is paid from, and amounts reach a notice only when allowed', async () => {
+test('the accounts HOUSEHOLD_RENT_FUNDS names are what rent is paid from, and amounts reach a notice\'s full body alone', async () => {
   await headroom(150);
-  let r = await job(['rent'], { HOUSEHOLD_RENT_FUNDS: 'Saver', HOUSEHOLD_RENT_ALERT_AMOUNTS: 'true' });
+  let r = await job(['rent'], { HOUSEHOLD_RENT_FUNDS: 'Saver' });
   assert.equal(r.code, 0, r.out);
   quiet(r.out);
-  let e = await expected({ funds: ['Saver'], amounts: true });
-  await holds(e);
-  const low = readState().notices.find((n) => n.key === `funds:${e.book.due}`);
-  assert.ok(low, 'Saver holds less than the usual payment');
-  assert.equal(low.body, `Saver holds $300.00, less than the usual rent payment of $910.00, due by ${longDate(e.book.due)}.`);
-  assert.ok(readState().notices.every((n) => !n.key.startsWith('behind:') || n.body.includes('$')), 'the arrears with their amount');
-
-  r = await job(['rent'], { HOUSEHOLD_RENT_FUNDS: 'Saver' });
-  assert.equal(r.code, 0, r.out);
-  e = await expected({ funds: ['Saver'] });
+  const e = await expected({ funds: ['Saver'] });
   await holds(e);
   discreet(readState());
-  assert.ok(readState().notices.some((n) => n.key === `funds:${e.book.due}`));
+  const low = readState().notices.find((n) => n.key === `funds:${e.book.due}`);
+  assert.ok(low, 'Saver holds less than the usual payment');
+  assert.equal(low.full, `Saver holds $300.00, less than the usual rent payment of $910.00, due by ${longDate(e.book.due)}.`);
+  assert.equal(low.body, `The account rent is paid from holds less than the usual payment, due by ${longDate(e.book.due)}.`);
+  assert.ok(readState().notices.every((n) => !n.key.startsWith('behind:') || n.full.includes('$')), 'the arrears with their amount');
 
   r = await job(['rent'], { HOUSEHOLD_RENT_FUNDS: 'Saver,Nowhere' });
   assert.equal(r.code, 1);

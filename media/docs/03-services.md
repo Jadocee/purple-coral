@@ -20,6 +20,7 @@
 | Jellyfin | `media-jellyfin` | 8096 | internet only, and Authentik on the Pi's 443 | `media/`, read-only |
 | Seerr | `media-seerr` | 5055 | internet only | none |
 | Aurral | `media-aurral` | 3001 | internet only, and Authentik on the Pi's 443 | `media/aurral/`, `media/music/` read-only, `torrents/aurral/`, `usenet/complete/aurral/` and `soulseek/downloads/` |
+| Audiobookshelf | `media-audiobookshelf` | 13378 | internet only, and Authentik on the Pi's 443 | `media/books/`, read-only |
 | Profilarr | `media-profilarr` | 6868 | internet only | none |
 | Tdarr | `media-tdarr` | 8265 | internet only | `media/` and `transcode/` |
 | Jellystat | `media-jellystat` | 3000 | none | none |
@@ -76,6 +77,7 @@ the app round the gateway's forward authentication (docs/04-security.md).
 | Jellystat | Jellyfin | `http://jellyfin:8096` |
 | Jellyfin | Authentik, for sign-in | `https://auth.${DOMAIN}/application/o/jellyfin/`, through the Pi |
 | Aurral | Authentik, for sign-in | `https://auth.${DOMAIN}/application/o/aurral/`, through the Pi, as Jellyfin does |
+| Audiobookshelf | Authentik, for sign-in | `https://auth.${DOMAIN}/application/o/audiobookshelf/`, through the Pi, as Jellyfin does |
 | Jellyfin | Dispatcharr's tuner and guide | `http://dispatcharr:9191` |
 | Homarr | Sonarr, Radarr, Lidarr, Bookshelf, Prowlarr, qBittorrent, Bazarr, autobrr, Jellyfin, Seerr, Jellystat | `http://sonarr:8989`, `http://jellyfin:8096` and so on, each with its key from `.env`: set by `make dashboard` |
 | Homarr | each app it shows, for its status dot | the path the app's own healthcheck asks, by name |
@@ -422,6 +424,56 @@ Lidarr's, so Jellyfin plays both.
   Jellyfin's Playback Reporting plugin, and Jellyfin here runs no plugin but
   its two pinned ones (below), so Aurral learns the household's taste from
   its own plays.
+
+**Audiobookshelf**, with the `audiobooks` profile, is the household's
+audiobook and ebook app at `audiobooks.${DOMAIN}`, with phone apps that keep
+each listener's place and download books to play offline. It reads
+Bookshelf's root, `/data/media/books`, read-only, and its own watcher picks
+up what Bookshelf files there.
+
+- **Its account.** While it has none, Audiobookshelf's `/init` makes a root
+  account for whoever asks. So `scripts/audiobookshelf.sh --init` makes it
+  before Audiobookshelf first serves anyone, on a one-off that publishes no
+  port: `AUDIOBOOKSHELF_ADMIN_USER` with `AUDIOBOOKSHELF_ADMIN_PASSWORD`.
+  `make up`, `make restart`, `make update` and the `stack` step run it. A
+  database that holds a root account is left alone, its password with it.
+  The gateway refuses `/init` to everyone at `audiobooks.${DOMAIN}`, and
+  `make smoke` fails while Audiobookshelf has no account.
+- **Its library and its settings.** `make audiobooks`, and the `audiobooks`
+  step, sign in as `AUDIOBOOKSHELF_ADMIN_USER` and make the library Books on
+  `/data/media/books`, scanning it once, unless a library already holds
+  that folder. They keep each book's cover and details under
+  Audiobookshelf's own `/metadata`, never beside the book, and give it its
+  sign-in. `make smoke` compares all of it daily.
+- **Sign-in** is through Authentik's client `audiobookshelf`, once
+  `AUDIOBOOKSHELF_SSO_CLIENT_SECRET` holds the gateway's
+  `AUDIOBOOKSHELF_OIDC_CLIENT_SECRET`, which the `env` step derives from
+  `SSO_SEED`. The client admits `jellyfin-users`, `jellyfin-admins` and
+  `gateway-admins`, and its claim `audiobookshelf_role` makes
+  `gateway-admins` Audiobookshelf's administrators and the media groups its
+  users, read again at each sign-in. Each account it makes is named by the
+  Authentik username with `sso-` before it, so `AUDIOBOOKSHELF_ADMIN_USER`
+  may not begin `sso-`. The phone apps sign in through Authentik too,
+  returning to the app by `audiobookshelf://oauth`. Its password form
+  stays, for `AUDIOBOOKSHELF_ADMIN_USER`, who can still sign in while
+  Authentik is down. An account Authentik made has no password, and the
+  form refuses it. The route has no forward auth, as Jellyfin's has none, so
+  the phone apps reach it with Audiobookshelf's own sessions.
+- **Tokens in its addresses.** Its web client and phone apps put the
+  session's token in the address of each cover, file and stream they fetch.
+  On the Pi, the router `audiobookshelf-token` takes each request with a
+  token in its query and writes no access log, so no token reaches the log
+  or its copies.
+- **What it reaches.** The internet, from `media_direct`, for covers and
+  book details. Authentik on the Pi's 443, from its fixed `172.30.1.98`.
+  Nothing on `media_apps`, so Homarr shows its tile without a status dot,
+  and Uptime Kuma on the Pi watches it instead. Its image is upstream's with
+  the web client built for the root of its host (images/audiobookshelf), so
+  its root is read-only. `make validate` fails while its service sets any
+  variable that loosens its requests or its sign-in: `ALLOW_CORS`,
+  `ALLOW_IFRAME`, `EXP_PROXY_SUPPORT`, `DISABLE_SSRF_REQUEST_FILTER`,
+  `SSRF_REQUEST_FILTER_WHITELIST`, `JWT_SECRET_KEY` or `USE_X_ACCEL`, or a
+  `ROUTER_BASE_PATH` that is not empty.
 
 **Bookshelf** is the maintained fork of Readarr, which upstream retired. It
 still reports itself as Readarr, which is what Decluttarr and Unpackerr

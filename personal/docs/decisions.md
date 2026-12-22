@@ -1039,7 +1039,7 @@ which the balance check would name at every run.
 hand. One worked out without a file that reaches the cut-over counts what
 the feed never read.
 
-### The rent book: counted from the last statement, kept in Actual, told once (2026-12-21)
+### The rent book: counted from the last statement, kept in Actual, told once (2026-12-22)
 
 The job works out where rent stands from the landlord's last statement
 (its date and balance in `.env`) and the payments made since
@@ -1058,11 +1058,14 @@ job keeps:
   first line and written whole. Any other card there is left alone.
 
 It changes no transaction. It writes the day's notices to
-`CONFIG_ROOT/household/rent.json`, and `scripts/rent.sh`, as root, sends
-each to `ALERT_URL` once, by its key, from a file written that day alone.
-No notice carries an amount or an account's name unless
-`HOUSEHOLD_RENT_ALERT_AMOUNTS=true`. The query bounds a payment's date with
-an object for each operator, as `[{ $gte: from }, { $lte: today }]`.
+`CONFIG_ROOT/household/rent.json`, each body twice, without amounts and
+with them, and `scripts/notices.py`, which `scripts/rent.sh` runs as root,
+sends each once, by its key, from a file written that day alone, to
+`HOUSEHOLD_ALERT_URL`, or `ALERT_URL` while it is empty. It sends the body with amounts and an account's name to
+a URL under `DOMAIN`, the Pi's own ntfy, and the plain one to any other,
+unless `HOUSEHOLD_RENT_ALERT_AMOUNTS` says always or never. The query bounds
+a payment's date with an object for each operator, as
+`[{ $gte: from }, { $lte: today }]`.
 
 **Why.**
 
@@ -1083,8 +1086,13 @@ an object for each operator, as `[{ $gte: from }, { $lte: today }]`.
   off the internet. A key per notice makes a daily run say each thing once:
   a reminder once for each day due and a payment once. While rent is behind,
   that is said once a day.
-- `ALERT_URL` is a third party's service, and a notice shows on a locked
-  phone, so by default neither learns what the household owes.
+- A notice is worth most when it says what is owed, and the household's
+  own ntfy keeps that in the house (the gateway's docs/decisions.md, Alerts
+  go to the Pi's own ntfy). Another service's URL, such as ntfy.sh, is a
+  third party, which by default never learns it. Until 2026-12-22 every
+  alert went to ntfy.sh, so no notice carried an amount by default. The
+  sender chooses, as it alone knows where it sends, so the job stays off
+  the network and needs no URL.
 - ActualQL reads one operator from a field's object and drops the rest
   without a word (`compileConditions`, `@actual-app/core` 26.12.0). Both
   bounds in one object let a payment typed ahead of its day become the
@@ -1094,9 +1102,66 @@ an object for each operator, as `[{ $gte: from }, { $lte: today }]`.
 **What a naive change would break.** A repeating schedule marks a payment
 made early as a miss. Taking over a repeating schedule of the household's
 destroys their own. A page rewritten whole deletes the household's cards.
-Sending from the job puts it one hop from the internet. Amounts on by
-default hand the household's arrears to a third party. Both bounds in one
-object show a payment typed ahead as the last one made.
+Sending from the job puts it one hop from the internet. Amounts sent to
+any URL by default hand the household's arrears to a third party, and none
+to any leaves the household's own ntfy saying less than it may. Both bounds
+in one object show a payment typed ahead as the last one made.
+
+### The bills: Actual's own schedules, told once and served as a calendar by address (2026-12-22)
+
+The job reads every schedule of the budgets `HOUSEHOLD_BILLS_BUDGETS` names
+(docs/06-household.md, section 14) and changes nothing in Actual. A bill is
+a schedule that pays money out, to a payee that is not one of the budget's
+own open accounts. Its dates are Actual's own (`getScheduleDates`), and it
+is paid once a payment linked to it is dated on or after its next date, or
+two days before where its date is approximate and Actual does not post it.
+Each morning the job writes `CONFIG_ROOT/household/bills.json`, the day's
+notices with each body twice as rent's are, and `calendar/bills.ics`, a
+year of bills as all-day events, each known by its schedule's ID and its
+day. `scripts/notices.py`, which `scripts/bills.sh` runs as root, sends the
+notices as it sends rent's. An account is told of as short when what it
+holds today, less what is due out of it by a day and plus what is due into
+it before that day, falls below nothing, unless `HOUSEHOLD_BILLS_CREDIT`
+names it. The service `bills` serves the calendar from the job's own image
+on `personal_ingress`, at a path of 64 hexadecimal characters the setup
+generates, compared in constant time. The gateway routes that path alone,
+on `chain-internal`, writing no access log, from a file of routes that wake
+nothing (the gateway's docs/decisions.md, A route devices poll wakes
+nothing).
+
+**Why.**
+
+- Actual already holds each bill's dates, amount and account, and links an
+  imported payment to its schedule. Read from there, nothing is kept twice,
+  and the job's "paid" is the one Actual's own Schedules page shows.
+- Only what Actual knows is counted. Money due in on the day a debit is
+  taken may land after it, so it counts only from the day before. A credit
+  card's limit is not in Actual, so its bills cannot be held against it.
+- A late bill is told of once, and only within a month of its date: a first
+  run would otherwise tell of every schedule long forgotten.
+- A phone's calendar subscribes by address. iOS's subscribed calendars and
+  ICSx⁵ send no cookie and follow no sign-in, so forward auth would end
+  every refresh, and the outpost must never read an `Authorization` header
+  (the gateway's validate.sh). So the address is the credential, as every
+  calendar shared by address is: 256 bits, on the LAN and the VPN alone, in
+  no log.
+- A UID kept from run to run makes a phone update an event in place, and
+  one that changed would leave each old event beside its replacement.
+- The server is the job's image with Node's standard library, so the house
+  gains no image and no dependency, and on `personal_ingress` it reaches
+  nothing.
+- One sender for rent's and the bills' notices is one to test
+  (`../tests/notices.sh`).
+
+**What a naive change would break.** Forward auth on the route ends every
+phone's refresh. The route among the guests' routes keeps the Proxmox host
+up through its quiet hours, and `wake` on it wakes the host at each
+overnight refresh. A rule wider than the one path hands the household more
+of the VM than the calendar. An access log keeps the address, and without
+the refusal beside the route a mistyped one is logged in full. Money due in
+counted on its own day hides a shortfall on that day. A UID that changes
+duplicates every event on every phone. A late bill told of without bound
+floods the phones on the first run.
 
 ### The household job runs as a one-off of its service alone, never starting Actual (2026-11-27)
 

@@ -73,6 +73,7 @@ unmonitored:
   # block requires: VM_MEDIA_HOST
   homarr-refused: Traefik answers it itself, 418 from noop@internal, with nothing behind it to watch
   aurral-refused: Traefik answers it itself, 418 from noop@internal, with nothing behind it to watch
+  audiobookshelf-refused: Traefik answers it itself, 418 from noop@internal, with nothing behind it to watch
   dispatcharr-refused: Traefik answers it itself, 418 from noop@internal, with nothing behind it to watch
   qbittorrent-refused: Traefik answers it itself, 418 from noop@internal, with nothing behind it to watch
   # end block
@@ -84,6 +85,7 @@ unmonitored:
   inbox-zero-refused: Traefik answers it itself, 418 from noop@internal, with nothing behind it to watch
   nametag-refused: Traefik answers it itself, 418 from noop@internal, with nothing behind it to watch
   opennutrition-refused: Traefik answers it itself, 418 from noop@internal, with nothing behind it to watch
+  bills-refused: Traefik answers it itself, 418 from noop@internal, with nothing behind it to watch
   # end block
 
 # The status page the admin dashboard's Uptime Kuma tile reads its tally from:
@@ -170,6 +172,14 @@ monitors:
     # Its own address, as its host check admits it (HOMEPAGE_ALLOWED_HOSTS).
     url: http://homepage:3000/api/healthcheck
     routers: [homepage]
+  # Where every alert goes once ALERT_URL is it, Kuma's own included, so a
+  # notification of its being down could only come from elsewhere: the
+  # heartbeat asks it too, and pages from outside the house.
+  ntfy:
+    name: ntfy
+    group: gateway
+    url: http://ntfy:8080/v1/health
+    routers: [ntfy]
   # The page a guest's route shows while the guest does not answer, which
   # also asks the Pi to wake the Proxmox host (docs/08-proxmox.md §14), at the
   # address Traefik's waker service dials. Its one route is the host's
@@ -240,6 +250,12 @@ monitors:
     profile: aurral
     url: http://${VM_MEDIA_HOST}:3001/api/health/live
     routers: [aurral, aurral-subsonic]
+  audiobookshelf:
+    name: Audiobookshelf
+    group: media
+    profile: audiobooks
+    url: http://${VM_MEDIA_HOST}:13378/healthcheck
+    routers: [audiobookshelf, audiobookshelf-token]
   bazarr:
     name: Bazarr
     group: media
@@ -423,6 +439,12 @@ monitors:
     profile: nutrition
     url: http://${VM_PERSONAL_HOST}:8686/api/v1/health
     routers: [opennutrition, opennutrition-integration]
+  bills:
+    name: Bills calendar
+    group: personal
+    profile: bills
+    url: http://${VM_PERSONAL_HOST}:8787/health
+    routers: [bills]
 
   # end block
   # The Renovate VM serves nothing, so its SSH is what is asked: it answers

@@ -102,13 +102,15 @@ table inet media {
     iifname "media-vpn" oifname "${LAN_IF}" ip daddr != @private udp dport ${VPN_ENDPOINT_PORT} accept comment "the WireGuard tunnel"
     iifname "media-vpn" counter drop comment "nothing else leaves the VPN bridge"
 
-    # Direct egress is the internet and never the LAN: a compromised Jellyfin
-    # or Aurral can reach no host in the house but the resolvers, and the
-    # Pi's 443 for Authentik, where each is one more LAN client, admitted
-    # only to the routes every LAN device already reaches.
+    # Direct egress is the internet and never the LAN: a compromised
+    # Jellyfin, Aurral or Audiobookshelf can reach no host in the house but
+    # the resolvers, and the Pi's 443 for Authentik, where each is one more
+    # LAN client, admitted only to the routes every LAN device already
+    # reaches.
     iifname "media-direct" oifname "${LAN_IF}" ip daddr @resolvers meta l4proto { tcp, udp } th dport 53 accept comment "DNS through the Pi"
     iifname "media-direct" oifname "${LAN_IF}" ip saddr 172.30.1.96 ip daddr @pi tcp dport 443 accept comment "Authentik through Traefik: Jellyfin's single sign-on"
     iifname "media-direct" oifname "${LAN_IF}" ip saddr 172.30.1.97 ip daddr @pi tcp dport 443 accept comment "Authentik through Traefik: Aurral's single sign-on"
+    iifname "media-direct" oifname "${LAN_IF}" ip saddr 172.30.1.98 ip daddr @pi tcp dport 443 accept comment "Authentik through Traefik: Audiobookshelf's single sign-on"
     iifname "media-direct" oifname "${LAN_IF}" ip daddr @private counter drop comment "direct egress is internet only"
     iifname "media-direct" oifname != { "${LAN_IF}", "media-direct" } counter drop comment "media_direct reaches no other network"
 

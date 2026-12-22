@@ -172,14 +172,20 @@ services:
       HOUSEHOLD_RENT_EVERY: ${HOUSEHOLD_RENT_EVERY:-}
       HOUSEHOLD_RENT_REMIND: ${HOUSEHOLD_RENT_REMIND:-}
       HOUSEHOLD_RENT_FUNDS: ${HOUSEHOLD_RENT_FUNDS:-}
-      HOUSEHOLD_RENT_ALERT_AMOUNTS: ${HOUSEHOLD_RENT_ALERT_AMOUNTS:-}
       HOUSEHOLD_RENT_OTHER_REFERENCE: ${HOUSEHOLD_RENT_OTHER_REFERENCE:-}
       HOUSEHOLD_RENT_OTHER_OWING: ${HOUSEHOLD_RENT_OTHER_OWING:-}
       HOUSEHOLD_RENT_OTHER_WEEKLY: ${HOUSEHOLD_RENT_OTHER_WEEKLY:-}
+      # The bills (docs/06-household.md, section 14), read from the budgets
+      # HOUSEHOLD_BILLS_BUDGETS names, the job's own defaults where one is
+      # left empty.
+      HOUSEHOLD_BILLS_BUDGETS: ${HOUSEHOLD_BILLS_BUDGETS:-}
+      HOUSEHOLD_BILLS_REMIND: ${HOUSEHOLD_BILLS_REMIND:-}
+      HOUSEHOLD_BILLS_CREDIT: ${HOUSEHOLD_BILLS_CREDIT:-}
     volumes:
       # The API's copy of each budget, the job's lock, the Up feed's files in
-      # feeds/ and the rent book's rent.json, kept between runs so a run
-      # downloads only what changed.
+      # feeds/, the rent book's rent.json, and the bills' bills.json and
+      # their calendar in calendar/, kept between runs so a run downloads
+      # only what changed.
       - ${CONFIG_ROOT}/household:/data
       # The shared model the job converges on, such as the Shared group's
       # categories, from the repository, read-only.
@@ -192,6 +198,44 @@ services:
     depends_on:
       actual:
         condition: service_healthy
+
+  # The bills' calendar (docs/06-household.md, section 14): the
+  # calendar/bills.ics the job's bills command writes each morning, served to
+  # the household's phones at its secret address, which the Pi routes from
+  # the LAN and the VPN alone. The job's own image, running its small server
+  # in place of the job, on the calendar's folder alone, read only, with
+  # nothing of Actual's or Up's. ../tools/images.sh builds the image once for
+  # both.
+  bills:
+    <<: *hardening
+    image: personal-household:26.12.0
+    build:
+      context: ../tools/household
+    container_name: personal-bills
+    profiles: [bills]
+    entrypoint: ["node", "/app/src/calendar.js"]
+    user: ${PUID}:${PGID}
+    init: true
+    read_only: true
+    cap_drop:
+      - ALL
+    pids_limit: 64
+    environment:
+      HOUSEHOLD_BILLS_CALENDAR_TOKEN: ${HOUSEHOLD_BILLS_CALENDAR_TOKEN:-}
+    volumes:
+      - ${CONFIG_ROOT}/household/calendar:/calendar:ro
+    ports:
+      - ${VM_PERSONAL_HOST:?VM_PERSONAL_HOST must be set in .env}:8787:8080
+    # Ingress: it answers the Pi, and reaches nothing.
+    networks:
+      - ingress
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/health').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 120s
+      start_interval: 5s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
 
   # Up's feed (docs/06-household.md, section 11): each partner's settled Up
   # transactions, read from api.up.com.au with their own token and written

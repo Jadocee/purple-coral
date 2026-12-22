@@ -31,14 +31,20 @@ logged too (`addInternals`): the 418s of `homarr-refused` and
 Some traffic writes no line at all, by `observability.accessLogs: false`. One is
 the `ping` entry point, which Traefik's own health check, Homepage's status and
 Uptime Kuma's monitor ask. The others are the routers `searxng`, `actual`,
-`ghostfolio`, `inbox-zero`, `nametag`, `opennutrition` and `aurral-subsonic`. A
-search is in its URL, each sign-in to Actual or Ghostfolio ends at a URL that
-carries a session, Inbox Zero's paths name the couple's correspondents,
-Nametag's searches the people they know and openNutrition's paths what they eat
+`ghostfolio`, `inbox-zero`, `nametag`, `opennutrition`, `bills`,
+`bills-refused`, `aurral-subsonic` and `audiobookshelf-token`. A search is in
+its URL, each sign-in to Actual or Ghostfolio ends at a URL that carries a
+session, Inbox Zero's paths name the couple's correspondents, Nametag's
+searches the people they know and openNutrition's paths what they eat
 (docs/decisions.md, Actual's, Ghostfolio's and Inbox Zero's routers write no
-access log). Every call to Aurral's Subsonic API carries its player's password
-or a hash of it (docs/decisions.md, Aurral is at `music.${DOMAIN}` on
-`chain-internal`, with its onboarding refused). CrowdSec loses little by that:
+access log). The bills' calendar's path is its secret address, which its
+refusal's paths hold mistyped (personal/docs/decisions.md, The bills: Actual's
+own schedules, told once and served as a calendar by address). Every call to
+Aurral's Subsonic API carries its player's password or a hash of it
+(docs/decisions.md, Aurral is at `music.${DOMAIN}` on `chain-internal`, with
+its onboarding refused), and every request `audiobookshelf-token` takes carries
+a token that signs in as its account (docs/decisions.md, Audiobookshelf's
+tokens in a query write no access log). CrowdSec loses little by that:
 every caller those routes admit is inside `lan-only`, which CrowdSec's whitelist
 holds, and a DMZ host refused there is still logged on every other route it
 tries.
@@ -588,8 +594,8 @@ device, and are added from each user's own settings.
 
 It reaches everything that signs in through Authentik. That is forward auth on
 `chain-admin`, `chain-authenticated`, `chain-household` and `chain-personal`,
-then the OpenID clients (Jellyfin's SSO plugin, Homarr, qui, Aurral and the
-personal VM's four). It also reaches the invitation flow, which runs the same
+then the OpenID clients (Jellyfin's SSO plugin, Homarr, qui, Aurral,
+Audiobookshelf and the personal VM's four). It also reaches the invitation flow, which runs the same
 stage before a new account's first session begins.
 
 The stage only asks where it runs, so the check reads that too: the brand
@@ -1816,6 +1822,61 @@ internet is silence to it, and it cannot report its own outage
 when it cannot reach Kuma. With `HEARTBEAT_URL` set, the heartbeat reports, off
 the Pi, both those silences and a Kuma that has stopped recording its checks
 ([01-install.md](01-install.md#being-told-when-the-pi-goes-quiet)).
+
+## ntfy: where every alert goes
+
+`ntfy.${DOMAIN}`, on `chain-internal`, so from home and over the VPN alone.
+Every alert the estate raises goes here once `ALERT_URL` is it, as the install's
+ntfy step makes it
+([01-install.md](01-install.md#being-told-when-something-fails)): the gateway's,
+Uptime Kuma's, each VM's and the Proxmox host's. The personal VM's household
+notices come here too, through `HOUSEHOLD_ALERT_URL`. A failure's text, the
+rent's amounts among them, so stays in the house (docs/decisions.md, Alerts go
+to the Pi's own ntfy).
+
+**Who may do what.** Nobody signs up, and an account or topic not named is
+refused (`auth-default-access: deny-all`). `estate` may publish to `alerts`
+and `household` and read neither. `reader`, which the phones sign in as, may
+read both and publish to neither. ntfy's own sign-in, not Authentik's, since
+its phone apps cannot pass forward auth. Each password is 24 letters and
+digits from `secrets`, kept in `.env` and handed to the container as the files
+`scripts/secret-files.sh` writes, root's and group 2586's, mode 0440. At each
+start `config/static/ntfy/start.sh` has ntfy hash them with bcrypt and
+provisions both accounts from the hashes, so no password is in the image, the
+rendered config, the container's environment or its log, and a changed one
+replaces the old at the next start.
+
+**Where the password travels.** In the URL's user part, which curl and
+Proxmox send as a Basic `Authorization` header. Never in `?auth=`, which
+ntfy's documentation offers: Traefik's access log keeps a request's query
+whole, and Vector ships it. Uptime Kuma posts to ntfy's address on `gw_edge`
+with the same header, since its containers resolve no name under `DOMAIN`.
+Proxmox keeps the password as a secret only root reads.
+
+**Access and hardening.** UID 2586, its own, with a group of its own for the
+secret files. A read-only root, every capability dropped, `no-new-privileges`
+and `gw_edge` alone with no published port. `gw_ntfy` holds the accounts'
+database and 72 hours of messages, for a phone that was away.
+
+**The relay for iPhones.** iOS wakes an app only through Apple's push
+service, which a self-hosted server cannot reach. With `NTFY_UPSTREAM` set,
+ntfy.sh by default, the Pi sends it a poll request for each message: the
+message's ID and a SHA-256 of its topic's URL. ntfy.sh pushes that to the
+phone, and the app fetches the message itself from the Pi. Neither its title
+nor its text leaves the house. Empty, an iPhone shows a message only once its
+app is opened. Android's app holds its own connection to the Pi.
+
+**Not backed up.** `gw_ntfy`: its accounts are made again from `.env` at each
+start, and an empty volume loses only the last 72 hours of messages.
+
+**What it cannot see.** It runs on the Pi, so a Pi that is off is silence
+here too, and a stopped ntfy cannot say so through itself. Uptime Kuma watches
+its health, and while `ALERT_URL` is it the heartbeat fails when it does not
+answer, which healthchecks.io reports from outside
+([01-install.md](01-install.md#being-told-when-the-pi-goes-quiet)). The
+standby's `ALERT_URL` stays a service outside the house, which its
+`make validate` holds it to: the Pi answers every name under `DOMAIN`, and
+refuses the standby on all of them.
 
 ## Homepage: the admin dashboard
 

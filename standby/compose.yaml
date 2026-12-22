@@ -8,7 +8,7 @@ services:
   unbound:
     # Multi-arch, arm64 included. FROM scratch: no shell, and no zoneinfo, so
     # TZ would do nothing here.
-    image: docker.io/klutchell/unbound:1.26.3@sha256:708f2bb58bf9e3939f01b2a56007fbf07a306b966188a651b783d9816135d1cc
+    image: docker.io/klutchell/unbound:1.26.3@sha256:327a63933b64ec218b1e5908904ea84ba49995a04fff3b867f7c17e6bc754856
     container_name: sb-unbound
     restart: unless-stopped
     volumes:
@@ -48,7 +48,7 @@ services:
       - SETUID
 
   adguardhome:
-    image: docker.io/adguard/adguardhome:v1.0.2@sha256:bf07bd1fcdc47c4b5878897442d77ff8ed103de9cbe65c6b1d868829bf86d152
+    image: docker.io/adguard/adguardhome:v1.0.3@sha256:3b4649c9b1488ba0f4aca57c9a054bf70af1d712d34accd061c7d6fb7e450eb5
     container_name: sb-adguardhome
     restart: unless-stopped
     depends_on:
@@ -56,7 +56,7 @@ services:
         condition: service_started
     environment:
       TZ: ${TZ:?TZ must be set in .env}
-      # Memory. AdGuard v1.0.2 builds a second filter engine beside the first
+      # Memory. AdGuard v1.0.3 builds a second filter engine beside the first
       # on every list refresh and every filtering write (the gateway's sync
       # makes some), and at Go's default GOGC of 100 that peak is about three
       # times the steady heap. GOGC 20 takes about a third off the peak, for

@@ -6,8 +6,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  HISTORY, HISTORY_ROWS, OVERVIEW, catchUp, centsOf, dateOf, dayOf, historyCard, longDate, money,
-  notices, overview, paidOver, rentBook, weekdayNamed, weekdayOf, weeksOf,
+  HISTORY, HISTORY_ROWS, OVERVIEW, bothBodies, catchUp, centsOf, dateOf, dayOf, historyCard, longDate,
+  money, notices, overview, paidOver, rentBook, weekdayNamed, weekdayOf, weeksOf,
 } from '../src/rentbook.js';
 
 const terms = (extra = {}) => ({ statement: '2026-03-09', owing: 110500, weekly: 45500, chargeDay: 1, every: 14, ...extra });
@@ -198,6 +198,17 @@ test('no notice without amounts carries an amount', () => {
   const all = notices(book, { remind: 13, amounts: false, funds: { name: 'Everyday', balance: 0 }, other: rentBook(terms({ weekly: 2000 }), [], '2026-04-10') });
   assert.ok(all.length >= 3);
   for (const n of all) assert.doesNotMatch(`${n.title} ${n.body}`, /\$|\d+\.\d\d|Everyday/, n.key);
+});
+
+test('rent.json holds each notice\'s body twice, plain and full, under one key and title', () => {
+  const book = rentBook(terms(), SHORT, '2026-04-10');
+  const options = { remind: 13, funds: { name: 'Everyday', balance: 0 }, other: rentBook(terms({ weekly: 2000 }), [], '2026-04-10') };
+  const both = bothBodies(book, options);
+  const plain = notices(book, { ...options, amounts: false });
+  const full = notices(book, { ...options, amounts: true });
+  assert.deepEqual(both.map(({ full: _, ...n }) => n), plain);
+  assert.deepEqual(both.map((n) => n.full), full.map((n) => n.body));
+  assert.ok(both.some((n) => n.full !== n.body && /\$\d/.test(n.full)), 'a full body carries an amount');
 });
 
 test('the overview says where rent stands and how to catch up', () => {

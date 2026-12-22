@@ -62,7 +62,8 @@ Each step is a section below, and each ends in a state the next one needs.
 7. TOTP for `root@pam` (§7).
 8. The firewall, the same script given `--firewall`: the web UI and SSH to
    `${ADMIN_SUBNET}` and the Pi alone (§8).
-9. Notifications, which step 6 has already set when given `ALERT_URL` (§9).
+9. Notifications, which step 6 has already set when given `ALERT_URL` (§9),
+   and the disks' warnings, which step 6 has set as well (§15).
 10. The guests, each from its own docs/01-proxmox.md (§10). The media VM's
     card comes first, by `--gpu`, and the second HDD's pool before the apps
     and personal VMs, by `--hdd` (§6).
@@ -455,6 +456,10 @@ compares alone, exiting 1 on any difference. It:
     filesystem or any other signature. Run it once the media VM has its
     library disk, which `--hdd auto` then passes over. A run without `--hdd`
     leaves the pool as it is.
+13. Watches the disks (§15): smartd with a file of its own, a short self-test
+    daily and a long one monthly, `bsd-mailx` for its warnings where
+    `/usr/bin/mail` is missing, and `selfhost-disks`, which tells hourly of a
+    thin pool or a filesystem that is filling.
 
 It ends by printing the host keys as a `known_hosts` file takes them. Log in
 afresh from another terminal before closing this one, as a reload spares the
@@ -470,7 +475,9 @@ it fails one that rfkill does not block. It fails a thin pool, `local-lvm` on
 the SSD or `hdd`, that is missing, or 90% full of data or of metadata, as a
 full pool fails every write of every guest disk on it, and notes one whose
 guests' disks add up to more than it holds. It notes a host without storage
-`hdd`.
+`hdd`. It fails smartd stopped or not on its file, `/usr/bin/mail` missing,
+root's mail kept from the notifications, `selfhost-disks` off or past a limit
+and a disk whose own health check fails, and notes one asleep (§15).
 
 Then upgrade, as **Updates > Upgrade** would. `-t` gives the upgrade a
 terminal, for a question about a changed configuration file:
@@ -580,9 +587,9 @@ edit (media/docs/01-proxmox.md §3), and correct the firewall there.
 ## 9. Notifications
 
 Proxmox reports failed backups, available updates and the system's own mail,
-the disk monitors' included, through its notification system. By default that
-is mail to the installer's address, which a home connection usually cannot
-deliver.
+the disk monitors' included (§15), through its notification system. By default
+that is mail to the installer's address, which a home connection usually
+cannot deliver.
 
 **Pending updates.** The daily update job, `pveupdate`, tells of new pending
 updates only from a host with a subscription unless `datacenter.cfg` says
@@ -1009,10 +1016,10 @@ does not exist yet.
 
 While an address is empty, the gateway leaves out everything that names it:
 
-- **its routes**, the file under `config/templates/traefik/dynamic/` whose first
-  line requires that address: `proxmox.yaml.tmpl`, `media.yaml.tmpl`,
-  `apps.yaml.tmpl`, `personal.yaml.tmpl`, `dmz-web.yaml.tmpl` and
-  `dmz-api.yaml.tmpl`. The Renovate VM has none.
+- **its routes**, the files under `config/templates/traefik/dynamic/` whose
+  first line requires that address: `proxmox.yaml.tmpl`, `media.yaml.tmpl`,
+  `apps.yaml.tmpl`, `personal.yaml.tmpl` with `personal-polled.yaml.tmpl`,
+  `dmz-web.yaml.tmpl` and `dmz-api.yaml.tmpl`. The Renovate VM has none.
 - **its monitors and tiles**: its Uptime Kuma group and monitors, and its
   dashboard tiles under Servers and Updates. Each sits in a block `render.sh`
   keeps only while the address is set, and the Updates group counts none of its
@@ -1092,6 +1099,7 @@ are idle, and wakes at the hours' end. A request for a guest wakes it sooner.
      address keeps it up as a request through Traefik does.
    - no Proxmox task runs, such as a backup, a console or a migration, no
      apt, dpkg or unattended-upgrades runs, and no guest is locked.
+   - no disk runs a self-test (§15), which a sleep would end unfinished.
    - no systemd inhibitor blocks the sleep.
    - `/run/selfhost-quiet.hold` does not exist. `touch` it to keep the host up
      until its next boot.
@@ -1124,7 +1132,10 @@ host's own question. The waker notices a sum that moved when the host next
 asks, so a request counts up to five minutes late, which only keeps the host up
 longer. A client that polls a guest through Traefik all night, such as a phone
 app syncing, keeps the host up, and `selfhost-quiet --dry-run` names it as a
-recent request.
+recent request. The routes in `personal-polled.yaml.tmpl`, which devices poll
+in the background with nobody waiting, such as the bills' calendar, are not a
+guest's: they count nothing and wake nothing, and answer 503 while the host
+sleeps (docs/decisions.md, A route devices poll wakes nothing).
 
 **Poweroff or suspend.** `--sleep poweroff`, the default, shuts the host down
 with every guest, and it boots at the hours' end by the clock's alarm. It draws
@@ -1174,3 +1185,51 @@ hand, as step 4 below shows, before choosing it.
 5. `ssh root@${PROXMOX_HOST} selfhost-quiet --dry-run` says what it would do
    now: outside the hours, why it stays up within them, or until when it
    would sleep. `--check` runs it too.
+
+## 15. Disk health
+
+`scripts/proxmox-host.sh` (§6) watches the host's disks in two ways. Each
+mails root, and Proxmox hands root's mail to its notifications (§9), so with
+`ALERT_URL` a warning reaches the Pi's ntfy like every other alert.
+
+**smartd.** Proxmox runs smartd, which reads each disk's own health check, its
+attributes and its error and self-test logs, and mails root when one fails or
+worsens. The script starts it on `/etc/smartmontools/selfhost.conf`, through a
+drop-in, `/etc/systemd/system/smartmontools.service.d/selfhost.conf`, so
+`/etc/smartd.conf` stays Proxmox's and an upgrade asks nothing about it. The
+file keeps Proxmox's directives and adds a short self-test of every disk each
+day at 13:00, a long one on each month's first Sunday at 13:00, and a warning
+repeated daily while it lasts. A disk asleep is left asleep for a day at most,
+and a test that it or the host slept through runs once it wakes. The media VM's
+library disk is watched too, as the host still sees it. The quiet hours wait
+for a self-test that runs (§14), so a long test of a large HDD may keep the
+host up into the night once a month.
+
+**Its mail.** smartd's warning leaves the host by `/usr/bin/mail`, which
+nothing in Proxmox VE 9 installs. Without it the warning stops in the journal,
+as `Your system does not have /usr/bin/mail`. The script installs `bsd-mailx`
+where it is missing. Root's mail then reaches the notifications through
+`/root/.forward`, which `proxmox-mail-forward` writes.
+
+**selfhost-disks.** Every hour, by `selfhost-disks.timer`, it mails root when a
+thin pool a storage names is missing, or has 90% of its data or metadata in use,
+or a local filesystem has 85% of its space or inodes used. It tells at once when
+what it finds changes and again daily while it lasts, then once more when all is
+well. A full thin pool fails every write of every guest disk on it, and a full
+root filesystem stops Proxmox's own files.
+
+**Test it.** The first run mails root a test, titled with the host's name and
+`its disks' warnings come here`. It should arrive where the notifications go.
+Send another by hand, and ask what `selfhost-disks` finds now, without mailing:
+
+```bash
+ssh root@${PROXMOX_HOST} 'echo "A test of root mail" | mail -s "A test" root'
+ssh root@${PROXMOX_HOST} selfhost-disks --dry-run
+```
+
+`--check` runs `selfhost-disks --dry-run` too, and asks each disk for its own
+health check, passing over one asleep.
+
+**What it cannot see.** A disk that dies at once, as an SSD may, warns nobody
+first: the backups (§12) are the answer to that. Each VM's filesystems are
+inside its own disks, and its own `host-health` timer watches them.

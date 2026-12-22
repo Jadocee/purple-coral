@@ -310,6 +310,18 @@ if env.get("AURRAL_API_KEY") and not re.fullmatch(r"[A-Za-z0-9]{32,255}", env["A
          " make reload generates one")
 if env.get("AURRAL_ADMIN_USER") and not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", env["AURRAL_ADMIN_USER"]):
     fail("AURRAL_ADMIN_USER is not 1 to 64 letters, digits, '.', '_' or '-'")
+# Audiobookshelf names each account Authentik makes sso-<username>
+# (access.yaml) without asking whether the name is free, and finds an account
+# by its name in any case (server/models/User.js at v3.0.0). A root account
+# named sso-anything would share its name with the account of whoever is
+# enrolled with the rest of it, and its password form could find that
+# account, which has no password, in the root's place.
+if env.get("AUDIOBOOKSHELF_ADMIN_USER") and not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", env["AUDIOBOOKSHELF_ADMIN_USER"]):
+    fail("AUDIOBOOKSHELF_ADMIN_USER is not 1 to 64 letters, digits, '.', '_' or '-'")
+if env.get("AUDIOBOOKSHELF_ADMIN_USER", "").lower().startswith("sso-"):
+    fail("AUDIOBOOKSHELF_ADMIN_USER begins sso-, as the accounts Authentik makes in Audiobookshelf do: whoever is"
+         " enrolled with the rest of its name would get an account of the same name, which the password form could"
+         " find in the root's place")
 if env.get("SLSKD_SOULSEEK_USERNAME") and not re.fullmatch(r"[A-Za-z0-9_.-]{1,30}", env["SLSKD_SOULSEEK_USERNAME"]):
     fail("SLSKD_SOULSEEK_USERNAME is not 1 to 30 letters, digits, dots, hyphens or underscores")
 for k, maker in (("WIREGUARD_PRIVATE_KEY", "wg genkey"), ("WIREGUARD_PRESHARED_KEY", "wg genpsk")):
@@ -353,7 +365,7 @@ if re.search(os.environ["QBT_USER_REFUSED"], env.get("QBITTORRENT_USER", "")):
          "semicolon, equals sign, quote, backslash or control character, no leading @, and no space at either end")
 for k in ("QBITTORRENT_PASSWORD", "JELLYSTAT_DB_PASSWORD", "DISPATCHARR_DB_PASSWORD", "DISPATCHARR_REDIS_PASSWORD", "ARR_PASSWORD",
           "SLSKD_SOULSEEK_PASSWORD", "AUTOBRR_PASSWORD", "JELLYSTAT_PASSWORD", "DISPATCHARR_PASSWORD",
-          "AURRAL_ADMIN_PASSWORD"):
+          "AURRAL_ADMIN_PASSWORD", "AUDIOBOOKSHELF_ADMIN_PASSWORD"):
     if env.get(k) and len(env[k]) < 16:
         fail(f"{k} is shorter than 16 characters")
 if env.get("JELLYSTAT_JWT_SECRET") and len(env["JELLYSTAT_JWT_SECRET"]) < 32:
@@ -445,7 +457,8 @@ if env.get("JELLYFIN_METADATA_COUNTRY") and not re.fullmatch(r"[A-Z]{2}", env["J
 if env.get("JELLYFIN_METADATA_LANGUAGE") and not re.fullmatch(r"[a-z]{2,3}(-[A-Z]{2})?", env["JELLYFIN_METADATA_LANGUAGE"]):
     fail("JELLYFIN_METADATA_LANGUAGE must be an ISO 639 code, such as en or pt-BR")
 for k in ("JELLYFIN_SSO_CLIENT_ID", "JELLYFIN_SSO_CLIENT_SECRET", "HOMARR_SSO_CLIENT_ID", "HOMARR_SSO_CLIENT_SECRET",
-          "QUI_SSO_CLIENT_ID", "QUI_SSO_CLIENT_SECRET", "AURRAL_SSO_CLIENT_ID", "AURRAL_SSO_CLIENT_SECRET"):
+          "QUI_SSO_CLIENT_ID", "QUI_SSO_CLIENT_SECRET", "AURRAL_SSO_CLIENT_ID", "AURRAL_SSO_CLIENT_SECRET",
+          "AUDIOBOOKSHELF_SSO_CLIENT_ID", "AUDIOBOOKSHELF_SSO_CLIENT_SECRET"):
     if env.get(k) and re.search(r'["\\\s]', env[k]):
         fail(f"{k} contains a quote, a backslash or whitespace, which no Authentik client credential has")
 for k in ("JELLYFIN_SSO_USER_GROUP", "JELLYFIN_SSO_ADMIN_GROUP") if sso else ():
@@ -477,6 +490,20 @@ if "aurral" in profiles:
 if env.get("AURRAL_SSO_CLIENT_SECRET") and env.get("AURRAL_SSO_CLIENT_ID") != "aurral":
     fail("AURRAL_SSO_CLIENT_ID is not 'aurral', the client the gateway's access.yaml declares and whose issuer"
          " stacks/library.yaml names")
+# Audiobookshelf's root account is what scripts/audiobookshelf.sh makes before
+# it serves anyone, and signs in as: without it, the first visitor would
+# claim Audiobookshelf. Its sign-in through Authentik switches on with its
+# secret.
+if "audiobooks" in profiles:
+    lacking = [k for k in ("AUDIOBOOKSHELF_ADMIN_USER", "AUDIOBOOKSHELF_ADMIN_PASSWORD") if not env.get(k)]
+    if lacking:
+        fail("the audiobooks profile needs " + ", ".join(lacking) + ": make reload generates each")
+    if not env.get("AUDIOBOOKSHELF_SSO_CLIENT_SECRET"):
+        note("AUDIOBOOKSHELF_SSO_CLIENT_SECRET is empty: Audiobookshelf signs in no one through Authentik, and"
+             " AUDIOBOOKSHELF_ADMIN_USER's account is its only one")
+if env.get("AUDIOBOOKSHELF_SSO_CLIENT_SECRET") and env.get("AUDIOBOOKSHELF_SSO_CLIENT_ID") != "audiobookshelf":
+    fail("AUDIOBOOKSHELF_SSO_CLIENT_ID is not 'audiobookshelf', the client the gateway's access.yaml declares and"
+         " whose issuer scripts/audiobookshelf.sh names")
 # qui's sign-in through Authentik switches on with its secret, and needs the
 # client ID beside it, which ships filled in.
 if env.get("QUI_SSO_CLIENT_SECRET") and not env.get("QUI_SSO_CLIENT_ID"):
@@ -842,6 +869,15 @@ if integrations.get("scripts"):
     out.append("slskd.yml runs scripts on its events: a command run as the stack's account on whatever a peer sends")
 if (conf.get("relay") or {}).get("enabled"):
     out.append("slskd.yml turns its relay on, which hands another slskd control of this one")
+retention = conf.get("retention") or {}
+kept = ((retention.get("transfers") or {}).get("download")) or {}
+for state in ("succeeded", "errored", "cancelled"):
+    if not isinstance(kept.get(state), int) or isinstance(kept.get(state), bool) or kept.get(state) <= 0:
+        out.append(f"slskd.yml keeps a {state} download in its transfer list for ever: soularr clears none from"
+                   f" v1.2.4, so retention.transfers.download.{state} must be a number of minutes")
+if retention.get("files"):
+    out.append("slskd.yml sets retention.files, which deletes downloads from disk whether or not Lidarr has"
+               " imported them")
 ini = configparser.RawConfigParser()
 try:
     ini.read_string(open(sys.argv[1] + "/soularr/config.ini", encoding="utf-8").read())
@@ -861,7 +897,7 @@ else:
     types = [x.strip().split(" ")[0].lower()
              for x in ini.get("Search Settings", "allowed_filetypes", fallback="flac,mp3").split(",") if x.strip()]
     # Only the files of the type it chose, so a shared folder's programs and
-    # scripts never arrive (soularr.py, download_filter, at v1.2.3).
+    # scripts never arrive (soularr.py, download_filter, at v1.2.4).
     if ini.get("Download Settings", "download_filtering", fallback="False").strip().lower() not in ("true", "yes", "1", "on") \
             or ini.get("Download Settings", "use_extension_whitelist", fallback="False").strip().lower() in ("true", "yes", "1", "on"):
         out.append("soularr's config.ini does not limit an album's files to the audio type it chose: download_filtering"
@@ -954,6 +990,76 @@ sys.exit(1 if out else 0)
 AURRAL
 )" && pass "Aurral's origin, trusted proxy, folder browser, folders, plugin and administrators are the stack's, and proxy sign-in is off" \
     || { bad "Aurral's service in stacks/library.yaml:"; printf '%s\n' "${aurral_svc_out}" | sed 's/^/      /'; }
+fi
+
+# Audiobookshelf's service: what keeps its root read-only, its books unwritten
+# and its sign-in its own (stacks/library.yaml, docs/decisions.md,
+# Audiobookshelf).
+if [[ "${yaml_with}" == pyyaml ]]; then
+  abs_svc_out="$(python3 -I - stacks <<'ABS' 2>&1
+import glob, re, sys
+import yaml
+
+stack = {}
+for f in sorted(glob.glob(sys.argv[1] + "/*.yaml")):
+    stack.update((yaml.safe_load(open(f, encoding="utf-8")) or {}).get("services") or {})
+svc = stack.get("audiobookshelf") or {}
+env = svc.get("environment") or {}
+out = []
+if not svc:
+    out.append("stacks/ declare no audiobookshelf service")
+# Each of these would loosen what server/Server.js and server/auth/ at v3.0.0
+# hold by default.
+LOOSER = {
+    "ALLOW_CORS": "its API would answer pages on any origin, with a household member's session",
+    "ALLOW_IFRAME": "any site could frame its pages",
+    "EXP_PROXY_SUPPORT": "it would follow redirects to any address, its filter of private ones off",
+    "DISABLE_SSRF_REQUEST_FILTER": "a podcast or cover address could reach the LAN and the VM's other services",
+    "SSRF_REQUEST_FILTER_WHITELIST": "the addresses it names would pass its filter of private ones",
+    "JWT_SECRET_KEY": "its tokens would be signed with a key in .env and the units, not one only its database holds",
+    "USE_X_ACCEL": "it would hand each file to an nginx in front of it, which the gateway is not",
+}
+for name, why in LOOSER.items():
+    if svc and name in env:
+        out.append(f"Audiobookshelf sets {name}: {why}")
+if svc and str(env.get("ROUTER_BASE_PATH", "")) != "":
+    out.append("Audiobookshelf sets ROUTER_BASE_PATH, so each start would rewrite the web client its image builds for"
+               " the root of its host, which its read-only root refuses")
+if svc and str(env.get("PORT")) != "13378":
+    out.append(f"Audiobookshelf's PORT is {env.get('PORT')!r}, not '13378', where its port, the gateway and its"
+               " health check reach it")
+if svc and not re.fullmatch(r"\$\{PUID(?::\?[^}]*)?\}:\$\{PGID(?::\?[^}]*)?\}", str(svc.get("user"))):
+    out.append(f"Audiobookshelf runs as {svc.get('user') or 'root'}, not ${{PUID}}:${{PGID}}: upstream's image has no"
+               " user of its own")
+if svc and svc.get("read_only") is not True:
+    out.append("Audiobookshelf's root is not read-only")
+if svc and "ALL" not in (svc.get("cap_drop") or []):
+    out.append("Audiobookshelf keeps capabilities, and needs none")
+# Its folders: its database, its metadata, and Bookshelf's root read-only,
+# and nothing else of DATA_ROOT.
+held = {}
+for v in svc.get("volumes") or []:
+    m = re.fullmatch(r"(.*):(/[^:]*)(?::([a-zA-Z,]+))?", str(v))
+    if not m:
+        out.append(f"Audiobookshelf's volume {v!r} does not parse as source:target[:mode]")
+        continue
+    held[m.group(2).rstrip("/")] = ("ro" in (m.group(3) or "").split(","), m.group(1))
+    if (m.group(2) == "/data" or m.group(2).startswith("/data/")) and m.group(2).rstrip("/") != "/data/media/books":
+        out.append(f"Audiobookshelf mounts {m.group(2)}, beyond Bookshelf's root")
+for target in ("/config", "/metadata"):
+    if svc and not re.fullmatch(r"\$\{CONFIG_ROOT(?::\?[^}]*)?\}/audiobookshelf" + target, (held.get(target) or (0, ""))[1]):
+        out.append(f"Audiobookshelf's {target} is not CONFIG_ROOT/audiobookshelf{target}, which backup.sh keeps")
+if svc and (held.get("/data/media/books") or (False,))[0] is not True:
+    out.append("Audiobookshelf does not mount /data/media/books read-only: it would write covers and details beside"
+               " each book Bookshelf files, as Bookshelf's own")
+if svc and set(svc.get("networks") or {}) != {"direct"}:
+    out.append("Audiobookshelf joins networks other than media_direct: nothing here calls it, and it calls nothing"
+               " here")
+print("\n".join(out))
+sys.exit(1 if out else 0)
+ABS
+)" && pass "Audiobookshelf's user, root, folders, port and network are the stack's, and nothing loosens its sign-in or its requests" \
+    || { bad "Audiobookshelf's service in stacks/library.yaml:"; printf '%s\n' "${abs_svc_out}" | sed 's/^/      /'; }
 fi
 
 # A template may only use what render.sh substitutes, and a container-side
@@ -1855,6 +1961,7 @@ BUILT = {
     "bazarr": ("images/bazarr", {}, None, None),
     "flaresolverr": ("images/flaresolverr", {}, None, None),
     "aurral": ("images/aurral", {}, None, None),
+    "audiobookshelf": ("images/audiobookshelf", {}, None, None),
 }
 for name in sorted(set(BUILT) - set(services)):
     fail(f"BUILT in validate.sh names {name}, which no stack declares")
@@ -2266,7 +2373,7 @@ for dl in ("qbittorrent", "unpackerr", "qui"):
 if "jellyfin" in services and (data_root + "/media", "/data/media", True) not in binds("jellyfin"):
     fail("jellyfin does not mount DATA_ROOT/media read-only at /data/media")
 # Dispatcharr records to /data/recordings, fixed (apps/channels/tasks.py at
-# v0.34.1), inside the config tree it mounts at /data: in Celery, which
+# v0.35.0), inside the config tree it mounts at /data: in Celery, which
 # records, and in the web container, which lists and plays the recordings.
 # DATA_ROOT/recordings is mounted over it in both, so a recording fills the
 # HDD and not the OS disk, and nothing else of DATA_ROOT: it streams IPTV in
@@ -2491,7 +2598,7 @@ for k, want, why in (("AUTH_PROVIDERS", "oidc", "anything else gives Homarr a pa
                      ("ENABLE_DOCKER", "false", "with no host given, Homarr reads /var/run/docker.sock"),
                      ("NO_EXTERNAL_CONNECTION", "true", "Homarr would send analytics and ask GitHub, jsDelivr and a"
                                                         " weather service on its own"),
-                     ("ENABLE_DNS_CACHING", "false", "Homarr v2.16.0 then caches what DNS answers before /etc/hosts,"
+                     ("ENABLE_DNS_CACHING", "false", "Homarr v2.17.1 then caches what DNS answers before /etc/hosts,"
                                                      " so before extra_hosts, and keeps an address five minutes at"
                                                      " least, past a recreated service's new one")):
     if "homarr" in services and henv.get(k) != want:
@@ -2504,7 +2611,7 @@ if "homarr" in services and (htest[:2] != ["CMD", "node"] or "/api/health/live" 
          " has no curl, and wget only from v2.12.0")
 # v2.4.0's board playground, /debug/board, framed a preview served from a
 # root of its own, outside the app's session guard, while ENABLE_BOARD_DEBUG
-# was on. v2.4.1 removed both (#7130), and v2.16.0 reads no such switch. It
+# was on. v2.4.1 removed both (#7130), and v2.17.1 reads no such switch. It
 # stays refused should a release bring it back. Homarr reads a switch as off
 # for 0, no, f or false in any case, as on for 1, yes, t or true, and unset
 # as its default, which was off for this one
@@ -2513,7 +2620,7 @@ if "homarr" in services and str(henv.get("ENABLE_BOARD_DEBUG", "false")).lower()
     fail(f"homarr's ENABLE_BOARD_DEBUG is {henv['ENABLE_BOARD_DEBUG']!r}: leave it unset. It turned on v2.4.0's"
          " board playground, whose preview sat outside Homarr's session guard")
 # Its entrypoint replaces each X with the file X_FILE names (entrypoint.sh at
-# v2.16.0), around the five values above.
+# v2.17.1), around the five values above.
 for k in ("AUTH_PROVIDERS_FILE", "ENABLE_DOCKER_FILE", "NO_EXTERNAL_CONNECTION_FILE", "ENABLE_DNS_CACHING_FILE",
           "ENABLE_BOARD_DEBUG_FILE"):
     if k in henv:
@@ -2630,7 +2737,7 @@ if agent is not None:
              " the pair's files, nothing more")
     # Set to false, the agent itself refuses actions and the shell from any
     # hub. Unset, it does what the hub asks (internal/cli/agent_command.go at
-    # v11.6.3).
+    # v11.6.4).
     want_env = {"DOZZLE_NO_ANALYTICS": "true", "DOZZLE_CERT": "/run/dozzle-pair/cert.pem",
                 "DOZZLE_KEY": "/run/dozzle-pair/key.pem", "DOZZLE_ENABLE_ACTIONS": "false",
                 "DOZZLE_ENABLE_SHELL": "false"}

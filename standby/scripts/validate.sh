@@ -1226,11 +1226,25 @@ fi
 # ---------------------------------------------------------------------------
 # ALERT_URL usually carries its own credential: an ntfy topic is the password.
 # Over http that is readable by anything on the path, and the alert exists for
-# the moment the Pi 4 is already down.
+# the moment the Pi 4 is already down. So it is never a name under DOMAIN,
+# such as the Pi's own ntfy: the Pi answers every such name, and its firewall
+# answers this standby on none of its routes, so the alert that the Pi has
+# stopped could never arrive (the gateway's docs/07-standby.md).
 # ---------------------------------------------------------------------------
 if [[ -n "${ALERT_URL:-}" ]]; then
+  alert_host="${ALERT_URL#*://}"
+  alert_host="${alert_host%%[/?#]*}"
+  alert_host="${alert_host##*@}"
+  alert_host="${alert_host%%:*}"
+  alert_host="${alert_host,,}"
   case "${ALERT_URL}" in
-    https://*) pass "ALERT_URL is https" ;;
+    https://*)
+      if [[ -n "${DOMAIN:-}" && ( "${alert_host}" == "${DOMAIN,,}" || "${alert_host}" == *".${DOMAIN,,}" ) ]]; then
+        bad "ALERT_URL is under DOMAIN, the Pi's to answer, so the standby's alert that the Pi stopped could"
+        printf '      never arrive: give it a topic of its own on a service outside the house, such as ntfy.sh\n'
+      else
+        pass "ALERT_URL is https, outside the house"
+      fi ;;
     *) bad "ALERT_URL is not https: it usually carries a topic or token, which"
        printf '      would be sent in clear\n' ;;
   esac

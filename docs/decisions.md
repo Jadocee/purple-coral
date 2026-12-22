@@ -129,14 +129,14 @@ token ([registry.md](registry.md)).
 
 ### Patched upstream images are kept (2026-11-06)
 
-Thirteen of the fifteen images made here change upstream's image, and the
-other two, the personal VM's household job and its Up fetch, are this tree's
-own. Nine serve a file from the household's own origin that a page or job
-asked a third party for. The others run Valkey in Redis's place, Debian's
-current Chromium or Inbox Zero on a read-only root, leave out Aurral's tunnel
-program and limit guesses at its Subsonic API, or carry Traefik's CrowdSec
-plugin. Each change is small, and its build asserts what it changes
-([upstream.md](upstream.md)).
+Fourteen of the sixteen images made here change upstream's image, and the other
+two, the personal VM's household job and its Up fetch, are this tree's own. Nine
+serve a file from the household's own origin that a page or job asked a third
+party for. Beyond that, Homarr's runs Valkey in Redis's place and FlareSolverr's
+runs Debian's current Chromium. Inbox Zero's and Audiobookshelf's run on a
+read-only root. Aurral's leaves out its tunnel program and limits guesses at its
+Subsonic API, and Traefik's carries its CrowdSec plugin. Each change is small,
+and its build asserts what it changes ([upstream.md](upstream.md)).
 
 **Why.**
 
@@ -938,7 +938,7 @@ refused. Then it:
 The gateway's `heartbeat.sh`, `backup.sh`, `wg-easy-config.sh`,
 `wg-easy-totp.sh` and `smoke.sh` use it, as do the media VM's `setup.sh` and
 `firstrun.sh`, the apps VM's `setup.sh` and the personal VM's `smoke.sh` and
-`rent.sh`. A file root makes in such a folder is made through the folder's
+`notices.py`. A file root makes in such a folder is made through the folder's
 descriptor, under a name that must not exist, and given its owner and mode
 through its own.
 

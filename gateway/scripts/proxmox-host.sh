@@ -25,8 +25,8 @@
 # - The daily update job's notice of pending updates, which pveupdate sends
 #   by default only from a host with a subscription.
 # - With ALERT_URL, a webhook target that sends every notification there,
-#   the topic or path kept in the secrets only root reads. Without it, a
-#   target written before stays as it is.
+#   the topic or path and any password kept in the secrets only root reads.
+#   Without it, a target written before stays as it is.
 # - The estate's SSH policy, with root's logins by key alone, written only
 #   while root's authorized_keys holds a key it takes, and taken back if
 #   sshd -t refuses it.
@@ -70,11 +70,17 @@
 #   LVM-Thin makes by the name hdd, so that one made there is adopted.
 #   Refused, with nothing changed, for a disk that holds anything. A run
 #   without it leaves the pool as it is (docs/08-proxmox.md §10).
+# - The disks watched: smartd reading a file of its own beside Proxmox's, with
+#   a short self-test each day and a long one each month, and selfhost-disks,
+#   by its timer each hour, telling of a thin pool or a filesystem that is
+#   filling. Each mails root, whose mail Proxmox's notifications take, so
+#   bsd-mailx is installed where /usr/bin/mail, which smartd mails by, is
+#   missing (docs/08-proxmox.md §15).
 # --check also notes, without failing, the upgrades waiting, a kernel
 # installed that has not booted, a firewall that is off, no storage hdd and a
 # data disk there that no guest claims.
 # It checks a card handed over and a firewall that is on, if any, the node's
-# own address and how full each LVM thin pool is.
+# own address, how full each LVM thin pool is and each disk's own health.
 set -euo pipefail
 
 usage() {
@@ -132,13 +138,19 @@ MATCHER=selfhost-alert-every
 export DEBIAN_FRONTEND=noninteractive
 
 # Proxmox's webhook takes a URL of https://<host>, then anything, so the
-# path, which holds an ntfy topic or a token, becomes the secret.
-alert_base="" alert_path=""
+# path, which holds an ntfy topic or a token, becomes a secret. So does a
+# user part, which the Pi's own ntfy signs in by: Proxmox sends it as a Basic
+# Authorization header made from the secret, by printf and base64 on a pipe,
+# never in an argument.
+alert_base="" alert_path="" alert_auth=""
 if [[ -n "${ALERT_URL:-}" ]]; then
-  [[ "${ALERT_URL}" =~ ^(https://[^/@?#[:space:]]+)/([^[:space:]]+)$ ]] ||
-    { echo "ALERT_URL is not https://<host>/<topic or path>, the form Proxmox's webhook takes. Nothing was changed." >&2; exit 1; }
-  alert_base="${BASH_REMATCH[1]}"
-  alert_path="${BASH_REMATCH[2]}"
+  [[ "${ALERT_URL}" =~ ^https://(([^/@?#:[:space:]]*):([^/@?#[:space:]]*)@)?([^/@?#[:space:]]+)/([^[:space:]]+)$ ]] ||
+    { echo "ALERT_URL is not https://[<user>:<password>@]<host>/<topic or path>, the form Proxmox's webhook takes. Nothing was changed." >&2; exit 1; }
+  alert_base="https://${BASH_REMATCH[4]}"
+  alert_path="${BASH_REMATCH[5]}"
+  if [[ -n "${BASH_REMATCH[1]}" ]]; then
+    alert_auth="$(printf '%s:%s' "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}" | base64 -w0)"
+  fi
 fi
 
 failed=0
@@ -458,6 +470,7 @@ notify_text() {
   printf 'webhook: %s\n' "${TARGET}"
   printf '\tbody %s\n' "$(b64 '{{ message }}')"
   printf '\tcomment Written by gateway/scripts/proxmox-host.sh: ALERT_URL\n'
+  [[ -z "${alert_auth}" ]] || printf '\theader name=Authorization,value=%s\n' "$(b64 'Basic {{ secrets.auth }}')"
   printf '\theader name=Title,value=%s\n' "$(b64 '{{ title }}')"
   printf '\tmethod post\n'
   printf '\turl %s/{{ secrets.path }}\n\n' "${alert_base}"
@@ -471,7 +484,9 @@ priv_text() {
   local rest
   rest="$(without_ours "${NOTIFY_PRIV}")"
   [[ -z "${rest}" ]] || printf '%s\n\n' "${rest}"
-  printf 'webhook: %s\n\tsecret name=path,value=%s\n' "${TARGET}" "$(b64 "${alert_path}")"
+  printf 'webhook: %s\n' "${TARGET}"
+  [[ -z "${alert_auth}" ]] || printf '\tsecret name=auth,value=%s\n' "$(b64 "${alert_auth}")"
+  printf '\tsecret name=path,value=%s\n' "$(b64 "${alert_path}")"
 }
 
 dc_notify() { grep -qE '^notify:[[:space:]]*([^[:space:]]*,)?package-updates=always(,|[[:space:]]*$)' "${DCCFG}" 2>/dev/null; }
@@ -818,7 +833,12 @@ host_nic() {
   return 0
 }
 
-conf_value() { sed -n "s/^$1=//p" "${QUIET_CONF}" 2>/dev/null | head -n 1; }
+# Nothing from a host without the quiet hours, where sed's failure on the
+# missing file would end the script under pipefail.
+conf_value() {
+  [[ -r "${QUIET_CONF}" ]] || return 0
+  sed -n "s/^$1=//p" "${QUIET_CONF}" | head -n 1
+}
 nic_mac() { cat "${SYS}/class/net/$1/address" 2>/dev/null || true; }
 
 quiet_conf_text() {
@@ -959,6 +979,15 @@ if pgrep -x 'apt|apt-get|aptitude|dpkg' >/dev/null 2>&1 || pgrep -f '/unattended
 fi
 locked="$(grep -l '^lock:' /etc/pve/qemu-server/*.conf /etc/pve/lxc/*.conf 2>/dev/null | sed 's#.*/##; s#\.conf$##' | paste -sd ' ')"
 [[ -n "${locked}" ]] && held+=("guest ${locked} is locked, by a backup, a snapshot or a migration")
+# smartd runs each self-test inside the disk, and a sleep ends one unfinished,
+# so a long test that always met the quiet hours would never finish
+# (docs/08-proxmox.md §15). A disk asleep is asked nothing.
+if command -v smartctl >/dev/null; then
+  testing="$(smartctl --scan 2>/dev/null | while read -r dev _ type _; do
+    smartctl -n standby -c -d "${type}" "${dev}" 2>/dev/null | grep -q 'Self-test routine in progress' && echo "${dev##*/}"
+  done | paste -sd ' ')"
+  [[ -n "${testing}" ]] && held+=("a disk's self-test runs (${testing})")
+fi
 if (( was == 0 || now <= was || now - was > 900 )); then
   held+=("the guests' traffic has no measure from a run in the last 15 minutes yet")
 else
@@ -1393,6 +1422,203 @@ hdd_check() {
   return 0
 }
 
+# --- the disks' health ---------------------------------------------------------
+# smartd watches every disk, and selfhost-disks how full each thin pool and
+# filesystem is. Each mails root, and Proxmox hands root's mail to its
+# notifications (§9 of docs/08-proxmox.md), so a warning reaches ALERT_URL.
+SMART_CONF=/etc/smartmontools/selfhost.conf
+SMART_DROPIN=/etc/systemd/system/smartmontools.service.d/selfhost.conf
+DISKS_BIN=/usr/local/sbin/selfhost-disks
+DISKS_UNIT=/etc/systemd/system/selfhost-disks.service
+DISKS_TIMER=/etc/systemd/system/selfhost-disks.timer
+FORWARD=/root/.forward
+MAIL_FORWARD='|/usr/libexec/proxmox-mail-forward'
+FS_FULL=85
+
+smart_conf_text() {
+  cat <<'EOF'
+# Written by gateway/scripts/proxmox-host.sh, and read by smartd in place of
+# /etc/smartd.conf, which stays Proxmox's (docs/08-proxmox.md §15). Every
+# disk, as Proxmox's file has it: its health, attributes and error and
+# self-test logs (-a), a warning mailed to root by Debian's smartd-runner, and
+# a disk asleep left asleep, here for a day at most. Beside those, a short
+# self-test each day at 13:00 and a long one on each month's first Sunday at
+# 13:00, which smartd runs once the disk or the host wakes if either slept
+# through it, and a warning repeated daily while it lasts.
+DEVICESCAN -d removable -a -n standby,48,q -s (S/../.././13|L/../0[1-7]/7/13) -m root -M daily -M exec /usr/share/smartmontools/smartd-runner
+EOF
+}
+
+smart_dropin_text() {
+  cat <<EOF
+# Written by gateway/scripts/proxmox-host.sh: smartd reads ${SMART_CONF}
+# (docs/08-proxmox.md §15).
+[Service]
+ExecStart=
+ExecStart=/usr/sbin/smartd -n \$smartd_opts --configfile=${SMART_CONF}
+EOF
+}
+
+disks_bin_text() {
+  sed -e "s/@POOL_FULL@/${POOL_FULL}/" -e "s/@FS_FULL@/${FS_FULL}/" <<'DISKS'
+#!/usr/bin/env bash
+# Written by gateway/scripts/proxmox-host.sh (docs/08-proxmox.md §15).
+# selfhost-disks.timer runs it hourly. It mails root, whose mail Proxmox hands
+# to its notifications, when a thin pool a storage names is missing or has
+# POOL_FULL% of its data or metadata in use, or a local filesystem FS_FULL% of
+# its space or inodes: at once when what it finds changes, again daily while
+# it lasts, and once more when all is well. A full pool fails every write of
+# every guest disk on it, and a full root stops Proxmox's own files.
+#   selfhost-disks            check, and mail what changed
+#   selfhost-disks --dry-run  say what it finds, mailing nothing, and exit 1
+#                             while anything is past its limit
+set -uo pipefail
+POOL_FULL=@POOL_FULL@
+FS_FULL=@FS_FULL@
+STATE=/var/lib/selfhost-disks
+STORAGE_CFG=/etc/pve/storage.cfg
+DAY=86400
+dry=0
+[[ "${1:-}" == --dry-run ]] && dry=1
+host="$(hostname)"
+keys=() short=() long=()
+found() { keys+=("$1"); short+=("$2"); long+=("$3"); }
+get() {
+  awk -v id="$1" -v key="$2" '
+    /^[a-z]+:[ \t]/ { cur = ($2 == id); next }
+    cur && $1 == key { print $2 }' "${STORAGE_CFG}"
+}
+
+while read -r id; do
+  vg="$(get "${id}" vgname)" pool="$(get "${id}" thinpool)"
+  size="" data="" meta=""
+  read -r size data meta < <(lvs --noheadings --nosuffix --units g -o lv_size,data_percent,metadata_percent "${vg}/${pool}" 2>/dev/null) || true
+  if [[ ! "${data}" =~ ^[0-9] || ! "${meta}" =~ ^[0-9] ]]; then
+    found "gone ${vg}/${pool}" "storage ${id}'s thin pool is missing" \
+      "Storage ${id}'s thin pool, ${vg}/${pool}, is missing or inactive: its disk is gone or failed, and with it every guest disk it holds."
+    continue
+  fi
+  if (( ${data%.*} >= POOL_FULL )); then what="is ${data%.*}% full"
+  elif (( ${meta%.*} >= POOL_FULL )); then what="has used ${meta%.*}% of its metadata"
+  else continue; fi
+  found "full ${vg}/${pool}" "storage ${id}'s thin pool ${what}" \
+    "Storage ${id}'s thin pool, ${vg}/${pool}, has ${data}% of its $(printf '%.0f' "${size}") GiB and ${meta}% of its metadata in use, past ${POOL_FULL}% of either. Full, it fails every write of every guest disk on it."
+done < <(awk '/^lvmthin:[ \t]/ {print $2}' "${STORAGE_CFG}" 2>/dev/null)
+
+types=(-x tmpfs -x devtmpfs -x overlay -x squashfs -x iso9660 -x efivarfs -x nsfs -x ramfs -x fuse)
+while read -r _ _ _ _ pct mount; do
+  used="${pct%\%}"
+  [[ "${used}" =~ ^[0-9]+$ ]] && (( used >= FS_FULL )) || continue
+  found "space ${mount}" "${mount} is ${used}% full" "${mount} has used ${used}% of its space, past ${FS_FULL}%."
+done < <(df -P --local "${types[@]}" 2>/dev/null | tail -n +2)
+while read -r _ _ _ _ pct mount; do
+  used="${pct%\%}"
+  [[ "${used}" =~ ^[0-9]+$ ]] && (( used >= FS_FULL )) || continue
+  found "inodes ${mount}" "${mount} has used ${used}% of its inodes" \
+    "${mount} has used ${used}% of its inodes, past ${FS_FULL}%: no file can be made once they are gone."
+done < <(df -Pi --local "${types[@]}" 2>/dev/null | tail -n +2)
+
+if (( dry )); then
+  if (( ${#keys[@]} )); then printf '%s\n' "${long[@]}"; exit 1; fi
+  echo "Each thin pool is under ${POOL_FULL}% and each filesystem under ${FS_FULL}%."
+  exit 0
+fi
+mkdir -p "${STATE}"
+if (( ${#keys[@]} == 0 )); then
+  [[ -e "${STATE}/found" ]] || exit 0
+  echo "Each thin pool on ${host} is there and under ${POOL_FULL}%, and each filesystem under ${FS_FULL}%." |
+    mail -s "${host}: the disks are well again" root || exit 1
+  rm -f "${STATE}/found"
+  exit 0
+fi
+now="$(date +%s)"
+list="$(printf '%s\n' "${keys[@]}")"
+if [[ "${list}" == "$(cat "${STATE}/found" 2>/dev/null)" ]] &&
+   (( now - $(stat -c %Y "${STATE}/found" 2>/dev/null || echo 0) < DAY )); then
+  exit 0
+fi
+subject="${host}: ${short[0]}"
+(( ${#keys[@]} > 1 )) && subject+=", and $(( ${#keys[@]} - 1 )) more"
+{ printf '%s\n' "${long[@]}"; echo; echo "selfhost-disks checks hourly, and says this again daily while it lasts (docs/08-proxmox.md §15)."; } |
+  mail -s "${subject}" root || exit 1
+printf '%s\n' "${list}" >"${STATE}/found"
+DISKS
+}
+
+disks_unit_text() {
+  cat <<'EOF'
+# Written by gateway/scripts/proxmox-host.sh.
+[Unit]
+Description=Mail root when a thin pool or a filesystem is nearly full (docs/08-proxmox.md §15)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/selfhost-disks
+EOF
+}
+
+disks_timer_text() {
+  cat <<'EOF'
+# Written by gateway/scripts/proxmox-host.sh.
+[Unit]
+Description=Check hourly how full the thin pools and filesystems are
+
+[Timer]
+OnCalendar=hourly
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+EOF
+}
+
+disks_written() {
+  [[ -x "${DISKS_BIN}" ]] && same "${DISKS_BIN}" "$(disks_bin_text)" && same "${DISKS_UNIT}" "$(disks_unit_text)" &&
+    same "${DISKS_TIMER}" "$(disks_timer_text)"
+}
+
+disk_check() {
+  local dev type out rc
+  if ! command -v smartctl >/dev/null; then
+    note "smartctl is not installed here, so no disk's health is watched: Proxmox VE installs smartmontools, and apt-get install smartmontools puts it back"
+    return 0
+  fi
+  if same "${SMART_CONF}" "$(smart_conf_text)" && same "${SMART_DROPIN}" "$(smart_dropin_text)"; then
+    ok "smartd reads ${SMART_CONF}: every disk's health and logs, a short self-test daily and a long one monthly"
+  else
+    bad "${SMART_CONF} or ${SMART_DROPIN} is not as this script writes it: this script without --check writes them"
+  fi
+  if systemctl is-active --quiet smartmontools.service; then ok "smartd runs"
+  else bad "smartd is not running, so no disk's health is watched: systemctl enable --now smartmontools.service"; fi
+  if [[ -x /usr/bin/mail ]]; then ok "/usr/bin/mail is there for smartd's warnings"
+  else bad "/usr/bin/mail is missing, so smartd's warnings never leave the host: this script without --check installs bsd-mailx"; fi
+  if grep -qF "${MAIL_FORWARD}" "${FORWARD}" 2>/dev/null; then ok "root's mail goes to Proxmox's notifications (${FORWARD})"
+  else bad "${FORWARD} does not hand root's mail to Proxmox's notifications, so no disk's warning reaches them: dpkg-reconfigure proxmox-mail-forward writes it"; fi
+  if disks_written; then ok "selfhost-disks and its timer are as this script writes them"
+  else bad "selfhost-disks or its units are not as this script writes them: this script without --check writes them"; fi
+  systemctl is-enabled --quiet selfhost-disks.timer 2>/dev/null ||
+    bad "selfhost-disks.timer is not enabled, so nobody is told that a thin pool or a filesystem is filling"
+  if [[ -x "${DISKS_BIN}" ]]; then
+    if out="$("${DISKS_BIN}" --dry-run 2>&1)"; then ok "selfhost-disks --dry-run: ${out//$'\n'/ }"
+    else bad "selfhost-disks --dry-run: ${out//$'\n'/ }"; fi
+  fi
+  # A disk asleep is asked nothing, as smartd waits for it too.
+  while read -r dev _ type _; do
+    [[ "${dev}" == /dev/* ]] || continue
+    out="$(smartctl -n standby -H -d "${type}" "${dev}" 2>&1)" && rc=0 || rc=$?
+    if (( rc & 8 )); then
+      bad "${dev} says it is failing (smartctl -H): copy what it holds elsewhere, and replace it"
+    elif grep -qE 'self-assessment test result: PASSED|SMART Health Status: OK' <<<"${out}"; then
+      ok "${dev} passes its own health check"
+    elif grep -q 'Device is in .* mode' <<<"${out}"; then
+      note "${dev} is asleep, so it was not asked, as smartd waits for it too"
+    else
+      note "${dev} gave no health verdict (smartctl -H, exit ${rc}): $(tail -n 1 <<<"${out}")"
+    fi
+  done < <(smartctl --scan 2>/dev/null)
+  return 0
+}
+
 [[ -z "${slot}" ]] || gpu_plan
 [[ -z "${hdd}" ]] || hdd_plan
 host_ip="$(node_ip)"
@@ -1485,6 +1711,7 @@ if [[ "${mode}" == check ]]; then
   radio_check
   pool_check
   hdd_check
+  disk_check
   mapfile -t pending < <(waiting)
   if (( ${#pending[@]} > 0 )); then
     more=""
@@ -1727,6 +1954,50 @@ if [[ -n "${hdd}" && -z "$(storage_get "${POOL}" type)" ]]; then
   echo "Storage ${POOL} holds the apps and personal VMs' data disks: proxmox-vm.sh gives each new one 64 GiB there,"
   echo "and docs/08-proxmox.md §10 adds one to a VM made before."
   changed=1
+fi
+if command -v smartctl >/dev/null; then
+  if [[ ! -x /usr/bin/mail ]]; then
+    quietly apt-get install -y -qq --no-install-recommends bsd-mailx </dev/null
+    echo "Installed bsd-mailx, whose mail command smartd's warnings leave the host by."
+    changed=1
+  fi
+  smart_changed=0 disks_changed=0
+  put_file "${SMART_CONF}" "$(smart_conf_text)" && smart_changed=1
+  put_file "${SMART_DROPIN}" "$(smart_dropin_text)" && smart_changed=1
+  put_file "${DISKS_BIN}" "$(disks_bin_text)" && disks_changed=1
+  put_file "${DISKS_UNIT}" "$(disks_unit_text)" && disks_changed=1
+  put_file "${DISKS_TIMER}" "$(disks_timer_text)" && disks_changed=1
+  chmod 0755 "${DISKS_BIN}"
+  if (( smart_changed || disks_changed )); then
+    systemctl daemon-reload
+    changed=1
+  fi
+  if (( smart_changed )) || ! systemctl is-active --quiet smartmontools.service; then
+    systemctl enable smartmontools.service >/dev/null 2>&1 || true
+    systemctl restart smartmontools.service >/dev/null 2>&1 || true
+    if systemctl is-active --quiet smartmontools.service; then
+      echo "smartd watches every disk, with a short self-test daily and a long one monthly."
+      changed=1
+    else
+      echo "smartd did not start, so no disk's health is watched: journalctl -u smartmontools.service says why." >&2
+    fi
+  fi
+  if (( smart_changed )); then
+    if printf '%s\n' "smartd watches each disk on $(hostname), and selfhost-disks how full each thin pool and filesystem is." \
+         "Their warnings come here, as this one did when gateway/scripts/proxmox-host.sh set them up (docs/08-proxmox.md §15)." |
+       mail -s "$(hostname): its disks' warnings come here" root; then
+      echo "Mailed root a test of the way the disks' warnings go: it should arrive where Proxmox's notifications go (docs/08-proxmox.md §9)."
+    else
+      echo "mail could not send root a test, so the disks' warnings would not leave the host either." >&2
+    fi
+  fi
+  if (( disks_changed )) || ! systemctl is-enabled --quiet selfhost-disks.timer; then
+    systemctl enable --now selfhost-disks.timer >/dev/null 2>&1
+    echo "selfhost-disks checks hourly how full each thin pool and filesystem is, mailing root past ${POOL_FULL}% and ${FS_FULL}%."
+    changed=1
+  fi
+else
+  echo "smartctl is not installed, so no disk's health is watched: apt-get install smartmontools, then run this again."
 fi
 (( changed )) || echo "Nothing to change: the host is as this script leaves it."
 

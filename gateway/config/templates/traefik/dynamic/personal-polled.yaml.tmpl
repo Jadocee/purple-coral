@@ -1,0 +1,67 @@
+# requires: VM_PERSONAL_HOST
+#
+# The personal VM's routes that the household's devices poll in the
+# background, with nobody waiting on the answer. This is not one of the
+# guests' files (docs/08-proxmox.md §14), so none of its routes carries wake
+# and the waker counts none of their requests: a phone refreshing a calendar
+# overnight on its charger would otherwise keep the Proxmox host up through
+# the quiet hours, or wake it from them each time. While the host sleeps or
+# the service is off, each answers 503 once its health check has failed, and
+# the device keeps what it last read. validate.sh reads this file's ports with
+# personal.yaml.tmpl's.
+#
+# bills is the bills' calendar (personal/docs/06-household.md, section 14):
+# calendar/bills.ics, which the household job writes each morning and the
+# profile bills serves. A phone's calendar subscribes by address. It sends no
+# cookie and follows no sign-in, so forward auth would end every refresh. The
+# address is the credential, 64 hexadecimal characters the VM's setup
+# generates, and lan-only holds it to the LAN and the VPN. The rule passes
+# that one path alone, so the VM answers nothing else here. bills-refused
+# answers every other path on the host with Traefik's own 418, a mistyped
+# address among them, which no router would take and Traefik would log in
+# full. Neither writes an access log, as the address would reach the log, its
+# archive and Vector's copies with it.
+http:
+  routers:
+    bills:
+      rule: 'Host(`bills.${DOMAIN}`) && PathRegexp(`^/[0-9a-f]{64}/bills\.ics$`)'
+      entryPoints:
+        - websecure
+      service: bills
+      middlewares:
+        - chain-internal
+      observability:
+        accessLogs: false
+      tls:
+        certResolver: letsencrypt
+        domains:
+          - main: '${DOMAIN}'
+            sans:
+              - '*.${DOMAIN}'
+
+    bills-refused:
+      rule: 'Host(`bills.${DOMAIN}`)'
+      entryPoints:
+        - websecure
+      service: noop@internal
+      middlewares:
+        - chain-internal
+      observability:
+        accessLogs: false
+      tls:
+        certResolver: letsencrypt
+        domains:
+          - main: '${DOMAIN}'
+            sans:
+              - '*.${DOMAIN}'
+
+  services:
+    bills:
+      loadBalancer:
+        passHostHeader: true
+        servers:
+          - url: 'http://${VM_PERSONAL_HOST}:8787'
+        healthCheck:
+          path: /health
+          interval: 30s
+          timeout: 5s

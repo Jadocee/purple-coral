@@ -91,12 +91,12 @@ http:
     # Refused to everyone: Ghostfolio's security-token sign-in, which
     # ENABLE_FEATURE_AUTH_TOKEN hides and does not remove. POST
     # /api/v1/auth/anonymous signs in with any account's token, around
-    # Authentik (auth.controller.ts at 3.106.0), and the app has no setting
+    # Authentik (auth.controller.ts at 3.108.0), and the app has no setting
     # that closes it. So are the routes that make a token: the anonymous
     # sign-up, POST /api/v1/user, and the two that issue an account a new
     # token, its own at /api/v1/user/access-token and an administrator's for
     # any account at /api/v1/users/<id>/access-token (user.controller.ts and
-    # users.controller.ts at 3.106.0). Sign-up stays on in Ghostfolio, since
+    # users.controller.ts at 3.108.0). Sign-up stays on in Ghostfolio, since
     # its OpenID sign-in makes a partner's account only while it is, and
     # refused here it is that alone. NestJS on Express matches a route in any
     # case and with a trailing slash, so the rule does too. noop@internal

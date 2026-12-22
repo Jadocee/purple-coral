@@ -84,12 +84,15 @@ FILTER_1 = "https://adguardteam.github.io/HostlistsRegistry/assets/filter_1.txt"
 # 90-day file on the SD card. Statistics keep AdGuard's own 24 hours.
 OWNED = {"querylog": {"enabled": True, "anonymize_client_ip": False, "interval": 6 * 3600 * 1000},
          "stats": {"enabled": True, "interval": 24 * 3600 * 1000}}
-# HTTPS for the gateway's sync, on a port of its own: AdGuard v1.0.2 refuses
+# HTTPS for the gateway's sync, on a port of its own: AdGuard v1.0.3 refuses
 # port_https equal to its web port (internal/home/web.go validatePorts). No
 # DNS-over-TLS, -QUIC or DNSCrypt, no server_name, and no forced redirect, which
 # would answer only after the credentials had crossed in plain HTTP. Port 3000
 # stays plain, for this host alone. serve_plain_dns is sent, never left to
-# AdGuard's carry-over, because port 53 is what this host is for.
+# AdGuard's carry-over, because port 53 is what this host is for. From v1.0.3
+# AdGuard keeps port_dnscrypt and dnscrypt_config_file from its own file
+# whatever this sends (internal/home/tls.go, confFromTLSSettings), so a
+# DNSCrypt port set there by hand is the smoke test's to report.
 standby = os.environ["STANDBY_LAN_IP"]
 CERT = os.environ["CERT"]
 TLS = {"enabled": True, "server_name": "", "force_https": False, "port_https": 3443,
@@ -454,9 +457,9 @@ elif drift:
 else:
     body = None
 if body:
-    # AdGuard v1.0.2 starts HTTPS on config.TLS.PortHTTPS (web.go L485-L498),
+    # AdGuard v1.0.3 starts HTTPS on config.TLS.PortHTTPS (web.go L486-L499),
     # which the configure handler writes only in a deferred call, after it has
-    # set the restart going (web.go L835-L839, L898-L906, config.go L690-L692).
+    # set the restart going (web.go L838-L842, L896-L904, config.go L616-L618).
     # Turning HTTPS on, or moving it, can so bind the port it had before, 443 on
     # a fresh install, while reporting the new one: observed on 2 of 26 fresh
     # installs. The same settings sent disabled first put the port in place

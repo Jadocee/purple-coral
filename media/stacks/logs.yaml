@@ -13,13 +13,13 @@ services:
   # from any hub once DOZZLE_ENABLE_ACTIONS and DOZZLE_ENABLE_SHELL are set
   # to false, as below. Left unset, the hub still decides
   # (internal/cli/agent_command.go and internal/container/agent/server.go at
-  # v11.6.3). It still reaches Podman's API, which speaks Docker's, through
+  # v11.6.4). It still reaches Podman's API, which speaks Docker's, through
   # dozzle-socket-proxy alone, which refuses every write whatever the agent
   # would do.
   dozzle-agent:
     <<: *hardening
     # The hub's version: the gateway's make validate holds the two equal.
-    image: docker.io/amir20/dozzle:v11.6.3@sha256:c72706ef053551396484a067536a9784a1815e80f061c7e57aecdb366932a712
+    image: docker.io/amir20/dozzle:v11.6.4@sha256:0e06cdeceaeae483ef5cbd373f1350a129fc4e69d32b6e4c3248017694ca7d52
     container_name: media-dozzle-agent
     profiles: [logs]
     command: ["agent"]

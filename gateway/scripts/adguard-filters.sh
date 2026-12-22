@@ -84,7 +84,7 @@ if [[ -z "${ADGUARD_BLOCK+set}" ]]; then
   ADGUARD_BLOCK="$(sed -n 's/^ADGUARD_BLOCK=//p' "${ROOT}/.env.example" 2>/dev/null)"
 fi
 
-# The two blocks, their reading back, and the vacuum's report. AdGuard v1.0.2's
+# The two blocks, their reading back, and the vacuum's report. AdGuard v1.0.3's
 # urlfilter (v0.23.4) decides among the rules that match a name by
 # $important first, then by exception over block (rules/network.go
 # L440-L495), so the block refuses the vacuum everything, ahead of any
@@ -101,7 +101,7 @@ fi
 # range, so no household list refuses it anything, and each name of work.txt
 # an important block, which outranks the exception. $client takes the range
 # as written, and AdGuard matches a client's address inside it (proved on
-# v1.0.2's check_host: docs/10-work-devices.md section 10).
+# v1.0.3's check_host: docs/10-work-devices.md section 10).
 RULES_PY="$(cat <<'PY'
 import datetime, glob, ipaddress, json, os, re, sys
 
@@ -493,7 +493,7 @@ fi
 # list of each, the lists of the topics it does not name, the words that are
 # no topic, and, given /control/blocked_services/all, the services all of them
 # come to, or exits 1 naming each word or line it cannot take. A word is a
-# topic, else a service, else a group, as AdGuard v1.0.2 refuses an unknown ID
+# topic, else a service, else a group, as AdGuard v1.0.3 refuses an unknown ID
 # whole (internal/filtering/blocked.go L103-L117). AdGuard asks its lists
 # before its blocked services and stops at the first that decides
 # (internal/filtering/filtering.go L529-L538, L997-L1015), so a name both
@@ -648,7 +648,7 @@ def main(argv):
         try:
             print(json.dumps(resolve(argv[2], argv[3], argv[4], catalogue)))
         except (ValueError, KeyError, TypeError, AttributeError):
-            print("AdGuard's catalogue of services is not the JSON v1.0.2 serves", file=sys.stderr)
+            print("AdGuard's catalogue of services is not the JSON v1.0.3 serves", file=sys.stderr)
             return 1
         return 0
     if cmd == "paused":
@@ -772,7 +772,7 @@ print(json.dumps(d))' "${resolved}" "${want_topics}"
 fi
 
 # The AdGuard DNS filter at two addresses: as filter_1, which AdGuard's setup
-# wizard enables (v1.0.2 internal/home/config.go L311-L316), and at its
+# wizard enables (v1.0.3 internal/home/config.go L233-L238), and at its
 # source address, which filters.tsv named until October 2026. HostlistsRegistry
 # compiles filter_1 from that source alone (its
 # filters/general/filter_1_DnsFilter/configuration.json), and both held the
@@ -852,7 +852,7 @@ read_status() {
 }
 
 # AdGuard's blocklist status, read from argv[2], or exit 1 for anything but the
-# JSON v1.0.2 serves. The AdGuard DNS filter is present at either address,
+# JSON v1.0.3 serves. The AdGuard DNS filter is present at either address,
 # enabled or not, so "urls" names filter_1 whenever AdGuard holds either: a
 # filter_1 deleted beside a copy at the source address, or that copy turned
 # off, is not added back. "twice" gives the set_url payload and a label for
@@ -906,7 +906,7 @@ PY
 listed_urls() {
   read_status || return 1
   python3 -c "${STATUS_PY}" urls "${BODY}" "${FILTER_1}" "${DNS_FILTER_SOURCE}" ||
-    { echo "AdGuard's blocklist status is not the JSON v1.0.2 serves." >&2; return 1; }
+    { echo "AdGuard's blocklist status is not the JSON v1.0.3 serves." >&2; return 1; }
 }
 
 # Each enabled copy of the AdGuard DNS filter at its source address while
@@ -915,7 +915,7 @@ listed_urls() {
 dns_filter_twice() {
   read_status || return 1
   python3 -c "${STATUS_PY}" twice "${BODY}" "${FILTER_1}" "${DNS_FILTER_SOURCE}" ||
-    { echo "AdGuard's blocklist status is not the JSON v1.0.2 serves." >&2; return 1; }
+    { echo "AdGuard's blocklist status is not the JSON v1.0.3 serves." >&2; return 1; }
 }
 
 # The credentials travel through the environment and a pipe, never argv, where
@@ -927,7 +927,7 @@ print(json.dumps({"name": os.environ["ADGUARD_USER"], "password": os.environ["AD
     -H 'Content-Type: application/json' --data-binary @- \
     "${ADGUARD_URL}/control/login" 2>/dev/null)"
 
-# AdGuard v1.0.2 answers a login four ways: 302 before its setup wizard, when
+# AdGuard v1.0.3 answers a login four ways: 302 before its setup wizard, when
 # every path but the wizard's redirects to it, 403 for a wrong name or password,
 # 429 once an address has failed five times, for block_auth_min (15 minutes by
 # default), and 200 with a session cookie.
@@ -971,7 +971,7 @@ decides() {  # decides NAME CLIENT EXPECT RULE
   [[ -n "$2" ]] && q+="&client=$2"
   code="$(api GET "/control/filtering/check_host?${q}")"
   [[ "${code}" == 200 ]] || { echo "HTTP ${code} from check_host"; return 0; }
-  python3 -I -c "${RULES_PY}" judge "${BODY}" "$3" "$4" 2>/dev/null || echo "an answer that is not v1.0.2's JSON"
+  python3 -I -c "${RULES_PY}" judge "${BODY}" "$3" "$4" 2>/dev/null || echo "an answer that is not v1.0.3's JSON"
 }
 
 # AdGuard rebuilds its engine after a write in the background
@@ -1172,7 +1172,7 @@ converge_topics() {
   local plan did payload topic name code response after rc=0
   read_status || return 1
   plan="$(python3 -I -c "${TOPICS_PY}" lists "${BODY}" "${resolved}")" ||
-    { printf '  FAILED   the topics'"'"' lists: AdGuard'"'"'s blocklist status is not the JSON v1.0.2 serves\n' >&2; return 1; }
+    { printf '  FAILED   the topics'"'"' lists: AdGuard'"'"'s blocklist status is not the JSON v1.0.3 serves\n' >&2; return 1; }
   while IFS=$'\t' read -r did payload topic name; do
     [[ -n "${did}" ]] || continue
     case "${did}" in
@@ -1206,7 +1206,7 @@ converge_services() {  # converge_services RESOLVED
   [[ "${code}" == 200 ]] ||
     { printf '  FAILED   the blocked services: HTTP %s reading them\n' "${code}" >&2; return 1; }
   plan="$(python3 -I -c "${TOPICS_PY}" services "${BODY}" "${full}")" ||
-    { printf '  FAILED   the blocked services: AdGuard'"'"'s answer is not the JSON v1.0.2 serves\n' >&2; return 1; }
+    { printf '  FAILED   the blocked services: AdGuard'"'"'s answer is not the JSON v1.0.3 serves\n' >&2; return 1; }
   count="$(python3 -I -c 'import json, sys; print(len(json.loads(sys.argv[1])["services"]))' "${full}")"
   if [[ "${plan}" != present ]]; then
     printf '%s' "${plan#*$'\t'}" >"${WORK}/services.json"
@@ -1308,7 +1308,7 @@ held_ok() {  # held_ok KIND WANT
   case $? in
     0) [[ -n "${said}" ]] && printf '%s\n' "${said}"; return 0 ;;
     3) printf 'FAIL  %s\n' "${said}"; return 1 ;;
-    *) [[ -n "${said}" ]] || said="FAIL  AdGuard's rules are not the JSON v1.0.2 serves"
+    *) [[ -n "${said}" ]] || said="FAIL  AdGuard's rules are not the JSON v1.0.3 serves"
        printf '%s\n' "${said}"
        return 1 ;;
   esac
@@ -1317,7 +1317,7 @@ held_ok() {  # held_ok KIND WANT
 if [[ "${MODE}" == check ]]; then
   if read_status; then
     python3 -I -c "${TOPICS_PY}" lists-held "${BODY}" "${resolved}" ||
-      printf 'FAIL  AdGuard'"'"'s blocklist status is not the JSON v1.0.2 serves\n'
+      printf 'FAIL  AdGuard'"'"'s blocklist status is not the JSON v1.0.3 serves\n'
   else
     printf 'FAIL  could not read AdGuard'"'"'s blocklists, so the topics'"'"' lists are unchecked\n'
   fi
@@ -1327,7 +1327,7 @@ if [[ "${MODE}" == check ]]; then
     printf 'FAIL  could not read AdGuard'"'"'s blocked services\n'
   else
     python3 -I -c "${TOPICS_PY}" services-held "${BODY}" "${full}" ||
-      printf 'FAIL  AdGuard'"'"'s blocked services are not the JSON v1.0.2 serves\n'
+      printf 'FAIL  AdGuard'"'"'s blocked services are not the JSON v1.0.3 serves\n'
     if why="$(services_applied "${full}")"; then
       printf 'OK    AdGuard answers the household as ADGUARD_BLOCK gives: %s\n' "${why%%$'\n'*}"
       if [[ "${why}" == *$'\n'* ]]; then
@@ -1370,7 +1370,7 @@ if [[ "${MODE}" == check ]]; then
   if [[ "${code}" != 200 ]]; then
     printf 'FAIL  could not read AdGuard'"'"'s clients: HTTP %s\n' "${code}"
   elif ! python3 -I -c "${CLIENT_PY}" held "${BODY}" "${WORK_CLIENT}" "${work_net}"; then
-    printf 'FAIL  AdGuard'"'"'s clients are not the JSON v1.0.2 serves\n'
+    printf 'FAIL  AdGuard'"'"'s clients are not the JSON v1.0.3 serves\n'
   fi
   exit 0
 fi
@@ -1430,7 +1430,7 @@ converge_rules() {  # converge_rules KIND WANT
   case ${rc} in
     0) ;;
     3) printf '  FAILED   %s: %s\n' "${whose}" "${plan}" >&2; return 1 ;;
-    *) printf '  FAILED   %s: AdGuard'"'"'s rules are not the JSON v1.0.2 serves\n' "${whose}" >&2; return 1 ;;
+    *) printf '  FAILED   %s: AdGuard'"'"'s rules are not the JSON v1.0.3 serves\n' "${whose}" >&2; return 1 ;;
   esac
   case "${plan}" in
     none) printf '  none     %s: %s\n' "${whose}" "${empty}"; return 0 ;;
@@ -1488,7 +1488,7 @@ converge_client() {
   [[ "${code}" == 200 ]] ||
     { printf '  FAILED   the work network'"'"'s client: HTTP %s reading AdGuard'"'"'s clients\n' "${code}" >&2; return 1; }
   plan="$(python3 -I -c "${CLIENT_PY}" plan "${BODY}" "${WORK_CLIENT}" "${work_net}")" ||
-    { printf '  FAILED   the work network'"'"'s client: AdGuard'"'"'s clients are not the JSON v1.0.2 serves\n' >&2; return 1; }
+    { printf '  FAILED   the work network'"'"'s client: AdGuard'"'"'s clients are not the JSON v1.0.3 serves\n' >&2; return 1; }
   did="${plan%%$'\t'*}"
   case "${did}" in
     none) printf '  none     the work network'"'"'s client: WORK_SUBNET is empty\n'; return 0 ;;
@@ -1553,11 +1553,11 @@ while IFS=$'\t' read -r name url; do
 
   payload="$(python3 -c 'import json,sys; print(json.dumps({"name":sys.argv[1],"url":sys.argv[2],"whitelist":False}))' \
              "${name}" "${url}")"
-  # AdGuard v1.0.2 downloads the list inside this request, with a client
+  # AdGuard v1.0.3 downloads the list inside this request, with a client
   # that gives up after five minutes, and answers 200 "OK <n> rules" only once
   # it holds the list. Every refusal is a 400 carrying the reason
   # (internal/filtering/http.go L66-L183, internal/home/httpclient.go L74-L78
-  # and web.go L43). So the wait outlasts AdGuard's own, and a request cut off
+  # and web.go L44). So the wait outlasts AdGuard's own, and a request cut off
   # before its answer is judged by what AdGuard holds afterwards.
   code="$(api POST /control/filtering/add_url "${payload}" 320)"
   response="$(head -c 300 "${BODY}")"

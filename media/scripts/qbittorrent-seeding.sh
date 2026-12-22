@@ -265,9 +265,9 @@ def autobrr_pushes():
     return (pushes, {d.get("id"): d for d in autobrr("/indexer")},
             {f.get("indexer", {}).get("id"): f.get("url") or "" for f in autobrr("/feeds")})
 
-# autobrr v1.93.0 adds a torrent to qBittorrent with its action's limits, and
+# autobrr v1.94.0 adds a torrent to qBittorrent with its action's limits, and
 # sends a ratio or a seeding time only above 0, the ratio to two places
-# (internal/action/run_qbittorrent.go, go-qbittorrent v1.19.0, domain.go). A
+# (internal/action/run_qbittorrent.go, go-qbittorrent v1.20.0, domain.go). A
 # limit sent none, and the inactive one always, comes from the torrent's
 # category, then its parents, then the global one (qBittorrent 5.3.1,
 # torrentimpl.cpp, effectiveShareLimits), so the 0 autobrr's form calls no

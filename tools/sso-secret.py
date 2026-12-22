@@ -23,7 +23,7 @@ sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from envfile import load, save
 
 CLIENTS = {
-    "media": ("jellyfin", "homarr", "qui", "aurral"),
+    "media": ("jellyfin", "homarr", "qui", "aurral", "audiobookshelf"),
     "personal": ("actual", "ghostfolio", "wallos", "linkding", "nametag", "opengym", "inbox_zero"),
 }
 LABEL = b"estate-sso-v1/"

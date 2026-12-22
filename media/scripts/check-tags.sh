@@ -102,6 +102,11 @@ WITH = {
     "ghcr.io/lklynet/aurral": "move the media-aurral tag in stacks/library.yaml with it, and read the notes of"
                               " the release for a change to the settings, the onboarding or the Lidarr plugin API"
                               " that scripts/aurral.sh drives",
+    "ghcr.io/advplyr/audiobookshelf": "move the media-audiobookshelf tag in stacks/library.yaml with it, build"
+                                      " images/audiobookshelf, whose bake-base-path.mjs runs the client rewrite"
+                                      " of the release itself, and read the notes of the release for a change to"
+                                      " the sign-in settings, /init or the library API that"
+                                      " scripts/audiobookshelf.sh drives",
 }
 
 

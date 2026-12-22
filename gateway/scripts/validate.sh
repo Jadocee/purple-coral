@@ -62,7 +62,7 @@ required=(
   ACTUAL_OIDC_CLIENT_SECRET GHOSTFOLIO_OIDC_CLIENT_SECRET WALLOS_OIDC_CLIENT_SECRET
   LINKDING_OIDC_CLIENT_SECRET QUI_OIDC_CLIENT_SECRET NAMETAG_OIDC_CLIENT_SECRET
   OPENGYM_OIDC_CLIENT_SECRET INBOX_ZERO_OIDC_CLIENT_SECRET AURRAL_OIDC_CLIENT_SECRET
-  SECURITY_CONTACT SECURITY_EXPIRES
+  AUDIOBOOKSHELF_OIDC_CLIENT_SECRET SECURITY_CONTACT SECURITY_EXPIRES
 )
 
 # Tested against the FILE, not the environment: an exported value would
@@ -197,7 +197,7 @@ placeholders=(DOMAIN ACME_EMAIL CF_DNS_API_TOKEN CF_DDNS_API_TOKEN WG_HOST WG_AD
               ACTUAL_OIDC_CLIENT_SECRET GHOSTFOLIO_OIDC_CLIENT_SECRET WALLOS_OIDC_CLIENT_SECRET
               LINKDING_OIDC_CLIENT_SECRET QUI_OIDC_CLIENT_SECRET NAMETAG_OIDC_CLIENT_SECRET
               OPENGYM_OIDC_CLIENT_SECRET INBOX_ZERO_OIDC_CLIENT_SECRET AURRAL_OIDC_CLIENT_SECRET
-              UPTIME_KUMA_PASSWORD SECURITY_CONTACT)
+              AUDIOBOOKSHELF_OIDC_CLIENT_SECRET UPTIME_KUMA_PASSWORD SECURITY_CONTACT)
 example_value() { grep -m1 -E "^${1}=" .env.example 2>/dev/null | cut -d= -f2-; }
 # The reserved names only as a whole name or a parent of one, so a real zone
 # such as counterexample.net is not taken for a placeholder.
@@ -316,14 +316,16 @@ for var in AUTHENTIK_SECRET_KEY PG_PASS CF_DNS_API_TOKEN; do
 done
 # Each OpenID client's secret crosses three parsers: the stacks into the worker,
 # the blueprint into Authentik, and a form-encoded token request from the
-# client, and must match its VM's copy byte for byte (Jellyfin's, Homarr's
-# and qui's in the media VM's .env, the other seven in the personal VM's), so
+# client, and must match its VM's copy byte for byte (Jellyfin's, Homarr's,
+# qui's, Aurral's and Audiobookshelf's in the media VM's .env, the other seven
+# in the personal VM's), so
 # each is kept to characters none of them treats specially. Each VM's seed
 # reaches its .env the same way, by hand, so it is held to the same.
 for var in JELLYFIN_OIDC_CLIENT_SECRET HOMARR_OIDC_CLIENT_SECRET ACTUAL_OIDC_CLIENT_SECRET \
            GHOSTFOLIO_OIDC_CLIENT_SECRET WALLOS_OIDC_CLIENT_SECRET LINKDING_OIDC_CLIENT_SECRET \
            QUI_OIDC_CLIENT_SECRET NAMETAG_OIDC_CLIENT_SECRET OPENGYM_OIDC_CLIENT_SECRET \
-           INBOX_ZERO_OIDC_CLIENT_SECRET AURRAL_OIDC_CLIENT_SECRET PERSONAL_SSO_SEED MEDIA_SSO_SEED; do
+           INBOX_ZERO_OIDC_CLIENT_SECRET AURRAL_OIDC_CLIENT_SECRET AUDIOBOOKSHELF_OIDC_CLIENT_SECRET \
+           PERSONAL_SSO_SEED MEDIA_SSO_SEED; do
   value="${!var:-}"
   if [[ -n "${value}" && "${value}" != generate-with* && ! "${value}" =~ ^[A-Za-z0-9._~-]{32,}$ ]]; then
     bad "${var} must be at least 32 of A-Z a-z 0-9 . _ ~ - (openssl rand -hex 32)"
@@ -2004,7 +2006,7 @@ fi
 # whatever address it is given, and mints an agent certificate, which no
 # variable locks. So config/static/dozzle/dozzle.yml, comments alone, is
 # mounted read-only at /data/dozzle.yml: /data is then never empty, and the
-# window never opens (FreshDataDir in internal/config/file.go at v11.6.3). The
+# window never opens (FreshDataDir in internal/config/file.go at v11.6.4). The
 # six locks stay, for a start without the file. Each restates a default but
 # UPDATE_CONTAINERS, which is exactly why one gets deleted in a tidy-up. The
 # lock is the point.
@@ -2027,7 +2029,7 @@ if missing:
     problems.append("its setup wizard could write, unauthenticated, what these would lock were the mounted "
                     "dozzle.yml to go: %s" % " ".join(missing))
 # The none provider gives every caller every role (userRoles in
-# internal/web/cloud_chat.go at v11.6.3), so each switch is everyone's: with
+# internal/web/cloud_chat.go at v11.6.4), so each switch is everyone's: with
 # the shell on, inspect shows every variable's value (inspectContainer in
 # internal/web/inspect.go), the Pi's secrets and each agent VM's, to Uptime
 # Kuma on gw_logs and every administrator Traefik admits. With actions on,
@@ -2038,7 +2040,7 @@ for k, then in (("DOZZLE_ENABLE_SHELL", "inspect shows every variable's value, t
     if k in env and env[k] != "false":
         problems.append("%s is %r, not \"false\": with the none provider every caller holds every role, Uptime "
                         "Kuma and every administrator among them, and with it on %s" % (k, env[k], then))
-# Anything else stops it at start (internal/cli/config_file.go at v11.6.3).
+# Anything else stops it at start (internal/cli/config_file.go at v11.6.4).
 mode = env.get("DOZZLE_UPDATE_CONTAINERS")
 if mode is not None and mode not in ("off", "labelled", "all"):
     problems.append("DOZZLE_UPDATE_CONTAINERS is %r, and it exits at start for anything but off, labelled or all"
@@ -2118,7 +2120,7 @@ fi
 # since a pair outside its dates fails the handshake for that alone.
 # DOZZLE_REMOTE_AGENTS needs it, and each entry is an address and a port, then
 # a name and a group after each '|' (agent.ParseEndpoint,
-# internal/container/agent/client.go at v11.6.3). Dozzle reads the variable as
+# internal/container/agent/client.go at v11.6.4). Dozzle reads the variable as
 # one CSV record with Go's encoding/csv (go-arg v1.6.1), which refuses a quote
 # Python's csv takes and smoke.sh splits on bare commas, so a name or group is
 # held to characters all three read alike, and no quote at all. Dozzle's own
@@ -6469,10 +6471,19 @@ for name in sorted(n for n, c in chain_of.items() if c == ["chain-personal"]):
 # openGym's web app calls cross-origin, which no preflight could pass through
 # forward auth, are on chain-internal, and that router alone may be: each
 # takes openNutrition's own credential, and the checks of nutrition.${DOMAIN}
-# below hold it to those two paths.
+# below hold it to those two paths. So is the bills' calendar, which a phone's
+# calendar polls with no cookie and no sign-in: its address is its
+# credential, and the check below holds its rule to that one path.
 CROSS_ORIGIN = {"opennutrition-integration"}
+BY_ADDRESS = {"bills": r"Host(`bills.%s`) && PathRegexp(`^/[0-9a-f]{64}/bills\.ics$`)" % domain}
 for name in sorted(to_personal):
     if name in CROSS_ORIGIN and chain_of[name] == ["chain-internal"]:
+        continue
+    if name in BY_ADDRESS and chain_of[name] == ["chain-internal"]:
+        if routers[name][0] != BY_ADDRESS[name]:
+            problems.append("router %s is on chain-internal with the rule %s, not %s: the household would reach "
+                            "more of the personal VM than the calendar's secret address" % (
+                                name, routers[name][0], BY_ADDRESS[name]))
         continue
     if chain_of[name] not in (["chain-personal"], ["chain-admin"]):
         problems.append("router %s forwards to the personal VM (%s) on %s, not chain-personal or chain-admin: the "
@@ -6652,11 +6663,13 @@ for b in sorted(b for b in homarr.get("bindings", []) if not b.startswith("group
 # the highest priority, a rule's length unless set (pkg/server/router/router.go
 # L252-254), and of equals none for certain.
 # Matchers are read as in pkg/muxer/http/matcher.go: a header by any value,
-# its name in any case, and ClientIP by the connection's own address
-# (L40-59), one IPv4 address or network here. Any other matcher this does not
-# read leaves the answer unknown, and unknown fails. A request given by host
-# and client alone leaves its path, method and headers unknown, so True means
-# every such request.
+# its name in any case, ClientIP by the connection's own address (L40-59),
+# one IPv4 address or network here, and a query by any value of its key as
+# Go's url.Values decodes it, in its own case. Any other matcher this does
+# not read leaves the answer unknown, and unknown fails. A request given by
+# host and client alone leaves its path, method, headers and query unknown,
+# so True means every such request. One given with its path and no query has
+# none.
 def client_in(arg, client):
     try:
         net = ipaddress.ip_network(arg, strict=False)
@@ -6696,6 +6709,10 @@ def matches(node, req):
             return args[1] in values()
         if spelt(name, "HeaderRegexp") and len(args) == 2:
             return any(re.search(args[1], v) for v in values())
+        if spelt(name, "Query") and len(args) == 2:
+            return args[1] in (req.get("query") or {}).get(args[0], [])
+        if spelt(name, "QueryRegexp") and len(args) == 2:
+            return any(re.search(args[1], v) for v in (req.get("query") or {}).get(args[0], []))
     except re.error:
         return None
     return None
@@ -6760,10 +6777,10 @@ for method, path, header, refused in (
                         % (what, winner[0]))
 
 # Ghostfolio's security-token sign-in, POST /api/v1/auth/anonymous, signs in
-# with any account's token around Authentik (auth.controller.ts at 3.106.0),
+# with any account's token around Authentik (auth.controller.ts at 3.108.0),
 # and the anonymous sign-up and the two routes that issue a new token make
 # one, an account's own and an administrator's for any account
-# (user.controller.ts and users.controller.ts at 3.106.0). NestJS on Express
+# (user.controller.ts and users.controller.ts at 3.108.0). NestJS on Express
 # takes each route in any case and with a trailing slash. Each request below
 # must be taken on wealth.${DOMAIN} by a router on noop@internal, and
 # Ghostfolio's own pages, API, sign-in and user administration by none.
@@ -6838,6 +6855,55 @@ if os.environ.get("VM_MEDIA_HOST") and aurral_host not in waiting and next(
     problems.append("router aurral-subsonic writes an access log, or is missing, and the password or hash each "
                     "Subsonic call carries reaches the log, its archive and Vector's copies: observability.accessLogs "
                     "false")
+
+# Audiobookshelf's /init makes a root account for whoever asks while it has
+# none (server/Server.js at v3.0.0). The media VM makes that account before
+# Audiobookshelf serves, and each request below must still be taken on
+# audiobooks.${DOMAIN} by a router on noop@internal, in any case and with a
+# trailing slash, and Audiobookshelf's own pages, API and sign-in by none. A
+# request with a token in its query, as its web client and its phone apps
+# send for each cover, file and stream, is taken by audiobookshelf-token,
+# which writes no access log: the token signs in as its account, for an hour
+# or, an API key, until revoked (server/auth/ at v3.0.0).
+abs_host = "audiobooks.%s" % domain
+for method, path, query, refused in (
+        ("POST", "/init", {}, True), ("POST", "/INIT/", {}, True), ("GET", "/Init", {}, True),
+        ("POST", "/init", {"token": ["t"]}, True),
+        ("GET", "/", {}, False), ("GET", "/login", {}, False), ("POST", "/login", {}, False),
+        ("GET", "/status", {}, False), ("GET", "/auth/openid", {"callback": ["/login"]}, False),
+        ("GET", "/auth/openid/callback", {"code": ["c"], "state": ["s"]}, False),
+        ("GET", "/auth/openid/mobile-redirect", {"code": ["c"], "state": ["s"]}, False),
+        ("GET", "/initx", {}, False), ("GET", "/init/x", {}, False), ("GET", "/api/me", {"tokenx": ["t"]}, False),
+        ("GET", "/api/items/i/cover", {"token": ["t"]}, False), ("GET", "/hls/s/output.m3u8", {"token": ["t"]}, False),
+        ("GET", "/api/items/i/file/f", {"ts": ["1"], "token": ["t"]}, False),
+        ("GET", "/api/items/i/cover", {"token": [""]}, False)):
+    if not os.environ.get("VM_MEDIA_HOST") or abs_host in waiting:
+        break
+    what = "%s %s%s on %s" % (method, path, "?" + "&".join("%s=%s" % (k, v) for k, vs in query.items() for v in vs)
+                              if query else "", abs_host)
+    winner, why = taken({"host": abs_host, "path": path, "method": method, "headers": {}, "query": query})
+    token = "token" in query
+    if winner is None:
+        problems.append("whether %s is %s cannot be read from Traefik's routers: %s"
+                        % (what, "refused" if refused else "Audiobookshelf's", why))
+    elif refused:
+        if winner[1] != "noop@internal":
+            problems.append("%s reaches router %s, not a refusal on noop@internal: Audiobookshelf's /init makes a "
+                            "root account for whoever asks while it has none" % (what, winner[0]))
+    elif winner[1] == "noop@internal":
+        problems.append("%s is refused by router %s: Audiobookshelf's own pages, API and sign-in are refused with it"
+                        % (what, winner[0]))
+    elif token != (winner[0] == "audiobookshelf-token"):
+        problems.append("%s reaches router %s: %s" % (what, winner[0], (
+            "only audiobookshelf-token, which writes no access log, may take a request with a token in its query, "
+            "which signs in as its account" if token else
+            "audiobookshelf-token takes only requests with a token in their query")))
+if os.environ.get("VM_MEDIA_HOST") and abs_host not in waiting and next(
+        ((r.get("observability") or {}).get("accesslogs") for k, r in http["routers"].items()
+         if k.rsplit("@", 1)[0] == "audiobookshelf-token"), None) is not False:
+    problems.append("router audiobookshelf-token writes an access log, or is missing, and the token each of "
+                    "Audiobookshelf's covers, files and streams carries reaches the log, its archive and Vector's "
+                    "copies: observability.accessLogs false")
 
 # Authentik's API for what runs code inside it, or names a script for its
 # pages, as its security hardening guide lists it: a write to any of it must
@@ -7016,12 +7082,16 @@ for method, path, kind in (
 # off-box copy. Nor does Ghostfolio's, whose paths name the portfolio's
 # holdings, and whose sign-in returned through /<language>/auth/<token> before
 # 3.104.0. Nor do Inbox Zero's, whose paths name the couple's correspondents,
-# Nametag's, whose searches name the people the couple knows, and
+# Nametag's, whose searches name the people the couple knows,
 # openNutrition's, whose paths carry the days of the couple's diary and the
-# barcodes and searches of what they eat.
+# barcodes and searches of what they eat, and the bills' calendar's, whose
+# path is its credential, and its refusal's, whose paths hold that address
+# mistyped.
 for name, carried in (("actual", "its sign-in's session token"), ("ghostfolio", "the portfolio's holdings"),
                       ("inbox-zero", "the couple's correspondents"), ("nametag", "the people the couple knows"),
-                      ("opennutrition", "the days of the couple's food diary and what they eat")):
+                      ("opennutrition", "the days of the couple's food diary and what they eat"),
+                      ("bills", "the calendar's secret address"),
+                      ("bills-refused", "a mistyped calendar address")):
     if not os.environ.get("VM_PERSONAL_HOST"):
         break
     key = next((k for k in http["routers"] if k.rsplit("@", 1)[0] == name), None)
@@ -7030,6 +7100,30 @@ for name, carried in (("actual", "its sign-in's session token"), ("ghostfolio", 
     elif (http["routers"][key].get("observability") or {}).get("accesslogs") is not False:
         problems.append("router %s writes an access log, and %s reaches the log, its archive and Vector's copies "
                         "with it: observability.accessLogs false" % (name, carried))
+
+# bills.${DOMAIN} answers the calendar's secret address from the personal VM
+# and nothing else. Every other path is taken by a refusal on noop@internal,
+# the address mistyped among them, which no router would otherwise take and
+# Traefik would log in full. A path below is an address in form, never the
+# operator's own.
+bills_host, address = "bills.%s" % domain, "/%s/bills.ics" % ("0f" * 32)
+for path, ours in ((address, True), (address + "/", False), (address.upper(), False), (address[:-4], False),
+                   (address.rsplit("/", 1)[0] + "/", False), ("/%s/bills.ics" % ("0f" * 31), False),
+                   ("/health", False), ("/", False)):
+    if not os.environ.get("VM_PERSONAL_HOST") or bills_host in waiting:
+        break
+    winner, why = taken({"host": bills_host, "path": path, "method": "GET", "headers": {}})
+    if winner is None:
+        problems.append("GET %s on %s reaches no router for certain, as %s: %s" % (
+            path, bills_host, why, "the calendar's address in form must reach bills" if ours else
+            "a request no router takes is logged with its path, the address mistyped"))
+    elif ours and winner[0] != "bills":
+        problems.append("GET %s on %s, the calendar's address in form, reaches router %s, not bills"
+                        % (path, bills_host, winner[0]))
+    elif not ours and winner[1] != "noop@internal":
+        problems.append("GET %s on %s reaches router %s, not a refusal on noop@internal: %s" % (
+            path, bills_host, winner[0], "the personal VM answers the calendar's address alone here"
+            if winner[0] == "bills" else "a request no router takes is logged with its path, the address mistyped"))
 
 # security-headers-sameorigin is security-headers but for X-Frame-Options,
 # SAMEORIGIN for DENY. Three routes take it, each through a chain that is its
@@ -8398,19 +8492,73 @@ elif ((INSTALL == 0)); then
 fi
 
 # ---------------------------------------------------------------------------
-# ALERT_URL usually carries its own credential: an ntfy topic is the password,
-# and a token in a query string is one too. Over http that is readable by
-# anything on the path, and the alert exists precisely for moments when the
-# network is not behaving.
+# The Pi's own ntfy, and the URLs that reach it (docs/decisions.md, Alerts go
+# to the Pi's own ntfy). Both passwords are needed at its every start, as the
+# files secret-files.sh writes, and make ntfy makes them. A URL to it signs
+# in as estate, in its user part, by NTFY_PASSWORD, at its own topic: a
+# password left from before a change is refused, and its alerts go nowhere.
+# Every URL is https: elsewhere an ntfy topic is the password, and a token in
+# a query string is one too. Over http either is readable by anything on the
+# path, and the alert exists precisely for moments when the network is not
+# behaving. A credential in a query is refused even so: Traefik's access log
+# keeps the query whole, and another service's may too.
 # ---------------------------------------------------------------------------
-if [[ -n "${ALERT_URL:-}" ]]; then
-  case "${ALERT_URL}" in
-    https://*) pass "ALERT_URL is https" ;;
-    *) bad "ALERT_URL is not https: it usually carries a topic or token, which"
-       printf '      would be sent in clear\n' ;;
-  esac
+if ! ntfy_out="$(DOMAIN="${DOMAIN:-}" NTFY_PASSWORD="${NTFY_PASSWORD:-}" \
+                 NTFY_READER_PASSWORD="${NTFY_READER_PASSWORD:-}" NTFY_UPSTREAM="${NTFY_UPSTREAM:-}" \
+                 ALERT_URL="${ALERT_URL:-}" HOUSEHOLD_ALERT_URL="${HOUSEHOLD_ALERT_URL:-}" \
+                 python3 -I - 2>&1 <<'NTFYPY'
+import os, re, urllib.parse
+
+env = os.environ
+host = "ntfy." + env.get("DOMAIN", "")
+for key in ("NTFY_PASSWORD", "NTFY_READER_PASSWORD"):
+    value = env.get(key, "")
+    if not value:
+        print("FAIL|%s is empty, and ntfy cannot start without it: make ntfy makes it" % key)
+    elif not re.fullmatch(r"[A-Za-z0-9]{16,128}", value):
+        print("FAIL|%s is not 16 to 128 letters and digits, the only characters a URL carries as they are" % key)
+if env.get("NTFY_PASSWORD") and env["NTFY_PASSWORD"] == env.get("NTFY_READER_PASSWORD"):
+    print("FAIL|NTFY_PASSWORD and NTFY_READER_PASSWORD are the same, so every phone could publish as the estate")
+upstream = env.get("NTFY_UPSTREAM", "")
+if not upstream:
+    print("note|NTFY_UPSTREAM is empty: no iPhone is woken for a message, and one shows it only when its app is opened")
+elif not re.fullmatch(r"https://[A-Za-z0-9.-]+(:[0-9]{1,5})?/?", upstream):
+    print("FAIL|NTFY_UPSTREAM is not an https server's root, such as https://ntfy.sh")
+for key, topic in (("ALERT_URL", "alerts"), ("HOUSEHOLD_ALERT_URL", "household")):
+    value = env.get(key, "")
+    if not value:
+        if key == "ALERT_URL":
+            print("note|ALERT_URL unset: a failed backup, drill, smoke test, off-box push, standby sync or heartbeat"
+                  " tells nobody. make ntfy points it at the Pi's own ntfy")
+        continue
+    if not value.startswith("https://"):
+        print("FAIL|%s is not https: it carries a password, a topic or a token, which would be sent in clear" % key)
+        continue
+    url = urllib.parse.urlsplit(value)
+    if re.search(r"(^|&)(auth|authorization|token|access_token)=", url.query, re.I):
+        print("FAIL|%s carries a credential in its query, which an access log keeps whole: put it in the URL's"
+              " user part, which a client sends as a header" % key)
+    elif url.hostname == host:
+        if (url.username, url.password, url.path, url.query, url.fragment) != ("estate", env.get("NTFY_PASSWORD"), "/" + topic, "", "") \
+                or url.port not in (None, 443):
+            print("FAIL|%s is the Pi's ntfy, but not https://estate:<NTFY_PASSWORD>@%s/%s, so ntfy refuses it or"
+                  " files it under another topic: empty it, then make ntfy" % (key, host, topic))
+        else:
+            print("OK|%s is the Pi's own ntfy, its %s topic, as estate" % (key, topic))
+    else:
+        print("note|%s is another service's, so what it is sent leaves the house: empty it, then make ntfy, to keep"
+              " it on the Pi" % key)
+NTFYPY
+)"; then
+  bad "the ntfy settings could not be read: ${ntfy_out}"
 else
-  note "ALERT_URL unset: a failed backup, drill, smoke test, off-box push, standby sync or heartbeat tells nobody"
+  while IFS='|' read -r level message; do
+    case "${level}" in
+      OK) pass "${message}" ;;
+      FAIL) bad "${message}" ;;
+      note) note "${message}" ;;
+    esac
+  done <<<"${ntfy_out}"
 fi
 
 # ---------------------------------------------------------------------------
@@ -8541,7 +8689,7 @@ out = []
 called = [("ALERT_URL", "Uptime Kuma's notifications", env.get("ALERT_URL", "")),
           ("LOG_REMOTE_URL", "Vector's remote sink", env.get("LOG_REMOTE_URL", ""))]
 # go-arg reads each variable as one CSV record (v1.6.1 parse.go), and Dozzle
-# v11.6.3 takes the URL, or an agent's host and port, before the first '|' of
+# v11.6.4 takes the URL, or an agent's host and port, before the first '|' of
 # each (container/host.go, container/agent/client.go).
 for entry in next(csv.reader([env.get("DOZZLE_REMOTE_HOSTS", "")]), []):
     if entry.strip():
@@ -10068,8 +10216,12 @@ def load(path):
 # The ports, read as the routes and the stacks write them: a route here is a
 # single-quoted http(s)://${VAR}:<port>, a publish there a short-syntax list
 # item, quoted or not, whose variable has at most a :? modifier, and whose
-# protocol, if named, follows the container's port.
-routes = template.read_text() if template.is_file() else ""
+# protocol, if named, follows the container's port. The VM's routes are its
+# template's and those of any template named for it with a suffix, such as
+# personal-polled.yaml.tmpl, whose routes wake nothing.
+stem = template.name.split(".")[0]
+routes = "".join(t.read_text() for t in sorted(template.parent.glob(stem + "*.yaml.tmpl"))
+                 if t.name == template.name or t.name.startswith(stem + "-"))
 routed = {int(p) for p in re.findall(r"url:\s*'https?://\$\{%s\}:(\d+)'" % var, routes)}
 published = {}
 for stack in sorted(repo.glob("stacks/*.yaml")):
@@ -10364,7 +10516,7 @@ if os.environ["CLIENTS"] == "1":
         # OIDC_CALLBACK_URL names one, linkding's (mozilla-django-oidc) the
         # host it was asked at + LD_CONTEXT_PATH + "oidc/callback/", and
         # Nametag's (NextAuth) NEXTAUTH_URL + "/api/auth/callback/" + its
-        # provider's ID, oidc (lib/auth.ts at 0.69.0). Each is a list of
+        # provider's ID, oidc (lib/auth.ts at 0.70.0). Each is a list of
         # (address, or None for a base not given, how it is built). None for
         # an app this does not know.
         def built_returns(svc, names):
@@ -10527,7 +10679,7 @@ else:
 # the other answers Unimplemented. Dozzle reads the variable as one CSV
 # record (go-arg v1.6.1), each entry an address, then a name and a group after
 # each '|' (agent.ParseEndpoint, internal/container/agent/client.go at
-# v11.6.3). Without PyYAML no service is read, so none of this is compared.
+# v11.6.4). Without PyYAML no service is read, so none of this is compared.
 dialled = {e.strip().split("|")[0] for e in next(csv.reader([os.environ.get("DOZZLE_REMOTE_AGENTS", "")]), [])
            if e.strip()}
 hub = re.search(r"(?m)^\s*image:\s*['\"]?(?:docker\.io/)?(amir20/dozzle:[^\s'\"]+)",
@@ -10591,6 +10743,7 @@ if sibling_parity media "${MEDIA_REPO}" VM_MEDIA_HOST config/templates/traefik/d
            HOMARR_OIDC_CLIENT_SECRET="${HOMARR_OIDC_CLIENT_SECRET:-}" \
            QUI_OIDC_CLIENT_SECRET="${QUI_OIDC_CLIENT_SECRET:-}" \
            AURRAL_OIDC_CLIENT_SECRET="${AURRAL_OIDC_CLIENT_SECRET:-}" \
+           AUDIOBOOKSHELF_OIDC_CLIENT_SECRET="${AUDIOBOOKSHELF_OIDC_CLIENT_SECRET:-}" \
            AUTHENTIK_DECLARED="${RENDERED}/.authentik.json" \
            python3 - "${MEDIA_REPO}" 2>&1 <<'MEDIAPY'
 import json, os, pathlib, re, sys
@@ -10721,6 +10874,44 @@ if aurral:
                   " its administrators, asks its issuer, returns where its client allows and signs out through"
                   " its client's end-session page" % ", ".join(admitted))
 
+# Audiobookshelf's sign-in is scripts/audiobookshelf.sh's, a file there: the
+# application it names for its issuer, keys and sign-out, and the claim it
+# reads roles from, which its client must give. Audiobookshelf returns to
+# /auth/openid/callback on the host it is asked at, and its phone apps to
+# /auth/openid/mobile-redirect (server/auth/OidcAuthStrategy.js at v3.0.0).
+abs_client = clients.get("Audiobookshelf")
+if abs_client:
+    try:
+        script = (repo / "scripts" / "audiobookshelf.sh").read_text()
+    except OSError:
+        script = None
+    if script is None:
+        print("FAIL access.yaml declares Audiobookshelf's client, and the media VM has no scripts/audiobookshelf.sh")
+    else:
+        wrong = []
+        slugs = sorted(set(re.findall(r'AUTHENTIK \+ "([^/"]+)/', script)) - {"authorize", "token", "userinfo"})
+        if slugs != [abs_client["app"]]:
+            wrong.append("scripts/audiobookshelf.sh asks Authentik's application%s %s, not %s alone, the "
+                         "application access.yaml declares for its client"
+                         % ("s" if len(slugs) > 1 else "", ", ".join(slugs) or "none", abs_client["app"]))
+        claim = re.search(r'"authOpenIDGroupClaim": "([^"]+)"', script)
+        scopes = sorted({str(s).split(" ", 1)[0] for s in abs_client.get("scopes") or []})
+        if not claim or claim.group(1) not in scopes:
+            wrong.append("Audiobookshelf reads its roles from %s, which its client's scopes (%s) do not give, so "
+                         "it turns everyone away" % (claim.group(1) if claim else "no claim", ", ".join(scopes)))
+        returns = sorted(abs_client.get("redirect_uris") or [])
+        if sorted(re.sub(r"^strict https://audiobooks\.[^/]+", "", r) for r in returns) != [
+                "/auth/openid/callback", "/auth/openid/mobile-redirect"]:
+            wrong.append("Audiobookshelf's client allows %s, not strict https://audiobooks.${DOMAIN}/auth/openid/"
+                         "callback and mobile-redirect, where Audiobookshelf and its phone apps return"
+                         % (", ".join(returns) or "no return"))
+        if wrong:
+            print("FAIL the media VM's " + "; ".join(wrong))
+        else:
+            print("OK   the media VM's Audiobookshelf asks its client's application, %s, reads its roles from"
+                  " %s, which its client gives, and returns where its client allows" % (abs_client["app"],
+                                                                                         claim.group(1)))
+
 env = repo / ".env"
 if env.is_file():
     # Jellyfin's client is declared here and configured there, and a mismatch
@@ -10840,6 +11031,31 @@ if env.is_file():
             print("FAIL the media VM's " + "; ".join(wrong))
         else:
             print("OK   the media VM's Aurral client ID and secret are the ones access.yaml declares")
+
+    # Audiobookshelf's likewise. With no secret there, it keeps its own
+    # account alone.
+    sso = {}
+    for line in env.read_text().splitlines():
+        m = re.match(r"\s*(AUDIOBOOKSHELF_SSO_CLIENT_(?:ID|SECRET))=(.*)$", line)
+        if m:
+            sso[m.group(1)] = m.group(2).strip()
+    abs_client = clients.get("Audiobookshelf") if clients is not None else None
+    if not abs_client:
+        print("NOTE the media VM's Audiobookshelf client NOT compared: access.yaml could not be read, or declares none")
+    elif not sso.get("AUDIOBOOKSHELF_SSO_CLIENT_SECRET"):
+        print("NOTE the media VM's Audiobookshelf signs in with its own account alone: its"
+              " AUDIOBOOKSHELF_SSO_CLIENT_SECRET is this .env's AUDIOBOOKSHELF_OIDC_CLIENT_SECRET")
+    else:
+        wrong = []
+        if sso.get("AUDIOBOOKSHELF_SSO_CLIENT_ID") != abs_client["client_id"]:
+            wrong.append("AUDIOBOOKSHELF_SSO_CLIENT_ID is %r, not %r"
+                         % (sso.get("AUDIOBOOKSHELF_SSO_CLIENT_ID"), abs_client["client_id"]))
+        if sso["AUDIOBOOKSHELF_SSO_CLIENT_SECRET"] != os.environ["AUDIOBOOKSHELF_OIDC_CLIENT_SECRET"]:
+            wrong.append("AUDIOBOOKSHELF_SSO_CLIENT_SECRET is not this .env's AUDIOBOOKSHELF_OIDC_CLIENT_SECRET")
+        if wrong:
+            print("FAIL the media VM's " + "; ".join(wrong))
+        else:
+            print("OK   the media VM's Audiobookshelf client ID and secret are the ones access.yaml declares")
 print("DONE")
 MEDIAPY
 )"

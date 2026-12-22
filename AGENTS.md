@@ -34,6 +34,7 @@ holds for all of them.
 | `tests/media-vm.sh` | the media VM's `storage` and `gpu` steps in a privileged Debian 13 container, on loop disks and a stand-in PCI bus, with Debian's NVIDIA driver built by DKMS and the toolkit installed at its pin. `--ca FILE` trusts a proxy's certificate authority | when either step, the toolkit's pin or the driver's packages change |
 | `tests/vm-env.sh` | `tools/vm-env.py` from the gateway's fixture to each VM: what each is sent, the media VM's links among them, a second run that changes nothing, `COMPOSE_PROFILES` kept once the VM has its own, and input refused whole when it is another VM's, cut short or carries a key the VM does not take | when the tool, a `vm-env` or `env-import` target or a VM's `.env.example` changes |
 | `tests/age.sh` | age built at its pin by `tools/go/Containerfile`, a post-quantum key and an archive to it, `tools/age_recipient.py`'s refusals and `tools/host-packages.sh --check` on the build | when age's pin, the Containerfile or the recipient check changes |
+| `tests/notices.sh` | `personal/scripts/notices.py`, which sends rent's and the bills' notices, against a stand-in for ntfy on a loopback port: each notice's headers, each sent once, its bodies with and without amounts, and its refusals | when the sender, `tools/nofollow.py` or a notice the household job writes changes |
 
 **Shared tools.**
 
@@ -55,7 +56,7 @@ holds for all of them.
 | `tools/vm-env.py` | carries the values a VM's `.env` shares with the gateway's, the seed and its secrets among them, through a pipe: `export` prints them on the Pi, refusing a terminal, and `import` writes them into the VM's `.env`, made from `.env.example` where there is none | the gateway's `make vm-env`, piped from the admin machine into a VM's `make env-import` |
 | `tools/healthchecks.py` | makes a host's heartbeat check on healthchecks.io from `HEALTHCHECKS_API_KEY`, or finds it by its name, then stores its ping URL as `HEARTBEAT_URL` and empties the key | the gateway's and the standby's `heartbeat` step |
 | `tools/envfile.py` | reads a host's `.env` and writes it back in one step, its owner and mode kept | `tools/sso-secret.py`, `tools/healthchecks.py`, `tools/vm-env.py` and the media VM's `scripts/gpu.sh` |
-| `tools/nofollow.py` | opens, as root, a file in a folder a container writes, through no link: a regular file read whole up to 64 MiB, a SQLite connection kept only to the file it checked, or a socket reached by its descriptor | the gateway's `heartbeat.sh`, `backup.sh`, `wg-easy-config.sh`, `wg-easy-totp.sh` and `smoke.sh`, the media VM's `setup.sh` and `firstrun.sh`, the apps VM's `setup.sh` and the personal VM's `smoke.sh` and `rent.sh` |
+| `tools/nofollow.py` | opens, as root, a file in a folder a container writes, through no link: a regular file read whole up to 64 MiB, a SQLite connection kept only to the file it checked, or a socket reached by its descriptor | the gateway's `heartbeat.sh`, `backup.sh`, `wg-easy-config.sh`, `wg-easy-totp.sh` and `smoke.sh`, the media VM's `setup.sh` and `firstrun.sh`, the apps VM's `setup.sh` and the personal VM's `smoke.sh` and `notices.py` |
 | `tools/reinstall.sh` | removes a host's install (`purge`) and makes it again (`reinstall`) | `make purge` and `make reinstall` on the standby and the VMs |
 
 `tools/estate.py check` holds:

@@ -49,6 +49,7 @@ VOLUMES=(
   gw_vector_data
   gw_logs_archive
   gw_uptime_kuma
+  gw_ntfy
   gw_dashboard_socket
   gw_dashboard_security
   gw_dashboard_hardware
@@ -105,12 +106,21 @@ for entry in "${NETWORKS[@]}"; do
     "$(stack_route_metric "${name}" "${names[@]}")"
 done
 
+# AdGuard's two are root's from the start. It runs as root with no capability
+# but binding 53, and its image's directories are nobody's, so a volume
+# Podman gave their owner would stop it at its first start
+# (../tools/podman.sh, stack_volume). ntfy's is 2586's, the account it runs
+# as, which its image has no directory for.
 for vol in "${VOLUMES[@]}"; do
-  stack_volume "${vol}"
+  case "${vol}" in
+    gw_adguard_work|gw_adguard_conf) stack_volume "${vol}" 0:0 ;;
+    gw_ntfy) stack_volume "${vol}" 2586:2586 ;;
+    *) stack_volume "${vol}" ;;
+  esac
 done
 
 # AdGuard checks its work directory at every start and warns unless it is 0700
-# (v1.0.2 internal/permcheck), but never tightens it on a fresh install, so
+# (v1.0.3 internal/permcheck), but never tightens it on a fresh install, so
 # this does. stacks/dns.yaml mounts the volume with nocopy so that it survives
 # the first start.
 chmod 0700 "$(volume_path gw_adguard_work)"

@@ -36,7 +36,7 @@ css: custom.css
 # and ends the custom CSS with a rule naming its address, which Homarr gives
 # only at upload. custom.css's banner rule draws it. Homarr takes PNG, JPEG,
 # WebP, GIF or SVG up to 32 MiB, each but SVG checked by its first bytes
-# (packages/validation/src/media.ts at v2.16.0).
+# (packages/validation/src/media.ts at v2.17.1).
 # To change it, replace the file or name another, then make dashboard.
 header: purplecoral-header.jpg
 
@@ -46,7 +46,7 @@ header: purplecoral-header.jpg
 
 # One search engine, the library's. Homarr seeds Google's, YouTube's and its
 # documentation's again at every start that finds none (packages/db/
-# migrations/seed.ts at v2.16.0), so none would not last past a restart. This
+# migrations/seed.ts at v2.17.1), so none would not last past a restart. This
 # one sends a search to Jellyfin and nowhere else.
 search_engines:
   jellyfin: {name: Jellyfin, short: jf, url: "https://media.${DOMAIN}/web/#/search?query=%s", icon: "/icons/dashboard-icons/svg/jellyfin.svg"}
@@ -72,6 +72,8 @@ apps:
   jellyfin:    {name: Jellyfin, href: "https://media.${DOMAIN}", ping: "http://jellyfin:8096/health", icon: "/icons/dashboard-icons/svg/jellyfin.svg"}
   seerr:       {profile: requests, name: Seerr, href: "https://requests.${DOMAIN}", ping: "http://seerr:5055/api/v1/status", icon: "/icons/dashboard-icons/svg/seerr.svg"}
   aurral:      {profile: aurral, name: Aurral, href: "https://music.${DOMAIN}", ping: "http://aurral:3001/api/health/live", icon: "/icons/dashboard-icons/svg/aurral.svg"}
+  # Not on media_apps, so Homarr cannot ping it: Uptime Kuma watches it.
+  audiobookshelf: {profile: audiobooks, name: Audiobookshelf, href: "https://audiobooks.${DOMAIN}", icon: "/icons/dashboard-icons/svg/audiobookshelf.svg"}
   qbittorrent: {name: qBittorrent, href: "https://qbit.${DOMAIN}", ping: "http://qbittorrent:8080/", icon: "/icons/dashboard-icons/svg/qbittorrent.svg"}
   sabnzbd:     {profile: usenet, name: SABnzbd, href: "https://sabnzbd.${DOMAIN}", ping: "http://sabnzbd:8085/api?mode=version", icon: "/icons/dashboard-icons/svg/sabnzbd.svg"}
   slskd:       {profile: soulseek, name: slskd, href: "https://slskd.${DOMAIN}", ping: "http://slskd:5030/health", icon: "/icons/dashboard-icons/svg/slskd.svg"}
@@ -111,7 +113,7 @@ apps:
 # above. Bookshelf answers as Readarr, whose API it kept. A key made in its
 # own app (Jellyfin's, Seerr's, Jellystat's, autobrr's or Bazarr's) may be
 # empty: the integration then waits for it, with any widget it leaves with
-# none, and make validate says so. Homarr v2.16.0 has no integration for
+# none, and make validate says so. Homarr v2.17.1 has no integration for
 # Profilarr or Dispatcharr, and none here reads Tdarr, on the direct network
 # alone, or gluetun, whose control server answers on its own loopback
 # (AGENTS.md section 5). Nor slskd: Homarr tests its key on slskd's
@@ -167,19 +169,19 @@ boards:
   media:
     view: [jellyfin-users, gateway-admins]
     tiles: {base: {from: [0, 0], size: [2, 2], per_row: 6}, mobile: {from: [0, 0], size: [1, 1], per_row: 3}}
-    apps: [jellyfin, seerr, aurral]
+    apps: [jellyfin, seerr, aurral, audiobookshelf]
     widgets:
       # What is coming, read through the *arrs. Being on a board a group can
       # view lets that group query these integrations, read-only, through
       # every widget Homarr has for them, not only this one.
-      media-calendar: {kind: calendar, integrations: [sonarr, radarr, lidarr, bookshelf], base: [0, 2, 8, 4], mobile: [0, 1, 3, 4]}
+      media-calendar: {kind: calendar, integrations: [sonarr, radarr, lidarr, bookshelf], base: [0, 2, 8, 4], mobile: [0, 2, 3, 4]}
       # Plays in the last 30 days by kind, as Jellystat counts them: four
       # numbers, which are all Homarr can ask Jellystat for.
-      media-plays: {kind: stats, profile: stats, integrations: [jellystat], base: [8, 2, 4, 2], mobile: [0, 5, 3, 2]}
+      media-plays: {kind: stats, profile: stats, integrations: [jellystat], base: [8, 2, 4, 2], mobile: [0, 6, 3, 2]}
       # costs, above, as a table. A notebook shows nothing else here.
-      media-costs: {kind: notebook, content: costs, base: [0, 6, 8, 6], mobile: [0, 7, 3, 8]}
+      media-costs: {kind: notebook, content: costs, base: [0, 6, 8, 6], mobile: [0, 8, 3, 8]}
     # Below the costs, so a VM not yet running leaves no gap.
-    link_tiles: {base: {from: [0, 12], size: [2, 2], per_row: 6}, mobile: {from: [0, 15], size: [1, 1], per_row: 3}}
+    link_tiles: {base: {from: [0, 12], size: [2, 2], per_row: 6}, mobile: {from: [0, 16], size: [1, 1], per_row: 3}}
     links: [searxng, bentopdf, it-tools, cyberchef, privatebin, convertx, changedetection, actual, ghostfolio, wallos, linkding]
   admin:
     view: [gateway-admins]

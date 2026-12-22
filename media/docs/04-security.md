@@ -25,9 +25,9 @@ directory declares it.
 | Forward chain: `media-vpn` sends the tunnel's UDP only | a leak even with gluetun's firewall flushed | smoke test, with a probe beside gluetun on `media_vpn` |
 | DNS through the tunnel | lookups leaving from the home address | smoke test: the namespace resolves via 127.0.0.1 |
 | No outbound exception for the Pi | a resolver outside the tunnel | `validate.sh` refuses a resolver in `FIREWALL_OUTBOUND_SUBNETS` |
-| `media_direct`: internet only | a compromised Jellyfin or Seerr reaching the NAS, the router, Proxmox | `validate.sh` reads that what it sends out of `LAN_IF` ends in a drop of every private address, with nothing accepted ahead of it but DNS to `DNS_SERVERS`, the internet and Jellyfin's and Aurral's 443 to the Pi. Smoke test: a probe cannot open the Pi's port 80 |
+| `media_direct`: internet only | a compromised Jellyfin or Seerr reaching the NAS, the router, Proxmox | `validate.sh` reads that what it sends out of `LAN_IF` ends in a drop of every private address, with nothing accepted ahead of it but DNS to `DNS_SERVERS`, the internet and Jellyfin's, Aurral's and Audiobookshelf's 443 to the Pi. Smoke test: a probe cannot open the Pi's port 80 |
 | `podman0`, the bridge of Podman's own network: `DNS_SERVERS` and the internet, as `media_direct`, but no container | a container run by hand reaching the router, the NAS, Proxmox, the Pi or the stack's containers | `validate.sh` reads its drop of every private address, with nothing ahead of it but DNS to `DNS_SERVERS` and the internet, and its drop of all else it sends. Run with `podman0` stood in for in scratch namespaces, not on the VM (docs/records.md) |
-| Authentik's four ways in: 443 on the Pi, from Jellyfin's and Aurral's fixed addresses on `media_direct` and Homarr's and qui's on `media_ingress` | any other container reaching Traefik. The exception drifting to a container Podman addressed, or outliving the service it was for | `validate.sh` ties each fixed address to the firewall, and each address in `172.30.0.0/16` that nft lists in it (as an address, a prefix or a range short of the whole `/16`, not a raw payload match) to a service. Tested with the neighbours refused |
+| Authentik's five ways in: 443 on the Pi, from Jellyfin's, Aurral's and Audiobookshelf's fixed addresses on `media_direct` and Homarr's and qui's on `media_ingress` | any other container reaching Traefik. The exception drifting to a container Podman addressed, or outliving the service it was for | `validate.sh` ties each fixed address to the firewall, and each address in `172.30.0.0/16` that nft lists in it (as an address, a prefix or a range short of the whole `/16`, not a raw payload match) to a service. Tested with the neighbours refused |
 | Jellyfin accounts come from Authentik, gated by group | a local Jellyfin account that skips the second factor, beyond the one administrator and Janitorr's. Another provider enabled in the plugin. A local `sso-` account an Authentik user would sign in as. An `sso-` account that takes a password, or a linked one an empty password. An Authentik user outside the groups | `jellyfin-sso.sh --check` in the smoke test. The round trip in docs/records.md |
 | `media_ingress`, `media_apps`, `media_db` | egress from what needs none | `validate.sh` reads an unconditional drop of what each sends out of `LAN_IF`, with nothing ahead of it but Homarr's and qui's 443 to the Pi, each from its fixed address. Smoke test, one probe per network. On `media_ingress`, the Pi's 443 refused to any other address |
 | `media_vpn`: the tunnel alone | a container beside gluetun, or gluetun itself, sending anything but the tunnel | `validate.sh` reads the drop of all it sends, with nothing ahead of it but UDP to a public address on `VPN_ENDPOINT_PORT`. Smoke test, the second kill switch's probe |
@@ -52,6 +52,10 @@ directory declares it.
 | Aurral's Subsonic API answers 429 after ten wrong passwords, tokens or API keys from an address in a quarter hour (images/aurral) | 20,000 guesses an hour at each account from one address, each answered 200, which neither its own limit nor CrowdSec counts | the image's build fails unless the patch finds Aurral's one call of the check. Smoke test: the running image holds the limit |
 | Aurral's API answers `music.${DOMAIN}` alone, its folder browser opens `/data` alone, Lidarr's root and its plugin are read-only, `gateway-admins` alone administer it through Authentik, only the Pi may name the client and proxy sign-in is off | a page at music.aurral.org acting with a household member's session, `/config` and every key in it listed, Lidarr's files or the plugin's code rewritten, a forged address escaping its sign-in limit or a forged header signing someone in | `validate.sh` reads the service |
 | Aurral's yt-dlp source, aurral.org's accounts and its local network bypass off | downloads from YouTube from the home address, a relay to Aurral past the gateway and everyone arriving through the Pi skipping its sign-in | `aurral.sh --check` in the smoke test |
+| Audiobookshelf's root account made by `audiobookshelf.sh --init` on a one-off that publishes no port, before Audiobookshelf first serves anyone, with `/init` refused by the gateway at `audiobooks.${DOMAIN}` in any case | its `/init` making a root account for whoever asks first | smoke test: Audiobookshelf answers that it has an account. The gateway's `validate.sh` holds its refusal and its smoke test asks it |
+| Audiobookshelf's root read-only, none of the variables that loosen it set, Bookshelf's root mounted read-only and its user, port and network the stack's | a podcast or cover address reaching the LAN, a page on any origin acting with a household member's session, its pages framed, its tokens signed with a key outside its database or the books rewritten | `validate.sh` reads the service |
+| Audiobookshelf's sign-in through Authentik, with `gateway-admins` alone its administrators there, `AUDIOBOOKSHELF_ADMIN_USER` never beginning `sso-` and no existing account matched by name or email | a listener made an administrator, an Authentik user handed an account made here or a second account under the root's name | `audiobookshelf.sh --check` in the smoke test reads the settings, and `validate.sh` the name |
+| A token in an Audiobookshelf address written to no access log | the token each cover, file and stream carries, which signs in as its account, kept in the Pi's log, its archive and Vector's archive there | the gateway's `validate.sh` routes each such request to `audiobookshelf-token`, which writes none |
 | The provider's preshared key, where it gives one, from a root-owned file | a recording of today's tunnel read once Curve25519 falls to a quantum computer | `validate.sh`: the bind and no environment copy. Smoke test: the file is `.env`'s, root's and 0600, and a tunnel without one is noted |
 | Lidarr's plugin folder an empty, read-only tmpfs | anything holding Lidarr's API key, Homarr, Unpackerr and Decluttarr among them, installing a plugin from GitHub that Lidarr would run, with the whole library writable, at its next start | `validate.sh` fails the tmpfs missing or writable |
 | Tdarr's `auth` on, node key from `.env`, `admin` seeded with `TDARR_ADMIN_PASSWORD` and an older `admin` moved off the key by `firstrun.sh` | a first registration that makes whoever reaches Tdarr first its administrator, and everything holding the key signing in as `admin` | smoke test: its data API refuses anonymous calls, and `admin` with the key. `validate.sh` fails the password equal to the key |
@@ -106,9 +110,10 @@ ships without a login, and with none hands its API key to anyone who opens it:
 `downloads.sh` gives it the same login once the `firstrun` step has adopted
 that key, and `make smoke` fails until it is done.
 
-qBittorrent, Seerr, Jellyfin, Jellystat, autobrr, Dispatcharr, qui and
-Aurral have logins of their own, each made from `.env`. autobrr's, qui's and
-Aurral's are made before any of the three serves anyone, SABnzbd's is seeded
+qBittorrent, Seerr, Jellyfin, Jellystat, autobrr, Dispatcharr, qui, Aurral
+and Audiobookshelf have logins of their own, each made from `.env`.
+autobrr's, qui's, Aurral's and Audiobookshelf's are made before any of the
+four serves anyone, SABnzbd's is seeded
 before its first start and slskd's comes from its rendered file. Jellyfin's
 administrator is made as Jellyfin first starts. Seerr's owner and
 Jellystat's and Dispatcharr's first accounts are made by the `firstrun`
@@ -120,7 +125,8 @@ WireGuard, through `chain-internal`, and for Jellystat and Dispatcharr
 someone on an administrator's address signed in to Authentik, through
 `chain-admin`, as well as any container that reaches them. `make smoke`
 fails a setup still open. Homarr signs its users in through Authentik
-itself, as qui and Aurral do once their clients' secrets are derived here.
+itself, as qui, Aurral and Audiobookshelf do once their clients' secrets
+are derived here.
 The gateway closes the gap from its side as well, by refusing WireGuard
 peers everything on `VM_MEDIA_HOST`, SSH included, as on every other address
 at home, so they reach the stack through Traefik and nothing else.
@@ -209,7 +215,7 @@ groups allow and so has to know who they are.
 - **Authentik alone.** `AUTH_PROVIDERS=oidc` leaves Homarr no password
   sign-in, and with it no invitation and no registration: Homarr refuses all
   three without its `credentials` provider
-  (`packages/api/src/router/invite/checks.ts` at v2.16.0). `validate.sh`
+  (`packages/api/src/router/invite/checks.ts` at v2.17.1). `validate.sh`
   fails any other value, and a `_FILE` variable that would replace it as
   Homarr starts.
 - **No board playground.** `validate.sh` fails `ENABLE_BOARD_DEBUG` set on,
@@ -404,6 +410,21 @@ gateway's `WG_ADMIN_SUBNET`, ask for Authentik.
   and every WireGuard peer behind Aurral's own login alone.
 - **Aurral's key for slskd can restart it** or log it out of Soulseek, since
   slskd grants those with the download folder Aurral needs.
+- **Audiobookshelf signs people in itself.** Its route has no forward auth,
+  as Jellyfin's has none, so its pages, sign-in and API answer the LAN and
+  every WireGuard peer behind Audiobookshelf's own login alone.
+- **Audiobookshelf's password form shares one limit.** Once ten passwords
+  fail in ten minutes, it refuses every password for the rest of that time,
+  whoever typed them (server/utils/rateLimiterFactory.js at v3.0.0). Anyone
+  on the LAN or WireGuard can so keep `AUDIOBOOKSHELF_ADMIN_USER` out of the
+  form, and `make audiobooks` with it. Sign-in through Authentik is not
+  counted.
+- **Audiobookshelf's tokens outlast signing out.** A session's token is
+  good for an hour and its refresh token for 30 days, and the phone apps
+  hold both. Signing out ends the session and its refresh token, but a token
+  already issued works until its hour is up (server/auth/TokenManager.js at
+  v3.0.0). Turning an account off in Audiobookshelf, or removing it, ends
+  both at once.
 - **Images come from their publishers.** Every tag is exact, and a pin is
   moved by a decision (`make check-tags` reports drift). A publisher that
   re-pushes a tag is trusted to have pushed what it says.

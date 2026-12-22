@@ -36,14 +36,16 @@ export function today() {
 // bot's token. Converge also builds the rules, which name the accounts, the
 // split and the settlement text. The mirror needs the day it starts from,
 // and splits what the rules left whole on those accounts by that split.
-// feeds imports what up-fetch wrote, and the mirror and the rent book do
-// too first while HOUSEHOLD_UP is true. The rent book needs its statement.
+// feeds imports what up-fetch wrote, and the mirror, the rent book and the
+// bills do too first while HOUSEHOLD_UP is true. The rent book needs its
+// statement.
 const NEEDS = {
   converge: ['SPLIT', 'ACCOUNTS', 'SETTLE_MATCH', 'MAP'],
   mirror: ['SINCE', 'SPLIT', 'ACCOUNTS'],
   feeds: ['UP'],
   balance: [],
   rent: ['RENT'],
+  bills: ['BILLS'],
 };
 
 /** How many days apart the usual rent payment may come. */
@@ -77,11 +79,11 @@ export function parseUpAccounts(raw, name, problems) {
 
 /**
  * Reads and checks the configuration a command needs.
- * @param {'converge'|'mirror'|'feeds'|'balance'|'rent'} command
+ * @param {'converge'|'mirror'|'feeds'|'balance'|'rent'|'bills'} command
  * @param {NodeJS.ProcessEnv} env
  * @returns {{serverURL: string, dataDir: string, configDir: string, feedsDir: string, token: string,
  *   since: string|null, up: boolean, upTags: boolean, debug: boolean, partners: Array<Partner>,
- *   rent: Rent|null}}
+ *   rent: Rent|null, bills: Bills|null}}
  * @throws {ConfigError} naming every missing or malformed value
  */
 export function readConfig(command, env = process.env) {
@@ -101,7 +103,7 @@ export function readConfig(command, env = process.env) {
 
   const up = get('HOUSEHOLD_UP') || 'false';
   if (!['true', 'false'].includes(up)) problems.push(`HOUSEHOLD_UP=${up} is not true or false`);
-  if ((command === 'mirror' || command === 'rent') && up === 'true') needs.push('UP');
+  if (['mirror', 'rent', 'bills'].includes(command) && up === 'true') needs.push('UP');
   const upTags = get('HOUSEHOLD_UP_TAGS') || 'true';
   if (!['true', 'false'].includes(upTags)) problems.push(`HOUSEHOLD_UP_TAGS=${upTags} is not true or false`);
 
@@ -198,6 +200,7 @@ export function readConfig(command, env = process.env) {
     }
   }
   const rent = needs.includes('RENT') ? readRent(get, need, problems, { A: a, B: b, JOINT: joint }) : null;
+  const bills = needs.includes('BILLS') ? readBills(get, problems, { A: a, B: b, JOINT: joint }) : null;
   if (needs.includes('UP') && !partners.some((p) => p.up) && !joint?.up) {
     problems.push('HOUSEHOLD_A_UP_ACCOUNTS, HOUSEHOLD_B_UP_ACCOUNTS and HOUSEHOLD_JOINT_UP_ACCOUNTS are all empty, so there is no Up feed to import');
   }
@@ -217,6 +220,7 @@ export function readConfig(command, env = process.env) {
     partners,
     joint,
     rent,
+    bills,
   };
 }
 
@@ -267,8 +271,6 @@ function readRent(get, need, problems, budgets) {
   const funds = fundsRaw ? fundsRaw.split(',').map((s) => s.trim()) : [];
   if (funds.some((s) => !s)) problems.push('HOUSEHOLD_RENT_FUNDS has an empty name between commas');
   if (new Set(funds).size !== funds.length) problems.push('HOUSEHOLD_RENT_FUNDS names an account twice');
-  const amounts = get('HOUSEHOLD_RENT_ALERT_AMOUNTS') || 'false';
-  if (!['true', 'false'].includes(amounts)) problems.push(`HOUSEHOLD_RENT_ALERT_AMOUNTS=${amounts} is not true or false`);
 
   const rent = {
     budget: budgets[key] ?? null,
@@ -282,7 +284,6 @@ function readRent(get, need, problems, budgets) {
     },
     remind,
     funds,
-    amounts: amounts === 'true',
     other: null,
   };
   // The non-rent account, such as parking, beside the rent account at the
@@ -307,6 +308,33 @@ function readRent(get, need, problems, budgets) {
     };
   }
   return rent;
+}
+
+/**
+ * The bills' settings (docs/06-household.md, section 14): the budgets whose
+ * schedules are the household's bills, the joint budget's or else A's, how
+ * many days ahead to tell of each, and the accounts a credit limit covers.
+ * @param {(name: string) => string} get
+ * @param {string[]} problems
+ * @param {{A: Partner, B: Partner, JOINT: object|null}} budgets
+ * @returns {Bills}
+ */
+function readBills(get, problems, budgets) {
+  const keys = (get('HOUSEHOLD_BILLS_BUDGETS') || (budgets.JOINT ? 'JOINT' : 'A')).split(',').map((k) => k.trim());
+  for (const key of keys) {
+    if (!['A', 'B', 'JOINT'].includes(key)) problems.push(`HOUSEHOLD_BILLS_BUDGETS names ${key ? `${key}, which is not A, B or JOINT` : 'nothing between two commas'}`);
+    else if (!budgets[key]) problems.push('HOUSEHOLD_BILLS_BUDGETS names JOINT, and HOUSEHOLD_JOINT_BUDGET is empty');
+  }
+  if (new Set(keys).size !== keys.length) problems.push('HOUSEHOLD_BILLS_BUDGETS names a budget twice');
+  const remindRaw = get('HOUSEHOLD_BILLS_REMIND') || '2';
+  if (!/^\d{1,2}$/.test(remindRaw) || Number(remindRaw) > 14) {
+    problems.push(`HOUSEHOLD_BILLS_REMIND=${remindRaw} is not a whole number of days from 0 to 14`);
+  }
+  const creditRaw = get('HOUSEHOLD_BILLS_CREDIT');
+  const credit = creditRaw ? creditRaw.split(',').map((s) => s.trim()) : [];
+  if (credit.some((s) => !s)) problems.push('HOUSEHOLD_BILLS_CREDIT has an empty name between commas');
+  if (new Set(credit).size !== credit.length) problems.push('HOUSEHOLD_BILLS_CREDIT names an account twice');
+  return { budgets: keys.map((k) => budgets[k]).filter(Boolean), remind: Number(remindRaw), credit };
 }
 
 /**
@@ -360,6 +388,12 @@ export function readCategories(configDir) {
  * @property {import('./rentbook.js').Terms} terms
  * @property {number} remind days before a payment is due to begin reminding
  * @property {string[]} funds the accounts rent is paid from, by name, or none for the account of the latest payment
- * @property {boolean} amounts whether the household's notices may carry amounts
  * @property {{reference: string, terms: import('./rentbook.js').Terms}|null} other the non-rent account
+ */
+
+/**
+ * @typedef {object} Bills
+ * @property {Array<Partner|object>} budgets the partners' or the joint budget, whose schedules are read
+ * @property {number} remind days ahead to tell of a bill, 0 for the day itself
+ * @property {string[]} credit the accounts, by name, whose bills a credit limit covers, never told of as short
  */

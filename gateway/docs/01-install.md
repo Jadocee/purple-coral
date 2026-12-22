@@ -546,14 +546,45 @@ outside what a gateway that is not the default route can observe: see
 
 ## Being told when something fails
 
-Set `ALERT_URL` in `.env` and re-run `sudo ./scripts/schedule.sh`. An ntfy
-topic works as a bare URL:
+The Pi runs its own ntfy, at `https://ntfy.<domain>`, reached from home and
+over the VPN alone (`chain-internal`), and every alert goes there. The
+install's ntfy step, which `make reload` repeats, makes its two passwords and
+points an empty `ALERT_URL` and `HOUSEHOLD_ALERT_URL` at it:
 
 ```bash
-# the topic IS the credential: generate one, do not name it after the house
-printf 'ALERT_URL=https://ntfy.sh/%s\n' "$(openssl rand -hex 12)" >> .env
+make ntfy              # "made NTFY_PASSWORD", "pointed ALERT_URL at the Pi's ntfy, topic alerts"
 sudo ./scripts/schedule.sh
 ```
+
+It keeps two accounts and two topics, and nobody signs up. `estate` publishes,
+by `NTFY_PASSWORD`, which each URL carries in its user part:
+`https://estate:<NTFY_PASSWORD>@ntfy.<domain>/alerts`. `reader` reads, by
+`NTFY_READER_PASSWORD`, which each phone signs in with. Neither may do the
+other's part. `alerts` is the operator's, every failure below. `household` is
+both partners', for the personal VM's notices, such as rent's
+(personal/docs/06-household.md, section 13). A URL that is already another
+service's, such as an `https://ntfy.sh/<topic>` from before, is left as it
+is, and `make validate` notes that what it is sent leaves the house: empty it
+and run `make ntfy` to move it here.
+
+Each VM and the Proxmox host send to the same URL, so carry it to them once
+it changes:
+
+```bash
+ssh <pi> 'cd /opt/selfhost/gateway && make vm-env VM=media' |
+  ssh <vm> 'cd /opt/selfhost/media && make env-import'      # then make reload there, for each VM
+```
+
+and run `scripts/proxmox-host.sh` again with it ([08-proxmox.md](08-proxmox.md)
+§9). Then, on each phone, install the ntfy app, add the server
+`https://ntfy.<domain>` with the user `reader` and `NTFY_READER_PASSWORD`, and
+subscribe to `alerts`, `household` or both. Away from home a phone reaches the
+Pi over the VPN alone, which connects by itself once the phone is set up as
+[02-networking.md](02-networking.md) says, under "Connecting by itself away
+from home". An iPhone is woken through
+`NTFY_UPSTREAM`, ntfy.sh by default, which is told a message's ID and a hash
+of its topic's URL, never its title or text. The app then fetches the message
+from the Pi itself. Android's app holds its own connection to the Pi instead.
 
 That installs `gateway-alert@.service` and puts `OnFailure=` on the nightly
 backup, the weekly restore drill and the daily smoke test. It does the same for
@@ -585,14 +616,16 @@ sudo systemctl start gateway-alert@gateway-backup.service   # should notify
 ```
 
 **What it cannot tell you** is that the Pi is off, or that its internet is down:
-a failure notification needs the failing host well enough to send it, and Uptime
-Kuma runs on the Pi. The standby covers the first of those. It alerts from its
-own `ALERT_URL`, a different ntfy topic, when it has held `DNS_VIP` for five to
-ten minutes ([07-standby.md](07-standby.md)). The reverse holds while the
-standby sync is configured: a dead standby fails it, and this Pi reports that
-about 30 minutes in. A WAN outage is silence to both, and so is a power cut that
-takes both boxes. Silence looks like success. The heartbeat below turns that
-silence into an alert, raised outside the house.
+a failure notification needs the failing host well enough to send it, and both
+Uptime Kuma and ntfy run on the Pi. The standby covers the first of those. It
+alerts from its own `ALERT_URL`, a topic on a service outside the house, which
+`make validate` there holds it to, when it has held `DNS_VIP` for five to ten
+minutes ([07-standby.md](07-standby.md)). The reverse holds while the standby
+sync is configured: a dead standby fails it, and this Pi reports that about 30
+minutes in. A WAN outage is silence to both, and so is a power cut that takes
+both boxes, or an ntfy that has stopped. Silence looks like success. The
+heartbeat below turns that silence into an alert, raised outside the house, and
+it fails while ntfy does not answer.
 
 ### Being told when the Pi goes quiet
 
@@ -729,7 +762,7 @@ checkout, with its `.env`, sits beside this one.
 
 | Seed here | In the VM's `.env` | Its clients |
 |---|---|---|
-| `MEDIA_SSO_SEED` | media: `SSO_SEED` | `jellyfin`, `homarr`, `qui` and `aurral` |
+| `MEDIA_SSO_SEED` | media: `SSO_SEED` | `jellyfin`, `homarr`, `qui`, `aurral` and `audiobookshelf` |
 | `PERSONAL_SSO_SEED` | personal: `SSO_SEED` | `actual`, `ghostfolio`, `wallos`, `linkding`, `nametag` and `opengym` |
 
 To rotate one client's secret, set the same new value by hand in both files,
@@ -1563,7 +1596,7 @@ make pg-upgrade DROP_OLD=1
    rather than retrying, since AdGuard refuses this Pi for 15 minutes after five
    failed logins. A forgotten password is set anew in AdGuard's own file, which
    keeps each account as a name and a bcrypt hash (`users` in
-   `AdGuardHome.yaml`, `internal/home/auth.go` at v1.0.2):
+   `AdGuardHome.yaml`, `internal/configmgr/web.go` at v1.0.3):
 
    ```bash
    sudo apt install apache2-utils      # for htpasswd
@@ -1715,7 +1748,8 @@ make pg-upgrade DROP_OLD=1
      `mediahub.<domain>`, Homarr's own sign-in then decides who gets a board.
    - Jellyfin's OpenID client, `jellyfin`, whose secret is
      `JELLYFIN_OIDC_CLIENT_SECRET`, derived from `MEDIA_SSO_SEED` as Homarr's,
-     qui's and Aurral's are: media/docs/02-install.md takes it from there.
+     qui's, Aurral's and Audiobookshelf's are: media/docs/02-install.md takes
+     it from there.
    - Homarr's OpenID client, `homarr`, whose secret is
      `HOMARR_OIDC_CLIENT_SECRET`, bound to `jellyfin-users` and
      `gateway-admins`, the groups Homarr gives boards to: the media VM's
@@ -1728,6 +1762,11 @@ make pg-upgrade DROP_OLD=1
      `AURRAL_OIDC_CLIENT_SECRET`, bound to `jellyfin-users`, `jellyfin-admins`
      and `gateway-admins`, the last Aurral's administrators, for the music app
      at `music.<domain>`: the media VM's docs/02-install.md takes it from there.
+   - Audiobookshelf's OpenID client, `audiobookshelf`, whose secret is
+     `AUDIOBOOKSHELF_OIDC_CLIENT_SECRET`, bound to `jellyfin-users`,
+     `jellyfin-admins` and `gateway-admins`, the last Audiobookshelf's
+     administrators, for the audiobook app at `audiobooks.<domain>`: the
+     media VM's docs/02-install.md takes it from there.
    - passkeys on the sign-in page: one enrolled as a second factor signs in
      alone from the username field's autofill, its device asking for its
      PIN or biometric (docs/03-security.md, Passkeys).

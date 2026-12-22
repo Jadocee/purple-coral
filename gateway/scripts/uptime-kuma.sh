@@ -76,7 +76,7 @@ require_pyyaml "$(basename "$0")" || exit 2
 # defaults applied, and a VM's monitors whose profile is off there set aside as
 # skipped, where validate.sh still compares them.
 DECLARED_PY="$(cat <<'PY'
-import base64, glob, hashlib, json, os, re, sys
+import base64, glob, hashlib, json, os, re, sys, urllib.parse
 import yaml
 
 mode, tree, static = sys.argv[1], sys.argv[2], sys.argv[3]
@@ -217,9 +217,24 @@ if mode == "input":
     alert = env.get("ALERT_URL", "")
     # A plain-text POST to ALERT_URL with a Title, as alert.sh sends: the
     # webhook type, not ntfy's own, so any ALERT_URL alert.sh accepts works.
+    # The Pi's own ntfy is posted to at its address on gw_edge, where Kuma's
+    # hosts line finds it: Kuma's containers resolve no name under DOMAIN,
+    # and through Traefik it would come from gw_edge, which lan-only refuses.
+    # That address replaces the URL's host and its user part with it, so the
+    # user part's password goes in an Authorization header, Basic, as curl
+    # sends it from ALERT_URL. axios, 0.32.0 in Kuma 2.5.13, would drop that
+    # header for a URL that kept a user part (lib/adapters/http.js).
+    headers = {"Title": "gateway: Uptime Kuma"}
+    url = urllib.parse.urlsplit(alert)
+    if url.username is not None:
+        headers["Authorization"] = "Basic " + base64.b64encode(
+            ("%s:%s" % (urllib.parse.unquote(url.username), urllib.parse.unquote(url.password or ""))).encode()).decode()
+        url = url._replace(netloc=url.netloc.rpartition("@")[2])
+    if url.hostname == "ntfy." + env["DOMAIN"]:
+        url = url._replace(scheme="http", netloc="ntfy:8080")
     out["notification"] = {
-        "name": "ALERT_URL", "type": "webhook", "webhookURL": alert, "webhookContentType": "custom",
-        "webhookCustomBody": "{{ msg }}", "webhookAdditionalHeaders": json.dumps({"Title": "gateway: Uptime Kuma"}),
+        "name": "ALERT_URL", "type": "webhook", "webhookURL": urllib.parse.urlunsplit(url), "webhookContentType": "custom",
+        "webhookCustomBody": "{{ msg }}", "webhookAdditionalHeaders": json.dumps(headers),
         "isDefault": True, "applyExisting": False, "active": True} if alert else None
 print(json.dumps(out, indent=None if mode == "input" else 2, sort_keys=True))
 PY

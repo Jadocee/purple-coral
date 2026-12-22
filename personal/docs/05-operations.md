@@ -316,14 +316,16 @@ time).
 | `personal-health.timer` | five minutes after boot, then every five. Always | `../tools/host-health.sh` | 2 minutes |
 | `personal-household.timer` | five minutes after boot, then fifteen after each run ends. With `HOUSEHOLD_MIRROR=true` | `scripts/household.sh mirror` | 10 minutes |
 | `personal-rent.timer` | daily at 08:15 (up to 15 minutes later), and at boot if a day was missed. With `HOUSEHOLD_RENT=true` | `scripts/rent.sh` | 15 minutes |
+| `personal-bills.timer` | daily at 07:45 (up to 15 minutes later), and at boot if a day was missed. With `HOUSEHOLD_BILLS=true` | `scripts/bills.sh` | 15 minutes |
 | `personal-wealth.timer` | five minutes after boot, then five after each run ends. Always | `scripts/wealth.sh` | 5 minutes |
 | `personal-circle.timer` | daily at 07:45 (up to 15 minutes later), and at boot if a day was missed. With the profile `circle` | `scripts/circle.sh --run` | 15 minutes |
 
 `scripts/schedule.sh`, the `schedule` step of `make setup` and
 `make reload`, installs each one `.env` asks for and removes the push's, the
-household mirror's and the rent book's when their settings are off, so none
-keeps firing on a setting that is gone. `make smoke` fails a timer `.env` asks for that is
-not waiting, and one it does not ask for that is. The backup's time keeps
+household mirror's, the rent book's and the bills' when their settings are
+off, so none keeps firing on a setting that is gone. `make smoke` fails a
+timer `.env` asks for that is not waiting, and one it does not ask for that
+is. The backup's time keeps
 clear of the apps VM's backup at about 02:40 and the media VM's at about
 03:15 (each with its own twenty minutes), all reading the same host's SSD.
 The push's starts after the apps VM's own push (03:30 to 03:50), which

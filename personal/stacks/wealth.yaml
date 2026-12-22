@@ -7,7 +7,7 @@ x-hardening: &hardening
 services:
   ghostfolio:
     <<: *hardening
-    image: docker.io/ghostfolio/ghostfolio:3.106.0@sha256:0a1563c364c045fc4fc416a29c2e80c098fc6ab38364e7579f563b6aa680945b
+    image: docker.io/ghostfolio/ghostfolio:3.108.0@sha256:00693f77fe5490b73242bf02db8ef12ef8afa13fafe9b72053f0445238afc46e
     container_name: personal-ghostfolio
     # Its image runs as node (1000) and writes nothing outside /tmp, where
     # Node keeps its compile cache: migrations, seed and server all run as
@@ -16,7 +16,7 @@ services:
     # As upstream's own Compose file runs it: tini as PID 1 reaps whatever
     # the entrypoint's npx leaves and hands the stop signal on. From 3.79.0
     # Node also handles SIGTERM itself, letting open requests and the queue's
-    # running jobs finish (main.ts at 3.106.0). A minute for that, as upstream
+    # running jobs finish (main.ts at 3.108.0). A minute for that, as upstream
     # asks, where Podman's ten seconds would end a long job in SIGKILL.
     init: true
     stop_grace_period: 1m
@@ -48,7 +48,7 @@ services:
       # Sign-in through Authentik. The three endpoints are given, so nothing
       # is discovered: from the issuer alone, every release asks for
       # discovery at start and exits when the Pi does not answer (auth.module
-      # at 3.106.0), though since 3.75.0 it no longer doubles the issuer's
+      # at 3.108.0), though since 3.75.0 it no longer doubles the issuer's
       # trailing slash. OIDC_ISSUER is still needed: the ID token's iss must
       # equal it exactly, slash included.
       ENABLE_FEATURE_AUTH_OIDC: "true"
@@ -70,7 +70,7 @@ services:
       # service's paywall in front of this one.
       ENABLE_FEATURE_STATISTICS: "false"
       ENABLE_FEATURE_SUBSCRIPTION: "false"
-      # Off by default at 3.106.0, and written down because upstream means to
+      # Off by default at 3.108.0, and written down because upstream means to
       # turn it on once it leaves experimental (configuration.service.ts): on,
       # /mcp takes an access a member grants as a lasting key to the
       # portfolio.
@@ -165,7 +165,7 @@ services:
   # written, so a restart starts it empty and Ghostfolio fills it again.
   ghostfolio-cache:
     <<: *hardening
-    image: docker.io/valkey/valkey:9.2.2-alpine@sha256:ae04a5023e8dcdcf6aee74542ca38e1e55769bad888e7b2fb99c232b6a63b21a
+    image: docker.io/valkey/valkey:9.2.2-alpine@sha256:63acba13b60aa26caba528dd1db935fc635607daf043cd49f76162187059784c
     container_name: personal-ghostfolio-cache
     user: ${PUID}:${PGID}
     read_only: true

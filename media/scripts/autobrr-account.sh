@@ -3,19 +3,19 @@
 #
 #   the account  autobrr's onboarding makes it for whoever opens autobrr
 #                first, while it holds none (internal/http/auth.go at
-#                v1.93.0), so the stack makes it before autobrr first
+#                v1.94.0), so the stack makes it before autobrr first
 #                serves anyone: AUTOBRR_USER, with AUTOBRR_PASSWORD, by
 #                autobrrctl's create-user on a one-off that joins no
 #                network, which reads the password from its standard input
 #                when that is not a terminal (cmd/autobrrctl/main.go).
-#                autobrr holds one account at most (internal/user/
-#                service.go), so one that exists is left alone, its
-#                password with it, whatever .env holds.
+#                autobrr holds one account at most (internal/database/
+#                user.go at v1.94.0), so one that exists is left alone,
+#                its password with it, whatever .env holds.
 #   the key      AUTOBRR_API_KEY, with filters:read, indexers:read,
 #                feeds:read and releases:read and no more: make seeding
 #                reads the first three, and Homarr's autobrr widget reads
 #                its filters and release statistics (packages/integrations/
-#                src/stats/providers/autobrr.ts at Homarr v2.16.0). autobrr
+#                src/stats/providers/autobrr.ts at Homarr v2.17.1). autobrr
 #                makes every key itself and shows it once (internal/api/
 #                service.go), so a key that is empty, refused or short of a
 #                scope is replaced by one made as the account through

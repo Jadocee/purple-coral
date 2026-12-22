@@ -19,6 +19,8 @@ under systemd:
 - **Vector**, the durable log archive.
 - **Uptime Kuma**, which watches every route, service and scheduled job, its
   monitors declared in the repository.
+- **ntfy**, where every alert goes, the household's notices too, kept in the
+  house and read on the phones from home or over the VPN.
 - **Homepage**, the admin dashboard, which holds no credential. It shows every
   admin tool's link and live status, Dozzle's in its container tile, Uptime
   Kuma's tally, a Security group summarising CrowdSec, a Hardware group with
@@ -300,7 +302,7 @@ matches the resolved address.
 │   ├── dns.yaml              AdGuard Home, Unbound and the standby sync, profiled and run by its timer
 │   ├── identity.yaml         Authentik server, worker and Postgres
 │   ├── access.yaml           wg-easy, Squid and the DDNS updater for WG_HOST, profiled and optional
-│   └── observability.yaml    Dozzle (live), Vector (archive), Uptime Kuma (status), Homepage (admin dashboard) and the socket proxies of Dozzle and Homepage
+│   └── observability.yaml    Dozzle (live), Vector (archive), Uptime Kuma (status), ntfy (alerts), Homepage (admin dashboard) and the socket proxies of Dozzle and Homepage
 ├── config/
 │   ├── templates/            rendered from .env, so never edit the output
 │   │   ├── traefik/          static config plus dynamic/ routers
@@ -395,7 +397,7 @@ here, each from a file of its own under `config/templates/traefik/dynamic/`:
 |---|---|---|---|
 | media, `${VM_MEDIA_HOST}` | [media/](../media): Jellyfin, Seerr, Homarr, the \*arr apps and their helpers | `media.yaml.tmpl` | `../media`, or `MEDIA_REPO` |
 | apps, `${VM_APPS_HOST}` | [apps/](../apps): the household's utilities SearXNG, BentoPDF, IT-Tools and CyberChef, with PrivateBin, ConvertX and changedetection.io optional, and the Omada controller | `apps.yaml.tmpl`, on `chain-household`, the controller on `chain-admin` | `../apps`, or `APPS_REPO` |
-| personal, `${VM_PERSONAL_HOST}` | [personal/](../personal): the couple's Actual Budget, Ghostfolio, Wallos, linkding and, optionally, openGym, Inbox Zero and Nametag | `personal.yaml.tmpl`, on `chain-personal`, for the group `personal` alone | `../personal`, or `PERSONAL_REPO` |
+| personal, `${VM_PERSONAL_HOST}` | [personal/](../personal): the couple's Actual Budget, Ghostfolio, Wallos, linkding and, optionally, openGym, Inbox Zero and Nametag | `personal.yaml.tmpl`, on `chain-personal`, for the group `personal` alone, and `personal-polled.yaml.tmpl`, the bills' calendar by its secret address on `chain-internal`, which wakes nothing | `../personal`, or `PERSONAL_REPO` |
 
 For each of the three, `make validate` compares:
 
