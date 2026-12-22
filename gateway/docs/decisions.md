@@ -7024,6 +7024,84 @@ while idle, all day.
 the Pi's addresses on an interface no rule describes, and clients whose ARP
 lands there lose DNS.
 
+### The Pi reboots once a week, after the router (2026-12-22)
+
+`gateway-reboot.timer` runs `scripts/weekly-reboot.sh` at `WEEKLY_REBOOT`,
+Sunday at 04:45 as `.env.example` ships it. The router reboots itself at
+`ROUTER_REBOOT`, Sunday at 04:00 (docs/05-router.md §10). The script:
+
+- leaves a Pi up for less than a day alone, since it has had its reboot
+- waits up to 30 minutes while someone is logged in or connected over SSH, a
+  package manager runs, another `gateway-*` job runs or holds its lock, a
+  restore has not finished, an inhibitor would refuse the reboot or
+  Cloudflare's trace does not answer
+- leaves the reboot to the next week if still held
+- otherwise hands `DNS_VIP` to the standby, as `make handover` does, and
+  reboots.
+
+Each outcome goes in `/var/lib/gateway-reboot/last`. `make smoke` passes a Pi
+up for under 8 days, notes one up for under 15 and fails one that has missed
+two reboots, quoting that record. `make validate` refuses a `WEEKLY_REBOOT`
+from 45 minutes before the router's to 30 after it. Uptime Kuma holds the
+gateway's monitors in maintenance for an hour from `WEEKLY_REBOOT`, and every
+group's for 15 minutes from `ROUTER_REBOOT`
+(`config/templates/uptime-kuma/reboot.yaml.tmpl`).
+
+**Why.** unattended-upgrades installs kernels and firmware that only a reboot
+loads, and with `HOST_REBOOT_TIME` empty nothing else reboots the Pi. A weekly
+reboot at a quiet hour keeps every boot recent, so an unplanned one, a power
+cut or a failed card, meets a boot path proven within the week.
+
+The router's own reboot takes the WAN down for a few minutes, and the LAN's
+switching with it, since the Pi and the Proxmox host hang off its ports. A Pi
+that boots then starts CrowdSec without the internet, which no Pi has been seen
+to survive (docs/gaps.md, 54). So the Pi's reboot comes 45 minutes after the
+router's, and waits while the internet does not answer. 04:45 also clears the
+backup at 03:00, the push at 03:45, the drill's start by 04:30 and the summer
+time change, which skips 02:00 to 02:59 one Sunday a year. The latest a held
+reboot can start is 05:15.
+
+A reboot under a terminal cuts an operator's work. One under apt or dpkg can
+leave packages half configured, and one under a backup, drill or push leaves
+a torn archive. Without a terminal, systemctl looks for inhibitors only when
+asked (systemctl-logind.c at systemd v257), so the script asks with
+`systemctl reboot --check-inhibitors=yes --dry-run`. Weak inhibitors, which
+root's reboot passes, hold nothing.
+
+Handing `DNS_VIP` over first keeps the LAN's lookups answered throughout,
+rather than from when the Pi's advertisements stop. keepalived resets the
+handover flag at every start, so the Pi takes the address back once its probes
+pass. With failover off the LAN's lookups wait a minute or two.
+
+The unit runs no container, so it carries the estate's sandbox, which holds no
+`CAP_SYS_BOOT`. logind lets root reboot by its user ID alone (bus-polkit.c at
+systemd v257), and the unit adds `/etc/keepalived` to write for the handover's
+flag (../../docs/decisions.md, The scheduled units that run no container are
+sandboxed). A week held fails nothing, since `make smoke` reports the missed
+reboot. A reboot logind refuses, for an inhibitor taken since the check, fails
+the unit after the Pi takes `DNS_VIP` back, and `OnFailure=` reports it. The
+shutdown the script starts may stop it before it exits, and systemd counts a
+oneshot ended by SIGTERM as failed, hence `SuccessExitStatus=SIGTERM`. With
+`Persistent=false` a reboot missed while the Pi was off is not owed, and no
+catch-up reboots a Pi that has just booted. All of it ran under systemd 257
+(docs/records.md, The weekly reboot).
+
+**Limits.** With failover on, the standby's watch fails each run that finds it
+holding `DNS_VIP`, and pages on the second. A reboot whose stack takes long
+enough to span two of the watch's runs, five minutes apart, pages from the
+standby, as any outage that long does. The heartbeat's check on
+healthchecks.io allows 15 minutes without a ping, and the heartbeat sends the
+first unhealthy run after a boot as a log line, not a failure.
+
+**What a naive change would break.** A `WEEKLY_REBOOT` inside the router's
+window boots the Pi without the internet, which `make validate` refuses. A
+reboot that skips the holds cuts a backup, an upgrade or a session, and one
+without the internet check boots into an outage. `Persistent=true` reboots the
+Pi minutes after it boots from a missed week. Without
+`SuccessExitStatus=SIGTERM` a clean reboot is a failure whenever the shutdown
+stops the script first. Taking the unit out of the sandbox gains nothing, since
+logind asks for no capability.
+
 ### Health checks start fast, then run every two minutes (2026-12-09)
 
 Every service's health check runs every 120 seconds, with a `start_interval` of

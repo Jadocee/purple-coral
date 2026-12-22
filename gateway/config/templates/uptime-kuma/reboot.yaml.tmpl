@@ -1,0 +1,24 @@
+# The two weekly reboots, each held in maintenance so that Kuma reports what
+# stays down after one rather than what it takes down for minutes.
+maintenance:
+  # The router's (docs/05-router.md §10). The WAN, and the LAN through it,
+  # are gone for a few minutes, so a public record's check or a guest's
+  # would otherwise be reported down every week.
+  # block requires: ROUTER_REBOOT
+  router-reboot:
+    title: The router's weekly reboot
+    weekly: ${ROUTER_REBOOT}
+    minutes: 15
+    groups: [gateway, proxmox, media, apps, personal, renovate, dmz]
+  # end block
+  # The Pi's (scripts/weekly-reboot.sh). It waits up to 30 minutes for what
+  # holds it, and the stack then takes a few to start, Kuma with it, so the
+  # window lasts an hour. The jobs' push monitors are not held, since the
+  # reboot outlasts none of their periods.
+  # block requires: WEEKLY_REBOOT
+  weekly-reboot:
+    title: The Pi's weekly reboot
+    weekly: ${WEEKLY_REBOOT}
+    minutes: 60
+    groups: [gateway]
+  # end block

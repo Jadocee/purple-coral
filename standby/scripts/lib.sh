@@ -16,6 +16,15 @@ load_env() {
   done < "${file}"
 }
 
+# A key .env leaves out, as a .env made before the key existed does, takes
+# .env.example's value. A line left empty is a choice too, and keeps it.
+#   env_default ROOT KEY
+env_default() {
+  local key="${2:?env_default needs ROOT and KEY}"
+  [[ -v "${key}" ]] && return 0
+  export "${key}=$(sed -n "s/^${key}=//p" "${1:?}/.env.example" 2>/dev/null | tail -n 1)"
+}
+
 # Sets KEY to VALUE in an env file, in place of its line or after the last,
 # through a file of its own beside it, at the file's mode and owner from the
 # start, renamed over it, so an interrupted run leaves it as it was. The value

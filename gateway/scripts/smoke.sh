@@ -2993,6 +2993,30 @@ else
   fi
 fi
 
+# The weekly reboot (scripts/weekly-reboot.sh): its timer, and a Pi that has
+# gone without it. A week held, by a login or an outage, is a note, as it is
+# owed again the next week. A second is a failure.
+env_default "${ROOT}" WEEKLY_REBOOT
+up_days="$(awk '{ printf "%d", $1 / 86400 }' /proc/uptime 2>/dev/null)"
+last_run="journalctl -u gateway-reboot says why"
+if read -r at _ why 2>/dev/null </var/lib/gateway-reboot/last && [[ "${at}" =~ ^[0-9]+$ ]] &&
+   (( $(date +%s) - at < 8 * 86400 )); then
+  last_run="$(date -d "@${at}" '+%a %-d %b %H:%M'), ${why}"
+fi
+if [[ -z "${WEEKLY_REBOOT}" ]]; then
+  note "WEEKLY_REBOOT is empty, so the Pi reboots only when HOST_REBOOT_TIME or a person reboots it"
+elif ! systemctl is-active --quiet gateway-reboot.timer 2>/dev/null; then
+  bad "gateway-reboot.timer is not active, so the Pi's weekly reboot, ${WEEKLY_REBOOT}, does not happen: make schedule"
+elif [[ -z "${up_days}" ]]; then
+  bad "/proc/uptime could not be read, so whether the Pi has had its weekly reboot is unknown"
+elif (( up_days < 8 )); then
+  pass "gateway-reboot.timer reboots the Pi weekly, ${WEEKLY_REBOOT}, and it has run ${up_days} days since its last boot"
+elif (( up_days < 15 )); then
+  note "the Pi has run ${up_days} days, so last week's reboot did not happen: ${last_run}"
+else
+  bad "the Pi has run ${up_days} days, missing two weekly reboots, ${WEEKLY_REBOOT}: ${last_run}"
+fi
+
 # The packages under the stack, at ../tools/host-packages.txt's versions: the
 # bouncer at its pin and held there, and Debian's, Podman's among them, at
 # their floors, which unattended-upgrades keeps them above.

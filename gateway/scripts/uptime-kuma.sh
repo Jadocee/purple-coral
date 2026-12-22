@@ -34,6 +34,10 @@ cd "${ROOT}" || exit 1
 # shellcheck source=scripts/lib.sh
 source "${ROOT}/scripts/lib.sh"
 load_env "${ROOT}/.env"
+# The weekly reboots' windows render from the values the timer and make
+# validate keep (scripts/lib.sh, env_default).
+env_default "${ROOT}" WEEKLY_REBOOT
+env_default "${ROOT}" ROUTER_REBOOT
 
 KUMA_USER="admin"
 READY_TIMEOUT="${READY_TIMEOUT:-300}"
@@ -164,21 +168,34 @@ out = {"groups": groups, "unmonitored": unmonitored, "monitors": {}, "skipped": 
        "order": {"groups": list(groups), "monitors": list(monitors)}, "maintenance": []}
 
 # A window is HH:MM-HH:MM in the server's zone, which the settings below make
-# TZ's, every day: Kuma's cron strategy, from its start for its length. It
-# covers the groups it names, and Kuma holds a group's monitors under their
-# group's maintenance (server/model/monitor.js L1602-L1624 at 2.5.13). A group
-# its block left out, as one whose host is unset, is passed over.
+# TZ's, every day. With weekly: in its place, a day and a time, as Sun 04:45,
+# it starts once a week and lasts its minutes:. Either is Kuma's cron
+# strategy, from its start for its length, whose day of the week counts from
+# Sunday as 0 (croner). It covers the groups it names, and Kuma holds a
+# group's monitors under their group's maintenance (server/model/monitor.js
+# L1602-L1624 at 2.5.13). A group its block left out, as one whose host is
+# unset, is passed over.
+DAYS = ("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat")
 for key, w in windows.items():
-    title, hours = str(w.get("title") or "").strip(), str(w.get("window") or "")
-    hit = re.fullmatch(r"([01]\d|2[0-3]):([0-5]\d)-([01]\d|2[0-3]):([0-5]\d)", hours)
+    title = str(w.get("title") or "").strip()
     if not title:
         sys.exit("maintenance %s has no title" % key)
-    if not hit or hours[:5] == hours[6:]:
-        sys.exit("maintenance %s's window %r is not HH:MM-HH:MM, two different times" % (key, hours))
-    h1, m1, h2, m2 = (int(x) for x in hit.groups())
+    if "weekly" in w:
+        when, minutes = str(w.get("weekly") or ""), w.get("minutes")
+        hit = re.fullmatch(r"(%s) ([01]\d|2[0-3]):([0-5]\d)" % "|".join(DAYS), when)
+        if not hit or type(minutes) is not int or not 0 < minutes < 1440:
+            sys.exit("maintenance %s is weekly %r for %r minutes, not a day and a time, as Sun 04:45, for 1 to "
+                     "1439 minutes" % (key, when, minutes))
+        cron = "%d %d * * %d" % (int(hit.group(3)), int(hit.group(2)), DAYS.index(hit.group(1)))
+    else:
+        hours = str(w.get("window") or "")
+        hit = re.fullmatch(r"([01]\d|2[0-3]):([0-5]\d)-([01]\d|2[0-3]):([0-5]\d)", hours)
+        if not hit or hours[:5] == hours[6:]:
+            sys.exit("maintenance %s's window %r is not HH:MM-HH:MM, two different times" % (key, hours))
+        h1, m1, h2, m2 = (int(x) for x in hit.groups())
+        cron, minutes = "%d %d * * *" % (m1, h1), ((h2 * 60 + m2) - (h1 * 60 + m1)) % 1440
     out["maintenance"].append({
-        "key": key, "title": title, "cron": "%d %d * * *" % (m1, h1),
-        "durationMinutes": ((h2 * 60 + m2) - (h1 * 60 + m1)) % 1440,
+        "key": key, "title": title, "cron": cron, "durationMinutes": minutes,
         "groups": [g for g in (w.get("groups") or []) if g in groups]})
 for key, m in monitors.items():
     kind = m.get("type", "http")

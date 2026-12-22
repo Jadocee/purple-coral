@@ -418,7 +418,9 @@ reads it with `--check`. It sets:
   the Pis for Raspberry Pi OS's archive, which alone carries the kernel and
   firmware
 - a reboot at `HOST_REBOOT_TIME`: 01:30 on the Zero and the VMs, the
-  operator's choice on the Pi
+  operator's choice on the Pi, which also reboots once a week by its own
+  timer (gateway/docs/decisions.md, The Pi reboots once a week, after the
+  router)
 - the SSH policy, sudo-rs, su for the group `sudo` and the kernel's settings,
   each a section below
 
@@ -869,11 +871,17 @@ logwatch's and MSMTP's.
 
 Each scheduled unit that runs no container carries `tools/unit-sandbox.conf`
 in its `[Service]` section. Each host's `scripts/schedule.sh` reads the file
-and writes its directives in. Fourteen units carry it:
+and writes its directives in. Sixteen units carry it:
 
 - every host's alert handler, `<host>-alert@.service`
-- the Pi's log prune and the standby's heartbeat
+- the Pi's log prune, its wake on request and its weekly reboot
+- the standby's heartbeat
 - the media, apps and personal VMs' off-box push and its read-back.
+
+The weekly reboot's unit adds one directory to write, `/etc/keepalived`, where
+its handover sets keepalived's flag (gateway/docs/decisions.md, The Pi reboots
+once a week, after the router). logind lets root reboot by its user ID, so the
+set's missing `CAP_SYS_BOOT` costs it nothing.
 
 The sandbox leaves each script its tree, its `.env`, `/var`, `/srv`, root's
 home and the network. It takes away:
@@ -920,7 +928,9 @@ home and the network. It takes away:
   it, but not a call reached only through a library the script sources.
 - Add Podman to a script whose unit carries the sandbox. Take `${SANDBOX}`
   out of that unit in the same change.
-- Widen the set for one unit. Leave that unit out instead, and say why here.
+- Widen the set for one unit beyond a directory its script must write, named
+  in that unit's `ReadWritePaths=`. Leave that unit out instead, and say why
+  here.
 
 ### Root opens a container's files without following a link (2026-12-19)
 

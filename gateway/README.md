@@ -352,8 +352,9 @@ matches the resolved address.
 │   ├── failover-setup.sh     keepalived: this Pi holds DNS_VIP while healthy
 │   ├── failover-ctl.sh       handover, reclaim and status, for planned work
 │   ├── standby-sync.sh       push AdGuard's settings to the standby, and prove it worked
-│   ├── schedule.sh           rotation, pruning, nightly backup and its off-box copy, weekly drill, daily smoke, the dashboard's summaries, standby sync, heartbeat and the geoblock list
+│   ├── schedule.sh           rotation, pruning, nightly backup and its off-box copy, weekly drill, daily smoke, the dashboard's summaries, standby sync, heartbeat, the geoblock list and the weekly reboot
 │   ├── log-prune.sh          the log archive's days past LOG_RETENTION_DAYS, by the day each names, daily
+│   ├── weekly-reboot.sh      the Pi's reboot each week, after the router's, once nothing holds it
 │   ├── validate.sh           pre-flight checks: run before every change
 │   ├── smoke.sh              post-deployment: is the running system actually working
 │   ├── client-check.sh       run on a LAN client: is THIS device using AdGuard, and does the chain split hold

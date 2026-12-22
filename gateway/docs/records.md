@@ -385,6 +385,44 @@ the sandbox's boxes with systemd 257.
 - Not run: on a host, the media and personal VMs' push and read-back, and
   Renovate's alert.
 
+### The weekly reboot (2026-12-22)
+
+`scripts/weekly-reboot.sh`, with `gateway-reboot.service` and its timer as
+`scripts/schedule.sh` writes them, sandbox included, in a box from the
+sandbox's image under systemd 257 with no network. The script's wait was cut to
+10 seconds and its day's uptime to a minute.
+
+- The timer's next run was Sunday 04:45 in `Australia/Sydney`, which was
+  Saturday 17:45 UTC.
+- `--dry-run` in the sandbox named the internet as its one hold. With a
+  `block` inhibitor held, it quoted systemd's refusal, with the inhibitor's name
+  and reason and without the advice meant for a terminal. A `block-weak` one
+  held nothing.
+- Held by the internet, the unit waited out its wait, recorded the hold, ended
+  in success and paged nothing.
+- Stopped mid-wait, its script died of SIGTERM and the unit ended in success. A
+  copy without `SuccessExitStatus=SIGTERM` ended in `signal` and paged.
+- With a probe answering on loopback, an inhibitor taken during the handover
+  made logind refuse the reboot ("Access denied"). The handover's stand-in
+  wrote keepalived's flag through the sandbox and nothing else under `/etc`.
+  The flag went back to 0, and the unit failed and paged.
+- With nothing held, the unit ran the real `failover-ctl.sh`, failover off,
+  and rebooted the box through logind without `CAP_SYS_BOOT`. The shutdown
+  ended the unit as "Deactivated successfully". After the boot the record read
+  "rebooted", nothing had paged and the timer waited for Sunday.
+- `tests/weekly-reboot.sh` passed its 37 cases. Four copies of the script, each
+  broken in one place, failed the cases that guard that place.
+- `systemd-analyze verify` passed both units. `make validate`'s check refused
+  03:16 and 04:29 against the router's 04:00 and passed 03:15 and 04:30. It
+  refused a clash across Sunday's midnight, a time it cannot read and a
+  `ROUTER_REBOOT` it cannot read. Uptime Kuma's maintenance rendered
+  `0 4 * * 0` for 15 minutes on every group and `45 4 * * 0` for an hour on the
+  gateway's.
+- `make smoke`'s check, given a stand-in record and uptime, passed a Pi up 3
+  days, noted one up 9 with its record's reason and failed one up 16.
+- Not run: a Pi with keepalived and the standby, a real login or SSH session,
+  or the router's own reboot.
+
 ### The kernel's settings on every host (2026-12-11)
 
 `tools/host-baseline.sh` in a privileged Debian 13 container with systemd 257,
