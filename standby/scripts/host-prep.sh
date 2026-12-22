@@ -241,8 +241,15 @@ for entry in "${NETWORKS[@]}"; do
     "$(stack_route_metric "${name}" "${names[@]}")"
 done
 
+# AdGuard's two are root's from the start. It runs as root with no capability
+# but binding 53, and its image's directories are nobody's, so a volume
+# Podman gave their owner would stop it at its first start
+# (../tools/podman.sh, stack_volume).
 for vol in "${VOLUMES[@]}"; do
-  stack_volume "${vol}"
+  case "${vol}" in
+    sb_adguard_work|sb_adguard_conf) stack_volume "${vol}" 0:0 ;;
+    *) stack_volume "${vol}" ;;
+  esac
 done
 
 # AdGuard checks its work directory at every start and warns unless it is 0700

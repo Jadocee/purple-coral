@@ -82,18 +82,33 @@ Unbound's `cap_drop` or its PID limit taken out, on that check alone.
 
 Not run: under Podman. On the Zero.
 
-### AdGuard's work volume (2026-10-17)
+### AdGuard's work volume (2026-12-22)
 
-From this `compose.yaml`, under Docker 29.8.2 with a test override, on a
-fresh volume given the `chmod 0700` that `host-prep.sh` applies: the
-directory stayed 0700 and root's through the first start, the wizard and a
-restart, and AdGuard logged no permissions warning. Without `nocopy`, the
-first start left it 0755 and owned by 65534, the image's, and AdGuard warned
-at every start. A volume left 0755 by the old mount, given the `chmod`,
-stayed 0700 and 65534's, which AdGuard, running as root, still writes, with
-no warning.
+In a box set up from nothing under Podman 5.4.2, AdGuard v1.0.2 and v1.0.3
+alike stopped at their first start: `creating dns data dir`, permission denied.
+The work volume, made empty by the host step, was 65534's at 0755. Podman
+gives an empty volume, at each start until it holds a file, the owner and mode
+of the image's directory where it is mounted (`fixVolumePermissionsUnlocked`
+in libpod at v5.4.2), and `nocopy` does not stop it. AdGuard runs as root with
+no capability to override permissions, so it could not write there.
 
-Not run: under Podman. On the Zero.
+The host step now makes both volumes with `o=uid=0,gid=0` (`stack_volume` in
+`tools/podman.sh`), which Podman leaves as they are. Made so, the work volume
+stayed root's at 0700 and the configuration volume root's at 0755 through the
+first start, the wizard and a restart, and AdGuard wrote its data. Under
+Podman 4.9.3, `stack_volume` made again an empty volume made without an owner,
+kept one that held a file as it was and refused one in use, saying what to stop.
+The gateway's host step does the same for its two.
+
+On 2026-10-17, from this `compose.yaml`, under Docker 29.8.2 with a test
+override, on a fresh volume given the `chmod 0700` that `host-prep.sh` applies:
+the directory stayed 0700 and root's through the first start, the wizard and a
+restart, and AdGuard logged no permissions warning. Without `nocopy`, the first
+start left it 0755 and owned by 65534, the image's, and AdGuard warned at every
+start. A volume left 0755 by the old mount, given the `chmod`, stayed 0700 and
+65534's, which AdGuard, running as root, still writes, with no warning.
+
+Not run: on the Zero, or on arm64.
 
 ### sudo-rs in sudo's place (2026-11-23)
 
