@@ -728,26 +728,6 @@ else
   fi
 fi
 
-echo
-if [[ "${#skipped[@]}" -gt 0 ]]; then
-  printf '%s check(s) did not run%s:\n' "${#skipped[@]}" \
-    "$( ((STRICT)) && printf ' (--strict: counted as failures)')"
-  printf '  - %s\n' "${skipped[@]}"
-  echo
-fi
-if [[ "${fail}" -ne 0 ]]; then
-  echo "Smoke test FAILED. Work top down: a restarting container invalidates"
-  echo "everything below it."
-elif [[ "${#skipped[@]}" -gt 0 ]]; then
-  echo "No failures, but the run was incomplete: see the skipped checks above."
-else
-  echo "Smoke test passed."
-fi
-echo
-echo "What it cannot see: whether the gateway's sync is keeping this standby's"
-echo "rules current (the Pi's make smoke), whether VRRP adverts pass between the two"
-echo "nodes (only a handover drill shows that, docs/07-standby.md in the gateway"
-echo "repository), and a filter rebuild's memory peak until one happens."
 # --- the operating system -----------------------------------------------------
 # The system, security updates, sudo and SSH's policy, as
 # tools/host-baseline.sh holds every host to them: Debian 13, sshd -T, the
@@ -806,4 +786,24 @@ if [[ -x "${pkgcheck}" ]]; then
   (( checked )) || bad "tools/host-packages.sh --check printed nothing, so the host's packages are unchecked"
 fi
 
+echo
+if [[ "${#skipped[@]}" -gt 0 ]]; then
+  printf '%s check(s) did not run%s:\n' "${#skipped[@]}" \
+    "$( ((STRICT)) && printf ' (--strict: counted as failures)')"
+  printf '  - %s\n' "${skipped[@]}"
+  echo
+fi
+if [[ "${fail}" -ne 0 ]]; then
+  echo "Smoke test FAILED. Work top down: a restarting container invalidates"
+  echo "everything below it."
+elif [[ "${#skipped[@]}" -gt 0 ]]; then
+  echo "No failures, but the run was incomplete: see the skipped checks above."
+else
+  echo "Smoke test passed."
+fi
+echo
+echo "What it cannot see: whether the gateway's sync is keeping this standby's"
+echo "rules current (the Pi's make smoke), whether VRRP adverts pass between the two"
+echo "nodes (only a handover drill shows that, docs/07-standby.md in the gateway"
+echo "repository), and a filter rebuild's memory peak until one happens."
 exit "${fail}"

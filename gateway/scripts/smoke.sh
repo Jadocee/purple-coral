@@ -2938,28 +2938,6 @@ if [[ -n "${EMAIL_ALIAS_DOMAIN:-}" ]]; then
   fi
 fi
 
-echo
-if [[ "${#skipped[@]}" -gt 0 ]]; then
-  printf '%s check(s) did not run%s:\n' "${#skipped[@]}" \
-    "$( ((STRICT)) && printf ' (--strict: counted as failures)')"
-  printf '  - %s\n' "${skipped[@]}"
-  echo
-fi
-if [[ "${fail}" -ne 0 ]]; then
-  echo "Smoke test FAILED. Work top down: a crash-looping container invalidates"
-  echo "everything below it."
-elif [[ "${#skipped[@]}" -gt 0 ]]; then
-  echo "No failures, but the run was incomplete: see the skipped checks above."
-else
-  echo "Smoke test passed."
-fi
-echo
-echo "What it cannot see: whether any device uses $( ((FAILOVER)) && echo DNS_VIP || echo PI_LAN_IP) as its only resolver,"
-echo "or IPv6 from the router, anything resolving over DoH, and the chain split"
-echo "(test those from a LAN client with client-check.sh: docs/02-networking.md"
-echo "and docs/05-router.md §1 explain why). The standby's own filtering and"
-echo "memory (its make smoke), and a dual MASTER that has already healed (read both"
-echo "nodes' keepalived journals, docs/07-standby.md)."
 # The secrets that reach their containers as files (docs/secrets.md): in no
 # running container's environment, as container inspect would show it, and
 # each file where host-prep.sh writes it, as it writes it.
@@ -3087,4 +3065,26 @@ if [[ -x "${pkgcheck}" ]]; then
   (( checked )) || bad "tools/host-packages.sh --check printed nothing, so the host's packages are unchecked"
 fi
 
+echo
+if [[ "${#skipped[@]}" -gt 0 ]]; then
+  printf '%s check(s) did not run%s:\n' "${#skipped[@]}" \
+    "$( ((STRICT)) && printf ' (--strict: counted as failures)')"
+  printf '  - %s\n' "${skipped[@]}"
+  echo
+fi
+if [[ "${fail}" -ne 0 ]]; then
+  echo "Smoke test FAILED. Work top down: a crash-looping container invalidates"
+  echo "everything below it."
+elif [[ "${#skipped[@]}" -gt 0 ]]; then
+  echo "No failures, but the run was incomplete: see the skipped checks above."
+else
+  echo "Smoke test passed."
+fi
+echo
+echo "What it cannot see: whether any device uses $( ((FAILOVER)) && echo DNS_VIP || echo PI_LAN_IP) as its only resolver,"
+echo "or IPv6 from the router, anything resolving over DoH, and the chain split"
+echo "(test those from a LAN client with client-check.sh: docs/02-networking.md"
+echo "and docs/05-router.md §1 explain why). The standby's own filtering and"
+echo "memory (its make smoke), and a dual MASTER that has already healed (read both"
+echo "nodes' keepalived journals, docs/07-standby.md)."
 exit "${fail}"
