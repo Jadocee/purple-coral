@@ -938,7 +938,7 @@ refused. Then it:
 The gateway's `heartbeat.sh`, `backup.sh`, `wg-easy-config.sh`,
 `wg-easy-totp.sh` and `smoke.sh` use it, as do the media VM's `setup.sh` and
 `firstrun.sh`, the apps VM's `setup.sh` and the personal VM's `smoke.sh` and
-`rent.sh`. A file root makes in such a folder is made through the folder's
+`notices.py`. A file root makes in such a folder is made through the folder's
 descriptor, under a name that must not exist, and given its owner and mode
 through its own.
 

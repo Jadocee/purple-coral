@@ -169,10 +169,11 @@ cd "${ROOT}"
 # The household mirror's timer would fail every fifteen minutes with Actual
 # down, and its job would write a budget the moment Actual came back, before
 # the restore had finished. The rent book's writes the same budget and
-# rent.json. Each is stopped here and started again by finish. Enabled, not
-# active, says whether one runs: a restore that failed stopped it, and the
-# one that finishes after it starts it again.
-for timer in personal-household personal-rent; do
+# rent.json, and the bills' bills.json and their calendar. Each is stopped
+# here and started again by finish. Enabled, not active, says whether one
+# runs: a restore that failed stopped it, and the one that finishes after it
+# starts it again.
+for timer in personal-household personal-rent personal-bills; do
   if [[ "$(systemctl is-enabled "${timer}.timer" 2>/dev/null)" == enabled ]]; then
     held+=("${timer}")
     systemctl stop "${timer}.timer" "${timer}.service"

@@ -36,11 +36,20 @@
 #                                              --show prints the book. While
 #                                              HOUSEHOLD_UP is true, fetch
 #                                              and import Up's feed first
+#   ./scripts/household.sh bills [--show] [--dry-run]
+#                                              every bill scheduled in Actual,
+#                                              kept in bills.json for
+#                                              scripts/bills.sh and in the
+#                                              calendar the bills service
+#                                              serves. --show prints the bills.
+#                                              While HOUSEHOLD_UP is true,
+#                                              fetch and import Up's feed first
 #
-# make household, make household-check, make mirror, make feeds, make settle
-# and make rent run these. personal-household.timer runs mirror every 15
-# minutes while HOUSEHOLD_MIRROR is true, and personal-rent.timer runs
-# scripts/rent.sh each morning while HOUSEHOLD_RENT is true
+# make household, make household-check, make mirror, make feeds, make settle,
+# make rent and make bills run these. personal-household.timer runs mirror
+# every 15 minutes while HOUSEHOLD_MIRROR is true, personal-rent.timer runs
+# scripts/rent.sh each morning while HOUSEHOLD_RENT is true, and
+# personal-bills.timer runs scripts/bills.sh while HOUSEHOLD_BILLS is true
 # (scripts/schedule.sh). A failure, the two IOU accounts disagreeing
 # included, reaches ALERT_URL through personal-alert@.service.
 #
@@ -60,8 +69,8 @@
 # exit status is this script's: 0, 1 for any failure or difference, 2 for a
 # configuration that cannot work, 75 when another run held its lock
 # throughout. Nothing it prints carries an amount or a payee but balance's
-# answer and the book rent --show prints, as the timer's journal keeps every
-# line.
+# answer and what rent --show and bills --show print, as the timer's journal
+# keeps every line.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -70,7 +79,7 @@ cd "${ROOT}"
 source "${ROOT}/scripts/lib.sh"
 
 usage() {
-  echo "usage: $0 build | identity | converge | check | mirror [--dry-run] | feeds [--dry-run] | balance | rent [--show] [--dry-run]" >&2
+  echo "usage: $0 build | identity | converge | check | mirror [--dry-run] | feeds [--dry-run] | balance | rent [--show] [--dry-run] | bills [--show] [--dry-run]" >&2
   exit 2
 }
 command="${1:-}"
@@ -78,7 +87,7 @@ command="${1:-}"
 case "${command}" in
   build|identity|converge|check|balance) (( $# == 0 )) || usage ;;
   mirror|feeds) [[ $# -eq 0 || ( $# -eq 1 && "$1" == --dry-run ) ]] || usage ;;
-  rent)
+  rent|bills)
     (( $# <= 2 )) || usage
     for flag in "$@"; do
       [[ "${flag}" == --show || "${flag}" == --dry-run ]] || usage
@@ -297,7 +306,8 @@ fi
 # the settlement text. The mirror starts at the cut-over date, and first
 # splits what the rules left whole on those accounts by that split. The rent
 # book starts from the last statement and the reference on each payment. The
-# job then checks each value's shape.
+# bills need nothing more: the budgets they are read from default to the
+# joint one, or A's. The job then checks each value's shape.
 need=(HOUSEHOLD_A_NAME HOUSEHOLD_A_BUDGET HOUSEHOLD_B_NAME HOUSEHOLD_B_BUDGET)
 [[ "${command}" == converge ]] || need+=(HOUSEHOLD_TOKEN)
 case "${command}" in
@@ -313,11 +323,12 @@ done
 if (( ${#missing[@]} )); then
   section=3
   [[ "${command}" == rent ]] && section=13
+  [[ "${command}" == bills ]] && section=14
   say FAIL "${command} needs ${missing[*]} in .env: docs/06-household.md, section ${section}, says where each comes from" >&2
   exit 2
 fi
 fetch=false
-if [[ "${command}" == feeds || ( ( "${command}" == mirror || "${command}" == rent ) && "${HOUSEHOLD_UP:-false}" == true ) ]]; then
+if [[ "${command}" == feeds || ( "${command}" =~ ^(mirror|rent|bills)$ && "${HOUSEHOLD_UP:-false}" == true ) ]]; then
   fetch=true
   if [[ -z "${HOUSEHOLD_A_UP_TOKEN:-}${HOUSEHOLD_B_UP_TOKEN:-}" ]]; then
     say FAIL "Up's feed needs HOUSEHOLD_A_UP_TOKEN or HOUSEHOLD_B_UP_TOKEN in .env: docs/06-household.md, section 11, says where each comes from" >&2
@@ -354,6 +365,13 @@ if [[ "${fetch}" == true ]]; then
   [[ -d "${feeds}" ]] || install -d -o "${PUID}" -g "${PGID}" -m 0750 "${feeds}"
   # up-fetch is never pulled: its image is built here, by make household.
   stack_run up-fetch || fetched=$?
+fi
+# The calendar's folder, which the bills service serves read only, made as
+# the stack's account for an install from before it, as host-prep.sh makes
+# it for one after.
+if [[ "${command}" == bills ]]; then
+  calendar="${CONFIG_ROOT}/household/calendar"
+  [[ -d "${calendar}" ]] || install -d -o "${PUID}" -g "${PGID}" -m 0750 "${calendar}"
 fi
 
 args=("${command}" "$@")

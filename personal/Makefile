@@ -5,8 +5,8 @@ STACK := ../tools/stack.sh .
 
 .PHONY: help setup env-import purge reinstall packages reload validate up down restart pull update logs ps smoke storage \
         backup backup-push backup-verify drill restore firewall firewall-check proxmox-firewall \
-        check-tags household household-check settle mirror feeds rent inbox inbox-google circle \
-        nutrition
+        check-tags household household-check settle mirror feeds rent bills bills-calendar inbox \
+        inbox-google circle nutrition
 
 help:
 	@grep -E '^[a-z-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2}'
@@ -123,6 +123,18 @@ feeds: ## Fetch each fed partner's Up transactions and import them into their bu
 rent: ## Say where rent stands, from the last statement and the payments since, and keep its schedule and page
 	@sudo ./scripts/household.sh build
 	@sudo ./scripts/household.sh rent --show $(if $(DRY_RUN),--dry-run)
+
+# The bills now, printed with their amounts: each due within a month, each
+# past its date with no payment linked, and each account that may be short.
+# It writes bills.json and the calendar as the morning's run does, and sends
+# no notice, which personal-bills.timer does (scripts/bills.sh). DRY_RUN=1
+# writes nothing.
+bills: ## List the bills scheduled in Actual, those past their date and the accounts that may be short
+	@sudo ./scripts/household.sh build
+	@sudo ./scripts/household.sh bills --show $(if $(DRY_RUN),--dry-run)
+
+bills-calendar: ## Print the bills' calendar's address, to subscribe to on each phone
+	@sudo ./scripts/bills.sh --address
 
 # Inbox Zero is an install of its own: off, nothing of it is generated, built
 # or started. This asks on the terminal for each value .env lacks, a secret

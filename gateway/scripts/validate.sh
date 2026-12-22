@@ -6469,10 +6469,19 @@ for name in sorted(n for n, c in chain_of.items() if c == ["chain-personal"]):
 # openGym's web app calls cross-origin, which no preflight could pass through
 # forward auth, are on chain-internal, and that router alone may be: each
 # takes openNutrition's own credential, and the checks of nutrition.${DOMAIN}
-# below hold it to those two paths.
+# below hold it to those two paths. So is the bills' calendar, which a phone's
+# calendar polls with no cookie and no sign-in: its address is its
+# credential, and the check below holds its rule to that one path.
 CROSS_ORIGIN = {"opennutrition-integration"}
+BY_ADDRESS = {"bills": r"Host(`bills.%s`) && PathRegexp(`^/[0-9a-f]{64}/bills\.ics$`)" % domain}
 for name in sorted(to_personal):
     if name in CROSS_ORIGIN and chain_of[name] == ["chain-internal"]:
+        continue
+    if name in BY_ADDRESS and chain_of[name] == ["chain-internal"]:
+        if routers[name][0] != BY_ADDRESS[name]:
+            problems.append("router %s is on chain-internal with the rule %s, not %s: the household would reach "
+                            "more of the personal VM than the calendar's secret address" % (
+                                name, routers[name][0], BY_ADDRESS[name]))
         continue
     if chain_of[name] not in (["chain-personal"], ["chain-admin"]):
         problems.append("router %s forwards to the personal VM (%s) on %s, not chain-personal or chain-admin: the "
@@ -7016,12 +7025,16 @@ for method, path, kind in (
 # off-box copy. Nor does Ghostfolio's, whose paths name the portfolio's
 # holdings, and whose sign-in returned through /<language>/auth/<token> before
 # 3.104.0. Nor do Inbox Zero's, whose paths name the couple's correspondents,
-# Nametag's, whose searches name the people the couple knows, and
+# Nametag's, whose searches name the people the couple knows,
 # openNutrition's, whose paths carry the days of the couple's diary and the
-# barcodes and searches of what they eat.
+# barcodes and searches of what they eat, and the bills' calendar's, whose
+# path is its credential, and its refusal's, whose paths hold that address
+# mistyped.
 for name, carried in (("actual", "its sign-in's session token"), ("ghostfolio", "the portfolio's holdings"),
                       ("inbox-zero", "the couple's correspondents"), ("nametag", "the people the couple knows"),
-                      ("opennutrition", "the days of the couple's food diary and what they eat")):
+                      ("opennutrition", "the days of the couple's food diary and what they eat"),
+                      ("bills", "the calendar's secret address"),
+                      ("bills-refused", "a mistyped calendar address")):
     if not os.environ.get("VM_PERSONAL_HOST"):
         break
     key = next((k for k in http["routers"] if k.rsplit("@", 1)[0] == name), None)
@@ -7030,6 +7043,30 @@ for name, carried in (("actual", "its sign-in's session token"), ("ghostfolio", 
     elif (http["routers"][key].get("observability") or {}).get("accesslogs") is not False:
         problems.append("router %s writes an access log, and %s reaches the log, its archive and Vector's copies "
                         "with it: observability.accessLogs false" % (name, carried))
+
+# bills.${DOMAIN} answers the calendar's secret address from the personal VM
+# and nothing else. Every other path is taken by a refusal on noop@internal,
+# the address mistyped among them, which no router would otherwise take and
+# Traefik would log in full. A path below is an address in form, never the
+# operator's own.
+bills_host, address = "bills.%s" % domain, "/%s/bills.ics" % ("0f" * 32)
+for path, ours in ((address, True), (address + "/", False), (address.upper(), False), (address[:-4], False),
+                   (address.rsplit("/", 1)[0] + "/", False), ("/%s/bills.ics" % ("0f" * 31), False),
+                   ("/health", False), ("/", False)):
+    if not os.environ.get("VM_PERSONAL_HOST") or bills_host in waiting:
+        break
+    winner, why = taken({"host": bills_host, "path": path, "method": "GET", "headers": {}})
+    if winner is None:
+        problems.append("GET %s on %s reaches no router for certain, as %s: %s" % (
+            path, bills_host, why, "the calendar's address in form must reach bills" if ours else
+            "a request no router takes is logged with its path, the address mistyped"))
+    elif ours and winner[0] != "bills":
+        problems.append("GET %s on %s, the calendar's address in form, reaches router %s, not bills"
+                        % (path, bills_host, winner[0]))
+    elif not ours and winner[1] != "noop@internal":
+        problems.append("GET %s on %s reaches router %s, not a refusal on noop@internal: %s" % (
+            path, bills_host, winner[0], "the personal VM answers the calendar's address alone here"
+            if winner[0] == "bills" else "a request no router takes is logged with its path, the address mistyped"))
 
 # security-headers-sameorigin is security-headers but for X-Frame-Options,
 # SAMEORIGIN for DENY. Three routes take it, each through a chain that is its
@@ -10122,8 +10159,12 @@ def load(path):
 # The ports, read as the routes and the stacks write them: a route here is a
 # single-quoted http(s)://${VAR}:<port>, a publish there a short-syntax list
 # item, quoted or not, whose variable has at most a :? modifier, and whose
-# protocol, if named, follows the container's port.
-routes = template.read_text() if template.is_file() else ""
+# protocol, if named, follows the container's port. The VM's routes are its
+# template's and those of any template named for it with a suffix, such as
+# personal-polled.yaml.tmpl, whose routes wake nothing.
+stem = template.name.split(".")[0]
+routes = "".join(t.read_text() for t in sorted(template.parent.glob(stem + "*.yaml.tmpl"))
+                 if t.name == template.name or t.name.startswith(stem + "-"))
 routed = {int(p) for p in re.findall(r"url:\s*'https?://\$\{%s\}:(\d+)'" % var, routes)}
 published = {}
 for stack in sorted(repo.glob("stacks/*.yaml")):

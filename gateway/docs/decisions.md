@@ -7591,6 +7591,35 @@ connection to it, happens to be open. systemd's default start limit on
 wake until the next boot. A refusal left unread keeps the alarm set and, under
 suspend, the media VM shut down until the host next boots.
 
+### A route devices poll wakes nothing (2026-12-22)
+
+`config/templates/traefik/dynamic/personal-polled.yaml.tmpl` holds the
+personal VM's routes that the household's devices poll in the background:
+the bills' calendar, `bills` at `bills.${DOMAIN}`, alone for now. It is not
+one of the guests' files, so `make validate` holds its routes to carrying no
+`wake`, and the waker counts none of their requests. While the host sleeps,
+such a route answers 503 once its health check has failed. The calendar's
+rule passes its one secret path on `chain-internal` and writes no access log
+(personal/docs/decisions.md, The bills).
+
+**Why.**
+
+- A phone refreshes a subscribed calendar every few hours, and overnight on
+  its charger above all. Counted, those refreshes would keep the host up
+  through the quiet hours. With `wake`, each would boot a sleeping host for
+  a file that changes once a morning.
+- Nobody waits on a background refresh. A calendar that cannot refresh keeps
+  the events it has, and the next refresh after the hours brings the
+  morning's.
+- A file of its own makes that structural: the waker's list of files and
+  the check's guests stay one list, with no exception kept in two places.
+  The comparison with personal/ reads every template named for the VM, so
+  its ports are still checked.
+
+**What a naive change would break.** The route in `personal.yaml.tmpl` keeps
+the host up all night, or wakes it at each refresh. A route someone waits
+on, a page or an app's own sync, in this file never wakes the host for them.
+
 ### Wi-Fi and Bluetooth off on the Proxmox host (2026-12-14)
 
 `scripts/proxmox-host.sh` writes `/etc/modprobe.d/selfhost-radios.conf`, which

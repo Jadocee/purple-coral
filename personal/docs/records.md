@@ -1076,6 +1076,10 @@ section 13), on this host's Node 22.
   `HOUSEHOLD_RENT_ALERT_AMOUNTS=yes` and an `ftp:` `HOUSEHOLD_ALERT_URL`,
   each by name. It noted notices sent to another service's URL, plain by
   default and with amounts while `true`.
+- Later that day the sending moved from `scripts/rent.sh` into
+  `scripts/notices.py`, which the bills share. `../tests/notices.sh` ran it
+  with rent's own notice, noun and setting among its checks (The bills,
+  below).
 
 Not run: the job in its built image, and `scripts/rent.sh` against the Pi's
 own ntfy rather than a stand-in.
@@ -1136,6 +1140,56 @@ Not run: `personal-rent.timer` under systemd. `household.sh rent` through
 `stack_run`, with Up's feed fetched first (docs/gaps.md, item 53). A notice
 through ntfy.sh to a phone. `smoke.sh`'s check of the timer on a host.
 Quadlet's render of the stack, which wants the hosts' Podman 5.4.2.
+
+### The bills (2026-12-22)
+
+The job's `bills` command, the calendar's server, `scripts/notices.py`
+sending for both the rent and the bills, and the Pi's route to the calendar
+(docs/06-household.md, section 14), under root's Podman 4.9.3 with
+actual-server 26.12.0, on this host's Node 22.
+
+- `tools/household/test/billbook.test.mjs`, the notices, shortfalls and
+  calendar with no server: 15 of 15. `calendar.test.mjs`, the server: 6 of
+  6. `bills.test.mjs`, the job against a budget whose schedules were made
+  through Actual's API, a payment linked by the rule Actual made for its
+  schedule: 6 of 6 from source, and 6 of 6 with the job and the server in
+  the image built from the tree, each read only with no capability. The
+  whole tree passed 122 of 122 in 133 s from source.
+- Eleven faults, each planted alone in a copy, failed at least one unit
+  test: money in counted on the day it arrives, a transfer counted as a
+  bill, a late notice past 31 days, an account a credit limit covers
+  counted short, a UID without its day, a reminder a day earlier than
+  `HOUSEHOLD_BILLS_REMIND` says, the rent book's schedule told as a bill,
+  any token served, a link in the calendar's place followed, a `POST`
+  answered and no limit on the file's size.
+- `../tests/notices.sh`, the sender against a stand-in for ntfy on a
+  loopback port: 21 of 21. The amounts went to a URL under `DOMAIN` and
+  were kept from any other unless `HOUSEHOLD_BILLS_ALERT_AMOUNTS` is
+  `true`, and rent's own setting chose nothing for the bills. A URL that
+  did not answer, and a 403, failed the run with nothing recorded. A
+  `bills.json` of another day, a key the job never writes, a title no
+  header may carry, 101 notices and a link in the file's place were each
+  refused. The sender made to send the amounts to any URL failed it.
+- `validate.sh`, given planted values by `tests/validate.sh --env`, failed
+  eight, each by name: `HOUSEHOLD_BILLS=yes`, a budget of `C`, a reminder
+  of 15 days, a token of three characters, the profile `bills` on with
+  `HOUSEHOLD_BILLS` false or with no token,
+  `HOUSEHOLD_BILLS_ALERT_AMOUNTS=yes` and an empty name in
+  `HOUSEHOLD_BILLS_CREDIT`. Given `--patch`, it failed six changes to the
+  stack, each by name: the calendar given `ACTUAL_PASSWORD`, its folder
+  writable, on `apps` too, running the job, on a writable root, and Up's
+  fetch given `HOUSEHOLD_BILLS_REMIND`. With the bills on and the
+  household's names given, it passed.
+- The gateway's route, rendered under Traefik v3.8.3 in front of the server
+  in its image, verified against a certificate made for the test: the
+  address answered 200, the file byte for byte with the security headers,
+  and every other path on the host Traefik's 418, a mistyped address
+  among them. None was logged (the gateway's docs/records.md).
+
+Not run: `personal-bills.timer` under systemd. A phone's subscription
+through the Pi, and a notice through its ntfy (docs/gaps.md, item 54).
+`smoke.sh`'s checks of the timer and the calendar on a host. Quadlet's
+render of the service, which wants the hosts' Podman 5.4.2.
 
 ### The tests under Podman (2026-11-27)
 

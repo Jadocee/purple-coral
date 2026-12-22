@@ -378,7 +378,7 @@ test('a rent configuration that cannot work is refused before anything connects'
   for (const args of [['rent', '--show', '--show'], ['rent', '--check'], ['rent', 'now']]) {
     r = await job(args);
     assert.equal(r.code, 2, args.join(' '));
-    assert.match(r.out, /^usage: household .* rent \[--show\] \[--dry-run\]$/m);
+    assert.match(r.out, /^usage: household .* \| rent \[--show\] \[--dry-run\]( \|.*)?$/m);
   }
   assert.ok(!fs.existsSync(RENT_JSON()), 'a refused run wrote nothing');
   assert.equal(fs.readdirSync(path.join(feeds, 'A')).length, 1, 'nor imported the feed');

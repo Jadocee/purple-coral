@@ -65,9 +65,11 @@ case "$(basename "${dir}")" in
 esac
 
 # Every service the stacks would build: with --push or --build all of them,
-# every profile on. Otherwise those COMPOSE_PROFILES enables. One line each:
-# service, local image, reference, context, Dockerfile, then the build
-# arguments as KEY=VALUE.
+# every profile on. Otherwise those COMPOSE_PROFILES enables. One line for
+# each reference: the services that run it, such as personal/'s household job
+# and its bills' calendar, which share one image, then the local image, the
+# reference, the context, the Dockerfile and the build arguments as
+# KEY=VALUE. So a reference is built once in a run, however many run it.
 profiles=()
 [[ "${mode}" == --push || "${mode}" == --build ]] && profiles=(--profile '*')
 plan="$(python3 -I "${TOOLS}/quadlet.py" config "${dir}" "${profiles[@]}" --format json |
@@ -76,6 +78,7 @@ import hashlib, json, os, sys
 
 model = json.load(sys.stdin)
 registry, platform = os.environ["REGISTRY"], os.environ["PLATFORM"]
+rows = {}
 for name, svc in sorted((model.get("services") or {}).items()):
     build = svc.get("build")
     if not build or not svc.get("image"):
@@ -96,8 +99,10 @@ for name, svc in sorted((model.get("services") or {}).items()):
             h.update(("file %s %s\n" % (os.path.relpath(path, context), hashlib.sha256(fh.read()).hexdigest())).encode())
     local = svc["image"]
     repo, _, tag = local.rpartition(":")
-    print("\t".join([name, local, "%s/%s:%s-%s" % (registry, repo, tag, h.hexdigest()[:12]), context, dockerfile]
-                    + ["%s=%s" % (k, args[k]) for k in sorted(args)]))
+    ref = "%s/%s:%s-%s" % (registry, repo, tag, h.hexdigest()[:12])
+    rows.setdefault(ref, [[], local, ref, context, dockerfile] + ["%s=%s" % (k, args[k]) for k in sorted(args)])[0].append(name)
+for names, *rest in rows.values():
+    print("\t".join([" and ".join(names)] + rest))
 PY
 )")"
 

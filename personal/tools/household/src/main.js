@@ -18,6 +18,12 @@
 //                        HOUSEHOLD_UP is true, import the Up feed
 //   rent --show          the same, then print the book, amounts and all
 //   rent --dry-run       say what it would change, change nothing
+//   bills                every bill scheduled in Actual, kept in bills.json
+//                        for scripts/bills.sh and in the calendar the bills
+//                        service serves. First, while HOUSEHOLD_UP is true,
+//                        import the Up feed
+//   bills --show         the same, then print the bills, amounts and all
+//   bills --dry-run      say what it would write, write nothing
 //
 // Exit 0 when all is well, 1 on any failure or difference, 2 when the
 // configuration cannot work, 75 when another run holds the lock throughout.
@@ -31,9 +37,10 @@ import { mirror } from './mirror.js';
 import { importFeeds } from './feeds.js';
 import { balance } from './balance.js';
 import { rent } from './rent.js';
+import { bills } from './bills.js';
 
-const USAGE = 'usage: household converge [--check] | mirror [--dry-run] | feeds [--dry-run] | balance | rent [--show] [--dry-run]';
-const FLAGS = { converge: ['--check'], mirror: ['--dry-run'], feeds: ['--dry-run'], balance: [], rent: ['--show', '--dry-run'] };
+const USAGE = 'usage: household converge [--check] | mirror [--dry-run] | feeds [--dry-run] | balance | rent [--show] [--dry-run] | bills [--show] [--dry-run]';
+const FLAGS = { converge: ['--check'], mirror: ['--dry-run'], feeds: ['--dry-run'], balance: [], rent: ['--show', '--dry-run'], bills: ['--show', '--dry-run'] };
 
 async function main(argv) {
   const [command, ...flags] = argv;
@@ -67,13 +74,15 @@ async function main(argv) {
     await connect(config);
     const dryRun = flags.includes('--dry-run');
     if (command === 'converge') await converge(config, categories, { check: flags.includes('--check') });
-    // The feed first, so the mirror splits and copies what it brought, and
-    // the rent book counts each payment Up has settled. A feed that fails is
-    // reported, and the mirror or the book runs all the same.
-    if (command === 'feeds' || ((command === 'mirror' || command === 'rent') && config.up)) await importFeeds(config, { dryRun });
+    // The feed first, so the mirror splits and copies what it brought, the
+    // rent book counts each payment Up has settled and the bills see each
+    // account's balance as Up has it. A feed that fails is reported, and the
+    // rest runs all the same.
+    if (command === 'feeds' || (['mirror', 'rent', 'bills'].includes(command) && config.up)) await importFeeds(config, { dryRun });
     if (command === 'mirror') await mirror(config, { dryRun });
     if (command === 'balance') await balance(config);
     if (command === 'rent') await rent(config, { show: flags.includes('--show'), dryRun });
+    if (command === 'bills') await bills(config, { show: flags.includes('--show'), dryRun });
   } catch (e) {
     // The message alone: the API's own errors name what failed, and a stack
     // says nothing a person can act on.

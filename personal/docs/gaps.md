@@ -3,7 +3,7 @@
 The gaps still open on the personal VM. Each keeps its number, so a
 reference such as "section 7, item 17" reads here. A gap that closes is
 removed, and its fix is described where it now lives. A new gap takes the
-next number, 54.
+next number, 55.
 
 ### 3. Five apps' sign-ins here have not run through Authentik itself
 
@@ -250,9 +250,22 @@ closes with a run on the host.
 ### 53. The rent book has not run on the VM or through ntfy
 
 The job's `rent` ran against actual-server 26.12.0 and its page and
-schedule were read back in Actual's own web app. `scripts/rent.sh` sent its
-notices to a stand-in for ntfy on a loopback port (docs/records.md). Not
+schedule were read back in Actual's own web app. `scripts/notices.py`, which
+`scripts/rent.sh` runs, sent its notices to a stand-in for ntfy on a
+loopback port (`../tests/notices.sh`). Not
 run: `personal-rent.timer` on the VM. `household.sh rent` through
 `stack_run`, with Up's feed fetched first. A notice through ntfy.sh to a
 phone. The first mornings on the VM settle each, with `make rent DRY_RUN=1`
 read beside the landlord's latest statement.
+
+### 54. The bills have not run on the VM, nor on a phone
+
+The job's `bills` ran against actual-server 26.12.0, with schedules made
+through Actual's API and a payment linked by its own rule, and its calendar
+was served from the job's image (docs/records.md). `scripts/notices.py` sent
+the bills' notices to a stand-in for ntfy (`../tests/notices.sh`). Not run:
+`personal-bills.timer` on the VM. The calendar through the Pi's route, and
+subscribed on an iPhone and in ICSx⁵. A schedule the household made in
+Actual's web app, whose amount or date may take a form the API's own did
+not. The first mornings settle each, with `make bills DRY_RUN=1` read beside
+the Schedules page in Actual.

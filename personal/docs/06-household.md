@@ -34,6 +34,10 @@ purchases.
 - **Renting?** Type the landlord's reference on every rent payment. The
   dashboard page `Rent` in Actual says where rent stands, and your phones
   hear when it is due, paid or behind (section 13).
+- **Schedule every bill in Actual**, under Schedules, with the account it
+  is paid from. Your phones hear when one is due, when one is past its date
+  with no payment linked to it and when an account may not cover what is
+  due out of it, and their calendars show each one (section 14).
 - If the ledger stops, an alert reaches both your phones, and whoever looks
   after the server looks into it (section 8).
 
@@ -54,13 +58,18 @@ make feeds DRY_RUN=1    # fetch it, and say what the import would add
 make settle             # who owes whom, from both budgets
 make rent               # where rent stands, printed, its schedule and page kept (section 13)
 make rent DRY_RUN=1     # print it, change nothing in Actual
+make bills              # the bills due, late or short, printed, the calendar written (section 14)
+make bills DRY_RUN=1    # print them, write nothing
+make bills-calendar     # the calendar's address, for each phone
 ```
 
 With `HOUSEHOLD_MIRROR=true`, `personal-household.timer` runs the mirror
 every 15 minutes, with Up's feed first while `HOUSEHOLD_UP=true`, and
 reports a failure to `ALERT_URL`. With `HOUSEHOLD_RENT=true`,
 `personal-rent.timer` keeps the rent book each morning and sends its
-notices to `HOUSEHOLD_ALERT_URL`, or to `ALERT_URL` while it is empty.
+notices to `HOUSEHOLD_ALERT_URL`, or to `ALERT_URL` while it is empty. With
+`HOUSEHOLD_BILLS=true`, `personal-bills.timer` reads the bills each morning,
+writes their calendar and sends their notices there too.
 
 ## 1. The model
 
@@ -884,15 +893,139 @@ timer runs daily. The reason is in
 | `the statement is ... days old: ...` (note) | 120 days or more since the statement | set both values from the next one |
 | `rent.json is not today's, so no rent notice is sent: ...` (note) | the job failed before writing it | the journal says why |
 | `the URL did not take a rent notice: curl ended ..., with the answer ...` | ntfy refused it or was out of reach. An answer of 401 or 403 is a password changed on the Pi and not yet carried here | check the URL. Carry the gateway's values again with `make env-import` (docs/02-install.md, section 3). The next run sends that day's notices |
-| `rent.json holds a notice this script does not send: ...` | the job's image and `scripts/rent.sh` are from different commits | `make household`, which builds the job from this checkout |
+| `rent.json holds a notice this script does not send: ...` | the job's image and `scripts/notices.py` are from different commits | `make household`, which builds the job from this checkout |
 
 **What it holds.** The book reads the budget rent is paid from with the
 job's own access (section 3) and writes there the schedule and the page
 alone, never a transaction. `CONFIG_ROOT/household/rent.json`, mode 0600,
-holds the day's notices and how far rent is paid. `scripts/rent.sh` reads it
-as root through no link (`../tools/nofollow.py`) and gives each notice to
-curl on its standard input, never as an argument. Neither prints an amount
-or a payee, as the timer's journal keeps every line. `make rent` prints the
-book to the terminal that ran it. Tested end to end against actual-server
-26.12.0 (`tools/household/test/rent.test.mjs`) and against a stand-in for
-ntfy (docs/records.md). It has not run on the VM (docs/gaps.md, item 53).
+holds the day's notices and how far rent is paid. `scripts/notices.py`,
+which `scripts/rent.sh` runs, reads it as root through no link
+(`../tools/nofollow.py`) and gives each notice to curl on its standard
+input, never as an argument. Neither prints an amount or a payee, as the
+timer's journal keeps every line. `make rent` prints the book to the
+terminal that ran it. Tested end to end against actual-server 26.12.0
+(`tools/household/test/rent.test.mjs`), and the sender against a stand-in
+for ntfy (`../tests/notices.sh`). It has not run on the VM (docs/gaps.md,
+item 53).
+
+## 14. Bills
+
+Every bill you schedule in Actual, under **Schedules**, is a reminder on
+both phones and an event in their calendars. Each morning the job reads the
+schedules of the budgets `HOUSEHOLD_BILLS_BUDGETS` names and changes nothing
+in Actual. A bill is a schedule that pays money out to a payee. A transfer
+between a budget's own accounts is not a bill, nor is money in, though both
+count toward what an account will hold on the days ahead.
+
+- **Due.** A notice `HOUSEHOLD_BILLS_REMIND` days before each payment, one
+  the day before and one on the day, and none for a day already paid.
+- **Not paid.** Once a bill is 3 days past its date with no payment linked
+  to it, a notice says so, once. Actual links an imported payment that
+  matches the schedule's payee, account, amount and date, and the
+  schedule's page links one by hand.
+- **Funds low.** Before a payment is taken, the job counts what the account
+  paying it holds today, less every bill and transfer due out of it by
+  then, plus what is due into it before that day. Should that fall below
+  nothing, one notice names the first such day and every payment due on
+  it, `HOUSEHOLD_BILLS_REMIND` days ahead, as the bills' own come.
+- **The calendar.** Each payment from a month ago to a year ahead, as a
+  day's event named for the bill and its amount, which a phone keeps in a
+  calendar of its own named `Bills`.
+
+Rent's schedule, `Rent due`, is in the calendar and counts toward the funds,
+and its notices are the rent book's (section 13).
+
+**Setting it up.**
+
+1. In Actual, a schedule for each bill, with its payee, the account it is
+   paid from and its amount: `is approximately` for a bill that varies a
+   little, or `is between` for one that varies more. A schedule's own name
+   is what the notices and the calendar call it, or its payee's name where
+   it has none.
+2. `.env`. `make validate` checks each value.
+
+| Variable | Example | What it is |
+|---|---|---|
+| `HOUSEHOLD_BILLS` | `true` | install `personal-bills.timer`. `make bills` runs whatever this says |
+| `HOUSEHOLD_BILLS_BUDGETS` | `JOINT` | the budgets whose schedules are the bills, comma-separated: `A`, `B` or `JOINT`. Empty, `JOINT` while the joint budget is set, else `A` |
+| `HOUSEHOLD_BILLS_REMIND` | `2` | how many days before a bill is due its first notice comes, from 0 to 14 |
+| `HOUSEHOLD_BILLS_CREDIT` | `Card` | the accounts a credit limit covers, by name, comma-separated, never told of as short |
+| `HOUSEHOLD_BILLS_ALERT_AMOUNTS` | `false` | whether a notice may carry an amount and an account's name |
+| `HOUSEHOLD_BILLS_CALENDAR_TOKEN` | | the calendar's secret address, which `make reload` generates while the profile `bills` is on |
+
+3. `make bills DRY_RUN=1`. It builds the job's image first, as
+   `make household` does, then prints each bill due in the next month,
+   each past its date with no payment linked and each account that may be
+   short, and writes nothing. Then `make bills`, which writes the day's
+   notices and the calendar.
+4. `bills` in `COMPOSE_PROFILES`, for the calendar, then `make reload`,
+   which installs `personal-bills.timer`, generates the calendar's address
+   and starts the service that serves it.
+5. `make bills-calendar` prints the address. On each phone, at home or on
+   the VPN: on an iPhone, **Settings**, **Calendar**, **Calendar Accounts**,
+   **Add Account**, **Other**, **Add Subscribed Calendar**, then the address.
+   On Android, the app ICSx⁵, which adds it to the phone's own calendar.
+
+A budget of one partner's alone belongs in `HOUSEHOLD_BILLS_BUDGETS` only
+if both agree, as the notices go to a topic both phones read.
+
+**The notices.** `personal-bills.timer` reads the bills each morning between
+07:45 and 08:00 in `TZ`, ahead of the rent book. Then `scripts/bills.sh`
+sends each of the day's notices it has not sent before to
+`HOUSEHOLD_ALERT_URL`, or to `ALERT_URL` while it is empty, as rent's are.
+
+| Notice | When | ntfy priority |
+|---|---|---|
+| `Power due Wed 18 Mar` | once, `HOUSEHOLD_BILLS_REMIND` days before each payment | default |
+| `Power due tomorrow` | once, the day before | default |
+| `Power due today` | once, on the day | default |
+| `Internet not paid` | once, from 3 days after its date while no payment is linked, until a month after it | high |
+| `Funds low for Power` | once for each account and day it may be short, from `HOUSEHOLD_BILLS_REMIND` days before | high |
+
+A notice's title carries a bill's name in plain letters alone, accents
+dropped, as a notice's header must. A name with anything else is
+`A bill` there, and whole in the notice's text. Amounts and an account's
+name follow `HOUSEHOLD_BILLS_ALERT_AMOUNTS` as rent's follow
+`HOUSEHOLD_RENT_ALERT_AMOUNTS`: by default, only to the household's own
+ntfy. `scripts/bills.sh` sends only from a `bills.json` the job wrote that
+day, and keeps the key of each notice it sent in
+`/var/lib/personal-bills/sent.json` for 400 days.
+
+**The calendar.** The service `bills` serves `calendar/bills.ics`, which
+each run writes, at `https://bills.<DOMAIN>/<token>/bills.ics`. It holds
+each bill's name, amount and account, so its address is its credential,
+as any calendar shared by address is, and the Pi answers it on the LAN and
+the VPN alone. Every other path on that host, a mistyped address among
+them, gets the Pi's own 418, and none is logged. A phone asks for it every
+few hours. While the server sleeps
+in its quiet hours, a phone's request fails and it keeps the events it has,
+and the request never wakes the server. A lost phone, or anyone else who
+has had the address: empty `HOUSEHOLD_BILLS_CALENDAR_TOKEN`, `make reload`,
+then subscribe each phone again from `make bills-calendar`.
+
+**When it fails.** A failed run alerts as in section 8, every time, as the
+timer runs daily. The reason is in
+`journalctl -u personal-bills -n 30 --no-pager` and in
+`make bills DRY_RUN=1`.
+
+| The run says | Meaning | What to do |
+|---|---|---|
+| `... schedules in the budget "..." have an amount or a date the job cannot read whole` (note) | a schedule's amount or date is of a kind the job does not read | `make bills` shows what it made of each. Edit the schedule in Actual |
+| `no budget the bills are read from has an open account named ..., which HOUSEHOLD_BILLS_CREDIT lists` | an account was renamed or closed | correct `HOUSEHOLD_BILLS_CREDIT` |
+| `bills.json is not today's, so no bill notice is sent: ...` (note) | the job failed before writing it | the journal says why |
+| `the URL did not take a bill notice: curl ended ..., with the answer ...` | as for rent (section 13) | as for rent |
+| `bills.json holds a notice this script does not send: ...` | the job's image and `scripts/notices.py` are from different commits | `make household`, which builds the job from this checkout |
+
+**What it holds.** The bills are read with the job's own access (section
+3), and nothing is written to Actual. `CONFIG_ROOT/household/bills.json`,
+mode 0600, holds the day's notices, and `calendar/bills.ics` beside it the
+calendar. The service `bills` runs the job's image with its calendar's
+server alone, mounts that folder alone, read only, and holds nothing of
+Actual's or Up's. `scripts/notices.py` sends both rent's and the bills'
+notices, reads the job's file as root through no link
+(`../tools/nofollow.py`) and gives each notice to curl on its standard
+input. The job's lines in the journal name no bill and no amount. Tested
+end to end against actual-server 26.12.0, with the calendar served from the
+job's image (`tools/household/test/bills.test.mjs`), and the sender against
+a stand-in for ntfy (`../tests/notices.sh`). It has not run on the VM
+(docs/gaps.md, item 54).

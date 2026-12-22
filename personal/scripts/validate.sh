@@ -558,6 +558,63 @@ if len(set(funds)) != len(funds):
 if h("RENT_ALERT_AMOUNTS") not in ("", "true", "false"):
     fail("HOUSEHOLD_RENT_ALERT_AMOUNTS must be empty, true or false")
 
+# The bills (docs/06-household.md, section 14), checked as the job checks
+# them (tools/household/src/config.js). Their timer runs while HOUSEHOLD_BILLS
+# is true, and the profile bills serves the calendar each run writes, at the
+# address HOUSEHOLD_BILLS_CALENDAR_TOKEN makes secret.
+bills = h("BILLS") or "false"
+bills_on = "bills" in profiles
+if bills not in ("true", "false"):
+    fail("HOUSEHOLD_BILLS must be true or false")
+if bills == "true":
+    lacking = ["HOUSEHOLD_" + k for k in ("A_NAME", "A_BUDGET", "B_NAME", "B_BUDGET") if not h(k)]
+    if lacking:
+        fail("HOUSEHOLD_BILLS is true, and the bills need " + ", ".join(lacking) + " (docs/06-household.md, section 3)")
+    if not h("TOKEN"):
+        note("HOUSEHOLD_BILLS is true and HOUSEHOLD_TOKEN is empty: make household makes the job's session, which the"
+             " bills are read with (docs/06-household.md, section 3)")
+    if not env.get("HOUSEHOLD_ALERT_URL") and not env.get("ALERT_URL"):
+        note("HOUSEHOLD_BILLS is true, and HOUSEHOLD_ALERT_URL and ALERT_URL are empty: the bills' calendar is written,"
+             " and no notice is sent")
+    notice_url = env.get("HOUSEHOLD_ALERT_URL") or env.get("ALERT_URL", "")
+    notice_host = (urllib.parse.urlsplit(notice_url).hostname or "").lower()
+    domain = env.get("DOMAIN", "").lower()
+    if notice_url and h("BILLS_ALERT_AMOUNTS") != "false" and not (
+            domain and (notice_host == domain or notice_host.endswith("." + domain))):
+        if h("BILLS_ALERT_AMOUNTS") == "true":
+            note("HOUSEHOLD_BILLS_ALERT_AMOUNTS is true and the bill notices go to another service's URL, which is told"
+                 " each amount and an account's name")
+        else:
+            note("the bill notices go to another service's URL, so they carry no amount: the Pi's own ntfy is told"
+                 " them (the gateway's make ntfy, then make vm-env VM=personal | make env-import)")
+    if not bills_on:
+        note("HOUSEHOLD_BILLS is true and the profile bills is off: the bills' calendar is written, and no phone can"
+             " read it (docs/06-household.md, section 14)")
+elif bills_on:
+    fail("the profile bills is on, and HOUSEHOLD_BILLS is false: nothing writes the calendar it serves")
+bills_budgets = [k.strip() for k in (h("BILLS_BUDGETS") or ("JOINT" if h("JOINT_BUDGET") else "A")).split(",")]
+for k in bills_budgets:
+    if k not in ("A", "B", "JOINT"):
+        fail(f"HOUSEHOLD_BILLS_BUDGETS names {k!r}, which is not A, B or JOINT")
+    elif k == "JOINT" and not h("JOINT_BUDGET"):
+        fail("HOUSEHOLD_BILLS_BUDGETS names JOINT, and HOUSEHOLD_JOINT_BUDGET is empty")
+if len(set(bills_budgets)) != len(bills_budgets):
+    fail("HOUSEHOLD_BILLS_BUDGETS names a budget twice")
+bills_remind = h("BILLS_REMIND") or "2"
+if not re.fullmatch(r"\d{1,2}", bills_remind) or int(bills_remind) > 14:
+    fail(f"HOUSEHOLD_BILLS_REMIND={bills_remind!r} is not a whole number of days from 0 to 14")
+credit = [x.strip() for x in h("BILLS_CREDIT").split(",")] if h("BILLS_CREDIT") else []
+if any(not x for x in credit):
+    fail("HOUSEHOLD_BILLS_CREDIT has an empty name between commas")
+if len(set(credit)) != len(credit):
+    fail("HOUSEHOLD_BILLS_CREDIT names an account twice")
+if h("BILLS_ALERT_AMOUNTS") not in ("", "true", "false"):
+    fail("HOUSEHOLD_BILLS_ALERT_AMOUNTS must be empty, true or false")
+if h("BILLS_CALENDAR_TOKEN") and not re.fullmatch(r"[0-9a-f]{64}", h("BILLS_CALENDAR_TOKEN")):
+    fail("HOUSEHOLD_BILLS_CALENDAR_TOKEN is not 64 hexadecimal characters: empty it, and make reload generates one")
+elif bills_on and not h("BILLS_CALENDAR_TOKEN"):
+    fail("the profile bills is on, and HOUSEHOLD_BILLS_CALENDAR_TOKEN is empty: make reload generates it")
+
 # --- backups --------------------------------------------------------------------
 # A post-quantum age recipient, checked to its checksum, as a mistyped one
 # would fail only at night, failing that night's backup
@@ -1588,7 +1645,11 @@ for name, s in sorted(services.items()):
         if os.path.realpath(str((s.get("build") or {}).get("context") or "")) != os.path.realpath(os.path.join(repo, "tools/up-fetch")):
             fail(f"{where} is not built from tools/up-fetch")
     elif s.get("build"):
-        if name != "household":
+        # The job's image, built for the job and for the bills' calendar,
+        # whose server it also holds: Quadlet renders a service's image as
+        # built here only from a service in the same model, and the job's
+        # profile is never on (checked with the job below).
+        if name not in ("household", "bills"):
             fail(f"{where} is built here: the household job, Up's fetch, Wallos and Inbox Zero are the four images made here")
     else:
         parts = 2 if repo_ == "docker.io/library/postgres" else 3
@@ -1992,10 +2053,12 @@ elif job:
     tokens = sorted(k for k in jenv if k.endswith("_UP_TOKEN"))
     if tokens:
         fail("the household job is given " + ", ".join(tokens) + ", but it reaches Actual, and must hold no Up token")
-    # The rent book's reference and amounts stay with the job.
-    rent_values = sorted(k for k in fenv if k.startswith("HOUSEHOLD_RENT"))
+    # The rent book's reference and amounts, and the bills' settings, stay
+    # with the job.
+    rent_values = sorted(k for k in fenv if k.startswith(("HOUSEHOLD_RENT", "HOUSEHOLD_BILLS")))
     if rent_values:
-        fail("up-fetch is given " + ", ".join(rent_values) + ", but it reaches the internet, and the rent book is the job's alone")
+        fail("up-fetch is given " + ", ".join(rent_values) + ", but it reaches the internet, and the rent book and the"
+             " bills are the job's alone")
     feeds = os.path.normpath(os.path.join(config_root, "household", "feeds"))
     mounts = [(os.path.normpath(v.get("source") or ""), v.get("target")) for v in fetcher.get("volumes") or []]
     if mounts != [(feeds, "/feeds")]:
@@ -2003,6 +2066,34 @@ elif job:
              ": the budgets' copies and the job's lock are not its to read")
     if not fetcher.get("read_only") or not job.get("read_only"):
         fail("up-fetch and the household job must both run on a read-only root")
+
+# The bills' calendar (docs/06-household.md, section 14): the job's own image,
+# running its server alone, on the calendar's folder alone and read only, with
+# nothing of Actual's or Up's, and on ingress alone, where it answers the Pi
+# and reaches nothing.
+cal = services.get("bills")
+if not cal:
+    fail("there is no bills service: the bills' calendar (docs/06-household.md, section 14)")
+else:
+    if job and cal.get("image") != job.get("image"):
+        fail(f"the bills service runs {cal.get('image')!r}, not the household job's image, {job.get('image')!r}")
+    if os.path.realpath(str((cal.get("build") or {}).get("context") or "")) != os.path.realpath(os.path.join(repo, "tools/household")):
+        fail("the bills service is not built from tools/household, as the job's image it runs is")
+    if cal.get("entrypoint") != ["node", "/app/src/calendar.js"]:
+        fail("the bills service must run node /app/src/calendar.js, the calendar's server, and never the job")
+    given = sorted((cal.get("environment") or {}))
+    if given != ["HOUSEHOLD_BILLS_CALENDAR_TOKEN"]:
+        fail("the bills service is given " + (", ".join(given) or "nothing") + ", not HOUSEHOLD_BILLS_CALENDAR_TOKEN"
+             " alone: it answers the network, and holds nothing of Actual's or Up's")
+    calendar = os.path.normpath(os.path.join(config_root, "household", "calendar"))
+    mounts = [(os.path.normpath(v.get("source") or ""), v.get("target"), bool(v.get("read_only"))) for v in cal.get("volumes") or []]
+    if mounts != [(calendar, "/calendar", True)]:
+        fail(f"the bills service mounts {', '.join(f'{a}:{b}' for a, b, _ in mounts) or 'nothing'}, not {calendar}:/calendar"
+             " alone, read only: the budgets' copies, the feeds and the job's lock are not its to read")
+    if not cal.get("read_only"):
+        fail("the bills service must run on a read-only root")
+    if sorted(cal.get("networks") or {}) != ["ingress"]:
+        fail("the bills service must be on ingress alone, where it answers the Pi and reaches nothing")
 
 # Each app's own sign-in, pinned here rather than left to its UI or its
 # defaults, behind the gateway's forward authentication.

@@ -162,8 +162,9 @@ fronts. The media VM, `${VM_MEDIA_HOST}`, runs media/. The apps VM,
 VM, `${VM_PERSONAL_HOST}`, runs personal/, the couple's budget, investments,
 subscriptions, bookmarks and contacts. Each has an install order, a validator,
 backups and pins of its own, so this tree holds only what the Pi does for it:
-one routes file under `config/templates/traefik/dynamic/` (`media.yaml.tmpl`,
-`apps.yaml.tmpl`, `personal.yaml.tmpl`), its forward-auth providers and any
+its routes under `config/templates/traefik/dynamic/` (`media.yaml.tmpl`,
+`apps.yaml.tmpl`, `personal.yaml.tmpl` and the personal VM's routes that wake
+nothing, `personal-polled.yaml.tmpl`), its forward-auth providers and any
 OpenID clients in `access.yaml`, its monitors, a dashboard tile under Servers
 and another under Updates, and the firewall rules and refusals that name its
 address. The two halves meet in names: the router, the monitor and the sibling's

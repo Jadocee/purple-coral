@@ -397,7 +397,7 @@ here, each from a file of its own under `config/templates/traefik/dynamic/`:
 |---|---|---|---|
 | media, `${VM_MEDIA_HOST}` | [media/](../media): Jellyfin, Seerr, Homarr, the \*arr apps and their helpers | `media.yaml.tmpl` | `../media`, or `MEDIA_REPO` |
 | apps, `${VM_APPS_HOST}` | [apps/](../apps): the household's utilities SearXNG, BentoPDF, IT-Tools and CyberChef, with PrivateBin, ConvertX and changedetection.io optional, and the Omada controller | `apps.yaml.tmpl`, on `chain-household`, the controller on `chain-admin` | `../apps`, or `APPS_REPO` |
-| personal, `${VM_PERSONAL_HOST}` | [personal/](../personal): the couple's Actual Budget, Ghostfolio, Wallos, linkding and, optionally, openGym, Inbox Zero and Nametag | `personal.yaml.tmpl`, on `chain-personal`, for the group `personal` alone | `../personal`, or `PERSONAL_REPO` |
+| personal, `${VM_PERSONAL_HOST}` | [personal/](../personal): the couple's Actual Budget, Ghostfolio, Wallos, linkding and, optionally, openGym, Inbox Zero and Nametag | `personal.yaml.tmpl`, on `chain-personal`, for the group `personal` alone, and `personal-polled.yaml.tmpl`, the bills' calendar by its secret address on `chain-internal`, which wakes nothing | `../personal`, or `PERSONAL_REPO` |
 
 For each of the three, `make validate` compares:
 

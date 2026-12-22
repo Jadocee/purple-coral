@@ -24,6 +24,7 @@
 | openNutrition's food data load | `personal-opennutrition-seed`, while it runs | none | none: its Postgres alone, on `personal_nutrition` | `PUID:PGID` | nothing |
 | The household job | `personal-household-run-<id>`, while it runs | none | none: Actual alone, on `personal_apps` | `PUID:PGID` | `household/` |
 | Up's fetch | `personal-up-fetch-run-<id>`, while it runs | none | internet only: `api.up.com.au` | `PUID:PGID` | `household/feeds/` |
+| The bills' calendar | `personal-bills` | 8787, its server's 8080 | none: `personal_ingress`, which it answers on and leaves by nothing | `PUID:PGID` | nothing: it reads `household/calendar/`, read only |
 
 Every port is published on `VM_PERSONAL_HOST`, which the firewall opens to
 the Pi alone. Wallos's server listens on 80 inside its container, published

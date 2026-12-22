@@ -1898,6 +1898,34 @@ Traefik v3.8.1 on a file holding `opennutrition-integration` and
 - Not run: the refusals and the preflight through the Pi
   (personal/docs/gaps.md, item 50).
 
+### The bills' calendar's route (2026-12-22)
+
+Traefik v3.8.3 on `personal-polled.yaml.tmpl` and the four middlewares of
+`chain-internal` as rendered, `lan-only` admitting 127.0.0.1 alone for the
+test, in front of the calendar's server in the household job's image, read
+only with no capability. Only the TLS was the test's own, a certificate
+made for it, which curl verified on every request:
+
+- The address answered 200, the file byte for byte, with the headers
+  `security-headers` sets, `text/calendar` and an ETag. `HEAD` answered 200, a `POST` 405,
+  and another 64 characters the server's own 404.
+- Before `bills-refused`, a path holding the real address with a trailing
+  slash, or another file's name, matched no router and was logged in full.
+  With it, those and the address in capitals, 63 characters, the host's
+  root, `/health` and `/.well-known/caldav` each answered 418, and none
+  was logged. A router added for the test on another host was.
+- From 127.0.0.2, outside `lan-only`, both the address and a mistyped one
+  answered 403.
+- With the server stopped, the address answered 503 within 16 s, and 200
+  within 28 s of its start.
+- `validate.sh`, given six faults by `tests/validate.sh --patch`, each in a
+  fresh copy, failed each by name: the rule widened to the whole host, the
+  route's access log on, `wake` on it, `bills-refused` removed, its access
+  log on, and it given a priority above the route's.
+
+Not run: through the Pi, or from a phone on the LAN and the VPN
+(personal/docs/gaps.md, item 54).
+
 ### Aurral's routes and client (2026-12-08)
 
 `../tests/validate.sh gateway` with the media checkout beside it, clean and with

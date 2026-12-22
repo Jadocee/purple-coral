@@ -1016,10 +1016,10 @@ does not exist yet.
 
 While an address is empty, the gateway leaves out everything that names it:
 
-- **its routes**, the file under `config/templates/traefik/dynamic/` whose first
-  line requires that address: `proxmox.yaml.tmpl`, `media.yaml.tmpl`,
-  `apps.yaml.tmpl`, `personal.yaml.tmpl`, `dmz-web.yaml.tmpl` and
-  `dmz-api.yaml.tmpl`. The Renovate VM has none.
+- **its routes**, the files under `config/templates/traefik/dynamic/` whose
+  first line requires that address: `proxmox.yaml.tmpl`, `media.yaml.tmpl`,
+  `apps.yaml.tmpl`, `personal.yaml.tmpl` with `personal-polled.yaml.tmpl`,
+  `dmz-web.yaml.tmpl` and `dmz-api.yaml.tmpl`. The Renovate VM has none.
 - **its monitors and tiles**: its Uptime Kuma group and monitors, and its
   dashboard tiles under Servers and Updates. Each sits in a block `render.sh`
   keeps only while the address is set, and the Updates group counts none of its
@@ -1132,7 +1132,10 @@ host's own question. The waker notices a sum that moved when the host next
 asks, so a request counts up to five minutes late, which only keeps the host up
 longer. A client that polls a guest through Traefik all night, such as a phone
 app syncing, keeps the host up, and `selfhost-quiet --dry-run` names it as a
-recent request.
+recent request. The routes in `personal-polled.yaml.tmpl`, which devices poll
+in the background with nobody waiting, such as the bills' calendar, are not a
+guest's: they count nothing and wake nothing, and answer 503 while the host
+sleeps (docs/decisions.md, A route devices poll wakes nothing).
 
 **Poweroff or suspend.** `--sleep poweroff`, the default, shuts the host down
 with every guest, and it boots at the hours' end by the clock's alarm. It draws

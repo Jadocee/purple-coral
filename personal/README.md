@@ -64,6 +64,7 @@ third account Actual's owner, so that neither of you is.
 | openNutrition's Postgres | `nutrition` | none | none |
 | openNutrition's food data load | `jobs`, run only | none: its Postgres alone | none |
 | The household job | `jobs`, run only | none: Actual alone, by name on `personal_apps` | none |
+| The bills' calendar, the job's image serving the dates it wrote | `bills` | none | `bills.${DOMAIN}`, its one secret path, chain-internal |
 | Up's fetch, for the household job | `jobs`, run only | direct: Up's API with each fed partner's token, and nothing of Actual's | none |
 
 `COMPOSE_PROFILES` in `.env` chooses the optional ones. `make up` renders a
@@ -71,9 +72,10 @@ unit for each service it enables, as Compose would have chosen them
 (`../tools/quadlet.py`), and stops and removes the units of the rest.
 `.env.example` ships `gym`, `circle` and `nutrition`. `jobs` is never listed
 there: its two services are one-shots that `make household`, `make mirror`,
-`make feeds`, `make rent`, `personal-household.timer` and `personal-rent.timer`
-run once each, a container removed when it ends (`../tools/podman.sh`,
-`stack_run`), and `make validate` refuses it in `COMPOSE_PROFILES`.
+`make feeds`, `make rent`, `make bills`, `personal-household.timer`,
+`personal-rent.timer` and `personal-bills.timer` run once each, a container
+removed when it ends (`../tools/podman.sh`, `stack_run`), and
+`make validate` refuses it in `COMPOSE_PROFILES`.
 
 ## How it fits together
 
@@ -236,6 +238,8 @@ make mirror           # copy each partner's shares across once, now (DRY_RUN=1 c
 make feeds            # fetch and import Up's feed once, now (DRY_RUN=1 imports nothing)
 make settle           # who owes whom, from both budgets
 make rent             # where rent stands, kept in Actual (DRY_RUN=1 changes nothing there)
+make bills            # the bills scheduled in Actual, those late and the accounts short
+make bills-calendar   # the bills' calendar's address, to subscribe to on each phone
 make backup           # CONFIG_ROOT now, and nightly on a timer
 make backup-push      # copy the newest archive off the VM, encrypted
 make drill            # prove the newest backup restores, touching nothing
@@ -283,8 +287,10 @@ AGENTS.md                 the briefing: what the VM is and what must hold
 The gateway's routes are in the gateway's
 `config/templates/traefik/dynamic/personal.yaml.tmpl`, each on
 `chain-personal` but openNutrition's for openGym's web app, on
-`chain-internal`, and its Authentik side (the group `personal`, a
-forward-auth application per route and the seven OpenID clients) in its
+`chain-internal`. The bills' calendar's is in `personal-polled.yaml.tmpl`
+beside it, on `chain-internal` for its one secret path, and wakes nothing.
+Its Authentik side (the group `personal`, a forward-auth application per
+route and the seven OpenID clients) is in its
 `config/static/authentik/blueprints/access.yaml`. Its `make validate`
 compares the ports those routes use, its monitors' health paths, the
 clients' IDs, secrets and issuers, the redirect and scopes each app names in

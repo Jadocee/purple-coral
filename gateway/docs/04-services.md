@@ -290,13 +290,13 @@ investments, subscriptions, bookmarks, contacts, workouts and food diary. Its
 README and docs are the reference for what runs there and why. This is the
 gateway's half of the contract.
 
-Every route but `opennutrition-integration` is on `chain-personal`, which admits
-the same range as `chain-household` in the same way, and every application on it
-is bound to the group `personal` alone (AGENTS.md §4 and invariant 14). Being in
-the household does not open the couple's finances. An invitation puts an account
-in `jellyfin-users`, or in other groups marked for invitations, and never in
-`personal`. That group is given by hand, and holds no administrator unless one
-is added by hand like the other partner.
+Every route but `opennutrition-integration` and `bills` is on `chain-personal`,
+which admits the same range as `chain-household` in the same way, and every
+application on it is bound to the group `personal` alone (AGENTS.md §4 and
+invariant 14). Being in the household does not open the couple's finances. An
+invitation puts an account in `jellyfin-users`, or in other groups marked for
+invitations, and never in `personal`. That group is given by hand, and holds no
+administrator unless one is added by hand like the other partner.
 
 Six of the apps also sign each partner in through Authentik themselves, by an
 OpenID client of their own bound the same way, so each has an identity of their
@@ -337,7 +337,7 @@ route:
   device, which serves its phone apps alone (docs/decisions.md, openNutrition's
   AI settings and device sign-in are refused).
 
-One route skips forward auth on purpose. `opennutrition-integration` serves
+Two routes skip forward auth on purpose. `opennutrition-integration` serves
 openNutrition's pairing redeem and summary, by their exact paths and methods,
 on `chain-internal`, so the LAN and the tunnel alone. openGym's web app calls
 both from the partner's browser, across origins and with no cookie, so forward
@@ -346,6 +346,18 @@ openNutrition's own credential alone, a one-time code or a token that reads the
 day's totals and nothing else, and answers openGym's origin alone
 (docs/decisions.md, openNutrition's routes for openGym's web app skip forward
 auth).
+
+The bills' calendar skips it too. `bills`, in `personal-polled.yaml.tmpl`,
+passes one path alone, `/<64 hexadecimal characters>/bills.ics`, on
+`chain-internal`. `bills-refused` answers every other path on its host with
+Traefik's own 418, a mistyped address among them, which no router would take
+and Traefik would log in full. Neither writes an access log. A phone's
+calendar subscribes with no cookie and follows no sign-in, so the address is
+the credential.
+The file is not one of the guests', so the route carries no `wake`, and the
+waker counts none of its requests: a phone's refresh overnight neither keeps
+the Proxmox host up nor wakes it (docs/decisions.md, A route devices poll
+wakes nothing).
 
 | Router, monitor and service | Host | Published (host:container) | Health path | Profile | Sign-in through Authentik |
 |---|---|---|---|---|---|
@@ -357,6 +369,7 @@ auth).
 | `inbox-zero` | `inbox.${DOMAIN}` | `8484:3000` | `/api/health` | `inbox` | client `inbox_zero`, application `inbox-zero`, returning to `/api/auth/sso/callback/authentik` |
 | `nametag` | `circle.${DOMAIN}` | `8585:3000` | `/api/health` | `circle` | client `nametag`, returning to `/api/auth/callback/oidc` |
 | `opennutrition` | `nutrition.${DOMAIN}` | `8686:3000` | `/api/v1/health` | `nutrition` | none: openNutrition's own accounts, behind forward auth |
+| `bills` | `bills.${DOMAIN}` | `8787:8080` | `/health` | `bills` | none: its secret address, on `chain-internal` |
 
 Wallos's `/health.php` is the image's own healthcheck. openGym's `/api/health`
 passes through its nginx to its server, which answers 503 while it cannot write
@@ -370,14 +383,14 @@ openNutrition's carry the days of the diary and what the couple eats.
 
 | Concern | The gateway | personal/ |
 |---|---|---|
-| Routes | `config/templates/traefik/dynamic/personal.yaml.tmpl`: the eight above on `chain-personal`, and `opennutrition-integration` on `chain-internal`. `ghostfolio-refused`, `inbox-zero-refused`, `nametag-refused` and `opennutrition-refused` are on `chain-internal`, Traefik's own 418 for the routes refused above. Each forward-auth application, named `<App> forward auth` and hidden from Authentik's library where a client stands for it, admits `personal` alone | publishes each on `${VM_PERSONAL_HOST}` and nowhere else, in short syntax |
+| Routes | `config/templates/traefik/dynamic/personal.yaml.tmpl`: the eight above on `chain-personal`, and `opennutrition-integration` on `chain-internal`. `personal-polled.yaml.tmpl`: `bills`, the bills' calendar, on `chain-internal` for its one secret path, with no `wake`, so a phone's refresh never wakes the host. `ghostfolio-refused`, `inbox-zero-refused`, `nametag-refused` and `opennutrition-refused` are on `chain-internal`, Traefik's own 418 for the routes refused above. Each forward-auth application, named `<App> forward auth` and hidden from Authentik's library where a client stands for it, admits `personal` alone | publishes each on `${VM_PERSONAL_HOST}` and nowhere else, in short syntax |
 | Who reaches a published port | Traefik, as `${PI_LAN_IP}` | its firewall admits `${PI_LAN_IP}` alone, SSH from `${ADMIN_SUBNET}` too |
 | WireGuard peers | `forward` drops `wg0` to every private address, `${VM_PERSONAL_HOST}` included | cannot tell a peer from Traefik |
 | The couple | the group `personal` in `access.yaml`, with no users, no parent and no child: membership is given by hand under Directory, Groups | nothing |
 | OpenID clients | `access.yaml` declares seven, `actual`, `ghostfolio`, `wallos`, `linkding`, `nametag`, `opengym` and `inbox_zero`: confidential, each ID its application's slug, `inbox-zero` for `inbox_zero`, `authorization_code` alone, one strict redirect URI on its route, the self-signed signing key, bound to `personal` alone, each secret `<APP>_OIDC_CLIENT_SECRET`, which the `sso` step derives from `PERSONAL_SSO_SEED` where this `.env` holds none. Each secret is required | each app's `<APP>_SSO_CLIENT_ID` is fixed to its client's ID, and `<APP>_SSO_CLIENT_SECRET` holds this `.env`'s secret, which the VM's own `make reload` derives from the same seed. Its issuer is `https://auth.${DOMAIN}/application/o/<client ID>/`, trailing slash included |
 | Scopes | upstream's `openid` and `profile`, and `Personal email`, whose `email_verified` is the account's attribute of that name, set by hand once the address is known to be the partner's. Wallos's client also maps `wallos`, whose `wallos_account` is `household` for members of `personal`, and openGym's maps `opengym`, whose `opengym_groups` lists `personal` for its members. Inbox Zero's maps `inbox_zero` in place of `Personal email`, whose `inbox_zero_email` is the account's address in lower case, given only where `email_verified` is `true` | Wallos signs in with `OIDC_USER_IDENTIFIER=wallos_account` and `OIDC_SCOPES=openid email profile wallos`, so the couple share one Wallos account. openGym asks for `opengym` too, and makes a profile only for whom `opengym_groups` places in `personal`. Inbox Zero asks for `openid profile inbox_zero`, and refuses a sign-in without `inbox_zero_email` |
 | The code exchange | Authentik at `auth.${DOMAIN}`, on `chain-identity`, which admits `${VM_PERSONAL_HOST}` as a LAN address | each client exchanges its code from the server, at a fixed container address its firewall lets reach the Pi's 443, with `auth.${DOMAIN}` pinned to `${PI_LAN_IP}` |
-| Monitoring | each service at its published port, on the path its healthcheck asks. openGym is asked only while `gym` is in `PERSONAL_PROFILES`, Nametag while `circle` is and openNutrition while `nutrition` is, as all three ship. Inbox Zero is asked while `inbox` is, which ships off | `COMPOSE_PROFILES=gym,circle,nutrition`, which `PERSONAL_PROFILES` copies. The monitors are keyed by its service names |
+| Monitoring | each service at its published port, on the path its healthcheck asks. openGym is asked only while `gym` is in `PERSONAL_PROFILES`, Nametag while `circle` is and openNutrition while `nutrition` is, as all three ship. Inbox Zero is asked while `inbox` is, and the bills' calendar while `bills` is, which both ship off | `COMPOSE_PROFILES=gym,circle,nutrition`, which `PERSONAL_PROFILES` copies. The monitors are keyed by its service names |
 | Dashboard | the Actual Budget tile under Servers: Actual runs under no profile, so its status is the VM's. Its link answers `personal` alone, so an administrator outside it is refused there by design. The Personal VM tile under Updates names its pins with a release three days old, from the checkout `make validate` compares | its `check-tags.sh`, which the Updates group runs there with `--json` and `--min-age 3` |
 | Shared values | `DOMAIN`, `VM_PERSONAL_HOST`, `PI_LAN_IP` and `ADMIN_SUBNET`, with `PERSONAL_SSO_SEED` | the same values, the seed as `SSO_SEED` and each client secret as `<APP>_SSO_CLIENT_SECRET`, all carried by this Pi's `make vm-env` into the VM's `make env-import` |
 

@@ -81,7 +81,9 @@ gateway makes. On the Pi:
   `chain-personal`: `budget`, `wealth`, `subs`, `links`, `gym`, `inbox`,
   `circle` and `nutrition` under `${DOMAIN}`, with openNutrition's two
   routes that openGym's web app calls from the browser on `chain-internal`,
-  the LAN and the tunnel alone (section 9). AdGuard's `*.${DOMAIN}` rewrite
+  the LAN and the tunnel alone (section 9). The bills' calendar's route,
+  `bills`, is in `personal-polled.yaml.tmpl` beside it, also on
+  `chain-internal`, for its one secret path alone. AdGuard's `*.${DOMAIN}` rewrite
   already sends every name to the Pi. A route whose service is not running
   answers 502. `DOMAIN` is the gateway's private zone: none of these names
   resolve off the LAN or the tunnel, and none is published. From outside the

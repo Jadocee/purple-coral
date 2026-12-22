@@ -1150,6 +1150,11 @@ if [[ "${HOUSEHOLD_RENT:-false}" == true ]]; then
 else
   unwanted+=(personal-rent)
 fi
+if [[ "${HOUSEHOLD_BILLS:-false}" == true ]]; then
+  want+=(personal-bills)
+else
+  unwanted+=(personal-bills)
+fi
 if profile_on circle; then
   want+=(personal-circle)
 else

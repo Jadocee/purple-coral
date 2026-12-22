@@ -13,12 +13,12 @@
 // every line, but for --show, which a person runs to read the book. The
 // schedule, the cards and the file hold amounts, inside Actual and this VM.
 
-import fs from 'node:fs';
 import path from 'node:path';
 import * as log from './log.js';
 import { api, openBudget, query, saveSchedule, sync } from './actual.js';
 import { PREFIX } from './ledger.js';
 import { today as todayHere } from './config.js';
+import { writeWhole } from './files.js';
 import { HISTORY, OVERVIEW, bothBodies, dateOf, dayOf, historyCard, overview, plural, rentBook } from './rentbook.js';
 
 /** The schedule the job keeps, by its name. */
@@ -161,32 +161,6 @@ async function keepPage(cards, dryRun) {
 }
 
 /**
- * Writes the file whole, then renames it into place, so scripts/rent.sh
- * never reads half of one. A file that already says the same is left as it
- * is.
- * @returns {boolean} whether it was written
- */
-function writeBook(dataDir, state) {
-  const file = path.join(dataDir, FILE);
-  const text = `${JSON.stringify(state, null, 2)}\n`;
-  try {
-    if (fs.readFileSync(file, 'utf8') === text) return false;
-  } catch (e) {
-    if (e.code !== 'ENOENT') throw e;
-  }
-  const part = `${file}.part`;
-  const fd = fs.openSync(part, 'w', 0o600);
-  try {
-    fs.writeSync(fd, text);
-    fs.fsyncSync(fd);
-  } finally {
-    fs.closeSync(fd);
-  }
-  fs.renameSync(part, file);
-  return true;
-}
-
-/**
  * @param {{rent: import('./config.js').Rent, dataDir: string}} config
  * @param {{show: boolean, dryRun: boolean}} options
  */
@@ -217,7 +191,8 @@ export async function rent(config, { show, dryRun }) {
   const history = historyCard(book);
   const said = bothBodies(book, { remind: r.remind, funds, other });
   if (!dryRun) {
-    if (writeBook(config.dataDir, { today, paidTo: book.paidTo, ahead: book.ahead, due: book.due, notices: said })) {
+    const state = { today, paidTo: book.paidTo, ahead: book.ahead, due: book.due, notices: said };
+    if (writeWhole(path.join(config.dataDir, FILE), `${JSON.stringify(state, null, 2)}\n`)) {
       log.set(`wrote ${FILE}, with ${plural(said.length, 'notice')} for today`);
     } else {
       log.ok(`${FILE} is current, with ${plural(said.length, 'notice')} for today`);

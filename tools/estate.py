@@ -1149,16 +1149,29 @@ def cmd_packages():
 OWN_ZONE = {"renovate": ("${RENOVATE_RUN_AT}", "${RENOVATE_SCAN_AT}")}
 
 
+# Each script a unit runs is started by systemd itself, which needs it
+# executable: one committed without the bit fails every run as 203/EXEC.
+STARTED = re.compile(r'\$\{ROOT\}/(scripts/[\w.-]+\.sh)\b|\$\(cd "\$\{ROOT\}/\.\." && pwd\)/(tools/[\w.-]+\.sh)\b')
+
+
 def cmd_schedules():
-    count, before = 0, len(problems)
+    count, scripts, before = 0, set(), len(problems)
     for d in DIRS:
         rel = "%s/scripts/schedule.sh" % d
         if not (ROOT / rel).is_file():
             report("error", rel, 1, "missing: each host installs its timers with it")
             continue
         for n, line in enumerate((ROOT / rel).read_text(encoding="utf-8").split("\n"), 1):
-            if line.lstrip().startswith("#"):
+            if line.lstrip().startswith(("#", "source ")):
                 continue
+            for m in STARTED.finditer(line):
+                name = "%s/%s" % (d, m.group(1)) if m.group(1) else m.group(2)
+                scripts.add(name)
+                if not (ROOT / name).is_file():
+                    report("error", rel, n, "a unit runs %s, which is missing" % name)
+                elif not os.access(ROOT / name, os.X_OK):
+                    report("error", rel, n, "a unit runs %s, which is not executable, so systemd cannot start it: "
+                           "git add --chmod=+x %s" % (name, name))
             for m in re.finditer(r"OnCalendar=([^\"\n]*)", line):
                 count += 1
                 value = m.group(1).strip()
@@ -1169,7 +1182,8 @@ def cmd_schedules():
         report("error", "gateway/scripts/schedule.sh", 1, "no OnCalendar= in any schedule.sh: the pattern this "
                "check reads has changed")
     elif len(problems) == before:
-        print("OK    %d schedules the hosts' schedule.sh write, each naming its zone" % count)
+        print("OK    %d schedules the hosts' schedule.sh write, each naming its zone, and the %d scripts their "
+              "units run, each executable" % (count, len(scripts)))
     sandboxed()
 
 
