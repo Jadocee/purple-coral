@@ -619,6 +619,8 @@ expect "... saying it goes with --quiet-hours" has "${out}" "--sleep goes with -
 out="$(gpu_apply --quiet-hours 'home example')"; rc=$?
 expect "--quiet-hours with no domain: refused" has "${out}" "'home example' is no domain"
 expect "... and nothing written" test ! -e "${QCONF}"
+out="$(gpu_apply --quiet-hours home.example.net)"; rc=$?
+expect "--quiet-hours without --sleep, the first time: exit 0, powering off" bash -c '[[ $1 -eq 0 ]] && grep -qx SLEEP=poweroff "$2"' _ "${rc}" "${QCONF}"
 
 out="$(gpu_apply --quiet-hours home.example.net --sleep suspend)"; rc=$?
 expect "--quiet-hours home.example.net --sleep suspend: exit 0" test "${rc}" -eq 0
@@ -971,6 +973,190 @@ sed -i '/^lvmthin: hdd$/,$d' /etc/pve/storage.cfg
 printf 'dir: hdd\n\tpath /mnt/hdd\n\tcontent backup\n' >>/etc/pve/storage.cfg
 out="$(pool_apply --hdd auto)"; rc=$?
 expect "a storage hdd of another kind: refused" bash -c '[[ $1 -eq 1 && "$2" == *"Storage hdd in /etc/pve/storage.cfg is not the thin pool hdd/hdd that --hdd makes"* ]]' _ "${rc}" "${out}"
+
+section "14. the disks' health"
+# smartctl answers from /fake/smart: --scan lists three disks, and each one's
+# -H and -c answers, exit status and sleep are files. apt-get's install of
+# bsd-mailx makes a mail that logs what it would send, df answers from files,
+# and systemctl keeps what is enabled and whether smartd runs.
+SM=/fake/smart SCONF=/etc/smartmontools/selfhost.conf SDROP=/etc/systemd/system/smartmontools.service.d/selfhost.conf
+DBIN=/usr/local/sbin/selfhost-disks DFOUND=/var/lib/selfhost-disks/found
+mkdir -p "${SM}" /tmp/disks
+printf '/dev/%s -d sat # /dev/%s [SAT], ATA device\n' sda sda sdb sdb sdc sdc >"${SM}/scan"
+for d in sda sdb sdc; do
+  echo 'SMART overall-health self-assessment test result: PASSED' >"${SM}/${d}.H"
+  printf 'Self-test execution status:      (   0)\tThe previous self-test routine completed\n' >"${SM}/${d}.c"
+done
+cat >/usr/local/sbin/smartctl <<'STUB'
+#!/bin/bash
+[[ "$1" == --scan ]] && { cat /fake/smart/scan; exit 0; }
+d="${*: -1}" && d="${d##*/}"
+if [[ " $* " == *" -n standby "* && -e "/fake/smart/${d}.asleep" ]]; then echo "Device is in STANDBY mode, exit(2)"; exit 2; fi
+case " $* " in
+  *" -H "*) cat "/fake/smart/${d}.H"; exit "$(cat "/fake/smart/${d}.rc" 2>/dev/null || echo 0)" ;;
+  *" -c "*) cat "/fake/smart/${d}.c"; exit 0 ;;
+esac
+echo "smartctl $*: not in this test" >&2
+exit 1
+STUB
+cat >/usr/local/sbin/systemctl <<'STUB'
+#!/bin/bash
+echo "systemctl $*" >>/tmp/calls
+case "$1" in
+  is-active) [[ -e /tmp/smartd-runs ]] ;;
+  is-enabled) grep -qx -- "${*: -1}" /tmp/enabled 2>/dev/null ;;
+  enable) [[ "$2" == --now ]] && shift; echo "$2" >>/tmp/enabled ;;
+  restart) [[ "$2" == smartmontools.service && ! -e /tmp/smartd-fails ]] && touch /tmp/smartd-runs ;;
+  daemon-reload|disable|start|reload|suspend|poweroff) ;;
+  *) echo "systemctl $*: not in this test" >&2; exit 1 ;;
+esac
+STUB
+cat >/tmp/disks/apt-get <<'STUB'
+#!/bin/bash
+if [[ " $* " == *" install "*" bsd-mailx "* || " $* " == *" install "*" bsd-mailx" ]]; then
+  echo "apt-get $*" >>/tmp/calls
+  printf '#!/bin/bash\n[[ -e /tmp/mail-fails ]] && exit 1\n{ echo "To: ${*: -1}"; echo "Subject: $2"; cat; echo "--"; } >>/tmp/mails\n' >/usr/bin/mail
+  chmod 0755 /usr/bin/mail
+  exit 0
+fi
+exec /usr/bin/apt-get "$@"
+STUB
+cat >/tmp/disks/df <<'STUB'
+#!/bin/bash
+if [[ " $* " == *" -Pi "* ]]; then f=/fake/dfi; else f=/fake/df; fi
+echo "Filesystem 1024-blocks Used Available Capacity Mounted on"
+cat "${f}"
+STUB
+chmod 0755 /usr/local/sbin/smartctl /usr/local/sbin/systemctl /tmp/disks/apt-get /tmp/disks/df
+printf '/dev/mapper/pve-root 71724152 21517245 46520172 32%% /\n/dev/sda2 1046512 12000 1034512 2%% /boot/efi\n' >/fake/df
+printf '/dev/mapper/pve-root 4587520 91750 4495770 2%% /\n/dev/sda2 0 0 0 - /boot/efi\n' >/fake/dfi
+cat >/etc/pve/storage.cfg <<'CFG'
+dir: local
+	path /var/lib/vz
+	content iso,vztmpl,backup
+
+lvmthin: local-lvm
+	thinpool data
+	vgname pve
+	content rootdir,images
+
+lvmthin: hdd
+	thinpool hdd
+	vgname hdd
+	content rootdir,images
+CFG
+echo '1814.88 0.00 1.05' >"${FL}/lv-hdd-hdd"
+rm -f /usr/bin/mail /tmp/mails /tmp/enabled /tmp/smartd-runs /root/.forward
+disk_apply() {
+  sed -e "s#^SYS=/sys\$#SYS=${F}#" -e "s#^PROC=/proc\$#PROC=${P}#" -e "s#^BYID=/dev/disk/by-id\$#BYID=${FB}#" "${S}" |
+    PATH="/tmp/disks:/tmp/lvm:${PATH}" bash -s -- "$@" 2>&1
+}
+disks() { PATH="/tmp/disks:/tmp/lvm:${PATH}" "${DBIN}" "$@" 2>&1; }
+H="$(hostname)"
+: >/tmp/calls
+
+echo 'SMART overall-health self-assessment test result: FAILED!' >"${SM}/sdc.H"
+echo 8 >"${SM}/sdc.rc"
+touch "${SM}/sdb.asleep"
+out="$(disk_apply --check)"
+expect "--check before: smartd's file, smartd, mail, root's mail and selfhost-disks each fail" bash -c '
+  for want in "FAIL  /etc/smartmontools/selfhost.conf or /etc/systemd/system/smartmontools.service.d/selfhost.conf is not as this script writes it" \
+    "FAIL  smartd is not running" "FAIL  /usr/bin/mail is missing, so smartd'"'"'s warnings never leave the host" \
+    "FAIL  /root/.forward does not hand root'"'"'s mail to Proxmox'"'"'s notifications" \
+    "FAIL  selfhost-disks or its units are not as this script writes them" "FAIL  selfhost-disks.timer is not enabled"; do
+    [[ "$1" == *"${want}"* ]] || { echo "missing: ${want}"; exit 1; }
+  done' _ "${out}"
+expect "... a disk that passes, one asleep and not woken, one failing" bash -c '[[ "$1" == *"OK    /dev/sda passes its own health check"* &&
+  "$1" == *"NOTE  /dev/sdb is asleep, so it was not asked"* && "$1" == *"FAIL  /dev/sdc says it is failing (smartctl -H)"* ]]' _ "${out}"
+
+out="$(disk_apply)"; rc=$?
+expect "the apply: exit 0" test "${rc}" -eq 0
+expect "... bsd-mailx installed, as /usr/bin/mail was missing" grep -q '^apt-get install -y -qq --no-install-recommends bsd-mailx$' /tmp/calls
+expect "... smartd's own file, every disk with the self-tests and daily warnings" grep -qx \
+  'DEVICESCAN -d removable -a -n standby,48,q -s (S/../.././13|L/../0\[1-7\]/7/13) -m root -M daily -M exec /usr/share/smartmontools/smartd-runner' "${SCONF}"
+expect "... smartd started on it, Proxmox's options kept" bash -c 'grep -qx "ExecStart=/usr/sbin/smartd -n \$smartd_opts --configfile=$1" "$2" &&
+  grep -qx "systemctl restart smartmontools.service" /tmp/calls' _ "${SCONF}" "${SDROP}"
+expect "... selfhost-disks executable and its timer on" bash -c '[[ -x "$1" ]] && grep -qx "systemctl enable --now selfhost-disks.timer" /tmp/calls' _ "${DBIN}"
+expect "... and root mailed one test of the way" bash -c '[[ "$(grep -c "^Subject: " /tmp/mails)" == 1 ]] && grep -qx "Subject: $1: its disks'"'"' warnings come here" /tmp/mails && grep -qx "To: root" /tmp/mails' _ "${H}"
+expect "... saying so" bash -c '[[ "$1" == *"smartd watches every disk"* && "$1" == *"Mailed root a test"* && "$1" == *"selfhost-disks checks hourly"* ]]' _ "${out}"
+out="$(disk_apply)"
+expect "again: nothing to change, and no second mail" bash -c '[[ "$1" == *"Nothing to change"* && "$(grep -c "^Subject: " /tmp/mails)" == 1 ]]' _ "${out}"
+
+echo '|/usr/libexec/proxmox-mail-forward' >/root/.forward
+rm -f "${SM}/sdc.rc"
+echo 'SMART overall-health self-assessment test result: PASSED' >"${SM}/sdc.H"
+out="$(disk_apply --check)"
+expect "--check after: each part OK" bash -c '
+  for want in "OK    smartd reads /etc/smartmontools/selfhost.conf" "OK    smartd runs" "OK    /usr/bin/mail is there" \
+    "OK    root'"'"'s mail goes to Proxmox'"'"'s notifications (/root/.forward)" "OK    selfhost-disks and its timer are as this script writes them" \
+    "OK    selfhost-disks --dry-run: Each thin pool is under 90% and each filesystem under 85%." "OK    /dev/sdc passes its own health check"; do
+    [[ "$1" == *"${want}"* ]] || { echo "missing: ${want}"; exit 1; }
+  done' _ "${out}"
+rm -f /tmp/smartd-runs
+echo 'root@example.org' >/root/.forward
+out="$(disk_apply --check)"
+expect "smartd stopped and root's mail sent elsewhere: --check fails both" bash -c '[[ "$1" == *"FAIL  smartd is not running"* &&
+  "$1" == *"FAIL  /root/.forward does not hand"* ]]' _ "${out}"
+echo '|/usr/libexec/proxmox-mail-forward' >/root/.forward
+out="$(disk_apply)"
+expect "the apply starts smartd again, writing nothing" bash -c '[[ -e /tmp/smartd-runs && "$1" == *"smartd watches every disk"* && "$1" != *"Wrote "* ]]' _ "${out}"
+expect "... and mails no test for it" test "$(grep -c '^Subject: ' /tmp/mails)" -eq 1
+
+: >/tmp/mails
+out="$(disks --dry-run)"; rc=$?
+expect "selfhost-disks --dry-run with all well: exit 0" bash -c '[[ $1 -eq 0 && "$2" == "Each thin pool is under 90% and each filesystem under 85%." ]]' _ "${rc}" "${out}"
+disks >/dev/null
+expect "... and a run mails nothing" bash -c '[[ ! -s /tmp/mails && ! -e "$1" ]]' _ "${DFOUND}"
+echo '1814.88 93.10 1.05' >"${FL}/lv-hdd-hdd"
+out="$(disks --dry-run)"; rc=$?
+expect "the HDD's pool 93% full: --dry-run exits 1, saying so, and mails nothing" bash -c '[[ $1 -eq 1 && "$2" == "Storage hdd'"'"'s thin pool, hdd/hdd, has 93.10% of its 1815 GiB and 1.05% of its metadata in use, past 90% of either. Full, it fails every write of every guest disk on it." && ! -s /tmp/mails ]]' _ "${rc}" "${out}"
+disks >/dev/null; rc=$?
+expect "... a run mails root at once, the pool in the subject" bash -c '[[ $1 -eq 0 ]] && grep -qx "Subject: $2: storage hdd'"'"'s thin pool is 93% full" /tmp/mails && grep -q "^Storage hdd'"'"'s thin pool, hdd/hdd, has 93.10%" /tmp/mails' _ "${rc}" "${H}"
+expect "... and keeps what it told" test "$(cat "${DFOUND}")" = "full hdd/hdd"
+echo '1814.88 95.40 1.05' >"${FL}/lv-hdd-hdd"
+disks >/dev/null
+expect "fuller within the day: no second mail" test "$(grep -c '^Subject: ' /tmp/mails)" -eq 1
+touch -d '25 hours ago' "${DFOUND}"
+disks >/dev/null
+expect "a day on, still full: reminded" bash -c '[[ "$(grep -c "^Subject: " /tmp/mails)" == 2 ]] && grep -qx "Subject: $1: storage hdd'"'"'s thin pool is 95% full" /tmp/mails' _ "${H}"
+sed -i 's/ 32% \/$/ 87% \//' /fake/df
+disks >/dev/null
+expect "the root filesystem 87% full as well: told at once, with both" bash -c '[[ "$(grep -c "^Subject: " /tmp/mails)" == 3 ]] &&
+  grep -qx "Subject: $1: storage hdd'"'"'s thin pool is 95% full, and 1 more" /tmp/mails && grep -qx "/ has used 87% of its space, past 85%." /tmp/mails' _ "${H}"
+sed -i 's/ 2% \/$/ 91% \//' /fake/dfi
+touch /tmp/mail-fails
+disks >/dev/null; rc=$?
+rm -f /tmp/mail-fails
+expect "its inodes too, and mail failing: exit 1, and what it told kept" bash -c '[[ $1 -eq 1 && "$(paste -sd "|" "$2")" == "full hdd/hdd|space /" ]]' _ "${rc}" "${DFOUND}"
+disks >/dev/null
+expect "... so the next run tells it" bash -c '[[ "$(grep -c "^Subject: " /tmp/mails)" == 4 ]] && grep -qx "/ has used 91% of its inodes, past 85%: no file can be made once they are gone." /tmp/mails'
+echo '1814.88 10.00 91.00' >"${FL}/lv-hdd-hdd"
+sed -i 's/ 87% \/$/ 32% \//' /fake/df
+sed -i 's/ 91% \/$/ 2% \//' /fake/dfi
+disks >/dev/null
+expect "the pool's metadata alone past 90%: named in the subject" grep -qx "Subject: ${H}: storage hdd's thin pool has used 91% of its metadata" /tmp/mails
+mv "${FL}/lv-hdd-hdd" "${FL}/lv-hdd-hdd.gone"
+disks >/dev/null
+expect "the HDD's pool gone: told at once" grep -qx "Subject: ${H}: storage hdd's thin pool is missing" /tmp/mails
+mv "${FL}/lv-hdd-hdd.gone" "${FL}/lv-hdd-hdd"
+echo '1814.88 10.00 1.05' >"${FL}/lv-hdd-hdd"
+disks >/dev/null
+expect "all well again: told once, and nothing kept" bash -c 'grep -qx "Subject: $1: the disks are well again" /tmp/mails && [[ ! -e "$2" ]]' _ "${H}" "${DFOUND}"
+n="$(grep -c '^Subject: ' /tmp/mails)"
+disks >/dev/null
+expect "... and not again" test "$(grep -c '^Subject: ' /tmp/mails)" -eq "${n}"
+
+out="$(disk_apply --quiet-hours home.example.net)"
+expect "the quiet hours on again, without --sleep" test -x "${QBIN}"
+answer -60 60
+echo "$(( $(date +%s) - 300 )) 0" >"${QSTATE}/sample"
+rm -f "${SM}/sdb.asleep"
+printf 'Self-test execution status:      ( 249)\tSelf-test routine in progress...\n\t\t\t\t\t90%% of test remaining.\n' >"${SM}/sdb.c"
+out="$(PATH="/tmp/disks:${PATH}" "${QBIN}" --dry-run 2>&1)"
+expect "the quiet hours held while a disk runs its self-test" has "${out}" "a disk's self-test runs (sdb)"
+touch "${SM}/sdb.asleep"
+out="$(PATH="/tmp/disks:${PATH}" "${QBIN}" --dry-run 2>&1)"
+expect "... and a disk asleep not asked, so nothing holds" bash -c '[[ "$1" == *"Would poweroff now"* && "$1" != *"self-test runs"* ]]' _ "${out}"
 
 printf '\n%d passed, %d failed\n' "${passed}" "${failed}"
 (( failed == 0 ))

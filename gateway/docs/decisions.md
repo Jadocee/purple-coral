@@ -7635,6 +7635,52 @@ file deleted by hand brings the drivers back at the next boot but not the
 radios, which systemd-rfkill restores blocked. `--radios on` clears its saved
 blocks as well.
 
+### The Proxmox host's disks warn through root's mail (2026-12-22)
+
+`scripts/proxmox-host.sh` starts smartd on a file of its own,
+`/etc/smartmontools/selfhost.conf`, by a drop-in for `smartmontools.service`,
+with a short self-test of every disk daily and a long one monthly. It installs
+`bsd-mailx` where `/usr/bin/mail` is missing, and adds `selfhost-disks`, an
+hourly check of the thin pools and filesystems that mails root
+(docs/08-proxmox.md §15).
+
+**Why.**
+
+- **One way out.** Proxmox hands root's mail to its notifications, which the
+  script already sends to `ALERT_URL` (docs/08-proxmox.md §9). smartd mails
+  root already, so the disks' warnings take the way every other notification
+  of the host takes, and a test of one is a test of all.
+- **smartd's mail went nowhere.** Proxmox's smartd sends its warning by
+  `/usr/bin/mail`, from `/etc/smartmontools/run.d/10mail`, and nothing in
+  Proxmox VE 9 installs it: pve-manager 9.3.1 depends on postfix and on no mail
+  client. Without it smartd logs that it cannot, and nobody is told.
+- **A file of its own.** `/etc/smartd.conf` is a conffile of Proxmox's
+  smartmontools, 7.5-pve2. An edit would stop each upgrade that changes it to
+  ask, and keeping the edit would keep Proxmox's next change out. The drop-in
+  keeps `$smartd_opts`, which `/etc/default/smartmontools` sets.
+- **Self-tests.** smartd's checks read what a disk says of itself, and a bad
+  sector that nothing reads stays unknown until a guest needs it. A long test
+  reads every sector once a month, and a short one each day tests the rest.
+  13:00 keeps them clear of the quiet hours most homes would choose, and smartd
+  runs a test that the host or the disk slept through once it wakes.
+- **The quiet hours wait for a self-test.** A power-off or a suspend ends one
+  unfinished, and a long test of a large HDD takes most of a day, so a test
+  that always met the night would never finish.
+- **Pools and filesystems, hourly.** Proxmox warns of neither, and LVM's own
+  monitor writes a filling pool's warning to the journal alone. A full thin
+  pool fails every write of every guest disk on it, so an hour's notice
+  matters, and a daily reminder keeps it in view without one each hour.
+- **A test at the first run.** One mail shows the whole way works, from `mail`
+  through postfix and root's forward to the notification target.
+
+**What a naive change would break.** `-n standby` dropped wakes a sleeping disk
+at each check, every 30 minutes, and without its `,48` a disk that sleeps all
+day goes unasked for days. `/etc/smartd.conf` edited in place makes each
+upgrade that changes it ask. The self-test hold taken out of selfhost-quiet
+leaves a long test that meets the night never finishing. A check that compares
+each run's percentages, not which limits are passed, mails hourly while a pool
+fills.
+
 ## The house's network
 
 ### The wired TV stays on the LAN, unsegmented (2026-10-03)

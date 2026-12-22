@@ -1059,8 +1059,9 @@ no list's host, so no topic of a list was named.
 `tests/proxmox-host.sh` ran `scripts/proxmox-host.sh` in a Debian 13 container
 dressed as a fresh Proxmox VE 9 host, its enterprise repositories on, trixie's
 OpenSSH running, root's `authorized_keys` a link into `/etc/pve` and the node's
-name its address in `/etc/hosts`: 249 of 249. On 2026-12-15, before
-`ALERT_URL` could carry a user part, 240 of 240. Earlier that day, before
+name its address in `/etc/hosts`: 281 of 281. Earlier the same day, before
+the disks were watched, 249 of 249. On 2026-12-15, before `ALERT_URL` could
+carry a user part, 240 of 240. Earlier that day, before
 `--hdd`, 215 of 215, and before `--gpu auto`, 210 of 210, and on 2026-12-14,
 before the quiet hours' new holds and the refusal below, 201 of 201.
 
@@ -1069,6 +1070,27 @@ before the quiet hours' new holds and the refusal below, 201 of 201.
   `estate` and the password in base64, with the topic the secret `path`. The
   password was nowhere in the public file, and `--check` passed against the
   URL. A URL without a user part took the header and the secret away again.
+- With stand-ins for `smartctl`, `df`, `systemctl` and `apt-get`, and three
+  disks, `--check` failed smartd's file, smartd, `/usr/bin/mail`, root's
+  forward and `selfhost-disks`, passed a disk that passes, noted one asleep
+  without waking it and failed one that says it is failing. A run installed
+  `bsd-mailx`, wrote smartd's own file with every disk's daily short and
+  monthly long self-test and the drop-in that keeps `$smartd_opts`, started
+  smartd on it, enabled the timer and mailed root one test. A second run
+  changed nothing and mailed nothing, and `--check` passed each part. smartd
+  stopped and root's mail sent elsewhere each failed, and a run started
+  smartd again, writing nothing and mailing no test.
+- `selfhost-disks` mailed root at once when the HDD's pool reached 93%, the
+  pool in the subject, kept quiet within the day as it filled and reminded a
+  day on. The root filesystem past 85%, its inodes, the pool's metadata alone
+  and the pool gone were each told at once. A mail that failed exited 1 and
+  kept what was found, so the next run told it, and all well again was told
+  once, then not again.
+- The quiet hours held while a disk ran its self-test, naming it, and a disk
+  asleep was not asked, so nothing held.
+- `--quiet-hours` without `--sleep`, on a host that had never had the quiet
+  hours, ended at once without a word, as reading their missing settings
+  failed under `pipefail`. Fixed, it powers off, the default.
 
 - With no key for root it exited 1, naming `ssh-copy-id`, and wrote no policy.
   It had turned the enterprise repositories off, in deb822 files and a `.list`,
@@ -1219,7 +1241,9 @@ before the quiet hours' new holds and the refusal below, 201 of 201.
   No card was bound to `vfio-pci` by a real boot. No host slept, woke by its
   alarm or by a magic packet, or ran its cores on `schedutil`. No real radio
   was blocked, and no host booted with the radios' file. No HDD became a pool
-  on a Proxmox host, and Proxmox never read the storage added for it.
+  on a Proxmox host, and Proxmox never read the storage added for it. No
+  disk ran a self-test, and no mail went through postfix and
+  `proxmox-mail-forward` to a notification target.
   The files follow Proxmox's own writer (proxmox-section-config), which
   writes each property as a tab, its name and its value, in order of name.
 
