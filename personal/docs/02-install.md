@@ -24,7 +24,7 @@ rest of `.env` has working defaults, or is generated.
 | The day the ledger starts | its first run splits every whole purchase from that day on that is in a `Shared` category or tagged `#theirs`. Nothing earlier is touched | `HOUSEHOLD_SINCE` |
 | An age key pair made on your own machine, its private half kept there and in your password manager | required: `.env` goes into every archive encrypted to it, and the copy off the VM whole | `BACKUP_AGE_RECIPIENT` (docs/01-proxmox.md, section 3) |
 | An rclone remote whose key can write and list but not delete, or the decision to keep every archive on the host | the copy off the VM is the only one that outlives the host. `make validate` notes while there is none | `BACKUP_OFFBOX_REMOTE`, named in root's `rclone.conf` (docs/01-proxmox.md, section 3) |
-| An ntfy topic both of you subscribe to | a failed backup, push, drill, smoke test or mirror is reported there. With one subscriber, only they hear that the ledger stopped | `ALERT_URL` |
+| The Pi's own ntfy, its topics both of you subscribe to | a failed backup, push, drill, smoke test or mirror is reported to its `alerts` topic, and rent's notices to its `household` topic. With one subscriber, only they hear that the ledger stopped | `ALERT_URL` and `HOUSEHOLD_ALERT_URL`, which the gateway's `make ntfy` sets there and `make env-import` brings here (section 3) |
 
 The household job's own Authentik account is made when the ledger is set
 up, and docs/06-household.md, section 3, describes it.

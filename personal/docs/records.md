@@ -1052,10 +1052,37 @@ Not run: Up itself (docs/gaps.md, item 38). `household.sh`'s fetch and
 account (docs/gaps.md, item 5). Quadlet's render of the stack, which wants
 the hosts' Podman 5.4.2.
 
-### The rent book (2026-12-21)
+### The rent book (2026-12-22)
 
-The job's `rent` command and `scripts/rent.sh` (docs/06-household.md,
-section 13), under root's Podman 4.9.3 with actual-server 26.12.0.
+Each notice's body written twice, without amounts and with them, and
+`scripts/rent.sh` choosing the URL and the body (docs/06-household.md,
+section 13), on this host's Node 22.
+
+- `rentbook.test.mjs`: 20 of 20, the new case pairing each plain body and
+  full body under one key and title. `rent.test.mjs`: 11 of 11, a notice's
+  title and plain body holding no amount, payee or reference, and its full
+  body the amounts. The whole tree passed 95 of 95 in 131 s.
+- `scripts/rent.sh`, with a stub `household.sh`, against a stand-in for
+  ntfy on a loopback port, both names resolved there by curl's own
+  configuration. With `HOUSEHOLD_RENT_ALERT_AMOUNTS` empty, a
+  `HOUSEHOLD_ALERT_URL` under `DOMAIN` with a user part took both notices
+  with their amounts and a Basic header, and an `ALERT_URL` elsewhere,
+  with `HOUSEHOLD_ALERT_URL` empty, took the plain bodies. `true` sent the
+  amounts elsewhere, and `false` kept them from the URL under `DOMAIN`.
+  With both URLs empty it said so and exited 0. A `rent.json` with no full
+  body failed with exit 1 when the URL was under `DOMAIN`, naming the
+  commits, and was sent plain elsewhere.
+- `validate.sh`, given planted values by `tests/validate.sh --env`, failed
+  `HOUSEHOLD_RENT_ALERT_AMOUNTS=yes` and an `ftp:` `HOUSEHOLD_ALERT_URL`,
+  each by name. It noted notices sent to another service's URL, plain by
+  default and with amounts while `true`.
+
+Not run: the job in its built image, and `scripts/rent.sh` against the Pi's
+own ntfy rather than a stand-in.
+
+On 2026-12-21, the job's `rent` command and `scripts/rent.sh`, under root's
+Podman 4.9.3 with actual-server 26.12.0, before a notice carried both
+bodies:
 
 - `tools/household/test/rentbook.test.mjs`, the arithmetic, cards and
   notices with no server: 19 of 19. `rent.test.mjs`, the job against two

@@ -546,14 +546,45 @@ outside what a gateway that is not the default route can observe: see
 
 ## Being told when something fails
 
-Set `ALERT_URL` in `.env` and re-run `sudo ./scripts/schedule.sh`. An ntfy
-topic works as a bare URL:
+The Pi runs its own ntfy, at `https://ntfy.<domain>`, reached from home and
+over the VPN alone (`chain-internal`), and every alert goes there. The
+install's ntfy step, which `make reload` repeats, makes its two passwords and
+points an empty `ALERT_URL` and `HOUSEHOLD_ALERT_URL` at it:
 
 ```bash
-# the topic IS the credential: generate one, do not name it after the house
-printf 'ALERT_URL=https://ntfy.sh/%s\n' "$(openssl rand -hex 12)" >> .env
+make ntfy              # "made NTFY_PASSWORD", "pointed ALERT_URL at the Pi's ntfy, topic alerts"
 sudo ./scripts/schedule.sh
 ```
+
+It keeps two accounts and two topics, and nobody signs up. `estate` publishes,
+by `NTFY_PASSWORD`, which each URL carries in its user part:
+`https://estate:<NTFY_PASSWORD>@ntfy.<domain>/alerts`. `reader` reads, by
+`NTFY_READER_PASSWORD`, which each phone signs in with. Neither may do the
+other's part. `alerts` is the operator's, every failure below. `household` is
+both partners', for the personal VM's notices, such as rent's
+(personal/docs/06-household.md, section 13). A URL that is already another
+service's, such as an `https://ntfy.sh/<topic>` from before, is left as it
+is, and `make validate` notes that what it is sent leaves the house: empty it
+and run `make ntfy` to move it here.
+
+Each VM and the Proxmox host send to the same URL, so carry it to them once
+it changes:
+
+```bash
+ssh <pi> 'cd /opt/selfhost/gateway && make vm-env VM=media' |
+  ssh <vm> 'cd /opt/selfhost/media && make env-import'      # then make reload there, for each VM
+```
+
+and run `scripts/proxmox-host.sh` again with it ([08-proxmox.md](08-proxmox.md)
+§9). Then, on each phone, install the ntfy app, add the server
+`https://ntfy.<domain>` with the user `reader` and `NTFY_READER_PASSWORD`, and
+subscribe to `alerts`, `household` or both. Away from home a phone reaches the
+Pi over the VPN alone, which connects by itself once the phone is set up as
+[02-networking.md](02-networking.md) says, under "Connecting by itself away
+from home". An iPhone is woken through
+`NTFY_UPSTREAM`, ntfy.sh by default, which is told a message's ID and a hash
+of its topic's URL, never its title or text. The app then fetches the message
+from the Pi itself. Android's app holds its own connection to the Pi instead.
 
 That installs `gateway-alert@.service` and puts `OnFailure=` on the nightly
 backup, the weekly restore drill and the daily smoke test. It does the same for
@@ -585,14 +616,16 @@ sudo systemctl start gateway-alert@gateway-backup.service   # should notify
 ```
 
 **What it cannot tell you** is that the Pi is off, or that its internet is down:
-a failure notification needs the failing host well enough to send it, and Uptime
-Kuma runs on the Pi. The standby covers the first of those. It alerts from its
-own `ALERT_URL`, a different ntfy topic, when it has held `DNS_VIP` for five to
-ten minutes ([07-standby.md](07-standby.md)). The reverse holds while the
-standby sync is configured: a dead standby fails it, and this Pi reports that
-about 30 minutes in. A WAN outage is silence to both, and so is a power cut that
-takes both boxes. Silence looks like success. The heartbeat below turns that
-silence into an alert, raised outside the house.
+a failure notification needs the failing host well enough to send it, and both
+Uptime Kuma and ntfy run on the Pi. The standby covers the first of those. It
+alerts from its own `ALERT_URL`, a topic on a service outside the house, which
+`make validate` there holds it to, when it has held `DNS_VIP` for five to ten
+minutes ([07-standby.md](07-standby.md)). The reverse holds while the standby
+sync is configured: a dead standby fails it, and this Pi reports that about 30
+minutes in. A WAN outage is silence to both, and so is a power cut that takes
+both boxes, or an ntfy that has stopped. Silence looks like success. The
+heartbeat below turns that silence into an alert, raised outside the house, and
+it fails while ntfy does not answer.
 
 ### Being told when the Pi goes quiet
 

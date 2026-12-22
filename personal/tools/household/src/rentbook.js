@@ -271,7 +271,7 @@ export const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 /**
  * Today's notices for the household's phones. Without amounts, none names
- * one or a payee, as ALERT_URL is a third party's.
+ * one or a payee, for a URL that is a third party's.
  * @param {Book} book
  * @param {object} options
  * @param {number} options.remind days before the next payment is due to begin reminding. The day before
@@ -329,6 +329,30 @@ export function notices(book, { remind, amounts, funds = null, other = null }) {
       body: amounts ? `The non-rent account owes ${money(other.balance)}.` : 'The non-rent account owes money.' });
   }
   return out;
+}
+
+/**
+ * @typedef {Notice & {full: string}} Written a notice as rent.json holds it: body without amounts, full with them
+ */
+
+/**
+ * Today's notices as rent.json holds them, each body twice: without amounts
+ * and with them. scripts/rent.sh, which knows where it sends, chooses, so
+ * the household's own ntfy is told amounts and a third party is not.
+ * @param {Book} book
+ * @param {object} options as notices() takes them, but for amounts
+ * @param {number} options.remind
+ * @param {{name: string, balance: number}|null} [options.funds]
+ * @param {Book|null} [options.other]
+ * @returns {Written[]}
+ */
+export function bothBodies(book, { remind, funds = null, other = null }) {
+  const plain = notices(book, { remind, amounts: false, funds, other });
+  const full = notices(book, { remind, amounts: true, funds, other });
+  if (plain.length !== full.length || plain.some((n, i) => n.key !== full[i].key || n.title !== full[i].title)) {
+    throw new Error('a notice\'s key or title depends on its amounts, so the two bodies cannot be paired');
+  }
+  return plain.map((n, i) => ({ ...n, full: full[i].body }));
 }
 
 const owedText = (cents) => (cents < 0 ? `${money(-cents)} in credit` : money(cents));

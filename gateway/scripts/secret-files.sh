@@ -1,22 +1,22 @@
 #!/usr/bin/env bash
-# Writes the secrets Authentik, its Postgres and Traefik read from files rather
-# than from their environment, which container inspect hands to whatever reads
-# Podman's API through a proxy: Traefik's provider, Vector and Dozzle, and
-# so Traefik, which faces the internet (the estate's docs/secrets.md). From
+# Writes the secrets Authentik, its Postgres, Traefik and ntfy read from files
+# rather than from their environment, which container inspect hands to whatever
+# reads Podman's API through a proxy: Traefik's provider, Vector and Dozzle,
+# and so Traefik, which faces the internet (the estate's docs/secrets.md). From
 # .env, which stays their source: a directory per consumer, owned by root and
 # readable by that container's own group alone, bound whole at /run/secrets,
 # since a file bind would pin the inode a rename replaces. Each file is
 # rewritten by a rename, and only when it differs, so a run that changes
-# nothing prints nothing. Authentik's image runs as 1000, which on Raspberry
-# Pi OS is also the first login account's group, the account that holds .env.
+# nothing prints nothing. Authentik's image runs as 1000, which on Raspberry Pi
+# OS is also the first login account's group, the account that holds .env.
 # Rotating one is docs/secrets.md.
 #
-# Run by host-prep.sh and by everything else that starts one of the four: the
+# Run by host-prep.sh and by everything else that starts one of the five: the
 # stack step, make up, render, restart and update, the restore, and the
-# reinstall's backup. Without its directory the container is not created at all,
-# since Podman refuses a bind whose source is missing, and makes no empty one in
-# its place. On a file older than .env, Authentik and Traefik start on the value
-# .env used to hold.
+# reinstall's backup. Without its directory the container is not created at
+# all, since Podman refuses a bind whose source is missing, and makes no empty
+# one in its place. On a file older than .env, Authentik, Traefik and ntfy
+# start on the value .env used to hold.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -36,7 +36,8 @@ root = sys.argv[1]
 # directory, its group, and each file in it with the .env key it holds.
 layout = [("authentik", 1000, [("secret_key", "AUTHENTIK_SECRET_KEY"), ("pg_pass", "PG_PASS")]),
           ("postgres", 70, [("pg_pass", "PG_PASS")]),
-          ("traefik", 0, [("cf_dns_api_token", "CF_DNS_API_TOKEN")])]
+          ("traefik", 0, [("cf_dns_api_token", "CF_DNS_API_TOKEN")]),
+          ("ntfy", 2586, [("estate", "NTFY_PASSWORD"), ("reader", "NTFY_READER_PASSWORD")])]
 for folder, gid, files in layout:
     path = os.path.join(root, folder)
     os.makedirs(path, exist_ok=True)

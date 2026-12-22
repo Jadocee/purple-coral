@@ -25,8 +25,8 @@
 # - The daily update job's notice of pending updates, which pveupdate sends
 #   by default only from a host with a subscription.
 # - With ALERT_URL, a webhook target that sends every notification there,
-#   the topic or path kept in the secrets only root reads. Without it, a
-#   target written before stays as it is.
+#   the topic or path and any password kept in the secrets only root reads.
+#   Without it, a target written before stays as it is.
 # - The estate's SSH policy, with root's logins by key alone, written only
 #   while root's authorized_keys holds a key it takes, and taken back if
 #   sshd -t refuses it.
@@ -132,13 +132,19 @@ MATCHER=selfhost-alert-every
 export DEBIAN_FRONTEND=noninteractive
 
 # Proxmox's webhook takes a URL of https://<host>, then anything, so the
-# path, which holds an ntfy topic or a token, becomes the secret.
-alert_base="" alert_path=""
+# path, which holds an ntfy topic or a token, becomes a secret. So does a
+# user part, which the Pi's own ntfy signs in by: Proxmox sends it as a Basic
+# Authorization header made from the secret, by printf and base64 on a pipe,
+# never in an argument.
+alert_base="" alert_path="" alert_auth=""
 if [[ -n "${ALERT_URL:-}" ]]; then
-  [[ "${ALERT_URL}" =~ ^(https://[^/@?#[:space:]]+)/([^[:space:]]+)$ ]] ||
-    { echo "ALERT_URL is not https://<host>/<topic or path>, the form Proxmox's webhook takes. Nothing was changed." >&2; exit 1; }
-  alert_base="${BASH_REMATCH[1]}"
-  alert_path="${BASH_REMATCH[2]}"
+  [[ "${ALERT_URL}" =~ ^https://(([^/@?#:[:space:]]*):([^/@?#[:space:]]*)@)?([^/@?#[:space:]]+)/([^[:space:]]+)$ ]] ||
+    { echo "ALERT_URL is not https://[<user>:<password>@]<host>/<topic or path>, the form Proxmox's webhook takes. Nothing was changed." >&2; exit 1; }
+  alert_base="https://${BASH_REMATCH[4]}"
+  alert_path="${BASH_REMATCH[5]}"
+  if [[ -n "${BASH_REMATCH[1]}" ]]; then
+    alert_auth="$(printf '%s:%s' "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}" | base64 -w0)"
+  fi
 fi
 
 failed=0
@@ -458,6 +464,7 @@ notify_text() {
   printf 'webhook: %s\n' "${TARGET}"
   printf '\tbody %s\n' "$(b64 '{{ message }}')"
   printf '\tcomment Written by gateway/scripts/proxmox-host.sh: ALERT_URL\n'
+  [[ -z "${alert_auth}" ]] || printf '\theader name=Authorization,value=%s\n' "$(b64 'Basic {{ secrets.auth }}')"
   printf '\theader name=Title,value=%s\n' "$(b64 '{{ title }}')"
   printf '\tmethod post\n'
   printf '\turl %s/{{ secrets.path }}\n\n' "${alert_base}"
@@ -471,7 +478,9 @@ priv_text() {
   local rest
   rest="$(without_ours "${NOTIFY_PRIV}")"
   [[ -z "${rest}" ]] || printf '%s\n\n' "${rest}"
-  printf 'webhook: %s\n\tsecret name=path,value=%s\n' "${TARGET}" "$(b64 "${alert_path}")"
+  printf 'webhook: %s\n' "${TARGET}"
+  [[ -z "${alert_auth}" ]] || printf '\tsecret name=auth,value=%s\n' "$(b64 "${alert_auth}")"
+  printf '\tsecret name=path,value=%s\n' "$(b64 "${alert_path}")"
 }
 
 dc_notify() { grep -qE '^notify:[[:space:]]*([^[:space:]]*,)?package-updates=always(,|[[:space:]]*$)' "${DCCFG}" 2>/dev/null; }

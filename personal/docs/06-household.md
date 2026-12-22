@@ -60,7 +60,7 @@ With `HOUSEHOLD_MIRROR=true`, `personal-household.timer` runs the mirror
 every 15 minutes, with Up's feed first while `HOUSEHOLD_UP=true`, and
 reports a failure to `ALERT_URL`. With `HOUSEHOLD_RENT=true`,
 `personal-rent.timer` keeps the rent book each morning and sends its
-notices there.
+notices to `HOUSEHOLD_ALERT_URL`, or to `ALERT_URL` while it is empty.
 
 ## 1. The model
 
@@ -418,8 +418,12 @@ elsewhere stays right. The gaps are deliberate.
 ## 8. When the mirror alerts
 
 `personal-alert@.service` reports that `personal-household.service` failed,
-never why (scripts/alert.sh), to `ALERT_URL`. Both partners should subscribe
-to its ntfy topic, or only the operator hears that the ledger stopped. It
+never why (scripts/alert.sh), to `ALERT_URL`, the Pi's own ntfy's `alerts`
+topic once the gateway's `make ntfy` has pointed it there. Both partners
+should subscribe to it, or only the operator hears that the ledger stopped.
+Each phone signs in to `https://ntfy.<domain>` as `reader`, with the
+gateway's `NTFY_READER_PASSWORD` (the gateway's docs/01-install.md, Being
+told when something fails). It
 holds a first failure, which is most often Actual being recreated under the
 job by `make update`, reports the second in a row, and then reminds hourly
 until a run succeeds. The reason is in the journal, and in what the job
@@ -763,8 +767,8 @@ wherever a bank's file or Up's feed leaves it. Each morning it keeps:
   to catch up while rent is behind. The history lists the statement and each
   charge and payment since, newest first, with what was owed after each and
   how far rent was then paid.
-- **The day's notices**, which `scripts/rent.sh` sends to `ALERT_URL`, each
-  once.
+- **The day's notices**, which `scripts/rent.sh` sends to
+  `HOUSEHOLD_ALERT_URL`, or `ALERT_URL` while it is empty, each once.
 
 The job owns both cards, and the next run puts back any edit to either. A
 card of your own on the page is left alone.
@@ -834,9 +838,10 @@ it carries.
   ahead of the landlord's.
 
 **The notices.** `personal-rent.timer` runs the book each morning between
-08:15 and 08:30 in `TZ`. Then `scripts/rent.sh` sends `ALERT_URL` each of
-the day's notices it has not sent before. Subscribe both phones to its
-topic, as in section 8.
+08:15 and 08:30 in `TZ`. Then `scripts/rent.sh` sends each of the day's
+notices it has not sent before to `HOUSEHOLD_ALERT_URL`, the Pi's own
+ntfy's `household` topic, or to `ALERT_URL` while it is empty. Subscribe
+both phones to that topic, as in section 8.
 
 | Notice | When | ntfy priority |
 |---|---|---|
@@ -848,11 +853,14 @@ topic, as in section 8.
 | `Rent: funds low` | once for each payment due, from its first reminder on, while the funds hold less than the usual payment | high |
 | `Non-rent account owing` | once a week while the second account owes | default |
 
-While `HOUSEHOLD_RENT_ALERT_AMOUNTS=false`, no notice names an amount or an
-account: `ALERT_URL` is a third party's service, and a notice shows on a
-locked phone. The cards in Actual hold the amounts. `scripts/rent.sh` sends
-only from a `rent.json` the job wrote that day, and keeps the key of each
-notice it sent in `/var/lib/personal-rent/sent.json` for 400 days.
+A notice names amounts and the account rent is paid from only when it goes
+to the household's own ntfy, a URL under `DOMAIN`, which keeps them in the
+house. To another service's URL, such as ntfy.sh, it names neither, and the
+cards in Actual hold them. `HOUSEHOLD_RENT_ALERT_AMOUNTS` overrides that:
+`true` sends them to any URL, and `false` to none, as a notice shows on a
+locked phone. `scripts/rent.sh` sends only from a `rent.json` the job wrote
+that day, and keeps the key of each notice it sent in
+`/var/lib/personal-rent/sent.json` for 400 days.
 
 **A new statement.** Set `HOUSEHOLD_RENT_STATEMENT` and
 `HOUSEHOLD_RENT_OWING` from each one. When the rent changes, set
@@ -875,7 +883,7 @@ timer runs daily. The reason is in
 | `the rent budget has no open account named ..., which HOUSEHOLD_RENT_FUNDS lists` | an account was renamed or closed. The page is written all the same | correct `HOUSEHOLD_RENT_FUNDS` |
 | `the statement is ... days old: ...` (note) | 120 days or more since the statement | set both values from the next one |
 | `rent.json is not today's, so no rent notice is sent: ...` (note) | the job failed before writing it | the journal says why |
-| `ALERT_URL did not take a rent notice: curl ended ..., with the answer ...` | ntfy refused it or was out of reach | check the topic's URL. The next run sends that day's notices |
+| `the URL did not take a rent notice: curl ended ..., with the answer ...` | ntfy refused it or was out of reach. An answer of 401 or 403 is a password changed on the Pi and not yet carried here | check the URL. Carry the gateway's values again with `make env-import` (docs/02-install.md, section 3). The next run sends that day's notices |
 | `rent.json holds a notice this script does not send: ...` | the job's image and `scripts/rent.sh` are from different commits | `make household`, which builds the job from this checkout |
 
 **What it holds.** The book reads the budget rent is paid from with the

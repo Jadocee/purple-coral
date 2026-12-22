@@ -170,6 +170,14 @@ monitors:
     # Its own address, as its host check admits it (HOMEPAGE_ALLOWED_HOSTS).
     url: http://homepage:3000/api/healthcheck
     routers: [homepage]
+  # Where every alert goes once ALERT_URL is it, Kuma's own included, so a
+  # notification of its being down could only come from elsewhere: the
+  # heartbeat asks it too, and pages from outside the house.
+  ntfy:
+    name: ntfy
+    group: gateway
+    url: http://ntfy:8080/v1/health
+    routers: [ntfy]
   # The page a guest's route shows while the guest does not answer, which
   # also asks the Pi to wake the Proxmox host (docs/08-proxmox.md §14), at the
   # address Traefik's waker service dials. Its one route is the host's

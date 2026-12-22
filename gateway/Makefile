@@ -7,7 +7,7 @@ STACK := ../tools/stack.sh .
         backup-push backup-verify check-tags cache-report schedule adguard adguard-filters vacuum-report smoke client-env \
         inventory inventory-baseline wan vm-env \
         ban unban decisions crowdsec crowdsec-enrol dmz bouncer clean invite authentik-password wg-easy-totp monitors \
-        failover handover reclaim failover-status standby-sync geo secret-files pg-upgrade renovate-key nametag nutrition wake
+        failover handover reclaim failover-status standby-sync geo secret-files pg-upgrade renovate-key nametag nutrition wake ntfy
 
 help:
 	@grep -E '^[a-z-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
@@ -131,6 +131,9 @@ inventory: ## Who is on the LAN, what it grants them, and what has appeared sinc
 
 inventory-baseline: ## Record the current LAN membership as the baseline (FORCE=1 records it with a source down)
 	@sudo ./scripts/lan-inventory.sh --baseline $(if $(filter 1,$(FORCE)),--force)
+
+ntfy: ## The Pi's ntfy: its passwords where .env holds none, and ALERT_URL and HOUSEHOLD_ALERT_URL pointed at it where each is empty
+	@./scripts/setup.sh --only ntfy
 
 dozzle-pair: ## Make the pair Dozzle and its agents authenticate with, where .env holds none (RENEW=1 replaces it)
 	@./scripts/dozzle-pair.sh $(if $(filter 1,$(RENEW)),--renew)

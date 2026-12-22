@@ -267,6 +267,47 @@ A test over the home Wi-Fi proves nothing. The phone then dials the WAN address
 from inside, which only works through the router's NAT loopback
 (docs/01-install.md, "`WG_HOST` is in the public zone").
 
+### Connecting by itself away from home
+
+A peer's tunnel is full, `0.0.0.0/0`, and resolves through `${PI_LAN_IP}`, so
+away from home all a phone does passes through the Pi, the household's own
+names among them: ntfy's alerts, Jellyfin and the rest. So each phone turns
+its tunnel on by itself on any network but the home Wi-Fi, and off again at
+home, where it would dial the WAN address from inside, which works only
+through the router's NAT loopback.
+
+**iPhone and iPad.** The WireGuard app does this itself, by On-Demand:
+
+1. In the app, select the tunnel, then **Edit**.
+2. Under **On-Demand Activation**, turn on **Cellular** and **Wi-Fi**.
+3. Under Wi-Fi, choose **Except these SSIDs** and add the name of each home
+   Wi-Fi the household's own devices join. Leave out the guests' and the
+   IoT network's, which do not reach the LAN.
+4. Save, and allow the VPN configuration when iOS asks.
+
+The tunnel then comes up on mobile data and on any other Wi-Fi, and goes down
+on the home Wi-Fi. Turning the tunnel off in the app turns On-Demand off with
+it, so turn it back on there rather than leave it off.
+
+**Android.** WireGuard's own app has no rule by network, so use one of these:
+
+- **WG Tunnel**, an open-source WireGuard client on F-Droid and Google Play,
+  which imports the same QR code. Its auto-tunnel brings the tunnel up on
+  mobile data and on any Wi-Fi not marked trusted: turn both on, mark each
+  home Wi-Fi's name trusted, as on the iPhone, and start the auto-tunnel.
+  Android tells an app a Wi-Fi's name only with the location permission and
+  location turned on, so it asks for both.
+- **Android's Always-on VPN**, under **Settings**, **Network and internet**,
+  **VPN**, the app's gear, with WireGuard's own app. It keeps the tunnel up
+  everywhere, home included, where it then depends on the router's NAT
+  loopback (docs/01-install.md, "`WG_HOST` is in the public zone"). Use it
+  only where that works, and leave **Block connections without VPN** off, or
+  the phone loses the internet whenever the Pi is down.
+
+**Check it.** On mobile data the app shows the tunnel up within seconds, and
+`https://ntfy.${DOMAIN}` opens. On the home Wi-Fi it shows the tunnel down,
+and the same page opens from the LAN.
+
 ### When a peer away from home does not connect
 
 | What shows | Cause | The fix |
@@ -290,7 +331,7 @@ its way to Traefik.
 | Chain | Reachable from | For |
 |---|---|---|
 | `chain-recovery` | the LAN alone (`home-only`), and not the VMs, which `recovery-refused` answers 418 | the recovery tools, which must work while Authentik is down |
-| `chain-internal` | LAN and WireGuard (`lan-only`) | Seerr, the DMZ website |
+| `chain-internal` | LAN and WireGuard (`lan-only`) | Seerr, ntfy, the DMZ website |
 | `chain-internal-sameorigin` | as `chain-internal` | Jellyfin, whose sign-in frames its own page |
 | `chain-authenticated` | LAN and WireGuard, after Authentik | the DMZ API |
 | `chain-identity` | LAN and WireGuard | Authentik itself |

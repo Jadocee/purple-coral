@@ -19,7 +19,7 @@ import * as log from './log.js';
 import { api, openBudget, query, saveSchedule, sync } from './actual.js';
 import { PREFIX } from './ledger.js';
 import { today as todayHere } from './config.js';
-import { HISTORY, OVERVIEW, dateOf, dayOf, historyCard, notices, overview, plural, rentBook } from './rentbook.js';
+import { HISTORY, OVERVIEW, bothBodies, dateOf, dayOf, historyCard, overview, plural, rentBook } from './rentbook.js';
 
 /** The schedule the job keeps, by its name. */
 export const SCHEDULE = 'Rent due';
@@ -215,7 +215,7 @@ export async function rent(config, { show, dryRun }) {
 
   const card = overview(book, { history: payments, funds, other });
   const history = historyCard(book);
-  const said = notices(book, { remind: r.remind, amounts: r.amounts, funds, other });
+  const said = bothBodies(book, { remind: r.remind, funds, other });
   if (!dryRun) {
     if (writeBook(config.dataDir, { today, paidTo: book.paidTo, ahead: book.ahead, due: book.due, notices: said })) {
       log.set(`wrote ${FILE}, with ${plural(said.length, 'notice')} for today`);

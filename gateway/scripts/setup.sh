@@ -20,10 +20,11 @@
 #                                      and move wg-easy's peers to WG_SUBNET
 #
 # A reload is the same order with the install-only steps left out: it never
-# writes .env, skips the preflight and the blocklists, though not the robot
-# vacuum's AdGuard rules, which follow .env, and runs the firewall step only
-# when what it would install differs from what is loaded. Changing a value
-# after the install is otherwise the same as installing it.
+# makes .env, though the sso and ntfy steps fill the keys it lacks. It skips
+# the preflight and the blocklists, though not the robot vacuum's AdGuard
+# rules, which follow .env, and runs the firewall step only when what it would
+# install differs from what is loaded. Changing a value after the install is
+# otherwise the same as installing it.
 #
 # Steps needing root call sudo themselves, so run this as the user who owns
 # the checkout rather than as root.
@@ -44,6 +45,7 @@ STEPS=(
   "packages|yes|Podman and Debian's other packages at their floors (../tools/host-packages.sh)"
   "env|no|Create .env: its secrets generated, its LAN and zone read from this host, and on a terminal the rest asked for"
   "sso|no|Each VM's seed, and every OpenID client's secret derived from it, where .env holds none (../tools/sso-secret.py)"
+  "ntfy|no|The Pi's ntfy: its two passwords where .env holds none, and ALERT_URL and HOUSEHOLD_ALERT_URL pointed at it where each is empty (scripts/ntfy-setup.sh)"
   "preflight|no|Check the tools, a 64-bit host, and that .env is private and describes this LAN"
   "validate|no|Check .env and what it makes, printing only what fails (scripts/validate.sh --install)"
   "host|yes|Networks, volumes, sysctls, Podman's settings and socket, the OS baseline (scripts/host-prep.sh)"
@@ -523,6 +525,34 @@ SEED
   fi
 }
 
+# The Pi's own ntfy, where every alert goes (docs/01-install.md, Being told
+# when something fails). Its passwords before preflight and validate, which
+# require them, and in make reload, so an install from before ntfy gains
+# them there.
+step_ntfy() {
+  if [[ ${DRY_RUN} -eq 1 ]]; then
+    echo "    would make the ntfy passwords .env lacks, and point an empty ALERT_URL and HOUSEHOLD_ALERT_URL at the Pi's ntfy"
+    return 0
+  fi
+  local said
+  said="$(./scripts/ntfy-setup.sh)" || return 1
+  if [[ -z "${said}" ]]; then
+    echo "    the ntfy passwords are in .env, and ALERT_URL and HOUSEHOLD_ALERT_URL are as they were"
+    return 0
+  fi
+  sed 's/^/    /' <<<"${said}"
+  if grep -q '^pointed' <<<"${said}"; then
+    cat <<'MOVED'
+    Every VM reads the new URLs by this Pi's make vm-env piped into its make
+    env-import, then make reload there. The Proxmox host's notifications move
+    when gateway/scripts/proxmox-host.sh runs there again (docs/08-proxmox.md
+    §9). Each phone signs in to https://ntfy.<domain> as reader, with
+    NTFY_READER_PASSWORD, and subscribes to alerts, household or both
+    (docs/01-install.md, Being told when something fails).
+MOVED
+  fi
+}
+
 step_preflight() {
   local missing=0 tool
   env_private || return 1
@@ -697,7 +727,7 @@ step_vpn() {
 # 'make restart': read what its files held just before this 'up', provided
 # nothing rewrote them after it started. Otherwise what it read is not known,
 # and it is restarted. Each tree is named after the service that reads it.
-READERS=(traefik squid vector crowdsec)
+READERS=(traefik squid vector crowdsec ntfy)
 READ_RECORD="${ROOT}/config/rendered/.readers"
 # Each file a service mounts from config/static, as service|path under it.
 # Read at the service's start like a render, and no up restarts it for a
@@ -716,6 +746,7 @@ STATIC_READS=(
   "dozzle-socket-proxy|socket-proxy/dozzle.cfg"
   "dozzle|dozzle/dozzle.yml"
   "homepage|homepage/purplecoral-header.jpg"
+  "ntfy|ntfy/start.sh"
   "unbound|unbound/unbound.conf"
   "waker|waker/waking.html"
   "waker|waker/cgi-bin/wake"
@@ -1061,6 +1092,10 @@ Reload complete. What .env also names, and no script here can change:
               needs the router's reservation, outside its DHCP pool
   Uptime Kuma UPTIME_KUMA_PASSWORD: the admin account's password, changed
               in Kuma's settings too, or the monitors step is refused
+  ntfy        NTFY_PASSWORD, which the ntfy step put in ALERT_URL and
+              HOUSEHOLD_ALERT_URL: each VM's make vm-env and env-import,
+              then its make reload, and scripts/proxmox-host.sh on the
+              Proxmox host again. NTFY_READER_PASSWORD: each phone's sign-in
   Devices     DMZ hosts after a changed DMZ_PI_IP or PI_LAN_IP. WireGuard peers
               after a changed WG_HOST, WG_PORT, PI_LAN_IP or WG_SUBNET, which the
               vpn step lists above. An administrator's own device, given an

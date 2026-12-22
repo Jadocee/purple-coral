@@ -115,7 +115,7 @@ fw_values="$(firewall_values)" ||
   fw_values="firewall_values in scripts/lib.sh did not run: LAN_IF, PI_LAN_IP, ADMIN_SUBNET and DNS_SERVERS were NOT checked"
 values="$(FIREWALL_VALUES="${fw_values}" KNOWN_PROFILES="${KNOWN_PROFILES}" RUN_ONLY_PROFILES="${RUN_ONLY_PROFILES}" \
           PERSONAL_RANGE="${PERSONAL_RANGE}" REPO="${ROOT}" STACK_TOOLS="${STACK_TOOLS}" python3 -B - .env <<'VALUES'
-import datetime, ipaddress, os, re, sys
+import datetime, ipaddress, os, re, sys, urllib.parse
 
 env = {}
 for raw in open(sys.argv[1]):
@@ -483,12 +483,20 @@ if rent == "true":
     if not h("TOKEN"):
         note("HOUSEHOLD_RENT is true and HOUSEHOLD_TOKEN is empty: make household makes the job's session, which the"
              " rent book signs in with (docs/06-household.md, section 3)")
-    if not env.get("ALERT_URL"):
-        note("HOUSEHOLD_RENT is true and ALERT_URL is empty: the rent book keeps its schedule and page in Actual, and"
-             " sends no notice")
-    if h("RENT_ALERT_AMOUNTS") == "true":
-        note("HOUSEHOLD_RENT_ALERT_AMOUNTS is true: each rent notice carries amounts and an account's name to"
-             " ALERT_URL's service")
+    if not env.get("HOUSEHOLD_ALERT_URL") and not env.get("ALERT_URL"):
+        note("HOUSEHOLD_RENT is true, and HOUSEHOLD_ALERT_URL and ALERT_URL are empty: the rent book keeps its schedule"
+             " and page in Actual, and sends no notice")
+    notice_url = env.get("HOUSEHOLD_ALERT_URL") or env.get("ALERT_URL", "")
+    notice_host = (urllib.parse.urlsplit(notice_url).hostname or "").lower()
+    domain = env.get("DOMAIN", "").lower()
+    if notice_url and h("RENT_ALERT_AMOUNTS") != "false" and not (
+            domain and (notice_host == domain or notice_host.endswith("." + domain))):
+        if h("RENT_ALERT_AMOUNTS") == "true":
+            note("HOUSEHOLD_RENT_ALERT_AMOUNTS is true and the rent notices go to another service's URL, which is told"
+                 " each amount and an account's name")
+        else:
+            note("the rent notices go to another service's URL, so they carry no amount: the Pi's own ntfy is told"
+                 " them (the gateway's make ntfy, then make vm-env VM=personal | make env-import)")
 rent_budget = h("RENT_BUDGET") or "A"
 if rent_budget not in ("A", "B", "JOINT"):
     fail(f"HOUSEHOLD_RENT_BUDGET={rent_budget!r} is not A, B or JOINT")
@@ -547,8 +555,8 @@ if any(not x for x in funds):
     fail("HOUSEHOLD_RENT_FUNDS has an empty name between commas")
 if len(set(funds)) != len(funds):
     fail("HOUSEHOLD_RENT_FUNDS names an account twice")
-if (h("RENT_ALERT_AMOUNTS") or "false") not in ("true", "false"):
-    fail("HOUSEHOLD_RENT_ALERT_AMOUNTS must be true or false")
+if h("RENT_ALERT_AMOUNTS") not in ("", "true", "false"):
+    fail("HOUSEHOLD_RENT_ALERT_AMOUNTS must be empty, true or false")
 
 # --- backups --------------------------------------------------------------------
 # A post-quantum age recipient, checked to its checksum, as a mistyped one
@@ -573,9 +581,10 @@ if remote:
 else:
     note("BACKUP_OFFBOX_REMOTE is empty, so no archive leaves this VM: the loss of the host takes the budgets and"
          " every backup of them. That is the operator's decision to make (docs/05-operations.md, Backups), not a default to forget")
-alert = env.get("ALERT_URL", "")
-if alert and not re.fullmatch(r"https?://[^\s\"\\]+", alert):
-    fail("ALERT_URL must be an http(s) URL, such as https://ntfy.sh/<topic>")
+for key in ("ALERT_URL", "HOUSEHOLD_ALERT_URL"):
+    alert = env.get(key, "")
+    if alert and not re.fullmatch(r"https?://[^\s\"\\]+", alert):
+        fail(key + " must be an http(s) URL, such as https://ntfy.sh/<topic>")
 
 # --- openGym ------------------------------------------------------------------
 # Its account IDs are 12 random bytes in base64url (api/server.js).

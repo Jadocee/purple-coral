@@ -8398,19 +8398,73 @@ elif ((INSTALL == 0)); then
 fi
 
 # ---------------------------------------------------------------------------
-# ALERT_URL usually carries its own credential: an ntfy topic is the password,
-# and a token in a query string is one too. Over http that is readable by
-# anything on the path, and the alert exists precisely for moments when the
-# network is not behaving.
+# The Pi's own ntfy, and the URLs that reach it (docs/decisions.md, Alerts go
+# to the Pi's own ntfy). Both passwords are needed at its every start, as the
+# files secret-files.sh writes, and make ntfy makes them. A URL to it signs
+# in as estate, in its user part, by NTFY_PASSWORD, at its own topic: a
+# password left from before a change is refused, and its alerts go nowhere.
+# Every URL is https: elsewhere an ntfy topic is the password, and a token in
+# a query string is one too. Over http either is readable by anything on the
+# path, and the alert exists precisely for moments when the network is not
+# behaving. A credential in a query is refused even so: Traefik's access log
+# keeps the query whole, and another service's may too.
 # ---------------------------------------------------------------------------
-if [[ -n "${ALERT_URL:-}" ]]; then
-  case "${ALERT_URL}" in
-    https://*) pass "ALERT_URL is https" ;;
-    *) bad "ALERT_URL is not https: it usually carries a topic or token, which"
-       printf '      would be sent in clear\n' ;;
-  esac
+if ! ntfy_out="$(DOMAIN="${DOMAIN:-}" NTFY_PASSWORD="${NTFY_PASSWORD:-}" \
+                 NTFY_READER_PASSWORD="${NTFY_READER_PASSWORD:-}" NTFY_UPSTREAM="${NTFY_UPSTREAM:-}" \
+                 ALERT_URL="${ALERT_URL:-}" HOUSEHOLD_ALERT_URL="${HOUSEHOLD_ALERT_URL:-}" \
+                 python3 -I - 2>&1 <<'NTFYPY'
+import os, re, urllib.parse
+
+env = os.environ
+host = "ntfy." + env.get("DOMAIN", "")
+for key in ("NTFY_PASSWORD", "NTFY_READER_PASSWORD"):
+    value = env.get(key, "")
+    if not value:
+        print("FAIL|%s is empty, and ntfy cannot start without it: make ntfy makes it" % key)
+    elif not re.fullmatch(r"[A-Za-z0-9]{16,128}", value):
+        print("FAIL|%s is not 16 to 128 letters and digits, the only characters a URL carries as they are" % key)
+if env.get("NTFY_PASSWORD") and env["NTFY_PASSWORD"] == env.get("NTFY_READER_PASSWORD"):
+    print("FAIL|NTFY_PASSWORD and NTFY_READER_PASSWORD are the same, so every phone could publish as the estate")
+upstream = env.get("NTFY_UPSTREAM", "")
+if not upstream:
+    print("note|NTFY_UPSTREAM is empty: no iPhone is woken for a message, and one shows it only when its app is opened")
+elif not re.fullmatch(r"https://[A-Za-z0-9.-]+(:[0-9]{1,5})?/?", upstream):
+    print("FAIL|NTFY_UPSTREAM is not an https server's root, such as https://ntfy.sh")
+for key, topic in (("ALERT_URL", "alerts"), ("HOUSEHOLD_ALERT_URL", "household")):
+    value = env.get(key, "")
+    if not value:
+        if key == "ALERT_URL":
+            print("note|ALERT_URL unset: a failed backup, drill, smoke test, off-box push, standby sync or heartbeat"
+                  " tells nobody. make ntfy points it at the Pi's own ntfy")
+        continue
+    if not value.startswith("https://"):
+        print("FAIL|%s is not https: it carries a password, a topic or a token, which would be sent in clear" % key)
+        continue
+    url = urllib.parse.urlsplit(value)
+    if re.search(r"(^|&)(auth|authorization|token|access_token)=", url.query, re.I):
+        print("FAIL|%s carries a credential in its query, which an access log keeps whole: put it in the URL's"
+              " user part, which a client sends as a header" % key)
+    elif url.hostname == host:
+        if (url.username, url.password, url.path, url.query, url.fragment) != ("estate", env.get("NTFY_PASSWORD"), "/" + topic, "", "") \
+                or url.port not in (None, 443):
+            print("FAIL|%s is the Pi's ntfy, but not https://estate:<NTFY_PASSWORD>@%s/%s, so ntfy refuses it or"
+                  " files it under another topic: empty it, then make ntfy" % (key, host, topic))
+        else:
+            print("OK|%s is the Pi's own ntfy, its %s topic, as estate" % (key, topic))
+    else:
+        print("note|%s is another service's, so what it is sent leaves the house: empty it, then make ntfy, to keep"
+              " it on the Pi" % key)
+NTFYPY
+)"; then
+  bad "the ntfy settings could not be read: ${ntfy_out}"
 else
-  note "ALERT_URL unset: a failed backup, drill, smoke test, off-box push, standby sync or heartbeat tells nobody"
+  while IFS='|' read -r level message; do
+    case "${level}" in
+      OK) pass "${message}" ;;
+      FAIL) bad "${message}" ;;
+      note) note "${message}" ;;
+    esac
+  done <<<"${ntfy_out}"
 fi
 
 # ---------------------------------------------------------------------------

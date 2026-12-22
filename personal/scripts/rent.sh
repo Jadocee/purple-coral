@@ -4,17 +4,22 @@
 # (scripts/schedule.sh). Root:
 #
 #   ./scripts/rent.sh    the job's rent command, through household.sh, then
-#                        each of today's notices sent to ALERT_URL once
+#                        each of today's notices sent once, to
+#                        HOUSEHOLD_ALERT_URL, or ALERT_URL while it is empty
 #
 # The job keeps the schedule Rent due and the dashboard page Rent in the
 # budget rent is paid from, and leaves today's notices in
 # CONFIG_ROOT/household/rent.json. A notice is sent from a file the job wrote
 # today alone, and once: its key goes into /var/lib/personal-rent/sent.json
-# once ALERT_URL has taken it, and a key is dropped after 400 days. While
-# HOUSEHOLD_RENT_ALERT_AMOUNTS is false no notice carries an amount or a
-# payee, as ALERT_URL is a third party's. What this prints is counts alone,
-# as the timer's journal keeps every line. The exit status is the job's, or
-# 1 when a notice was not delivered.
+# once the URL has taken it, and a key is dropped after 400 days.
+#
+# The job writes each notice's body twice, without amounts and with them, and
+# this chooses by HOUSEHOLD_RENT_ALERT_AMOUNTS: true sends amounts and an
+# account's name, false never does, and empty, the default, sends them only
+# to a URL under DOMAIN, the Pi's own ntfy, inside the house. A third party's
+# service is never told them unless the operator says so. What this prints is
+# counts alone, as the timer's journal keeps every line. The exit status is
+# the job's, or 1 when a notice was not delivered.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -29,10 +34,12 @@ load_env "${ROOT}/.env"
 ran=0
 "${ROOT}/scripts/household.sh" rent || ran=$?
 
-if [[ -z "${ALERT_URL:-}" ]]; then
-  printf '%-5s %s\n' note "ALERT_URL is empty, so no rent notice is sent: the schedule and the page in Actual say where rent stands"
+NOTICE_URL="${HOUSEHOLD_ALERT_URL:-${ALERT_URL:-}}"
+if [[ -z "${NOTICE_URL}" ]]; then
+  printf '%-5s %s\n' note "HOUSEHOLD_ALERT_URL and ALERT_URL are empty, so no rent notice is sent: the schedule and the page in Actual say where rent stands"
   exit "${ran}"
 fi
+export NOTICE_URL
 
 # rent.json is the stack's account's, which could put a link or a FIFO where
 # root reads, so it is read as ../tools/nofollow.py reads a container's file.
@@ -41,7 +48,7 @@ fi
 # topic is the credential, as alert.sh says.
 sent=0
 python3 -I -B - "${ROOT}/../tools" "${CONFIG_ROOT}" /var/lib/personal-rent <<'PY' || sent=$?
-import datetime, json, os, re, subprocess, sys, time
+import datetime, json, os, re, subprocess, sys, time, urllib.parse
 sys.path.insert(0, sys.argv[1])
 import nofollow
 
@@ -74,6 +81,14 @@ def line(text, limit):
     return "".join(ch if ch.isprintable() else " " for ch in str(text))[:limit].strip()
 
 
+url = os.environ["NOTICE_URL"]
+choice = os.environ.get("HOUSEHOLD_RENT_ALERT_AMOUNTS", "")
+host = (urllib.parse.urlsplit(url).hostname or "").lower()
+domain = os.environ.get("DOMAIN", "").lower()
+inside = bool(domain) and (host == domain or host.endswith("." + domain))
+full = choice == "true" or (choice == "" and inside)
+
+
 listed = book.get("notices", [])
 # The job writes a handful a day, so a longer list is not the job's.
 if not isinstance(listed, list) or len(listed) > 20 or not all(isinstance(n, dict) for n in listed):
@@ -87,9 +102,9 @@ for n in listed:
             or type(priority) is not int or not 1 <= priority <= 5:
         say("FAIL", "rent.json holds a notice this script does not send: the job and this script are from different commits")
         sys.exit(1)
-    title, body = line(n.get("title", ""), 120), line(n.get("body", ""), 1000)
+    title, body = line(n.get("title", ""), 120), line(n.get("full" if full else "body", ""), 1000)
     if not re.fullmatch(r"[ -~]+", title) or not body:
-        say("FAIL", "rent.json holds a notice with no title or body to send")
+        say("FAIL", "rent.json holds a notice with no title or body to send: the job and this script are from different commits")
         sys.exit(1)
     notices.append((key, title, body, priority, tags))
 
@@ -112,7 +127,7 @@ new = [x for x in notices if x[0] not in sent]
 failed = 0
 for key, title, body, priority, tags in new:
     config = "".join("%s = %s\n" % pair for pair in (
-        ("url", quoted(os.environ["ALERT_URL"])),
+        ("url", quoted(url)),
         ("header", quoted("Title: " + title)),
         ("header", quoted("Priority: %d" % priority)),
         ("header", quoted("Tags: " + tags)),
@@ -126,7 +141,7 @@ for key, title, body, priority, tags in new:
         sent[key] = now
     else:
         failed += 1
-        say("FAIL", "ALERT_URL did not take a rent notice: curl ended %d, with the answer %s" % (r.returncode, r.stdout.strip() or "none"))
+        say("FAIL", "the URL did not take a rent notice: curl ended %d, with the answer %s" % (r.returncode, r.stdout.strip() or "none"))
 
 # Whole, then renamed into place, so a run cut short leaves the last list.
 part = "%s.%d.tmp" % (path, os.getpid())

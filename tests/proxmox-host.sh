@@ -273,6 +273,22 @@ expect "--check with another URL: exit 1" test "${rc}" -eq 1
 out="$(with_url 'https://ntfy.example/another')"
 expect "a new URL replaces the secret" test "$(base64 -d <<<"$(sed -n 's/.*secret name=path,value=//p' /etc/pve/priv/notifications.cfg)")" = another
 expect "... one target and one matcher still" test "$(grep -c '^webhook: selfhost-alert$\|^matcher: selfhost-alert-every$' /etc/pve/notifications.cfg)" -eq 2
+expect "... and no Authorization header, with no user part" lacks "$(cat /etc/pve/notifications.cfg)" "name=Authorization"
+# The Pi's own ntfy, as make ntfy writes ALERT_URL: the user part goes into a
+# Basic header made from a secret, and nowhere in the public file.
+pw="$(head -c 18 /dev/urandom | base64 | tr -d '/+=')"
+out="$(with_url "https://estate:${pw}@ntfy.home.fixture.test/alerts")"; rc=$?
+expect "a URL with a user part: exit 0" test "${rc}" -eq 0
+expect "... the webhook to its host alone" grep -qxF $'\turl https://ntfy.home.fixture.test/{{ secrets.path }}' /etc/pve/notifications.cfg
+expect "... a Basic header from the secret auth" grep -qxF $'\theader name=Authorization,value='"$(printf '%s' 'Basic {{ secrets.auth }}' | base64 -w0)" /etc/pve/notifications.cfg
+expect "... the password nowhere in the public file" lacks "$(cat /etc/pve/notifications.cfg)" "${pw}"
+auth="$(sed -n 's/.*secret name=auth,value=//p' /etc/pve/priv/notifications.cfg)"
+expect "... the secret auth estate and the password, as Basic sends them" test "$(base64 -d <<<"$(base64 -d <<<"${auth}")")" = "estate:${pw}"
+expect "... the path the topic" test "$(base64 -d <<<"$(sed -n 's/.*secret name=path,value=//p' /etc/pve/priv/notifications.cfg)")" = alerts
+out="$(with_url "https://estate:${pw}@ntfy.home.fixture.test/alerts" -- --check)"; rc=$?
+expect "--check with it: exit 0, compared to it" has "${out}" "OK    every notification goes to ALERT_URL"
+out="$(with_url 'https://ntfy.example/another')"
+expect "back to no user part: the header and the secret gone" test "$(grep -c 'name=Authorization' /etc/pve/notifications.cfg; grep -c 'name=auth,' /etc/pve/priv/notifications.cfg)" = $'0\n0'
 
 section "8. over SSH, as the guide sends it"
 remote() {

@@ -1039,7 +1039,7 @@ which the balance check would name at every run.
 hand. One worked out without a file that reaches the cut-over counts what
 the feed never read.
 
-### The rent book: counted from the last statement, kept in Actual, told once (2026-12-21)
+### The rent book: counted from the last statement, kept in Actual, told once (2026-12-22)
 
 The job works out where rent stands from the landlord's last statement
 (its date and balance in `.env`) and the payments made since
@@ -1058,11 +1058,14 @@ job keeps:
   first line and written whole. Any other card there is left alone.
 
 It changes no transaction. It writes the day's notices to
-`CONFIG_ROOT/household/rent.json`, and `scripts/rent.sh`, as root, sends
-each to `ALERT_URL` once, by its key, from a file written that day alone.
-No notice carries an amount or an account's name unless
-`HOUSEHOLD_RENT_ALERT_AMOUNTS=true`. The query bounds a payment's date with
-an object for each operator, as `[{ $gte: from }, { $lte: today }]`.
+`CONFIG_ROOT/household/rent.json`, each body twice, without amounts and
+with them, and `scripts/rent.sh`, as root, sends each once, by its key, from
+a file written that day alone, to `HOUSEHOLD_ALERT_URL`, or `ALERT_URL`
+while it is empty. It sends the body with amounts and an account's name to
+a URL under `DOMAIN`, the Pi's own ntfy, and the plain one to any other,
+unless `HOUSEHOLD_RENT_ALERT_AMOUNTS` says always or never. The query bounds
+a payment's date with an object for each operator, as
+`[{ $gte: from }, { $lte: today }]`.
 
 **Why.**
 
@@ -1083,8 +1086,13 @@ an object for each operator, as `[{ $gte: from }, { $lte: today }]`.
   off the internet. A key per notice makes a daily run say each thing once:
   a reminder once for each day due and a payment once. While rent is behind,
   that is said once a day.
-- `ALERT_URL` is a third party's service, and a notice shows on a locked
-  phone, so by default neither learns what the household owes.
+- A notice is worth most when it says what is owed, and the household's
+  own ntfy keeps that in the house (the gateway's docs/decisions.md, Alerts
+  go to the Pi's own ntfy). Another service's URL, such as ntfy.sh, is a
+  third party, which by default never learns it. Until 2026-12-22 every
+  alert went to ntfy.sh, so no notice carried an amount by default. The
+  sender chooses, as it alone knows where it sends, so the job stays off
+  the network and needs no URL.
 - ActualQL reads one operator from a field's object and drops the rest
   without a word (`compileConditions`, `@actual-app/core` 26.12.0). Both
   bounds in one object let a payment typed ahead of its day become the
@@ -1094,9 +1102,10 @@ an object for each operator, as `[{ $gte: from }, { $lte: today }]`.
 **What a naive change would break.** A repeating schedule marks a payment
 made early as a miss. Taking over a repeating schedule of the household's
 destroys their own. A page rewritten whole deletes the household's cards.
-Sending from the job puts it one hop from the internet. Amounts on by
-default hand the household's arrears to a third party. Both bounds in one
-object show a payment typed ahead as the last one made.
+Sending from the job puts it one hop from the internet. Amounts sent to
+any URL by default hand the household's arrears to a third party, and none
+to any leaves the household's own ntfy saying less than it may. Both bounds
+in one object show a payment typed ahead as the last one made.
 
 ### The household job runs as a one-off of its service alone, never starting Actual (2026-11-27)
 

@@ -849,6 +849,56 @@ read-write and a read-only key made as healthchecks makes them:
 - Not run: against healthchecks.io itself, which needs an account's key, on the
   Pi or the Zero, or a timer pinging the stored URL.
 
+### ntfy, where every alert goes (2026-12-22)
+
+ntfy v2.38.4 at its pin, run as `stacks/observability.yaml` runs it, under
+Podman 4.9.3: UID 2586, a read-only root, every capability dropped,
+`no-new-privileges`, the rendered `server.yml`, `config/static/ntfy/start.sh`
+as its entry and the two passwords as root's files of group 2586, mode 0440.
+It had no network, and each request came from inside its namespace.
+
+- It started healthy, `/v1/health` answering `{"healthy":true}`. `estate`
+  published to `alerts` and `household` and was refused another topic (403)
+  and every read (403). `reader` read both and was refused every publish
+  (403). An anonymous request was refused (403), a wrong password (401) and
+  a sign-up (400).
+- A password in the URL's user part, given to curl's configuration on
+  stdin, and Kuma's form, a Basic header to `ntfy:8080` with no user part,
+  were each taken.
+- No line of its log held a password or a hash. `/proc` showed UID and GID
+  2586, no capability effective or permitted and `NoNewPrivs` 1. A write to
+  its root was refused.
+- A password changed in its file was in force after a restart, the old one
+  answering 401. An empty file stopped the start with exit 1, naming it.
+- Each publish made a poll request to `NTFY_UPSTREAM`, refused here for
+  want of a network. It named the message's ID and a SHA-256 of the topic's
+  URL, never the message.
+- `scripts/ntfy-setup.sh`, on a copy of the fixture with the four keys
+  emptied, made both passwords, 24 letters and digits, and pointed both
+  URLs. A second run changed nothing. It left a third party's `ALERT_URL`,
+  saying so, replaced a stale password, and with `DOMAIN` still
+  `example.com` changed no URL. `.env` kept mode 0600.
+- Uptime Kuma's notification, from `scripts/uptime-kuma.sh`'s own code: the
+  Pi's URL, `:443` or not, went to `http://ntfy:8080/alerts` with a Basic
+  header. ntfy.sh's went as it was, with none. Another service's user part
+  became a header, decoded. Kuma 2.5.13 holds axios 0.32.0, whose
+  `lib/adapters/http.js` drops a header given beside a user part, so the
+  user part is taken out of the URL.
+- The heartbeat's test of `ALERT_URL` took the Pi's ntfy with a user part,
+  without one and at `:443`, and not `xntfy.<domain>` or ntfy.sh.
+- `validate.sh`'s ntfy checks failed, each by name, empty passwords, a
+  short one with a `$`, the same password twice, an `http:` relay, a stale
+  password, the wrong topic, `reader` as publisher, an `http:` URL and
+  `?auth=`. They noted an empty relay, another service's URL and no URL.
+  The standby's `validate.sh` failed an `ALERT_URL` under `DOMAIN`.
+- `tests/validate.sh --strict`: no FAIL, and each host's notes on checks
+  this machine cannot run, as before.
+- `tests/proxmox-host.sh`: 249 of 249, as The Proxmox host's script says.
+
+Not run: ntfy on the Pi behind Traefik, the phones' apps, and an iPhone
+woken through ntfy.sh. The heartbeat's probe on a Pi. Kuma's notification
+from a running Kuma.
+
 ### wg-easy's TOTP and password by command (2026-12-07)
 
 `make wg-easy-totp`'s script, against wg-easy 15.5.0 at its pin, seeded from
@@ -1004,14 +1054,21 @@ no list's host, so no topic of a list was named.
 - Not run: against a PlayStation 5 or a delivery app, on the Pi, or with the
   Game Console list from its own host.
 
-### The Proxmox host's script (2026-12-15)
+### The Proxmox host's script (2026-12-22)
 
 `tests/proxmox-host.sh` ran `scripts/proxmox-host.sh` in a Debian 13 container
 dressed as a fresh Proxmox VE 9 host, its enterprise repositories on, trixie's
 OpenSSH running, root's `authorized_keys` a link into `/etc/pve` and the node's
-name its address in `/etc/hosts`: 240 of 240. Earlier on 2026-12-15, before
+name its address in `/etc/hosts`: 249 of 249. On 2026-12-15, before
+`ALERT_URL` could carry a user part, 240 of 240. Earlier that day, before
 `--hdd`, 215 of 215, and before `--gpu auto`, 210 of 210, and on 2026-12-14,
 before the quiet hours' new holds and the refusal below, 201 of 201.
+
+- An `ALERT_URL` with a user part, as the Pi's own ntfy takes it, made the
+  webhook send a Basic `Authorization` header built from a secret `auth`,
+  `estate` and the password in base64, with the topic the secret `path`. The
+  password was nowhere in the public file, and `--check` passed against the
+  URL. A URL without a user part took the header and the secret away again.
 
 - With no key for root it exited 1, naming `ssh-copy-id`, and wrote no policy.
   It had turned the enterprise repositories off, in deb822 files and a `.list`,

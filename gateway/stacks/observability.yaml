@@ -214,6 +214,7 @@ services:
       - "homepage:172.28.0.14"
       - "security-txt:172.28.0.15"
       - "squid:172.28.0.16"
+      - "ntfy:172.28.0.19"
       - "dozzle:172.28.6.10"
     # Upstream's own check, with upstream's timeout, retries and start period,
     # and the interval every check here has. Its image declares it, and a
@@ -245,6 +246,74 @@ services:
       traefik.http.routers.status.tls.domains[0].main: ${DOMAIN}
       traefik.http.routers.status.tls.domains[0].sans: "*.${DOMAIN}"
       traefik.http.services.status.loadbalancer.server.port: "3001"
+
+  # Where every alert goes once ALERT_URL is the Pi's own, as make ntfy sets
+  # it: each host's alert.sh, Uptime Kuma, the Proxmox host's notifications
+  # and the personal VM's household notices, whose amounts then never leave
+  # the house (docs/01-install.md, Being told when something fails). Its
+  # router admits the LAN and WireGuard alone, as chain-internal does, and
+  # ntfy signs everyone in itself: the phones' apps cannot pass Authentik.
+  # Every topic is closed but to its two accounts, estate, which publishes,
+  # and reader, which reads (config/templates/ntfy/server.yml.tmpl).
+  # config/static/ntfy/start.sh hashes their passwords at each start. As
+  # 2586, an account nothing else here uses, on a read-only root with no
+  # capability.
+  ntfy:
+    image: docker.io/binwiederhier/ntfy:v2.38.4@sha256:921f9adcb8687d2e72904519b572f7dafdcba51fc37984d0df5466c88ec15559
+    container_name: gw-ntfy
+    restart: unless-stopped
+    depends_on:
+      config-render:
+        condition: service_completed_successfully
+    user: "2586:2586"
+    entrypoint: ["sh", "/start.sh"]
+    environment:
+      TZ: ${TZ}
+    volumes:
+      - type: bind
+        source: ../config/static/ntfy/start.sh
+        target: /start.sh
+        read_only: true
+      - ../config/rendered/ntfy:/etc/ntfy:ro
+      # Its cache of the last 72 hours' messages and its accounts' database,
+      # made 2586's by host-prep.sh.
+      - ntfy:/var/lib/ntfy
+      # Its two passwords, as files secret-files.sh writes from .env.
+      - type: bind
+        source: /etc/selfhost-gateway/secrets/ntfy
+        target: /run/secrets
+        read_only: true
+        bind:
+          create_host_path: false
+    # Fixed on gw_edge, where Uptime Kuma posts its notifications and checks
+    # it, and where the heartbeat asks it from the host: through Traefik,
+    # neither would come from the LAN that lan-only admits.
+    networks:
+      edge:
+        ipv4_address: 172.28.0.19
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/v1/health"]
+      interval: 120s
+      start_interval: 5s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 2048
+    cap_drop:
+      - ALL
+    read_only: true
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: gw_edge
+      traefik.http.routers.ntfy.rule: Host(`ntfy.${DOMAIN}`)
+      traefik.http.routers.ntfy.entrypoints: websecure
+      traefik.http.routers.ntfy.middlewares: chain-internal@file
+      traefik.http.routers.ntfy.tls.certresolver: letsencrypt
+      traefik.http.routers.ntfy.tls.domains[0].main: ${DOMAIN}
+      traefik.http.routers.ntfy.tls.domains[0].sans: "*.${DOMAIN}"
+      traefik.http.services.ntfy.loadbalancer.server.port: "8080"
 
   # The admin dashboard at admin.${DOMAIN}: a tile and a link for each admin
   # tool, with a live status for each it can reach, Dozzle not among them,
@@ -322,6 +391,7 @@ services:
       - "adguardhome:172.28.0.12"
       - "uptime-kuma:172.28.0.13"
       - "homepage:172.28.0.14"
+      - "ntfy:172.28.0.19"
     # From v2.6.0 the page is rendered per request from the configuration a
     # start reads into memory, so a start's first view is the configured one
     # and the health check no longer rebuilds it, as it did up to v2.5.0
@@ -435,6 +505,9 @@ volumes:
   uptime-kuma:
     external: true
     name: gw_uptime_kuma
+  ntfy:
+    external: true
+    name: gw_ntfy
   dashboard-socket:
     external: true
     name: gw_dashboard_socket

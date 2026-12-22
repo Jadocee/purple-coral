@@ -5766,7 +5766,9 @@ hosted elsewhere takes the same URL.
 The ping means healthy, not powered. `heartbeat.sh` sends it only while AdGuard
 answers keepalived's rewrite probe and Unbound its TTL-0 record on
 `${PI_LAN_IP}:53`, Traefik answers HTTPS on `:443`, both bouncers pulled within
-two minutes and Kuma stored a check within five. Kuma publishes no port, so the
+two minutes and Kuma stored a check within five, and, while `ALERT_URL` is the
+Pi's own ntfy, ntfy answers its health check at its address on `gw_edge`
+(Alerts go to the Pi's own ntfy). Kuma publishes no port, so the
 last is read from its SQLite database, whose newest `heartbeat` row every check
 writes (`server/model/monitor.js`), through no link Kuma could put in its
 volume (Root opens the containers' volumes without following a link).
@@ -6053,6 +6055,44 @@ already asked for a second factor before Kuma is reached.
 
 **What a naive change would break.** Turning Kuma's own two-factor on fails
 every monitors step and every smoke test at the login.
+
+### Alerts go to the Pi's own ntfy (2026-12-22)
+
+The Pi runs ntfy, at `ntfy.${DOMAIN}` on `chain-internal`, and setup's ntfy
+step, which `make reload` repeats, points an empty `ALERT_URL` and
+`HOUSEHOLD_ALERT_URL` at it, `https://estate:<NTFY_PASSWORD>@ntfy.<domain>/`
+then `alerts` or `household`. Two accounts, `estate` to publish and `reader`
+to read, are provisioned at each start from bcrypt hashes ntfy makes of the
+passwords it is handed as files (`config/static/ntfy/start.sh`), and every
+other account and topic is refused. Uptime Kuma posts to it on `gw_edge` with
+a Basic header. Proxmox keeps the user part as a secret and sends the same
+header. iPhones are woken through `NTFY_UPSTREAM`, which is told a message's
+ID and a hash of its topic's URL alone.
+
+**Why.** Every alert went to ntfy.sh, a third party, and the household's
+rent notices left their amounts out for that reason. A failure's text names
+units, hosts and the age of backups, and a notice names what is owed. On the
+Pi, each stays in the house, and the rent book can say what it knows
+(personal/docs/decisions.md). ntfy is one small Go binary the phones' apps
+already speak, it needs no database server, and its own accounts work with
+apps that cannot pass Authentik's forward auth. The password rides in the
+URL's user part because every sender already takes a URL: curl and Proxmox
+turn it into a header, and only Kuma needs it moved into one.
+
+**What a naive change would break.** A token in `?auth=`, which ntfy's
+documentation offers, lands in Traefik's access log, which keeps the query
+whole and which Vector ships. A route on `chain-admin` locks the phones out,
+as their apps cannot pass Authentik. Hashes written into `.env` or the
+rendered `server.yml` make a password change a two-step edit that drifts, and
+put a credential in a file the config renderer and its readers share. Kuma
+posting to `ntfy.<domain>` fails: its containers resolve no name under
+`DOMAIN`, and through Traefik it would arrive from `gw_edge`, which
+`lan-only` refuses. The standby's `ALERT_URL` on the Pi is an alert that the
+Pi has stopped sent to the Pi, and the Pi refuses the standby on every route
+under `DOMAIN` besides, so the standby's `make validate` fails one under
+`DOMAIN`. Without the heartbeat's probe a stopped ntfy is silent, since every
+alert of it would go through it. Without `NTFY_UPSTREAM` an iPhone shows
+nothing until its app is opened.
 
 ## The admin dashboard
 

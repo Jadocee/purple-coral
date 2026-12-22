@@ -14,8 +14,8 @@ the way. From the admin machine, which reaches both over SSH:
                          is none, and name each key it changed
 
 Shared means the same value on both sides: the household's zone, the Pi's
-and the VM's addresses, the time zone, the alerts' URL, the SSH keys, the
-backups' recipient and the estate's registry. Renamed on the way are the
+and the VM's addresses, the time zone, the alerts' URL and the household
+notices', the SSH keys, the backups' recipient and the estate's registry. Renamed on the way are the
 VM's seed and its clients' secrets, its profiles, its resolvers, the
 Renovate VM's key for the Pi and, for the media VM's dashboard, which of the
 apps and personal VMs the Pi routes to, with their profiles. A key goes only where the VM's .env.example
@@ -32,8 +32,8 @@ sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from envfile import load, save
 
 VMS = ("media", "apps", "personal", "renovate")
-SAME = ("TZ", "DOMAIN", "PI_LAN_IP", "ADMIN_SUBNET", "ALERT_URL", "ADMIN_SSH_KEYS",
-        "BACKUP_AGE_RECIPIENT", "IMAGE_REGISTRY", "GHCR_USER", "GHCR_TOKEN",
+SAME = ("TZ", "DOMAIN", "PI_LAN_IP", "ADMIN_SUBNET", "ALERT_URL", "HOUSEHOLD_ALERT_URL",
+        "ADMIN_SSH_KEYS", "BACKUP_AGE_RECIPIENT", "IMAGE_REGISTRY", "GHCR_USER", "GHCR_TOKEN",
         "DOZZLE_AGENT_CERT", "DOZZLE_AGENT_KEY")
 LINKS = ("LINK_APPS", "LINK_PERSONAL")
 HEAD = "# vm-env %s"

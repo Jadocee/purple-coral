@@ -267,8 +267,6 @@ function readRent(get, need, problems, budgets) {
   const funds = fundsRaw ? fundsRaw.split(',').map((s) => s.trim()) : [];
   if (funds.some((s) => !s)) problems.push('HOUSEHOLD_RENT_FUNDS has an empty name between commas');
   if (new Set(funds).size !== funds.length) problems.push('HOUSEHOLD_RENT_FUNDS names an account twice');
-  const amounts = get('HOUSEHOLD_RENT_ALERT_AMOUNTS') || 'false';
-  if (!['true', 'false'].includes(amounts)) problems.push(`HOUSEHOLD_RENT_ALERT_AMOUNTS=${amounts} is not true or false`);
 
   const rent = {
     budget: budgets[key] ?? null,
@@ -282,7 +280,6 @@ function readRent(get, need, problems, budgets) {
     },
     remind,
     funds,
-    amounts: amounts === 'true',
     other: null,
   };
   // The non-rent account, such as parking, beside the rent account at the
@@ -360,6 +357,5 @@ export function readCategories(configDir) {
  * @property {import('./rentbook.js').Terms} terms
  * @property {number} remind days before a payment is due to begin reminding
  * @property {string[]} funds the accounts rent is paid from, by name, or none for the account of the latest payment
- * @property {boolean} amounts whether the household's notices may carry amounts
  * @property {{reference: string, terms: import('./rentbook.js').Terms}|null} other the non-rent account
  */
