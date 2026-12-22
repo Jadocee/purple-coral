@@ -28,6 +28,7 @@ linux/amd64 docker.io/sharevb/it-tools:2026.11.22@sha256:bcbb29086ca71f1ff23c7dc
 linux/amd64 docker.io/sissbruecker/linkding:1.47.0@sha256:e35cb50e0581178f245125ffaa909c565416c94c9f22ace305a7d234a4345522 personal/linkding
 linux/amd64 docker.io/valkey/valkey:9.2.2-alpine@sha256:ae04a5023e8dcdcf6aee74542ca38e1e55769bad888e7b2fb99c232b6a63b21a media/dispatcharr-cache, personal/ghostfolio-cache, personal/inbox-zero-cache
 linux/amd64 docker.io/valkey/valkey:9.2.2-trixie@sha256:1789cb9924bde095461d6d1f4543deefa5929aaff7808a86f4b8f0f275a60b91 media/homarr's build
+linux/amd64 ghcr.io/advplyr/audiobookshelf:3.0.0@sha256:fa87af8f53744247b52ccefbfa7a99e825eb561acad2012e41fe562387db97ef media/audiobookshelf's build
 linux/amd64 ghcr.io/autobrr/autobrr:v1.93.0@sha256:c6ef24a1a9d04161e2f27889a7fb2628e4188340bc5d59c0ce122c7081930285 media/autobrr
 linux/amd64 ghcr.io/autobrr/qui:v1.39.0@sha256:3ad3ceb59fafe6789d7081eb88790c8a9a33d49b7dc868103639bf5c9edf7064 media/qui
 linux/amd64 ghcr.io/cyfershepard/jellystat:1.1.12@sha256:e61c759ec706da378bc8374e797da1dfd298ab30f804cefd82d192c301a888c7 media/jellystat

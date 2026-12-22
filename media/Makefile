@@ -4,7 +4,7 @@ SHELL := /bin/bash
 STACK := ../tools/stack.sh .
 
 .PHONY: help setup env-import purge reinstall packages reload validate up down restart pull build update logs ps smoke heal \
-        backup backup-push backup-verify drill restore firewall firewall-check proxmox-firewall check-tags downloads seeding aurral jellyfin firstrun plugins sso dashboard transcode \
+        backup backup-push backup-verify drill restore firewall firewall-check proxmox-firewall check-tags downloads seeding aurral audiobooks jellyfin firstrun plugins sso dashboard transcode \
         ollama storage gpu \
         dispatcharr-db tunnel-key
 
@@ -31,6 +31,7 @@ up: validate tunnel-key ## Start everything COMPOSE_PROFILES enables, stop what 
 	@sudo ./scripts/qui-account.sh
 	@sudo ./scripts/autobrr-account.sh
 	@sudo ./scripts/aurral.sh --onboard
+	@sudo ./scripts/audiobookshelf.sh --init
 	@sudo ./scripts/dispatcharr-db.sh
 	$(STACK) up
 
@@ -44,6 +45,7 @@ restart: tunnel-key ## Recreate every container
 	@sudo ./scripts/qui-account.sh
 	@sudo ./scripts/autobrr-account.sh
 	@sudo ./scripts/aurral.sh --onboard
+	@sudo ./scripts/audiobookshelf.sh --init
 	@sudo ./scripts/dispatcharr-db.sh
 	$(STACK) install
 	$(STACK) restart
@@ -65,6 +67,7 @@ update: validate tunnel-key pull build ## Pull and build, then recreate whatever
 	@sudo ./scripts/qui-account.sh
 	@sudo ./scripts/autobrr-account.sh
 	@sudo ./scripts/aurral.sh --onboard
+	@sudo ./scripts/audiobookshelf.sh --init
 	@sudo ./scripts/dispatcharr-db.sh
 	$(STACK) up
 
@@ -144,6 +147,9 @@ sso: ## Install and converge Jellyfin's sign-in through Authentik
 
 aurral: ## Converge Aurral's sources, its security and its Lidarr plugin (scripts/aurral.sh)
 	@sudo ./scripts/aurral.sh
+
+audiobooks: ## Converge Audiobookshelf's sign-in through Authentik and its library (scripts/audiobookshelf.sh)
+	@sudo ./scripts/audiobookshelf.sh
 
 dashboard: ## Converge Homarr on config/static/homarr/dashboard.yaml
 	@sudo ./scripts/homarr.sh

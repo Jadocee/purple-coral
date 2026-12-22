@@ -3,7 +3,7 @@
 The gaps still open on the media VM. Each keeps its number, so a reference
 such as "section 7, item 17" reads here. A gap that closes is removed, and
 its fix is described where it now lives. A new gap takes the next number,
-61.
+62.
 
 ### 5. No GPU has run here
 
@@ -210,3 +210,12 @@ on Pascal against CUDA's has not been measured here, and its answers on the
 card not seen (item 5). It closes when trixie or its backports carry driver
 570 or newer and Ollama's CUDA runner keeps the card: `nvidia-smi` then
 names 570 or newer, and Ollama's log names CUDA.
+
+### 61. Audiobookshelf has met no Authentik
+
+Audiobookshelf ran on its pin with its account, library and settings as
+`make audiobooks` gives them, and its Authentik button led to Authentik's
+authorize address with its client's return (docs/records.md). No sign-in
+has completed through Authentik, in the browser or the phone apps, and no
+book Bookshelf filed has reached it. Each is first seen on the VM, where
+`make smoke` runs its checks daily.

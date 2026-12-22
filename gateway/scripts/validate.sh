@@ -62,7 +62,7 @@ required=(
   ACTUAL_OIDC_CLIENT_SECRET GHOSTFOLIO_OIDC_CLIENT_SECRET WALLOS_OIDC_CLIENT_SECRET
   LINKDING_OIDC_CLIENT_SECRET QUI_OIDC_CLIENT_SECRET NAMETAG_OIDC_CLIENT_SECRET
   OPENGYM_OIDC_CLIENT_SECRET INBOX_ZERO_OIDC_CLIENT_SECRET AURRAL_OIDC_CLIENT_SECRET
-  SECURITY_CONTACT SECURITY_EXPIRES
+  AUDIOBOOKSHELF_OIDC_CLIENT_SECRET SECURITY_CONTACT SECURITY_EXPIRES
 )
 
 # Tested against the FILE, not the environment: an exported value would
@@ -197,7 +197,7 @@ placeholders=(DOMAIN ACME_EMAIL CF_DNS_API_TOKEN CF_DDNS_API_TOKEN WG_HOST WG_AD
               ACTUAL_OIDC_CLIENT_SECRET GHOSTFOLIO_OIDC_CLIENT_SECRET WALLOS_OIDC_CLIENT_SECRET
               LINKDING_OIDC_CLIENT_SECRET QUI_OIDC_CLIENT_SECRET NAMETAG_OIDC_CLIENT_SECRET
               OPENGYM_OIDC_CLIENT_SECRET INBOX_ZERO_OIDC_CLIENT_SECRET AURRAL_OIDC_CLIENT_SECRET
-              UPTIME_KUMA_PASSWORD SECURITY_CONTACT)
+              AUDIOBOOKSHELF_OIDC_CLIENT_SECRET UPTIME_KUMA_PASSWORD SECURITY_CONTACT)
 example_value() { grep -m1 -E "^${1}=" .env.example 2>/dev/null | cut -d= -f2-; }
 # The reserved names only as a whole name or a parent of one, so a real zone
 # such as counterexample.net is not taken for a placeholder.
@@ -316,14 +316,16 @@ for var in AUTHENTIK_SECRET_KEY PG_PASS CF_DNS_API_TOKEN; do
 done
 # Each OpenID client's secret crosses three parsers: the stacks into the worker,
 # the blueprint into Authentik, and a form-encoded token request from the
-# client, and must match its VM's copy byte for byte (Jellyfin's, Homarr's
-# and qui's in the media VM's .env, the other seven in the personal VM's), so
+# client, and must match its VM's copy byte for byte (Jellyfin's, Homarr's,
+# qui's, Aurral's and Audiobookshelf's in the media VM's .env, the other seven
+# in the personal VM's), so
 # each is kept to characters none of them treats specially. Each VM's seed
 # reaches its .env the same way, by hand, so it is held to the same.
 for var in JELLYFIN_OIDC_CLIENT_SECRET HOMARR_OIDC_CLIENT_SECRET ACTUAL_OIDC_CLIENT_SECRET \
            GHOSTFOLIO_OIDC_CLIENT_SECRET WALLOS_OIDC_CLIENT_SECRET LINKDING_OIDC_CLIENT_SECRET \
            QUI_OIDC_CLIENT_SECRET NAMETAG_OIDC_CLIENT_SECRET OPENGYM_OIDC_CLIENT_SECRET \
-           INBOX_ZERO_OIDC_CLIENT_SECRET AURRAL_OIDC_CLIENT_SECRET PERSONAL_SSO_SEED MEDIA_SSO_SEED; do
+           INBOX_ZERO_OIDC_CLIENT_SECRET AURRAL_OIDC_CLIENT_SECRET AUDIOBOOKSHELF_OIDC_CLIENT_SECRET \
+           PERSONAL_SSO_SEED MEDIA_SSO_SEED; do
   value="${!var:-}"
   if [[ -n "${value}" && "${value}" != generate-with* && ! "${value}" =~ ^[A-Za-z0-9._~-]{32,}$ ]]; then
     bad "${var} must be at least 32 of A-Z a-z 0-9 . _ ~ - (openssl rand -hex 32)"
@@ -6661,11 +6663,13 @@ for b in sorted(b for b in homarr.get("bindings", []) if not b.startswith("group
 # the highest priority, a rule's length unless set (pkg/server/router/router.go
 # L252-254), and of equals none for certain.
 # Matchers are read as in pkg/muxer/http/matcher.go: a header by any value,
-# its name in any case, and ClientIP by the connection's own address
-# (L40-59), one IPv4 address or network here. Any other matcher this does not
-# read leaves the answer unknown, and unknown fails. A request given by host
-# and client alone leaves its path, method and headers unknown, so True means
-# every such request.
+# its name in any case, ClientIP by the connection's own address (L40-59),
+# one IPv4 address or network here, and a query by any value of its key as
+# Go's url.Values decodes it, in its own case. Any other matcher this does
+# not read leaves the answer unknown, and unknown fails. A request given by
+# host and client alone leaves its path, method, headers and query unknown,
+# so True means every such request. One given with its path and no query has
+# none.
 def client_in(arg, client):
     try:
         net = ipaddress.ip_network(arg, strict=False)
@@ -6705,6 +6709,10 @@ def matches(node, req):
             return args[1] in values()
         if spelt(name, "HeaderRegexp") and len(args) == 2:
             return any(re.search(args[1], v) for v in values())
+        if spelt(name, "Query") and len(args) == 2:
+            return args[1] in (req.get("query") or {}).get(args[0], [])
+        if spelt(name, "QueryRegexp") and len(args) == 2:
+            return any(re.search(args[1], v) for v in (req.get("query") or {}).get(args[0], []))
     except re.error:
         return None
     return None
@@ -6847,6 +6855,55 @@ if os.environ.get("VM_MEDIA_HOST") and aurral_host not in waiting and next(
     problems.append("router aurral-subsonic writes an access log, or is missing, and the password or hash each "
                     "Subsonic call carries reaches the log, its archive and Vector's copies: observability.accessLogs "
                     "false")
+
+# Audiobookshelf's /init makes a root account for whoever asks while it has
+# none (server/Server.js at v3.0.0). The media VM makes that account before
+# Audiobookshelf serves, and each request below must still be taken on
+# audiobooks.${DOMAIN} by a router on noop@internal, in any case and with a
+# trailing slash, and Audiobookshelf's own pages, API and sign-in by none. A
+# request with a token in its query, as its web client and its phone apps
+# send for each cover, file and stream, is taken by audiobookshelf-token,
+# which writes no access log: the token signs in as its account, for an hour
+# or, an API key, until revoked (server/auth/ at v3.0.0).
+abs_host = "audiobooks.%s" % domain
+for method, path, query, refused in (
+        ("POST", "/init", {}, True), ("POST", "/INIT/", {}, True), ("GET", "/Init", {}, True),
+        ("POST", "/init", {"token": ["t"]}, True),
+        ("GET", "/", {}, False), ("GET", "/login", {}, False), ("POST", "/login", {}, False),
+        ("GET", "/status", {}, False), ("GET", "/auth/openid", {"callback": ["/login"]}, False),
+        ("GET", "/auth/openid/callback", {"code": ["c"], "state": ["s"]}, False),
+        ("GET", "/auth/openid/mobile-redirect", {"code": ["c"], "state": ["s"]}, False),
+        ("GET", "/initx", {}, False), ("GET", "/init/x", {}, False), ("GET", "/api/me", {"tokenx": ["t"]}, False),
+        ("GET", "/api/items/i/cover", {"token": ["t"]}, False), ("GET", "/hls/s/output.m3u8", {"token": ["t"]}, False),
+        ("GET", "/api/items/i/file/f", {"ts": ["1"], "token": ["t"]}, False),
+        ("GET", "/api/items/i/cover", {"token": [""]}, False)):
+    if not os.environ.get("VM_MEDIA_HOST") or abs_host in waiting:
+        break
+    what = "%s %s%s on %s" % (method, path, "?" + "&".join("%s=%s" % (k, v) for k, vs in query.items() for v in vs)
+                              if query else "", abs_host)
+    winner, why = taken({"host": abs_host, "path": path, "method": method, "headers": {}, "query": query})
+    token = "token" in query
+    if winner is None:
+        problems.append("whether %s is %s cannot be read from Traefik's routers: %s"
+                        % (what, "refused" if refused else "Audiobookshelf's", why))
+    elif refused:
+        if winner[1] != "noop@internal":
+            problems.append("%s reaches router %s, not a refusal on noop@internal: Audiobookshelf's /init makes a "
+                            "root account for whoever asks while it has none" % (what, winner[0]))
+    elif winner[1] == "noop@internal":
+        problems.append("%s is refused by router %s: Audiobookshelf's own pages, API and sign-in are refused with it"
+                        % (what, winner[0]))
+    elif token != (winner[0] == "audiobookshelf-token"):
+        problems.append("%s reaches router %s: %s" % (what, winner[0], (
+            "only audiobookshelf-token, which writes no access log, may take a request with a token in its query, "
+            "which signs in as its account" if token else
+            "audiobookshelf-token takes only requests with a token in their query")))
+if os.environ.get("VM_MEDIA_HOST") and abs_host not in waiting and next(
+        ((r.get("observability") or {}).get("accesslogs") for k, r in http["routers"].items()
+         if k.rsplit("@", 1)[0] == "audiobookshelf-token"), None) is not False:
+    problems.append("router audiobookshelf-token writes an access log, or is missing, and the token each of "
+                    "Audiobookshelf's covers, files and streams carries reaches the log, its archive and Vector's "
+                    "copies: observability.accessLogs false")
 
 # Authentik's API for what runs code inside it, or names a script for its
 # pages, as its security hardening guide lists it: a write to any of it must
@@ -10686,6 +10743,7 @@ if sibling_parity media "${MEDIA_REPO}" VM_MEDIA_HOST config/templates/traefik/d
            HOMARR_OIDC_CLIENT_SECRET="${HOMARR_OIDC_CLIENT_SECRET:-}" \
            QUI_OIDC_CLIENT_SECRET="${QUI_OIDC_CLIENT_SECRET:-}" \
            AURRAL_OIDC_CLIENT_SECRET="${AURRAL_OIDC_CLIENT_SECRET:-}" \
+           AUDIOBOOKSHELF_OIDC_CLIENT_SECRET="${AUDIOBOOKSHELF_OIDC_CLIENT_SECRET:-}" \
            AUTHENTIK_DECLARED="${RENDERED}/.authentik.json" \
            python3 - "${MEDIA_REPO}" 2>&1 <<'MEDIAPY'
 import json, os, pathlib, re, sys
@@ -10816,6 +10874,44 @@ if aurral:
                   " its administrators, asks its issuer, returns where its client allows and signs out through"
                   " its client's end-session page" % ", ".join(admitted))
 
+# Audiobookshelf's sign-in is scripts/audiobookshelf.sh's, a file there: the
+# application it names for its issuer, keys and sign-out, and the claim it
+# reads roles from, which its client must give. Audiobookshelf returns to
+# /auth/openid/callback on the host it is asked at, and its phone apps to
+# /auth/openid/mobile-redirect (server/auth/OidcAuthStrategy.js at v3.0.0).
+abs_client = clients.get("Audiobookshelf")
+if abs_client:
+    try:
+        script = (repo / "scripts" / "audiobookshelf.sh").read_text()
+    except OSError:
+        script = None
+    if script is None:
+        print("FAIL access.yaml declares Audiobookshelf's client, and the media VM has no scripts/audiobookshelf.sh")
+    else:
+        wrong = []
+        slugs = sorted(set(re.findall(r'AUTHENTIK \+ "([^/"]+)/', script)) - {"authorize", "token", "userinfo"})
+        if slugs != [abs_client["app"]]:
+            wrong.append("scripts/audiobookshelf.sh asks Authentik's application%s %s, not %s alone, the "
+                         "application access.yaml declares for its client"
+                         % ("s" if len(slugs) > 1 else "", ", ".join(slugs) or "none", abs_client["app"]))
+        claim = re.search(r'"authOpenIDGroupClaim": "([^"]+)"', script)
+        scopes = sorted({str(s).split(" ", 1)[0] for s in abs_client.get("scopes") or []})
+        if not claim or claim.group(1) not in scopes:
+            wrong.append("Audiobookshelf reads its roles from %s, which its client's scopes (%s) do not give, so "
+                         "it turns everyone away" % (claim.group(1) if claim else "no claim", ", ".join(scopes)))
+        returns = sorted(abs_client.get("redirect_uris") or [])
+        if sorted(re.sub(r"^strict https://audiobooks\.[^/]+", "", r) for r in returns) != [
+                "/auth/openid/callback", "/auth/openid/mobile-redirect"]:
+            wrong.append("Audiobookshelf's client allows %s, not strict https://audiobooks.${DOMAIN}/auth/openid/"
+                         "callback and mobile-redirect, where Audiobookshelf and its phone apps return"
+                         % (", ".join(returns) or "no return"))
+        if wrong:
+            print("FAIL the media VM's " + "; ".join(wrong))
+        else:
+            print("OK   the media VM's Audiobookshelf asks its client's application, %s, reads its roles from"
+                  " %s, which its client gives, and returns where its client allows" % (abs_client["app"],
+                                                                                         claim.group(1)))
+
 env = repo / ".env"
 if env.is_file():
     # Jellyfin's client is declared here and configured there, and a mismatch
@@ -10935,6 +11031,31 @@ if env.is_file():
             print("FAIL the media VM's " + "; ".join(wrong))
         else:
             print("OK   the media VM's Aurral client ID and secret are the ones access.yaml declares")
+
+    # Audiobookshelf's likewise. With no secret there, it keeps its own
+    # account alone.
+    sso = {}
+    for line in env.read_text().splitlines():
+        m = re.match(r"\s*(AUDIOBOOKSHELF_SSO_CLIENT_(?:ID|SECRET))=(.*)$", line)
+        if m:
+            sso[m.group(1)] = m.group(2).strip()
+    abs_client = clients.get("Audiobookshelf") if clients is not None else None
+    if not abs_client:
+        print("NOTE the media VM's Audiobookshelf client NOT compared: access.yaml could not be read, or declares none")
+    elif not sso.get("AUDIOBOOKSHELF_SSO_CLIENT_SECRET"):
+        print("NOTE the media VM's Audiobookshelf signs in with its own account alone: its"
+              " AUDIOBOOKSHELF_SSO_CLIENT_SECRET is this .env's AUDIOBOOKSHELF_OIDC_CLIENT_SECRET")
+    else:
+        wrong = []
+        if sso.get("AUDIOBOOKSHELF_SSO_CLIENT_ID") != abs_client["client_id"]:
+            wrong.append("AUDIOBOOKSHELF_SSO_CLIENT_ID is %r, not %r"
+                         % (sso.get("AUDIOBOOKSHELF_SSO_CLIENT_ID"), abs_client["client_id"]))
+        if sso["AUDIOBOOKSHELF_SSO_CLIENT_SECRET"] != os.environ["AUDIOBOOKSHELF_OIDC_CLIENT_SECRET"]:
+            wrong.append("AUDIOBOOKSHELF_SSO_CLIENT_SECRET is not this .env's AUDIOBOOKSHELF_OIDC_CLIENT_SECRET")
+        if wrong:
+            print("FAIL the media VM's " + "; ".join(wrong))
+        else:
+            print("OK   the media VM's Audiobookshelf client ID and secret are the ones access.yaml declares")
 print("DONE")
 MEDIAPY
 )"

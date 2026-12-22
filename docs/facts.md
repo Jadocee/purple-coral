@@ -91,6 +91,7 @@ it by that name.
 |---|---|---|---|---|---|
 | gateway | traefik | `gw-traefik:v3.8.3` | gateway/images/traefik | `docker.io/library/traefik:v3.8.3@sha256:1b619d8d1a5b81c0669c88bb131d09e8fbf578f5105e6d4bc516121ef7db0a09` (gateway/images/traefik/Dockerfile:20) | always |
 | gateway | uptime-kuma | `gw-uptime-kuma:2.5.13-slim-rootless` | gateway/images/uptime-kuma | `docker.io/louislam/uptime-kuma:2.5.13-slim-rootless@sha256:fcd08ebd043fbd3ab05a5d58d908d64fe72d05afab67aa0616aa7e623c4bd227` (gateway/images/uptime-kuma/Dockerfile:11) | always |
+| media | audiobookshelf | `media-audiobookshelf:3.0.0` | media/images/audiobookshelf | `ghcr.io/advplyr/audiobookshelf:3.0.0@sha256:fa87af8f53744247b52ccefbfa7a99e825eb561acad2012e41fe562387db97ef` (media/images/audiobookshelf/Dockerfile:16) | audiobooks |
 | media | aurral | `media-aurral:3.4.1` | media/images/aurral | `ghcr.io/lklynet/aurral:3.4.1@sha256:1e516567425226bbb61adb770c8746170c576b1e401f6cb7c2f973f200868399` (media/images/aurral/Dockerfile:23) | aurral |
 | media | bazarr | `media-bazarr:1.6.3` | media/images/bazarr | `ghcr.io/linuxserver/bazarr:1.6.3@sha256:eadd15749fabef3d6a8e4c65488bf71ee4df82e16c8bc7a030abedb0078d3fdb` (media/images/bazarr/Dockerfile:8) | subtitles |
 | media | flaresolverr | `media-flaresolverr:v3.5.2` | media/images/flaresolverr | `ghcr.io/flaresolverr/flaresolverr:v3.5.2@sha256:c80ae007ce2ccdcd217a12426e4f039ef763ff90738c808d38810c3e59323767` (media/images/flaresolverr/Dockerfile:13) | flaresolverr |
@@ -173,8 +174,8 @@ from its Go module's source at that version, in `/usr/local/bin`.
 |---|---|---|
 | gateway | 21 | 2 |
 | standby | 2 | 0 |
-| media | 28 | 5 |
+| media | 28 | 6 |
 | apps | 4 | 4 |
 | personal | 14 | 7 |
 | renovate | 2 | 0 |
-| all | 71 | 18 |
+| all | 71 | 19 |

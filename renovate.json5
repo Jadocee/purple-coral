@@ -283,6 +283,10 @@
       prBodyNotes: ["Move the media-aurral tag in media/stacks/library.yaml with this pin. media/images/aurral/Dockerfile removes this release's cloudflared, and its build fails when that program moves. Read the release's notes for a change to Aurral's settings, its onboarding or its Lidarr plugin's API, which media/scripts/aurral.sh drives."],
     },
     {
+      matchPackageNames: ["ghcr.io/advplyr/audiobookshelf"],
+      prBodyNotes: ["Move the media-audiobookshelf tag in media/stacks/library.yaml with this pin. media/images/audiobookshelf/bake-base-path.mjs runs this release's own scripts/rewriteBuildBasePath.mjs, and its build fails when that script's exports or its state file change. Read the release's notes for a change to its sign-in settings, its /init, its library API or its environment, which media/scripts/audiobookshelf.sh drives and media/scripts/validate.sh holds it to."],
+    },
+    {
       matchPackageNames: ["docker.io/valkey/valkey"],
       matchFileNames: ["media/images/**"],
       prBodyNotes: ["Homarr's image copies this release's server and client in: build it and run it, as its Dockerfile says."],

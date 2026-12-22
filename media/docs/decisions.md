@@ -4646,6 +4646,151 @@ the household browses two music libraries, and an artist both hold appears
 in each. Removing the folder from the library by hand: the next
 `make reload` adds it back, so turn the `aurral` profile off instead.
 
+## Audiobookshelf
+
+### Audiobookshelf, the household's audiobook and ebook app, with the `audiobooks` profile (2026-12-22)
+
+Audiobookshelf 3.0.0 serves `audiobooks.${DOMAIN}` on `chain-internal`,
+built here from upstream's image pinned by tag and digest. It runs as `PUID`
+with no capability on a read-only root, `/tmp` and its web client's cache
+on tmpfs, on `media_direct` alone at `172.30.1.98`. Of `DATA_ROOT` it sees
+Bookshelf's root, `media/books/`, read-only, and nothing else. Its database
+is under `CONFIG_ROOT/audiobookshelf/config`, and its covers, details and
+own backups under `CONFIG_ROOT/audiobookshelf/metadata`. None of the
+variables that widen what it allows is set: `ALLOW_CORS`, `ALLOW_IFRAME`,
+`EXP_PROXY_SUPPORT`, `DISABLE_SSRF_REQUEST_FILTER`,
+`SSRF_REQUEST_FILTER_WHITELIST`, `JWT_SECRET_KEY` and `USE_X_ACCEL`.
+`validate.sh` holds each of these. The profile is on in `.env.example`.
+
+**Why.** Bookshelf files the household's books, and nothing here read or
+played them. Audiobookshelf plays audiobooks and opens ebooks. It downloads
+books to play offline and keeps each listener's place across the browser and
+its phone apps. Jellyfin's route is the model. It faces the household and
+signs people in itself through Authentik, and its phone apps arrive with
+Audiobookshelf's own tokens, which forward auth would refuse. `media_direct`
+gives it the internet for covers and book details and, from a fixed address,
+the Pi's 443 for Authentik, whose name AdGuard's rewrite already gives the
+Pi, so no `extra_hosts` line pins it. It calls nothing on `media_apps` and
+nothing there calls it, so it joins no other network, and Homarr, which
+cannot reach it, shows its tile with no status dot while Uptime Kuma on the
+Pi watches it. Each of those variables loosens what `server/Server.js` and
+`server/auth/` hold by default at v3.0.0: its API answering pages on any
+origin with a session, a podcast or cover address reaching the LAN past its
+filter of private addresses, its tokens signed with a key in `.env` and the
+units rather than its database alone, each file handed to an nginx the
+gateway is not or its pages framed. The books stay Bookshelf's, which
+Audiobookshelf reads and never writes.
+
+**What a naive change would break.** Forward auth on its route: the phone
+apps stop. Bookshelf's root writable: Audiobookshelf can write in the
+folders Bookshelf files and renames. `media_apps` joined: a compromised
+Audiobookshelf reaches every service there by name. Any of those variables
+set: the protection it removes is gone, for every listener.
+
+### Audiobookshelf's image is built for the root of its host (2026-12-22)
+
+images/audiobookshelf runs the release's own
+`scripts/rewriteBuildBasePath.mjs` once at build, for an empty
+`ROUTER_BASE_PATH`, and removes the copy it keeps of each file it changes.
+The build fails unless a second run would write nothing and no file the
+rewrite reads still holds the placeholder. `validate.sh` fails a service
+that sets `ROUTER_BASE_PATH` to anything but empty, and `make smoke` fails a
+running Audiobookshelf whose home leads elsewhere than `/login`.
+
+**Why.** At every start, upstream's image rewrites its web client's build
+in place for `ROUTER_BASE_PATH`, by default `/audiobookshelf`, writing in
+`/app/client-react` (`scripts/rewriteBuildBasePath.mjs` there at v3.0.0).
+On a read-only root that write stops the server. The route is a host of its
+own, so the client belongs at its root, and done once at build, the start
+writes nothing.
+
+**What a naive change would break.** Upstream's image on a read-only root:
+Audiobookshelf does not start. A writable root in its place: a compromised
+Audiobookshelf can rewrite the code it serves. `ROUTER_BASE_PATH` set: each
+start rewrites the client again, which the read-only root refuses.
+
+### Audiobookshelf's root account is made before it serves anyone (2026-12-22)
+
+`scripts/audiobookshelf.sh --init`, which `make up`, `make restart`, `make
+update` and the `stack` step run before any unit starts, reads whether
+Audiobookshelf's database holds a root account with the image's own node,
+in a container with no network and the database mounted read-only. Where
+none does, it starts a one-off Audiobookshelf that publishes no port and
+posts `/init` from inside it: `AUDIOBOOKSHELF_ADMIN_USER` with
+`AUDIOBOOKSHELF_ADMIN_PASSWORD`, the password on the one-off's standard
+input. A database with a root account is left alone. `validate.sh`
+requires the password, of 16 characters or more. The gateway refuses
+`/init` at `audiobooks.${DOMAIN}` in any case, and its `make validate` and
+`make smoke` hold the refusal.
+
+**Why.** While no root account exists, `/init` makes one for whoever asks,
+with the password sent, an empty one included, and `/status` tells anyone
+where its configuration and metadata are kept (`server/Server.js` at
+v3.0.0). Made first, it is offered to no one. A password in the one-off's
+arguments or environment would show in inspect, and on its standard input
+it does not. The gateway's refusal covers a database reset and started
+outside these commands.
+
+**What a naive change would break.** Audiobookshelf's unit started before
+the one-off: the first visitor on the LAN or over WireGuard becomes its
+root. An empty `AUDIOBOOKSHELF_ADMIN_PASSWORD`: a root account that signs
+in with no password.
+
+### Audiobookshelf signs in through Authentik, and its own form stays (2026-12-22)
+
+`make audiobooks`, the `audiobooks` step after `aurral`, and `make smoke`
+through `--check` give Audiobookshelf Authentik's client `audiobookshelf`
+beside its password form. Each endpoint is named, as Audiobookshelf reads no
+discovery document. Tokens are signed `RS256`, and nothing launches
+Authentik unasked. An account is made at its first sign-in and matched after
+that by Authentik's subject alone, never by a name or an address. Its role
+comes from the claim `audiobookshelf_role`, which the client gives
+`gateway-admins` as `admin` and the media groups as `user`, and an account
+given none is turned away. The phone apps return through
+`audiobookshelf://oauth`. A changed OpenID setting is applied by turning
+OpenID off and on again in the same run. `validate.sh` refuses an
+`AUDIOBOOKSHELF_ADMIN_USER` that begins `sso-`.
+
+**Why.** Authentik holds the household's accounts and their second factor,
+so a person joins Audiobookshelf by joining a group, not by an account made
+in it. Audiobookshelf builds its OpenID client once and keeps it until
+OpenID is turned off, so a new secret or endpoint saved while OpenID stays
+on is stored and not used until a restart (`server/auth/OidcAuthStrategy.js`
+at v3.0.0). Turning it off and on makes it read them at once. It names each
+account Authentik makes after `preferred_username`, which the gateway's
+profile scope gives as `sso-<username>`, without asking whether the name is
+free, and its form finds an account by name in any case
+(`server/models/User.js` at v3.0.0). A root account named `sso-` anything
+could so share its name with an invitee's, and the form find the invitee's,
+which has no password, in the root's place. The form stays as the way in
+while Authentik is down and for `AUDIOBOOKSHELF_ADMIN_USER`, the account
+`make audiobooks` signs in as.
+
+**What a naive change would break.** Matching by name or address: an
+Authentik user is handed an account made here that shares one. The form
+turned off: `make audiobooks` and the operator lose their way in while
+Authentik is down. A setting saved without the off and on: the new secret is
+stored but the old one used, and sign-in fails until Audiobookshelf
+restarts. A root account named `sso-` anything: the form may refuse it.
+
+### Audiobookshelf keeps each book's cover and details in its own folder (2026-12-22)
+
+`make audiobooks` holds `storeCoverWithItem` and `storeMetadataWithItem`
+off, so a book's cover and details go to `/metadata`, and `make smoke`
+fails either turned on. It makes the library Books on `/data/media/books`
+and scans it once, unless a library already holds that folder, and
+Audiobookshelf's watcher reads what Bookshelf files after that. `backup.sh`
+leaves out `metadata/streams`, the segments of what is being played.
+
+**Why.** Bookshelf's root is mounted read-only, so a cover or details
+written beside a book would fail. The library is made once rather than
+held, as the household may rename it or add others, which are its own. The
+segments are made again for each play.
+
+**What a naive change would break.** Either setting on: Audiobookshelf
+fails to save a book's cover or details. `metadata/streams` backed up:
+each backup carries pieces of whatever was playing.
+
 ## Ollama
 
 ### Ollama on the card through Vulkan (2026-12-15)

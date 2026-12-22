@@ -142,6 +142,15 @@ discovery, playlists, flows and users among them, is the household's own. A
 key that changes in `.env`, Prowlarr's or Lidarr's, reaches Aurral at the
 next `make reload`, whose `aurral` step follows `downloads`.
 
+Audiobookshelf's sign-in and where it keeps covers and details are `make
+audiobooks`'s, from `.env`, as is a library on `/data/media/books`. A change
+to either in Audiobookshelf's settings fails `make smoke` until `make
+audiobooks` puts it back, as does a missing library. Everything else in
+Audiobookshelf, its users, collections, playlists and each listener's
+progress among them, is the household's own. `make audiobooks` signs in as
+`AUDIOBOOKSHELF_ADMIN_USER`, so a password changed in Audiobookshelf goes in
+`.env` as well.
+
 Profilarr's database stays at the commit `make downloads` cloned, and its
 daily sync repeats that commit's profiles. A newer one is pulled in
 Profilarr's UI, which the next sync carries into Sonarr and Radarr.
@@ -406,6 +415,16 @@ stacks hang in their start.
 | `make aurral` says Aurral has no Lidarr plugin | `config/static/aurral/plugins/lidarr` is missing from the checkout or not mounted: `git status` shows the first, and `make up` mounts it |
 | Aurral's sign-in through Authentik fails as it comes back to Aurral | `AURRAL_SSO_CLIENT_SECRET` is not the gateway's `AURRAL_OIDC_CLIENT_SECRET`: `SSO_SEED` here is not the gateway's `MEDIA_SSO_SEED`, or one secret was set by hand. The gateway's `make validate` compares them |
 | Authentik refuses someone who asks for Aurral | Intended for anyone in none of `jellyfin-users`, `jellyfin-admins` and `gateway-admins`, the groups Aurral's client admits. The gateway's `make invite` adds a person to one |
+| `make up`, `make restart` or `make update` stops, saying Audiobookshelf is not on this host yet | The `audiobooks` profile went into `COMPOSE_PROFILES` with no `make reload` since, so Audiobookshelf's image is not built or `CONFIG_ROOT/audiobookshelf/config` not made. `make reload` does both, then makes Audiobookshelf's account before it serves |
+| `make up`, `make restart`, `make update` or the `stack` step stops, saying whether Audiobookshelf's database has a root account could not be read | The image's `node` could not open `CONFIG_ROOT/audiobookshelf/config/absdatabase.sqlite`, and the lines below the message say why. Audiobookshelf is left as it is until that is fixed |
+| `make smoke` says Audiobookshelf has no root account | Audiobookshelf started on an empty or reset database outside `make up`, `make restart`, `make update` and the `stack` step, which make the account first. `sudo make up` stops Audiobookshelf, makes the account on a one-off and starts it again. Until then the gateway refuses `/init` to everyone |
+| `make smoke` says Audiobookshelf's home leads elsewhere than `/login` | Audiobookshelf runs upstream's image, whose web client is built for a path below its host, not the one `images/audiobookshelf` builds: `make build`, then `make up` |
+| `make audiobooks` or `make smoke` says Audiobookshelf refused `AUDIOBOOKSHELF_ADMIN_USER` with `AUDIOBOOKSHELF_ADMIN_PASSWORD` | The password was changed in Audiobookshelf's users page: put the one it holds in `.env` |
+| `make audiobooks` or `make smoke` says Audiobookshelf is turning sign-ins away | Ten passwords failed at its form in ten minutes, whoever typed them (docs/04-security.md). Run it again once that time has passed |
+| `make audiobooks` says Audiobookshelf kept its own value for a setting | Audiobookshelf skipped a value it does not accept, as a release that changes its settings would. Its log names the value: read the release's notes for the change |
+| A book Bookshelf filed is missing from Audiobookshelf | Its watcher missed the change. Scan the library from its menu in Audiobookshelf, which reads the folder again and writes nothing in it |
+| Audiobookshelf's sign-in through Authentik fails as it comes back to Audiobookshelf | `AUDIOBOOKSHELF_SSO_CLIENT_SECRET` is not the gateway's `AUDIOBOOKSHELF_OIDC_CLIENT_SECRET`: `SSO_SEED` here is not the gateway's `MEDIA_SSO_SEED`, or one secret was set by hand. The gateway's `make validate` compares them |
+| Authentik refuses someone who asks for Audiobookshelf | Intended for anyone in none of `jellyfin-users`, `jellyfin-admins` and `gateway-admins`, the groups Audiobookshelf's client admits. The gateway's `make invite` adds a person to one |
 | `make up`, `make restart`, `make update`, `make reload`, `make restore` or `make dashboard` stops, saying where onboarding stands in Homarr's database could not be read | The image's `node` could not read `CONFIG_ROOT/homarr/db/db.sqlite` as `PUID`: the reason is above the line. The command stops there, before the units are installed, and starts or updates no service at all. `database is locked` is Homarr writing for longer than the five seconds the read waits: run the command again. Otherwise `sudo ls -ln ${CONFIG_ROOT}/homarr/db` shows the owner |
 | `make dashboard` says Homarr's onboarding is at its group step, or that the database has no `homarr-converge` | Homarr started before its bootstrap, and someone onboarded it on its own page. Nothing in it is kept outside the declaration: `sudo rm -r ${CONFIG_ROOT}/homarr`, then `make dashboard` |
 | `make dashboard` says Homarr cannot read Authentik's discovery document | As for Jellyfin's single sign-on above, after the same wait, with Homarr's `172.30.2.75` as the address the firewall must admit to the Pi's 443, and a name that does not resolve meaning the `extra_hosts` pin is missing. The line names which |

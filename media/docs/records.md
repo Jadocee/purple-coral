@@ -1635,6 +1635,68 @@ container named each client in `X-Forwarded-For` and called
 - Not run: under Podman 5.4.2, the VM, or a player's whole session through
   the gateway.
 
+### Audiobookshelf (2026-12-22)
+
+3.0.0, on 2026-12-22, under Podman 4.9.3 in the sandbox: the image built
+from images/audiobookshelf with no network and run as the stack runs it. It
+ran as 1000:1000 on a read-only root with no capability, with `/tmp` and the
+client's cache on tmpfs, on a network laid out as `media_direct` at
+`172.30.1.98`. A made-up book sat under a books folder mounted read-only.
+Node v24.24.0.
+
+- Upstream's image on the same read-only root stopped at start, its rewrite
+  of the client refused. On a writable root it served its client under
+  `/audiobookshelf`, and the smoke test's block failed it three times: no
+  account, its home leading to `/audiobookshelf/login` and the converge's
+  check. The image built here passed all three.
+
+- Whether the database holds a root account read `absent`, then `done`.
+  `audiobookshelf.sh --init` made the account `admin` on a one-off that
+  published nothing and left no container behind, and a second run changed
+  nothing. `/init` posted again was refused 500. In a scratch copy, an empty
+  password made a root account that signed in with none, which is why
+  `make validate` requires the password.
+
+- From empty, `--check` failed for want of a library. The converge made
+  Books on `/data/media/books` and scanned it. The API then listed the
+  made-up book, and nothing was written in the books folder. A second run,
+  and `--check`, found everything as given.
+
+- With a made-up client secret, `--check` named each OpenID setting that
+  differed. The converge set them. The Authentik button then led to
+  Authentik's authorize address with the client's ID, PKCE and a return to
+  `https://audiobooks.<domain>/auth/openid/callback`, and the phone apps'
+  request led there with a return to `/auth/openid/mobile-redirect`. A
+  changed secret was set with OpenID turned off and on, as Audiobookshelf's
+  log showed, and an emptied one turned OpenID off and cleared it, `/status`
+  then naming the form alone.
+
+- Drift planted: `storeCoverWithItem` turned on failed `--check` and was
+  converged back. A mobile return Audiobookshelf refuses, in a scratch copy
+  of the script, failed as a value it kept. A wrong password failed with
+  its remedy. A new server with no account failed `--check`, which made
+  none. With the profile off the script printed nothing.
+
+- Traefik v3.8.3 with the gateway's rendered media routes in front of it,
+  Audiobookshelf still without an account: `POST /init` in nine spellings,
+  case, slashes, dot segments and a query among them, was answered 418 by
+  `audiobookshelf-refused`, and the account was still not made. A request
+  with `token` in its query went to `audiobookshelf-token` and was not
+  logged, an empty one included. `TOKEN`, `tokenx` and other keys went to
+  `audiobookshelf`, were logged and were refused 401.
+
+- `make validate` failed each of 16 faults planted one at a time: in
+  `.env`, an account named `sso-` in two cases, a short password, none, a
+  client ID other than `audiobookshelf` and a quoted secret. In the service,
+  the books writable, `ALLOW_CORS` set, `ROUTER_BASE_PATH` set, the root
+  writable, `media_apps` joined, no user, the music folder mounted, another
+  `PORT`, another address and another tag.
+
+Not run: a sign-in completed through Authentik, in the browser or the phone
+apps, a book Bookshelf filed reaching Audiobookshelf through its watcher, a
+book streamed to a player and the timers' `make smoke` on the VM
+(docs/gaps.md, item 61).
+
 ### Every service's tasks (2026-11-16)
 
 Each image started with the least it needs and its tasks, threads included,

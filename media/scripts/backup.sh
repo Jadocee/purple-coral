@@ -59,9 +59,10 @@ mkdir -p "${stage}/sqlite" "${stage}/postgres"
 # growing while a recording runs. DATA_ROOT/recordings is mounted there, so
 # on this side of the mount dispatcharr/recordings is an empty mount point.
 # Ollama's models are gigabytes the ollama step pulls again, at their pinned
-# digest.
+# digest. Audiobookshelf's streams are the segments of each transcode while
+# it plays, removed when it stops.
 EXCLUDES=(cache Cache logs log transcodes MediaCover ipc-socket rendered jellystat-db dispatcharr-db
-          dispatcharr/db dispatcharr/recordings homarr/redis ollama/models)
+          dispatcharr/db dispatcharr/recordings homarr/redis ollama/models audiobookshelf/metadata/streams)
 
 python3 - "${CONFIG_ROOT}" "${stage}/sqlite" "${stage}/live.list" "${EXCLUDES[@]}" <<'SNAP'
 import os, sqlite3, stat, sys, urllib.parse

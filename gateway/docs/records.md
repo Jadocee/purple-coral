@@ -1926,6 +1926,36 @@ made for it, which curl verified on every request:
 Not run: through the Pi, or from a phone on the LAN and the VPN
 (personal/docs/gaps.md, item 54).
 
+### Audiobookshelf's routes and client (2026-12-22)
+
+Traefik v3.8.3 on `media.yaml.tmpl` as rendered, without `wake`, in front of
+Audiobookshelf 3.0.0 still without an account. Only the TLS was the test's own,
+a certificate made for it:
+
+- `POST /init` in nine spellings, `/init`, `/INIT`, `/init/`, `/Init/`,
+  `//init`, `/%69nit`, `/init?x=1`, `/./init` and `/a/../init`, each answered
+  418 from `audiobookshelf-refused`, and Audiobookshelf was still without an
+  account.
+- A token in the query, alone, after another key or with its key
+  percent-encoded, reached `audiobookshelf-token`, answered 200 and wrote no
+  line. An empty one answered 401 and wrote none. `TOKEN`, `tokenx` and `x`
+  reached `audiobookshelf`, wrote a line each and answered 401. `/status` and
+  `/login` were logged as on any route.
+- Its Authentik button, asked through Traefik, returned to
+  `/auth/openid/callback` on the host it was asked at, and the phone apps'
+  request to `/auth/openid/mobile-redirect`.
+- `../tests/validate.sh gateway` with the media checkout beside it passed, then
+  failed each of nine faults planted one at a time, by name:
+  `audiobookshelf-token` with its access log on, `audiobookshelf-refused` at
+  priority 1, the token rule on the key `TOKEN`, the refusal without `(?i)`,
+  `AUDIOBOOKSHELF_OIDC_CLIENT_SECRET` empty, the media VM's secret differing,
+  the client's phone return moved and the media VM's script asking another
+  application or reading its roles from another claim.
+
+Not run: the blueprint applied to Authentik, a sign-in completed through it,
+the routes through the Pi and `make smoke`'s refusal asked from it
+(media/docs/gaps.md, item 61).
+
 ### Aurral's routes and client (2026-12-08)
 
 `../tests/validate.sh gateway` with the media checkout beside it, clean and with

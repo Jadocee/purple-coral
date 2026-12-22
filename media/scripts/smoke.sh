@@ -603,6 +603,36 @@ if profile_on aurral; then
   fi
 fi
 
+# Audiobookshelf's /init makes a root account for whoever asks first while it
+# has none (server/Server.js at v3.0.0). audiobookshelf.sh makes it on a
+# one-off before Audiobookshelf serves, and the gateway refuses /init to
+# everyone. Its web client serves at the root of its host, as its image is
+# built (images/audiobookshelf). Its sign-in, its covers and its library are
+# as audiobookshelf.sh gives them, its Authentik button followed to Authentik.
+if profile_on audiobooks; then
+  abs_status="$(curl -s -m 10 "http://${VM_MEDIA_HOST}:13378/status")" || abs_status=""
+  case "${abs_status}" in
+    *'"isInit":true'*) pass "Audiobookshelf has its root account, so /init makes no other" ;;
+    *'"isInit":false'*) bad "Audiobookshelf has no root account, so /init makes one for whoever asks first: sudo make up makes it before Audiobookshelf serves" ;;
+    *) bad "Audiobookshelf did not answer /status at ${VM_MEDIA_HOST}:13378: ${abs_status:-no answer}" ;;
+  esac
+  abs_home="$(curl -s -m 10 -o /dev/null -w '%{redirect_url}' "http://${VM_MEDIA_HOST}:13378/")" || abs_home=""
+  if [[ "${abs_home%%\?*}" == "http://${VM_MEDIA_HOST}:13378/login" ]]; then
+    pass "Audiobookshelf's web client serves at the root of its host"
+  else
+    bad "Audiobookshelf's home leads to ${abs_home:-nowhere}, not /login: it runs an image not built from images/audiobookshelf: make build, then make up"
+  fi
+  if abs_out="$("${ROOT}/scripts/audiobookshelf.sh" --check 2>&1)"; then
+    pass "Audiobookshelf's sign-in, covers and library are as audiobookshelf.sh gives them, $(grep -c '^OK' <<<"${abs_out}") checks"
+    while IFS= read -r line; do
+      note "${line#note  }"
+    done < <(grep '^note ' <<<"${abs_out}")
+  else
+    bad "Audiobookshelf differs from what audiobookshelf.sh gives it:"
+    grep -v '^OK' <<<"${abs_out}" | sed 's/^/      /'
+  fi
+fi
+
 # qui's setup page makes its one account for whoever opens it first
 # (internal/api/handlers/auth.go at v1.39.0). qui-account.sh makes it first.
 if profile_on qui; then

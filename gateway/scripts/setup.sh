@@ -1077,9 +1077,9 @@ Reload complete. What .env also names, and no script here can change:
   AdGuard     a WG_HOST outside DOMAIN, if peers at home should reach wg0
               directly (docs/01-install.md, Changing .env after the install).
               The *.<domain> rewrite follows DOMAIN and PI_LAN_IP by itself
-  Media VM    DOMAIN, MEDIA_SSO_SEED or a JELLYFIN_, HOMARR_, QUI_ or
-              AURRAL_OIDC_CLIENT_SECRET set by hand: the same value in
-              media/.env, the seed as SSO_SEED and a secret as
+  Media VM    DOMAIN, MEDIA_SSO_SEED or a JELLYFIN_, HOMARR_, QUI_, AURRAL_
+              or AUDIOBOOKSHELF_OIDC_CLIENT_SECRET set by hand: the same
+              value in media/.env, the seed as SSO_SEED and a secret as
               <APP>_SSO_CLIENT_SECRET, then its make reload, and its
               make sso for Jellyfin
   Personal VM DOMAIN, PERSONAL_SSO_SEED or an <APP>_OIDC_CLIENT_SECRET

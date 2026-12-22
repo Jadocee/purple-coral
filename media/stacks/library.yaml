@@ -203,6 +203,62 @@ services:
       retries: 3
       start_period: 60s
 
+  audiobookshelf:
+    <<: *hardening
+    # Upstream's image with its web client built for the root of its own
+    # host, so nothing in the image is written at start and its root can be
+    # read-only (images/audiobookshelf). make build, and setup's stack step
+    # take it from the estate's registry where CI built it from these files,
+    # or build it (../tools/images.sh).
+    image: media-audiobookshelf:3.0.0
+    build:
+      context: ../images/audiobookshelf
+    pull_policy: never
+    container_name: media-audiobookshelf
+    profiles: [audiobooks]
+    # Not root, which upstream's image would run it as, having no user of
+    # its own. It writes to /config, /metadata and Next's cache alone.
+    user: ${PUID:?PUID must be set in .env}:${PGID:?PGID must be set in .env}
+    read_only: true
+    tmpfs:
+      - /tmp
+      # Next's cache of the images it resizes for the web client.
+      - /app/client-react/.next/cache
+    cap_drop:
+      - ALL
+    environment:
+      TZ: ${TZ:?TZ must be set in .env}
+      # Above 1023, as a server not run as root binds no lower port, in place
+      # of upstream's 80.
+      PORT: "13378"
+      CONFIG_PATH: /config
+      METADATA_PATH: /metadata
+    volumes:
+      # Its database, which holds its accounts, its settings and the
+      # gateway's client's secret, and its metadata: covers, authors'
+      # pictures, logs and each transcode while it plays.
+      - ${CONFIG_ROOT:?CONFIG_ROOT must be set in .env}/audiobookshelf/config:/config
+      - ${CONFIG_ROOT}/audiobookshelf/metadata:/metadata
+      # Bookshelf's root, read in place and never written: a cover or the
+      # details Audiobookshelf finds stay under /metadata, as it keeps them
+      # unless told to store them beside each book.
+      - ${DATA_ROOT:?DATA_ROOT must be set in .env}/media/books:/data/media/books:ro
+    ports:
+      - ${VM_MEDIA_HOST:?VM_MEDIA_HOST must be set in .env}:13378:13378
+    networks:
+      # Fixed, outside the dynamic range, for the firewall's exception to
+      # "direct egress is internet only": its single sign-on, as Jellyfin's
+      # and Aurral's. Its books' details and covers come from the internet.
+      direct:
+        ipv4_address: 172.30.1.98
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:13378/healthcheck').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 120s
+      start_interval: 5s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+
 networks:
   direct:
     external: true

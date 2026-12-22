@@ -907,6 +907,26 @@ elif need curl; then
   fi
 fi
 
+# Audiobookshelf's /init, which makes a root account for whoever asks while it
+# has none, is Traefik's to answer, 418 from audiobookshelf-refused, whatever
+# its case and whether or not Audiobookshelf runs: the media VM makes that
+# account on a one-off that publishes no port, before it serves anyone.
+if [[ -z "${VM_MEDIA_HOST:-}" ]]; then
+  skip "Audiobookshelf's refused /init: VM_MEDIA_HOST is empty, so no media route is rendered"
+elif need curl; then
+  ab_wrong=()
+  for ab_path in /init /INIT/; do
+    code="$(http 8 -k --resolve "audiobooks.${DOMAIN}:443:${PI_LAN_IP}" -X POST -H 'Content-Type: application/json' \
+      -d '{}' "https://audiobooks.${DOMAIN}${ab_path}")"
+    [[ "${code}" == 418 ]] || ab_wrong+=("POST ${ab_path} -> ${code}")
+  done
+  if (( ${#ab_wrong[@]} == 0 )); then
+    pass "Traefik refuses Audiobookshelf's /init at audiobooks.${DOMAIN} in any case (418, asked from ${PI_LAN_IP})"
+  else
+    bad "audiobooks.${DOMAIN} answered ${ab_wrong[*]}, not Traefik's 418: audiobookshelf-refused is not loaded, or not ahead of Audiobookshelf's routes"
+  fi
+fi
+
 # Ghostfolio's token sign-in, POST /api/v1/auth/anonymous, signs in as any
 # account whose security token is given, around the account's own Authentik
 # sign-in, and the anonymous sign-up and the routes that issue a new token,

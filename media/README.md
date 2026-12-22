@@ -34,6 +34,8 @@ tunnel.
 | autobrr | `autobrr` | tunnel | `autobrr.${DOMAIN}`, chain-admin |
 | Dispatcharr | `iptv` | tunnel | `iptv.${DOMAIN}`, chain-admin |
 | Seerr | `requests` | direct, internet only | `requests.${DOMAIN}`, chain-internal |
+| Aurral, the household's music app | `aurral` | direct: the internet, and Authentik on the Pi for sign-in | `music.${DOMAIN}`, chain-internal |
+| Audiobookshelf, the household's audiobook and ebook app | `audiobooks` | direct: the internet, and Authentik on the Pi for sign-in | `audiobooks.${DOMAIN}`, chain-internal |
 | Unpackerr, Decluttarr | `unpack`, `declutter` | none | none |
 | Janitorr | `janitorr` | none | none |
 | Profilarr | `profilarr` | direct, internet only | `profilarr.${DOMAIN}`, chain-admin |
@@ -66,7 +68,7 @@ flowchart LR
       MEMBERS -->|"share its interfaces"| GLU
     end
 
-    DIRECT["media_direct<br/>jellyfin, seerr,<br/>profilarr, tdarr"]
+    DIRECT["media_direct<br/>jellyfin, seerr, aurral,<br/>audiobookshelf,<br/>profilarr, tdarr"]
     INGRESS["media_ingress<br/>jellystat, homarr, qui,<br/>dozzle-agent"]
     APPS["media_apps, internal<br/>every service by name but<br/>tdarr, jellystat-db, config-render,<br/>dozzle-agent and its proxy"]
     DB["media_db, internal<br/>jellystat-db"]
@@ -82,7 +84,7 @@ flowchart LR
 
   GLU ==>|"media_vpn:<br/>UDP VPN_ENDPOINT_PORT only"| PROV(["commercial<br/>VPN provider"])
   DIRECT -->|"internet only,<br/>DNS to DNS_SERVERS"| NET(["the internet"])
-  DIRECT -.->|"Jellyfin alone:<br/>the Pi's 443, for Authentik"| PI
+  DIRECT -.->|"Jellyfin, Aurral and<br/>Audiobookshelf alone:<br/>the Pi's 443, for Authentik"| PI
   INGRESS -.->|"Homarr and qui alone:<br/>the Pi's 443, for Authentik"| PI
 ```
 
@@ -160,11 +162,12 @@ make setup
 packages, preflight, secrets, validation, the library disk, the card's driver,
 host preparation, the firewall, seeds, the stack, Jellyfin's first run, the
 other apps' first runs, the download side's wiring, qBittorrent's seeding,
-Aurral's sources, Jellyfin's sign-in and plugins, Homarr's dashboard,
-transcoding, the timers and the smoke test. The firewall reverts after 120
-seconds unless you type `keep`. `./scripts/setup.sh --list` shows the steps,
-and `--from STEP` resumes. docs/02-install.md, section 4, says what each app's
-first run does, and the little left by hand.
+Aurral's sources, Audiobookshelf's sign-in and library, Jellyfin's sign-in
+and plugins, Homarr's dashboard, transcoding, the timers and the smoke test.
+The firewall reverts after 120 seconds unless you type `keep`.
+`./scripts/setup.sh --list` shows the steps, and `--from STEP` resumes.
+docs/02-install.md, section 4, says what each app's first run does, and the
+little left by hand.
 
 ## Day to day
 
@@ -212,7 +215,8 @@ config/
   static/qui/             qui's configuration file, read-only
   static/socket-proxy/    what Dozzle's agent may ask of Podman
   templates/              rendered by scripts/render.sh from .env
-images/                   the images built here: Aurral, Bazarr, FlareSolverr, Homarr and Tdarr
+images/                   the images built here: Aurral, Audiobookshelf, Bazarr, FlareSolverr,
+                          Homarr and Tdarr
 scripts/                  setup.sh owns the install order, and each script says what it does,
                           storage.sh and gpu.sh the library disk and the card among them
 docs/

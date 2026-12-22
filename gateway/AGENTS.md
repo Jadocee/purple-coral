@@ -30,9 +30,9 @@ change that widens exposure *silently* is not.
 - Authentik SSO with forward auth across hosts, and a second factor on every
   login.
 - Authentik declared, not clicked: every route's provider, the administrators'
-  group, the couple's group, the OpenID clients of Jellyfin, Homarr, qui, Aurral
-  and the personal VM's apps but openNutrition, which has none (Nametag's while
-  its secret is set), and invitation-only sign-up.
+  group, the couple's group, the OpenID clients of Jellyfin, Homarr, qui,
+  Aurral, Audiobookshelf and the personal VM's apps but openNutrition, which has
+  none (Nametag's while its secret is set) and invitation-only sign-up.
 - Nothing public but WireGuard: every router refuses the internet by itself, and
   the private zone publishes no records.
 - CrowdSec IPS + AppSec, the hub's virtual patches with no CRS, as a ban source

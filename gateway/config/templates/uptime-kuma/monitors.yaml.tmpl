@@ -73,6 +73,7 @@ unmonitored:
   # block requires: VM_MEDIA_HOST
   homarr-refused: Traefik answers it itself, 418 from noop@internal, with nothing behind it to watch
   aurral-refused: Traefik answers it itself, 418 from noop@internal, with nothing behind it to watch
+  audiobookshelf-refused: Traefik answers it itself, 418 from noop@internal, with nothing behind it to watch
   dispatcharr-refused: Traefik answers it itself, 418 from noop@internal, with nothing behind it to watch
   qbittorrent-refused: Traefik answers it itself, 418 from noop@internal, with nothing behind it to watch
   # end block
@@ -249,6 +250,12 @@ monitors:
     profile: aurral
     url: http://${VM_MEDIA_HOST}:3001/api/health/live
     routers: [aurral, aurral-subsonic]
+  audiobookshelf:
+    name: Audiobookshelf
+    group: media
+    profile: audiobooks
+    url: http://${VM_MEDIA_HOST}:13378/healthcheck
+    routers: [audiobookshelf, audiobookshelf-token]
   bazarr:
     name: Bazarr
     group: media

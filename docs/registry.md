@@ -1,10 +1,11 @@
 # The estate's registry
 
-Fifteen images are made here, each from a Dockerfile in its directory
+Sixteen images are made here, each from a Dockerfile in its directory
 ([facts.md](facts.md)):
 
 - the Pi: Uptime Kuma's and Traefik's
-- the media VM: Homarr's, Tdarr's, Bazarr's, FlareSolverr's and Aurral's
+- the media VM: Homarr's, Tdarr's, Bazarr's, FlareSolverr's, Aurral's and
+  Audiobookshelf's
 - the apps VM: BentoPDF's, SearXNG's, changedetection.io's and IT-Tools'
 - the personal VM: Wallos's, Inbox Zero's, the household job's and its Up
   fetch's

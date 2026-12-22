@@ -39,16 +39,17 @@ Pi (PI_LAN_IP) ──► VM_MEDIA_HOST:<port> ──► table inet media, forwar
  gluetun (media_vpn + media_apps)       media_direct                media_ingress
  └ namespace: qbittorrent prowlarr      jellyfin seerr              jellystat homarr
    flaresolverr sonarr radarr lidarr    profilarr tdarr aurral      qui dozzle-agent
-   bookshelf bazarr autobrr sabnzbd                                 ollama
+   bookshelf bazarr autobrr sabnzbd     audiobookshelf              ollama
    slskd dispatcharr dispatcharr-celery
    dispatcharr-db dispatcharr-cache
       │                                       │                          │
       ▼ UDP VPN_ENDPOINT_PORT only            ▼ internet, DNS_SERVERS,   ✗ no egress but Homarr
-   the provider                            Jellyfin and Aurral to          and qui to the Pi's 443
-                                           the Pi's 443 (nothing else at home)
+   the provider                            Jellyfin, Aurral and            and qui to the Pi's 443
+                                           Audiobookshelf to the Pi's
+                                           443 (nothing else at home)
 
- media_apps (internal): every service by name but tdarr, jellystat-db, ollama, config-render and
-   the Dozzle agent and its socket proxy.
+ media_apps (internal): every service by name but tdarr, audiobookshelf, jellystat-db, ollama,
+   config-render and the Dozzle agent and its socket proxy.
  media_db (internal): jellystat and jellystat-db, its Postgres.
  no network: config-render, and dozzle-socket-proxy, the agent's Podman API on a Unix socket.
 ```
@@ -56,7 +57,7 @@ Pi (PI_LAN_IP) ──► VM_MEDIA_HOST:<port> ──► table inet media, forwar
 | Network | Bridge | Internal | Egress the firewall allows |
 |---|---|---|---|
 | `media_vpn` | `media-vpn` | no | the tunnel's UDP to a public address, nothing else |
-| `media_direct` | `media-direct` | no | the internet and DNS to `DNS_SERVERS`, with Jellyfin and Aurral to the Pi's 443 for Authentik |
+| `media_direct` | `media-direct` | no | the internet and DNS to `DNS_SERVERS`, with Jellyfin, Aurral and Audiobookshelf to the Pi's 443 for Authentik |
 | `media_ingress` | `media-ingress` | no | none but Homarr's and qui's to the Pi's 443, for Authentik: it exists so a container can publish a port, Homarr's, Jellystat's, qui's, Dozzle's agent's and Ollama's |
 | `media_apps` | `media-apps` | yes | none |
 | `media_db` | `media-db` | yes | none |
@@ -220,14 +221,15 @@ The contract, all of it:
   `validate.sh` holds the refusal to the VMs' three addresses,
   `VM_MEDIA_HOST`, `VM_APPS_HOST` and `VM_PERSONAL_HOST`.
 - Authentik is at `https://auth.${DOMAIN}`, on `chain-identity`, which
-  admits `VM_MEDIA_HOST` as a LAN address: Jellyfin's, Homarr's, qui's and
-  Aurral's code exchanges arrive from there. The gateway requires a second
+  admits `VM_MEDIA_HOST` as a LAN address: Jellyfin's, Homarr's, qui's,
+  Aurral's and Audiobookshelf's code exchanges arrive from there. The
+  gateway requires a second
   factor on every Authentik login. This directory relies on it and does not
   repeat it.
 - Jellyfin's OpenID client is the gateway's. Its
   `config/static/authentik/blueprints/access.yaml` declares the client ID,
   the redirect URI and the two groups, and `JELLYFIN_SSO_CLIENT_SECRET` here
-  is its `JELLYFIN_OIDC_CLIENT_SECRET`. Both sides derive each of the four
+  is its `JELLYFIN_OIDC_CLIENT_SECRET`. Both sides derive each of the five
   clients' secrets from one seed, `SSO_SEED` here and `MEDIA_SSO_SEED`
   there, the one value copied (docs/02-install.md, section 2). People join
   those groups by its
@@ -275,6 +277,23 @@ The contract, all of it:
   answers Aurral's onboarding with 418 in any case, which its `validate.sh`
   and `smoke.sh` hold, since this directory completes the onboarding before
   Aurral serves.
+- Audiobookshelf's OpenID client is the gateway's too. Its `access.yaml`
+  declares the client ID `audiobookshelf` with the redirect URIs
+  `https://audiobooks.${DOMAIN}/auth/openid/callback` and
+  `https://audiobooks.${DOMAIN}/auth/openid/mobile-redirect`. It binds the
+  groups `jellyfin-users`, `jellyfin-admins` and `gateway-admins`, and its
+  claim `audiobookshelf_role` gives `admin` to `gateway-admins` and `user`
+  to the media groups. `AUDIOBOOKSHELF_SSO_CLIENT_SECRET` here is its
+  `AUDIOBOOKSHELF_OIDC_CLIENT_SECRET`, and without it Audiobookshelf signs
+  in with its own account alone. `scripts/audiobookshelf.sh` names the
+  application's slug and the claim, and the gateway's `validate.sh` compares
+  them, the ID, the secret and the return addresses with what its blueprint
+  declares. The route, `audiobooks.${DOMAIN}`, is on `chain-internal` with
+  no forward auth, as Jellyfin's. The gateway's `audiobookshelf-refused`
+  answers `/init` with 418 in any case, which its `validate.sh` and
+  `smoke.sh` hold, since this directory makes Audiobookshelf's account
+  before it serves. Its `audiobookshelf-token` takes each request with a
+  token in its query and writes no access log.
 - Dozzle's agent, with `logs` on, is dialled by the gateway's Dozzle at
   `VM_MEDIA_HOST:7007`, which its `DOZZLE_REMOTE_AGENTS` names while its
   `MEDIA_PROFILES` names `logs`. A port monitor keyed `dozzle-agent` watches

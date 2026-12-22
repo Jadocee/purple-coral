@@ -4039,6 +4039,89 @@ read every key Aurral holds. No sign-out page, or another client's: signing out
 of Aurral leaves Authentik's session unmentioned, and the next sign-in passes
 through it unasked.
 
+### Audiobookshelf is at `audiobooks.${DOMAIN}` on `chain-internal`, with `/init` refused (2026-12-22)
+
+`audiobookshelf`, Audiobookshelf's router at `audiobooks.${DOMAIN}`, is on
+`chain-internal` with no forward auth and forwards to
+`${VM_MEDIA_HOST}:13378`. `audiobookshelf-refused`, on Traefik's
+`noop@internal` and `chain-internal` at priority 500, answers 418 to `/init`,
+in any case and with or without a trailing slash. Uptime Kuma's
+`audiobookshelf` monitor asks Audiobookshelf's `/healthcheck` while
+`MEDIA_PROFILES` names `audiobooks`.
+
+**Why.** Audiobookshelf faces the household, as Jellyfin does. It signs people
+in itself, through Authentik or its one local account, and its phone apps reach
+it with its own tokens, which forward auth would refuse. Its `/init` makes a
+root account for whoever asks while it has none (`server/Server.js` at v3.0.0).
+The media VM makes that account on a one-off before Audiobookshelf serves, so no
+page here needs `/init`, and a database reset there never offers it through the
+gateway. Priority 500 keeps the refusal ahead of every other router on the
+host, `audiobookshelf-token` among them, whose rule is a single character
+shorter than its own, a margin any edit to either would undo.
+
+**What a naive change would break.** Dropping `audiobookshelf-refused`: a reset
+Audiobookshelf hands its root account to the first visitor. A rule without
+`(?i)` or the anchors: a spelling in another case reaches Audiobookshelf, or a
+path of its own that starts the same is refused. `make validate` walks refused
+spellings and Audiobookshelf's own pages, API and sign-in against the routers,
+and `make smoke` asks two spellings from the Pi.
+
+### Audiobookshelf's tokens in a query write no access log (2026-12-22)
+
+`audiobookshelf-token` takes every request at `audiobooks.${DOMAIN}` with
+`token` in its query, `QueryRegexp` on that key with any value, for the same
+service and chains as `audiobookshelf`, and writes no access log. Uptime Kuma's
+`audiobookshelf` monitor names both routers.
+
+**Why.** Audiobookshelf's web client and phone apps put the session's token in
+the query of each cover, file and stream they fetch, as `?token=`, which it
+reads beside a bearer header (`server/Auth.js` at v3.0.0). A token signs in as
+its account for an hour, or for an API key's whole life, so an access log would
+hold one for each cover and stream, in the log, its archive and Vector's
+archive on the Pi, where only the off-box copy blanks it. A bearer header is no
+risk there, as the log keeps no header but `User-Agent`. Traefik reads the query as Go does, the key decoded and in its
+own case, and so does Audiobookshelf, so a key spelt otherwise is no token to
+either and is logged and refused 401 as any other request.
+
+**What a naive change would break.** Folding `audiobookshelf-token` into
+`audiobookshelf`, or giving it an access log: every listener's token lands in
+the log and its archives on the Pi. A rule on the key in another case: the
+tokens are logged again. `make validate` sends requests with a token in their
+query, an empty one among them, to `audiobookshelf-token` alone and every other
+request to `audiobookshelf`. It fails the router with an access log.
+
+### Audiobookshelf signs in through its own OpenID client (2026-12-22)
+
+`access.yaml` declares the client `audiobookshelf`: confidential, the redirect
+URIs `https://audiobooks.${DOMAIN}/auth/openid/callback` and
+`https://audiobooks.${DOMAIN}/auth/openid/mobile-redirect` matched strictly, the
+`openid`, `profile` and `audiobookshelf_role` scopes and
+`AUDIOBOOKSHELF_OIDC_CLIENT_SECRET`, derived from `MEDIA_SSO_SEED`. Its profile
+scope is Jellyfin's, so `preferred_username` is `sso-<username>`. The scope
+`audiobookshelf_role` gives `gateway-admins` the role `admin` and the media
+groups, `jellyfin-users` and `jellyfin-admins`, the role `user`. Anyone else
+gets none. Its application, in the Media group, is bound to the same three
+groups.
+
+**Why.** Audiobookshelf makes an account at its first sign-in under
+`preferred_username`, and finds it after that by its subject alone, as the media
+VM sets it. Jellyfin's scope keeps every such name apart from the local account,
+which may not begin `sso-`. It reads its role from the claim it is told at each
+sign-in and takes the highest of `admin`, `user` and `guest`. It turns away an
+account given none (`server/auth/OidcAuthStrategy.js` at v3.0.0), so the groups
+decide who administers it. Its phone apps return through
+`/auth/openid/mobile-redirect`, which hands the code on to the app, with PKCE.
+It needs no address, so it gets no e-mail scope. `make validate` compares the
+client with the media VM's Audiobookshelf: the ID and secret, the application
+`scripts/audiobookshelf.sh` names, the claim it reads and the two return
+addresses.
+
+**What a naive change would break.** The role scope dropped: Audiobookshelf
+turns everyone away. `admin` for the media groups: every listener
+administers it. A third redirect URI: a code could be returned elsewhere. The
+application renamed alone: the issuer Audiobookshelf asks for is no longer
+Authentik's, and every sign-in fails.
+
 ### The personal apps sign in through OpenID clients of their own (2026-12-02)
 
 The personal VM's Actual, Ghostfolio, Wallos, linkding, Nametag, openGym and
