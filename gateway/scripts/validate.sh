@@ -205,7 +205,8 @@ placeholders=(DOMAIN ACME_EMAIL CF_DNS_API_TOKEN CF_DDNS_API_TOKEN WG_HOST WG_AD
               ACTUAL_OIDC_CLIENT_SECRET GHOSTFOLIO_OIDC_CLIENT_SECRET WALLOS_OIDC_CLIENT_SECRET
               LINKDING_OIDC_CLIENT_SECRET QUI_OIDC_CLIENT_SECRET NAMETAG_OIDC_CLIENT_SECRET
               OPENGYM_OIDC_CLIENT_SECRET INBOX_ZERO_OIDC_CLIENT_SECRET AURRAL_OIDC_CLIENT_SECRET
-              AUDIOBOOKSHELF_OIDC_CLIENT_SECRET UPTIME_KUMA_PASSWORD SECURITY_CONTACT)
+              AUDIOBOOKSHELF_OIDC_CLIENT_SECRET UPTIME_KUMA_PASSWORD SECURITY_CONTACT
+              EMAIL_ALIAS_DOMAIN EMAIL_FORWARD_TO CF_EMAIL_API_TOKEN)
 example_value() { grep -m1 -E "^${1}=" .env.example 2>/dev/null | cut -d= -f2-; }
 # The reserved names only as a whole name or a parent of one, so a real zone
 # such as counterexample.net is not taken for a placeholder.
@@ -691,6 +692,55 @@ if [[ -n "${ddns_token}" && ${ddns_profile} -eq 0 ]]; then
   bad "CF_DDNS_API_TOKEN is set but COMPOSE_PROFILES does not name ddns: 'make up' would not start the updater"
 elif [[ -z "${ddns_token}" && ${ddns_profile} -eq 1 ]]; then
   bad "COMPOSE_PROFILES names ddns but CF_DDNS_API_TOKEN is empty: the updater would start with no token"
+fi
+
+# The email aliases (../tools/email-aliases.py). Their token is a third
+# Cloudflare token, on EMAIL_ALIAS_DOMAIN's zone and its account's addresses
+# alone, so revoking it costs neither the certificates nor WG_HOST's record.
+# The mailbox lies outside the domain, or Cloudflare would forward its mail back
+# to itself. Whether the domain is a zone the token sees, Cloudflare alone can
+# say, and make email asks it.
+alias_domain="${EMAIL_ALIAS_DOMAIN:-}"
+alias_domain="${alias_domain,,}"
+alias_domain="${alias_domain%.}"
+alias_mailbox="${EMAIL_FORWARD_TO:-}"
+alias_mailbox="${alias_mailbox,,}"
+email_token="${CF_EMAIL_API_TOKEN:-}"
+domain_shape='^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?[.])+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$'
+mailbox_shape='^[^@[:space:],;<>]{1,64}@([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?[.])+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$'
+if [[ -z "${alias_domain}" ]]; then
+  if [[ -n "${alias_mailbox}" || -n "${email_token}" ]]; then
+    bad "EMAIL_ALIAS_DOMAIN is empty, so EMAIL_FORWARD_TO and CF_EMAIL_API_TOKEN do nothing: set it to turn the email aliases on, or empty both"
+  else
+    pass "the email aliases are off: EMAIL_ALIAS_DOMAIN is empty"
+  fi
+else
+  email_ok=1
+  if [[ ! "${alias_domain}" =~ ${domain_shape} ]]; then
+    bad "EMAIL_ALIAS_DOMAIN is not a domain name: it is a zone's own name on Cloudflare, such as DOMAIN's or WG_HOST's"
+    email_ok=0
+  fi
+  if [[ ! "${alias_mailbox}" =~ ${mailbox_shape} ]]; then
+    bad "EMAIL_FORWARD_TO is not one mailbox's address, which every email alias forwards to"
+    email_ok=0
+  elif [[ "${alias_mailbox#*@}" == "${alias_domain}" || "${alias_mailbox#*@}" == *".${alias_domain}" ]]; then
+    bad "EMAIL_FORWARD_TO is at EMAIL_ALIAS_DOMAIN, so Cloudflare would forward its mail back to itself: give a mailbox elsewhere"
+    email_ok=0
+  fi
+  case "${EMAIL_CATCH_ALL:-}" in
+    forward|drop|reject) ;;
+    *) bad "EMAIL_CATCH_ALL is '${EMAIL_CATCH_ALL:-}', not forward, drop or reject (.env.example says what each does)"
+       email_ok=0 ;;
+  esac
+  if [[ -z "${email_token}" || "${email_token}" =~ [[:space:]] ]]; then
+    bad "CF_EMAIL_API_TOKEN is empty or holds a space while EMAIL_ALIAS_DOMAIN is set: make one as docs/secrets.md says"
+    email_ok=0
+  elif [[ "${email_token}" == "${CF_DNS_API_TOKEN:-}" || "${email_token}" == "${CF_DDNS_API_TOKEN:-}" ]]; then
+    bad "CF_EMAIL_API_TOKEN equals another Cloudflare token in .env: the email aliases need one of their own, on EMAIL_ALIAS_DOMAIN's zone alone"
+    email_ok=0
+  fi
+  (( email_ok == 0 )) ||
+    pass "the email aliases at ${alias_domain} have a mailbox outside it, a catch-all and a token of their own, which make email keeps Cloudflare to"
 fi
 
 if [[ ! "${LOG_RETENTION_DAYS:-}" =~ ^[0-9]+$ ]]; then

@@ -41,6 +41,11 @@ Authentik. The one public name is the WireGuard endpoint, `${WG_HOST}`, in a
 zone of its own. An optional Cloudflare DDNS updater, with a token of its own,
 keeps it at a dynamic WAN address.
 
+Optional email aliases at a domain of the household's forward to one mailbox
+through Cloudflare Email Routing. Each service gets an alias of its own, burnt
+once it draws spam. The Pi keeps the routing to `.env`, and no mail passes
+through it ([docs/01-install.md](docs/01-install.md#email-aliases)).
+
 Every Authentik login presents a second factor. Authentik itself is declared
 rather than clicked together: its blueprints say which group reaches each route
 and declare the OpenID clients of Jellyfin, Homarr, qui, Actual, Ghostfolio,

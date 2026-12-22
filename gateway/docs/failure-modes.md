@@ -435,6 +435,20 @@ are AGENTS.md's, and a decision is cited by its title in
 | `make smoke` says the socket proxy hands every `gw_socket` member what it should refuse | The running proxy was created without the template mounted: `make up` writes its unit from the stack and recreates it. If `make validate` fails too, the template lost its block |
 | `make smoke` says `gw-docker-socket-proxy` started from another template than `config/static/socket-proxy/haproxy.cfg.template` | The file changed after the proxy last started, by a pull or an edit no `make reload` has followed since: `make reload` recreates it, as `../tools/stack.sh . restart docker-socket-proxy` does (docs/decisions.md, docker-socket-proxy's pin, IPv4 alone, confined by a template) |
 
+## Email aliases
+
+| Symptom | Cause and fix |
+|---|---|
+| `make email` says "The token sees no zone named …" | `EMAIL_ALIAS_DOMAIN` is a subdomain, a zone on another account or one the token's zone resources leave out. Give it the zone's own name, or give the token that zone (docs/decisions.md, Email aliases forward through Cloudflare Email Routing) |
+| `make email` says Cloudflare refused `CF_EMAIL_API_TOKEN`, 403 | The token lacks a permission the request named needs: `Zone:Zone:Read` for the zone's lookup, `Zone:Zone Settings:Edit` to turn routing and subaddressing on, `Zone:Email Routing Rules:Edit` for the rules and the catch-all, `Account:Email Routing Addresses:Edit` for the mailbox. Add it in Cloudflare, then `make email` |
+| `make email` or `make smoke` says Cloudflare reports Email Routing as `misconfigured` | A record Email Routing needs is missing, or another MX or SPF record is in its way. An SPF record of the domain's own needs `include:_spf.mx.cloudflare.net`. The domain's Email Routing page in Cloudflare's dashboard lists what it wants. Just after routing is turned on, the records are still being added, and the next `make email` passes |
+| No alias receives anything, and `make smoke` fails "EMAIL_FORWARD_TO has not opened Cloudflare's link" | Cloudflare forwards nothing to a mailbox until its link is opened, and the catch-all waits for it too. Open it, or send it again from Email Routing's destination addresses, then `make email` |
+| Mail to an address with no alias bounces: "Address does not exist" | The catch-all is off: `EMAIL_CATCH_ALL=reject`, or the mailbox's link was never opened, so `make email` never set it. Make the alias with `make alias`, or set `forward` and `make email` |
+| Mail still reaches the old mailbox after `EMAIL_FORWARD_TO` changed | Each alias keeps the mailbox it was made with, and the catch-all moves alone. `make email MOVE=1` points every alias at the new one, once its link is opened |
+| A burnt alias's mail still arrives | It came as `name+something@`, which reaches `name`'s rule only while subaddressing is on, or the rule was deleted in the dashboard and the catch-all forwards the address again. `make email` turns subaddressing back on, and `make alias-burn NAME=…` makes the rule again |
+| `make smoke` fails "the MX records name … beside or instead of Cloudflare's" | Another provider's MX record is still in the zone, so part of the domain's mail goes there. Delete it in Cloudflare's DNS records. A domain still taking mail elsewhere is the wrong one for the aliases |
+| `make alias` refuses: an alias "goes to a Worker" or "forwards to another mailbox" | A rule made in the dashboard, or before `EMAIL_FORWARD_TO` changed, which the tool leaves as it is. Change a Worker's rule in the dashboard. `make email MOVE=1` moves those on another mailbox |
+
 ## Backups and restores
 
 | Symptom | Cause and fix |

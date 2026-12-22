@@ -837,7 +837,10 @@ standby's `tls/adguard.crt` again (docs/07-standby.md §8 step 4).
   the procedure, §6 the switch's profiles, §10 the proof and §12 the re-checks.
 - **Cloudflare** holds `WG_HOST`'s record, DNS-only and never proxied, with no
   address record under `DOMAIN`, and the two scoped tokens, one for DNS-01 and
-  one for the DDNS updater (docs/01-install.md, Post-install).
+  one for the DDNS updater (docs/01-install.md, Post-install). With the email
+  aliases on, it also holds `EMAIL_ALIAS_DOMAIN`'s Email Routing, its rules, the
+  verified mailbox and a third token, which `make email` keeps to `.env`
+  (docs/01-install.md, Email aliases).
 - **healthchecks.io** holds one check for the Pi and one for the Zero,
   `gateway heartbeat` and `standby heartbeat`, each alerting outside the house.
   Setup makes each from a read-write key used once (docs/01-install.md, Being

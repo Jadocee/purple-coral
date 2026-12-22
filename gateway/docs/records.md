@@ -969,6 +969,66 @@ Not run: ntfy on the Pi behind Traefik, the phones' apps and an iPhone woken
 through ntfy.sh. The heartbeat's probe on a Pi. Kuma's notification from a
 running Kuma.
 
+### The email aliases' routing (2026-12-22)
+
+`tools/email-aliases.py` against a stand-in for Cloudflare's API on a loopback
+port (`../tests/email-aliases.sh`), under Python 3.13. The stand-in held what
+Cloudflare holds and refused what its API reference says it refuses: a forward
+to a destination not verified (400, code 2054), a rule without exactly one
+matcher (422, code 2007) and a token it did not know (403). All 139 cases held:
+
+- With `EMAIL_ALIAS_DOMAIN` empty, setup and check sent nothing. A domain that
+  is no domain, a mailbox at the alias domain, under it or of two addresses, a
+  catch-all other than the three, an empty token, one holding a space and an
+  http API base off this host were each refused before anything was sent.
+- A first setup started routing on the zone, naming the domain, turned
+  subaddressing on and made the mailbox a destination, saying a link was sent.
+  It set no catch-all and no rule while the destination waited, and `add` was
+  refused. Every request carried the token as a bearer header, and no output
+  held it.
+- Once the mailbox was verified, a second setup set the catch-all to forward and
+  made a rule for security.txt's contact and one for `ACME_EMAIL`. A third
+  wrote nothing.
+- `add` made a named alias with its note, a random one of ten letters and digits
+  and put a burnt one back. `burn` made a drop rule keeping the note, and burnt
+  a name never made. A second run of each wrote nothing. Both refused the
+  gateway's own addresses, a malformed name, another domain and an alias on
+  another mailbox.
+- `list` showed each alias with its state and note. `check` passed six lines
+  naming no alias and no mailbox. It failed a catch-all changed by hand, which
+  setup put back, and a burnt security.txt contact, which setup failed too.
+- A new mailbox took the catch-all and left the aliases, saying how to move
+  them. `--move` moved all five, the burnt one staying burnt, and a second run
+  wrote nothing.
+- `drop` and `reject` each set the catch-all, and burnt aliases stayed burnt
+  through both. A status not ready just after routing started was said and
+  passed, and failed a later run. A catch-all answered 404 read as refusing,
+  and setup set it.
+- With the stand-in holding the mailbox with capitals and matching spelling
+  exactly, the catch-all and a new alias named it as the account does.
+- 121 rules were read across three pages of 50, another domain's left out.
+  403 exited 1, 429 and 500 exited 2, a redirect was refused unfollowed and a
+  closed port exited 2.
+
+Beside it:
+
+- `smoke.sh`'s block alone, with `dig` and the tool stubbed: Cloudflare's three
+  MX hosts passed. A second provider's beside them, none, NXDOMAIN and SERVFAIL
+  failed, and REFUSED and no reply skipped. The tool's lines became OK, FAIL
+  and note, an unknown one failed, its exit 2 skipped and its exit 1 failed
+  with the message on one line.
+- `validate.sh` on planted values passed the aliases on, and failed a mailbox
+  under the domain, a catch-all of `bounce`, a token equal to
+  `CF_DNS_API_TOKEN`, a token with no domain, placeholders and malformed
+  values. Off, it passed.
+- `make alias` passed a note holding quotes and backticks as one argument, and
+  took no `NAME` from the login shell's environment.
+- `../tests/validate.sh --strict`: no FAIL, and each host's notes on checks this
+  machine cannot run, as before.
+
+Not run: against Cloudflare itself, which needs an account's token and a zone,
+a message sent through an alias, and the step on the Pi.
+
 ### wg-easy's TOTP and password by command (2026-12-07)
 
 `make wg-easy-totp`'s script, against wg-easy 15.5.0 at its pin, seeded from

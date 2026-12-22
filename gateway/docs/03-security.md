@@ -555,6 +555,14 @@ passed and notes one inside 30 days or beyond a year. `make smoke`, daily,
 fails one inside 14 days, so the renewal reaches `ALERT_URL` while there is
 time. Renewing is a new date in `SECURITY_EXPIRES` and `make reload`.
 
+**A contact that receives mail.** A `mailto:` contact is only as good as the
+mailbox behind it, and one at a domain with no MX record bounces every report.
+With the email aliases on and the contact at `EMAIL_ALIAS_DOMAIN`, `make email`
+gives it a rule of its own that forwards to `EMAIL_FORWARD_TO`, and
+`make alias-burn` refuses to burn it. `make smoke` fails it burnt, or missing
+while no catch-all forwards its mail
+([01-install.md](01-install.md#email-aliases)).
+
 **Who can read it.** Like every route here, the LAN and the peers: nothing on
 this gateway is public, so as deployed the file reaches no outside reader.
 The RFC's audience is outside, so publish the same text where the domain is
