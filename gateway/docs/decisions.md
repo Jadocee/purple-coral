@@ -6152,15 +6152,15 @@ a Basic header. Proxmox keeps the user part as a secret and sends the same
 header. iPhones are woken through `NTFY_UPSTREAM`, which is told a message's
 ID and a hash of its topic's URL alone.
 
-**Why.** Every alert went to ntfy.sh, a third party, and the household's
-rent notices left their amounts out for that reason. A failure's text names
-units, hosts and the age of backups, and a notice names what is owed. On the
-Pi, each stays in the house, and the rent book can say what it knows
+**Why.** Every alert went to ntfy.sh, a third party, and the household's rent
+notices left their amounts out for that reason. A failure's text names units,
+hosts and the age of backups, and a notice names what is owed. On the Pi, each
+stays in the house, and the rent book can say what it knows
 (personal/docs/decisions.md). ntfy is one small Go binary the phones' apps
-already speak, it needs no database server, and its own accounts work with
-apps that cannot pass Authentik's forward auth. The password rides in the
-URL's user part because every sender already takes a URL: curl and Proxmox
-turn it into a header, and only Kuma needs it moved into one.
+already speak, and it needs no database server. Its own accounts work with apps
+that cannot pass Authentik's forward auth. The password rides in the URL's user
+part because every sender already takes a URL: curl and Proxmox turn it into a
+header, and only Kuma needs it moved into one.
 
 **What a naive change would break.** A token in `?auth=`, which ntfy's
 documentation offers, lands in Traefik's access log, which keeps the query

@@ -283,17 +283,17 @@ Not run: on this VM, or ConvertX converting.
 ### SearXNG (2026-12-22)
 
 The build of 2026-12-20, `7338ddb46`, read against `d370bd309`. It adds an
-engine for Parallel's search API, left inactive in upstream's
-`settings.yml` as it needs a key, and reads Keenable's snippet as text.
-The merged settings, `searx/utils.py`, `tracker_patterns.py`, `webapp.py`
-and Wikipedia's engine are as they were. Built from this tree's Dockerfile
-on Podman 4.9.3 with no network and run as 977:977, read-only with no
+engine for Parallel's search API, left inactive in upstream's `settings.yml`
+as it needs a key, and reads Keenable's snippet as text. The merged
+settings, `searx/utils.py`, `tracker_patterns.py`, `webapp.py` and
+Wikipedia's engine are as they were. Built from this tree's Dockerfile on
+Podman 4.9.3 with no network and run as 977:977, read-only with no
 capability, with `settings.yml`, `limiter.toml` and the stack's
 `GRANIAN_HOST`, `/healthz` answered 200 within 2 seconds of its start. A
-search page was 200 in 0.23 seconds with no engine reachable, 80 engines
-of 258 were on, the new one not among them, and the five this VM removes
-were gone. Its errors were the tracker list's fetch and Radio Browser's
-start, which need the network. Python 3.14.8.
+search page was 200 in 0.23 seconds with no engine reachable. Of 258
+engines, 80 were on, the new one not among them, and the five this VM
+removes were gone. Its errors were the tracker list's fetch and Radio
+Browser's start, which need the network. Python 3.14.8.
 
 On 2026-12-19, the build of 2026-12-18, `d370bd309`, taken before the
 three days the estate waits, moves PyYAML to 6.0.5 and curl_cffi to
@@ -569,15 +569,14 @@ Not run: on this VM, and ConvertX's account through the gateway's route.
 
 ### The Omada controller (2026-12-22)
 
-On 2026-12-22, the tag's build of that day against the pin's of
-2026-12-19, under Podman 4.9.3. Of its 5,257 regular files, 24 changed:
-Perl's base from 5.38.2-3.2ubuntu0.8 to 5.38.2-3.2ubuntu0.9, and Java's
-trusted certificates. Run as below, but with its two tmpfs mounts at mode
-1777, as this Podman takes no owner for one, from an empty data and logs
-directory with no network, it was up in 47 seconds, `configured` false and
-6.4.0.53. `/` answered 200 with `SAMEORIGIN` and HSTS at `max-age=0`,
-`CapEff` was 0, and Java and MongoDB ran as 1000. It stopped in 9 seconds,
-exit 143.
+On 2026-12-22, the tag's build of that day against the pin's of 2026-12-19,
+under Podman 4.9.3. Of its 5,257 regular files, 24 changed: Perl's base from
+5.38.2-3.2ubuntu0.8 to 5.38.2-3.2ubuntu0.9, and Java's trusted certificates.
+Run as below, but with its two tmpfs mounts at mode 1777, as this Podman
+takes no owner for one, from an empty data and logs directory with no
+network, it was up in 47 seconds, `configured` false and 6.4.0.53. `/`
+answered 200 with `SAMEORIGIN` and HSTS at `max-age=0`. `CapEff` was 0, and
+Java and MongoDB ran as 1000. It stopped in 9 seconds, exit 143.
 
 On 2026-12-19, the tag's build of that day against the pin's of
 2026-12-18, under Podman 4.9.3 and taken before the three days the estate

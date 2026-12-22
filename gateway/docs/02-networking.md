@@ -292,11 +292,11 @@ it, so turn it back on there rather than leave it off.
 **Android.** WireGuard's own app has no rule by network, so use one of these:
 
 - **WG Tunnel**, an open-source WireGuard client on F-Droid and Google Play,
-  which imports the same QR code. Its auto-tunnel brings the tunnel up on
-  mobile data and on any Wi-Fi not marked trusted: turn both on, mark each
-  home Wi-Fi's name trusted, as on the iPhone, and start the auto-tunnel.
-  Android tells an app a Wi-Fi's name only with the location permission and
-  location turned on, so it asks for both.
+  which imports the same QR code. Its auto-tunnel brings the tunnel up on mobile
+  data and on any Wi-Fi not marked trusted: turn both on and mark each home
+  Wi-Fi's name trusted, as on the iPhone. Then start the auto-tunnel. Android
+  tells an app a Wi-Fi's name only with the location permission and location
+  turned on, so it asks for both.
 - **Android's Always-on VPN**, under **Settings**, **Network and internet**,
   **VPN**, the app's gear, with WireGuard's own app. It keeps the tunnel up
   everywhere, home included, where it then depends on the router's NAT

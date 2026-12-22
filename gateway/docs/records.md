@@ -873,11 +873,11 @@ It had no network, and each request came from inside its namespace.
 - Each publish made a poll request to `NTFY_UPSTREAM`, refused here for
   want of a network. It named the message's ID and a SHA-256 of the topic's
   URL, never the message.
-- `scripts/ntfy-setup.sh`, on a copy of the fixture with the four keys
-  emptied, made both passwords, 24 letters and digits, and pointed both
-  URLs. A second run changed nothing. It left a third party's `ALERT_URL`,
-  saying so, replaced a stale password, and with `DOMAIN` still
-  `example.com` changed no URL. `.env` kept mode 0600.
+- `scripts/ntfy-setup.sh`, on a copy of the fixture with the four keys emptied,
+  made both passwords, 24 letters and digits, and pointed both URLs. A second
+  run changed nothing. It left a third party's `ALERT_URL`, saying so, and
+  replaced a stale password. With `DOMAIN` still `example.com` it changed no
+  URL. `.env` kept mode 0600.
 - Uptime Kuma's notification, from `scripts/uptime-kuma.sh`'s own code: the
   Pi's URL, `:443` or not, went to `http://ntfy:8080/alerts` with a Basic
   header. ntfy.sh's went as it was, with none. Another service's user part
@@ -895,9 +895,9 @@ It had no network, and each request came from inside its namespace.
   this machine cannot run, as before.
 - `tests/proxmox-host.sh`: 249 of 249, as The Proxmox host's script says.
 
-Not run: ntfy on the Pi behind Traefik, the phones' apps, and an iPhone
-woken through ntfy.sh. The heartbeat's probe on a Pi. Kuma's notification
-from a running Kuma.
+Not run: ntfy on the Pi behind Traefik, the phones' apps and an iPhone woken
+through ntfy.sh. The heartbeat's probe on a Pi. Kuma's notification from a
+running Kuma.
 
 ### wg-easy's TOTP and password by command (2026-12-07)
 
@@ -1907,8 +1907,8 @@ only with no capability. Only the TLS was the test's own, a certificate
 made for it, which curl verified on every request:
 
 - The address answered 200, the file byte for byte, with the headers
-  `security-headers` sets, `text/calendar` and an ETag. `HEAD` answered 200, a `POST` 405,
-  and another 64 characters the server's own 404.
+  `security-headers` sets, `text/calendar` and an ETag. `HEAD` answered 200, a
+  `POST` 405 and another 64 characters the server's own 404.
 - Before `bills-refused`, a path holding the real address with a trailing
   slash, or another file's name, matched no router and was logged in full.
   With it, those and the address in capitals, 63 characters, the host's
@@ -1920,8 +1920,8 @@ made for it, which curl verified on every request:
   within 28 s of its start.
 - `validate.sh`, given six faults by `tests/validate.sh --patch`, each in a
   fresh copy, failed each by name: the rule widened to the whole host, the
-  route's access log on, `wake` on it, `bills-refused` removed, its access
-  log on, and it given a priority above the route's.
+  route's access log on, `wake` on it, `bills-refused` removed, its access log
+  on and it given a priority above the route's.
 
 Not run: through the Pi, or from a phone on the LAN and the VPN
 (personal/docs/gaps.md, item 54).

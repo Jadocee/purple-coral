@@ -918,7 +918,7 @@ between a budget's own accounts is not a bill, nor is money in, though both
 count toward what an account will hold on the days ahead.
 
 - **Due.** A notice `HOUSEHOLD_BILLS_REMIND` days before each payment, one
-  the day before and one on the day, and none for a day already paid.
+  the day before and one on the day. None comes for a day already paid.
 - **Not paid.** Once a bill is 3 days past its date with no payment linked
   to it, a notice says so, once. Actual links an imported payment that
   matches the schedule's payee, account, amount and date, and the
@@ -1016,16 +1016,16 @@ timer runs daily. The reason is in
 | `the URL did not take a bill notice: curl ended ..., with the answer ...` | as for rent (section 13) | as for rent |
 | `bills.json holds a notice this script does not send: ...` | the job's image and `scripts/notices.py` are from different commits | `make household`, which builds the job from this checkout |
 
-**What it holds.** The bills are read with the job's own access (section
-3), and nothing is written to Actual. `CONFIG_ROOT/household/bills.json`,
-mode 0600, holds the day's notices, and `calendar/bills.ics` beside it the
+**What it holds.** The bills are read with the job's own access (section 3),
+and nothing is written to Actual. `CONFIG_ROOT/household/bills.json`, mode
+0600, holds the day's notices, and `calendar/bills.ics` beside it the
 calendar. The service `bills` runs the job's image with its calendar's
-server alone, mounts that folder alone, read only, and holds nothing of
+server alone and mounts that folder alone, read only. It holds nothing of
 Actual's or Up's. `scripts/notices.py` sends both rent's and the bills'
 notices, reads the job's file as root through no link
 (`../tools/nofollow.py`) and gives each notice to curl on its standard
-input. The job's lines in the journal name no bill and no amount. Tested
-end to end against actual-server 26.12.0, with the calendar served from the
+input. The job's lines in the journal name no bill and no amount. Tested end
+to end against actual-server 26.12.0, with the calendar served from the
 job's image (`tools/household/test/bills.test.mjs`), and the sender against
 a stand-in for ntfy (`../tests/notices.sh`). It has not run on the VM
 (docs/gaps.md, item 54).

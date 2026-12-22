@@ -4738,8 +4738,8 @@ in with no password.
 
 ### Audiobookshelf signs in through Authentik, and its own form stays (2026-12-22)
 
-`make audiobooks`, the `audiobooks` step after `aurral`, and `make smoke`
-through `--check` give Audiobookshelf Authentik's client `audiobookshelf`
+`make audiobooks`, `make smoke` through `--check` and the `audiobooks` step
+after `aurral` give Audiobookshelf Authentik's client `audiobookshelf`
 beside its password form. Each endpoint is named, as Audiobookshelf reads no
 discovery document. Tokens are signed `RS256`, and nothing launches
 Authentik unasked. An account is made at its first sign-in and matched after

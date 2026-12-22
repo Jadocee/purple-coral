@@ -1211,12 +1211,12 @@ as `Your system does not have /usr/bin/mail`. The script installs `bsd-mailx`
 where it is missing. Root's mail then reaches the notifications through
 `/root/.forward`, which `proxmox-mail-forward` writes.
 
-**selfhost-disks.** Every hour, by `selfhost-disks.timer`, it mails root when
-a thin pool a storage names is missing, or has 90% of its data or metadata in
-use, or a local filesystem has 85% of its space or inodes used. It tells at
-once when what it finds changes, again daily while it lasts, and once more
-when all is well. A full thin pool fails every write of every guest disk on it,
-and a full root filesystem stops Proxmox's own files.
+**selfhost-disks.** Every hour, by `selfhost-disks.timer`, it mails root when a
+thin pool a storage names is missing, or has 90% of its data or metadata in use,
+or a local filesystem has 85% of its space or inodes used. It tells at once when
+what it finds changes and again daily while it lasts, then once more when all is
+well. A full thin pool fails every write of every guest disk on it, and a full
+root filesystem stops Proxmox's own files.
 
 **Test it.** The first run mails root a test, titled with the host's name and
 `its disks' warnings come here`. It should arrive where the notifications go.

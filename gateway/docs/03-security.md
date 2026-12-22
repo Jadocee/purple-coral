@@ -1826,11 +1826,11 @@ the Pi, both those silences and a Kuma that has stopped recording its checks
 ## ntfy: where every alert goes
 
 `ntfy.${DOMAIN}`, on `chain-internal`, so from home and over the VPN alone.
-Every alert the estate raises goes here once `ALERT_URL` is it, as the
-install's ntfy step makes it
-([01-install.md](01-install.md#being-told-when-something-fails)): the
-gateway's, Uptime Kuma's, each VM's and the Proxmox host's, and the personal
-VM's household notices through `HOUSEHOLD_ALERT_URL`. A failure's text, the
+Every alert the estate raises goes here once `ALERT_URL` is it, as the install's
+ntfy step makes it
+([01-install.md](01-install.md#being-told-when-something-fails)): the gateway's,
+Uptime Kuma's, each VM's and the Proxmox host's. The personal VM's household
+notices come here too, through `HOUSEHOLD_ALERT_URL`. A failure's text, the
 rent's amounts among them, so stays in the house (docs/decisions.md, Alerts go
 to the Pi's own ntfy).
 

@@ -307,7 +307,7 @@ auth, user and users controllers, the property and configuration services
 and `createUser` are as they were. On Podman 4.9.3, in a pod with Postgres
 19.0 and Valkey 9.2.2, as 1000:1000 on a read-only root with no capability
 and the stack's settings: 3.106.0 made its 134 migrations on an empty
-database, its health answered 200 in 26 seconds, and the anonymous sign-up
+database, and its health answered 200 in 26 seconds. The anonymous sign-up
 made the first account. 3.108.0 over that database applied its two, the
 scratchpad's table and its scope for MCP accesses, and answered in 8
 seconds. That account's session read its user, the users and the admin page,
@@ -1197,13 +1197,13 @@ actual-server 26.12.0, on this host's Node 22.
   header may carry, 101 notices and a link in the file's place were each
   refused. The sender made to send the amounts to any URL failed it.
 - `validate.sh`, given planted values by `tests/validate.sh --env`, failed
-  eight, each by name: `HOUSEHOLD_BILLS=yes`, a budget of `C`, a reminder
-  of 15 days, a token of three characters, the profile `bills` on with
+  eight, each by name: `HOUSEHOLD_BILLS=yes`, a budget of `C`, a reminder of
+  15 days, a token of three characters, the profile `bills` on with
   `HOUSEHOLD_BILLS` false or with no token,
   `HOUSEHOLD_BILLS_ALERT_AMOUNTS=yes` and an empty name in
   `HOUSEHOLD_BILLS_CREDIT`. Given `--patch`, it failed six changes to the
   stack, each by name: the calendar given `ACTUAL_PASSWORD`, its folder
-  writable, on `apps` too, running the job, on a writable root, and Up's
+  writable, on `apps` too, running the job, on a writable root and Up's
   fetch given `HOUSEHOLD_BILLS_REMIND`. With the bills on and the
   household's names given, it passed.
 - The gateway's route, rendered under Traefik v3.8.3 in front of the server

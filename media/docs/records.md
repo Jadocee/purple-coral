@@ -859,14 +859,14 @@ pictures themselves were seen (docs/gaps.md, item 5).
 
 ### Ollama's step, on the CPU (2026-12-22)
 
-On 2026-12-22, 0.40.25, read at its tag, commit 8a71c43b, against 0.40.24. It
-reads a message's text that spells a control token as text, adds two models
-and moves llama.cpp to b13494. `discover/cuda_compat.go` and
+On 2026-12-22, 0.40.25, read at its tag, commit 8a71c43b, against 0.40.24.
+It reads a message's text that spells a control token as text, adds two
+models and moves llama.cpp to b13494. `discover/cuda_compat.go` and
 `envconfig/config.go` are as they were, and so is the default context by the
-card's memory in `server/routes.go`. Under Podman 4.9.3 as the stack runs it,
-`/api/version` answered 0.40.25 within a second, it logged Ollama's cloud as
-disabled, listened on `0.0.0.0:11434` and found the CPU alone, and `ollama
-list` answered, as `PUID` with no capability.
+card's memory in `server/routes.go`. Under Podman 4.9.3 as the stack runs
+it, `/api/version` answered 0.40.25 within a second. It logged Ollama's
+cloud as disabled, listened on `0.0.0.0:11434` and found the CPU alone, and
+`ollama list` answered, as `PUID` with no capability.
 
 On 2026-12-18, 0.40.24, taken before the three days the estate waits, from
 empty on Podman 4.9.3 as the stack runs it: `PUID`, read-only, no
@@ -964,9 +964,9 @@ not read.
   integration the estate uses, slskd's test among them, are as they were.
 
 On 2026-12-06, at v2.16.0, in the sandbox's media box, on Podman 5.4.2 under
-systemd: Homarr under its unit with the stack's flags, `homarr.sh` as an
-install runs it, and stand-ins at the stack's pinned addresses for the five
-integrations the box's profiles keep, each checking its key, and for
+systemd: Homarr under its unit with the stack's flags and `homarr.sh` as an
+install runs it. Stand-ins stood at the stack's pinned addresses for the
+five integrations the box's profiles keep, each checking its key, and for
 Authentik's discovery document under the run's CA. The box has no pids
 controller, so the run's override turned Homarr's PID limit off.
 
@@ -1010,7 +1010,7 @@ controller, so the run's override turned Homarr's PID limit off.
   drew alike.
 
 Not run: v2.17.1 under its unit or with Authentik's discovery document, on
-this VM, or against a real \*arr, Jellyfin, Seerr or Authentik.
+this VM or against a real \*arr, Jellyfin, Seerr or Authentik.
 
 ### Homarr's declaration and sign-in (2026-11-16)
 
