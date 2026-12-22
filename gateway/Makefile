@@ -7,7 +7,8 @@ STACK := ../tools/stack.sh .
         backup-push backup-verify check-tags cache-report schedule adguard adguard-filters vacuum-report smoke client-env \
         inventory inventory-baseline wan vm-env \
         ban unban decisions crowdsec crowdsec-enrol dmz bouncer clean invite authentik-password wg-easy-totp monitors \
-        failover handover reclaim failover-status standby-sync geo secret-files pg-upgrade renovate-key nametag nutrition wake ntfy
+        failover handover reclaim failover-status standby-sync geo secret-files pg-upgrade renovate-key nametag nutrition wake ntfy \
+        email aliases alias alias-burn
 
 help:
 	@grep -E '^[a-z-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
@@ -134,6 +135,23 @@ inventory-baseline: ## Record the current LAN membership as the baseline (FORCE=
 
 ntfy: ## The Pi's ntfy: its passwords where .env holds none, and ALERT_URL and HOUSEHOLD_ALERT_URL pointed at it where each is empty
 	@./scripts/setup.sh --only ntfy
+
+# The email aliases on Cloudflare Email Routing (../tools/email-aliases.py).
+# NAME and NOTE reach the tool from the environment, set there by make from
+# the command line alone, so a quote in a note is never shell syntax and a NAME
+# exported by the login shell is never taken for an alias.
+email: ## Email Routing for EMAIL_ALIAS_DOMAIN as .env says: mailbox, catch-all, the gateway's own addresses (MOVE=1 moves aliases on another mailbox to it)
+	@python3 -I ../tools/email-aliases.py .env setup $(if $(filter 1,$(MOVE)),--move)
+
+aliases: ## Every email alias at EMAIL_ALIAS_DOMAIN, what each does, and what becomes of an address with none
+	@python3 -I ../tools/email-aliases.py .env list
+
+alias: ## An email alias forwarding to EMAIL_FORWARD_TO, or a burnt one put back: make alias [NAME=shop] [NOTE='the shop']
+	@python3 -I ../tools/email-aliases.py .env add "$(if $(findstring command line,$(origin NAME)),$$NAME)" \
+	  "$(if $(findstring command line,$(origin NOTE)),$$NOTE)"
+
+alias-burn: ## Drop an email alias's mail from now on, whatever the catch-all does: make alias-burn NAME=shop
+	@python3 -I ../tools/email-aliases.py .env burn "$(if $(findstring command line,$(origin NAME)),$$NAME)"
 
 dozzle-pair: ## Make the pair Dozzle and its agents authenticate with, where .env holds none (RENEW=1 replaces it)
 	@./scripts/dozzle-pair.sh $(if $(filter 1,$(RENEW)),--renew)

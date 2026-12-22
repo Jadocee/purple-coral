@@ -2885,6 +2885,59 @@ else
   fi
 fi
 
+# ---------------------------------------------------------------------------
+# The email aliases, while EMAIL_ALIAS_DOMAIN is set. Their mail goes to
+# Cloudflare's MX hosts alone, as 1.1.1.1 answers for the domain, and Email
+# Routing holds what .env says: routing on, the mailbox verified, the catch-all
+# as EMAIL_CATCH_ALL says and each of the gateway's own addresses there an
+# alias (../tools/email-aliases.py check, which names no alias and no mailbox).
+# Whether a message reaches the mailbox, only one sent to an alias can say.
+# ---------------------------------------------------------------------------
+if [[ -n "${EMAIL_ALIAS_DOMAIN:-}" ]]; then
+  alias_domain="${EMAIL_ALIAS_DOMAIN,,}"
+  if ! need dig; then
+    skip "${alias_domain}'s MX records: dig is needed"
+  else
+    mx_out="$(dig -r +noall +comments +answer +time=3 +tries=1 MX "${alias_domain}" @1.1.1.1 2>/dev/null)"; mx_rc=$?
+    mx_status="$(sed -n 's/^;; ->>HEADER<<-.* status: \([A-Z0-9]*\),.*/\1/p' <<<"${mx_out}" | tail -n1)"
+    mx_hosts="$(awk '$4 == "MX" { print tolower($6) }' <<<"${mx_out}" | sort -u | tr '\n' ' ')"
+    mx_other="$(tr ' ' '\n' <<<"${mx_hosts}" | grep -v -e '^$' -e '[.]mx[.]cloudflare[.]net[.]$' | tr '\n' ' ')"
+    if [[ ${mx_rc} -ne 0 || -z "${mx_status}" ]]; then
+      skip "${alias_domain}'s MX records: 1.1.1.1 gave no answer (${mx_status:-dig exit ${mx_rc}})"
+    elif [[ "${mx_status}" == SERVFAIL ]]; then
+      bad "1.1.1.1 cannot resolve ${alias_domain} (SERVFAIL), so senders cannot find where its aliases' mail goes"
+    elif [[ "${mx_status}" != NOERROR && "${mx_status}" != NXDOMAIN ]]; then
+      skip "${alias_domain}'s MX records: 1.1.1.1 answered ${mx_status}"
+    elif [[ -z "${mx_hosts// /}" ]]; then
+      bad "${alias_domain} publishes no MX record, so every alias refuses mail: make email, then its Email Routing page in Cloudflare's dashboard"
+    elif [[ -n "${mx_other// /}" ]]; then
+      bad "${alias_domain}'s MX records name ${mx_other% } beside or instead of Cloudflare's, so mail sent there misses the aliases: delete them"
+    else
+      pass "${alias_domain}'s MX records are Cloudflare Email Routing's alone"
+    fi
+  fi
+  if ! need python3; then
+    skip "Email Routing's state: python3 is needed"
+  else
+    aliases_out="$(python3 -I "${ROOT}/../tools/email-aliases.py" "${ROOT}/.env" check 2>&1)"; aliases_rc=$?
+    case ${aliases_rc} in
+      0)
+        while IFS=$'\t' read -r kind text; do
+          case "${kind}" in
+            pass) pass "email aliases: ${text}" ;;
+            bad) bad "email aliases: ${text}" ;;
+            note) note "email aliases: ${text}" ;;
+            "") ;;
+            *) bad "tools/email-aliases.py check printed what it should not: ${kind} ${text}" ;;
+          esac
+        done <<<"${aliases_out}"
+        ;;
+      2) skip "Email Routing's state: Cloudflare could not be reached, or could not answer" ;;
+      *) bad "Email Routing's state could not be read: $(tr -s ' \n' ' ' <<<"${aliases_out}" | sed 's/^ //; s/ $//')" ;;
+    esac
+  fi
+fi
+
 echo
 if [[ "${#skipped[@]}" -gt 0 ]]; then
   printf '%s check(s) did not run%s:\n' "${#skipped[@]}" \

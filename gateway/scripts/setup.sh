@@ -61,6 +61,7 @@ STEPS=(
   "heartbeat|no|The heartbeat's check on healthchecks.io, made from HEALTHCHECKS_API_KEY while HEARTBEAT_URL is empty (../tools/healthchecks.py)"
   "schedule|yes|Log rotation, pruning, backup and its off-box copy, drill, daily smoke test, the dashboard's CrowdSec and updates summaries, standby sync, heartbeat, geoblock list (scripts/schedule.sh)"
   "filters|no|Apply the default AdGuard blocklists, the topics ADGUARD_BLOCK names, and the rules for the robot vacuum, the television and the work network (scripts/adguard-filters.sh)"
+  "email|no|The email aliases on Cloudflare Email Routing while EMAIL_ALIAS_DOMAIN is set: routing on, EMAIL_FORWARD_TO their mailbox, the catch-all and the gateway's own addresses (../tools/email-aliases.py)"
 )
 
 DRY_RUN=0
@@ -1016,6 +1017,23 @@ step_filters() {
   return 0
 }
 
+# Last, since nothing on the Pi waits on it: Cloudflare holds all of it. A
+# refused token, or a problem it reports, fails the step. Cloudflare out of
+# reach changes nothing, and the next make reload asks again. Aliases on
+# another mailbox stay there until make email MOVE=1 moves them.
+step_email() {
+  if [[ ${DRY_RUN} -eq 1 ]]; then
+    printf '    would keep Email Routing for EMAIL_ALIAS_DOMAIN to .env while it is set\n'
+    return 0
+  fi
+  python3 -I ../tools/email-aliases.py .env setup
+  case $? in
+    0) return 0 ;;
+    2) echo "    The next make reload asks again." >&2; return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
 # --- driver -----------------------------------------------------------------
 
 SELECTED=()
@@ -1096,6 +1114,9 @@ Reload complete. What .env also names, and no script here can change:
               HOUSEHOLD_ALERT_URL: each VM's make vm-env and env-import,
               then its make reload, and scripts/proxmox-host.sh on the
               Proxmox host again. NTFY_READER_PASSWORD: each phone's sign-in
+  Email       EMAIL_FORWARD_TO: the link Cloudflare mails it, opened before
+              any alias forwards there, then make email MOVE=1 for the
+              aliases made before it
   Devices     DMZ hosts after a changed DMZ_PI_IP or PI_LAN_IP. WireGuard peers
               after a changed WG_HOST, WG_PORT, PI_LAN_IP or WG_SUBNET, which the
               vpn step lists above. An administrator's own device, given an

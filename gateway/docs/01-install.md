@@ -46,6 +46,7 @@ root, and every later command as you could not read it.
 | `heartbeat` | no | with `HEALTHCHECKS_API_KEY` set and `HEARTBEAT_URL` empty, makes the heartbeat's check on healthchecks.io, or finds the one already named `gateway heartbeat`, stores its ping URL as `HEARTBEAT_URL` and empties the key (`../tools/healthchecks.py`, and [Being told when the Pi goes quiet](#being-told-when-the-pi-goes-quiet)). A refused key fails the step. healthchecks.io out of reach leaves `.env` as it was, for the next `make reload` |
 | `schedule` | yes | rotation, pruning, nightly backup, weekly drill, daily smoke test, CrowdSec's daily upkeep, the dashboard's CrowdSec and updates summaries, the off-box copy once `BACKUP_OFFBOX_REMOTE` and `BACKUP_AGE_RECIPIENT` are set, the standby sync once its account is in `.env`, the heartbeat once `HEARTBEAT_URL` is and the WireGuard geoblock's list once `GEO_ALLOW` is, its first list loaded at once ([03-security.md](03-security.md#geoblocking-wireguard)) |
 | `filters` | no | the default AdGuard blocklists, twenty of them, the topics `ADGUARD_BLOCK` names, and the rules for the robot vacuum, the television and the work network. A reload applies all but the blocklists |
+| `email` | no | with `EMAIL_ALIAS_DOMAIN` set, keeps Cloudflare Email Routing to `.env`: routing on with subaddressing, `EMAIL_FORWARD_TO` a destination, the catch-all as `EMAIL_CATCH_ALL` says and an alias for each of the gateway's own addresses at the domain (`../tools/email-aliases.py`, and [Email aliases](#email-aliases)). A refused token, or a problem it reports, fails the step. Cloudflare out of reach leaves everything as it was, for the next `make reload` |
 
 The `env` step reads the LAN from this host's default route: `LAN_IF`,
 `LAN_SUBNET`, `PI_LAN_IP` as the address the Pi has now, `ROUTER_IP` and
@@ -1977,7 +1978,7 @@ once, and recheck them after any router firmware update or Omada re-adoption.
 | Edge router | one forward, one advertised resolver, VLAN `${DMZ_VLAN_ID}` switched and never routed, the static route to the DMZ and the management lock-down | [05-router.md](05-router.md) §9's checklist and §10's re-checks |
 | Access points | bridge mode with DHCP, DNS relay, UPnP and VPN off, plus a new passphrase whenever one is shared | [06-segments.md](06-segments.md) §3.2 |
 | Proxmox host | its firewall, its resolvers and a VLAN-aware `vmbr0` | [08-proxmox.md](08-proxmox.md) §5 and §8 |
-| Cloudflare | `${WG_HOST}` DNS-only, no address records in `${DOMAIN}` and two scoped tokens | [Post-install](#post-install) steps 5 and 6 |
+| Cloudflare | `${WG_HOST}` DNS-only, no address records in `${DOMAIN}` and two scoped tokens. With the email aliases, a third token and the mailbox's link opened | [Post-install](#post-install) steps 5 and 6, and [Email aliases](#email-aliases) |
 | healthchecks.io | one check for the Pi and one for the standby | [Being told when the Pi goes quiet](#being-told-when-the-pi-goes-quiet) |
 | Off-box storage | a key that can write but not delete, versioning and the rule for incomplete uploads | [Copying it off the device](#copying-it-off-the-device) |
 | The standby, if failover is on | the Pi Zero 2 W built and checked | [07-standby.md](07-standby.md) §8 and §11 |
@@ -2115,3 +2116,75 @@ give them one under Directory, Users, Set password.
 Each provider's sign-in has run only against a stand-in, in the sandbox. What
 Apple's, Google's and GitHub's own sites have still to show is a known gap
 (docs/gaps.md, item 50).
+
+### Email aliases
+
+An address at a domain of the household's for each service that asks for one,
+every one forwarding to a single mailbox, and any that draws spam burnt without
+touching the rest: a leak names the service it came from and costs one
+address. Cloudflare Email Routing receives the mail and forwards it, so none of
+it reaches the Pi, which keeps the routing to `.env` through
+`../tools/email-aliases.py` (docs/decisions.md, Email aliases forward through
+Cloudflare Email Routing). It forwards and never sends: a reply goes from the
+mailbox's own address. Where the household needs to reply from an alias,
+SimpleLogin and addy.io do that as a paid service, outside this repository.
+
+1. Choose the domain: a zone of its own on the Cloudflare account, such as
+   `DOMAIN`'s or `WG_HOST`'s, that takes no mail elsewhere, since its MX records
+   become Cloudflare's. Not a subdomain: Cloudflare's catch-all covers a zone's
+   own domain alone, so an address made up on the spot there would be refused.
+2. Make a custom API token in Cloudflare with `Zone:Zone:Read`,
+   `Zone:Zone Settings:Edit` and `Zone:Email Routing Rules:Edit`, its zone
+   resources that zone alone, and `Account:Email Routing Addresses:Edit` on its
+   account. Never `CF_DNS_API_TOKEN` or `CF_DDNS_API_TOKEN`, which
+   `make validate` refuses.
+3. In `.env`, set `EMAIL_ALIAS_DOMAIN` to the domain, `EMAIL_FORWARD_TO` to the
+   mailbox, `EMAIL_CATCH_ALL` to `forward`, `drop` or `reject` and
+   `CF_EMAIL_API_TOKEN` to the token, then run `make email`, which `make reload`
+   also runs as its last step. It turns Email Routing on, which adds
+   Cloudflare's MX records, a DKIM record and an SPF record where the domain
+   has none. An SPF record already there needs
+   `include:_spf.mx.cloudflare.net` added by hand, and `make email` says so
+   while it lacks it. It turns subaddressing on and adds the mailbox as a
+   destination, and Cloudflare mails the mailbox a link.
+4. Open the link, then run `make email` again. It sets the catch-all, and gives
+   `SECURITY_CONTACT`'s address and `ACME_EMAIL`, where either is at the domain,
+   an alias of its own, so a later catch-all of `drop` or `reject` never loses
+   them.
+5. Send a message to an alias from another account, and see it arrive. Nothing
+   else proves the whole path.
+
+The household sends nothing from the domain, so a DMARC record of
+`v=DMARC1; p=reject` at `_dmarc.<domain>` stops anyone else sending as it.
+Nothing here writes it, since the token cannot edit DNS records.
+
+Then, from the Pi's checkout:
+
+| Command | What it does |
+|---|---|
+| `make alias NAME=shop NOTE='the shop'` | `shop@<domain>` forwards to the mailbox, the note kept as the rule's name in Cloudflare. A burnt alias is put back. Without `NAME` the alias is ten random letters and digits, printed last |
+| `make alias-burn NAME=shop` | its mail is dropped from now on, unseen, and its sender is told nothing, whatever the catch-all does. `NAME` may be the whole address |
+| `make aliases` | every alias at the domain, what each does and its note, and what becomes of an address with none |
+| `make email MOVE=1` | once a changed `EMAIL_FORWARD_TO` has opened its link, points every alias that still forwards to another mailbox at it |
+
+`shop+anything@<domain>` reaches `shop`'s alias too, and is burnt with it. With
+`EMAIL_CATCH_ALL=forward`, an address given out before `make alias` made it
+still arrives, so `make alias` matters most for the addresses meant to last,
+and `make alias-burn` is how a made-up one is stopped. It keeps a rule that
+drops and never deletes one, since a deleted rule would hand the address back
+to the catch-all. A domain holds at most 200 rules, burnt ones among them, and
+`make smoke` notes from 180, when burnt ones that draw nothing can be deleted
+in Cloudflare's dashboard.
+
+`make smoke` fails an MX record at the domain that is not Cloudflare's, routing
+off or misconfigured, a mailbox whose link was never opened, a catch-all that
+differs from `EMAIL_CATCH_ALL` and a burnt or missing alias for the gateway's
+own addresses. Its lines name no alias and no mailbox. Uptime Kuma does not
+watch the MX records, since its DNS monitors here read A records alone, so the
+daily smoke test does.
+
+To turn the aliases off in `.env`, empty `EMAIL_ALIAS_DOMAIN`,
+`EMAIL_FORWARD_TO` and `CF_EMAIL_API_TOKEN`. `make email` and `make smoke` then
+leave Cloudflare alone, and it goes on forwarding as it was. To stop the mail
+too, disable Email Routing on the domain in Cloudflare's dashboard, which
+removes its records, then revoke the token.

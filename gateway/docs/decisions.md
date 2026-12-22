@@ -222,6 +222,64 @@ every host fails `make validate`. A placeholder contact fails it too. An
 `Expires` left to lapse makes the file stale for every reader, which is why
 `make smoke` fails two weeks ahead.
 
+### Email aliases forward through Cloudflare Email Routing (2026-12-22)
+
+Optional, while `EMAIL_ALIAS_DOMAIN` is set. Cloudflare Email Routing receives
+that domain's mail and forwards each alias's to `EMAIL_FORWARD_TO`.
+`../tools/email-aliases.py` keeps it to `.env` with a token of its own: routing
+on with subaddressing, the mailbox a verified destination, the catch-all as
+`EMAIL_CATCH_ALL` says and a rule for each of the gateway's own addresses at
+the domain, `SECURITY_CONTACT`'s and `ACME_EMAIL`. An alias is a literal rule,
+and a burnt one is a rule that drops its mail. On the Pi only the tool runs, in
+setup's last step, `make email`, the alias targets and `make smoke`.
+
+**Why.** The household wanted disposable addresses: one for each service, so a
+leak names its source and costs one address. A mail server here would need port
+25 and an MX record at the WAN, which Nothing is public but WireGuard rules out,
+and mail from a residential address is widely refused. The zones are already on
+Cloudflare, and Email Routing forwards without storing, at no cost. SimpleLogin
+and addy.io forward too, and also reply from an alias, but for a fee and with a
+third party holding the routing. Replying was not asked for.
+
+A burnt alias keeps a rule that drops. Cloudflare discards the message and the
+address still looks valid, which its documentation gives as the action's
+purpose. A deleted rule falls through to the catch-all, which under `forward`
+delivers the spam again. Subaddressing is on, so `shop+x@` reaches `shop@`'s
+rule and is burnt with it.
+
+Cloudflare's catch-all covers a zone's own domain alone, so
+`EMAIL_ALIAS_DOMAIN` is a zone, never a subdomain, and the tool's zone lookup
+refuses anything else. `forward` is the default, since an address made up at a
+counter, before its alias, still arrives, and the household burns whatever
+draws spam. The gateway's own addresses at the domain get rules of their own,
+so `drop` or `reject` never loses security.txt's contact, and the tool refuses
+to burn one.
+
+The token is a third Cloudflare token: `Zone:Zone:Read`,
+`Zone:Zone Settings:Edit` and `Zone:Email Routing Rules:Edit` on that zone, and
+`Account:Email Routing Addresses:Edit` on its account. It edits no DNS record
+but those Email Routing adds, and neither other token reaches the routing, so
+revoking one costs nothing the others hold. It travels in a header alone. The
+tool never deletes a rule, a destination or routing itself. It leaves a rule
+that forwards to another mailbox, or to a Worker, as it is, until
+`make email MOVE=1` points every alias on another mailbox at `EMAIL_FORWARD_TO`.
+
+`make smoke` asks `1.1.1.1` for the domain's MX records, which must all be
+Cloudflare's, and reads the routing through the tool, whose lines name no alias
+and no mailbox, since the daily smoke test's output stays in the journal.
+Uptime Kuma's DNS monitors read A records alone here, so it does not watch the
+MX records.
+
+**What a naive change would break.** Deleting a burnt alias's rule hands its
+mail back to the catch-all. A subdomain as `EMAIL_ALIAS_DOMAIN` has no
+catch-all, so every address made up on the spot is refused. Reusing
+`CF_DNS_API_TOKEN` gives the alias tool the private zone's records and Traefik
+the routing. `EMAIL_FORWARD_TO` at the alias domain sends each message back to
+itself. Another provider's MX record beside Cloudflare's splits the domain's
+mail between them, which `make smoke` fails. An alias forwarded to another
+mailbox by hand stays there until `MOVE=1`, which moves every such alias at
+once.
+
 ### Rejected: the router's own VPN (2026-10-03)
 
 The ER7206 has a VPN of its own, and it stays off.

@@ -20,6 +20,7 @@ re-adoption.
 | Access point | Bridge mode, with DHCP, DNS relay, UPnP and its VPN off. Rotate the passphrase if it is ever shared. | gateway/docs/05-router.md §10 |
 | Proxmox host | Set the firewall, the resolvers and a VLAN-aware `vmbr0`. | gateway/docs/08-proxmox.md §5 and §8 |
 | Cloudflare | Keep `WG_HOST` DNS-only, never proxied, and give `DOMAIN` no address records. Make a scoped DNS-01 token, and a separate token for DDNS. | gateway/docs/01-install.md, Bring-up |
+| Cloudflare Email Routing, with the aliases on | Make the aliases' own token. Open the link Cloudflare mails `EMAIL_FORWARD_TO`, at the first `make email` and after any change of mailbox. Send a message to an alias and see it arrive. Publish `v=DMARC1; p=reject` at the domain's `_dmarc`. | gateway/docs/01-install.md, "Email aliases" |
 | healthchecks.io | Make a project whose integrations alert outside the house. Put a read-write API key of it in each host's `HEALTHCHECKS_API_KEY`, where setup makes that host's check, then revoke the key. Or make both checks by hand. | gateway/docs/01-install.md, "Being told when the Pi goes quiet" |
 | Off-box storage | Make the bucket and its lifecycle rules, and for each host a key that can write but not delete. Keep the age keys and the account's way in out of the house. | [backups.md](backups.md) §3 and §6, and gateway/docs/01-install.md, "Copying it off the device" |
 | A NAS, if there is one | Let it pull the bucket nightly with a key that can only read, so a lost disk is restored from the house. | [backups.md](backups.md) §4 |
@@ -34,6 +35,7 @@ re-adoption.
 | `GHCR_USER`, `GHCR_TOKEN` | every host that runs an image made here | Give a token that can read packages and nothing else. Without it, the host builds its images itself ([registry.md](registry.md)). |
 | `AUTHENTIK_BOOTSTRAP_PASSWORD`, `WG_ADMIN_PASSWORD` | the Pi | After setup, run `make authentik-password` and `make wg-easy-totp` from a terminal. Each gives its account a new password, shown once, so neither value opens anything ([secrets.md](secrets.md)). |
 | `SSO_SEED` | the media and personal VMs | Pipe the Pi's `make vm-env VM=<the VM>` into the VM's `make env-import`, from the admin machine, as each VM's install page gives. It carries the Pi's `MEDIA_SSO_SEED` or `PERSONAL_SSO_SEED` with the other values the two share. Each VM derives its sign-in secrets from it, and its setup asks for it on a terminal while `.env` lacks it ([secrets.md](secrets.md)). |
+| `EMAIL_ALIAS_DOMAIN`, `EMAIL_FORWARD_TO`, `EMAIL_CATCH_ALL` | the Pi | Optional. Choose a zone of the account that takes no mail elsewhere, the mailbox the aliases forward to and what becomes of an address with none. Empty, the aliases are off. |
 | `CROWDSEC_ENROL_KEY` | the Pi | Give the CrowdSec console's account a second factor, then make the key there. Once the next `make reload` has sent the enrolment, accept the Pi on the console's Security Engines page, unless its Auto-enroll is on. |
 | `RENOVATE_TOKEN` | the Renovate VM | Make the token, as renovate/docs/02-install.md gives. Nothing runs without it. |
 
