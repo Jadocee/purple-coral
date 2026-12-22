@@ -15,6 +15,7 @@ re-adoption.
 | Router (ER7206) | Forward only `WG_PORT`/udp to the Pi. Advertise one resolver. Give the router no address in VLAN 20. Route `DMZ_SUBNET` via `PI_LAN_IP`. | gateway/docs/05-router.md §2 to §5 |
 | Router | Let its management answer `ADMIN_SUBNET` alone, never `PI_LAN_IP`. Keep `ADMIN_SUBNET` out of the DHCP pool. | gateway/docs/05-router.md §1 and §11 |
 | Router | Keep IPv6 off on the LAN: no router advertisements, DHCPv6 or delegated prefix. Block outbound 53 and 853 if the router can, with both resolvers exempt. | gateway/docs/05-router.md §1 and §2 |
+| Router | Keep its reboot schedule as `ROUTER_REBOOT` in the Pi's `.env` gives it, Sunday at 04:00 as `.env.example` ships it. | gateway/docs/05-router.md §10 |
 | Router and access point | Export both configurations after each change, encrypted, into `BACKUP_DEST/router/`. | gateway/docs/05-router.md §11 |
 | Managed switch | Tag VLAN 20 to the Pi and the Proxmox host alone. | gateway/docs/05-router.md §4 |
 | Access point | Bridge mode, with DHCP, DNS relay, UPnP and its VPN off. Rotate the passphrase if it is ever shared. | gateway/docs/05-router.md §10 |
@@ -29,7 +30,8 @@ re-adoption.
 | Value | Hosts | Do |
 |---|---|---|
 | `ADMIN_SSH_KEYS` | every host | Put your public keys here before the host's next host step. The baseline installs them, and writes the SSH policy only once a key is in place. |
-| `HOST_REBOOT_TIME` | the Pi | Choose the time. A reboot stops ingress, sign-in and the VPN. Empty, as it ships, an upgrade's reboot waits for a person, and `make smoke` fails after a week. |
+| `HOST_REBOOT_TIME` | the Pi | Choose the time. A reboot stops ingress, sign-in and the VPN. Empty, as it ships, an upgrade's reboot waits for the weekly reboot or a person, and `make smoke` fails after a week. |
+| `ROUTER_REBOOT`, `WEEKLY_REBOOT` | the Pi | Set `ROUTER_REBOOT` to the router's reboot schedule, or empty for none. Keep `WEEKLY_REBOOT` clear of it, as `make validate` holds it, or empty it for no weekly reboot (gateway/docs/decisions.md, The Pi reboots once a week, after the router). |
 | `BACKUP_OFFBOX_REMOTE`, `BACKUP_AGE_RECIPIENT` | the Pi and the three service VMs | Set both, with the scoped key above. Keep the private key off every host. |
 | `GHCR_USER`, `GHCR_TOKEN` | every host that runs an image made here | Give a token that can read packages and nothing else. Without it, the host builds its images itself ([registry.md](registry.md)). |
 | `AUTHENTIK_BOOTSTRAP_PASSWORD`, `WG_ADMIN_PASSWORD` | the Pi | After setup, run `make authentik-password` and `make wg-easy-totp` from a terminal. Each gives its account a new password, shown once, so neither value opens anything ([secrets.md](secrets.md)). |

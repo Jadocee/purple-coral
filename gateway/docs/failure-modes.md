@@ -466,6 +466,16 @@ are AGENTS.md's, and a decision is cited by its title in
 | `make up` refuses: PostgreSQL 18's cluster "takes … MiB, and its filesystem has … MiB free" | The new cluster is made beside the old one, which stays as the way back, so the filesystem needs room for both and 256 MiB of WAL. Nothing has been stopped. Free space there, then `make up` |
 | `restore.sh` refuses with "A dump does not replay into an older major" | The `MANIFEST`'s `postgres_major` is newer than the stack's image. Set the image to that major or newer first. A `MANIFEST` without the line is not checked |
 
+## The weekly reboot
+
+| Symptom | Cause and fix |
+|---|---|
+| `make smoke` notes that last week's reboot did not happen | `scripts/weekly-reboot.sh` waited its 30 minutes and something still held it, which the note quotes. A session left open is the usual one. `sudo ./scripts/weekly-reboot.sh --dry-run` names what holds it now. Two missed weeks fail `make smoke` |
+| `make smoke` fails: the Pi has run 15 days or more, "missing two weekly reboots" | The same hold two weeks running, or the timer is not running its unit: `journalctl -u gateway-reboot` says which. `make handover && sudo reboot` clears it, or `sudo reboot` with failover off |
+| `gateway-reboot.service` fails, and `ALERT_URL` reports it | logind refused the reboot, for an inhibitor taken after the script's check, and the Pi took `DNS_VIP` back. `systemd-inhibit --list` shows what holds it. Next week's run tries again |
+| healthchecks.io pages the gateway as down early on a Sunday, and the standby holds `DNS_VIP` | The Pi did not come back from its weekly reboot. A boot that fails then would fail at the next power cut too, which is why it reboots weekly (docs/decisions.md, The Pi reboots once a week, after the router). Power it off and on, then read the journal of the boot before (`journalctl -b -1`) |
+| `make validate` fails: `WEEKLY_REBOOT` "is within 45 minutes before or 30 after the router's reboot" | The Pi would boot while the router is down, and start CrowdSec without the internet (docs/gaps.md, 54). Move `WEEKLY_REBOOT`, then `make reload`. `ROUTER_REBOOT` follows the router's own schedule, never the other way round |
+
 ## Stopping and reinstalling
 
 | Symptom | Cause and fix |

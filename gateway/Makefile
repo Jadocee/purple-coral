@@ -212,7 +212,7 @@ standby-sync: ## Push AdGuard settings to the standby now and verify (FORCE=1 ov
 	    { echo "Failed, or not installed. See: journalctl -u gateway-standby-sync.service -n 60" >&2; exit 1; }; \
 	fi
 
-schedule: ## Install log rotation, pruning, the nightly backup and its off-box copy, weekly drill, daily smoke test, CrowdSec's daily upkeep, the dashboard's CrowdSec and updates summaries, standby sync, heartbeat and geoblock list
+schedule: ## Install log rotation, pruning, the nightly backup and its off-box copy, weekly drill, daily smoke test, CrowdSec's daily upkeep, the dashboard's CrowdSec and updates summaries, standby sync, heartbeat, geoblock list and weekly reboot
 	@sudo ./scripts/schedule.sh
 
 wake: ## Wake the Proxmox host by its magic packet, unless it answers already (PROXMOX_MAC, docs/08-proxmox.md §14)

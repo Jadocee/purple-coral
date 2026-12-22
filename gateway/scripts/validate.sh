@@ -30,6 +30,14 @@ source "${ROOT}/scripts/lib.sh"
 # shellcheck source=scripts/trusted-admin.sh
 source "${ROOT}/scripts/trusted-admin.sh"
 load_env "${ROOT}/.env"
+# Keys a .env made before them leaves out take .env.example's values, as the
+# scripts that read them do (scripts/lib.sh, env_default), and are noted with
+# the weekly reboot's check.
+left_out=()
+for key in WEEKLY_REBOOT ROUTER_REBOOT; do
+  [[ -v "${key}" ]] || left_out+=("${key}")
+  env_default "${ROOT}" "${key}"
+done
 
 # Without it every check below that reads YAML is a note, and the authentik
 # and monitors steps fail at their first comparison.
@@ -7828,12 +7836,14 @@ for name, keys in sorted(names.items()):
 
 # Every unit schedule.sh writes, and whether it alerts and reports. The
 # heartbeat's report of success is its own ping, which the check at
-# HEARTBEAT_URL misses, off the Pi, when it stops.
+# HEARTBEAT_URL misses, off the Pi, when it stops. The weekly reboot's is the
+# boot it makes, which make smoke misses by the Pi's uptime when it stops.
 units = {}
 for m in re.finditer(r"cat >/etc/systemd/system/([\w@.-]+)\.service <<'?(\w+)'?\n(.*?)\n\2\n",
                      open(schedule).read(), re.S):
     units[m.group(1)] = ("${ONFAILURE}" in m.group(3), "${KUMAPUSH}" in m.group(3),
-                         "ExecStart=${ROOT}/scripts/heartbeat.sh" in m.group(3))
+                         "ExecStart=${ROOT}/scripts/heartbeat.sh" in m.group(3) or
+                         "ExecStart=${ROOT}/scripts/weekly-reboot.sh" in m.group(3))
 jobs = set()
 for path in glob.glob(os.path.join(templates, "*.tmpl")):
     jobs.update(re.findall(r"(?m)^\s+job:\s*(\S+)\s*$", open(path).read()))
@@ -7844,8 +7854,8 @@ for key, m in sorted(watched.items()):
         if not units.get(m["job"], (False, False, False))[1]:
             problems.append("push monitor %s waits for %s, and no unit schedule.sh writes by that name reports to "
                             "it with ${KUMAPUSH}: it would go down and stay down" % (key, m["job"]))
-for unit, (alerts, reports, offbox) in sorted(units.items()):
-    if alerts and not (reports or offbox):
+for unit, (alerts, reports, elsewhere) in sorted(units.items()):
+    if alerts and not (reports or elsewhere):
         problems.append("%s alerts when it fails and does not report to Uptime Kuma when it succeeds, so it is "
                         "never missed if it stops running" % unit)
     if reports and unit not in jobs:
@@ -8406,6 +8416,44 @@ if [[ -n "${TZ:-}" ]]; then
   else
     bad "TZ=${TZ} is not a zone systemd reads, and every timer schedule.sh writes names it: pick one from timedatectl list-timezones"
   fi
+fi
+
+# ---------------------------------------------------------------------------
+# The Pi's weekly reboot is a day and a time systemd reads, and keeps clear of
+# the router's own. One set from 45 minutes before the router's could be held
+# its 30 minutes and then boot as the router goes down, which the Pi has not
+# been seen to survive (docs/gaps.md, 54). For 30 minutes after it the router
+# may still be bringing its WAN up (docs/decisions.md, The Pi reboots once a
+# week, after the router).
+# ---------------------------------------------------------------------------
+week_minute() {
+  local days=(Mon Tue Wed Thu Fri Sat Sun) i
+  [[ "$1" =~ ^(Mon|Tue|Wed|Thu|Fri|Sat|Sun)\ ([01][0-9]|2[0-3]):([0-5][0-9])$ ]] || return 1
+  for i in "${!days[@]}"; do [[ "${days[i]}" == "${BASH_REMATCH[1]}" ]] && break; done
+  echo $(( i * 1440 + 10#${BASH_REMATCH[2]} * 60 + 10#${BASH_REMATCH[3]} ))
+}
+for key in "${left_out[@]}"; do
+  note "${key} is not in .env, so it takes .env.example's ${!key}: add the line to choose it"
+done
+router_at=""
+if [[ -n "${ROUTER_REBOOT}" ]] && ! router_at="$(week_minute "${ROUTER_REBOOT}")"; then
+  bad "ROUTER_REBOOT=${ROUTER_REBOOT} is not a day and a time, as Sun 04:00, nor empty for none, so WEEKLY_REBOOT cannot be held clear of it"
+fi
+if [[ -z "${WEEKLY_REBOOT}" ]]; then
+  note "WEEKLY_REBOOT is empty, so the Pi reboots only when HOST_REBOOT_TIME or a person reboots it"
+elif ! pi_at="$(week_minute "${WEEKLY_REBOOT}")"; then
+  bad "WEEKLY_REBOOT=${WEEKLY_REBOOT} is not a day and a time, as Sun 04:45, nor empty for none"
+elif command -v systemd-analyze >/dev/null && [[ -n "${TZ:-}" ]] &&
+     ! systemd-analyze calendar "${WEEKLY_REBOOT} ${TZ}" >/dev/null 2>&1; then
+  bad "WEEKLY_REBOOT=${WEEKLY_REBOOT} in TZ=${TZ} is not a time systemd reads, which gateway-reboot.timer needs"
+elif [[ -z "${ROUTER_REBOOT}" ]]; then
+  pass "WEEKLY_REBOOT=${WEEKLY_REBOOT} is a day and a time, and ROUTER_REBOOT is empty, so there is no router reboot to keep clear of"
+elif [[ -z "${router_at}" ]]; then
+  :
+elif (( (gap = (pi_at - router_at + 10080) % 10080) < 30 || gap > 10080 - 45 )); then
+  bad "WEEKLY_REBOOT=${WEEKLY_REBOOT} is within 45 minutes before or 30 after the router's reboot, ROUTER_REBOOT=${ROUTER_REBOOT}: a Pi that boots while the router is down starts CrowdSec without the internet"
+else
+  pass "WEEKLY_REBOOT=${WEEKLY_REBOOT} keeps clear of the router's reboot, ROUTER_REBOOT=${ROUTER_REBOOT}"
 fi
 
 # ---------------------------------------------------------------------------
@@ -11146,7 +11194,7 @@ fi
 # ---------------------------------------------------------------------------
 # Deliberately not setup steps: sourced libraries, things other scripts call,
 # work the schedule timers run, and operator tools.
-outside=(lib.sh pg-lib.sh trusted-admin.sh render.sh setup.sh gateway-ctl.sh backup.sh backup-push.sh restore.sh cache-report.sh check-tags.sh alert.sh heartbeat.sh client-check.sh lan-inventory.sh failover-ctl.sh standby-sync.sh invite.sh authentik-password.sh wg-easy-totp.sh geo-allow.sh crowdsec-summary.sh hardware-summary.sh updates-summary.sh renovate-key.sh personal-profile.sh log-prune.sh proxmox-host.sh proxmox-vm.sh wan.sh smoke.sh wake.sh)
+outside=(lib.sh pg-lib.sh trusted-admin.sh render.sh setup.sh gateway-ctl.sh backup.sh backup-push.sh restore.sh cache-report.sh check-tags.sh alert.sh heartbeat.sh client-check.sh lan-inventory.sh failover-ctl.sh standby-sync.sh invite.sh authentik-password.sh wg-easy-totp.sh geo-allow.sh crowdsec-summary.sh hardware-summary.sh updates-summary.sh renovate-key.sh personal-profile.sh log-prune.sh proxmox-host.sh proxmox-vm.sh wan.sh smoke.sh wake.sh weekly-reboot.sh)
 uncovered=""
 for script in scripts/*.sh; do
   base="$(basename "${script}")"

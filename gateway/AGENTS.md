@@ -766,8 +766,8 @@ absolute path:
   `gateway-hardware-summary.timer`, `gateway-updates-summary.timer` and
   `gateway-health.timer`.
 - `gateway-backup-push.timer`, `gateway-offbox-verify.timer`,
-  `gateway-standby-sync.timer` and `gateway-heartbeat.timer`, when
-  configured.
+  `gateway-standby-sync.timer`, `gateway-heartbeat.timer` and
+  `gateway-reboot.timer`, when configured.
 - `gateway-alert@.service`, when `ALERT_URL` is set.
 - `/etc/logrotate.d/gateway-traefik`.
 - `crowdsec-firewall-bouncer`.
