@@ -149,14 +149,20 @@ VM, behind Authentik and Proxmox's own login.
 - **Out**: allowed IPs `0.0.0.0/0` gives a full tunnel. Roaming clients egress
   via the home connection with DNS pointing at AdGuard, so filtering and split
   DNS follow the device. Both defaults are seeded on wg-easy's first start from
-  `INIT_ALLOWED_IPS` and `INIT_DNS` and live in its database afterwards.
+  `INIT_ALLOWED_IPS` and `INIT_DNS` and live in its database afterwards. That is
+  a peer's Allowed IPs. Its Server Allowed IPs stay empty: `0.0.0.0/0` there
+  makes no full tunnel, and `make smoke` fails it.
 - For split tunnel, set the allowed IPs to `${PI_LAN_IP}/32`, the one address at
   home a peer reaches, in Admin → Config (new peers) or on the peer itself,
   not in `.env`, which wg-easy 15 reads once. The internet then leaves from
   wherever the device is.
 - Site-to-site is not supported: the firewall takes nothing from `wg0` but
-  `${WG_SUBNET}`'s own addresses. Server Allowed IPs outside it carry nothing,
-  which `make smoke` notes. Inside it they are a disguise, which it fails.
+  `${WG_SUBNET}`'s own addresses, and wg-easy's routing table is `off`, so
+  nothing is routed to a peer's Server Allowed IPs. Outside `${WG_SUBNET}` they
+  carry nothing, which `make smoke` notes. Inside it they are a disguise, which
+  it fails. Under any other table, wg-quick routes the Pi's own traffic for them
+  into `wg0`, all of it for `0.0.0.0/0`, and `make smoke` fails the table and
+  each such route (docs/decisions.md, wg-easy's routing table is off).
 - A key a device no longer uses still opens the tunnel for whoever holds the
   device, lost, sold or forgotten in a drawer. `make smoke` names every enabled
   peer with no handshake in 90 days, and one made 90 days ago that has never

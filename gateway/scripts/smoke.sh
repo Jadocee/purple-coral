@@ -2316,15 +2316,18 @@ fi
 # peer's address, and with WG_ADMIN_SUBNET set, who holds an administrator's.
 # So are the sources wg0 itself takes from each peer, as WireGuard reports
 # them, which must be those wg-easy gives it, since the firewall takes any
-# address in WG_SUBNET from wg0. A peer with no handshake in 90 days is named,
-# as its key may be on a device lost or sold.
+# address in WG_SUBNET from wg0. So are wg-easy's routing table, which must be
+# off, and every route through wg0, none of which may lead outside the tunnel:
+# one that does takes this Pi's own traffic, all of it for 0.0.0.0/0. A peer
+# with no handshake in 90 days is named, as its key may be on a device lost or
+# sold.
 # ---------------------------------------------------------------------------
 wgcheck="$("${ROOT}/scripts/wg-easy-config.sh" --check 2>&1)"
 case $? in
-  0) pass "wg-easy's database agrees with .env, its setup is closed, every enabled admin account with a password has TOTP on, and no peer can send as another, in the database or on wg0"
+  0) pass "wg-easy's database agrees with .env and its setup is closed. Every enabled admin account with a password has TOTP on. No peer can send as another in the database or on wg0, and no route through wg0 leads outside the tunnel"
      while IFS= read -r line; do note "${line#note  }"; done < <(grep '^note  ' <<<"${wgcheck}") ;;
   2) skip "wg-easy's database and its admins' TOTP: ${wgcheck}" ;;
-  *) bad "wg-easy's database disagrees with .env, has an admin without TOTP or a peer that can send as another, wg0 takes a source wg-easy does not give, or the database could not be read:"
+  *) bad "wg-easy fails its check. Its database disagrees with .env or could not be read, an admin has no TOTP, a peer can send as another, wg0 takes a source wg-easy does not give or a route through wg0 leads outside the tunnel. Each line says which:"
      printf '%s\n' "${wgcheck}" | sed 's/^/      /' ;;
 esac
 # TOTP slows a holder of admin's password without stopping one, and Dozzle and

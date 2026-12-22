@@ -774,6 +774,38 @@ written from the database at each start.
 - Not run: on the Pi, with a real peer or with any IPv6, which this kernel
   lacked.
 
+### wg-easy's routing table (2026-12-22)
+
+wg-easy 15.5.0 ran on wireguard-go with `NET_ADMIN` alone, in a pod whose
+network namespace outlived it and whose `src_valid_mark` was 1, as
+`host-prep.sh` sets it on the Pi. `podman stop` and `podman start` stood in for
+`systemctl`.
+
+- Seeded, the routing table was `auto`. A peer given `0.0.0.0/0` in Server
+  Allowed IPs, then Restart Interface, added two rules for table 51820 and a
+  default route through `wg0` there, and `ip -4 route get 1.1.1.1` named `wg0`.
+  `--check` as it stood failed that peer only as a disguise, and one given
+  `1.1.1.0/24` instead, routed through `wg0` in table `main`, it only noted.
+- After each start, wg-easy's own `wg syncconf` cleared `wg0`'s fwmark, which
+  exempts WireGuard's own packets from table 51820. `wg-quick down` then left
+  the rules, and each Restart Interface added two more.
+- `--check` now fails the table and each route through `wg0` outside the tunnel,
+  in any table: `0.0.0.0/0` in table 51820, `1.1.1.0/24` in `main`, a numbered
+  table and a route added by hand with the table `off`. With wg-easy stopped, it
+  noted the routes as unread.
+- The converge, with admin's TOTP on and off, set the table to `off` while
+  wg-easy was stopped, and on a fresh install did so in the restart that emptied
+  the seeded hooks. `1.1.1.1` then went by `eth0` and `wg0` held only its own
+  range's route. The peer handshook and reached the UI through the tunnel.
+  wg-quick's rules stayed, sending nothing anywhere. A second run changed
+  nothing, and with no Server Allowed IPs and TOTP on, `--check` was clean.
+- Under wireguard-go, which shares node's process group, `dumb-init` passed the
+  stop's SIGTERM to it too, so wg-easy's own `wg-quick down` met no `wg0` and
+  left the rules though the fwmark was set.
+- Not run: on the Pi, whose kernel WireGuard keeps `wg0` through that signal,
+  with IPv6 or with a peer away from home. The cleared fwmark should cut such a
+  peer off.
+
 ### The endpoint's address, `make wan` (2026-12-11)
 
 On a Debian 13 test host behind a provider's NAT, with no `.env`:
