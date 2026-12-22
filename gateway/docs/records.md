@@ -1022,7 +1022,10 @@ Beside it:
   `CF_DNS_API_TOKEN`, a token with no domain, placeholders and malformed
   values. Off, it passed.
 - `make alias` passed a note holding quotes and backticks as one argument, and
-  took no `NAME` from the login shell's environment.
+  took no `NAME` from the login shell's environment. On 2026-12-22, a note of
+  ``a $x $(id) `id` it's "q" $$ \ end`` and a name of `o'x$y` each reached the
+  tool as typed, and `$(shell ...)` in a note ran nothing. Neither was in the
+  recipe's environment.
 - `../tests/validate.sh --strict`: no FAIL, and each host's notes on checks this
   machine cannot run, as before.
 

@@ -137,9 +137,13 @@ ntfy: ## The Pi's ntfy: its passwords where .env holds none, and ALERT_URL and H
 	@./scripts/setup.sh --only ntfy
 
 # The email aliases on Cloudflare Email Routing (../tools/email-aliases.py).
-# NAME and NOTE reach the tool from the environment, set there by make from
-# the command line alone, so a quote in a note is never shell syntax and a NAME
-# exported by the login shell is never taken for an alias.
+# NAME and NOTE are read from the command line alone, so a NAME the login
+# shell exports is never taken for an alias. Each reaches the tool as typed:
+# make's own value, unexpanded, in single quotes with each quote in it
+# escaped, so a $ is kept and a quote is never shell syntax. Never exported,
+# since make expands a value it puts in the environment.
+typed = $(if $(findstring command line,$(origin $(1))),$(subst ','\'',$(value $(1))))
+unexport NAME NOTE
 email: ## Email Routing for EMAIL_ALIAS_DOMAIN as .env says: mailbox, catch-all, the gateway's own addresses (MOVE=1 moves aliases on another mailbox to it)
 	@python3 -I ../tools/email-aliases.py .env setup $(if $(filter 1,$(MOVE)),--move)
 
@@ -147,11 +151,10 @@ aliases: ## Every email alias at EMAIL_ALIAS_DOMAIN, what each does, and what be
 	@python3 -I ../tools/email-aliases.py .env list
 
 alias: ## An email alias forwarding to EMAIL_FORWARD_TO, or a burnt one put back: make alias [NAME=shop] [NOTE='the shop']
-	@python3 -I ../tools/email-aliases.py .env add "$(if $(findstring command line,$(origin NAME)),$$NAME)" \
-	  "$(if $(findstring command line,$(origin NOTE)),$$NOTE)"
+	@python3 -I ../tools/email-aliases.py .env add '$(call typed,NAME)' '$(call typed,NOTE)'
 
 alias-burn: ## Drop an email alias's mail from now on, whatever the catch-all does: make alias-burn NAME=shop
-	@python3 -I ../tools/email-aliases.py .env burn "$(if $(findstring command line,$(origin NAME)),$$NAME)"
+	@python3 -I ../tools/email-aliases.py .env burn '$(call typed,NAME)'
 
 dozzle-pair: ## Make the pair Dozzle and its agents authenticate with, where .env holds none (RENEW=1 replaces it)
 	@./scripts/dozzle-pair.sh $(if $(filter 1,$(RENEW)),--renew)
