@@ -15,7 +15,7 @@
 #                feeds:read and releases:read and no more: make seeding
 #                reads the first three, and Homarr's autobrr widget reads
 #                its filters and release statistics (packages/integrations/
-#                src/stats/providers/autobrr.ts at Homarr v2.16.0). autobrr
+#                src/stats/providers/autobrr.ts at Homarr v2.17.1). autobrr
 #                makes every key itself and shows it once (internal/api/
 #                service.go), so a key that is empty, refused or short of a
 #                scope is replaced by one made as the account through

@@ -378,7 +378,7 @@ checksum = "8ecb6da28b8a351d773b68d5825ac39017e680750f980f3a1a85cd8dd28a47c1"
 [[package]]
 name = "up-banking"
 version = "0.1.0"
-source = "git+https://github.com/Jadocee/up-banking-rs?rev=b8d7248f4857a686b7f7778b6c637a1da2a384c2#b8d7248f4857a686b7f7778b6c637a1da2a384c2"
+source = "git+https://github.com/Jadocee/up-banking-rs?rev=7cdc7d29acc9147c6fc3d0c3122adde239f561e1#7cdc7d29acc9147c6fc3d0c3122adde239f561e1"
 dependencies = [
  "serde_json",
  "ureq",

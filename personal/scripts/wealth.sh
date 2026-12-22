@@ -10,14 +10,14 @@
 #                  as on a fresh install, it is on. Switched off in the admin
 #                  page, it is turned on again, which Ghostfolio reads within
 #                  a minute, as it keeps its settings that long
-#                  (PropertyService at 3.106.0).
+#                  (PropertyService at 3.108.0).
 #   currencies     CURRENCY among those whose exchange rates Ghostfolio
 #                  gathers, its admin page's Currencies. Ghostfolio reads
 #                  them at its start, so adding one restarts it.
 #   base currency  each account's, where its settings name none: Ghostfolio
 #                  makes every account in USD, with a first account of its
 #                  own in USD (createUser in services/user/user.service.ts at
-#                  3.106.0). That account moves to CURRENCY too while it is
+#                  3.108.0). That account moves to CURRENCY too while it is
 #                  still the user's only one, empty, with no activity and no
 #                  balance.
 #

@@ -857,7 +857,16 @@ with no card and no library.
 Not run: trickplay's task on a card, so neither the time saved nor the
 pictures themselves were seen (docs/gaps.md, item 5).
 
-### Ollama's step, on the CPU (2026-12-18)
+### Ollama's step, on the CPU (2026-12-22)
+
+On 2026-12-22, 0.40.25, read at its tag, commit 8a71c43b, against 0.40.24. It
+reads a message's text that spells a control token as text, adds two models
+and moves llama.cpp to b13494. `discover/cuda_compat.go` and
+`envconfig/config.go` are as they were, and so is the default context by the
+card's memory in `server/routes.go`. Under Podman 4.9.3 as the stack runs it,
+`/api/version` answered 0.40.25 within a second, it logged Ollama's cloud as
+disabled, listened on `0.0.0.0:11434` and found the CPU alone, and `ollama
+list` answered, as `PUID` with no capability.
 
 On 2026-12-18, 0.40.24, taken before the three days the estate waits, from
 empty on Podman 4.9.3 as the stack runs it: `PUID`, read-only, no
@@ -915,14 +924,44 @@ Not run: a library's items migrated.
 
 Not run: TMDB, which the test network refused.
 
-### Homarr v2.16.0 (2026-12-06)
+### Homarr v2.17.1 (2026-12-22)
 
-In the sandbox's media box, on Podman 5.4.2 under systemd: Homarr under its
-unit with the stack's flags, `homarr.sh` as an install runs it, and
-stand-ins at the stack's pinned addresses for the five integrations the box's
-profiles keep, each checking its key, and for Authentik's discovery document
-under the run's CA. The box has no pids controller, so the run's override
-turned Homarr's PID limit off.
+On 2026-12-22, under Podman 4.9.3 on a test host, with the stack's flags and
+secrets: `homarr.sh`'s own API code against Homarr, and stand-ins for the
+five integrations the `homarr` profile keeps, each refusing a request without
+its key. A one-off with the credentials provider made the account, as an
+install's does. Nothing stood in for Authentik, so its discovery document was
+not read.
+
+- Both images, v2.16.0 from the committed tree and v2.17.1 from this one,
+  built with no network, each icon fetched beforehand and checked against the
+  sum its `ADD` pins, as Podman 4.9.3 refuses `ADD --checksum`. Each passed
+  its own checks.
+- v2.16.0 from empty: the bootstrap and the converge made everything, and a
+  check passed.
+- v2.17.1 over that data: live in 3 seconds, with migrations 0057 to 0059
+  applied, a board's container opacity, an instance ID on each item, which
+  the 13 items made before do not hold, and the table and trigger of a
+  board's save receipt. A check before any converge passed, and a converge
+  and a check changed nothing.
+- v2.17.1 from empty: the bootstrap and the converge made everything in 18
+  seconds, and a second converge and a check changed nothing. The stand-ins
+  answered every test with its key.
+- next-server, nginx and Valkey's server ran as `PUID` with no capability
+  left, and `/appdata` was `PUID`'s. An icon was served from Homarr's own
+  origin as `image/svg+xml`.
+- v2.17.1 ships DOMPurify 3.5.1, whose SVG element list no longer holds four
+  attribute names 3.4.17 listed there, and `homarr.sh`'s list follows it. It
+  still ships Redis 8.8.4, whose channel now sets its keys with `PXAT`, which
+  Valkey 9.2.2 serves. Its seeds, its Dockerfile but Node 24.24.0 and every
+  integration the estate uses, slskd's test among them, are as they were.
+
+On 2026-12-06, at v2.16.0, in the sandbox's media box, on Podman 5.4.2 under
+systemd: Homarr under its unit with the stack's flags, `homarr.sh` as an
+install runs it, and stand-ins at the stack's pinned addresses for the five
+integrations the box's profiles keep, each checking its key, and for
+Authentik's discovery document under the run's CA. The box has no pids
+controller, so the run's override turned Homarr's PID limit off.
 
 - Both images, v2.15.0 from the committed tree and v2.16.0 from this one,
   built with the hosts' Podman and passed their own checks: no file named
@@ -963,7 +1002,8 @@ turned Homarr's PID limit off.
   box 9.2 by 7.8 pixels, whose edge showed inside the pane. At rest the two
   drew alike.
 
-Not run: on this VM, or against a real \*arr, Jellyfin, Seerr or Authentik.
+Not run: v2.17.1 under its unit or with Authentik's discovery document, on
+this VM, or against a real \*arr, Jellyfin, Seerr or Authentik.
 
 ### Homarr's declaration and sign-in (2026-11-16)
 
@@ -986,12 +1026,32 @@ Not run: Homarr's integrations against the real services and a sign-in
 through Authentik itself. Nor was the banner seen in another browser or
 through the gateway (docs/gaps.md, item 39).
 
-### Dispatcharr 0.34.1 in modular mode (2026-12-09)
+### Dispatcharr 0.35.0 (2026-12-22)
 
-In a media box, Debian 13 with Podman 5.4.2 and no network, each container
-started with the flags `tools/quadlet.py run-args` renders from the stack, in
-a stand-in for gluetun's namespace. The box's cgroups have no pids
-controller, so `--pids-limit` was left out.
+On 2026-12-22, 0.35.0, read at its tag, commit 6e9e7420, against 0.34.1,
+under Podman 4.9.3 on a test host, the all-in-one image alone, as its own
+Postgres and Valkey run it.
+
+- 0.34.1 from empty, given an account, three channel groups and five
+  channels, then 0.35.0 over the same `/data`: it answered in 8 seconds and
+  applied two migrations, a sort order for each channel group, left empty for
+  the three, and the guide's compact dates, with no row to change. 191
+  migrations were applied and none left. The account signed in through the
+  API and its five channels came back.
+- Its nginx is 1.28.3-2ubuntu1.16, whose changelog holds Ubuntu's fixes from
+  1.13 to 1.16, so the image no longer lags Ubuntu's security updates, and
+  gap 47 is closed.
+- Every file the estate cites is as it was but `entrypoint.sh`, which exports
+  `SAFE_MODE`, off unless set, and `03-init`, whose IPv6 probe reads
+  `/proc/net/if_inet6`. Sign-in stays limited to 3 a minute, and the schema's
+  route gains a limit of 50. The guard on a stream's address now lets `HEAD`
+  through and still dials the address it checked.
+
+On 2026-12-09, at 0.34.1 in modular mode, in a media box, Debian 13 with
+Podman 5.4.2 and no network, each container started with the flags
+`tools/quadlet.py run-args` renders from the stack, in a stand-in for
+gluetun's namespace. The box's cgroups have no pids controller, so
+`--pids-limit` was left out.
 
 - The all-in-one image at 0.34.1 made its cluster, PostgreSQL 17, and an
   account and five channels were added to it. With that container still
@@ -1042,8 +1102,9 @@ controller, so `--pids-limit` was left out.
   migrated it with both kept. A dump cut in half failed and left the database
   as it was.
 
-Not run: on this VM, gluetun's own namespace, the stack's units starting the
-four in order, or a stream or a recording through Celery's DVR queue.
+Not run: 0.35.0 in modular mode, with the estate's Postgres and Valkey. On
+this VM, gluetun's own namespace, the stack's units starting the four in
+order, or a stream or a recording through Celery's DVR queue.
 
 ### Tdarr 3.14.00 (2026-12-18)
 
@@ -1101,11 +1162,15 @@ Radarr each holding one finished download, on a test host's Docker.
 
 Not run: against the real Starr apps.
 
-### The \*arrs and qBittorrent (2026-12-19)
+### The \*arrs and qBittorrent (2026-12-22)
 
 Each from an empty `/config`, with the stack's capabilities, account and Forms
 authentication, on a test host's Docker unless a line names Podman.
 
+- On 2026-12-22, qBittorrent 5.3.1's build ls495, under Podman 4.9.3. Of
+  3,775 regular files, 11 changed and none is qBittorrent's: apk-tools
+  3.0.13, BusyBox's r35 and SQLite's package r1. It started, and its web
+  interface answered 401 without a session.
 - On 2026-12-19, Sonarr 4.0.20's build ls10, under Podman 4.9.3 with no
   network, taken before the three days the estate waits. It changes
   apk-tools to 3.0.12, krb5's libraries to 1.22.4 and SQLite's package to
@@ -1180,10 +1245,18 @@ authentication, on a test host's Docker unless a line names Podman.
 
 Not run: against real indexers or a real library, nor through the tunnel.
 
-### FlareSolverr (2026-12-12)
+### FlareSolverr (2026-12-22)
 
 Built here over Debian's current packages with Podman 4.9.3.
 
+- On 2026-12-22, the floor moved to 156.0.8078.159-1~deb12u1. The build
+  installed that release of Chromium and ChromeDriver in 38 seconds and
+  passed its checks. On the machine's own network, with no capability and
+  `no_new_privs`, it was ready in 2 seconds, as `flaresolverr`. A plain page
+  served on loopback came back whole in 1.1 seconds, `Challenge not
+  detected!`. A page under a self-signed certificate came back as Chromium's
+  `ERR_CERT_AUTHORITY_INVALID` page in 1.2 seconds, and its server served no
+  request.
 - On 2026-11-16, upstream's image and this one side by side: upstream's loaded
   a page under a forged certificate, and this one answered it with Chromium's
   `ERR_CERT_AUTHORITY_INVALID`. Trivy found 2 CRITICAL and 7 HIGH with fixes,
@@ -1203,8 +1276,8 @@ Built here over Debian's current packages with Podman 4.9.3.
   solved a plain page served on loopback, 200 with `Challenge not
   detected!`.
 
-Not run: in gluetun's namespace, against a Cloudflare challenge through the
-tunnel, or the forged certificate on 156.0.8078.149.
+Not run: in gluetun's namespace, or against a Cloudflare challenge through the
+tunnel.
 
 ### Decluttarr, Bookshelf, Janitorr and Jellystat (2026-11-30)
 
@@ -1321,7 +1394,18 @@ autobrr v1.92.0 on its pinned image, on Podman 4.9.3 in a test container.
 Not run: the script's own one-off through `../tools/stack.sh`, its stop of
 a running autobrr first, or this VM.
 
-### SABnzbd, slskd and soularr (2026-12-15)
+### SABnzbd, slskd and soularr (2026-12-22)
+
+On 2026-12-22, soularr v1.2.4, read against v1.2.3. Its image is built on
+Alpine, 3.25.1 with Python 3.11.18, in Debian's place. A request to slskd now
+gives up after 60 seconds, and soularr no longer clears every finished
+download from slskd's list, which its README leaves to slskd's own retention:
+`slskd.yml` now clears each a day after it ends, and `make validate` fails a
+state kept for ever or `retention.files` set. Under Podman 4.9.3, as `PUID`
+on its read-only root with no capability, the stack's command and the
+rendered `config.ini`, it read Lidarr's wanted list and queue from stand-ins
+with the rendered key, found nothing wanted and waited for its next round,
+its state written as `PUID`.
 
 On 2026-12-15, SABnzbd 5.2.0, read against 5.1.3 and taken before the three
 days the estate waits for a release. Its web server moves from CherryPy to

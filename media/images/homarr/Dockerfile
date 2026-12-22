@@ -6,11 +6,11 @@
 # reaches the network. An icon not fetched has no file, so the browser asks
 # Homarr for it and is answered 404, never sent to jsDelivr.
 # Its cache is Valkey's, not Redis's: upstream copies Redis 8.8.4's server
-# and client in from the redis image (Dockerfile at v2.16.0), and this build
+# and client in from the redis image (Dockerfile at v2.17.1), and this build
 # puts Valkey's in their place, built for Debian 13 as Homarr's image is.
 # stacks/dashboard.yaml builds this as media-homarr, tagged with the release
 # upstream names: move the two together.
-FROM ghcr.io/homarr-labs/homarr:v2.16.0@sha256:8f697d0d94c04170708d2ea0aa42420ace43ad741639dcb325e232bc1c8bcabc AS upstream
+FROM ghcr.io/homarr-labs/homarr:v2.17.1@sha256:b0b3ce2b5c025331b78c899938eefc56e073bfe973cb387a0d44957cf60ef33a AS upstream
 
 FROM docker.io/valkey/valkey:9.2.2-trixie@sha256:1789cb9924bde095461d6d1f4543deefa5929aaff7808a86f4b8f0f275a60b91 AS valkey
 
@@ -21,11 +21,11 @@ FROM upstream AS site
 # The origin the household reaches Homarr at, https://mediahub.${DOMAIN}:
 # absolute, as Homarr's seed refuses a widget icon that is not an HTTP or
 # HTTPS address and stops at start (seedDefaultCustomWidgetsAsync at
-# v2.16.0).
+# v2.17.1).
 ARG ORIGIN
 
 # The icon of each integration the boards use (packages/definitions/src/
-# integration.ts at v2.16.0), of each app config/static/homarr/dashboard.yaml
+# integration.ts at v2.17.1), of each app config/static/homarr/dashboard.yaml
 # declares, and Homarr's own logo, the sign-in page's wordmark and the
 # language menu's live translation.
 ADD --checksum=sha256:7f53cf083dbb3119ec8c5acbd8049c5033227617e461540f70591ac109124306 https://raw.githubusercontent.com/homarr-labs/dashboard-icons/83f32e08257b66fbd971ac8d7645f5b38d52e85d/svg/jellyfin.svg /tmp/icons/dashboard-icons/svg/jellyfin.svg

@@ -318,7 +318,7 @@ default role opens every route the file does not name.
 **Why.** gluetun admits its container networks on every port. Dispatcharr's
 Postgres and Valkey listen on every interface of the namespace, as their
 images set them, and so do its uWSGI and Daphne (`docker/uwsgi.modular.ini`
-at v0.34.1), which nginx otherwise stands in front of. FlareSolverr is an
+at v0.35.0), which nginx otherwise stands in front of. FlareSolverr is an
 unauthenticated browser. Their only clients are on loopback.
 
 **What a naive change would break.** Without them, any container on
@@ -1326,7 +1326,7 @@ for the download side, or a writable one for Jellyfin, hands it the library.
 Dispatcharr's only mount of `DATA_ROOT`, and is in no backup.
 
 **Why.** Dispatcharr records to `/data/recordings`, fixed
-(`apps/channels/tasks.py` at v0.34.1), inside the config tree it mounts at
+(`apps/channels/tasks.py` at v0.35.0), inside the config tree it mounts at
 `/data`, which is `CONFIG_ROOT` on the 64 GiB OS disk: a long recording
 could fill the disk every database and the system share. Its init makes and
 owns `/data/recordings` like its other data directories, and allows any of
@@ -2059,10 +2059,10 @@ whenever the SSO pin moves, on the very version `sso` replaces (section 8).
 
 ## Homarr
 
-### Homarr v2.16.0, rebuilt here without jsDelivr (2026-12-06)
+### Homarr v2.17.1, rebuilt here without jsDelivr (2026-12-22)
 
-`media-homarr:v2.16.0`, built from `images/homarr` over
-`ghcr.io/homarr-labs/homarr:v2.16.0`, which is pinned by tag and digest.
+`media-homarr:v2.17.1`, built from `images/homarr` over
+`ghcr.io/homarr-labs/homarr:v2.17.1`, which is pinned by tag and digest.
 `setup.sh`'s stack step and `make build` build it in under 30 seconds, and
 it is never pulled.
 
@@ -2127,7 +2127,7 @@ and its dump is `valkey.rdb`.
 **Why.** The estate runs Valkey in Redis's place, as Dispatcharr's cache
 here and the personal VM do. Homarr's image copies Redis's binaries in from
 the redis image and `run.sh` starts the server unless `REDIS_IS_EXTERNAL` is
-set (Dockerfile and `scripts/run.sh` at v2.16.0), so the swap keeps one
+set (Dockerfile and `scripts/run.sh` at v2.17.1), so the swap keeps one
 process, the same protected mode and the same directory. Homarr asks only
 what Valkey serves: strings, lists, publish and subscribe, transactions and
 scripts through `redis.call` (`packages/redis/src/lib/channel.ts`).
@@ -2521,7 +2521,7 @@ element and attribute outside the profiles' lists and writes what is left
 back as HTML. A banner drawn through `<use>`, as Illustrator's symbols,
 Figma's image fills and cairo's glyphs are, comes out as the empty fallback
 box, which a check of the Content-Type alone passes. The lists in
-`homarr.sh` are DOMPurify 3.4.17's, which Homarr v2.16.0's image ships, and
+`homarr.sh` are DOMPurify 3.5.1's, which Homarr v2.17.1's image ships, and
 refuse such a file before anything is uploaded.
 
 What is served is judged as well, because two files the lists pass came out
@@ -2696,7 +2696,7 @@ container beside Homarr.
 SABnzbd is an integration by its API key, on boards `gateway-admins` alone
 view, and slskd has its tile and status alone.
 
-**Why.** Homarr v2.16.0 tests an slskd integration's key on slskd's
+**Why.** Homarr v2.17.1 tests an slskd integration's key on slskd's
 `/api/v0/server`, which slskd 0.26.2 answers for an administrator's key
 alone (403 for a readwrite or readonly key, section 8), and a dashboard
 holds no administrator's key. SABnzbd's key runs its whole queue, so it goes
@@ -2724,7 +2724,7 @@ first Jellyfin administrator to sign in its owner (`server/routes/auth.ts` at
 v3.5.2). Jellystat sets its account and its Jellyfin for whoever asks first
 while either is missing (`backend/routes/auth.js` at 1.1.12), and Dispatcharr
 makes its first administrator for whoever opens it first
-(`apps/accounts/api_views.py` at v0.34.1). Left to a person, each was a race
+(`apps/accounts/api_views.py` at v0.35.0). Left to a person, each was a race
 the install could lose. Seerr's setup signs in to a running Jellyfin as its
 administrator, and Jellystat's needs Jellyfin's key, so neither can be made
 before the app serves, as autobrr's and qui's are. The step follows the
@@ -2739,7 +2739,7 @@ as typed. Tdarr's libraries carry every setting its page gives a new library
 at 3.14.00 (`static/js/main.*.js`), which neither scan nor watch the folder,
 so nothing is transcoded until the household chooses each library's plugins or
 flow and scans it. Dispatcharr takes three sign-ins a minute from one address,
-every attempt counted (its `login` rate in `settings.py` at v0.34.1), so a
+every attempt counted (its `login` rate in `settings.py` at v0.35.0), so a
 call it refuses with 429 waits once for the time Dispatcharr names, at most 65
 seconds.
 
@@ -2791,7 +2791,7 @@ postgres image's initdb trusts loopback, and Valkey's protected mode admits
 it. So the cluster is made with `--auth-host=scram-sha-256`, its socket
 alone trusted, which only its own container has, and Valkey starts with
 `--requirepass`. Dispatcharr gives both passwords from its environment
-(`dispatcharr/settings.py` and `core/redis_connection.py` at v0.34.1).
+(`dispatcharr/settings.py` and `core/redis_connection.py` at v0.35.0).
 `make smoke` connects to each on loopback without its password and wants a
 refusal.
 
@@ -2803,11 +2803,11 @@ next start, but Postgres takes one only at initdb: a changed
 `DISPATCHARR_DB_PASSWORD` must be set on the role as well, or Dispatcharr is
 refused.
 
-### Dispatcharr 0.34.1, pinned by tag and digest (2026-11-19)
+### Dispatcharr 0.35.0, pinned by tag and digest (2026-12-22)
 
 GHCR's image, not the dated builds Docker Hub carries beside it.
 
-**Why.** It was read at its tag, commit 7448c4ad, and what this stack relies
+**Why.** It was read at its tag, commit 6e9e7420, and what this stack relies
 on holds there: the password default and the migration under `set -e`
 (`docker/entrypoint.sh`), the servers' binds (`docker/uwsgi.modular.ini`),
 the Celery container's start (`docker/entrypoint.celery.sh`) and
@@ -2822,7 +2822,8 @@ administrators.
 address is the `X-Forwarded-For` it reports, which a client's own
 `X-Real-IP` does not override, and the Pi's Traefik replaces any
 `X-Forwarded-For` a client sends. Each migration has a reverse, though
-0041's fails on a stream URL longer than the old limit.
+0041's fails on a stream URL longer than the old limit, and the guide's
+0029 leaves the dates it made compact as they are.
 
 **What a naive change would break.** Turning on its Reverse Proxy Auth, off
 by default: with `DISPATCHARR_TRUSTED_PROXIES` naming the Pi, it signs in
@@ -2843,7 +2844,7 @@ Valkey. No image is built here for it.
 
 **Why.** The all-in-one image ran PostgreSQL 17 from Postgres's own
 repository, started by `pg_ctl` with upstream's settings
-(`docker/init/02-postgres.sh` at v0.34.1), and Redis beside it, which this
+(`docker/init/02-postgres.sh` at v0.35.0), and Redis beside it, which this
 tree rebuilt the image to replace with Valkey. Modular mode is upstream's
 own. The web container waits for an outside Postgres with `pg_isready`,
 takes a newer major than its own client, and starts nginx, uWSGI and Daphne
@@ -3972,7 +3973,7 @@ autobrr makes every key itself, replacing one a request supplies
 scoped, and takes none from its environment (`internal/config/config.go`).
 So only autobrr can make the key, for an account signed in, once it serves.
 The fourth scope is Homarr's: its autobrr widget reads release statistics
-(`packages/integrations/src/stats/providers/autobrr.ts` at Homarr v2.16.0),
+(`packages/integrations/src/stats/providers/autobrr.ts` at Homarr v2.17.1),
 which autobrr refuses a key with the other three alone (403).
 
 **What a naive change would break.** Leaving the account to autobrr's
@@ -4200,7 +4201,7 @@ It has Lidarr import from `/data/soulseek/downloads`, the path both see.
 
 **Why.** Its web interface, on by default, serves `config.ini`, Lidarr's and
 slskd's keys in it, to anyone who asks, and replaces it with whatever is
-posted, with no login (`webui/webui.py` at v1.2.3). Its image runs as root,
+posted, with no login (`webui/webui.py` at v1.2.4). Its image runs as root,
 and needs nothing of root. `download_filtering` keeps a shared folder's
 programs out of an album. Lidarr 3.1.6's Standard takes lossy formats from
 192 kbit/s and its Lossless FLAC, ALAC, APE and WavPack, so `validate.sh`
@@ -4657,7 +4658,7 @@ digest, with 16384 tokens of context.
 
 **Why.** Ollama's CUDA build for Linux is CUDA 12.8, and it sets aside a
 card below compute capability 7.0 while the driver is older than 570
-(`discover/cuda_compat.go` at v0.40.24), with no setting to keep it. Its own
+(`discover/cuda_compat.go` at v0.40.25), with no setting to keep it. Its own
 docs say cards of compute capability 5.0 to 6.2 need driver 570 or newer.
 The 1070 Ti is 6.1, and trixie, its backports and sid carry 550.163.01
 alone. NVIDIA's own repository for Debian 13 starts at 590, which drives no
@@ -4675,7 +4676,7 @@ with tools, and this build calls them without the thinking the hybrid Qwen3
 builds spend before each answer. Qwen3.5 4B adds vision and thinking Inbox
 Zero does not use, in 3.3 GB, and Gemma 4's small models take 4.6 to 6.6 GB
 before any context. The context is four times Ollama's own on a card under
-23 GiB (`server/routes.go` at v0.40.24), which a long mail with Inbox Zero's
+23 GiB (`server/routes.go` at v0.40.25), which a long mail with Inbox Zero's
 rules and tools outgrows.
 
 **What a naive change would break.** CUDA asked for by a setting or a newer
@@ -4698,7 +4699,7 @@ forward authentication.
 **Why.** Every mail Inbox Zero reads passes through the model. On
 `media_ingress` the server that holds it has no route out of the VM, and
 with `OLLAMA_NO_CLOUD` it sends nothing to ollama.com's hosted models, its
-search or its recommendations (`envconfig/config.go` at v0.40.24). Only a
+search or its recommendations (`envconfig/config.go` at v0.40.25). Only a
 pull needs the internet, and the second server is up for that pull alone.
 Inbox Zero's client sends no session, so forward authentication would refuse
 it, and Ollama has no login of its own: the personal VM's address is the

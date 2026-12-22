@@ -71,18 +71,22 @@ it).
 
 Not run: on Proxmox. Against GitHub with a real token.
 
-### Renovate at its pin, 45.43.4 (2026-12-19)
+### Renovate at its pin, 45.47.3 (2026-12-22)
 
-Its 10 commits since 45.41.4 move its base image to 14.16.5, drop a
-replacement preset and add one for Biome, and add a global
-`urlReplacements` that reaches Maven alone and does nothing unset. They
-change no manager, datasource or option the estate uses. The files cited
-here, `lib/util/git/url.ts`, the Debian datasource's `packages.ts` and
-`generate.ts`, are unchanged. It was taken before the three days the estate
-waits for a release. Under Podman 4.9.3 with no network it gave its
-version, and `renovate-config-validator --strict` accepted `renovate.json5`
-as a repository configuration and as a global one. An option planted in a
-copy, `notAnOption`, was refused, exit 1.
+Its 39 commits since 45.43.4, read at its tag, commit ed01bb28, move its
+base image to 14.17.1, rename a replacement preset's target, add a
+workaround preset for Mend's self-hosted images and six tools to mise's
+static data. They change no manager, datasource or option the estate uses,
+and the one change to `lib/config/options/index.ts` is the base image's
+default. The files cited here, `lib/util/git/url.ts`, the Debian
+datasource's `packages.ts` and `generate.ts`, are unchanged. Under Podman
+4.9.3 with no network it gave its version, and `renovate-config-validator
+--strict` accepted `renovate.json5` as a repository configuration and as a
+global one. An option planted in a copy, `notAnOption`, was refused, exit 1.
+
+On 2026-12-19, 45.43.4 moved its base image to 14.16.5, dropped a
+replacement preset, added one for Biome and added a global `urlReplacements`
+that reaches Maven alone and does nothing unset.
 
 Not run: the lookup of this tree, on this VM or against GitHub.
 

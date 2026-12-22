@@ -14,7 +14,7 @@
    It sets AdGuard's design tokens and the page itself, and never a class:
    AdGuard's build names its classes anew in every release, and its tokens
    are the names its own light and dark themes set (main.<hash>.css at
-   v1.0.2). AdGuard marks the theme on the html element, data-theme. */
+   v1.0.3). AdGuard marks the theme on the html element, data-theme. */
 
 @import url("?original");
 

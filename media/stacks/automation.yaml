@@ -162,7 +162,7 @@ services:
   # from which nothing leaves the VM.
   soularr:
     <<: [*hardening, *apps-hosts]
-    image: docker.io/mrusse08/soularr:v1.2.3@sha256:e448d49d0ca6091a35653ff9198ebb4a3acf42abfc2f2056490a9a0f0cffd210
+    image: docker.io/mrusse08/soularr:v1.2.4@sha256:4757a63ceed7a47b195ce5edd6a1c2fd8aed11212ceb379014a827db65a2df9f
     container_name: media-soularr
     profiles: [soulseek]
     depends_on:
@@ -189,7 +189,7 @@ services:
       SCRIPT_INTERVAL: "300"
       # Its web interface serves config.ini, both API keys in it, to anyone
       # who asks, and replaces the file with whatever is posted, all without
-      # a login (webui/webui.py at v1.2.3). Off, nothing listens.
+      # a login (webui/webui.py at v1.2.4). Off, nothing listens.
       WEBUI_ENABLED: "false"
     volumes:
       - ${CONFIG_ROOT}/rendered/soularr:/config:ro

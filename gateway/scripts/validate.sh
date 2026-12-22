@@ -2004,7 +2004,7 @@ fi
 # whatever address it is given, and mints an agent certificate, which no
 # variable locks. So config/static/dozzle/dozzle.yml, comments alone, is
 # mounted read-only at /data/dozzle.yml: /data is then never empty, and the
-# window never opens (FreshDataDir in internal/config/file.go at v11.6.3). The
+# window never opens (FreshDataDir in internal/config/file.go at v11.6.4). The
 # six locks stay, for a start without the file. Each restates a default but
 # UPDATE_CONTAINERS, which is exactly why one gets deleted in a tidy-up. The
 # lock is the point.
@@ -2027,7 +2027,7 @@ if missing:
     problems.append("its setup wizard could write, unauthenticated, what these would lock were the mounted "
                     "dozzle.yml to go: %s" % " ".join(missing))
 # The none provider gives every caller every role (userRoles in
-# internal/web/cloud_chat.go at v11.6.3), so each switch is everyone's: with
+# internal/web/cloud_chat.go at v11.6.4), so each switch is everyone's: with
 # the shell on, inspect shows every variable's value (inspectContainer in
 # internal/web/inspect.go), the Pi's secrets and each agent VM's, to Uptime
 # Kuma on gw_logs and every administrator Traefik admits. With actions on,
@@ -2038,7 +2038,7 @@ for k, then in (("DOZZLE_ENABLE_SHELL", "inspect shows every variable's value, t
     if k in env and env[k] != "false":
         problems.append("%s is %r, not \"false\": with the none provider every caller holds every role, Uptime "
                         "Kuma and every administrator among them, and with it on %s" % (k, env[k], then))
-# Anything else stops it at start (internal/cli/config_file.go at v11.6.3).
+# Anything else stops it at start (internal/cli/config_file.go at v11.6.4).
 mode = env.get("DOZZLE_UPDATE_CONTAINERS")
 if mode is not None and mode not in ("off", "labelled", "all"):
     problems.append("DOZZLE_UPDATE_CONTAINERS is %r, and it exits at start for anything but off, labelled or all"
@@ -2118,7 +2118,7 @@ fi
 # since a pair outside its dates fails the handshake for that alone.
 # DOZZLE_REMOTE_AGENTS needs it, and each entry is an address and a port, then
 # a name and a group after each '|' (agent.ParseEndpoint,
-# internal/container/agent/client.go at v11.6.3). Dozzle reads the variable as
+# internal/container/agent/client.go at v11.6.4). Dozzle reads the variable as
 # one CSV record with Go's encoding/csv (go-arg v1.6.1), which refuses a quote
 # Python's csv takes and smoke.sh splits on bare commas, so a name or group is
 # held to characters all three read alike, and no quote at all. Dozzle's own
@@ -6760,10 +6760,10 @@ for method, path, header, refused in (
                         % (what, winner[0]))
 
 # Ghostfolio's security-token sign-in, POST /api/v1/auth/anonymous, signs in
-# with any account's token around Authentik (auth.controller.ts at 3.106.0),
+# with any account's token around Authentik (auth.controller.ts at 3.108.0),
 # and the anonymous sign-up and the two routes that issue a new token make
 # one, an account's own and an administrator's for any account
-# (user.controller.ts and users.controller.ts at 3.106.0). NestJS on Express
+# (user.controller.ts and users.controller.ts at 3.108.0). NestJS on Express
 # takes each route in any case and with a trailing slash. Each request below
 # must be taken on wealth.${DOMAIN} by a router on noop@internal, and
 # Ghostfolio's own pages, API, sign-in and user administration by none.
@@ -8541,7 +8541,7 @@ out = []
 called = [("ALERT_URL", "Uptime Kuma's notifications", env.get("ALERT_URL", "")),
           ("LOG_REMOTE_URL", "Vector's remote sink", env.get("LOG_REMOTE_URL", ""))]
 # go-arg reads each variable as one CSV record (v1.6.1 parse.go), and Dozzle
-# v11.6.3 takes the URL, or an agent's host and port, before the first '|' of
+# v11.6.4 takes the URL, or an agent's host and port, before the first '|' of
 # each (container/host.go, container/agent/client.go).
 for entry in next(csv.reader([env.get("DOZZLE_REMOTE_HOSTS", "")]), []):
     if entry.strip():
@@ -10527,7 +10527,7 @@ else:
 # the other answers Unimplemented. Dozzle reads the variable as one CSV
 # record (go-arg v1.6.1), each entry an address, then a name and a group after
 # each '|' (agent.ParseEndpoint, internal/container/agent/client.go at
-# v11.6.3). Without PyYAML no service is read, so none of this is compared.
+# v11.6.4). Without PyYAML no service is read, so none of this is compared.
 dialled = {e.strip().split("|")[0] for e in next(csv.reader([os.environ.get("DOZZLE_REMOTE_AGENTS", "")]), [])
            if e.strip()}
 hub = re.search(r"(?m)^\s*image:\s*['\"]?(?:docker\.io/)?(amir20/dozzle:[^\s'\"]+)",

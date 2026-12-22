@@ -1564,7 +1564,7 @@ with `WORK_SUBNET` set, the first answered for the work network. `make smoke`
 holds AdGuard to it daily. The latest run is in docs/records.md, under The
 topics of names files.
 
-**Why.** AdGuard v1.0.2's catalogue of 296 services holds no delivery service,
+**Why.** AdGuard v1.0.3's catalogue of 296 services holds no delivery service,
 and its `playstation` service refuses the whole of PSN, sign-in and the store
 among it. No maintained list of delivery services was found on 2026-12-14, and
 HaGeZi's native lists name no Sony host. A names file is the repository's own
@@ -3746,7 +3746,7 @@ Authentik, wherever a token was made. The other three routes make one. The
 anonymous sign-up, `POST /api/v1/user`, makes an account and hands back its
 token, and the two `access-token` routes issue an account a new one, its own
 and, for an administrator, any account's (`user.controller.ts` and
-`users.controller.ts` at 3.106.0). The administrator's route has been under
+`users.controller.ts` at 3.108.0). The administrator's route has been under
 `/api/v1/users/` since 3.96.0, and 3.106.0 removed the one under
 `/api/v1/user/` that the refusal named until 2026-12-18.
 Sign-up stays on in Ghostfolio, since its OpenID sign-in makes a partner's

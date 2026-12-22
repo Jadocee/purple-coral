@@ -297,18 +297,32 @@ OpenID provider.
 Not run: a disabled user's key and a switched login method, which were read.
 On this VM.
 
-### Ghostfolio (2026-12-18)
+### Ghostfolio (2026-12-22)
 
-3.106.0, on 2026-12-18 and taken before the three days the estate waits,
+3.108.0, on 2026-12-22, read against 3.106.0 through 3.107.0. It adds a
+scratchpad to each account, offered only with experimental features and to
+the MCP server, which the stack keeps off, and moves the administrator's
+controllers to another folder with their routes as they were. `main.ts`, the
+auth, user and users controllers, the property and configuration services
+and `createUser` are as they were. On Podman 4.9.3, in a pod with Postgres
+19.0 and Valkey 9.2.2, as 1000:1000 on a read-only root with no capability
+and the stack's settings: 3.106.0 made its 134 migrations on an empty
+database, its health answered 200 in 26 seconds, and the anonymous sign-up
+made the first account. 3.108.0 over that database applied its two, the
+scratchpad's table and its scope for MCP accesses, and answered in 8
+seconds. That account's session read its user, the users and the admin page,
+200 each, and the scratchpad was refused 403. `/mcp` answered 404, and the
+permissions offered OpenID and sign-up and no token sign-in.
+
+On 2026-12-18, 3.106.0, taken before the three days the estate waits,
 removes three routes deprecated since 3.96.0: `api/v1/admin/user`,
 `api/v1/user/:id` and `api/v1/user/:id/access-token`. The administrator's
 token for any account is made at `api/v1/users/:id/access-token`, which the
 gateway did not refuse until this move. On Podman 4.9.3, in a pod with
 Postgres 19.0 and Valkey 9.2.2 at their pins, Postgres through the estate's
 `start.sh`, as 1000:1000 on a read-only root with the stack's settings: it
-applied 134 migrations to an empty database, and its health answered 200
-in 12 seconds. Its permissions offered OpenID and sign-up and no token
-sign-in.
+applied 134 migrations to an empty database, and its health answered 200 in
+12 seconds. Its permissions offered OpenID and sign-up and no token sign-in.
 
 - The anonymous sign-up made the first account, an administrator, with a
   token and a session. With that session,
@@ -884,10 +898,18 @@ item 50).
 
 ## The household ledger
 
-### The harness and its lock on Node 26.15.1 (2026-12-19)
+### The harness and its lock on Node 26.15.1 (2026-12-22)
 
 Under root's Podman 4.9.3, the engine the harness runs unless told another.
 
+- On 2026-12-22, `npm update` in node:26.15.1-alpine, as
+  docs/06-household.md, section 9, says, moved lru-cache from 11.6.3 to
+  11.6.4 and nothing else, from registry.npmjs.org with a sha512 integrity.
+  Its code differs from 11.6.3's in quoting and two lines of its diagnostics
+  channel, and the job loads none of it. `npm ci` then installed the lock's
+  35 packages, and the tree passed 94 of 94 in 142 s from source on this
+  host's Node 22, with `tools/up-fetch`'s release build at up-banking's new
+  commit (Up's feed, below).
 - The lock, moved as docs/06-household.md, section 9, says, taken before
   the three days the estate waits: es-toolkit 1.54.0, fflate 0.8.4,
   lru-cache 11.6.3 and sax 2.0.0, each from registry.npmjs.org with a
@@ -988,10 +1010,15 @@ The closed account's first run found the mirror would write into it:
 `openIou` now refuses a closed account as converge does. All 56 of the job's
 tests then passed.
 
-### Up's feed (2026-12-21)
+### Up's feed (2026-12-22)
 
-`up-fetch` rewritten in Rust on Up's client, `up-banking` at commit b8d7248,
-under root's Podman 4.9.3.
+On 2026-12-22, `up-banking` moved to commit 7cdc7d29, whose two commits
+change the crate's CI alone. `cargo build --release --locked` took 27 s, its
+9 unit tests passed and `cargo fmt --check` was clean. The household tree
+then passed 94 of 94 with that build (The harness and its lock, above).
+
+On 2026-12-21, `up-fetch` rewritten in Rust on Up's client, `up-banking` at
+commit b8d7248, under root's Podman 4.9.3.
 
 - `tools/household/test/up.test.mjs`, against a stand-in for Up's API on a
   loopback port: 19 of 19 with the release build of `tools/up-fetch`, and 19

@@ -6,7 +6,7 @@
 #
 # The wizard is one unauthenticated POST, /control/install/configure, which
 # answers only until the first account is made and 403 after
-# (internal/home/control.go, preInstallHandler, at v1.0.2), so whoever posts
+# (internal/home/control.go, preInstallHandler, at v1.0.3), so whoever posts
 # first owns the resolver. This claims it from the host, at AdGuard's fixed
 # address on gw_dns, which nothing on the LAN reaches, and Traefik refuses
 # /control/install on dns.<domain> to everyone

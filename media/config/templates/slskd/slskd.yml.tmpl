@@ -24,6 +24,15 @@ transfers:
   upload:
     slots: 1
     speed_limit: 1
+# Soularr leaves a finished download in slskd's transfer list from v1.2.4, so
+# slskd clears each a day after it ends, as Soularr's README at v1.2.4 asks.
+# retention.files stays unset: what is on disk is Lidarr's to import.
+retention:
+  transfers:
+    download:
+      succeeded: 1440
+      errored: 1440
+      cancelled: 1440
 soulseek:
   # The account is made at its first login, and its password crosses the
   # network to Soulseek's server unencrypted, so the env step generates one

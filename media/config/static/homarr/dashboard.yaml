@@ -36,7 +36,7 @@ css: custom.css
 # and ends the custom CSS with a rule naming its address, which Homarr gives
 # only at upload. custom.css's banner rule draws it. Homarr takes PNG, JPEG,
 # WebP, GIF or SVG up to 32 MiB, each but SVG checked by its first bytes
-# (packages/validation/src/media.ts at v2.16.0).
+# (packages/validation/src/media.ts at v2.17.1).
 # To change it, replace the file or name another, then make dashboard.
 header: purplecoral-header.jpg
 
@@ -46,7 +46,7 @@ header: purplecoral-header.jpg
 
 # One search engine, the library's. Homarr seeds Google's, YouTube's and its
 # documentation's again at every start that finds none (packages/db/
-# migrations/seed.ts at v2.16.0), so none would not last past a restart. This
+# migrations/seed.ts at v2.17.1), so none would not last past a restart. This
 # one sends a search to Jellyfin and nowhere else.
 search_engines:
   jellyfin: {name: Jellyfin, short: jf, url: "https://media.${DOMAIN}/web/#/search?query=%s", icon: "/icons/dashboard-icons/svg/jellyfin.svg"}
@@ -111,7 +111,7 @@ apps:
 # above. Bookshelf answers as Readarr, whose API it kept. A key made in its
 # own app (Jellyfin's, Seerr's, Jellystat's, autobrr's or Bazarr's) may be
 # empty: the integration then waits for it, with any widget it leaves with
-# none, and make validate says so. Homarr v2.16.0 has no integration for
+# none, and make validate says so. Homarr v2.17.1 has no integration for
 # Profilarr or Dispatcharr, and none here reads Tdarr, on the direct network
 # alone, or gluetun, whose control server answers on its own loopback
 # (AGENTS.md section 5). Nor slskd: Homarr tests its key on slskd's

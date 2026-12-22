@@ -486,7 +486,11 @@ trixie-backports, Go's module proxy and its checksum database: 17 of 17.
   module proxy through a proxy of its own, whose certificate its Podman settings
   gave the build.
 
-### The tests' Debian image (2026-12-19)
+### The tests' Debian image (2026-12-22)
+
+On 2026-12-22 the tag's index was published again with its riscv64 build
+alone changed. Its amd64 and arm64 manifests are those of 2026-12-18, byte for
+byte, so the pin moved to the new index and each run below holds.
 
 `debian:trixie`'s build of 2026-12-18, Debian 13.8 with 78 packages, in place
 of that of 2026-11-23, taken before the three days the estate waits. It is the
@@ -510,12 +514,20 @@ under Podman 4.9.3 on this build:
 
 Not run: `tests/proxmox-vm.sh` whole, which boots each VM under QEMU.
 
-### Debian's floors (2026-12-04)
+### Debian's floors (2026-12-22)
 
-`tools/estate.py floors` against trixie, its point updates and its security
-suite, on amd64 and arm64: openssl's floor was behind trixie-security's
-3.5.10-1~deb13u1, a security release of thirteen fixes, and was raised. The
-other 38 stood at the archive's newest builds.
+On 2026-12-22, `tools/estate.py floors` against trixie, its point updates, its
+security suite and its backports, on amd64 and arm64: sudo's floor was behind
+trixie-security's 1.9.16p2-3+deb13u8 and was raised. Its three builds since
+1.9.16p2-3+deb13u5 copy the environment even when it is empty, stop sudoedit at
+`..` and fix CVE-2026-149763, CVE-2026-150135, CVE-2026-155918 and
+CVE-2026-155025, by its changelog. The other 40 stood at the archive's newest
+builds. Not run: the new build on a host or in a box.
+
+On 2026-12-04, `tools/estate.py floors` against trixie, its point updates and
+its security suite, on amd64 and arm64: openssl's floor was behind
+trixie-security's 3.5.10-1~deb13u1, a security release of thirteen fixes, and
+was raised. The other 38 stood at the archive's newest builds.
 
 - In the gateway's box, openssl and libssl3t64 moved from 3.5.9-1~deb13u1 to
   the security archive's packages. Their hashes matched its index, whose
@@ -1574,7 +1586,12 @@ with the fixture's `.env` and Authentik's own blueprints alone:
 
 ## Traefik and the routes
 
-### Traefik v3.8.3 (2026-12-18)
+### Traefik v3.8.3 (2026-12-22)
+
+On 2026-12-22, v3.8.3's index was published again with a riscv64 build added.
+Its amd64, arm64, arm/v6, ppc64le and s390x manifests are the pin's, byte for
+byte, so the pin moved to the new index and what ran on 2026-12-18 holds. The
+amd64 build gave v3.8.3 and Go 1.27.5.
 
 On 2026-12-18, under Podman 4.9.3, taken before the three days the estate waits
 for a release. `images/traefik/Dockerfile` built on it with the plugin's v1.8.5
@@ -1906,14 +1923,24 @@ had nothing listening, and Actual's route kept no access log.
 
 ## The services
 
-### AdGuard Home v1.0.2 (2026-12-07)
+### AdGuard Home v1.0.3 (2026-12-22)
 
-A security release, taken the day it came out. It fixes panics in the library
-AdGuard Home builds on (GHSA-8xv2-p3c9-j63f), the statistics of parallel
-requests answered `SERVFAIL` and the TLS handshake timeout HTTPS upstreams left
-unset. Of the eight files changed since v1.0.1, none is an endpoint, a client or
-a file the scripts on either host cite, and the schema stays 35. So what v1.0.1
-showed below holds. The standby's docs/records.md holds its run at v1.0.2.
+A security release, taken the day after it came out. It keeps the contents of
+an upstream file out of the web interface and the logs (GHSA-m4q5-2f42-6fcx),
+is built with Go 1.27.5, takes ML-DSA certificates and compares ClientIDs in the
+allowed and disallowed lists in any case. The TLS settings' `port_dnscrypt` and
+`dnscrypt_config_file` are now the configuration file's alone: the API reads
+them and keeps the file's values whatever a request sends
+(`confFromTLSSettings` in `internal/home/tls.go`), so `adguard-setup.sh`, which
+sends back what it read, changes neither. Every line the scripts on both hosts
+cite holds at v1.0.3, each citation moved with its lines, and the schema stays
+35. The standby's docs/records.md holds its run at v1.0.3, in which a fresh work
+volume stopped AdGuard's first start under Podman 5.4.2 (AdGuard's work volume,
+there).
+
+On 2026-12-07, v1.0.2 fixed panics in the library AdGuard Home builds on
+(GHSA-8xv2-p3c9-j63f), the statistics of parallel requests answered `SERVFAIL`
+and the TLS handshake timeout HTTPS upstreams left unset.
 
 At v1.0.1 (2026-12-02), read against v1.0.0 for every endpoint the scripts on
 both hosts call: the query log reads `limit` and `offset` as numbers, and naming
@@ -1952,17 +1979,23 @@ the standby's ran side by side, each set up by its own scripts.
   standby rebuilt from nothing it sent all five settings, then nothing again. A
   wrong password failed the check.
 
-### Unbound 1.26.3 (2026-12-11)
+### Unbound 1.26.3 (2026-12-22)
 
-A release of security fixes alone, read from its source against 1.26.2: CNAME
-and RRSIG parsing, the query mesh under pressure, TCP replies and per-netblock
-connection limits, DNSCrypt's refusals and DNS64's PTR names. No option or
-default changed, nor the configuration parser the standby's file relies on.
-`unbound-checkconf` passed with this Pi's file and the standby's. Each, under
-the stack's flags, started as `unbound` with no effective capability, logged no
-error and answered `alive.gw-health`, and the health check's lookup returned.
-It was taken before the three days the estate waits for a release. Not run:
-recursion, which the test host could not reach, or the Pi.
+On 2026-12-22 the tag was built again. Of its 41 files only `root.key` changed,
+in its comments, and it holds the same two root keys. In the standby's box,
+behind AdGuard v1.0.3, it started as Unbound 1.26.3 and answered
+`alive.gw-health`. It read unhealthy there, as Unbound does in an isolated box,
+which it cannot recurse from.
+
+On 2026-12-11, a release of security fixes alone, read from its source against
+1.26.2: CNAME and RRSIG parsing, the query mesh under pressure, TCP replies and
+per-netblock connection limits, DNSCrypt's refusals and DNS64's PTR names. No
+option or default changed, nor the configuration parser the standby's file
+relies on. `unbound-checkconf` passed with this Pi's file and the standby's.
+Each, under the stack's flags, started as `unbound` with no effective
+capability, logged no error and answered `alive.gw-health`, and the health
+check's lookup returned. It was taken before the three days the estate waits for
+a release. Not run: recursion, which the test host could not reach, or the Pi.
 
 ### PostgreSQL 19 on the Pi (2026-12-09)
 
@@ -2018,7 +2051,15 @@ its entrypoint. The box held Authentik as setup made it from empty: 241 tables,
 Not run: the Pi, a memory limit under cgroup v2, which this machine's cgroups
 do not give a container, or a database larger than the box's.
 
-### Dozzle (2026-12-15)
+### Dozzle (2026-12-22)
+
+On 2026-12-22, v11.6.4, read against v11.6.3 and taken the day it came out.
+Under Podman 4.9.3 the hub, with the mounted `dozzle.yml`, this stack's
+settings and Podman's API in the engine's place, gave its version, served its
+page and passed its health check, and listed the socket's two containers.
+`GET /api/setup` answered 200, and each of the seven setup routes refused a
+JSON write with 403 and a form with 403 or 415, as before. The agent was not
+run.
 
 On 2026-12-15, v11.6.3, read against v11.6.2 and taken before the three days
 the estate waits for a release. It waits for a slow health check while it
@@ -2087,8 +2128,14 @@ while no Vector ran were not archived, the limit `docker_logs` has.
   archive once for each of Vector's repeated asks: 85 times at 0.59.0, 128 at
   0.60.0 and 69 in the run that proved the fix. With it, once.
 
-### Squid (2026-12-19)
+### Squid (2026-12-22)
 
+- The tag's build of 2026-12-22 against the pin's of 2026-12-19, under Podman
+  4.9.3. Of 4,763 regular files in the amd64 build, only `.rock/metadata.yaml`
+  changed, and its package list is the same. It is Squid 7.7.
+  `squid-gnutls -k parse` read the `gateway.conf` rendered from
+  `tests/fixtures/gateway.env`, exited 0 and printed the same five warnings.
+  Not run: the arm64 build, which this machine cannot run.
 - In an isolated box (`tests/sandbox.sh up gateway --isolated --images`),
   Podman 5.4.2 and netavark 1.14.0 with its nftables driver, the box's `eth0`
   at 192.168.0.2 and the host step's networks: a stand-in DNS server that

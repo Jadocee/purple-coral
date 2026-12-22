@@ -842,6 +842,15 @@ if integrations.get("scripts"):
     out.append("slskd.yml runs scripts on its events: a command run as the stack's account on whatever a peer sends")
 if (conf.get("relay") or {}).get("enabled"):
     out.append("slskd.yml turns its relay on, which hands another slskd control of this one")
+retention = conf.get("retention") or {}
+kept = ((retention.get("transfers") or {}).get("download")) or {}
+for state in ("succeeded", "errored", "cancelled"):
+    if not isinstance(kept.get(state), int) or isinstance(kept.get(state), bool) or kept.get(state) <= 0:
+        out.append(f"slskd.yml keeps a {state} download in its transfer list for ever: soularr clears none from"
+                   f" v1.2.4, so retention.transfers.download.{state} must be a number of minutes")
+if retention.get("files"):
+    out.append("slskd.yml sets retention.files, which deletes downloads from disk whether or not Lidarr has"
+               " imported them")
 ini = configparser.RawConfigParser()
 try:
     ini.read_string(open(sys.argv[1] + "/soularr/config.ini", encoding="utf-8").read())
@@ -861,7 +870,7 @@ else:
     types = [x.strip().split(" ")[0].lower()
              for x in ini.get("Search Settings", "allowed_filetypes", fallback="flac,mp3").split(",") if x.strip()]
     # Only the files of the type it chose, so a shared folder's programs and
-    # scripts never arrive (soularr.py, download_filter, at v1.2.3).
+    # scripts never arrive (soularr.py, download_filter, at v1.2.4).
     if ini.get("Download Settings", "download_filtering", fallback="False").strip().lower() not in ("true", "yes", "1", "on") \
             or ini.get("Download Settings", "use_extension_whitelist", fallback="False").strip().lower() in ("true", "yes", "1", "on"):
         out.append("soularr's config.ini does not limit an album's files to the audio type it chose: download_filtering"
@@ -2266,7 +2275,7 @@ for dl in ("qbittorrent", "unpackerr", "qui"):
 if "jellyfin" in services and (data_root + "/media", "/data/media", True) not in binds("jellyfin"):
     fail("jellyfin does not mount DATA_ROOT/media read-only at /data/media")
 # Dispatcharr records to /data/recordings, fixed (apps/channels/tasks.py at
-# v0.34.1), inside the config tree it mounts at /data: in Celery, which
+# v0.35.0), inside the config tree it mounts at /data: in Celery, which
 # records, and in the web container, which lists and plays the recordings.
 # DATA_ROOT/recordings is mounted over it in both, so a recording fills the
 # HDD and not the OS disk, and nothing else of DATA_ROOT: it streams IPTV in
@@ -2491,7 +2500,7 @@ for k, want, why in (("AUTH_PROVIDERS", "oidc", "anything else gives Homarr a pa
                      ("ENABLE_DOCKER", "false", "with no host given, Homarr reads /var/run/docker.sock"),
                      ("NO_EXTERNAL_CONNECTION", "true", "Homarr would send analytics and ask GitHub, jsDelivr and a"
                                                         " weather service on its own"),
-                     ("ENABLE_DNS_CACHING", "false", "Homarr v2.16.0 then caches what DNS answers before /etc/hosts,"
+                     ("ENABLE_DNS_CACHING", "false", "Homarr v2.17.1 then caches what DNS answers before /etc/hosts,"
                                                      " so before extra_hosts, and keeps an address five minutes at"
                                                      " least, past a recreated service's new one")):
     if "homarr" in services and henv.get(k) != want:
@@ -2504,7 +2513,7 @@ if "homarr" in services and (htest[:2] != ["CMD", "node"] or "/api/health/live" 
          " has no curl, and wget only from v2.12.0")
 # v2.4.0's board playground, /debug/board, framed a preview served from a
 # root of its own, outside the app's session guard, while ENABLE_BOARD_DEBUG
-# was on. v2.4.1 removed both (#7130), and v2.16.0 reads no such switch. It
+# was on. v2.4.1 removed both (#7130), and v2.17.1 reads no such switch. It
 # stays refused should a release bring it back. Homarr reads a switch as off
 # for 0, no, f or false in any case, as on for 1, yes, t or true, and unset
 # as its default, which was off for this one
@@ -2513,7 +2522,7 @@ if "homarr" in services and str(henv.get("ENABLE_BOARD_DEBUG", "false")).lower()
     fail(f"homarr's ENABLE_BOARD_DEBUG is {henv['ENABLE_BOARD_DEBUG']!r}: leave it unset. It turned on v2.4.0's"
          " board playground, whose preview sat outside Homarr's session guard")
 # Its entrypoint replaces each X with the file X_FILE names (entrypoint.sh at
-# v2.16.0), around the five values above.
+# v2.17.1), around the five values above.
 for k in ("AUTH_PROVIDERS_FILE", "ENABLE_DOCKER_FILE", "NO_EXTERNAL_CONNECTION_FILE", "ENABLE_DNS_CACHING_FILE",
           "ENABLE_BOARD_DEBUG_FILE"):
     if k in henv:
@@ -2630,7 +2639,7 @@ if agent is not None:
              " the pair's files, nothing more")
     # Set to false, the agent itself refuses actions and the shell from any
     # hub. Unset, it does what the hub asks (internal/cli/agent_command.go at
-    # v11.6.3).
+    # v11.6.4).
     want_env = {"DOZZLE_NO_ANALYTICS": "true", "DOZZLE_CERT": "/run/dozzle-pair/cert.pem",
                 "DOZZLE_KEY": "/run/dozzle-pair/key.pem", "DOZZLE_ENABLE_ACTIONS": "false",
                 "DOZZLE_ENABLE_SHELL": "false"}

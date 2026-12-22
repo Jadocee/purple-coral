@@ -281,8 +281,8 @@ fi
 # docs/02-networking.md's coverage matrix depend on that rewrite, and without it
 # a fresh install resolves every internal name publicly and looks healthy.
 #
-# Until its setup wizard is done AdGuard runs no DNS server at all (v1.0.2
-# internal/home/home.go L903-L912), so every lookup here would fail for that one
+# Until its setup wizard is done AdGuard runs no DNS server at all (v1.0.3
+# internal/home/home.go L912-L921), so every lookup here would fail for that one
 # reason, each with a different wrong diagnosis. Its install API answers 200 in
 # exactly that state, so it is asked first. dig prints its own errors on stdout,
 # so only address lines count as answers (ask, above).

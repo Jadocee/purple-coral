@@ -253,7 +253,7 @@ for vol in "${VOLUMES[@]}"; do
 done
 
 # AdGuard checks its work directory at every start and warns unless it is 0700
-# (v1.0.2 internal/permcheck), but never tightens it on a fresh install, so
+# (v1.0.3 internal/permcheck), but never tightens it on a fresh install, so
 # this does. compose.yaml mounts the volume with nocopy so that it survives
 # the first start. The gateway's host-prep.sh does the same for
 # gw_adguard_work.

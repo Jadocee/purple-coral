@@ -213,7 +213,7 @@ services:
 
   qbittorrent:
     <<: [*hardening, *lsio-caps, *namespace]
-    image: ghcr.io/linuxserver/qbittorrent:5.3.1@sha256:28815c59056685ecaa8a5daa56c632912093f834268f29763bb51c48600167fc
+    image: ghcr.io/linuxserver/qbittorrent:5.3.1@sha256:af8cc154ff9011302b023e3e9b62366e6c5abaadacb9cbb18b8c346a2802835e
     container_name: media-qbittorrent
     environment:
       <<: *lsio-env
@@ -518,7 +518,7 @@ services:
   # the websocket server off every interface but loopback.
   dispatcharr:
     <<: *hardening
-    image: ghcr.io/dispatcharr/dispatcharr:0.34.1@sha256:3716ebb0aba133fe8b3d311505dc49966b7fddff742d9ab710ccd19d04658195
+    image: ghcr.io/dispatcharr/dispatcharr:0.35.0@sha256:edc4167e5fc344145ca8d5ce6db3d61a399bd8bc637fda0e1e12c60f8dbd9a66
     container_name: media-dispatcharr
     profiles: [iptv]
     network_mode: service:gluetun
@@ -531,7 +531,7 @@ services:
       dispatcharr-cache:
         condition: service_healthy
     # Its init makes PUID's account (docker/init/01-user-setup.sh at
-    # v0.34.1), writes its key into /data, which PUID owns, starts nginx
+    # v0.35.0), writes its key into /data, which PUID owns, starts nginx
     # and uWSGI as that account and, at a stop, signals them, which is
     # KILL's: without it a stop took 10 seconds rather than 3. FOWNER it
     # never needed (docs/records.md, under capabilities).
@@ -552,7 +552,7 @@ services:
     volumes:
       - ${CONFIG_ROOT}/dispatcharr:/data
       # Its DVR writes to /data/recordings, fixed (apps/channels/tasks.py at
-      # v0.34.1), which its init makes and owns like its other data
+      # v0.35.0), which its init makes and owns like its other data
       # directories, a mount of their own included
       # (docker/init/03-init-dispatcharr.sh). So recordings fill the HDD, not
       # the 64 GiB OS disk, and nothing else of DATA_ROOT is mounted here.
@@ -561,11 +561,11 @@ services:
   # Celery's workers and its scheduler, which fetch the M3U and guide sources
   # and record, so in the tunnel like the web container. As the stack's
   # account: upstream's start script for it makes no account and needs none
-  # (docker/entrypoint.celery.sh at v0.34.1). It waits for the web
+  # (docker/entrypoint.celery.sh at v0.35.0). It waits for the web
   # container's secret key in /data/jwt and for its migrations.
   dispatcharr-celery:
     <<: *hardening
-    image: ghcr.io/dispatcharr/dispatcharr:0.34.1@sha256:3716ebb0aba133fe8b3d311505dc49966b7fddff742d9ab710ccd19d04658195
+    image: ghcr.io/dispatcharr/dispatcharr:0.35.0@sha256:edc4167e5fc344145ca8d5ce6db3d61a399bd8bc637fda0e1e12c60f8dbd9a66
     container_name: media-dispatcharr-celery
     profiles: [iptv]
     network_mode: service:gluetun
@@ -645,7 +645,7 @@ services:
 
   # Dispatcharr's cache, Celery's broker and its channel layer, nothing
   # durable: Dispatcharr empties what it keeps here at every start
-  # (scripts/wait_for_redis.py at v0.34.1). It reaches the server through the
+  # (scripts/wait_for_redis.py at v0.35.0). It reaches the server through the
   # shell, so the password is on no command line a unit writes.
   dispatcharr-cache:
     <<: *hardening

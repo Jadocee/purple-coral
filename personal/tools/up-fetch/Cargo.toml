@@ -11,7 +11,7 @@ getrandom = "0.4.4"
 jiff = { version = "1.1.1", default-features = false, features = ["std", "tz-system", "tzdb-bundle-always"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
-up-banking = { git = "https://github.com/Jadocee/up-banking-rs", rev = "b8d7248f4857a686b7f7778b6c637a1da2a384c2" }
+up-banking = { git = "https://github.com/Jadocee/up-banking-rs", rev = "7cdc7d29acc9147c6fc3d0c3122adde239f561e1" }
 
 [profile.release]
 codegen-units = 1

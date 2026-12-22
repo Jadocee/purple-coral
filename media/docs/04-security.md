@@ -209,7 +209,7 @@ groups allow and so has to know who they are.
 - **Authentik alone.** `AUTH_PROVIDERS=oidc` leaves Homarr no password
   sign-in, and with it no invitation and no registration: Homarr refuses all
   three without its `credentials` provider
-  (`packages/api/src/router/invite/checks.ts` at v2.16.0). `validate.sh`
+  (`packages/api/src/router/invite/checks.ts` at v2.17.1). `validate.sh`
   fails any other value, and a `_FILE` variable that would replace it as
   Homarr starts.
 - **No board playground.** `validate.sh` fails `ENABLE_BOARD_DEBUG` set on,

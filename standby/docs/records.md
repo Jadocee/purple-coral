@@ -24,22 +24,28 @@ passing.
 
 Not run: on the Zero, arm64 or Raspberry Pi OS. What §7, item 7, lists.
 
-### AdGuard Home at its pin, v1.0.2 (2026-12-07)
+### AdGuard Home at its pin, v1.0.3 (2026-12-22)
 
-In a box set up from nothing, after the stack step, `adguard-setup.sh` closed
-the wizard with the account and set the upstream, rate limit, cache, rewrite,
-query log and statistics as on the gateway. It made the certificate, and AdGuard
-served it on 3443. Only the three blocklists failed, for want of the internet.
-`make smoke` then passed every AdGuard check but the blocklists', and failed on
-what a box lacks: the internet, NTP, the memory controller and keepalived, whose
-step was not run. None of the eight files v1.0.2 changed is code
-`adguard-setup.sh` cites, and the schema stays 35.
+In a box set up from nothing under Podman 5.4.2, its host step making both of
+AdGuard's volumes root's (AdGuard's work volume, below), `adguard-setup.sh`
+closed the wizard with the account and set the upstream, rate limit, cache,
+rewrite, query log and statistics as on the gateway. It made the certificate,
+and AdGuard v1.0.3 served it on 3443. Only the three blocklists failed, for want
+of the internet. A second run logged in and changed nothing, the two DNSCrypt
+settings v1.0.3 no longer takes through its API among what it sent back.
+`make smoke` then passed every AdGuard check but the blocklists', with Unbound
+answering behind it. Each line `adguard-setup.sh` cites holds at v1.0.3, and
+the schema stays 35. The gateway's docs/records.md holds the release's reading.
+
+On 2026-12-07, at v1.0.2, the same run gave the same results, and `make smoke`
+failed on what a box lacks: the internet, NTP, the memory controller and
+keepalived, whose step was not run.
 
 At v1.0.1 (2026-12-02), the standby moved first. The gateway's sync failed on
 the version difference alone until the Pi moved, then matched. A standby rebuilt
 at v1.0.1 matched without `FORCE`.
 
-Not run: on the Zero, or on arm64. A sync between two v1.0.2s.
+Not run: on the Zero, or on arm64. A sync between two v1.0.3s.
 
 ### openssl 3.5.10 (2026-12-04)
 
