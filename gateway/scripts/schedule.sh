@@ -466,19 +466,29 @@ systemctl enable --now gateway-health.timer
 # there rather than where it is. Its own unit rather than a step inside
 # backup.sh: see the header of backup-push.sh for why that distinction is not
 # cosmetic. 03:45 leaves the 03:00 backup (plus its 15m jitter) time to finish,
-# and After= holds the order if a catch-up run ever queues both at once.
+# and After= holds the order if a catch-up run ever queues both at once. A
+# failed copy is tried again 10 minutes on, four tries at most, since one
+# that starts by 04:05 can meet the router's Sunday reboot (the estate's
+# docs/decisions.md, Off-box copies tried again). RestartMode=direct keeps
+# the alert for the last try alone, and a retry holds the weekly reboot as a
+# running copy does.
 if [[ -n "${BACKUP_OFFBOX_REMOTE:-}" && -n "${BACKUP_AGE_RECIPIENT:-}" ]]; then
   cat >/etc/systemd/system/gateway-backup-push.service <<PUSH
 [Unit]
 Description=Copy the newest gateway backup off the device, encrypted
 Wants=network-online.target
 After=network-online.target gateway-backup.service
+StartLimitIntervalSec=3h
+StartLimitBurst=4
 ${ONFAILURE}
 
 [Service]
 Type=oneshot
 WorkingDirectory=${ROOT}
 ExecStart=${ROOT}/scripts/backup-push.sh
+Restart=on-failure
+RestartSec=10min
+RestartMode=direct
 ${CLEARCOUNT}
 ${KUMAPUSH}
 # Generous, because this one is bounded by an upstream home connection rather

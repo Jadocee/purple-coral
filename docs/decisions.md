@@ -1160,6 +1160,31 @@ that drill stays the operator's
 - Read back monthly. A bad copy could go unseen for a month.
 - Decrypt on the host. The private key would sit beside what it protects.
 
+### Off-box copies tried again (2026-12-22)
+
+Each host's push unit tries a failed copy again 10 minutes on, four tries
+at most within three hours (`Restart=on-failure`, `RestartSec=10min`,
+`StartLimitBurst=4`). `RestartMode=direct` keeps the alert for the try that
+ends it.
+
+**Why.** The pushes start between 03:30 and 04:35, and the router reboots
+itself at 04:00 on Sundays (`ROUTER_REBOOT`). The Pi's own reboot follows at
+`WEEKLY_REBOOT`, and a home connection drops now and then. Each cut a copy
+short, which left the host's newest off-box copy a day older, with an alert
+that needed nothing done. A try that is waiting stays activating, so the
+Pi's weekly reboot waits for it as for a running copy. Under systemd 257 on
+Debian 13, a unit that failed twice and then succeeded raised no alert, and
+one that always failed ran four times and raised one.
+
+**Do not:**
+
+- Move a push off the router's reboot instead. The VMs' pushes are spaced
+  around one another on a shared uplink, and a reboot can still run long.
+- Drop `RestartMode=direct`. Without it the same two units raised two alerts
+  and five, as `OnFailure=` fires on every failed try.
+- Raise the tries past four. A copy still failing after 40 minutes has a
+  cause someone should hear about.
+
 ### Backups encrypted to post-quantum age alone (2026-12-07)
 
 Each host that backs up encrypts `.env`, and every off-box copy, with age to
