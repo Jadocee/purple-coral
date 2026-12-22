@@ -38,7 +38,7 @@ root, and every later command as you could not read it.
 | `adguard` | yes | completes AdGuard's setup wizard from the host, with `ADGUARD_USER` and the `ADGUARD_PASSWORD` the `env` step generates, at AdGuard's own address, where nothing else reaches it. Then it holds the settings the gateway depends on, the household's look among them: the upstream, the rate limit, the cache and the `*.${DOMAIN}` rewrite, with filtering and rewrites on (`adguard-setup.sh`, and `make adguard` alone) |
 | `authentik` | yes | waits for Authentik's first start for as long as it makes progress, saying each minute how many migrations have run. It stops, with the log lines that say why, if a container stops, restarts twice or nothing moves for ten minutes (`STALL_TIMEOUT`, and `READY_TIMEOUT` bounds the whole at an hour). Then compares it with the blueprints and applies those it differs from: the groups, every forward-auth route's provider and bindings, Jellyfin's and Homarr's clients, the invitation flow and the sign-in pages' look (`authentik-blueprints.sh`) |
 | `monitors` | yes | makes Uptime Kuma's admin account on its first start, then gives it exactly the monitors in `config/templates/uptime-kuma` and the `ALERT_URL` channel (`uptime-kuma.sh`) |
-| `vpn` | yes | keeps wg-easy to `.env`: the endpoint, port and DNS it gives peers, its device and the peer keepalive, and empties its hooks (`wg-easy-config.sh`) |
+| `vpn` | yes | keeps wg-easy to `.env`: the endpoint, port and DNS it gives peers, its device and the peer keepalive. It empties its hooks and sets its routing table to `off` (`wg-easy-config.sh`) |
 | `firewall` | yes | VLAN and default-drop policy, auto-reverting unless you type `keep` within 120 seconds. On a first run, and whenever `trusted_admin` changes, it first asks you to confirm a fresh SSH login from a second terminal, inside the same 120 seconds. It refuses a `PI_LAN_IP` another host answers on, and outside tmux or screen a terminal that reached the Pi at an address the switch removes ("Applying it safely" in [02-networking.md](02-networking.md)). Skipped when the stack step applied it earlier in the same run and nothing has changed since |
 | `bouncer` | yes | CrowdSec decisions enforced in nftables. It registers either bouncer key again if the LAPI refuses it |
 | `crowdsec` | yes | CrowdSec's own state, which its environment cannot declare (`crowdsec-setup.sh`): registered with the Central API, which a first start without egress leaves undone, sending a console neither alert context nor bans by hand, the LAPI allowlist `gateway` holding the whitelist's ranges and `CROWDSEC_ALLOWLIST`'s, and enrolled in the household's console where `CROWDSEC_ENROL_KEY` is set ([03-security.md](03-security.md#operating-it)) |
@@ -335,7 +335,7 @@ preflight and the blocklists. Each step changes only what differs:
 | `stack` | runs the firewall step first when the loaded ruleset does not name every bridge the host step made, so no container is moved onto a network it drops. Then restarts each unit whose settings changed, and each that reads a rendered file that changed, or a changed file it mounts from `config/static` as it is: CrowdSec's `acquis.yaml` and `start.sh`, Unbound's `unbound.conf`, Dozzle's `dozzle.yml` and the three socket proxies' configurations. A restart is a new container from the unit, and Traefik watches only its routes. It starts the DDNS updater when `COMPOSE_PROFILES` names `ddns`, and stops and removes its unit when it no longer does |
 | `authentik` | compares Authentik with its blueprints and applies only those it differs from: a changed `DOMAIN` moves every forward-auth host and the outpost's sign-in address, a changed `*_OIDC_CLIENT_SECRET` reaches its client, and an edit made in the UI since is undone. While they agree nothing is written |
 | `monitors` | adds, changes and removes Uptime Kuma's monitors to match the files and `.env`: an address, a VM's profiles (`MEDIA_PROFILES`, `APPS_PROFILES`, `PERSONAL_PROFILES`) or `ALERT_URL` changed there, or a monitor edited in Kuma's UI. A monitor paused there stays paused |
-| `vpn` | wg-easy's endpoint, port and DNS for peers, its listen port, device and keepalive, and its hooks emptied. The tunnel's subnet moves only with `make reload RENUMBER=1` |
+| `vpn` | wg-easy's endpoint, port and DNS for peers, its listen port, device and keepalive, its hooks emptied and its routing table `off`. The tunnel's subnet moves only with `make reload RENUMBER=1` |
 | `firewall` | skipped while the ruleset and network units it would install are installed and loaded. Otherwise it prints what changes, applies it and asks for `keep` within 120 seconds. When `trusted_admin` changes, it asks for a fresh SSH login first, inside the same 120 seconds. Then it restarts the DDNS updater if it runs, so its next cycle meets the new rules at once |
 | `bouncer` | a key the LAPI refuses is registered again. The bouncer restarts only if its configuration changed |
 | `crowdsec` | the allowlist brought to `CROWDSEC_ALLOWLIST` and the whitelist, a value removed from either leaving it as well. A console option turned on since is turned off, a missing Central API registration made and the enrolment sent where `CROWDSEC_ENROL_KEY` is newly set. CrowdSec reloads only when an option or the registration changed, or the console has accepted it since. A value it will not take stops `make validate` first |
@@ -1667,13 +1667,14 @@ make pg-upgrade DROP_OLD=1
    grants them and which controls are actually available. Appliances on a
    network of their own are built in [09-iot.md](09-iot.md).
 3. **wg-easy**: `scripts/setup.sh` has already run `scripts/wg-easy-config.sh`.
-   It empties wg-easy's hooks, as the firewall masquerades peers, and sets the
-   two things wg-easy cannot take from the environment: the interface's device
-   (`${LAN_IF}`, where wg-easy's own default is `eth0`) and a peer keepalive of
-   25. Both must be in place **before the first peer is
-   created**, since a peer copies the keepalive when it is made. They must also
-   precede TOTP, because the script writes them through a login that TOTP
-   refuses.
+   It empties wg-easy's hooks, as the firewall masquerades peers, and sets its
+   routing table to `off`, so that no peer's Server Allowed IPs take the Pi's
+   own traffic. It also sets the two things wg-easy cannot take from the
+   environment: the interface's device (`${LAN_IF}`, where wg-easy's own default
+   is `eth0`) and a peer keepalive of 25. Both must be in place **before the
+   first peer is created**, since a peer copies the keepalive when it is made.
+   They must also precede TOTP, because the script writes them through a login
+   that TOTP refuses.
 
    wg-easy's Hooks tab runs arbitrary shell as root in the host network
    namespace, so this account can rewrite the firewall. Every `gw_edge`

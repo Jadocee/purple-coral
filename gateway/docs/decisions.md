@@ -377,9 +377,10 @@ with changed values logs "Setup already done" and keeps the old ones. So
 the port, the DNS peers are given and wg0's listen port. It sets the CIDR only
 with `RENUMBER=1`, because that re-addresses every peer. The interface's device
 and the peer keepalive have no `INIT_*` variable, and it sets those too, before
-the first peer, because each peer copies the keepalive when made. It empties
-wg-easy's hooks first (wg-easy's hooks are empty, and the firewall masquerades
-peers).
+the first peer, because each peer copies the keepalive when made. First, in the
+database with wg-easy stopped, it empties wg-easy's hooks (wg-easy's hooks are
+empty, and the firewall masquerades peers) and sets its routing table, which has
+no `INIT_*` variable either, to `off` (wg-easy's routing table is off).
 
 It reads the database first and logs in only when something differs and `admin`
 has no TOTP, because wg-easy answers a TOTP account's Basic login with the same
@@ -543,6 +544,48 @@ because while they fail wg-easy exits before its API can change them.
 one in Admin > Hooks that runs iptables, stops wg-easy at its next start on the
 Pi, and `make smoke` fails hooks that are not empty. Turning on wg-easy's
 per-client firewall does the same, since it is built on iptables.
+
+### wg-easy's routing table is off (2026-12-22)
+
+`wg-easy-config.sh` sets wg-easy's routing table, `Table` in `wg0.conf`, to
+`off`, in its database with wg-easy stopped, as it empties the hooks.
+`make smoke` fails any other value, and any route through `wg0` to an address
+outside `${WG_SUBNET}`, in any table.
+
+**Why.** wg-easy 15.5.0 seeds `auto`, under which wg-quick routes every peer's
+Server Allowed IPs through `wg0`, for the Pi's own traffic and all it forwards.
+A peer given `0.0.0.0/0` there takes everything bound for the internet: wg-quick
+adds a default route through `wg0` in table 51820, and two rules that send there
+all but the packets it marks as WireGuard's own. The image's wg-quick sets
+`src_valid_mark` only when it is not 1 already, and `host-prep.sh` sets it to 1,
+so on the Pi nothing fails. That peer, a phone or a laptop, forwards none of it,
+so `git pull` and image pulls time out while the LAN and SSH answer. wg-easy's
+own `wg syncconf`, after every start and save, also clears the mark, so
+WireGuard's own packets follow the same route into `wg0`, and no peer away from
+home can connect (docs/records.md, wg-easy's routing table).
+
+With `off`, wg-quick adds no route and no rule. `wg0`'s address gives the
+connected route to `${WG_SUBNET}`, which is all peers need, since the firewall
+takes nothing from `wg0` but that range's own addresses (docs/02-networking.md,
+WireGuard configuration). A route through `wg0` to anywhere else could only
+carry the Pi's own traffic to a peer.
+
+The table is set in the database, as the hooks are, because the API refuses the
+script's login while TOTP is on, as it always is. The fix must also reach a Pi
+that reaches nothing beyond its LAN, and the script needs neither a login nor
+the internet. Stopping wg-easy takes `wg0` and every route through it away.
+wg-quick's rules usually stay until the next boot, because `wg-quick down`
+removes them only while `wg0` keeps the mark that `wg syncconf` clears. They
+send nothing anywhere while table 51820 is empty, and with the table `off`
+nothing fills it.
+
+**What a naive change would break.** Setting Routing Table back to `auto` in
+Admin > Interface, or to a number, routes peers' Server Allowed IPs through
+`wg0` again at the next start or Restart Interface, and `0.0.0.0/0` among them
+cuts the Pi off from the internet. `make smoke` fails the table and each such
+route, and `wg-easy-config.sh` sets `off` again. Converging the table through
+the API instead fails while TOTP is on, and a Pi cut off can fail an earlier
+step of `make reload` before its `vpn` step runs.
 
 ## The firewall and the DMZ
 
