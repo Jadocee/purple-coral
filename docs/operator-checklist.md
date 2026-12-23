@@ -15,11 +15,14 @@ re-adoption.
 | Router (ER7206) | Forward only `WG_PORT`/udp to the Pi. Advertise one resolver. Give the router no address in VLAN 20. Route `DMZ_SUBNET` via `PI_LAN_IP`. | gateway/docs/05-router.md §2 to §5 |
 | Router | Let its management answer `ADMIN_SUBNET` alone, never `PI_LAN_IP`. Keep `ADMIN_SUBNET` out of the DHCP pool. | gateway/docs/05-router.md §1 and §11 |
 | Router | Keep IPv6 off on the LAN: no router advertisements, DHCPv6 or delegated prefix. Block outbound 53 and 853 if the router can, with both resolvers exempt. | gateway/docs/05-router.md §1 and §2 |
+| Router | Keep its reboot schedule as `ROUTER_REBOOT` in the Pi's `.env` gives it, Sunday at 04:00 as `.env.example` ships it. | gateway/docs/05-router.md §10 |
 | Router and access point | Export both configurations after each change, encrypted, into `BACKUP_DEST/router/`. | gateway/docs/05-router.md §11 |
 | Managed switch | Tag VLAN 20 to the Pi and the Proxmox host alone. | gateway/docs/05-router.md §4 |
 | Access point | Bridge mode, with DHCP, DNS relay, UPnP and its VPN off. Rotate the passphrase if it is ever shared. | gateway/docs/05-router.md §10 |
 | Proxmox host | Set the firewall, the resolvers and a VLAN-aware `vmbr0`. | gateway/docs/08-proxmox.md §5 and §8 |
 | Cloudflare | Keep `WG_HOST` DNS-only, never proxied, and give `DOMAIN` no address records. Make a scoped DNS-01 token, and a separate token for DDNS. | gateway/docs/01-install.md, Bring-up |
+| Cloudflare Email Routing, with the aliases on | Make the aliases' own token. Open the link Cloudflare mails `EMAIL_FORWARD_TO`, at the first `make email` and after any change of mailbox. Send a message to an alias and see it arrive. Publish `v=DMARC1; p=reject` at the domain's `_dmarc`. | gateway/docs/01-install.md, "Email aliases" |
+| Cloudflare Email Sending, with password recovery on | Make recovery's own token, with `Account:Email Sending:Edit` alone. While the account is on Workers Free, have each member open the link Cloudflare mails their address after `make email`, and each new member too. Run `make test-mail` and see it arrive. | gateway/docs/01-install.md, "Password recovery by email" |
 | healthchecks.io | Make a project whose integrations alert outside the house. Put a read-write API key of it in each host's `HEALTHCHECKS_API_KEY`, where setup makes that host's check, then revoke the key. Or make both checks by hand. | gateway/docs/01-install.md, "Being told when the Pi goes quiet" |
 | Off-box storage | Make the bucket and its lifecycle rules, and for each host a key that can write but not delete. Keep the age keys and the account's way in out of the house. | [backups.md](backups.md) §3 and §6, and gateway/docs/01-install.md, "Copying it off the device" |
 | A NAS, if there is one | Let it pull the bucket nightly with a key that can only read, so a lost disk is restored from the house. | [backups.md](backups.md) §4 |
@@ -29,11 +32,14 @@ re-adoption.
 | Value | Hosts | Do |
 |---|---|---|
 | `ADMIN_SSH_KEYS` | every host | Put your public keys here before the host's next host step. The baseline installs them, and writes the SSH policy only once a key is in place. |
-| `HOST_REBOOT_TIME` | the Pi | Choose the time. A reboot stops ingress, sign-in and the VPN. Empty, as it ships, an upgrade's reboot waits for a person, and `make smoke` fails after a week. |
+| `HOST_REBOOT_TIME` | the Pi | Choose the time. A reboot stops ingress, sign-in and the VPN. Empty, as it ships, an upgrade's reboot waits for the weekly reboot or a person, and `make smoke` fails after a week. |
+| `ROUTER_REBOOT`, `WEEKLY_REBOOT` | the Pi | Set `ROUTER_REBOOT` to the router's reboot schedule, or empty for none. Keep `WEEKLY_REBOOT` clear of it, as `make validate` holds it, or empty it for no weekly reboot (gateway/docs/decisions.md, The Pi reboots once a week, after the router). |
 | `BACKUP_OFFBOX_REMOTE`, `BACKUP_AGE_RECIPIENT` | the Pi and the three service VMs | Set both, with the scoped key above. Keep the private key off every host. |
 | `GHCR_USER`, `GHCR_TOKEN` | every host that runs an image made here | Give a token that can read packages and nothing else. Without it, the host builds its images itself ([registry.md](registry.md)). |
 | `AUTHENTIK_BOOTSTRAP_PASSWORD`, `WG_ADMIN_PASSWORD` | the Pi | After setup, run `make authentik-password` and `make wg-easy-totp` from a terminal. Each gives its account a new password, shown once, so neither value opens anything ([secrets.md](secrets.md)). |
 | `SSO_SEED` | the media and personal VMs | Pipe the Pi's `make vm-env VM=<the VM>` into the VM's `make env-import`, from the admin machine, as each VM's install page gives. It carries the Pi's `MEDIA_SSO_SEED` or `PERSONAL_SSO_SEED` with the other values the two share. Each VM derives its sign-in secrets from it, and its setup asks for it on a terminal while `.env` lacks it ([secrets.md](secrets.md)). |
+| `EMAIL_ALIAS_DOMAIN`, `EMAIL_FORWARD_TO`, `EMAIL_CATCH_ALL` | the Pi | Optional. Choose a zone of the account that takes no mail elsewhere, the mailbox the aliases forward to and what becomes of an address with none. Empty, the aliases are off. |
+| `EMAIL_SEND_FROM`, `CF_EMAIL_SEND_TOKEN` | the Pi | Optional, with the aliases on. Choose an address at `EMAIL_ALIAS_DOMAIN` for Authentik's mail, and give recovery's token. Empty, password recovery is off. |
 | `CROWDSEC_ENROL_KEY` | the Pi | Give the CrowdSec console's account a second factor, then make the key there. Once the next `make reload` has sent the enrolment, accept the Pi on the console's Security Engines page, unless its Auto-enroll is on. |
 | `RENOVATE_TOKEN` | the Renovate VM | Make the token, as renovate/docs/02-install.md gives. Nothing runs without it. |
 

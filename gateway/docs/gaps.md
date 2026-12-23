@@ -5,7 +5,7 @@ The gaps still open on the Pi. Each keeps its number, so a reference such as
 and what closed it is described where it now lives: a decision in
 docs/decisions.md, a check in the scripts or a run in docs/records.md. The
 closed gaps are in this page's history up to commit 6e0eafe. A new gap takes the
-next number, 59.
+next number, 60.
 
 ### 2. IPv6 can come back on at the router unseen
 
@@ -326,3 +326,20 @@ Pi's magic packet, and it has not read Proxmox VE 9's own workers, `ss` or
 logind. The first night is the proof, once docs/08-proxmox.md §14, step 4, has
 tested the alarm and the packet by hand: `journalctl -u selfhost-quiet` names
 each hold or the sleep, and the host answers at the hours' end.
+
+### 59. Password recovery's mail has met a stand-in relay alone
+
+The flow ran at Authentik 2026.11.1 against a stand-in for Cloudflare's relay,
+and `tools/email-aliases.py` against a stand-in for its API, each refusing what
+Cloudflare's documentation says it refuses (docs/records.md, Password recovery
+by email, and the email aliases' routing and sending). Not run:
+
+- Cloudflare's relay and Email Sending themselves, so neither the token's
+  permission nor the records Email Sending adds to the domain
+- Workers Free's refusal of a recipient not yet verified, which Cloudflare
+  documents and the stand-in did not play
+- a real mailbox's filters, and a mail scanner opening the link
+- the flow in a phone's browser, on the LAN and over WireGuard
+
+`make test-mail` arriving, then a member's own reset from the sign-in page, on
+the LAN and away from home over WireGuard, is the proof.

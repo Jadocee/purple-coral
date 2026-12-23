@@ -274,7 +274,7 @@ directories.
    host tables admit `${PI_LAN_IP}` ahead of it. A relay in front of the Pi's
    ports would silently break both (docs/podman.md).
 7. **`.env` is never committed, and never archived in plaintext.** It holds the
-   Cloudflare token, Postgres password and Authentik secret key. `backup.sh`
+   Cloudflare tokens, Postgres password and Authentik secret key. `backup.sh`
    encrypts it to `BACKUP_AGE_RECIPIENT` or records only the variable names and
    says so loudly. A backup directory is a weaker place to keep secrets than
    the gateway itself. It is mode 600 from its first byte: the env step
@@ -766,8 +766,8 @@ absolute path:
   `gateway-hardware-summary.timer`, `gateway-updates-summary.timer` and
   `gateway-health.timer`.
 - `gateway-backup-push.timer`, `gateway-offbox-verify.timer`,
-  `gateway-standby-sync.timer` and `gateway-heartbeat.timer`, when
-  configured.
+  `gateway-standby-sync.timer`, `gateway-heartbeat.timer` and
+  `gateway-reboot.timer`, when configured.
 - `gateway-alert@.service`, when `ALERT_URL` is set.
 - `/etc/logrotate.d/gateway-traefik`.
 - `crowdsec-firewall-bouncer`.
@@ -837,7 +837,13 @@ standby's `tls/adguard.crt` again (docs/07-standby.md §8 step 4).
   the procedure, §6 the switch's profiles, §10 the proof and §12 the re-checks.
 - **Cloudflare** holds `WG_HOST`'s record, DNS-only and never proxied, with no
   address record under `DOMAIN`, and the two scoped tokens, one for DNS-01 and
-  one for the DDNS updater (docs/01-install.md, Post-install).
+  one for the DDNS updater (docs/01-install.md, Post-install). With the email
+  aliases on, it also holds `EMAIL_ALIAS_DOMAIN`'s Email Routing, its rules, the
+  verified mailbox and a third token, which `make email` keeps to `.env`
+  (docs/01-install.md, Email aliases). With password recovery on as well, it
+  holds that domain's Email Sending, each member's address as a destination
+  and a fourth token, which Authentik's worker reads from a file to send
+  through Cloudflare's relay (docs/01-install.md, Password recovery by email).
 - **healthchecks.io** holds one check for the Pi and one for the Zero,
   `gateway heartbeat` and `standby heartbeat`, each alerting outside the house.
   Setup makes each from a read-write key used once (docs/01-install.md, Being

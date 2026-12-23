@@ -555,6 +555,14 @@ passed and notes one inside 30 days or beyond a year. `make smoke`, daily,
 fails one inside 14 days, so the renewal reaches `ALERT_URL` while there is
 time. Renewing is a new date in `SECURITY_EXPIRES` and `make reload`.
 
+**A contact that receives mail.** A `mailto:` contact is only as good as the
+mailbox behind it, and one at a domain with no MX record bounces every report.
+With the email aliases on and the contact at `EMAIL_ALIAS_DOMAIN`, `make email`
+gives it a rule of its own that forwards to `EMAIL_FORWARD_TO`, and
+`make alias-burn` refuses to burn it. `make smoke` fails it burnt, or missing
+while no catch-all forwards its mail
+([01-install.md](01-install.md#email-aliases)).
+
 **Who can read it.** Like every route here, the LAN and the peers: nothing on
 this gateway is public, so as deployed the file reaches no outside reader.
 The RFC's audience is outside, so publish the same text where the domain is
@@ -606,6 +614,37 @@ own blueprint binds there, code and all. A binding deleted, a policy edited to
 `return False` or the brand pointed at another flow each left every login
 without a second factor while the old check passed. Each is now named, and an
 apply restores all but an added policy, which is removed by hand.
+
+### A forgotten password, by email
+
+While `EMAIL_SEND_FROM` is set, the sign-in page offers **Forgot username or
+password?**, and `recovery.yaml` declares the flow it leads to
+(docs/01-install.md, Password recovery by email). The link Authentik mails
+replaces the password and nothing else, so it is held to the rest:
+
+- **The second factor still decides.** After the link, the flow asks for a
+  passkey, the authenticator app or a recovery code the account already has,
+  every time. An account with none is turned away, never asked to enrol one,
+  since the mailbox would then be all an intruder needed.
+- **It signs nobody in.** The member then signs in as on any day, through the
+  page's reputation check and its second factor. A deactivated account stays
+  deactivated, where Authentik's email stage would otherwise activate it.
+- **It tells no one which names have accounts.** A name that matches no one is
+  answered as one that does, and no mail is sent.
+- **It cannot be used to flood an inbox.** Three mails an hour for one address,
+  where upstream allows five in five minutes.
+- **The link is spent once, and only by a person.** It lasts 30 minutes and
+  opens on the LAN or over WireGuard alone. It opens on a page that asks to
+  continue, and only continuing spends it, so a mail scanner that opens links
+  spends nothing.
+- **The new password meets the same policy** as joining and a change from a
+  member's own settings: strength, and no breach Have I Been Pwned knows.
+
+It applies to every account with a second factor, akadmin among them, whose
+address is `ACME_EMAIL`. Cloudflare keeps no copy of the messages:
+`make email` turns its activity log's copies off, and `make smoke` fails them
+on. The token Authentik's worker holds can send mail and do nothing else
+(docs/secrets.md).
 
 ### Passkeys
 

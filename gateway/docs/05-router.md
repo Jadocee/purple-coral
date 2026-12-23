@@ -651,6 +651,7 @@ and stops enforcing.
 | The web UI and SSH answer `${ADMIN_SUBNET}` alone. Telnet, SNMP, remote and cloud management off | System Tools > Admin Setup, §11 | a firmware update or an Omada adoption: `make smoke` notices what the Pi can see |
 | Block Ping from WAN on, and every unused ALG off | Attack Defense, ALG, §11 | a firmware update |
 | Firmware current for the hardware version | System Tools | each TP-Link advisory for the ER7206 |
+| Its reboot schedule, Sunday at 04:00 here, as `ROUTER_REBOOT` in `.env` gives it. The Pi's own reboot follows it by 45 minutes (docs/decisions.md, The Pi reboots once a week, after the router) | its reboot schedule | a firmware update, or any change to it: set `ROUTER_REBOOT` to match, and `make validate` keeps the Pi's clear of it |
 
 **Only what you export is backed up.** `backup.sh` archives Podman volumes, the
 Authentik dump and `.env`. Of the router, it archives only the newest export you

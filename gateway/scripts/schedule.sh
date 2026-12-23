@@ -5,8 +5,9 @@
 # the admin dashboard's summaries of CrowdSec and of the pins with an update,
 # the standby sync once failover is on and both AdGuard accounts are in .env,
 # the off-box heartbeat when HEARTBEAT_URL is set, the Proxmox host's wake on
-# request when PROXMOX_HOST and PROXMOX_MAC are, and the WireGuard geoblock's
-# weekly list when GEO_ALLOW is.
+# request when PROXMOX_HOST and PROXMOX_MAC are, the WireGuard geoblock's
+# weekly list when GEO_ALLOW is, and the Pi's weekly reboot when WEEKLY_REBOOT
+# is.
 #
 # All of it runs outside the stack because it has to. Rotating Traefik's access
 # log needs a USR1 signal to the container, which the socket proxy refuses by
@@ -35,6 +36,11 @@ load_env "${ROOT}/.env"
 # a timer whose zone it cannot read, so one is refused here, before any unit.
 systemd-analyze calendar "daily ${TZ:?TZ must be set in .env}" >/dev/null 2>&1 ||
   { echo "TZ=${TZ} in .env is not a zone systemd reads, and every timer names it: pick one from timedatectl list-timezones" >&2; exit 1; }
+# The weekly reboot's day and time, .env.example's while .env has no line for
+# it (scripts/lib.sh, env_default), refused before any unit as TZ is.
+env_default "${ROOT}" WEEKLY_REBOOT
+[[ -z "${WEEKLY_REBOOT}" || "${WEEKLY_REBOOT}" =~ ^(Mon|Tue|Wed|Thu|Fri|Sat|Sun)\ ([01][0-9]|2[0-3]):[0-5][0-9]$ ]] ||
+  { echo "WEEKLY_REBOOT=${WEEKLY_REBOOT} in .env is not a day and a time, as Sun 04:45, nor empty for none" >&2; exit 1; }
 
 : "${LOG_RETENTION_DAYS:=14}"
 : "${BACKUP_DEST:=/srv/backup/gateway}"
@@ -460,19 +466,29 @@ systemctl enable --now gateway-health.timer
 # there rather than where it is. Its own unit rather than a step inside
 # backup.sh: see the header of backup-push.sh for why that distinction is not
 # cosmetic. 03:45 leaves the 03:00 backup (plus its 15m jitter) time to finish,
-# and After= holds the order if a catch-up run ever queues both at once.
+# and After= holds the order if a catch-up run ever queues both at once. A
+# failed copy is tried again 10 minutes on, four tries at most, since one
+# that starts by 04:05 can meet the router's Sunday reboot (the estate's
+# docs/decisions.md, Off-box copies tried again). RestartMode=direct keeps
+# the alert for the last try alone, and a retry holds the weekly reboot as a
+# running copy does.
 if [[ -n "${BACKUP_OFFBOX_REMOTE:-}" && -n "${BACKUP_AGE_RECIPIENT:-}" ]]; then
   cat >/etc/systemd/system/gateway-backup-push.service <<PUSH
 [Unit]
 Description=Copy the newest gateway backup off the device, encrypted
 Wants=network-online.target
 After=network-online.target gateway-backup.service
+StartLimitIntervalSec=3h
+StartLimitBurst=4
 ${ONFAILURE}
 
 [Service]
 Type=oneshot
 WorkingDirectory=${ROOT}
 ExecStart=${ROOT}/scripts/backup-push.sh
+Restart=on-failure
+RestartSec=10min
+RestartMode=direct
 ${CLEARCOUNT}
 ${KUMAPUSH}
 # Generous, because this one is bounded by an upstream home connection rather
@@ -802,6 +818,57 @@ else
   GEO="geoblock not configured               GEO_ALLOW is empty: WireGuard's port takes a handshake from any country"
 fi
 
+# The weekly reboot, guarded on WEEKLY_REBOOT (docs/decisions.md, The Pi
+# reboots once a week, after the router). scripts/weekly-reboot.sh waits up to
+# 30 minutes for what holds it, then hands DNS_VIP to the standby and reboots,
+# so its bound is above that. It runs no container, so it carries the sandbox,
+# with keepalived's directory left writable for the handover's flag. logind
+# lets root reboot by its user ID, whatever its capabilities (bus-polkit.c at
+# systemd v257). OnFailure= reports a reboot systemd refused. A week held fails
+# nothing, since make smoke reports a Pi that goes without its reboot. The
+# shutdown it starts may stop it before it exits, and a oneshot ended by
+# SIGTERM has otherwise failed. No push monitor: a run that succeeds is a Pi
+# going down. Persistent=false: a reboot missed while the Pi was off is not
+# owed, and a catch-up at boot would reboot a Pi that has just booted.
+if [[ -n "${WEEKLY_REBOOT}" ]]; then
+  cat >/etc/systemd/system/gateway-reboot.service <<REBOOT
+[Unit]
+Description=Reboot the gateway for the week, once nothing holds it
+${ONFAILURE}
+
+[Service]
+Type=oneshot
+WorkingDirectory=${ROOT}
+ExecStart=${ROOT}/scripts/weekly-reboot.sh
+${CLEARCOUNT}
+TimeoutStartSec=40min
+SuccessExitStatus=SIGTERM
+${SANDBOX}
+ReadWritePaths=-/etc/keepalived
+REBOOT
+
+  cat >/etc/systemd/system/gateway-reboot.timer <<REBOOTTIMER
+[Unit]
+Description=Weekly gateway reboot
+
+[Timer]
+OnCalendar=${WEEKLY_REBOOT} ${TZ}
+Persistent=false
+
+[Install]
+WantedBy=timers.target
+REBOOTTIMER
+
+  systemctl daemon-reload
+  systemctl enable --now gateway-reboot.timer
+  REBOOT="gateway-reboot.timer                  weekly, ${WEEKLY_REBOOT}, once nothing holds it, DNS_VIP handed over first"
+else
+  systemctl disable --now gateway-reboot.timer >/dev/null 2>&1 || true
+  rm -f /etc/systemd/system/gateway-reboot.{service,timer}
+  systemctl daemon-reload
+  REBOOT="weekly reboot off                     WEEKLY_REBOOT is empty"
+fi
+
 # The handler is a template so each failing unit gets its own instance. A single
 # shared handler named by several units makes systemd drop every MONITOR_*
 # variable, it cannot say which unit it is reporting on, which systemd's own
@@ -856,6 +923,7 @@ Installed:
   ${HEARTBEAT}
   ${WAKE}
   ${GEO}
+  ${REBOOT}
 
 Archive:  ${ARCHIVE}
 Backups:  ${BACKUP_DEST}

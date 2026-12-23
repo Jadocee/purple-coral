@@ -222,6 +222,131 @@ every host fails `make validate`. A placeholder contact fails it too. An
 `Expires` left to lapse makes the file stale for every reader, which is why
 `make smoke` fails two weeks ahead.
 
+### Email aliases forward through Cloudflare Email Routing (2026-12-22)
+
+Optional, while `EMAIL_ALIAS_DOMAIN` is set. Cloudflare Email Routing receives
+that domain's mail and forwards each alias's to `EMAIL_FORWARD_TO`.
+`../tools/email-aliases.py` keeps it to `.env` with a token of its own: routing
+on with subaddressing, the mailbox a verified destination, the catch-all as
+`EMAIL_CATCH_ALL` says and a rule for each of the gateway's own addresses at
+the domain, `SECURITY_CONTACT`'s and `ACME_EMAIL`. An alias is a literal rule,
+and a burnt one is a rule that drops its mail. On the Pi only the tool runs, in
+setup's last step, `make email`, the alias targets and `make smoke`.
+
+**Why.** The household wanted disposable addresses: one for each service, so a
+leak names its source and costs one address. A mail server here would need port
+25 and an MX record at the WAN, which Nothing is public but WireGuard rules out,
+and mail from a residential address is widely refused. The zones are already on
+Cloudflare, and Email Routing forwards without storing, at no cost. SimpleLogin
+forwards too, and also replies from an alias, but for a fee and with a third
+party holding the routing. Replying was not asked for.
+
+A burnt alias keeps a rule that drops. Cloudflare discards the message and the
+address still looks valid, which its documentation gives as the action's
+purpose. A deleted rule falls through to the catch-all, which under `forward`
+delivers the spam again. Subaddressing is on, so `shop+x@` reaches `shop@`'s
+rule and is burnt with it.
+
+Cloudflare's catch-all covers a zone's own domain alone, so
+`EMAIL_ALIAS_DOMAIN` is a zone, never a subdomain, and the tool's zone lookup
+refuses anything else. `forward` is the default, since an address made up at a
+counter, before its alias, still arrives, and the household burns whatever
+draws spam. The gateway's own addresses at the domain get rules of their own,
+so `drop` or `reject` never loses security.txt's contact, and the tool refuses
+to burn one.
+
+The token is a third Cloudflare token: `Zone:Zone:Read`,
+`Zone:Zone Settings:Edit` and `Zone:Email Routing Rules:Edit` on that zone, and
+`Account:Email Routing Addresses:Edit` on its account. It edits no DNS record
+but those Email Routing adds, and neither other token reaches the routing, so
+revoking one costs nothing the others hold. It travels in a header alone. The
+tool never deletes a rule, a destination or routing itself. It leaves a rule
+that forwards to another mailbox, or to a Worker, as it is, until
+`make email MOVE=1` points every alias on another mailbox at `EMAIL_FORWARD_TO`.
+
+`make smoke` asks `1.1.1.1` for the domain's MX records, which must all be
+Cloudflare's, and reads the routing through the tool, whose lines name no alias
+and no mailbox, since the daily smoke test's output stays in the journal.
+Uptime Kuma asks `1.1.1.1` for them each minute, and passes while any one ends
+in `.mx.cloudflare.net`, as Kuma judges an MX monitor by any record
+(server/monitor-types/dns.js at 2.5.13). A stray record beside Cloudflare's is
+the smoke test's alone to find.
+
+**What a naive change would break.** Deleting a burnt alias's rule hands its
+mail back to the catch-all. A subdomain as `EMAIL_ALIAS_DOMAIN` has no
+catch-all, so every address made up on the spot is refused. Reusing
+`CF_DNS_API_TOKEN` gives the alias tool the private zone's records and Traefik
+the routing. `EMAIL_FORWARD_TO` at the alias domain sends each message back to
+itself. Another provider's MX record beside Cloudflare's splits the domain's
+mail between them, which `make smoke` fails. An alias forwarded to another
+mailbox by hand stays there until `MOVE=1`, which moves every such alias at
+once.
+
+### Password recovery by email through Cloudflare (2026-12-23)
+
+Optional, while `EMAIL_SEND_FROM` is set, and only with the email aliases on.
+`recovery.yaml` declares Authentik's recovery flow, `gateway-recovery`, and
+links the sign-in page and the brand to it. A member gives their username or
+address, opens the link mailed to the account's own address, proves their
+second factor and chooses a password. Authentik's worker sends the mail through
+Cloudflare Email Sending's relay, `smtp.mx.cloudflare.net` on port 465, logging
+in as `api_token` with `CF_EMAIL_SEND_TOKEN`, which it reads from a file.
+`make email` keeps Email Sending on for `EMAIL_ALIAS_DOMAIN` with no copy of
+what it sends, gives `EMAIL_SEND_FROM` an alias that forwards to
+`EMAIL_FORWARD_TO` and makes each active member's address a destination.
+
+**Why.** A forgotten password otherwise waits for an administrator. The link
+alone resets nothing: the flow asks for the account's own second factor and
+turns away an account with none, so a member's mailbox, if taken, is not their
+account too. It logs nobody in, so the new password then meets the sign-in
+page's checks like any other, and it never activates a deactivated account,
+which Authentik's email stage does by default. A name that matches no one is
+answered as one that does, and no mail is sent. Three mails an hour for one
+address stop a stranger filling a member's inbox.
+
+The mail cannot come from the Pi, for the reasons the aliases give: port 25,
+and a residential address that providers refuse. The domain is already
+Cloudflare's, and Email Sending signs for it (`cf-bounce._domainkey`), so a
+DMARC record of `p=reject` passes Authentik's mail and refuses a forger's.
+Cloudflare adds that record itself where the domain has none.
+
+While the account is on Workers Free, Cloudflare sends only to destination
+addresses verified on it. Any other recipient is refused with
+`550 5.7.1` at `RCPT TO`, and the whole message with `554 5.7.1` if it goes
+on. So `make email` reads each active member's address from Authentik, as
+root, and adds it, and Cloudflare mails each a link to confirm it. Workers
+Paid lifts the limit. The addresses travel in a pipe and are counted, never
+printed, since `make smoke`'s output stays in the journal.
+
+The token is a fourth Cloudflare token, with `Account:Email Sending:Edit`
+alone. Authentik's worker holds it, so it holds nothing more, and revoking it
+costs nothing the others hold. Email Sending's activity log keeps a copy of
+each message for some days by default, reset links among them, which
+`make email` turns off. A mailed link opens on a page that asks to continue,
+and only continuing spends it (stages/email/flow.py at 2026.11.1), so a mail
+scanner that opens links spends nothing. The link opens on the LAN or over
+WireGuard alone, as everything here does.
+
+Emptying `EMAIL_SEND_FROM` deletes the flow, its stages and its prompts, each
+entry's `state` an `!If` on it, and Authentik then clears both links. The flow
+entry applies only while recovery is on or the flow still exists: at
+2026.11.1, an absent entry with nothing to delete fails the whole file
+(`_validate_single` and `_apply_models` in blueprints/v1/importer.py), and the
+worker retries it without end. The prompt stage names its fields by `!Find`,
+since a `!KeyOf` to a deleted prompt cannot resolve, and Authentik keeps an
+entry it cannot resolve.
+
+**What a naive change would break.** A login stage at the end lets the link
+start a session that never meets the sign-in page's reputation check. Without
+the MFA stage, or with `not_configured_action: skip`, the mailbox alone takes
+the account. The email stage at upstream's defaults activates a deactivated
+account and sends five mails in five minutes. Dropping the flow entry's
+condition fails every apply of `recovery.yaml` once recovery is off and the
+flow is gone. Cloudflare refuses a sender outside `EMAIL_ALIAS_DOMAIN` with
+`550 5.7.1 Sender denied`. Reusing `CF_EMAIL_API_TOKEN` as the relay's password
+puts the routing token in Authentik's worker. Turning the activity log's copies
+back on keeps every reset link in Cloudflare's dashboard.
+
 ### Rejected: the router's own VPN (2026-10-03)
 
 The ER7206 has a VPN of its own, and it stays off.
@@ -2330,15 +2455,17 @@ so" restores a dependency the identity provider cannot see.
 
 ### Secrets reach their containers as files (2026-11-06)
 
-Authentik's secret key and database password, and the ACME token, reach their
-containers as files, never through their environment. `scripts/secret-files.sh`
+Authentik's secret key, database password and mail token, and the ACME token,
+reach their containers as files, never through their environment.
+`scripts/secret-files.sh`
 writes each from `.env` under `/etc/selfhost-gateway/secrets/<consumer>/`, owned
 by root and readable by that container's group alone: 1000 for Authentik, 70 for
 its Postgres and root for Traefik. The host step runs it, and so does everything
 else that starts one of the four, `make up` among them. Each consumer binds its
 directory read-only at `/run/secrets` and reads it through its own setting:
 Authentik's `file://`, `POSTGRES_PASSWORD_FILE` and lego's
-`CF_DNS_API_TOKEN_FILE`.
+`CF_DNS_API_TOKEN_FILE`. Authentik reads its mail token again for each message
+it sends (stages/email/models.py at 2026.11.1), so a new one needs no restart.
 
 **Why.** Container inspect returns a container's environment to whatever reads
 Podman's socket through a proxy that allows it, Traefik's provider, Vector and
@@ -2346,10 +2473,11 @@ Dozzle here. Traefik, which faces the internet, could otherwise read the key
 every Authentik session is signed with. A directory, not a file, is bound, since
 a rename leaves a file bind on the old inode.
 
-`make validate` fails an environment that carries any of the three, and
+`make validate` fails an environment that carries any of them, and
 `make smoke` a running container that does. The stacks expand a `$` in `.env`,
 `$$` included, which the files hold as written, so `make validate` fails a `$`
-in any of the three, as it fails quotes, blanks and comments around any value.
+in the three the stacks once carried, as it fails quotes, blanks and comments
+around any value.
 The file would otherwise hold other bytes than the container was given, and
 Postgres keeps the password its role was made with.
 
@@ -2443,9 +2571,9 @@ stops every render, since the stacks require it.
 
 ### Authentik is declared in blueprints (2026-12-02)
 
-`access.yaml`, `enrollment.yaml`, `require-mfa.yaml`, `sources.yaml` and
-`look.yaml` declare it, and `scripts/authentik-blueprints.sh` converges them on
-every install and reload.
+`access.yaml`, `enrollment.yaml`, `require-mfa.yaml`, `sources.yaml`,
+`recovery.yaml`, `alerts.yaml` and `look.yaml` declare it, and
+`scripts/authentik-blueprints.sh` converges them on every install and reload.
 
 **Why.** Clicked together, the providers, bindings and outpost are state no file
 records, lost on a rebuild and unreviewable. The worker applies a blueprint only
@@ -7023,6 +7151,84 @@ while idle, all day.
 **What a naive change would break.** Wi-Fi turned back on "as a spare link" puts
 the Pi's addresses on an interface no rule describes, and clients whose ARP
 lands there lose DNS.
+
+### The Pi reboots once a week, after the router (2026-12-22)
+
+`gateway-reboot.timer` runs `scripts/weekly-reboot.sh` at `WEEKLY_REBOOT`,
+Sunday at 04:45 as `.env.example` ships it. The router reboots itself at
+`ROUTER_REBOOT`, Sunday at 04:00 (docs/05-router.md §10). The script:
+
+- leaves a Pi up for less than a day alone, since it has had its reboot
+- waits up to 30 minutes while someone is logged in or connected over SSH, a
+  package manager runs, another `gateway-*` job runs or holds its lock, a
+  restore has not finished, an inhibitor would refuse the reboot or
+  Cloudflare's trace does not answer
+- leaves the reboot to the next week if still held
+- otherwise hands `DNS_VIP` to the standby, as `make handover` does, and
+  reboots.
+
+Each outcome goes in `/var/lib/gateway-reboot/last`. `make smoke` passes a Pi
+up for under 8 days, notes one up for under 15 and fails one that has missed
+two reboots, quoting that record. `make validate` refuses a `WEEKLY_REBOOT`
+from 45 minutes before the router's to 30 after it. Uptime Kuma holds the
+gateway's monitors in maintenance for an hour from `WEEKLY_REBOOT`, and every
+group's for 15 minutes from `ROUTER_REBOOT`
+(`config/templates/uptime-kuma/reboot.yaml.tmpl`).
+
+**Why.** unattended-upgrades installs kernels and firmware that only a reboot
+loads, and with `HOST_REBOOT_TIME` empty nothing else reboots the Pi. A weekly
+reboot at a quiet hour keeps every boot recent, so an unplanned one, a power
+cut or a failed card, meets a boot path proven within the week.
+
+The router's own reboot takes the WAN down for a few minutes, and the LAN's
+switching with it, since the Pi and the Proxmox host hang off its ports. A Pi
+that boots then starts CrowdSec without the internet, which no Pi has been seen
+to survive (docs/gaps.md, 54). So the Pi's reboot comes 45 minutes after the
+router's, and waits while the internet does not answer. 04:45 also clears the
+backup at 03:00, the push at 03:45, the drill's start by 04:30 and the summer
+time change, which skips 02:00 to 02:59 one Sunday a year. The latest a held
+reboot can start is 05:15.
+
+A reboot under a terminal cuts an operator's work. One under apt or dpkg can
+leave packages half configured, and one under a backup, drill or push leaves
+a torn archive. Without a terminal, systemctl looks for inhibitors only when
+asked (systemctl-logind.c at systemd v257), so the script asks with
+`systemctl reboot --check-inhibitors=yes --dry-run`. Weak inhibitors, which
+root's reboot passes, hold nothing.
+
+Handing `DNS_VIP` over first keeps the LAN's lookups answered throughout,
+rather than from when the Pi's advertisements stop. keepalived resets the
+handover flag at every start, so the Pi takes the address back once its probes
+pass. With failover off the LAN's lookups wait a minute or two.
+
+The unit runs no container, so it carries the estate's sandbox, which holds no
+`CAP_SYS_BOOT`. logind lets root reboot by its user ID alone (bus-polkit.c at
+systemd v257), and the unit adds `/etc/keepalived` to write for the handover's
+flag (../../docs/decisions.md, The scheduled units that run no container are
+sandboxed). A week held fails nothing, since `make smoke` reports the missed
+reboot. A reboot logind refuses, for an inhibitor taken since the check, fails
+the unit after the Pi takes `DNS_VIP` back, and `OnFailure=` reports it. The
+shutdown the script starts may stop it before it exits, and systemd counts a
+oneshot ended by SIGTERM as failed, hence `SuccessExitStatus=SIGTERM`. With
+`Persistent=false` a reboot missed while the Pi was off is not owed, and no
+catch-up reboots a Pi that has just booted. All of it ran under systemd 257
+(docs/records.md, The weekly reboot).
+
+**Limits.** With failover on, the standby's watch fails each run that finds it
+holding `DNS_VIP`, and pages on the second. A reboot whose stack takes long
+enough to span two of the watch's runs, five minutes apart, pages from the
+standby, as any outage that long does. The heartbeat's check on
+healthchecks.io allows 15 minutes without a ping, and the heartbeat sends the
+first unhealthy run after a boot as a log line, not a failure.
+
+**What a naive change would break.** A `WEEKLY_REBOOT` inside the router's
+window boots the Pi without the internet, which `make validate` refuses. A
+reboot that skips the holds cuts a backup, an upgrade or a session, and one
+without the internet check boots into an outage. `Persistent=true` reboots the
+Pi minutes after it boots from a missed week. Without
+`SuccessExitStatus=SIGTERM` a clean reboot is a failure whenever the shutdown
+stops the script first. Taking the unit out of the sandbox gains nothing, since
+logind asks for no capability.
 
 ### Health checks start fast, then run every two minutes (2026-12-09)
 

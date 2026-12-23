@@ -154,7 +154,10 @@ fi
 # each catch-up draws its own delay and the push may run first, which is why
 # backup-push.sh sends every archive since the last it pushed, not the newest
 # alone. Bounded by a home upstream rather than anything on this VM, so its
-# bound is generous, and still finite.
+# bound is generous, and still finite. A failed copy is tried again 10
+# minutes on, four tries at most, and alerts after the last alone: the
+# router's Sunday reboot or the Pi's can cut one short (the estate's docs/
+# decisions.md, Off-box copies tried again).
 if [[ -n "${BACKUP_OFFBOX_REMOTE:-}" && -n "${BACKUP_AGE_RECIPIENT:-}" ]]; then
   install -T -m 0644 /dev/stdin "${units}/apps-backup-push.service" <<UNIT
 [Unit]
@@ -162,6 +165,8 @@ Description=Copy each new apps backup off the VM, encrypted
 Wants=network-online.target
 After=network-online.target apps-backup.service
 JobTimeoutSec=2h 15min
+StartLimitIntervalSec=3h
+StartLimitBurst=4
 ${on_failure}
 
 [Service]
@@ -169,6 +174,9 @@ Type=oneshot
 TimeoutStartSec=2h
 WorkingDirectory=${ROOT}
 ExecStart=${ROOT}/scripts/backup-push.sh
+Restart=on-failure
+RestartSec=10min
+RestartMode=direct
 ExecStartPost=-/bin/rm -f /var/lib/apps-alert/%n.failures /var/lib/apps-alert/%n.sent
 ${SANDBOX}
 UNIT

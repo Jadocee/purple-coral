@@ -182,7 +182,10 @@ fi
 # 04:15 leaves the 03:15 backup and its jitter time to finish, and starts
 # after the personal VM's push, 03:50 to 04:10, which shares the uplink.
 # After= orders the two only while both are queued at once, which is why
-# backup-push.sh sends every archive since the last it pushed.
+# backup-push.sh sends every archive since the last it pushed. A failed copy
+# is tried again 10 minutes on, four tries at most, and alerts after the last
+# alone: the router's Sunday reboot or the Pi's can cut one short (the
+# estate's docs/decisions.md, Off-box copies tried again).
 if [[ -n "${BACKUP_OFFBOX_REMOTE:-}" && -n "${BACKUP_AGE_RECIPIENT:-}" ]]; then
   install -T -m 0644 /dev/stdin "${units}/media-backup-push.service" <<UNIT
 [Unit]
@@ -190,6 +193,8 @@ Description=Copy each new media backup off the VM, encrypted
 Wants=network-online.target
 After=network-online.target media-backup.service
 JobTimeoutSec=2h 15min
+StartLimitIntervalSec=3h
+StartLimitBurst=4
 ${on_failure}
 
 [Service]
@@ -197,6 +202,9 @@ Type=oneshot
 TimeoutStartSec=2h
 WorkingDirectory=${ROOT}
 ExecStart=${ROOT}/scripts/backup-push.sh
+Restart=on-failure
+RestartSec=10min
+RestartMode=direct
 ExecStartPost=-/bin/rm -f /var/lib/media-alert/%n.failures /var/lib/media-alert/%n.sent
 ${SANDBOX}
 UNIT

@@ -2885,46 +2885,108 @@ else
   fi
 fi
 
-echo
-if [[ "${#skipped[@]}" -gt 0 ]]; then
-  printf '%s check(s) did not run%s:\n' "${#skipped[@]}" \
-    "$( ((STRICT)) && printf ' (--strict: counted as failures)')"
-  printf '  - %s\n' "${skipped[@]}"
-  echo
+# ---------------------------------------------------------------------------
+# The email aliases, while EMAIL_ALIAS_DOMAIN is set. Their mail goes to
+# Cloudflare's MX hosts alone, as 1.1.1.1 answers for the domain, and Email
+# Routing holds what .env says: routing on, the mailbox verified, the catch-all
+# as EMAIL_CATCH_ALL says and each of the gateway's own addresses there an
+# alias (../tools/email-aliases.py check, which names no alias and no mailbox).
+# Whether a message reaches the mailbox, only one sent to an alias can say.
+# ---------------------------------------------------------------------------
+if [[ -n "${EMAIL_ALIAS_DOMAIN:-}" ]]; then
+  alias_domain="${EMAIL_ALIAS_DOMAIN,,}"
+  if ! need dig; then
+    skip "${alias_domain}'s MX records: dig is needed"
+  else
+    mx_out="$(dig -r +noall +comments +answer +time=3 +tries=1 MX "${alias_domain}" @1.1.1.1 2>/dev/null)"; mx_rc=$?
+    mx_status="$(sed -n 's/^;; ->>HEADER<<-.* status: \([A-Z0-9]*\),.*/\1/p' <<<"${mx_out}" | tail -n1)"
+    mx_hosts="$(awk '$4 == "MX" { print tolower($6) }' <<<"${mx_out}" | sort -u | tr '\n' ' ')"
+    mx_other="$(tr ' ' '\n' <<<"${mx_hosts}" | grep -v -e '^$' -e '[.]mx[.]cloudflare[.]net[.]$' | tr '\n' ' ')"
+    if [[ ${mx_rc} -ne 0 || -z "${mx_status}" ]]; then
+      skip "${alias_domain}'s MX records: 1.1.1.1 gave no answer (${mx_status:-dig exit ${mx_rc}})"
+    elif [[ "${mx_status}" == SERVFAIL ]]; then
+      bad "1.1.1.1 cannot resolve ${alias_domain} (SERVFAIL), so senders cannot find where its aliases' mail goes"
+    elif [[ "${mx_status}" != NOERROR && "${mx_status}" != NXDOMAIN ]]; then
+      skip "${alias_domain}'s MX records: 1.1.1.1 answered ${mx_status}"
+    elif [[ -z "${mx_hosts// /}" ]]; then
+      bad "${alias_domain} publishes no MX record, so every alias refuses mail: make email, then its Email Routing page in Cloudflare's dashboard"
+    elif [[ -n "${mx_other// /}" ]]; then
+      bad "${alias_domain}'s MX records name ${mx_other% } beside or instead of Cloudflare's, so mail sent there misses the aliases: delete them"
+    else
+      pass "${alias_domain}'s MX records are Cloudflare Email Routing's alone"
+    fi
+  fi
+  if ! need python3; then
+    skip "Email Routing's state: python3 is needed"
+  else
+    # While EMAIL_SEND_FROM is set, the members' addresses go through a pipe,
+    # counted and never named. A members' list that could not be read is said
+    # once, and the rest is checked without it.
+    if [[ -n "${EMAIL_SEND_FROM:-}" ]]; then
+      members_err="$(mktemp)"
+      aliases_out="$("${ROOT}/scripts/recovery-mail.sh" members 2>"${members_err}" |
+                     python3 -I "${ROOT}/../tools/email-aliases.py" "${ROOT}/.env" check --members - 2>&1)"
+      aliases_rc=$?
+      [[ -s "${members_err}" ]] && bad "the members' addresses could not be read: $(tr -s ' \n' ' ' <"${members_err}" | sed 's/^ //; s/ $//')"
+      rm -f "${members_err}"
+    else
+      aliases_out="$(python3 -I "${ROOT}/../tools/email-aliases.py" "${ROOT}/.env" check 2>&1)"; aliases_rc=$?
+    fi
+    case ${aliases_rc} in
+      0)
+        while IFS=$'\t' read -r kind text; do
+          case "${kind}" in
+            pass) pass "email aliases: ${text}" ;;
+            bad) bad "email aliases: ${text}" ;;
+            note) note "email aliases: ${text}" ;;
+            "") ;;
+            *) bad "tools/email-aliases.py check printed what it should not: ${kind} ${text}" ;;
+          esac
+        done <<<"${aliases_out}"
+        ;;
+      2) skip "Email Routing's state: Cloudflare could not be reached, or could not answer" ;;
+      *) bad "Email Routing's state could not be read: $(tr -s ' \n' ' ' <<<"${aliases_out}" | sed 's/^ //; s/ $//')" ;;
+    esac
+  fi
 fi
-if [[ "${fail}" -ne 0 ]]; then
-  echo "Smoke test FAILED. Work top down: a crash-looping container invalidates"
-  echo "everything below it."
-elif [[ "${#skipped[@]}" -gt 0 ]]; then
-  echo "No failures, but the run was incomplete: see the skipped checks above."
-else
-  echo "Smoke test passed."
+
+# ---------------------------------------------------------------------------
+# Password recovery's mail, while EMAIL_SEND_FROM is set: the worker logs in
+# to Cloudflare's relay with the token's file and offers the sender, sending
+# nothing (scripts/recovery-mail.sh relay). Whether a reset reaches a member,
+# only one sent can say: make test-mail sends Authentik's test message.
+# ---------------------------------------------------------------------------
+if [[ -n "${EMAIL_SEND_FROM:-}" ]]; then
+  while IFS=$'\t' read -r kind text; do
+    case "${kind}" in
+      pass) pass "recovery mail: ${text}" ;;
+      bad) bad "recovery mail: ${text}" ;;
+      note) note "recovery mail: ${text}" ;;
+      "") ;;
+      *) bad "scripts/recovery-mail.sh relay printed what it should not: ${kind} ${text}" ;;
+    esac
+  done <<<"$("${ROOT}/scripts/recovery-mail.sh" relay 2>&1)"
 fi
-echo
-echo "What it cannot see: whether any device uses $( ((FAILOVER)) && echo DNS_VIP || echo PI_LAN_IP) as its only resolver,"
-echo "or IPv6 from the router, anything resolving over DoH, and the chain split"
-echo "(test those from a LAN client with client-check.sh: docs/02-networking.md"
-echo "and docs/05-router.md §1 explain why). The standby's own filtering and"
-echo "memory (its make smoke), and a dual MASTER that has already healed (read both"
-echo "nodes' keepalived journals, docs/07-standby.md)."
+
 # The secrets that reach their containers as files (docs/secrets.md): in no
 # running container's environment, as container inspect would show it, and
 # each file where host-prep.sh writes it, as it writes it.
 leaked=()
 for c in $(pm ps --format '{{.Names}}' --filter name='^gw-' 2>/dev/null); do
   env_dump="$(pm inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "${c}" 2>/dev/null)"
-  for key in AUTHENTIK_SECRET_KEY PG_PASS CF_DNS_API_TOKEN; do
+  for key in AUTHENTIK_SECRET_KEY PG_PASS CF_DNS_API_TOKEN CF_EMAIL_SEND_TOKEN; do
     [[ -n "${!key:-}" ]] && grep -qF -- "${!key}" <<<"${env_dump}" && leaked+=("${c} holds ${key}")
   done
 done
 if (( ${#leaked[@]} )); then
   bad "a secret is in a running container's environment, which inspect shows: ${leaked[*]}. make reload, which writes the files and recreates them"
 else
-  pass "no running container's environment holds AUTHENTIK_SECRET_KEY, PG_PASS or CF_DNS_API_TOKEN"
+  pass "no running container's environment holds AUTHENTIK_SECRET_KEY, PG_PASS, CF_DNS_API_TOKEN or CF_EMAIL_SEND_TOKEN"
 fi
 {
   wrong=()
   for spec in "authentik/secret_key root 1000 440" "authentik/pg_pass root 1000 440" \
+              "authentik/email_token root 1000 440" \
               "postgres/pg_pass root 70 440" "traefik/cf_dns_api_token root 0 400"; do
     read -r rel user gid mode <<<"${spec}"
     got="$(stat -c '%U %g %a' "/etc/selfhost-gateway/secrets/${rel}" 2>/dev/null)"
@@ -2993,6 +3055,30 @@ else
   fi
 fi
 
+# The weekly reboot (scripts/weekly-reboot.sh): its timer, and a Pi that has
+# gone without it. A week held, by a login or an outage, is a note, as it is
+# owed again the next week. A second is a failure.
+env_default "${ROOT}" WEEKLY_REBOOT
+up_days="$(awk '{ printf "%d", $1 / 86400 }' /proc/uptime 2>/dev/null)"
+last_run="journalctl -u gateway-reboot says why"
+if read -r at _ why 2>/dev/null </var/lib/gateway-reboot/last && [[ "${at}" =~ ^[0-9]+$ ]] &&
+   (( $(date +%s) - at < 8 * 86400 )); then
+  last_run="$(date -d "@${at}" '+%a %-d %b %H:%M'), ${why}"
+fi
+if [[ -z "${WEEKLY_REBOOT}" ]]; then
+  note "WEEKLY_REBOOT is empty, so the Pi reboots only when HOST_REBOOT_TIME or a person reboots it"
+elif ! systemctl is-active --quiet gateway-reboot.timer 2>/dev/null; then
+  bad "gateway-reboot.timer is not active, so the Pi's weekly reboot, ${WEEKLY_REBOOT}, does not happen: make schedule"
+elif [[ -z "${up_days}" ]]; then
+  bad "/proc/uptime could not be read, so whether the Pi has had its weekly reboot is unknown"
+elif (( up_days < 8 )); then
+  pass "gateway-reboot.timer reboots the Pi weekly, ${WEEKLY_REBOOT}, and it has run ${up_days} days since its last boot"
+elif (( up_days < 15 )); then
+  note "the Pi has run ${up_days} days, so last week's reboot did not happen: ${last_run}"
+else
+  bad "the Pi has run ${up_days} days, missing two weekly reboots, ${WEEKLY_REBOOT}: ${last_run}"
+fi
+
 # The packages under the stack, at ../tools/host-packages.txt's versions: the
 # bouncer at its pin and held there, and Debian's, Podman's among them, at
 # their floors, which unattended-upgrades keeps them above.
@@ -3010,4 +3096,26 @@ if [[ -x "${pkgcheck}" ]]; then
   (( checked )) || bad "tools/host-packages.sh --check printed nothing, so the host's packages are unchecked"
 fi
 
+echo
+if [[ "${#skipped[@]}" -gt 0 ]]; then
+  printf '%s check(s) did not run%s:\n' "${#skipped[@]}" \
+    "$( ((STRICT)) && printf ' (--strict: counted as failures)')"
+  printf '  - %s\n' "${skipped[@]}"
+  echo
+fi
+if [[ "${fail}" -ne 0 ]]; then
+  echo "Smoke test FAILED. Work top down: a crash-looping container invalidates"
+  echo "everything below it."
+elif [[ "${#skipped[@]}" -gt 0 ]]; then
+  echo "No failures, but the run was incomplete: see the skipped checks above."
+else
+  echo "Smoke test passed."
+fi
+echo
+echo "What it cannot see: whether any device uses $( ((FAILOVER)) && echo DNS_VIP || echo PI_LAN_IP) as its only resolver,"
+echo "or IPv6 from the router, anything resolving over DoH, and the chain split"
+echo "(test those from a LAN client with client-check.sh: docs/02-networking.md"
+echo "and docs/05-router.md §1 explain why). The standby's own filtering and"
+echo "memory (its make smoke), and a dual MASTER that has already healed (read both"
+echo "nodes' keepalived journals, docs/07-standby.md)."
 exit "${fail}"

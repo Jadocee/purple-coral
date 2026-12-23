@@ -739,7 +739,10 @@ standby. That is expected, and it is the same alert a real outage sends.
   the standby takes over about 10 s later. Run `make handover` first if the
   gap matters.
 - **Rebooting the Pi.** `make handover && sudo reboot`. The Pi reclaims by
-  itself once it is healthy.
+  itself once it is healthy. `gateway-reboot.timer` does the same each week,
+  once nothing holds it (docs/decisions.md, The Pi reboots once a week, after
+  the router). A takeover that spans two of the standby's watch runs, five
+  minutes apart, pages from the standby.
 - **The standby.** While the Pi holds `${DNS_VIP}`, the standby can be
   restarted, updated or rebooted freely. The only cost is having no failover
   while it is away. Its `make restart`, `make update` and `make down` refuse

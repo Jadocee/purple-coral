@@ -120,6 +120,10 @@ services:
       # password costs a member an hour at most, and a guesser has five tries
       # an hour.
       AUTHENTIK_REPUTATION__EXPIRY: "3600"
+      # The sender a message names, which the server sets as it writes one
+      # and the worker keeps as it sends (stages/email/tasks.py at
+      # 2026.11.1). Empty while recovery mail is off, when nothing sends.
+      AUTHENTIK_EMAIL__FROM: ${EMAIL_SEND_FROM:-}
     # The image links /data/media to /media, outside this volume, and keeps
     # uploads below /data/media. Copied onto a fresh volume, that link would
     # leave every upload in the container's own layer, lost at a recreate and
@@ -203,6 +207,21 @@ services:
       # The server's, which writes the scores, kept alike should the worker
       # ever write one.
       AUTHENTIK_REPUTATION__EXPIRY: "3600"
+      # Mail goes through Cloudflare's relay, which takes TLS from the first
+      # byte on 465 alone and a token as the password of the user api_token
+      # (docs/decisions.md, Password recovery by email through Cloudflare).
+      # The token is CF_EMAIL_SEND_TOKEN, from the file secret-files.sh
+      # writes, read again for each message, and empty while recovery mail is
+      # off. Only recovery.yaml's flow sends, and only while EMAIL_SEND_FROM
+      # is set.
+      AUTHENTIK_EMAIL__HOST: smtp.mx.cloudflare.net
+      AUTHENTIK_EMAIL__PORT: "465"
+      AUTHENTIK_EMAIL__USE_SSL: "true"
+      AUTHENTIK_EMAIL__USE_TLS: "false"
+      AUTHENTIK_EMAIL__USERNAME: api_token
+      AUTHENTIK_EMAIL__PASSWORD: file:///run/secrets/email_token
+      AUTHENTIK_EMAIL__TIMEOUT: "30"
+      AUTHENTIK_EMAIL__FROM: ${EMAIL_SEND_FROM:-}
       # Read by the blueprints, which only the worker applies, so the server
       # is never given them. The bootstrap pair is Authentik's own: the worker
       # makes akadmin with them as it starts on a database Authentik has not
@@ -232,6 +251,9 @@ services:
       APPLE_PRIVATE_KEY: ${APPLE_PRIVATE_KEY:-}
       GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
       GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-}
+      # Password recovery by email, applied only while it is set
+      # (recovery.yaml).
+      EMAIL_SEND_FROM: ${EMAIL_SEND_FROM:-}
       AUTHENTIK_BOOTSTRAP_PASSWORD: ${AUTHENTIK_BOOTSTRAP_PASSWORD:?AUTHENTIK_BOOTSTRAP_PASSWORD must be set in .env}
       AUTHENTIK_BOOTSTRAP_EMAIL: ${ACME_EMAIL:?ACME_EMAIL must be set in .env}
     # nocopy, as for the server.

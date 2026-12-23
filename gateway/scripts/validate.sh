@@ -30,6 +30,14 @@ source "${ROOT}/scripts/lib.sh"
 # shellcheck source=scripts/trusted-admin.sh
 source "${ROOT}/scripts/trusted-admin.sh"
 load_env "${ROOT}/.env"
+# Keys a .env made before them leaves out take .env.example's values, as the
+# scripts that read them do (scripts/lib.sh, env_default), and are noted with
+# the weekly reboot's check.
+left_out=()
+for key in WEEKLY_REBOOT ROUTER_REBOOT; do
+  [[ -v "${key}" ]] || left_out+=("${key}")
+  env_default "${ROOT}" "${key}"
+done
 
 # Without it every check below that reads YAML is a note, and the authentik
 # and monitors steps fail at their first comparison.
@@ -197,7 +205,8 @@ placeholders=(DOMAIN ACME_EMAIL CF_DNS_API_TOKEN CF_DDNS_API_TOKEN WG_HOST WG_AD
               ACTUAL_OIDC_CLIENT_SECRET GHOSTFOLIO_OIDC_CLIENT_SECRET WALLOS_OIDC_CLIENT_SECRET
               LINKDING_OIDC_CLIENT_SECRET QUI_OIDC_CLIENT_SECRET NAMETAG_OIDC_CLIENT_SECRET
               OPENGYM_OIDC_CLIENT_SECRET INBOX_ZERO_OIDC_CLIENT_SECRET AURRAL_OIDC_CLIENT_SECRET
-              AUDIOBOOKSHELF_OIDC_CLIENT_SECRET UPTIME_KUMA_PASSWORD SECURITY_CONTACT)
+              AUDIOBOOKSHELF_OIDC_CLIENT_SECRET UPTIME_KUMA_PASSWORD SECURITY_CONTACT
+              EMAIL_ALIAS_DOMAIN EMAIL_FORWARD_TO CF_EMAIL_API_TOKEN EMAIL_SEND_FROM CF_EMAIL_SEND_TOKEN)
 example_value() { grep -m1 -E "^${1}=" .env.example 2>/dev/null | cut -d= -f2-; }
 # The reserved names only as a whole name or a parent of one, so a real zone
 # such as counterexample.net is not taken for a placeholder.
@@ -683,6 +692,91 @@ if [[ -n "${ddns_token}" && ${ddns_profile} -eq 0 ]]; then
   bad "CF_DDNS_API_TOKEN is set but COMPOSE_PROFILES does not name ddns: 'make up' would not start the updater"
 elif [[ -z "${ddns_token}" && ${ddns_profile} -eq 1 ]]; then
   bad "COMPOSE_PROFILES names ddns but CF_DDNS_API_TOKEN is empty: the updater would start with no token"
+fi
+
+# The email aliases (../tools/email-aliases.py). Their token is a third
+# Cloudflare token, on EMAIL_ALIAS_DOMAIN's zone and its account's addresses
+# alone, so revoking it costs neither the certificates nor WG_HOST's record.
+# The mailbox lies outside the domain, or Cloudflare would forward its mail back
+# to itself. Whether the domain is a zone the token sees, Cloudflare alone can
+# say, and make email asks it.
+alias_domain="${EMAIL_ALIAS_DOMAIN:-}"
+alias_domain="${alias_domain,,}"
+alias_domain="${alias_domain%.}"
+alias_mailbox="${EMAIL_FORWARD_TO:-}"
+alias_mailbox="${alias_mailbox,,}"
+email_token="${CF_EMAIL_API_TOKEN:-}"
+domain_shape='^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?[.])+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$'
+mailbox_shape='^[^@[:space:],;<>]{1,64}@([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?[.])+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$'
+if [[ -z "${alias_domain}" ]]; then
+  if [[ -n "${alias_mailbox}" || -n "${email_token}" ]]; then
+    bad "EMAIL_ALIAS_DOMAIN is empty, so EMAIL_FORWARD_TO and CF_EMAIL_API_TOKEN do nothing: set it to turn the email aliases on, or empty both"
+  else
+    pass "the email aliases are off: EMAIL_ALIAS_DOMAIN is empty"
+  fi
+else
+  email_ok=1
+  if [[ ! "${alias_domain}" =~ ${domain_shape} ]]; then
+    bad "EMAIL_ALIAS_DOMAIN is not a domain name: it is a zone's own name on Cloudflare, such as DOMAIN's or WG_HOST's"
+    email_ok=0
+  fi
+  if [[ ! "${alias_mailbox}" =~ ${mailbox_shape} ]]; then
+    bad "EMAIL_FORWARD_TO is not one mailbox's address, which every email alias forwards to"
+    email_ok=0
+  elif [[ "${alias_mailbox#*@}" == "${alias_domain}" || "${alias_mailbox#*@}" == *".${alias_domain}" ]]; then
+    bad "EMAIL_FORWARD_TO is at EMAIL_ALIAS_DOMAIN, so Cloudflare would forward its mail back to itself: give a mailbox elsewhere"
+    email_ok=0
+  fi
+  case "${EMAIL_CATCH_ALL:-}" in
+    forward|drop|reject) ;;
+    *) bad "EMAIL_CATCH_ALL is '${EMAIL_CATCH_ALL:-}', not forward, drop or reject (.env.example says what each does)"
+       email_ok=0 ;;
+  esac
+  if [[ -z "${email_token}" || "${email_token}" =~ [[:space:]] ]]; then
+    bad "CF_EMAIL_API_TOKEN is empty or holds a space while EMAIL_ALIAS_DOMAIN is set: make one as docs/secrets.md says"
+    email_ok=0
+  elif [[ "${email_token}" == "${CF_DNS_API_TOKEN:-}" || "${email_token}" == "${CF_DDNS_API_TOKEN:-}" ]]; then
+    bad "CF_EMAIL_API_TOKEN equals another Cloudflare token in .env: the email aliases need one of their own, on EMAIL_ALIAS_DOMAIN's zone alone"
+    email_ok=0
+  fi
+  (( email_ok == 0 )) ||
+    pass "the email aliases at ${alias_domain} have a mailbox outside it, a catch-all and a token of their own, which make email keeps Cloudflare to"
+fi
+
+# Password recovery by email (docs/decisions.md, Password recovery by email
+# through Cloudflare). Authentik sends from an address at the aliases' domain,
+# which Cloudflare signs for and whose replies an alias forwards, through
+# Cloudflare's relay with a fourth token as its password. That token lives in
+# a file Authentik's worker reads, so it holds Email Sending alone and is
+# never one of the others.
+send_from="${EMAIL_SEND_FROM:-}"
+send_from="${send_from,,}"
+send_token="${CF_EMAIL_SEND_TOKEN:-}"
+if [[ -z "${send_from}" ]]; then
+  if [[ -n "${send_token}" ]]; then
+    bad "CF_EMAIL_SEND_TOKEN is set while EMAIL_SEND_FROM is empty, so it does nothing: set EMAIL_SEND_FROM to turn password recovery on, or empty the token"
+  else
+    pass "password recovery by email is off: EMAIL_SEND_FROM is empty"
+  fi
+else
+  send_ok=1
+  send_local="${send_from%%@*}"
+  if [[ -z "${alias_domain}" ]]; then
+    bad "EMAIL_SEND_FROM is set while EMAIL_ALIAS_DOMAIN is empty: Authentik sends from the aliases' domain, so turn them on as well, or empty it"
+    send_ok=0
+  elif [[ "${send_from#*@}" != "${alias_domain}" || ! "${send_local}" =~ ^[a-z0-9]([a-z0-9._+-]{0,62}[a-z0-9])?$ || "${send_local}" == *..* ]]; then
+    bad "EMAIL_SEND_FROM is not an address at EMAIL_ALIAS_DOMAIN, such as recovery at that domain: Cloudflare sends for that domain alone"
+    send_ok=0
+  fi
+  if [[ -z "${send_token}" || "${send_token}" =~ [[:space:]] ]]; then
+    bad "CF_EMAIL_SEND_TOKEN is empty or holds a space while EMAIL_SEND_FROM is set: make one as docs/secrets.md says"
+    send_ok=0
+  elif [[ "${send_token}" == "${email_token}" || "${send_token}" == "${CF_DNS_API_TOKEN:-}" || "${send_token}" == "${CF_DDNS_API_TOKEN:-}" ]]; then
+    bad "CF_EMAIL_SEND_TOKEN equals another Cloudflare token in .env: Authentik's worker holds it, so it needs one of its own, with Email Sending alone"
+    send_ok=0
+  fi
+  (( send_ok == 0 )) ||
+    pass "password recovery mails from ${send_from} through Cloudflare, with a token of its own, which make email keeps Email Sending to"
 fi
 
 if [[ ! "${LOG_RETENTION_DAYS:-}" =~ ^[0-9]+$ ]]; then
@@ -2713,7 +2807,8 @@ except (OSError, ValueError, KeyError):
     print("UNREADABLE")
     sys.exit(0)
 problems = []
-values = {key: os.environ.get(key, "") for key in ("AUTHENTIK_SECRET_KEY", "PG_PASS", "CF_DNS_API_TOKEN")}
+values = {key: os.environ.get(key, "") for key in ("AUTHENTIK_SECRET_KEY", "PG_PASS", "CF_DNS_API_TOKEN",
+                                                    "CF_EMAIL_SEND_TOKEN")}
 for name, svc in sorted(services.items()):
     for key, value in sorted((svc.get("environment") or {}).items()):
         for secret, have in values.items():
@@ -2723,7 +2818,7 @@ for name, svc in sorted(services.items()):
 authentik = {"AUTHENTIK_SECRET_KEY": "file:///run/secrets/secret_key",
              "AUTHENTIK_POSTGRESQL__PASSWORD": "file:///run/secrets/pg_pass"}
 want = {"authentik-server": ("authentik", authentik),
-        "authentik-worker": ("authentik", authentik),
+        "authentik-worker": ("authentik", dict(authentik, AUTHENTIK_EMAIL__PASSWORD="file:///run/secrets/email_token")),
         "authentik-postgres": ("postgres", {"POSTGRES_PASSWORD_FILE": "/run/secrets/pg_pass"}),
         "traefik": ("traefik", {"CF_DNS_API_TOKEN_FILE": "/run/secrets/cf_dns_api_token"})}
 for name, (folder, keys) in sorted(want.items()):
@@ -2745,7 +2840,7 @@ print("\n".join(problems) if problems else "CLEAN")
 SECRETSPY
 )"
   if [[ "${secretfiles}" == CLEAN ]]; then
-    pass "Authentik's key and database password, and the ACME token, reach their containers as files under /run/secrets, in no environment"
+    pass "Authentik's key, database password and mail token, and the ACME token, reach their containers as files under /run/secrets, in no environment"
   elif [[ "${secretfiles}" == UNREADABLE ]]; then
     bad "could not read the services from the stacks' model, where the secrets reach their containers is unverified"
   else
@@ -7689,6 +7784,7 @@ if python3 -c 'import yaml' 2>/dev/null; then
   else
     watched_rc=0
     watched="$(DOMAIN="${DOMAIN}" PI_LAN_IP="${PI_LAN_IP}" WG_HOST="${WG_HOST:-}" DDNS="${ddns_token:+on}" \
+                 EMAIL_ALIAS_DOMAIN="${EMAIL_ALIAS_DOMAIN:-}" \
                  python3 - "${RENDERED}/.kuma.json" "${TRAEFIK_MODEL}" \
                  scripts/schedule.sh config/templates/uptime-kuma stacks/*.yaml 2>&1 <<'KUMAPY'
 import glob, ipaddress, json, os, re, sys, yaml
@@ -7816,6 +7912,17 @@ if os.environ.get("DDNS") and not any(
     problems.append("the DDNS updater runs, and no dns monitor asks a public resolver for WG_HOST (%s): a "
                     "record deleted or a zone lapsed is heard only when a peer away from home fails"
                     % os.environ["WG_HOST"])
+# The email aliases likewise: their MX record, as the internet resolves it,
+# pointing at Cloudflare's hosts, or every alias refuses mail unheard until
+# the day's smoke.
+alias_domain = os.environ.get("EMAIL_ALIAS_DOMAIN", "").strip().lower()
+if alias_domain and not any(
+        m["type"] == "dns" and m.get("record") == "MX" and str(m.get("hostname", "")).lower() == alias_domain
+        and is_public(str(m.get("server", ""))) and str(m.get("suffix") or "").endswith("mx.cloudflare.net")
+        for m in declared["monitors"].values()):
+    problems.append("the email aliases are on, and no dns monitor asks a public resolver for %s's MX record "
+                    "ending in mx.cloudflare.net: a record deleted or moved refuses every alias's mail unheard"
+                    % alias_domain)
 
 names = {}
 for key, m in watched.items():
@@ -7828,12 +7935,14 @@ for name, keys in sorted(names.items()):
 
 # Every unit schedule.sh writes, and whether it alerts and reports. The
 # heartbeat's report of success is its own ping, which the check at
-# HEARTBEAT_URL misses, off the Pi, when it stops.
+# HEARTBEAT_URL misses, off the Pi, when it stops. The weekly reboot's is the
+# boot it makes, which make smoke misses by the Pi's uptime when it stops.
 units = {}
 for m in re.finditer(r"cat >/etc/systemd/system/([\w@.-]+)\.service <<'?(\w+)'?\n(.*?)\n\2\n",
                      open(schedule).read(), re.S):
     units[m.group(1)] = ("${ONFAILURE}" in m.group(3), "${KUMAPUSH}" in m.group(3),
-                         "ExecStart=${ROOT}/scripts/heartbeat.sh" in m.group(3))
+                         "ExecStart=${ROOT}/scripts/heartbeat.sh" in m.group(3) or
+                         "ExecStart=${ROOT}/scripts/weekly-reboot.sh" in m.group(3))
 jobs = set()
 for path in glob.glob(os.path.join(templates, "*.tmpl")):
     jobs.update(re.findall(r"(?m)^\s+job:\s*(\S+)\s*$", open(path).read()))
@@ -7844,8 +7953,8 @@ for key, m in sorted(watched.items()):
         if not units.get(m["job"], (False, False, False))[1]:
             problems.append("push monitor %s waits for %s, and no unit schedule.sh writes by that name reports to "
                             "it with ${KUMAPUSH}: it would go down and stay down" % (key, m["job"]))
-for unit, (alerts, reports, offbox) in sorted(units.items()):
-    if alerts and not (reports or offbox):
+for unit, (alerts, reports, elsewhere) in sorted(units.items()):
+    if alerts and not (reports or elsewhere):
         problems.append("%s alerts when it fails and does not report to Uptime Kuma when it succeeds, so it is "
                         "never missed if it stops running" % unit)
     if reports and unit not in jobs:
@@ -8406,6 +8515,44 @@ if [[ -n "${TZ:-}" ]]; then
   else
     bad "TZ=${TZ} is not a zone systemd reads, and every timer schedule.sh writes names it: pick one from timedatectl list-timezones"
   fi
+fi
+
+# ---------------------------------------------------------------------------
+# The Pi's weekly reboot is a day and a time systemd reads, and keeps clear of
+# the router's own. One set from 45 minutes before the router's could be held
+# its 30 minutes and then boot as the router goes down, which the Pi has not
+# been seen to survive (docs/gaps.md, 54). For 30 minutes after it the router
+# may still be bringing its WAN up (docs/decisions.md, The Pi reboots once a
+# week, after the router).
+# ---------------------------------------------------------------------------
+week_minute() {
+  local days=(Mon Tue Wed Thu Fri Sat Sun) i
+  [[ "$1" =~ ^(Mon|Tue|Wed|Thu|Fri|Sat|Sun)\ ([01][0-9]|2[0-3]):([0-5][0-9])$ ]] || return 1
+  for i in "${!days[@]}"; do [[ "${days[i]}" == "${BASH_REMATCH[1]}" ]] && break; done
+  echo $(( i * 1440 + 10#${BASH_REMATCH[2]} * 60 + 10#${BASH_REMATCH[3]} ))
+}
+for key in "${left_out[@]}"; do
+  note "${key} is not in .env, so it takes .env.example's ${!key}: add the line to choose it"
+done
+router_at=""
+if [[ -n "${ROUTER_REBOOT}" ]] && ! router_at="$(week_minute "${ROUTER_REBOOT}")"; then
+  bad "ROUTER_REBOOT=${ROUTER_REBOOT} is not a day and a time, as Sun 04:00, nor empty for none, so WEEKLY_REBOOT cannot be held clear of it"
+fi
+if [[ -z "${WEEKLY_REBOOT}" ]]; then
+  note "WEEKLY_REBOOT is empty, so the Pi reboots only when HOST_REBOOT_TIME or a person reboots it"
+elif ! pi_at="$(week_minute "${WEEKLY_REBOOT}")"; then
+  bad "WEEKLY_REBOOT=${WEEKLY_REBOOT} is not a day and a time, as Sun 04:45, nor empty for none"
+elif command -v systemd-analyze >/dev/null && [[ -n "${TZ:-}" ]] &&
+     ! systemd-analyze calendar "${WEEKLY_REBOOT} ${TZ}" >/dev/null 2>&1; then
+  bad "WEEKLY_REBOOT=${WEEKLY_REBOOT} in TZ=${TZ} is not a time systemd reads, which gateway-reboot.timer needs"
+elif [[ -z "${ROUTER_REBOOT}" ]]; then
+  pass "WEEKLY_REBOOT=${WEEKLY_REBOOT} is a day and a time, and ROUTER_REBOOT is empty, so there is no router reboot to keep clear of"
+elif [[ -z "${router_at}" ]]; then
+  :
+elif (( (gap = (pi_at - router_at + 10080) % 10080) < 30 || gap > 10080 - 45 )); then
+  bad "WEEKLY_REBOOT=${WEEKLY_REBOOT} is within 45 minutes before or 30 after the router's reboot, ROUTER_REBOOT=${ROUTER_REBOOT}: a Pi that boots while the router is down starts CrowdSec without the internet"
+else
+  pass "WEEKLY_REBOOT=${WEEKLY_REBOOT} keeps clear of the router's reboot, ROUTER_REBOOT=${ROUTER_REBOOT}"
 fi
 
 # ---------------------------------------------------------------------------
@@ -11146,7 +11293,7 @@ fi
 # ---------------------------------------------------------------------------
 # Deliberately not setup steps: sourced libraries, things other scripts call,
 # work the schedule timers run, and operator tools.
-outside=(lib.sh pg-lib.sh trusted-admin.sh render.sh setup.sh gateway-ctl.sh backup.sh backup-push.sh restore.sh cache-report.sh check-tags.sh alert.sh heartbeat.sh client-check.sh lan-inventory.sh failover-ctl.sh standby-sync.sh invite.sh authentik-password.sh wg-easy-totp.sh geo-allow.sh crowdsec-summary.sh hardware-summary.sh updates-summary.sh renovate-key.sh personal-profile.sh log-prune.sh proxmox-host.sh proxmox-vm.sh wan.sh smoke.sh wake.sh)
+outside=(lib.sh pg-lib.sh trusted-admin.sh render.sh setup.sh gateway-ctl.sh backup.sh backup-push.sh restore.sh cache-report.sh check-tags.sh alert.sh heartbeat.sh client-check.sh lan-inventory.sh failover-ctl.sh standby-sync.sh invite.sh authentik-password.sh wg-easy-totp.sh geo-allow.sh crowdsec-summary.sh hardware-summary.sh updates-summary.sh renovate-key.sh personal-profile.sh log-prune.sh proxmox-host.sh proxmox-vm.sh wan.sh smoke.sh wake.sh weekly-reboot.sh)
 uncovered=""
 for script in scripts/*.sh; do
   base="$(basename "${script}")"

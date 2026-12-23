@@ -161,13 +161,18 @@ fi
 # to 03:50), which shares the house's uplink, and the media VM's backup
 # (03:15 to 03:35), which reads the same Proxmox disk, have each started. It
 # waits for this VM's backup if that is still running, and takes the newest
-# archive the backup has finished.
+# archive the backup has finished. A failed copy is tried again 10 minutes
+# on, four tries at most, and alerts after the last alone: the router's
+# Sunday reboot or the Pi's can cut one short (the estate's docs/
+# decisions.md, Off-box copies tried again).
 if [[ -n "${BACKUP_OFFBOX_REMOTE:-}" && -n "${BACKUP_AGE_RECIPIENT:-}" ]]; then
   install -T -m 0644 /dev/stdin "${units}/personal-backup-push.service" <<UNIT
 [Unit]
 Description=Copy the newest personal backup off the VM, encrypted
 Wants=network-online.target
 After=network-online.target personal-backup.service
+StartLimitIntervalSec=3h
+StartLimitBurst=4
 ${on_failure}
 
 [Service]
@@ -175,6 +180,9 @@ Type=oneshot
 TimeoutStartSec=2h
 WorkingDirectory=${ROOT}
 ExecStart=${ROOT}/scripts/backup-push.sh
+Restart=on-failure
+RestartSec=10min
+RestartMode=direct
 ExecStartPost=-/bin/rm -f /var/lib/personal-alert/%n.failures /var/lib/personal-alert/%n.sent
 ${SANDBOX}
 UNIT

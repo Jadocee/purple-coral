@@ -385,6 +385,44 @@ the sandbox's boxes with systemd 257.
 - Not run: on a host, the media and personal VMs' push and read-back, and
   Renovate's alert.
 
+### The weekly reboot (2026-12-22)
+
+`scripts/weekly-reboot.sh`, with `gateway-reboot.service` and its timer as
+`scripts/schedule.sh` writes them, sandbox included, in a box from the
+sandbox's image under systemd 257 with no network. The script's wait was cut to
+10 seconds and its day's uptime to a minute.
+
+- The timer's next run was Sunday 04:45 in `Australia/Sydney`, which was
+  Saturday 17:45 UTC.
+- `--dry-run` in the sandbox named the internet as its one hold. With a
+  `block` inhibitor held, it quoted systemd's refusal, with the inhibitor's name
+  and reason and without the advice meant for a terminal. A `block-weak` one
+  held nothing.
+- Held by the internet, the unit waited out its wait, recorded the hold, ended
+  in success and paged nothing.
+- Stopped mid-wait, its script died of SIGTERM and the unit ended in success. A
+  copy without `SuccessExitStatus=SIGTERM` ended in `signal` and paged.
+- With a probe answering on loopback, an inhibitor taken during the handover
+  made logind refuse the reboot ("Access denied"). The handover's stand-in
+  wrote keepalived's flag through the sandbox and nothing else under `/etc`.
+  The flag went back to 0, and the unit failed and paged.
+- With nothing held, the unit ran the real `failover-ctl.sh`, failover off,
+  and rebooted the box through logind without `CAP_SYS_BOOT`. The shutdown
+  ended the unit as "Deactivated successfully". After the boot the record read
+  "rebooted", nothing had paged and the timer waited for Sunday.
+- `tests/weekly-reboot.sh` passed its 37 cases. Four copies of the script, each
+  broken in one place, failed the cases that guard that place.
+- `systemd-analyze verify` passed both units. `make validate`'s check refused
+  03:16 and 04:29 against the router's 04:00 and passed 03:15 and 04:30. It
+  refused a clash across Sunday's midnight, a time it cannot read and a
+  `ROUTER_REBOOT` it cannot read. Uptime Kuma's maintenance rendered
+  `0 4 * * 0` for 15 minutes on every group and `45 4 * * 0` for an hour on the
+  gateway's.
+- `make smoke`'s check, given a stand-in record and uptime, passed a Pi up 3
+  days, noted one up 9 with its record's reason and failed one up 16.
+- Not run: a Pi with keepalived and the standby, a real login or SSH session,
+  or the router's own reboot.
+
 ### The kernel's settings on every host (2026-12-11)
 
 `tools/host-baseline.sh` in a privileged Debian 13 container with systemd 257,
@@ -930,6 +968,94 @@ It had no network, and each request came from inside its namespace.
 Not run: ntfy on the Pi behind Traefik, the phones' apps and an iPhone woken
 through ntfy.sh. The heartbeat's probe on a Pi. Kuma's notification from a
 running Kuma.
+
+### The email aliases' routing and sending (2026-12-23)
+
+`tools/email-aliases.py` against a stand-in for Cloudflare's API on a loopback
+port (`../tests/email-aliases.sh`), under Python 3.13. The stand-in held what
+Cloudflare holds and refused what its API reference says it refuses: a forward
+to a destination not verified (400, code 2054), a rule without exactly one
+matcher (422, code 2007), a token it did not know (403), and on Email Sending's
+paths any token but the sending one. All 190 cases held:
+
+- With `EMAIL_ALIAS_DOMAIN` empty, setup and check sent nothing. A domain that
+  is no domain, a mailbox at the alias domain, under it or of two addresses, a
+  catch-all other than the three, an empty token, one holding a space and an
+  http API base off this host were each refused before anything was sent.
+- A first setup started routing on the zone, naming the domain, turned
+  subaddressing on and made the mailbox a destination, saying a link was sent.
+  It set no catch-all and no rule while the destination waited, and `add` was
+  refused. Every request carried the token as a bearer header, and no output
+  held it.
+- Once the mailbox was verified, a second setup set the catch-all to forward and
+  made a rule for security.txt's contact and one for `ACME_EMAIL`. A third
+  wrote nothing.
+- `add` made a named alias with its note, a random one of ten letters and digits
+  and put a burnt one back. `burn` made a drop rule keeping the note, and burnt
+  a name never made. A second run of each wrote nothing. Both refused the
+  gateway's own addresses, a malformed name, another domain and an alias on
+  another mailbox.
+- `list` showed each alias with its state and note. `check` passed six lines
+  naming no alias and no mailbox. It failed a catch-all changed by hand, which
+  setup put back, and a burnt security.txt contact, which setup failed too.
+- A new mailbox took the catch-all and left the aliases, saying how to move
+  them. `--move` moved all five, the burnt one staying burnt, and a second run
+  wrote nothing.
+- `drop` and `reject` each set the catch-all, and burnt aliases stayed burnt
+  through both. A status not ready just after routing started was said and
+  passed, and failed a later run. A catch-all answered 404 read as refusing,
+  and setup set it.
+- With the stand-in holding the mailbox with capitals and matching spelling
+  exactly, the catch-all and a new alias named it as the account does.
+- 121 rules were read across three pages of 50, another domain's left out.
+  403 exited 1, 429 and 500 exited 2, a redirect was refused unfollowed and a
+  closed port exited 2.
+- With `EMAIL_SEND_FROM` set, a sender outside the domain, one with two dots in
+  a row, a sending token equal to the routing token or empty, 501 members'
+  addresses, a members' file that could not be read and a repeated `--members`
+  were each refused before anything was sent. With it empty, `--members` was
+  read and nothing sent to Email Sending.
+- A first setup started Email Sending for the domain, turned its copies off,
+  gave the sender an alias forwarding to the mailbox and made each new member's
+  address a destination once, in lower case, leaving out one at the domain and
+  a line that was no address. It counted one verified, none waiting and two
+  added, and printed no member's address. Every request to Email Sending
+  carried the sending token, and every other the routing token. A second setup
+  wrote nothing and counted two waiting.
+- `check` passed Email Sending, noted two of three addresses not verified, the
+  one at the domain and the odd line, naming none, and once each was verified
+  passed the members read from a file. It failed sending turned off, the
+  copies kept and sending never set up, and setup put each right with one
+  request. The domain was found on the third page of 46 sending domains, 20 to
+  a page, and a sending token the stand-in refused exited 1, naming it and the
+  permission it needs.
+
+Beside it:
+
+- `smoke.sh`'s block alone, with `dig` and the tool stubbed: Cloudflare's three
+  MX hosts passed. A second provider's beside them, none, NXDOMAIN and SERVFAIL
+  failed, and REFUSED and no reply skipped. The tool's lines became OK, FAIL
+  and note, an unknown one failed, its exit 2 skipped and its exit 1 failed
+  with the message on one line.
+- On 2026-12-22, `validate.sh` on planted values passed the aliases on, and
+  failed a mailbox under the domain, a catch-all of `bounce`, a token equal to
+  `CF_DNS_API_TOKEN`, a token with no domain, placeholders and malformed
+  values. Off, it passed.
+- `validate.sh`'s recovery block alone, on planted values: on passed, as did a
+  sender in capitals. A sending token with recovery off, a sender with the
+  aliases off, at another domain, at a subdomain, with two dots, with no local
+  part or of two addresses failed, as did a token missing, holding a space or
+  equal to the routing, DNS or DDNS token.
+- `make alias` passed a note holding quotes and backticks as one argument, and
+  took no `NAME` from the login shell's environment. On 2026-12-22, a note of
+  ``a $x $(id) `id` it's "q" $$ \ end`` and a name of `o'x$y` each reached the
+  tool as typed, and `$(shell ...)` in a note ran nothing. Neither was in the
+  recipe's environment.
+- `../tests/validate.sh --strict`: no FAIL, and each host's notes on checks this
+  machine cannot run, as before.
+
+Not run: against Cloudflare itself, which needs an account's token and a zone,
+a message sent through an alias or by Email Sending, and the step on the Pi.
 
 ### wg-easy's TOTP and password by command (2026-12-07)
 
@@ -1697,6 +1823,56 @@ with the fixture's `.env` and Authentik's own blueprints alone:
 - Not run: a Pi, or the estate's own blueprints, whose second factor the sign-in
   flow then asks for.
 
+### Password recovery by email (2026-12-23)
+
+Authentik 2026.11.1's server, worker and Postgres at the pins, in one pod under
+rootful Podman, with the fixture's `.env`, the estate's blueprints and the
+stacks' settings for the three. Beside them, a stand-in for Cloudflare's relay
+took implicit TLS on port 465 under a certificate the worker trusted. It took a
+login as `api_token` with the token's file and no other, refusing another with
+`535 5.7.8`, refused a sender outside the domain with `550 5.7.1 Sender
+denied`, and kept each message. The flow was driven through Authentik's flow
+executor as a browser drives it, for three accounts: one with an authenticator
+app, one with no second factor and one deactivated. 36 checks held:
+
+- With `EMAIL_SEND_FROM` set, `authentik-blueprints.sh` found Authentik matching
+  the files: the flow, its five stages, the sign-in page's link and the
+  brand's.
+- The sign-in page named the flow. The mail came from `EMAIL_SEND_FROM`, as
+  envelope and header, with the subject the blueprint gives. Its link opened on
+  the page asking to continue, then asked for the second factor: a wrong code
+  was refused, and the right one led to the password. A short password was
+  refused. With the breach check off for the run, since the run's network
+  could not reach Have I Been Pwned, the new password was written and nobody
+  was signed in. The new password then signed in and the old one failed. The
+  link, opened again, led back to the start.
+- The account with no second factor was turned away after the link. The
+  deactivated one reset its password and stayed deactivated. A name matching no
+  one met the same page, and no mail was sent. The fourth mail asked for within
+  the hour was not sent.
+- Every login at the relay was `api_token` with the token's file.
+
+Beside it:
+
+- With the breach check on and Have I Been Pwned out of reach, every new
+  password was refused, as at joining.
+- Emptied, with the server and worker made again: the flow, its stages and its
+  prompts were deleted, and Authentik cleared both links. All seven of the
+  estate's blueprints read successful, the converge found Authentik matching,
+  and `--check` named only `akadmin`'s missing second factor, as on any fresh
+  install. Set again from there, the converge made all of it afresh and the
+  drive held again. A first form of the file, whose flow entry had no
+  condition, failed every apply once the flow was gone, and the worker retried
+  it without end. The condition ended that.
+- `scripts/recovery-mail.sh relay` passed the stand-in. It failed a wrong token
+  and a sender outside the domain, naming each, and noted the relay out of
+  reach. `members` printed each active account's address, the deactivated one
+  left out, and refused a terminal. `test` sent Authentik's test message, and
+  with the token refused gave the worker's timeout and the relay's answer.
+
+Not run: Cloudflare's relay and Email Sending themselves, a real mailbox, a
+phone's browser and the Pi.
+
 ## Traefik and the routes
 
 ### Traefik v3.8.3 (2026-12-22)
@@ -2377,6 +2553,14 @@ rendered unit carries the check at upstream's timings.
   monitors showed under maintenance, Jellyfin, Proxmox VE and Actual Budget
   among them, while the Pi's were still checked. With the variable empty, the
   converge removed the window.
+- On 2026-12-22, the email aliases' MX monitor, under Podman 4.9.3 with the
+  fixture and `EMAIL_ALIAS_DOMAIN` set. The converge added it, and Kuma held it
+  as an MX lookup at `1.1.1.1` ending in `.mx.cloudflare.net`. Kuma's own
+  evaluator passed Cloudflare's two hosts and failed `mx.mailbox.test` and
+  `route1.mx.cloudflare.net.evil.test`. Set back to an A lookup with no
+  condition, it was named by `--check` and put back. With the variable empty,
+  the converge removed it. `make validate` refused a TXT lookup and a suffix
+  that is not Cloudflare's.
 - Not run: on the Pi, in Safari or against real targets.
 
 ### Homepage v2.10.0 (2026-12-11)

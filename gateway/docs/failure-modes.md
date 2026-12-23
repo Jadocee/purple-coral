@@ -435,6 +435,37 @@ are AGENTS.md's, and a decision is cited by its title in
 | `make smoke` says the socket proxy hands every `gw_socket` member what it should refuse | The running proxy was created without the template mounted: `make up` writes its unit from the stack and recreates it. If `make validate` fails too, the template lost its block |
 | `make smoke` says `gw-docker-socket-proxy` started from another template than `config/static/socket-proxy/haproxy.cfg.template` | The file changed after the proxy last started, by a pull or an edit no `make reload` has followed since: `make reload` recreates it, as `../tools/stack.sh . restart docker-socket-proxy` does (docs/decisions.md, docker-socket-proxy's pin, IPv4 alone, confined by a template) |
 
+## Email aliases
+
+| Symptom | Cause and fix |
+|---|---|
+| `make email` says "The token sees no zone named …" | `EMAIL_ALIAS_DOMAIN` is a subdomain, a zone on another account or one the token's zone resources leave out. Give it the zone's own name, or give the token that zone (docs/decisions.md, Email aliases forward through Cloudflare Email Routing) |
+| `make email` says Cloudflare refused `CF_EMAIL_API_TOKEN`, 403 | The token lacks a permission the request named needs: `Zone:Zone:Read` for the zone's lookup, `Zone:Zone Settings:Edit` to turn routing and subaddressing on, `Zone:Email Routing Rules:Edit` for the rules and the catch-all, `Account:Email Routing Addresses:Edit` for the mailbox. Add it in Cloudflare, then `make email` |
+| `make email` or `make smoke` says Cloudflare reports Email Routing as `misconfigured` | A record Email Routing needs is missing, or another MX or SPF record is in its way. An SPF record of the domain's own needs `include:_spf.mx.cloudflare.net`. The domain's Email Routing page in Cloudflare's dashboard lists what it wants. Just after routing is turned on, the records are still being added, and the next `make email` passes |
+| No alias receives anything, and `make smoke` fails "EMAIL_FORWARD_TO has not opened Cloudflare's link" | Cloudflare forwards nothing to a mailbox until its link is opened, and the catch-all waits for it too. Open it, or send it again from Email Routing's destination addresses, then `make email` |
+| Mail to an address with no alias bounces: "Address does not exist" | The catch-all is off: `EMAIL_CATCH_ALL=reject`, or the mailbox's link was never opened, so `make email` never set it. Make the alias with `make alias`, or set `forward` and `make email` |
+| Mail still reaches the old mailbox after `EMAIL_FORWARD_TO` changed | Each alias keeps the mailbox it was made with, and the catch-all moves alone. `make email MOVE=1` points every alias at the new one, once its link is opened |
+| A burnt alias's mail still arrives | It came as `name+something@`, which reaches `name`'s rule only while subaddressing is on, or the rule was deleted in the dashboard and the catch-all forwards the address again. `make email` turns subaddressing back on, and `make alias-burn NAME=…` makes the rule again |
+| `make smoke` fails "the MX records name … beside or instead of Cloudflare's" | Another provider's MX record is still in the zone, so part of the domain's mail goes there. Delete it in Cloudflare's DNS records. A domain still taking mail elsewhere is the wrong one for the aliases |
+| `make alias` refuses: an alias "goes to a Worker" or "forwards to another mailbox" | A rule made in the dashboard, or before `EMAIL_FORWARD_TO` changed, which the tool leaves as it is. Change a Worker's rule in the dashboard. `make email MOVE=1` moves those on another mailbox |
+
+## Password recovery by email
+
+| Symptom | Cause and fix |
+|---|---|
+| A member's reset never arrives, and `make smoke` notes members' addresses that are not a verified destination | While the account is on Workers Free, Cloudflare sends only to addresses verified on it, and refuses any other recipient with `550 5.7.1` (docs/decisions.md, Password recovery by email through Cloudflare). `make email` adds each active member's address and Cloudflare mails each a link: the member opens theirs, then asks again. Workers Paid lifts the limit |
+| `make smoke` fails "Cloudflare refuses CF_EMAIL_SEND_TOKEN at its relay", with `5.7.8` | The token is wrong, revoked or lacks `Account:Email Sending:Edit`. Make another as docs/secrets.md says, set it in `.env` and `make reload`, which writes the file the worker reads at each send |
+| `make smoke` fails "Cloudflare refuses EMAIL_SEND_FROM as a sender", with `5.7.1 Sender denied` | Email Sending is not on for `EMAIL_ALIAS_DOMAIN`, or was disabled in the dashboard. `make email` turns it on |
+| `make email` says Cloudflare refused `CF_EMAIL_SEND_TOKEN`, 403 | The token lacks `Account:Email Sending:Edit` on the zone's account, or is scoped to another account. Add it in Cloudflare, then `make email` |
+| `make email` notes a member's address at the domain itself | That account's address in Authentik is an alias, which cannot be a destination, so Cloudflare sends it no reset on Workers Free. Give the account its mailbox's own address in Authentik |
+| `make test-mail` says Authentik could not send its test message, `ResultTimeout` | The worker tries a refused message again, so the command stops waiting. The line after it is the relay's own answer to the worker, and its row above says what to do |
+| Asking for a link shows the mail page, and no mail comes, after several asks | Three mails an hour for one address, by design: later asks are answered alike and send nothing until the hour has passed. A name that matches no account is answered the same way |
+| The link opens on a page asking to continue | By design: only continuing spends the link, so a mail scanner that opens it spends nothing |
+| The link leads back to the page asking for a username | It was used, or is older than 30 minutes, and each works once. Ask for another |
+| After the link, the flow turns the member away for want of an authenticator | The account has no second factor, so the mailbox alone would reset it, which the flow refuses. An administrator sets a password under Directory, Users, then the member enrols a factor at sign-in |
+| Choosing the new password fails, naming `api.pwnedpasswords.com` | Authentik could not ask Have I Been Pwned, and the check fails closed, as it does at joining. Try again once the service answers |
+| The sign-in page has no **Forgot username or password?** | `EMAIL_SEND_FROM` is empty, or no `make reload` has run since it was set. With it set, `make smoke` names the missing flow or link |
+
 ## Backups and restores
 
 | Symptom | Cause and fix |
@@ -465,6 +496,16 @@ are AGENTS.md's, and a decision is cited by its title in
 | `make up` refuses: "No PostgreSQL 18 image is on this host to read the old cluster with" | The dump is taken by the old cluster's own major, and the image it ran has been pruned. Pull it as the message says, then `make up` |
 | `make up` refuses: PostgreSQL 18's cluster "takes … MiB, and its filesystem has … MiB free" | The new cluster is made beside the old one, which stays as the way back, so the filesystem needs room for both and 256 MiB of WAL. Nothing has been stopped. Free space there, then `make up` |
 | `restore.sh` refuses with "A dump does not replay into an older major" | The `MANIFEST`'s `postgres_major` is newer than the stack's image. Set the image to that major or newer first. A `MANIFEST` without the line is not checked |
+
+## The weekly reboot
+
+| Symptom | Cause and fix |
+|---|---|
+| `make smoke` notes that last week's reboot did not happen | `scripts/weekly-reboot.sh` waited its 30 minutes and something still held it, which the note quotes. A session left open is the usual one. `sudo ./scripts/weekly-reboot.sh --dry-run` names what holds it now. Two missed weeks fail `make smoke` |
+| `make smoke` fails: the Pi has run 15 days or more, "missing two weekly reboots" | The same hold two weeks running, or the timer is not running its unit: `journalctl -u gateway-reboot` says which. `make handover && sudo reboot` clears it, or `sudo reboot` with failover off |
+| `gateway-reboot.service` fails, and `ALERT_URL` reports it | logind refused the reboot, for an inhibitor taken after the script's check, and the Pi took `DNS_VIP` back. `systemd-inhibit --list` shows what holds it. Next week's run tries again |
+| healthchecks.io pages the gateway as down early on a Sunday, and the standby holds `DNS_VIP` | The Pi did not come back from its weekly reboot. A boot that fails then would fail at the next power cut too, which is why it reboots weekly (docs/decisions.md, The Pi reboots once a week, after the router). Power it off and on, then read the journal of the boot before (`journalctl -b -1`) |
+| `make validate` fails: `WEEKLY_REBOOT` "is within 45 minutes before or 30 after the router's reboot" | The Pi would boot while the router is down, and start CrowdSec without the internet (docs/gaps.md, 54). Move `WEEKLY_REBOOT`, then `make reload`. `ROUTER_REBOOT` follows the router's own schedule, never the other way round |
 
 ## Stopping and reinstalling
 
