@@ -453,13 +453,22 @@ that is none.
 
 Not run: a tunnel up on either key, which needs the provider's account.
 
-### Mullvad's device (2026-12-15)
+### Mullvad's device (2026-12-23)
 
-`scripts/mullvad.sh` ran against a stand-in for `api.mullvad.net`, a TLS
-server under a test CA in a scratch network namespace, serving Mullvad's
-relay lists as fetched that day, with 512 active WireGuard relays. It ran
-again in a Debian 13 container, on Python 3.13.5 and OpenSSL 3.5.10. Each
-run passed 23 checks.
+On 2026-12-23 the relay and port checks ran in a container whose resolver
+was AdGuard Home v1.0.3 with the default set's lists, which refuse
+`mullvad.net`. AdGuard answered `api.mullvad.net` with `0.0.0.0` and `::`,
+and each check said so, naming the gateway's `VM_MEDIA_HOST` and
+`make reload` as the way through. With the gateway's exception written for
+the container's address the name was not refused. With no upstream in the
+test it then failed as an unresolved name, which the checks report as they
+did before. The step exited 0 both times, since those checks only report.
+
+On 2026-12-15 `scripts/mullvad.sh` ran against a stand-in for
+`api.mullvad.net`, a TLS server under a test CA in a scratch network
+namespace, serving Mullvad's relay lists as fetched that day, with 512
+active WireGuard relays. It ran again in a Debian 13 container, on Python
+3.13.5 and OpenSSL 3.5.10. Each run passed 23 checks.
 
 - With a 16-digit number, spaced as Mullvad shows it, it registered the
   key's public half with `hijack_dns` false and wrote the key and the

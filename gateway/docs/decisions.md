@@ -8527,6 +8527,44 @@ household exception such as `@@||fbcdn.net^` through to the headset. A rule for
 the headset by a persistent client's name rather than its address leaves the
 rules matching nothing after a rename in AdGuard's UI.
 
+### The media VM resolves the names its own scripts call (2026-12-23)
+
+While `VM_MEDIA_HOST` names the media VM, a block of Custom filtering rules,
+between `! BEGIN selfhost-gateway media` and `! END selfhost-gateway media`,
+answers that address each name of `config/static/adguard/media.txt`, and every
+name under it, whatever the household's lists say, with
+`@@||<name>^$client=<address>,important`. The file names `api.mullvad.net`.
+`adguard-filters.sh` writes the block at the filters step of setup and of every
+reload and proves each name with `check_host`. `make smoke` holds AdGuard to it
+daily.
+
+**Why.** HaGeZi's DoH/VPN/TOR/Proxy Bypass list, in the default set, refuses
+`mullvad.net` and every name under it, so that a household device cannot slip
+past AdGuard through a VPN's app. The media VM's `scripts/mullvad.sh` asks
+`api.mullvad.net` to register the VM's WireGuard key and to check
+`SERVER_COUNTRIES`, `SERVER_CITIES` and `WIREGUARD_ENDPOINT_PORT`, so the list
+stopped a fresh install's vpn step: AdGuard answered the name with `0.0.0.0`,
+and the script said only that Mullvad's API did not answer. Asked of AdGuard's
+own `check_host` against the twenty default lists, 114 of 116 names the
+estate's hosts ask were answered. The two refused were Mullvad's, both by that
+list's `||mullvad.net^`, and a script here asks only `api.mullvad.net`
+(docs/records.md, The media VM's rules). An exception for that address alone
+keeps the list whole for the household. It is important, so it outranks every
+list and any rule the household adds, and it names the VM by the address the
+gateway already holds for its routes, monitors and firewall. gluetun's own
+lookups leave through its tunnel and never reach AdGuard. Empty, `VM_MEDIA_HOST`
+writes nothing, and emptying it removes the block. While the list still
+refuses the VM, `mullvad.sh` names AdGuard's answer, `VM_MEDIA_HOST` and
+`make reload` as the way out.
+
+**What it costs.** The media VM resolves Mullvad's API and the names under it,
+which nothing there asks but the script.
+
+**What a naive change would break.** An exception without `$client` lets every
+household device reach Mullvad's API, and Mullvad's app with it. Dropping
+`important` lets a household rule that refuses the name win again. Taking the
+list out of the default set loses its guard for the whole house.
+
 ### The work network resolves through AdGuard, unlogged, and may not reach SVLive (2026-12-09)
 
 The work network resolves through AdGuard while `WORK_SUBNET` names it. A

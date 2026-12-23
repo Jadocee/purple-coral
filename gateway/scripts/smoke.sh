@@ -770,12 +770,13 @@ AGHPY
       # their lists, rules and the blocked services, with Facebook, Reddit and X
       # resolving unless it names them (docs/decisions.md, The household's
       # blocked topics follow .env), and the rules for the robot vacuum, the
-      # television, the Quest and the work network, with the work network's
-      # client, from IOT_VACUUM_HOST, TV_HOST, QUEST_HOST, WORK_SUBNET and their
-      # names files: held as those give them, and applied (docs/09-iot.md §6
-      # and §8.3, docs/decisions.md, The Quest is refused Meta's shared CDN,
-      # docs/10-work-devices.md §7). The topics are always checked, so a check
-      # that says nothing failed.
+      # television, the Quest, the work network and the media VM, with the
+      # work network's client, from IOT_VACUUM_HOST, TV_HOST, QUEST_HOST,
+      # WORK_SUBNET, VM_MEDIA_HOST and their names files: held as those give
+      # them, and applied (docs/09-iot.md §6 and §8.3, docs/decisions.md, The
+      # Quest is refused Meta's shared CDN, The media VM resolves the names its
+      # own scripts call, docs/10-work-devices.md §7). The topics are always
+      # checked, so a check that says nothing failed.
       said=0
       while IFS= read -r line; do
         case "${line}" in
@@ -785,7 +786,7 @@ AGHPY
         esac
       done < <(ADGUARD_URL="http://${agh_ip}:3000" ./scripts/adguard-filters.sh --check 2>/dev/null)
       if [[ ${said} -eq 0 ]]; then
-        bad "AdGuard: the topics, the blocked services and the rules for the appliances and the work network were not checked: ./scripts/adguard-filters.sh --check says why"
+        bad "AdGuard: the topics, the blocked services and the rules for the appliances, the work network and the media VM were not checked: ./scripts/adguard-filters.sh --check says why"
       fi
       # Its look, under the names of the release it runs, which make adguard
       # writes again after an update (scripts/adguard-setup.sh). The settings

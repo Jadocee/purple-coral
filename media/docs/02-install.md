@@ -29,12 +29,15 @@ there. The gateway ships its VMs' addresses empty, and while this one is empty
 it routes nothing here and watches none of it (the gateway's
 docs/08-proxmox.md, section 13). Once it is set, `media`, `qbit`, `prowlarr`,
 `sonarr` and `radarr` are routed to `VM_MEDIA_HOST`, and AdGuard's
-`*.${DOMAIN}` rewrite already sends every name to the Pi. The optional
-services have routes of their own in the gateway's
-`config/templates/traefik/dynamic/media.yaml.tmpl`, and a route whose service
-is not running answers 502. `DOMAIN` is the gateway's private zone: none of
-these names resolve off the LAN or the tunnel, and none is published. From
-outside the house, connect WireGuard first.
+`*.${DOMAIN}` rewrite already sends every name to the Pi. AdGuard also
+answers this VM, and no other device, `api.mullvad.net`, which the
+household's lists refuse and the `vpn` step asks (the gateway's
+docs/decisions.md, The media VM resolves the names its own scripts call).
+The optional services have routes of their own in the gateway's
+`config/templates/traefik/dynamic/media.yaml.tmpl`, and a route whose
+service is not running answers 502. `DOMAIN` is the gateway's private zone:
+none of these names resolve off the LAN or the tunnel, and none is
+published. From outside the house, connect WireGuard first.
 
 Check that the shared values agree. `VM_MEDIA_HOST`, `PI_LAN_IP`,
 `ADMIN_SUBNET` and `DOMAIN` carry the same names in both directories' `.env`
@@ -153,7 +156,7 @@ make setup
 | `packages` | root | every package the VM runs outside its containers, Podman's among them, at or above its floor in `../tools/host-packages.txt`. It refuses a release other than Debian 13 (trixie) and a VM that still has Docker's engine, and runs again at each `make reload` |
 | `preflight` | you | the tools, and that `LAN_IF` really holds `VM_MEDIA_HOST`, then `/dev/net/tun` |
 | `env` | you | generates every empty secret, or adopts the one an app already holds: an \*arr's, qBittorrent's or SABnzbd's from its configuration. It derives each sign-in secret that is empty from `SSO_SEED` (section 2), asking for the seed on a terminal while `.env` holds none. It never replaces one bound to existing state |
-| `vpn` | you | with `VPN_SERVICE_PROVIDER=mullvad` and no `WIREGUARD_PRIVATE_KEY`, a key made here by openssl, its public half registered through Mullvad's API as one of the account's devices, and the key with the device's IPv4 address written to `.env`. It asks for the account number on a terminal, or reads `MULLVAD_ACCOUNT` from the environment, and keeps it nowhere. A key already in `.env` is left alone. Then it fails a `SERVER_COUNTRIES` or `SERVER_CITIES` where Mullvad has no WireGuard relay, or none of its own while `OWNED_ONLY` is on, and a `WIREGUARD_ENDPOINT_PORT` its relays do not answer on, and notes when Mullvad's lists do not load |
+| `vpn` | you | with `VPN_SERVICE_PROVIDER=mullvad` and no `WIREGUARD_PRIVATE_KEY`, a key made here by openssl, its public half registered through Mullvad's API as one of the account's devices, and the key with the device's IPv4 address written to `.env`. It asks for the account number on a terminal, or reads `MULLVAD_ACCOUNT` from the environment, and keeps it nowhere. A key already in `.env` is left alone. Then it fails a `SERVER_COUNTRIES` or `SERVER_CITIES` where Mullvad has no WireGuard relay, or none of its own while `OWNED_ONLY` is on, and a `WIREGUARD_ENDPOINT_PORT` its relays do not answer on, and notes when Mullvad's lists do not load. While AdGuard answers Mullvad's API with `0.0.0.0`, it says that the gateway's `VM_MEDIA_HOST` is not set to this VM (section 2) |
 | `validate` | you | `scripts/validate.sh --install`, the same gate as `make validate`, printing only what fails |
 | `storage` | root | the library disk, `MEDIA_DISK`, by default the one `proxmox-vm.sh --data-disk` attached: a blank disk partitioned and formatted, one already holding a filesystem labelled `media` taken as it is, and anything else refused untouched. Both are mounted by label from `/etc/fstab`, media at `DATA_ROOT` and backup at `BACKUP_DEST`'s parent. With no such disk it says so, and both stay on the VM's own disk (docs/01-proxmox.md, section 2) |
 | `gpu` | root | the card passed through, `GPU`, found and written to `.env` when empty: for NVIDIA's, Debian's 550 driver built by DKMS, nouveau kept off it, NVIDIA's container toolkit at `../tools/host-packages.txt`'s pin and its `nvidia-cdi-refresh`, which writes the card's spec for Podman at each boot. For Intel's or AMD's, the firmware and the render node. Then the card's file in `COMPOSE_FILE`, or none with no card (docs/01-proxmox.md, section 3) |

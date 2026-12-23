@@ -1265,6 +1265,33 @@ were set, with `ADGUARD_BLOCK=ps5_updates`, and the operator's own rules held
   (docs/decisions.md, The Quest is refused Meta's shared CDN), on the Pi, or
   through the standby sync.
 
+### The media VM's rules (2026-12-23)
+
+AdGuard Home v1.0.3 at its pinned digest, holding the default set's twenty
+lists as copies fetched that day, 1,895,015 rules with AdGuard's own DNS
+filter, and none of the operator's rules.
+
+- `check_host` answered 114 of 116 public names the estate reaches, those its
+  files name and those its images and apps call. It refused two, both by
+  HaGeZi's DoH/VPN/TOR/Proxy Bypass list's `||mullvad.net^`:
+  `api.mullvad.net`, which `mullvad.sh` asks, and `am.i.mullvad.net`, which
+  nothing here asks.
+- `adguard-filters.sh --rules` with `VM_MEDIA_HOST` set wrote the media VM's
+  block and reported every other kind as none. `check_host` then answered
+  `api.mullvad.net` and `probe.api.mullvad.net` for that address by its
+  exception, still refused both to another address and to no client, and
+  still refused `mullvad.net` itself to the VM. A second run changed nothing,
+  and `--check` passed.
+- With the block deleted, `--check` failed and named `make reload`.
+  `VM_MEDIA_HOST=media.lan` was refused as no IPv4 address, and emptied, the
+  block was removed.
+- Podman's bridge showed AdGuard every container at its gateway's address, so
+  for the run on the wire `VM_MEDIA_HOST` named that address. A container
+  resolving through AdGuard got `0.0.0.0` and `::` for `api.mullvad.net`
+  without the block, and no refusal with it (docs/records.md of the media VM,
+  Mullvad's device).
+- Not run: on the Pi, through the standby sync, or against Mullvad's API.
+
 ### The Proxmox host's script (2026-12-22)
 
 `tests/proxmox-host.sh` ran `scripts/proxmox-host.sh` in a Debian 13 container

@@ -9777,9 +9777,11 @@ fi
 
 # The devices' rules, the robot vacuum's (docs/09-iot.md §8.3), the
 # television's (§6) and the Meta Quest's (docs/decisions.md, The Quest is
-# refused Meta's shared CDN), asked of adguard-filters.sh as make reload asks
-# it, which refuses a vacuum.txt, tv.txt or quest.txt it cannot write rules
-# from and an address that is not four plain numbers. Where each address may
+# refused Meta's shared CDN), and the media VM's (The media VM resolves the
+# names its own scripts call), asked of adguard-filters.sh as make reload asks
+# it, which refuses a vacuum.txt, tv.txt, quest.txt or media.txt it cannot
+# write rules from and an address that is not four plain numbers. The media
+# VM's address is judged with the other VMs', above. Where each address may
 # be is judged here: on LAN_SUBNET or IOT_SUBNET, where AdGuard meets the
 # device by its own address, and at none of the estate's own, whose lookups
 # the rules would cut. Inside ADMIN_SUBNET the device would pass admin-only
@@ -9874,6 +9876,13 @@ if (( rules_written == 1 )); then
     while IFS= read -r line; do
       [[ -n "${line}" ]] && bad "${line#FAIL }"
     done <<<"${placed}"
+  fi
+  if [[ -z "${VM_MEDIA_HOST:-}" ]]; then
+    pass "the media VM's names in config/static/adguard/media.txt are well formed, and no rules are written while VM_MEDIA_HOST is empty"
+  else
+    kept="$(awk -v s="\$client=${VM_MEDIA_HOST},important" 'substr($0, 1, 4) == "@@||" && substr($0, length($0) - length(s) + 1) == s' <<<"${vacuum_rules}" | grep -c .)"
+    if [[ "${kept}" == 1 ]]; then media_said="name of media.txt and those under it"; else media_said="names of media.txt and those under them"; fi
+    pass "the media VM's rules are written for VM_MEDIA_HOST ${VM_MEDIA_HOST}, which resolves the ${kept} ${media_said}, whatever the household's lists say"
   fi
 fi
 
