@@ -11,6 +11,9 @@
 #   STACK_RENDERED  1 where a one-shot of the stacks renders configuration
 #                   into directories under one named rendered, which units
 #                   bind read-only and read as they start
+#   STACK_STATIC    1 where units bind files read-only from the directory's
+#                   own config/static and read them as they start, and no
+#                   other step follows them
 # and ROOT, the directory's own path. Sourced, never executed.
 
 STACK_TOOLS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -267,11 +270,17 @@ stack_conf() {
 # step writes, which the container reads as it starts. With STACK_RENDERED,
 # a render it binds read-only from a directory named rendered counts too:
 # the one-shot writes it at each up, keeping a file whose content has not
-# changed, so its time is that of its last change. No unit names those
+# changed, so its time is that of its last change. With STACK_STATIC, so
+# does a file it binds read-only from the directory's own config/static,
+# which a git pull writes only when its content changes. No unit names those
 # files' contents, so no change to one shows in its unit.
 stack_stale() {
-  local since s started image ran src newest
+  local since s started image ran src newest static=""
   since="$(stat -c %Y "$(stack_conf)" 2>/dev/null)" || since=0
+  # The units name a bind's source by its real path (tools/quadlet.py).
+  if [[ "${STACK_STATIC:-0}" == 1 ]]; then
+    static="$(cd "${ROOT}/config/static" 2>/dev/null && pwd -P)/" || static=""
+  fi
   while IFS= read -r s; do
     [[ "$(pm_ctl is-active "${s}.service" 2>/dev/null)" == active ]] || continue
     ran="$(pm inspect -f '{{.Image}}' "${s}" 2>/dev/null)" || continue
@@ -300,8 +309,9 @@ stack_stale() {
         printf '%s\n' "${s}"
         break
       fi
-    done < <(awk -F'[=:]' -v rendered="${STACK_RENDERED:-0}" '$1 == "Volume" && $NF ~ /(^|,)ro(,|$)/ &&
-               ($2 ~ /^\/etc\/selfhost-/ || (rendered == 1 && $2 ~ /\/rendered\/[^\/]+\/?$/)) {print $2}' \
+    done < <(awk -F'[=:]' -v rendered="${STACK_RENDERED:-0}" -v static="${static}" '$1 == "Volume" &&
+               $NF ~ /(^|,)ro(,|$)/ && ($2 ~ /^\/etc\/selfhost-/ ||
+               (rendered == 1 && $2 ~ /\/rendered\/[^\/]+\/?$/) || (static != "" && index($2, static) == 1)) {print $2}' \
                "$(stack_unit_dir)/${s}.container")
   done < <(stack_services)
   return 0
