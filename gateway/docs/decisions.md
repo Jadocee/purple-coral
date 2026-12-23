@@ -347,6 +347,31 @@ flow is gone. Cloudflare refuses a sender outside `EMAIL_ALIAS_DOMAIN` with
 puts the routing token in Authentik's worker. Turning the activity log's copies
 back on keeps every reset link in Cloudflare's dashboard.
 
+### Rejected: addy.io run here (2026-12-23)
+
+addy.io's server is open source and can be self-hosted. It is not run here.
+
+**Why.** It is a mail server: Postfix receiving from the internet on port 25,
+with the domain's MX records at the WAN address. Nothing is public but
+WireGuard, and many residential connections block port 25 both ways. Its
+replies from an alias would leave a residential address with no reverse DNS of
+the household's, which the large providers refuse or file as spam, so it would
+need a relay as well. Postfix, Rspamd, a database, Redis and the application
+itself would share the Pi with everything else, each with its own upkeep, and
+mail would wait on the Pi's reboots. Cloudflare Email Routing already gives the
+aliases with no port open and nothing to run, and Email Sending gives the one
+sender the estate has, Authentik.
+
+Where replying from an alias is wanted, hosted addy.io or SimpleLogin do it,
+on a domain of its own, since a domain's MX records name one provider and
+`EMAIL_ALIAS_DOMAIN`'s are Cloudflare's.
+
+**What a naive change would break.** Running it here publishes port 25, a
+second public service beside WireGuard. Its MX records on
+`EMAIL_ALIAS_DOMAIN` take the mail from Cloudflare's routing, so every alias
+stops forwarding, `EMAIL_SEND_FROM` among them, where replies to Authentik's
+mail arrive.
+
 ### Rejected: the router's own VPN (2026-10-03)
 
 The ER7206 has a VPN of its own, and it stays off.
