@@ -1292,6 +1292,16 @@ filter, and none of the operator's rules.
   Mullvad's device).
 - Not run: on the Pi, through the standby sync, or against Mullvad's API.
 
+### The relay check in `make smoke` (2026-12-23)
+
+`make smoke`'s judgement of AdGuard's settings ran on AdGuard's answers as
+files, its statistics in the shape of `/control/stats` at v1.0.3
+(`internal/stats/http.go`). With 5,000 queries counted, the router at 2%
+passed. The router at 78% failed, naming `PI_LAN_IP` and docs/05-router.md.
+An address outside the estate at 62% passed the router's line, with a note
+naming it as a likely relay. With 300 queries counted, and with none, it
+wrote no line. Not run: against a live AdGuard, or on the Pi.
+
 ### The Proxmox host's script (2026-12-22)
 
 `tests/proxmox-host.sh` ran `scripts/proxmox-host.sh` in a Debian 13 container
