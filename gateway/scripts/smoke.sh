@@ -336,6 +336,14 @@ elif need dig; then
       bad "AdGuard answers on ${PI_LAN_IP}:53 but has no address for example.com (${dns_status}). Unbound"
       printf '      cannot recurse (the WAN is down, or the clock is too stale for DNSSEC)\n'
     fi
+
+    # That public name can come out of Unbound's cache for an hour after
+    # recursion stops. A name no cache holds cannot (scripts/recursion.sh).
+    if said="$("${ROOT}/scripts/recursion.sh" 2>&1)"; then
+      pass "${said}"
+    else
+      bad "${said}"
+    fi
   fi
 else
   skip "DNS checks: dig is not installed (apt install dnsutils)"

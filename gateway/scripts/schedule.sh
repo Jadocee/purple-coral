@@ -461,6 +461,41 @@ HEALTHTIMER
 systemctl daemon-reload
 systemctl enable --now gateway-health.timer
 
+# Recursion every five minutes, by a name no cache holds (scripts/recursion.sh):
+# Unbound serves what it has cached for an hour after recursion stops, so
+# every other check of a public name stays green while each name not yet
+# asked fails. Its success alone tells Uptime Kuma, whose push monitor is in
+# the gateway group, held through both weekly reboots' windows, and pages
+# once three runs have gone silent. It has no OnFailure=: a WAN outage fails
+# it by design, and the monitor's hold is the one to wait out.
+cat >/etc/systemd/system/gateway-recursion.service <<RECURSION
+[Unit]
+Description=Ask Unbound a name no cache holds, to prove it recurses now
+
+[Service]
+Type=oneshot
+WorkingDirectory=${ROOT}
+ExecStart=${ROOT}/scripts/recursion.sh
+${KUMAPUSH}
+TimeoutStartSec=1min
+RECURSION
+
+cat >/etc/systemd/system/gateway-recursion.timer <<'RECURSIONTIMER'
+[Unit]
+Description=Every five minutes, Unbound's recursion of a name no cache holds
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=5min
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target
+RECURSIONTIMER
+
+systemctl daemon-reload
+systemctl enable --now gateway-recursion.timer
+
 # The off-box copy, guarded on both variables it needs. AGENTS.md §5: the local backup
 # survives a bad upgrade but not the SD card, and the drill verifies what is
 # there rather than where it is. Its own unit rather than a step inside
@@ -911,6 +946,7 @@ Installed:
   /etc/logrotate.d/gateway-traefik      daily, 7 generations
   gateway-smoke.timer                   daily at 07:30, --strict
   gateway-health.timer                  every 5 minutes: disks, memory, PIDs, temperature (HEALTH_*)
+  gateway-recursion.timer               every 5 minutes: Unbound's recursion of a name no cache holds
   gateway-log-prune.timer               archive kept ${LOG_RETENTION_DAYS} days
   gateway-crowdsec-summary.timer        every 2 minutes, for the admin dashboard's Security group
   gateway-hardware-summary.timer        every 2 minutes, for the admin dashboard's Hardware group

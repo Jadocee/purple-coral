@@ -139,12 +139,24 @@ monitors:
     hostname: auth.${DOMAIN}
     server: ${PI_LAN_IP}
     expect: ${PI_LAN_IP}
+  # A public name through AdGuard and Unbound, which Unbound's cache answers
+  # for up to an hour after recursion stops: AdGuard's upstream, not the WAN.
   dns-recursion:
-    name: DNS, recursion through Unbound
+    name: DNS, a public name through AdGuard
     group: gateway
     type: dns
     hostname: example.com
     server: ${PI_LAN_IP}
+  # Recursion now, by a name no cache holds, asked of Unbound every five
+  # minutes by gateway-recursion.timer (scripts/recursion.sh), whose success
+  # alone reports here. Three runs silent, past a blip, is down. In this
+  # group, so the router's and the Pi's weekly reboots hold it.
+  dns-fresh:
+    name: DNS, recursion of a name no cache holds
+    group: gateway
+    type: push
+    job: gateway-recursion
+    interval: 1200
   wg-easy:
     name: wg-easy
     group: gateway

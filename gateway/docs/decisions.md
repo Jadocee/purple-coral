@@ -1443,6 +1443,76 @@ silence the socket-buffer warnings hands the resolver the network stack.
 Re-adding `root-hints:` points at a file the compiled-in hints make unnecessary.
 Returning to mvance restores an image that cannot run on arm64.
 
+### Unbound tries a silent server again, and asks without 0x20 (2026-12-23)
+
+`unbound.conf`, here and in the standby's copy, sets `infra-keep-probing: yes`
+and `use-caps-for-id: no`.
+
+**Why.** While the WAN is down every nameserver goes silent, and Unbound's
+infrastructure cache doubles each one's timeout until it is marked down. A
+server marked down is not asked again until its entry expires,
+`infra-host-ttl`, 900 s, after it was made, unless `infra-keep-probing` lets a
+probe through once its backoff has passed (`services/cache/infra.c` at
+1.26.3). Without it, names not yet cached fail for up to a quarter of an hour
+after the WAN returns, and the router reboots every week. Behind a stand-in
+root that stopped answering for 431 s, Unbound with the setting answered new
+names the moment it answered again, and without it 446 s later
+(docs/records.md, Unbound's recursion).
+
+Unbound's manual calls `use-caps-for-id` an experimental draft, off by
+default. It randomises the case of each question and wants that case echoed.
+An authority that answers in lower case, as some load balancers do, sends
+Unbound to its fallback, which asks every server, and two answers that differ
+fail the name with SERVFAIL. Behind a stand-in that lower-cased its answers
+and picked one of four addresses, ten names of ten failed with it on and
+resolved with it off. Source ports and query IDs stay random, and DNSSEC
+validates what a signed zone answers.
+
+**What it costs.** A server that is truly down is probed again each time its
+backoff passes, two minutes at most, rather than left alone for fifteen. An
+unsigned zone's answers lose the few bits of guard against forgery that the
+case of their letters added.
+
+**What a naive change would break.** Turning `use-caps-for-id` back on fails
+names whose authority does not echo case and varies its answers, now and then
+and per name, and `caps-exempt` lists only the ones already known. Removing
+`infra-keep-probing` brings back a quarter of an hour of SERVFAIL for new
+names after each outage, which the cache hides by answering the names already
+asked (Recursion is proved by a name no cache holds, below). The standby's
+`gateway.conf` must stay a copy of this file, which `make validate` compares.
+
+### Recursion is proved by a name no cache holds (2026-12-23)
+
+`gateway-recursion.timer` runs `scripts/recursion.sh` every five minutes, and
+`make smoke` runs it too. It asks Unbound at `172.28.1.53` for a random label
+under `${DOMAIN}` and passes on NOERROR or NXDOMAIN. Each success reports to
+Uptime Kuma's push monitor *DNS, recursion of a name no cache holds*, in the
+gateway group, which is down once 1200 s pass silent. The monitor that asks
+`example.com` through AdGuard is named *DNS, a public name through AdGuard*.
+
+**Why.** Unbound keeps an answer `cache-min-ttl`, 300 s, at least, and with
+`serve-expired` hands it out for `serve-expired-ttl`, 3600 s, more. So
+`example.com` resolves for up to an hour after recursion stops, as does every
+name the household asked in that hour, while each new one fails. Behind a
+stand-in root that stopped answering, a name asked before the outage answered
+throughout it from the cache, served expired with a TTL of 30 once its 300 s
+had run, and 33 names of 33 asked during it failed. A random label is in no
+cache, so only recursion can answer it. Under `${DOMAIN}` it goes only to the
+root, the registry and the domain's own nameservers, and qname-minimisation
+shows the first two no more than the zone. Unbound is asked directly, since
+AdGuard answers `*.${DOMAIN}` with its rewrite.
+
+The unit has no `OnFailure=`, since a WAN outage fails it by design. The push
+monitor's group is held through the router's and the Pi's weekly reboots, so a
+reboot pages nobody, while recursion down for twenty minutes does.
+
+**What a naive change would break.** A fixed name, public or under
+`${DOMAIN}`, is cached after the first run and proves nothing for the next
+hour. Asking through AdGuard meets its rewrite. A probe in keepalived's
+`dns-health.sh` would move `${DNS_VIP}` at every WAN outage, which both nodes
+share. The shared unit sandbox refuses the `podman exec` that reports to Uptime
+Kuma, so the unit runs without it, as `gateway-health.service` does.
+
 ### The containers resolve through `1.1.1.1`, then `9.9.9.9` (2026-11-27)
 
 The gateway's containers resolve through `1.1.1.1`, then `9.9.9.9`, with

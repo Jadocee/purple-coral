@@ -490,6 +490,14 @@ crossed, then reminds hourly. Each success tells Uptime Kuma's push monitor,
 which pages when twenty minutes pass silent. On 8 GB, with 2 GB kept for
 Authentik, the minimum it states, memory is the one to watch.
 
+`gateway-recursion.timer` runs `scripts/recursion.sh` every five minutes. It
+asks Unbound for a random name under `${DOMAIN}`, which no cache holds, and
+each answer tells Uptime Kuma's push monitor, which pages when twenty minutes
+pass silent. Unbound's cache answers names already asked for an hour after
+recursion stops, so this is the check that sees it stop. A WAN outage fails
+it by design, so it alerts through Uptime Kuma alone, held through the weekly
+reboots (docs/decisions.md, Recursion is proved by a name no cache holds).
+
 The daily `gateway-smoke.timer` runs it with `--strict`, where a check that
 could not run is a failure. Unset `ADGUARD_*` or `STANDBY_ADGUARD_*` is a
 choice rather than a check that could not run, so it is reported as a note and

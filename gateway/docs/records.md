@@ -2397,6 +2397,30 @@ capability, logged no error and answered `alive.gw-health`, and the health
 check's lookup returned. It was taken before the three days the estate waits for
 a release. Not run: recursion, which the test host could not reach, or the Pi.
 
+### Unbound's recursion (2026-12-23)
+
+Unbound 1.26.3 at its pinned digest, in pairs: one with `unbound.conf` as it
+was, one as it is, each with root hints naming a stand-in that answered for
+the root and a zone `lab.` under it. The validator was off, since the
+stand-in signs nothing, and `drill` asked each from inside its container.
+
+- 0x20. The stand-in answered names under `lb.lab` with one of four addresses
+  at random and the question lower-cased, as a load balancer that ignores
+  case does. Of ten new names, the old file gave SERVFAIL for all ten and the
+  new one an address for each.
+- An outage. With one name warmed in the cache, the stand-in stopped
+  answering for 431 s. Both failed each of the 33 new names asked during it,
+  with SERVFAIL or no answer, and both answered the warmed name throughout,
+  from the cache, served expired with a TTL of 30 once its 300 s had run.
+  Once the stand-in answered again, the new file resolved new names at once,
+  and the old one gave SERVFAIL for 446 s more.
+- `scripts/recursion.sh`, pointed at a third Unbound with the new file,
+  passed twice with NOERROR. With the stand-in silent it failed twice after
+  8 s, naming no answer, while the warmed name still answered with a TTL
+  of 280.
+- Not run: on the Pi, against the real root with DNSSEC, or through
+  `gateway-recursion.timer` and its push to Uptime Kuma.
+
 ### PostgreSQL 19 on the Pi (2026-12-09)
 
 19.0 (`sha256:5486f5ec5895`) under Authentik 2026.11.0 in a box, its database
