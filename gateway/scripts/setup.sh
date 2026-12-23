@@ -1062,8 +1062,8 @@ done
 
 if [[ ${RELOAD} -eq 1 ]]; then
   echo "Applying .env to the running install. The env and preflight steps belong to an"
-  echo "install and are left out, and the filters step writes the rules for the vacuum"
-  echo "and the work network alone."
+  echo "install and are left out, and the filters step writes the topics and the rules"
+  echo "alone, leaving the blocklists as they are."
 fi
 status=0
 
