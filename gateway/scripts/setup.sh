@@ -998,13 +998,15 @@ step_adguard() {
 # A reload leaves the blocklists as the operator keeps them and applies only
 # what follows .env: the topics' lists and rules and the blocked services, from
 # ADGUARD_BLOCK (docs/decisions.md, The household's blocked topics follow
-# .env), and the rules for the vacuum, the television, the Quest and the work
-# network, from IOT_VACUUM_HOST, TV_HOST, QUEST_HOST and WORK_SUBNET
-# (docs/09-iot.md §6 and §8.3, docs/decisions.md, The Quest is refused Meta's
-# shared CDN, docs/10-work-devices.md §7).
+# .env), and the rules for the vacuum, the television, the Quest, the work
+# network and the media VM, from IOT_VACUUM_HOST, TV_HOST, QUEST_HOST,
+# WORK_SUBNET and VM_MEDIA_HOST (docs/09-iot.md §6 and §8.3,
+# docs/decisions.md, The Quest is refused Meta's shared CDN,
+# docs/10-work-devices.md §7, docs/decisions.md, The media VM resolves the
+# names its own scripts call).
 step_filters() {
-  local args=() what="blocklists, topics and the rules for the vacuum, the television, the Quest and the work network"
-  [[ ${RELOAD} -eq 1 ]] && args=(--rules) what="topics and the rules for the vacuum, the television, the Quest and the work network"
+  local args=() what="blocklists, topics and the rules for the vacuum, the television, the Quest, the work network and the media VM"
+  [[ ${RELOAD} -eq 1 ]] && args=(--rules) what="topics and the rules for the vacuum, the television, the Quest, the work network and the media VM"
   if [[ ! -f .env ]] || ! grep -qE '^[[:space:]]*ADGUARD_USER=.' .env; then
     skip "AdGuard's account is not in .env: run 'make adguard-filters' once it is"
     return 0
