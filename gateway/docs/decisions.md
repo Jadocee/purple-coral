@@ -238,8 +238,8 @@ leak names its source and costs one address. A mail server here would need port
 25 and an MX record at the WAN, which Nothing is public but WireGuard rules out,
 and mail from a residential address is widely refused. The zones are already on
 Cloudflare, and Email Routing forwards without storing, at no cost. SimpleLogin
-and addy.io forward too, and also reply from an alias, but for a fee and with a
-third party holding the routing. Replying was not asked for.
+forwards too, and also replies from an alias, but for a fee and with a third
+party holding the routing. Replying was not asked for.
 
 A burnt alias keeps a rule that drops. Cloudflare discards the message and the
 address still looks valid, which its documentation gives as the action's

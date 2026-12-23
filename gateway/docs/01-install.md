@@ -2127,7 +2127,7 @@ it reaches the Pi, which keeps the routing to `.env` through
 `../tools/email-aliases.py` (docs/decisions.md, Email aliases forward through
 Cloudflare Email Routing). It forwards and never sends: a reply goes from the
 mailbox's own address. Where the household needs to reply from an alias,
-SimpleLogin and addy.io do that as a paid service, outside this repository.
+SimpleLogin does that as a paid service, outside this repository.
 
 1. Choose the domain: a zone of its own on the Cloudflare account, such as
    `DOMAIN`'s or `WG_HOST`'s, that takes no mail elsewhere, since its MX records
