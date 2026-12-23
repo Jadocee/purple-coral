@@ -219,7 +219,7 @@ done
 # began with. That is the copy this backup means to take. 2 is a failure.
 # PrivateBin writes each paste once, and changedetection.io replaces each of
 # its JSON files by renaming a whole new file over it (save_json_atomic,
-# store/file_saving_datastore.py, and login_sessions.py at 0.71.4), so
+# store/file_saving_datastore.py, and login_sessions.py at 0.71.5), so
 # neither is read half-written.
 tar_rc=0
 tar -C "${CONFIG_ROOT}" "${tar_excludes[@]}" \

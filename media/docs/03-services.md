@@ -410,7 +410,9 @@ Lidarr's, so Jellyfin plays both.
   route has no forward auth, as Jellyfin's has none, so Aurral's own apps
   and Subsonic players reach it with Aurral's credentials.
 - **What it reaches.** The internet, from `media_direct`, for the artist and
-  album data its discovery reads. Authentik on the Pi's 443, from its fixed
+  album data its discovery reads. Its covers come through caa.aurral.org, a
+  cache its author runs in front of the Cover Art Archive, for the server and
+  the browser alike, and from coverartarchive.org when that fails. Authentik on the Pi's 443, from its fixed
   `172.30.1.97`. The stack's services by name on `media_apps`. Not
   aurral.org's accounts, whose relay would reach Aurral past the gateway:
   `make aurral` turns them off. Its API answers a page from

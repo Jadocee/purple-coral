@@ -4410,7 +4410,7 @@ pinned to the Pi, and the firewall lets qui's fixed `172.30.2.76` on
 password of its own, as Jellyfin and Homarr do. The client admits
 `gateway-admins` alone, those who pass `qbit.${DOMAIN}`'s forward auth, and
 qui keeps one account, so nothing else decides who signs in. The password
-form only hides (`internal/api/handlers/oidc.go`, `auth.go` at v1.39.0), so
+form only hides (`internal/api/handlers/oidc.go`, `auth.go` at v1.40.0), so
 `make downloads` still signs in with the password, and hiding it costs
 nothing: every way to qui passes forward auth first, which needs Authentik
 anyway.
@@ -4427,7 +4427,7 @@ fall to whichever container took it.
 
 ### Aurral, the household's music app, with the `aurral` profile (2026-12-08)
 
-Aurral 3.4.1 serves `music.${DOMAIN}` on `chain-internal`, built here from
+Aurral 3.5.2 serves `music.${DOMAIN}` on `chain-internal`, built here from
 upstream's image pinned by tag and digest. It runs as `PUID` with no
 capability on a read-only root, `/tmp` a tmpfs, on `media_direct` at
 `172.30.1.97` and `media_apps` at `172.30.3.21`. Of `DATA_ROOT` it sees its
@@ -4447,7 +4447,7 @@ discovery reads and, from a fixed address, the Pi's 443 for Authentik. What
 Lidarr files, Aurral plays and never rewrites. `/config` holds every
 integration's key, so the folder browser stays out of it. Unset,
 `TRUST_PROXY` trusts every private address
-(`backend/middleware/clientAddress.ts` at v3.4.1), and the address it
+(`backend/middleware/clientAddress.ts` at v3.5.2), and the address it
 settles on is the one Aurral's limits count, on sign-in and on every
 request, the Subsonic API's included, and its sessions record. Every request
 from the Pi, Traefik's and its containers' alike, arrives from `PI_LAN_IP`,
@@ -4471,7 +4471,7 @@ on `PATH`. `make smoke` fails a running Aurral that holds it.
 
 **Why.** For a listen link with files, a friend's grant or a lounge, Aurral
 starts a Cloudflare quick tunnel to its own port
-(`backend/services/shareLinks/tunnel.ts` at v3.4.1). That reaches Aurral
+(`backend/services/shareLinks/tunnel.ts` at v3.5.2). That reaches Aurral
 from the internet past the gateway, its sign-in and its LAN rule, and no
 setting turns it off. Without the program, Aurral marks the tunnel
 unavailable and runs on (section 8). The estate's docs/upstream.md holds the
@@ -4494,8 +4494,8 @@ fails a running Aurral without it.
 **Why.** Aurral allows ten failed sign-ins a quarter hour at
 `/api/auth/login`, but its Subsonic API answers a wrong password with 200
 and the error in the body, under no limit but its 5000 requests a quarter
-hour from one address (`backend/routes/subsonic.ts` and `backend/app.ts`
-at v3.4.1). That was 20,000 guesses an hour from one address inside
+hour from one address (`backend/routes/subsonic.ts`, `backend/app.ts` and
+`backend/middleware/rateLimit.ts` at v3.5.2). That was 20,000 guesses an hour from one address inside
 `chain-internal`, and CrowdSec cannot see a 200, nor `aurral-subsonic`,
 which writes no access log so that no password in a query is kept. A
 limit at Traefik sized to a player's bursts of covers would allow nearly
@@ -4529,7 +4529,7 @@ validate` holds the refusal.
 whoever completes it first and links Aurral to an aurral.org account, and
 its folder browser answers anyone (`backend/routes/onboarding.ts`,
 `backend/middleware/guards.ts` and `backend/routes/filesystem.ts` at
-v3.4.1). Done first, it is offered to no one. A password in the one-off's
+v3.5.2). Done first, it is offered to no one. A password in the one-off's
 arguments or environment would show in inspect, and on its standard input it
 does not. The gateway's refusal covers a database reset and started outside
 these commands.
@@ -4590,7 +4590,7 @@ revoked alone.
 
 **Why.** Aurral lets one origin besides its own call its API from a browser
 with credentials, music.aurral.org, its hosted player, unless told otherwise
-(`backend/middleware/security.ts` at v3.4.1). A page there, or anything
+(`backend/middleware/security.ts` at v3.5.2). A page there, or anything
 served as it, would act with a household member's session. Run, a preflight
 from music.aurral.org was refused and one from `music.${DOMAIN}` allowed
 (section 8).
@@ -4613,12 +4613,12 @@ form stays. The firewall lets Aurral's fixed `172.30.1.97` on
 
 **Why.** One Authentik session, second factor and all, opens Aurral, and the
 groups, read again at each sign-in, decide who listens and who administers
-(`backend/services/oidcAuth.ts` at v3.4.1). Aurral names an account by
+(`backend/services/oidcAuth.ts` at v3.5.2). Aurral names an account by
 `preferred_username` and needs no address, so no e-mail scope. The password
 form keeps `AURRAL_ADMIN_USER` able to sign in while Authentik is down.
 Without the secret Aurral keeps that account alone, so the VM needs nothing
 from the gateway to start. Aurral hands its front end `OIDC_LOGOUT_URL`
-while OpenID is on (`backend/services/oidcAuth.ts` at v3.4.1), and signing
+while OpenID is on (`backend/services/oidcAuth.ts` at v3.5.2), and signing
 out ends Aurral's session, then opens that page. Authentik says the member
 has left Aurral and offers to end the PurpleCoral session as well, so a
 shared device need not stay signed in to everything (section 8).
@@ -4650,7 +4650,7 @@ in each. Removing the folder from the library by hand: the next
 
 ### Audiobookshelf, the household's audiobook and ebook app, with the `audiobooks` profile (2026-12-22)
 
-Audiobookshelf 3.0.0 serves `audiobooks.${DOMAIN}` on `chain-internal`,
+Audiobookshelf 3.0.1 serves `audiobooks.${DOMAIN}` on `chain-internal`,
 built here from upstream's image pinned by tag and digest. It runs as `PUID`
 with no capability on a read-only root, `/tmp` and its web client's cache
 on tmpfs, on `media_direct` alone at `172.30.1.98`. Of `DATA_ROOT` it sees
@@ -4674,7 +4674,7 @@ Pi, so no `extra_hosts` line pins it. It calls nothing on `media_apps` and
 nothing there calls it, so it joins no other network, and Homarr, which
 cannot reach it, shows its tile with no status dot while Uptime Kuma on the
 Pi watches it. Each of those variables loosens what `server/Server.js` and
-`server/auth/` hold by default at v3.0.0: its API answering pages on any
+`server/auth/` hold by default at v3.0.1: its API answering pages on any
 origin with a session, a podcast or cover address reaching the LAN past its
 filter of private addresses, its tokens signed with a key in `.env` and the
 units rather than its database alone, each file handed to an nginx the
@@ -4699,7 +4699,7 @@ running Audiobookshelf whose home leads elsewhere than `/login`.
 
 **Why.** At every start, upstream's image rewrites its web client's build
 in place for `ROUTER_BASE_PATH`, by default `/audiobookshelf`, writing in
-`/app/client-react` (`scripts/rewriteBuildBasePath.mjs` there at v3.0.0).
+`/app/client-react` (`scripts/rewriteBuildBasePath.mjs` there at v3.0.1).
 On a read-only root that write stops the server. The route is a host of its
 own, so the client belongs at its root, and done once at build, the start
 writes nothing.
@@ -4726,7 +4726,7 @@ requires the password, of 16 characters or more. The gateway refuses
 **Why.** While no root account exists, `/init` makes one for whoever asks,
 with the password sent, an empty one included, and `/status` tells anyone
 where its configuration and metadata are kept (`server/Server.js` at
-v3.0.0). Made first, it is offered to no one. A password in the one-off's
+v3.0.1). Made first, it is offered to no one. A password in the one-off's
 arguments or environment would show in inspect, and on its standard input
 it does not. The gateway's refusal covers a database reset and started
 outside these commands.
@@ -4756,11 +4756,11 @@ so a person joins Audiobookshelf by joining a group, not by an account made
 in it. Audiobookshelf builds its OpenID client once and keeps it until
 OpenID is turned off, so a new secret or endpoint saved while OpenID stays
 on is stored and not used until a restart (`server/auth/OidcAuthStrategy.js`
-at v3.0.0). Turning it off and on makes it read them at once. It names each
+at v3.0.1). Turning it off and on makes it read them at once. It names each
 account Authentik makes after `preferred_username`, which the gateway's
 profile scope gives as `sso-<username>`, without asking whether the name is
 free, and its form finds an account by name in any case
-(`server/models/User.js` at v3.0.0). A root account named `sso-` anything
+(`server/models/User.js` at v3.0.1). A root account named `sso-` anything
 could so share its name with an invitee's, and the form find the invitee's,
 which has no password, in the root's place. The form stays as the way in
 while Authentik is down and for `AUDIOBOOKSHELF_ADMIN_USER`, the account

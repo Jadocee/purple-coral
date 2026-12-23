@@ -336,6 +336,14 @@ elif need dig; then
       bad "AdGuard answers on ${PI_LAN_IP}:53 but has no address for example.com (${dns_status}). Unbound"
       printf '      cannot recurse (the WAN is down, or the clock is too stale for DNSSEC)\n'
     fi
+
+    # That public name can come out of Unbound's cache for an hour after
+    # recursion stops. A name no cache holds cannot (scripts/recursion.sh).
+    if said="$("${ROOT}/scripts/recursion.sh" 2>&1)"; then
+      pass "${said}"
+    else
+      bad "${said}"
+    fi
   fi
 else
   skip "DNS checks: dig is not installed (apt install dnsutils)"
@@ -678,7 +686,7 @@ else
     agh_user="${ADGUARD_USER//\\/\\\\}"; agh_user="${agh_user//\"/\\\"}"
     agh_pass="${ADGUARD_PASSWORD//\\/\\\\}"; agh_pass="${agh_pass//\"/\\\"}"
     agh_failed=""
-    for ep in dns_info filtering/status rewrite/settings querylog/config stats/config; do
+    for ep in dns_info filtering/status rewrite/settings querylog/config stats/config stats; do
       agh_code="$(printf 'user = "%s:%s"\n' "${agh_user}" "${agh_pass}" |
                   curl -sS -K - -o "${agh_dir}/${ep//\//_}.json" -w '%{http_code}' --max-time 10 \
                     "http://${agh_ip}:3000/control/${ep}" 2>/dev/null)"
@@ -691,7 +699,9 @@ else
       bad "could not read AdGuard's settings: ${agh_failed}. 401 means ADGUARD_USER/ADGUARD_PASSWORD"
       printf '      no longer match its account, 000 that nothing answered on %s:3000\n' "${agh_ip}"
     else
-      verdict="$(FAILOVER="${FAILOVER}" python3 - "${agh_dir}" "${DOMAIN}" 2>&1 <<'AGHPY'
+      verdict="$(FAILOVER="${FAILOVER}" ROUTER_IP="${ROUTER_IP:-}" \
+                 ESTATE_HOSTS="${PI_LAN_IP:-} ${STANDBY_LAN_IP:-} ${PROXMOX_HOST:-} ${VM_MEDIA_HOST:-} ${VM_APPS_HOST:-} ${VM_PERSONAL_HOST:-} ${VM_RENOVATE_HOST:-}" \
+                 python3 - "${agh_dir}" "${DOMAIN}" 2>&1 <<'AGHPY'
 import json, os, sys
 
 where, domain = sys.argv[1], sys.argv[2].lower()
@@ -702,8 +712,9 @@ def load(name):
         return json.load(fh)
 
 try:
-    dns, filtering, rewrites, querylog, stats = (
-        load(n) for n in ("dns_info", "filtering_status", "rewrite_settings", "querylog_config", "stats_config"))
+    dns, filtering, rewrites, querylog, stats, counts = (
+        load(n) for n in ("dns_info", "filtering_status", "rewrite_settings", "querylog_config", "stats_config",
+                          "stats"))
 except (OSError, ValueError) as exc:
     sys.exit("could not parse AdGuard's answers: %s" % exc)
 
@@ -744,6 +755,34 @@ for label, does, doesnt, cfg in (("the query log", "ignores", "does not ignore",
           "%s %s both probe names" % (label, does),
           "%s %s %s: keepalived's probe lands there every two seconds"
           % (label, doesnt, " or ".join(missing) or "the probe names (ignored_enabled is false)"))
+# A relay: devices handed the router, or an access point, as their resolver
+# ask it, and it asks AdGuard, which then meets one client for them all. The
+# rules for TV_HOST, QUEST_HOST, IOT_VACUUM_HOST and VM_MEDIA_HOST match
+# nobody, and every device behind it shares one budget of 20 queries a second
+# (docs/05-router.md section 2). The router's own lookups are a sliver of a
+# day's, so a fifth is the household's. Another client above half, not one of
+# the estate's own hosts, is named as a likely relay.
+total = counts.get("num_dns_queries") or 0
+clients = {}
+for row in counts.get("top_clients") or []:
+    if isinstance(row, dict):
+        for ip, n in row.items():
+            clients[str(ip)] = clients.get(str(ip), 0) + (n if isinstance(n, int) else 0)
+router = os.environ.get("ROUTER_IP", "")
+if isinstance(total, int) and total >= 1000:
+    share = clients.get(router, 0) / total if router else 0
+    check(share < 0.2,
+          "the router asked %d%% of AdGuard's counted queries, so devices ask AdGuard themselves" % (share * 100),
+          "the router at %s asked %d%% of AdGuard's counted queries: devices are handed it as their DNS "
+          "server, so AdGuard meets one client for them all, the per-device rules miss them and they share "
+          "its rate limit. Hand out PI_LAN_IP alone (docs/05-router.md section 2)" % (router, share * 100))
+    estate = set(os.environ.get("ESTATE_HOSTS", "").split()) | {router}
+    for ip, n in sorted(clients.items(), key=lambda kv: -kv[1]):
+        if ip not in estate and n / total >= 0.5:
+            print("NOTE %s asked %d%% of AdGuard's counted queries: if it is an access point or a second "
+                  "router relaying DNS, every device behind it is one client to AdGuard (docs/05-router.md "
+                  "section 2)" % (ip, n * 100 / total))
+            break
 print("DONE")
 AGHPY
 )"
@@ -755,6 +794,7 @@ AGHPY
           case "${line}" in
             OK*)   pass "AdGuard: ${line#OK   }" ;;
             FAIL*) bad "AdGuard: ${line#FAIL }" ;;
+            NOTE*) note "AdGuard: ${line#NOTE }" ;;
           esac
         done <<<"${verdict}"
       fi
@@ -762,11 +802,13 @@ AGHPY
       # their lists, rules and the blocked services, with Facebook, Reddit and X
       # resolving unless it names them (docs/decisions.md, The household's
       # blocked topics follow .env), and the rules for the robot vacuum, the
-      # television and the work network, with the work network's client, from
-      # IOT_VACUUM_HOST, TV_HOST, WORK_SUBNET and their names files: held as
-      # those give them, and applied (docs/09-iot.md §6 and §8.3,
-      # docs/10-work-devices.md §7). The topics are always checked, so a check
-      # that says nothing failed.
+      # television, the Quest, the work network and the media VM, with the
+      # work network's client, from IOT_VACUUM_HOST, TV_HOST, QUEST_HOST,
+      # WORK_SUBNET, VM_MEDIA_HOST and their names files: held as those give
+      # them, and applied (docs/09-iot.md §6 and §8.3, docs/decisions.md, The
+      # Quest is refused Meta's shared CDN, The media VM resolves the names its
+      # own scripts call, docs/10-work-devices.md §7). The topics are always
+      # checked, so a check that says nothing failed.
       said=0
       while IFS= read -r line; do
         case "${line}" in
@@ -776,7 +818,7 @@ AGHPY
         esac
       done < <(ADGUARD_URL="http://${agh_ip}:3000" ./scripts/adguard-filters.sh --check 2>/dev/null)
       if [[ ${said} -eq 0 ]]; then
-        bad "AdGuard: the topics, the blocked services and the rules for the appliances and the work network were not checked: ./scripts/adguard-filters.sh --check says why"
+        bad "AdGuard: the topics, the blocked services and the rules for the appliances, the work network and the media VM were not checked: ./scripts/adguard-filters.sh --check says why"
       fi
       # Its look, under the names of the release it runs, which make adguard
       # writes again after an update (scripts/adguard-setup.sh). The settings

@@ -50,7 +50,7 @@ if [[ -z "${key}" || "${key}" == from-your-vpn-provider ]]; then
 fi
 
 MULLVAD_ACCOUNT="${account}" ENV_FILE="${ROOT}/.env" python3 - <<'PY'
-import base64, ipaddress, json, os, re, subprocess, sys, urllib.error, urllib.parse, urllib.request
+import base64, ipaddress, json, os, re, socket, subprocess, sys, urllib.error, urllib.parse, urllib.request
 
 API = "https://api.mullvad.net"
 env = os.environ
@@ -90,6 +90,22 @@ def call(method, path, body=None, token=None, timeout=30):
         return status, json.loads(raw) if raw else None
     except ValueError:
         return status, None
+
+
+def unanswered(e):
+    """Why Mullvad's API did not answer. AdGuard answers a name its lists refuse
+    with 0.0.0.0 and ::, which this VM then fails to reach, so that answer names
+    the Pi's lists as the cause (VM_MEDIA_HOST and media.txt on the gateway)."""
+    try:
+        found = {a[4][0] for a in socket.getaddrinfo(urllib.parse.urlsplit(API).hostname, 443,
+                                                     type=socket.SOCK_STREAM)}
+    except OSError:
+        found = set()
+    if found and found <= {"0.0.0.0", "::"}:
+        return ("AdGuard on the Pi answers api.mullvad.net with 0.0.0.0, as it answers a name its lists "
+                "refuse: set VM_MEDIA_HOST to this VM's address in the gateway's .env and run make reload "
+                "there, which lets this VM alone through")
+    return str(getattr(e, "reason", e))
 
 
 def code(data):
@@ -145,7 +161,7 @@ def register(account):
         if status != 201 or not isinstance(device, dict):
             sys.exit(f"Mullvad did not register the key: HTTP {status} {code(device)}. Nothing was written to .env.")
     except (urllib.error.URLError, OSError) as e:
-        sys.exit(f"Mullvad's API did not answer ({getattr(e, 'reason', e)}). Nothing was written to .env.")
+        sys.exit(f"Mullvad's API did not answer ({unanswered(e)}). Nothing was written to .env.")
     # The key is of use only with the address Mullvad gave it, so a device
     # that cannot be written down is removed again rather than left behind.
     try:
@@ -166,7 +182,7 @@ def relays():
     try:
         status, data = call("GET", "/www/relays/all/", timeout=60)
     except (urllib.error.URLError, OSError) as e:
-        print(f"Mullvad's relay list did not load ({getattr(e, 'reason', e)}), so SERVER_COUNTRIES and SERVER_CITIES went unchecked.")
+        print(f"Mullvad's relay list did not load ({unanswered(e)}), so SERVER_COUNTRIES and SERVER_CITIES went unchecked.")
         return
     if status != 200 or not isinstance(data, list):
         print(f"Mullvad's relay list answered HTTP {status}, so SERVER_COUNTRIES and SERVER_CITIES went unchecked.")
@@ -206,7 +222,8 @@ def port():
         status, data = call("GET", "/app/v1/relays", timeout=60)
         ranges = [(int(lo), int(hi)) for lo, hi in data["wireguard"]["port_ranges"]]
     except (urllib.error.URLError, OSError, KeyError, TypeError, ValueError) as e:
-        print(f"Mullvad's ports did not load ({getattr(e, 'reason', e)}), so WIREGUARD_ENDPOINT_PORT went unchecked.")
+        why = unanswered(e) if isinstance(e, OSError) else str(e)
+        print(f"Mullvad's ports did not load ({why}), so WIREGUARD_ENDPOINT_PORT went unchecked.")
         return
     if not any(lo <= int(wep) <= hi for lo, hi in ranges):
         fail(f"WIREGUARD_ENDPOINT_PORT {wep} is not a port Mullvad's relays answer on: " +

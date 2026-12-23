@@ -286,6 +286,9 @@ unless `table inet standby` is loaded, because AdGuard on a fresh volume would
 serve its setup wizard to the whole LAN. As a user, that check runs `nft`
 through `sudo -n`, so run `sudo -v` first. `FORCE=1` overrides both guards.
 Pins move here first, then on the gateway, while the Pi 4 holds `DNS_VIP`.
+`up` and `update` restart Unbound when a pull has changed `gateway.conf` or
+`unbound.conf` since it started, and AdGuard stays up (docs/decisions.md, An
+`up` restarts Unbound after its files change).
 
 `sudo ./scripts/validate.sh` on the Zero adds what needs root: `nft -c` on the
 rendered ruleset and `keepalived --config-test`. What this host cannot check

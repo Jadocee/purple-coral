@@ -566,7 +566,7 @@ fi
 
 # Aurral's onboarding makes an administrator of whoever completes it first,
 # and until then its folder browser answers anyone (backend/routes/
-# onboarding.ts and filesystem.ts at v3.4.1). aurral.sh completes it on a
+# onboarding.ts and filesystem.ts at v3.5.2). aurral.sh completes it on a
 # one-off before Aurral serves. Its image has no cloudflared, so a share link
 # opens no tunnel past the gateway, and limits wrong passwords at its Subsonic
 # API (images/aurral). Its sources, security and Lidarr plugin are as aurral.sh
@@ -604,7 +604,7 @@ if profile_on aurral; then
 fi
 
 # Audiobookshelf's /init makes a root account for whoever asks first while it
-# has none (server/Server.js at v3.0.0). audiobookshelf.sh makes it on a
+# has none (server/Server.js at v3.0.1). audiobookshelf.sh makes it on a
 # one-off before Audiobookshelf serves, and the gateway refuses /init to
 # everyone. Its web client serves at the root of its host, as its image is
 # built (images/audiobookshelf). Its sign-in, its covers and its library are
@@ -634,7 +634,7 @@ if profile_on audiobooks; then
 fi
 
 # qui's setup page makes its one account for whoever opens it first
-# (internal/api/handlers/auth.go at v1.39.0). qui-account.sh makes it first.
+# (internal/api/handlers/auth.go at v1.40.0). qui-account.sh makes it first.
 if profile_on qui; then
   qui_setup="$(curl -s -m 10 "http://${VM_MEDIA_HOST}:7476/api/auth/check-setup")" || qui_setup=""
   case "${qui_setup}" in

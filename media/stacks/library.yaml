@@ -7,7 +7,7 @@ x-hardening: &hardening
 services:
   jellyfin:
     <<: *hardening
-    image: ghcr.io/linuxserver/jellyfin:version-12.4ubu2604@sha256:56ebae1f05cf14eee21da9321bc7e00f68c3522ac47091adb38b6104182710b9
+    image: ghcr.io/linuxserver/jellyfin:version-12.4ubu2604@sha256:fde80fd0b765cc26d60ae1d61ad33c486c04c76a2f1bce0eb9abacd1febf4448
     container_name: media-jellyfin
     cap_drop:
       - ALL
@@ -79,14 +79,14 @@ services:
     # tunnel around the gateway (images/aurral). make build, and setup's
     # stack step take it from the estate's registry where CI built it from
     # these files, or build it (../tools/images.sh).
-    image: media-aurral:3.4.1
+    image: media-aurral:3.5.2
     build:
       context: ../images/aurral
     pull_policy: never
     container_name: media-aurral
     profiles: [aurral]
     # Not root, so the entrypoint starts Aurral as this user directly rather
-    # than switching to it (backend/docker-entrypoint.sh at v3.4.1).
+    # than switching to it (backend/docker-entrypoint.sh at v3.5.2).
     user: ${PUID:?PUID must be set in .env}:${PGID:?PGID must be set in .env}
     read_only: true
     tmpfs:
@@ -104,17 +104,17 @@ services:
       AURRAL_PUBLIC_URL: https://music.${DOMAIN:?DOMAIN must be set in .env}
       # Its own origin in place of music.aurral.org, the hosted client
       # Aurral otherwise lets call its API from a browser
-      # (backend/middleware/security.ts at v3.4.1): no page elsewhere is
+      # (backend/middleware/security.ts at v3.5.2): no page elsewhere is
       # handed a household member's session.
       AURRAL_APP_ORIGIN: https://music.${DOMAIN}
       # Only the Pi may name the client in X-Forwarded-For. Unset, Aurral
       # trusts every private address (backend/middleware/clientAddress.ts at
-      # v3.4.1), so a neighbouring container could forge the address its
+      # v3.5.2), so a neighbouring container could forge the address its
       # sign-in limit counts. No AUTH_PROXY_*: the gateway sends no user
       # header Aurral could trust, and one set would sign in whoever forged it.
       TRUST_PROXY: ${PI_LAN_IP:?PI_LAN_IP must be set in .env}
       # Empty, so Aurral never replaces the image's yt-dlp with a download
-      # from GitHub (backend/services/ytdlpUpdate.ts at v3.4.1). The yt-dlp
+      # from GitHub (backend/services/ytdlpUpdate.ts at v3.5.2). The yt-dlp
       # source is off anyway (scripts/aurral.sh).
       AURRAL_YTDLP_ASSET: ""
       # The administrator key scripts/aurral.sh configures Aurral with, sent
@@ -210,7 +210,7 @@ services:
     # read-only (images/audiobookshelf). make build, and setup's stack step
     # take it from the estate's registry where CI built it from these files,
     # or build it (../tools/images.sh).
-    image: media-audiobookshelf:3.0.0
+    image: media-audiobookshelf:3.0.1
     build:
       context: ../images/audiobookshelf
     pull_policy: never

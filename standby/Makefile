@@ -32,7 +32,7 @@ FIREWALL_GUARD = if [ "$(FORCE)" != 1 ]; then \
 	  fi; \
 	fi
 
-up: validate ## Start the containers, and restart any whose settings changed (refuses without the firewall loaded, which FORCE=1 overrides)
+up: validate ## Start the containers, and restart any whose settings or configuration files changed (refuses without the firewall loaded, which FORCE=1 overrides)
 	@$(FIREWALL_GUARD)
 	$(STACK) up
 

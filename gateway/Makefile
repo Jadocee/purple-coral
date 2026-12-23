@@ -94,7 +94,7 @@ ps: ## Each unit's state and its container's, health included
 adguard: ## Complete AdGuard's wizard if open, and hold its upstream, rate limit, cache, rewrite and look (CHECK=1 compares only)
 	@sudo ./scripts/adguard-setup.sh $(if $(filter 1,$(CHECK)),--check)
 
-adguard-filters: ## Apply the default blocklists to AdGuard Home (idempotent), ADGUARD_BLOCK's topics, and the rules for the vacuum, the television and the work network
+adguard-filters: ## Apply the default blocklists to AdGuard Home (idempotent), ADGUARD_BLOCK's topics, and the rules for the vacuum, the television, the Quest, the work network and the media VM
 	@./scripts/adguard-filters.sh
 
 vacuum-report: ## What the robot vacuum asked AdGuard, name by name, against vacuum.txt: make vacuum-report [DAYS=7]
@@ -236,7 +236,7 @@ standby-sync: ## Push AdGuard settings to the standby now and verify (FORCE=1 ov
 	    { echo "Failed, or not installed. See: journalctl -u gateway-standby-sync.service -n 60" >&2; exit 1; }; \
 	fi
 
-schedule: ## Install log rotation, pruning, the nightly backup and its off-box copy, weekly drill, daily smoke test, CrowdSec's daily upkeep, the dashboard's CrowdSec and updates summaries, standby sync, heartbeat, geoblock list and weekly reboot
+schedule: ## Install log rotation, pruning, the nightly backup and its off-box copy, weekly drill, daily smoke test, CrowdSec's daily upkeep, the dashboard's CrowdSec and updates summaries, host health, Unbound's recursion probe, standby sync, heartbeat, geoblock list and weekly reboot
 	@sudo ./scripts/schedule.sh
 
 wake: ## Wake the Proxmox host by its magic packet, unless it answers already (PROXMOX_MAC, docs/08-proxmox.md §14)

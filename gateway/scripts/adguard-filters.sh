@@ -3,9 +3,13 @@
 # filters.tsv, the topics ADGUARD_BLOCK names from topics.tsv, as blocked
 # services, lists and rules (docs/decisions.md, The household's blocked topics
 # follow .env), the robot vacuum's rules, from IOT_VACUUM_HOST and vacuum.txt
-# (docs/09-iot.md §8.3), the television's, from TV_HOST and tv.txt (§6), and
-# the work network's, from WORK_SUBNET and work.txt, with the persistent client
-# that keeps that network out of AdGuard's log (docs/10-work-devices.md §7).
+# (docs/09-iot.md §8.3), the television's, from TV_HOST and tv.txt (§6), the
+# Meta Quest's, from QUEST_HOST and quest.txt (docs/decisions.md, The Quest is
+# refused Meta's shared CDN), the work network's, from WORK_SUBNET and
+# work.txt, with the persistent client that keeps that network out of
+# AdGuard's log (docs/10-work-devices.md §7), and the media VM's, from
+# VM_MEDIA_HOST and media.txt (docs/decisions.md, The media VM resolves the
+# names its own scripts call).
 #
 #   adguard-filters.sh                 the blocklists, then what follows .env:
 #                                      setup's filters step, make
@@ -20,9 +24,10 @@
 #                                      last DAYS days, 7 unless set, name by
 #                                      name against vacuum.txt: make
 #                                      vacuum-report
-#   adguard-filters.sh --print-rules   the appliances' and work network's
-#                                      rules as AdGuard is to hold them,
-#                                      asking AdGuard nothing: validate.sh
+#   adguard-filters.sh --print-rules   the appliances', the work network's
+#                                      and the media VM's rules as AdGuard
+#                                      is to hold them, asking AdGuard
+#                                      nothing: validate.sh
 #   adguard-filters.sh --print-topics  the topics, lists, rules and words
 #                                      ADGUARD_BLOCK gives, asking AdGuard
 #                                      nothing: validate.sh
@@ -40,13 +45,13 @@
 # The blocklist file is a default set, and the standby a replica).
 #
 # The rules converge instead: a block of Custom filtering rules for each of
-# the vacuum, the television, the work network and the topics whose source is
-# a names file, between a BEGIN and an END comment, written whole at each run
-# and removed once its variable is empty, or ADGUARD_BLOCK names no such
-# topic, the rules around them, the operator's own, left as they are. The
-# standby sync carries the blocks, the blocked services and the work network's
-# client to the standby with the rest. The topics' lists stay on the Pi, as
-# filters.tsv's do.
+# the vacuum, the television, the Quest, the work network, the media VM and
+# the topics whose source is a names file, between a BEGIN and an END
+# comment, written whole at each run and removed once its variable is empty,
+# or ADGUARD_BLOCK names no such topic, the rules around them, the operator's
+# own, left as they are. The standby sync carries the blocks, the blocked
+# services and the work network's client to the standby with the rest. The
+# topics' lists stay on the Pi, as filters.tsv's do.
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -73,8 +78,10 @@ LISTS="${ROOT}/config/static/adguard/filters.tsv"
 TOPICS="${ROOT}/config/static/adguard/topics.tsv"
 NAMES="${ROOT}/config/static/adguard/vacuum.txt"
 TV_NAMES="${ROOT}/config/static/adguard/tv.txt"
+QUEST_NAMES="${ROOT}/config/static/adguard/quest.txt"
 WORK_NAMES="${ROOT}/config/static/adguard/work.txt"
-for f in "${LISTS}" "${TOPICS}" "${NAMES}" "${TV_NAMES}" "${WORK_NAMES}"; do
+MEDIA_NAMES="${ROOT}/config/static/adguard/media.txt"
+for f in "${LISTS}" "${TOPICS}" "${NAMES}" "${TV_NAMES}" "${QUEST_NAMES}" "${WORK_NAMES}" "${MEDIA_NAMES}"; do
   [[ -f "${f}" ]] || { echo "Missing ${f}" >&2; exit 1; }
 done
 
@@ -101,7 +108,12 @@ fi
 # range, so no household list refuses it anything, and each name of work.txt
 # an important block, which outranks the exception. $client takes the range
 # as written, and AdGuard matches a client's address inside it (proved on
-# v1.0.3's check_host: docs/10-work-devices.md section 10).
+# v1.0.3's check_host: docs/10-work-devices.md section 10). The Quest's block
+# is the television's with important exceptions of its own: each name of
+# quest.txt marked @@ sits under a name it refuses, and is answered the Quest
+# by the exception's rank, the CNAMEs that end in it too. The media VM's
+# block is important exceptions alone, so a name of media.txt is answered
+# that VM whatever any list or household rule refuses.
 RULES_PY="$(cat <<'PY'
 import datetime, glob, ipaddress, json, os, re, sys
 
@@ -115,52 +127,75 @@ BLOCKS = {
     "tv": ("! BEGIN selfhost-gateway tv", "! END selfhost-gateway tv",
            "! Written from TV_HOST and config/static/adguard/tv.txt by the gateway's "
            "make reload, which undoes an edit here (docs/09-iot.md section 6)"),
+    "quest": ("! BEGIN selfhost-gateway quest", "! END selfhost-gateway quest",
+              "! Written from QUEST_HOST and config/static/adguard/quest.txt by the gateway's "
+              "make reload, which undoes an edit here (docs/decisions.md, The Quest is refused "
+              "Meta's shared CDN)"),
+    "media": ("! BEGIN selfhost-gateway media", "! END selfhost-gateway media",
+              "! Written from VM_MEDIA_HOST and config/static/adguard/media.txt by the gateway's "
+              "make reload, which undoes an edit here (docs/decisions.md, The media VM resolves "
+              "the names its own scripts call)"),
     "topics": ("! BEGIN selfhost-gateway topics", "! END selfhost-gateway topics",
                "! Written from ADGUARD_BLOCK and config/static/adguard/topics.tsv by the gateway's "
                "make reload, which undoes an edit here (docs/decisions.md, The household's blocked "
                "topics follow .env)"),
 }
 WHOSE = {"vacuum": "the vacuum's", "work": "the work network's", "tv": "the television's",
-         "topics": "the household's topics'"}
-WHO = {"vacuum": "the vacuum", "work": "the work network", "tv": "the television"}
-VAR = {"vacuum": "IOT_VACUUM_HOST", "work": "WORK_SUBNET", "tv": "TV_HOST"}
+         "quest": "the Quest's", "media": "the media VM's", "topics": "the household's topics'"}
+WHO = {"vacuum": "the vacuum", "work": "the work network", "tv": "the television", "quest": "the Quest",
+       "media": "the media VM"}
+VAR = {"vacuum": "IOT_VACUUM_HOST", "work": "WORK_SUBNET", "tv": "TV_HOST", "quest": "QUEST_HOST",
+       "media": "VM_MEDIA_HOST"}
 EMPTY = {"vacuum": "the vacuum would resolve nothing, its cloud included",
          "work": "the work network would be refused nothing",
          "tv": "the television would be refused nothing",
+         "quest": "the Quest would be refused nothing",
+         "media": "the media VM would be let past no list",
          "topics": "its topic would refuse the household nothing"}
 LABEL = re.compile(r"(?!-)[a-z0-9-]{1,63}(?<!-)")
 TOPIC = re.compile(r"! ADGUARD_BLOCK's ([a-z0-9_]+): ")
 
 
-def names(path, kind):
-    """A names file's names, in order, or exit 1 naming each line it cannot take."""
-    out, problems = [], []
+def names(path, kind, keeps=False):
+    """A names file's names, in order, or exit 1 naming each line it cannot take.
+    With keeps, a line may begin @@ for a name kept under one the file names,
+    and the two come back apart: (named, kept)."""
+    out, kept, problems = [], [], []
     with open(path, encoding="utf-8") as f:
         for n, raw in enumerate(f, 1):
             line = raw.split("#", 1)[0].strip()
             if not line:
                 continue
+            into = out
+            if keeps and line.startswith("@@"):
+                line, into = line[2:], kept
             labels = line.split(".")
             if (len(line) > 253 or len(labels) < 2 or labels[-1].isdigit()
                     or not all(LABEL.fullmatch(l) for l in labels)):
                 problems.append("line %d, %r, is not a host name in lower case, such as example.com" % (n, line))
-            elif line in out:
+            elif line in out or line in kept:
                 problems.append("line %d names %s again" % (n, line))
             else:
-                out.append(line)
-    for name in out:
-        above = [o for o in out if name.endswith("." + o)]
-        if above:
-            problems.append("%s is under %s, which already covers it" % (name, above[0]))
+                into.append(line)
+    for group, mark in ((out, ""), (kept, "@@")):
+        for name in group:
+            above = [o for o in group if name.endswith("." + o)]
+            if above:
+                problems.append("%s%s is under %s%s, which already covers it" % (mark, name, mark, above[0]))
+    for name in kept:
+        if not any(name.endswith("." + o) for o in out):
+            problems.append("@@%s is under no name the file refuses, so keeping it would only lift the "
+                            "household's lists for it" % name)
     if not out and not problems:
         problems.append("it names nothing, so " + EMPTY[kind])
     if problems:
         sys.exit("config/static/adguard/%s: %s" % (os.path.basename(path), "; ".join(problems)))
-    return out
+    return (out, kept) if keeps else out
 
 
 def block(kind, path, value):
-    return {"vacuum": vacuum, "work": work, "tv": tv, "topics": topics}[kind](path, value)
+    return {"vacuum": vacuum, "work": work, "tv": tv, "quest": quest, "media": media,
+            "topics": topics}[kind](path, value)
 
 
 def plain(kind, host, example):
@@ -207,6 +242,25 @@ def tv(path, host):
     plain("tv", host, "192.168.1.40")
     begin, end, note = BLOCKS["tv"]
     return [begin, note] + ["||%s^$client=%s,important" % (n, host) for n in refused] + [end]
+
+
+def quest(path, host):
+    refused, kept = names(path, "quest", keeps=True)
+    if not host:
+        return []
+    plain("quest", host, "192.168.1.41")
+    begin, end, note = BLOCKS["quest"]
+    return ([begin, note] + ["||%s^$client=%s,important" % (n, host) for n in refused]
+            + ["@@||%s^$client=%s,important" % (n, host) for n in kept] + [end])
+
+
+def media(path, host):
+    kept = names(path, "media")
+    if not host:
+        return []
+    plain("media", host, "192.168.0.22")
+    begin, end, note = BLOCKS["media"]
+    return [begin, note] + ["@@||%s^$client=%s,important" % (n, host) for n in kept] + [end]
 
 
 def topics(path, value):
@@ -277,6 +331,14 @@ def verdict(kind, want, mine):
         if kind == "tv":
             return ("OK    AdGuard holds the television's rules for %s: %d name%s refused it, "
                     "whatever the household's lists and exceptions say" % (address(want), n, "" if n == 1 else "s"))
+        if kind == "quest":
+            kept = sum(1 for r in want if r.startswith("@@||"))
+            return ("OK    AdGuard holds the Quest's rules for %s: %d name%s refused it and %d kept, "
+                    "whatever the household's lists and exceptions say"
+                    % (address(want), n - kept, "" if n - kept == 1 else "s", kept))
+        if kind == "media":
+            return ("OK    AdGuard holds the media VM's rules for %s: %d name%s answered it, "
+                    "whatever the household's lists and rules say" % (address(want), n, "" if n == 1 else "s"))
         return ("OK    AdGuard holds the work network's rules for %s: %d name%s refused it, and "
                 "no household list" % (address(want), n, "" if n == 1 else "s"))
     what = VAR[kind]
@@ -290,6 +352,13 @@ def verdict(kind, want, mine):
         if kind == "tv":
             return ("FAIL  AdGuard holds no rules for the television at %s, so it resolves what "
                     "the household's lists let through of tv.txt: make reload writes them" % address(want))
+        if kind == "quest":
+            return ("FAIL  AdGuard holds no rules for the Quest at %s, so it can fetch its system "
+                    "updates: make reload writes them" % address(want))
+        if kind == "media":
+            return ("FAIL  AdGuard holds no rules for the media VM at %s, so the household's lists "
+                    "refuse it what they refuse of media.txt, Mullvad's API among them: make reload "
+                    "writes them" % address(want))
         return ("FAIL  AdGuard holds no rules for the work network %s, so it resolves work.txt's "
                 "names and meets the household's lists: make reload writes them" % address(want))
     return ("FAIL  AdGuard's rules for %s are not what %s and %s.txt give: edited in its UI, or either "
@@ -461,11 +530,13 @@ sys.exit(main(sys.argv))
 PY
 )"
 
-for kind in vacuum tv work; do
+for kind in vacuum tv quest work media; do
   case "${kind}" in
     vacuum) set -- "${NAMES}" "${IOT_VACUUM_HOST:-}" ;;
     tv) set -- "${TV_NAMES}" "${TV_HOST:-}" ;;
+    quest) set -- "${QUEST_NAMES}" "${QUEST_HOST:-}" ;;
     work) set -- "${WORK_NAMES}" "${WORK_SUBNET:-}" ;;
+    media) set -- "${MEDIA_NAMES}" "${VM_MEDIA_HOST:-}" ;;
   esac
   if ! made="$(python3 -I -c "${RULES_PY}" block "${kind}" "$@" 2>&1)"; then
     [[ "${MODE}" == check ]] && { printf 'FAIL  %s\n' "${made}"; exit 0; }
@@ -475,7 +546,9 @@ for kind in vacuum tv work; do
   case "${kind}" in
     vacuum) want="${made}" ;;
     tv) want_tv="${made}" ;;
+    quest) want_quest="${made}" ;;
     work) want_work="${made}" ;;
+    media) want_media="${made}" ;;
   esac
 done
 set --
@@ -483,7 +556,7 @@ if [[ "${MODE}" == print ]]; then
   python3 -I -c 'import json, sys
 rules = [r for a in sys.argv[1:] for r in json.loads(a)]
 if rules:
-    print("\n".join(rules))' "${want}" "${want_tv}" "${want_work}"
+    print("\n".join(rules))' "${want}" "${want_tv}" "${want_quest}" "${want_work}" "${want_media}"
   exit 0
 fi
 
@@ -507,7 +580,7 @@ import datetime, json, os, re, sys
 
 WORD = re.compile(r"[a-z0-9_]+")
 FILE = re.compile(r"[a-z0-9_]+\.txt")
-OWN = {"vacuum.txt", "tv.txt", "work.txt"}
+OWN = {"vacuum.txt", "tv.txt", "quest.txt", "work.txt", "media.txt"}
 KEPT = {"facebook": "facebook.com", "reddit": "reddit.com", "twitter": "x.com"}
 
 
@@ -1083,6 +1156,61 @@ tv_applied() {
   return 0
 }
 
+# --- the Quest's rules -------------------------------------------------------
+quest_host="${QUEST_HOST:-}"
+
+# Each name quest.txt refuses, refused the Quest by its own rule, whatever the
+# household's lists say, nobody else touched, and each name it keeps answered
+# the Quest by its own exception.
+quest_applied() {
+  local verdict name
+  verdict="$(refuses "${want_quest}" "${quest_host}" "${quest_host}" "the Quest at ${quest_host}")" ||
+    { printf '%s\n' "${verdict}"; return 1; }
+  while IFS= read -r name; do
+    verdict="$(decides "${name}" "${quest_host}" excepted "@@||${name}^\$client=${quest_host},important")"
+    [[ "${verdict}" == ok ]] ||
+      { echo "AdGuard does not answer the Quest at ${quest_host} ${name}, which quest.txt keeps: ${verdict}."; return 1; }
+  done < <(python3 -I -c 'import json, re, sys
+for r in json.loads(sys.argv[1]):
+    m = re.match(r"@@\|\|([^^]+)\^", r)
+    if m:
+        print(m.group(1))' "${want_quest}")
+  return 0
+}
+
+# --- the media VM's rules ---------------------------------------------------
+media_host="${VM_MEDIA_HOST:-}"
+
+# Each name of media.txt answered the media VM by its own exception, the
+# first waited for as applied() waits, and nobody else touched by it.
+media_applied() {
+  local tries=0 limit=60 verdict name
+  local -a kept
+  mapfile -t kept < <(python3 -I -c 'import json, re, sys
+for r in json.loads(sys.argv[1]):
+    m = re.match(r"@@\|\|([^^]+)\^", r)
+    if m:
+        print(m.group(1))' "${want_media}")
+  [[ "${MODE}" == check ]] && limit=1
+  until verdict="$(decides "${kept[0]}" "${media_host}" excepted "@@||${kept[0]}^\$client=${media_host},important")"
+        [[ "${verdict}" == ok ]]; do
+    tries=$((tries + 1))
+    if (( tries >= limit )); then
+      echo "AdGuard does not answer the media VM at ${media_host} ${kept[0]}, which media.txt names: ${verdict}."
+      return 1
+    fi
+    sleep 2
+  done
+  for name in "${kept[@]:1}"; do
+    verdict="$(decides "${name}" "${media_host}" excepted "@@||${name}^\$client=${media_host},important")"
+    [[ "${verdict}" == ok ]] ||
+      { echo "AdGuard does not answer the media VM at ${media_host} ${name}, which media.txt names: ${verdict}."; return 1; }
+  done
+  verdict="$(decides "${kept[0]}" "" untouched "${media_host}")"
+  [[ "${verdict}" == ok ]] || { echo "The media VM's rules reach beyond ${media_host}: ${verdict}."; return 1; }
+  return 0
+}
+
 # --- the household's topic rules ---------------------------------------------
 # Each name the topics' block refuses, refused the household, the first by
 # the block's own rule, waited for as applied() waits, and with WORK_SUBNET
@@ -1351,6 +1479,20 @@ if [[ "${MODE}" == check ]]; then
       printf 'FAIL  %s\n' "${why//$'\n'/ }"
     fi
   fi
+  if held_ok quest "${want_quest}" && [[ -n "${quest_host}" ]]; then
+    if why="$(quest_applied)"; then
+      printf 'OK    AdGuard refuses the Quest at %s each name in quest.txt but those it keeps, whatever the household'"'"'s lists say, and touches no one else\n' "${quest_host}"
+    else
+      printf 'FAIL  %s\n' "${why//$'\n'/ }"
+    fi
+  fi
+  if held_ok media "${want_media}" && [[ -n "${media_host}" ]]; then
+    if why="$(media_applied)"; then
+      printf 'OK    AdGuard answers the media VM at %s each name in media.txt, whatever the household'"'"'s lists say, and touches no one else\n' "${media_host}"
+    else
+      printf 'FAIL  %s\n' "${why//$'\n'/ }"
+    fi
+  fi
   if held_ok work "${want_work}" && [[ -n "${work_net}" ]]; then
     if why="$(work_applied)"; then
       printf 'OK    AdGuard refuses the work network %s each name in work.txt, lets it resolve the rest past every household list, and touches no one else\n' "${work_net}"
@@ -1416,11 +1558,13 @@ fi
 # A block written as WANT holds it, judged by what AdGuard holds and does
 # afterwards.
 converge_rules() {  # converge_rules KIND WANT
-  local kind="$1" wanted="$2" whose empty value plan rc did code response after why count
+  local kind="$1" wanted="$2" whose empty value plan rc did code response after why count kept
   case "${kind}" in
     vacuum) whose="the vacuum's rules" empty="IOT_VACUUM_HOST is empty" value="${host}" ;;
     tv) whose="the television's rules" empty="TV_HOST is empty" value="${tv_host}" ;;
+    quest) whose="the Quest's rules" empty="QUEST_HOST is empty" value="${quest_host}" ;;
     work) whose="the work network's rules" empty="WORK_SUBNET is empty" value="${work_net}" ;;
+    media) whose="the media VM's rules" empty="VM_MEDIA_HOST is empty" value="${media_host}" ;;
     *) whose="the topics' rules" empty="ADGUARD_BLOCK names no topic of a names file" value=""
        [[ "${wanted}" == "[]" ]] || value=on ;;
   esac
@@ -1453,7 +1597,9 @@ converge_rules() {  # converge_rules KIND WANT
   case "${kind}" in
     vacuum) why="$(applied)" || rc=1 ;;
     tv) why="$(tv_applied)" || rc=1 ;;
+    quest) why="$(quest_applied)" || rc=1 ;;
     work) why="$(work_applied)" || rc=1 ;;
+    media) why="$(media_applied)" || rc=1 ;;
     *) why="$(topics_applied)" || rc=1 ;;
   esac
   if (( rc != 0 )); then
@@ -1469,6 +1615,17 @@ print(sum(1 for r in json.loads(sys.argv[1]) if r.startswith(("||", "@@||"))))' 
   elif [[ "${kind}" == tv ]]; then
     printf '  %-8s the television'"'"'s rules: %s is refused %d names and those under them, whatever the household'"'"'s lists say\n' \
       "${did}" "${tv_host}" "${count}"
+  elif [[ "${kind}" == quest ]]; then
+    kept="$(python3 -I -c 'import json, sys
+print(sum(1 for r in json.loads(sys.argv[1]) if r.startswith("@@||")))' "${wanted}")"
+    count=$((count - kept))
+    printf '  %-8s the Quest'"'"'s rules: %s is refused %d %s, but for the %d it keeps, whatever the household'"'"'s lists say\n' \
+      "${did}" "${quest_host}" "${count}" \
+      "$( ((count == 1)) && echo 'name and those under it' || echo 'names and those under them')" "${kept}"
+  elif [[ "${kind}" == media ]]; then
+    printf '  %-8s the media VM'"'"'s rules: %s is answered %d %s, whatever the household'"'"'s lists say\n' \
+      "${did}" "${media_host}" "${count}" \
+      "$( ((count == 1)) && echo 'name and those under it' || echo 'names and those under them')"
   elif [[ "${kind}" == topics ]]; then
     printf '  %-8s the topics'"'"' rules: the household is refused %d %s and those under them%s\n' \
       "${did}" "${count}" "$( ((count == 1)) && echo name || echo names)" \
@@ -1527,7 +1684,9 @@ converge_all() {
   fi
   converge_rules vacuum "${want}" || rc=1
   converge_rules tv "${want_tv}" || rc=1
+  converge_rules quest "${want_quest}" || rc=1
   converge_rules work "${want_work}" || rc=1
+  converge_rules media "${want_media}" || rc=1
   converge_rules topics "${want_topics}" || rc=1
   converge_client || rc=1
   return "${rc}"

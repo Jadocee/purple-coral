@@ -453,13 +453,22 @@ that is none.
 
 Not run: a tunnel up on either key, which needs the provider's account.
 
-### Mullvad's device (2026-12-15)
+### Mullvad's device (2026-12-23)
 
-`scripts/mullvad.sh` ran against a stand-in for `api.mullvad.net`, a TLS
-server under a test CA in a scratch network namespace, serving Mullvad's
-relay lists as fetched that day, with 512 active WireGuard relays. It ran
-again in a Debian 13 container, on Python 3.13.5 and OpenSSL 3.5.10. Each
-run passed 23 checks.
+On 2026-12-23 the relay and port checks ran in a container whose resolver
+was AdGuard Home v1.0.3 with the default set's lists, which refuse
+`mullvad.net`. AdGuard answered `api.mullvad.net` with `0.0.0.0` and `::`,
+and each check said so, naming the gateway's `VM_MEDIA_HOST` and
+`make reload` as the way through. With the gateway's exception written for
+the container's address the name was not refused. With no upstream in the
+test it then failed as an unresolved name, which the checks report as they
+did before. The step exited 0 both times, since those checks only report.
+
+On 2026-12-15 `scripts/mullvad.sh` ran against a stand-in for
+`api.mullvad.net`, a TLS server under a test CA in a scratch network
+namespace, serving Mullvad's relay lists as fetched that day, with 512
+active WireGuard relays. It ran again in a Debian 13 container, on Python
+3.13.5 and OpenSSL 3.5.10. Each run passed 23 checks.
 
 - With a 16-digit number, spaced as Mullvad shows it, it registered the
   key's public half with `hijack_dns` false and wrote the key and the
@@ -570,7 +579,16 @@ backend (docs/gaps.md, item 27). pve-firewall 6.0.7's changes were read on
 
 ## The services
 
-### Jellyfin 12.4 (2026-12-09)
+### Jellyfin 12.4 (2026-12-23)
+
+Its build `12.4ubu2604-ls65`, on 2026-12-23 and taken before the three days
+the estate waits. Against `ls64` its package list moves Ubuntu's apt, dpkg,
+GnuPG and jq alone (apt 3.2.2ubuntu0.1, dpkg 1.23.7ubuntu1.1, GnuPG
+2.4.8-4ubuntu3.2 and jq 1.8.1-4ubuntu2.2), and Jellyfin's own packages are
+`ls64`'s, jellyfin-server 12.4 and jellyfin-ffmpeg 8.1.3. Under Podman 4.9.3
+with no network and the stack's capabilities, from an empty `/config`, it
+answered `/health` with `Healthy` in a second, gave 12.4.0 with its wizard not
+done, logged no error and left every file under `/config` `PUID`'s.
 
 Its build `12.4ubu2604-ls63` of 2026-12-08, under Podman 4.9.3 with the
 stack's flags. Against `ls62` its Kerberos, libexpat, SQLite, nghttp2,
@@ -1174,11 +1192,32 @@ Radarr each holding one finished download, on a test host's Docker.
 
 Not run: against the real Starr apps.
 
-### The \*arrs and qBittorrent (2026-12-22)
+### The \*arrs and qBittorrent (2026-12-23)
 
 Each from an empty `/config`, with the stack's capabilities, account and Forms
 authentication, on a test host's Docker unless a line names Podman.
 
+- On 2026-12-23, Prowlarr 3.2.1's build ls174, read against 3.1.0 under
+  Podman 4.9.3 with no network and no account, taken before the three days
+  the estate waits.
+  Its 22 commits fix indexers, keep Telegram's and Slack's secrets out of its
+  logs, send each `Set-Cookie` header apart and keep housekeeping from running
+  beside other tasks, and add no migration. It answered `/ping` in 3 seconds.
+  Its status answered 401 without the key and with a wrong one, and 3.2.1.5871
+  with it. It logged no error, and `PUID` owned all of `/config` but the
+  read-only custom definitions.
+- On 2026-12-23, Lidarr 3.1.6's build ls54 and Bazarr 1.6.3's ls378, under
+  Podman 4.9.3 with no network and no account, taken before the three days
+  the estate waits.
+  Each moves Alpine's packages alone: apk-tools to 3.0.13 in both, BusyBox to
+  r35 and krb5's libraries to 1.22.5 in Lidarr's, BusyBox to r34 and SQLite's
+  package to r1 in Bazarr's. Lidarr answered `/ping` in 3 seconds, its status
+  401 without the key and with a wrong one and 3.1.6.5079 with it, and an XHR
+  without a session 401. It logged no error, and `PUID` owned all of `/config`
+  but the read-only plugins directory. Bazarr was built under
+  `images/bazarr`'s rewrite, which applied. It served its page with 200 and
+  refused its API without a key with 401. Its errors were its asks of GitHub,
+  for want of a network, and a bind to IPv6, after which it listened on IPv4.
 - On 2026-12-22, qBittorrent 5.3.1's build ls495, under Podman 4.9.3. Of
   3,775 regular files, 11 changed and none is qBittorrent's: apk-tools
   3.0.13, BusyBox's r35 and SQLite's package r1. It started, and its web
@@ -1326,8 +1365,15 @@ the fixture's renders.
 Not run: Decluttarr acting on a download, Janitorr deleting anything, or
 Postgres under a memory limit.
 
-### qui (2026-12-18)
+### qui (2026-12-23)
 
+- The published v1.40.0, on 2026-12-23, read against v1.39.0 and taken
+  before the three days the estate waits. Its 55 commits fix and rework its
+  automations, cross-seeding, proxy, qBittorrent client and pages, and add no
+  migration. The files cited here are unchanged. Run as below, it applied 153
+  migrations to an empty `/config` and `/health` answered 200 in a second.
+  Over v1.39.0's `/config` it applied none and answered 200 at once, and a
+  `Host` outside `QUI__ALLOWED_HOSTS` was answered 400.
 - The published v1.39.0, on 2026-12-18, taken before the three days the
   estate waits, as below: it applied 153 migrations to an empty `/config`
   and `/health` answered 200. Over v1.38.0's `/config`, made by it with
@@ -1483,7 +1529,29 @@ Not run: Soulseek's sign-in or a search, an album through soularr into
 Lidarr, a real Usenet provider or indexer and Homarr's SABnzbd integration
 (docs/gaps.md, items 50 and 51).
 
-### Aurral (2026-12-19)
+### Aurral (2026-12-23)
+
+3.5.2, on 2026-12-23 and taken before the three days the estate waits, read
+against 3.4.1. Its covers now come through caa.aurral.org, a cache its
+author runs in front of the Cover Art Archive, before coverartarchive.org
+itself, for the server and the browser alike. Its trending lists, previews
+and shares no longer ask Deezer. Its new limits allow 5000 requests a
+quarter hour to an address, given back once signed in, and 5000 to an
+account, and the Subsonic API now counts each account's requests after
+signing it in. Its Subsonic sign-in keeps the one call the estate's patch
+guards, and its onboarding, folder browser, reading of a client's address,
+entrypoint and share tunnel are 3.4.1's, and upstream's image moves
+cloudflared to 2026.12.2 at the same path. Built from images/aurral under
+Podman 4.9.3 with no network, it removed cloudflared, applied its patch to
+`api-BDvGx2BM.mjs` and parsed every module. Run as 1000:1000 on a read-only
+root with no capability: Node v26.15.1, no cloudflared on `PATH`, and
+`/api/health/live` answered 200 in 3 seconds. Where onboarding stands read
+`absent`, `open` and `done` in turn. The onboarding request `aurral.sh
+--onboard` makes answered 200, after which none was required, a second was
+refused 401 and the password signed in. Ten wrong Subsonic passwords were
+answered with error 40 and the next two with 429. A preflight from
+music.aurral.org was given no CORS header and one from its own origin was.
+It logged no error or warning. The converge was not run again.
 
 3.4.1, on 2026-12-19 and taken before the three days the estate waits.
 Its one change from 3.4.0 moves upstream's image to Node 26.15.1, for a
@@ -1659,7 +1727,35 @@ container named each client in `X-Forwarded-For` and called
 - Not run: under Podman 5.4.2, the VM, or a player's whole session through
   the gateway.
 
-### Audiobookshelf (2026-12-22)
+### Audiobookshelf (2026-12-23)
+
+3.0.1, on 2026-12-23, read against 3.0.0 and taken before the three days the
+estate waits. Its client, v1.1.0, says when it cannot rewrite its build and
+turns Next's disk caches off when it cannot write them, and batch scans and
+quick matches now check the library's access. Upstream's image now applies
+the base path `/audiobookshelf` as it builds, keeping its snapshot of the
+placeholder's files. The image built here from images/audiobookshelf with no
+network rewrote that build for the root from the snapshot, and the second
+rewrite, as every start makes, wrote nothing. Run as below on
+`media_direct`'s layout, it answered `/healthcheck` in 2 seconds, served
+from `/`, sent its home to `/login` and served a sign-in page naming neither
+`/audiobookshelf` nor the placeholder. Node v24.24.0.
+
+- Whether the database held a root account read `open`, then `done`.
+  `audiobookshelf.sh --init`'s request made the account `admin`, a second
+  found it done, and `/init` posted again was refused 500.
+- From empty, the script's `--check` failed for want of a library. The
+  converge made Books on `/data/media/books` and scanned it, and a second run
+  and `--check` found everything as given. The API listed a made-up book, a
+  second of silence made by the image's own ffmpeg, and nothing was written in
+  the books folder.
+- With a made-up client secret, `--check` named each OpenID setting that
+  differed. The converge set them, and its test of the Authentik button found
+  it led to Authentik with a return to
+  `https://audiobooks.<domain>/auth/openid/callback`. `--check` then passed.
+- It ran as 1000:1000 with no capability and `NoNewPrivs` 1, its root and its
+  client's build refused a write, and no line of its log held the password or
+  the secret.
 
 3.0.0, on 2026-12-22, under Podman 4.9.3 in the sandbox: the image built
 from images/audiobookshelf with no network and run as the stack runs it. It

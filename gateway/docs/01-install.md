@@ -45,7 +45,7 @@ root, and every later command as you could not read it.
 | `failover` | yes | with `DNS_VIP` and `STANDBY_LAN_IP` set, keepalived: this Pi holds the floating DNS address while healthy and hands it to the standby otherwise. With both empty, failover is off and the step removes what an earlier run installed |
 | `heartbeat` | no | with `HEALTHCHECKS_API_KEY` set and `HEARTBEAT_URL` empty, makes the heartbeat's check on healthchecks.io, or finds the one already named `gateway heartbeat`, stores its ping URL as `HEARTBEAT_URL` and empties the key (`../tools/healthchecks.py`, and [Being told when the Pi goes quiet](#being-told-when-the-pi-goes-quiet)). A refused key fails the step. healthchecks.io out of reach leaves `.env` as it was, for the next `make reload` |
 | `schedule` | yes | rotation, pruning, nightly backup, weekly drill, daily smoke test, CrowdSec's daily upkeep, the dashboard's CrowdSec and updates summaries, the off-box copy once `BACKUP_OFFBOX_REMOTE` and `BACKUP_AGE_RECIPIENT` are set, the standby sync once its account is in `.env`, the heartbeat once `HEARTBEAT_URL` is and the WireGuard geoblock's list once `GEO_ALLOW` is, its first list loaded at once ([03-security.md](03-security.md#geoblocking-wireguard)), and the Pi's weekly reboot at `WEEKLY_REBOOT` after the router's ([decisions.md](decisions.md), The Pi reboots once a week, after the router) |
-| `filters` | no | the default AdGuard blocklists, twenty of them, the topics `ADGUARD_BLOCK` names, and the rules for the robot vacuum, the television and the work network. A reload applies all but the blocklists |
+| `filters` | no | the default AdGuard blocklists, twenty of them, the topics `ADGUARD_BLOCK` names, and the rules for the robot vacuum, the television, the Meta Quest, the work network and the media VM. A reload applies all but the blocklists |
 | `email` | no | with `EMAIL_ALIAS_DOMAIN` set, keeps Cloudflare Email Routing to `.env`: routing on with subaddressing, `EMAIL_FORWARD_TO` a destination, the catch-all as `EMAIL_CATCH_ALL` says and an alias for each of the gateway's own addresses at the domain (`../tools/email-aliases.py`, and [Email aliases](#email-aliases)). With `EMAIL_SEND_FROM` set as well, Email Sending on for the domain with no copy kept, and each active member's address a destination, read from Authentik and never printed ([Password recovery by email](#password-recovery-by-email)). A refused token, or a problem it reports, fails the step. Cloudflare out of reach leaves everything as it was, for the next `make reload` |
 
 The `env` step reads the LAN from this host's default route: `LAN_IF`,
@@ -489,6 +489,14 @@ of its PID limit, 85, 10, 80 and 75 unless `.env` says otherwise.
 crossed, then reminds hourly. Each success tells Uptime Kuma's push monitor,
 which pages when twenty minutes pass silent. On 8 GB, with 2 GB kept for
 Authentik, the minimum it states, memory is the one to watch.
+
+`gateway-recursion.timer` runs `scripts/recursion.sh` every five minutes. It
+asks Unbound for a random name under `${DOMAIN}`, which no cache holds, and
+each answer tells Uptime Kuma's push monitor, which pages when twenty minutes
+pass silent. Unbound's cache answers names already asked for an hour after
+recursion stops, so this is the check that sees it stop. A WAN outage fails
+it by design, so it alerts through Uptime Kuma alone, held through the weekly
+reboots (docs/decisions.md, Recursion is proved by a name no cache holds).
 
 The daily `gateway-smoke.timer` runs it with `--strict`, where a check that
 could not run is a failure. Unset `ADGUARD_*` or `STANDBY_ADGUARD_*` is a
@@ -1641,6 +1649,17 @@ make pg-upgrade DROP_OLD=1
    page's services follow the line, so a service ticked there is unticked at
    the next reload, while its schedule stays yours (docs/decisions.md, The
    household's blocked topics follow `.env`).
+
+   The Meta Quest's system updates come from the CDN Facebook shares, so no
+   topic can refuse them to the household. Reserve the headset's address on
+   the router, set `QUEST_HOST` to it and run `make reload`. AdGuard then
+   refuses that one address `fbcdn.net`, but for the two names under it that
+   `config/static/adguard/quest.txt` keeps, through which the store's
+   downloads come. Facebook's pictures, video and pages stop loading on the
+   headset. The update host was last seen in 2021, so after the headset next
+   looks for an update, search AdGuard's Query Log for its address to see what
+   it was refused at that time (docs/decisions.md, The Quest is refused Meta's
+   shared CDN).
 
    AdGuard holds its rules in memory: the first eighteen lists came to about 1.9
    million rules in 381 MiB, against 20 MiB empty, and the default topics add

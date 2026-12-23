@@ -1443,6 +1443,76 @@ silence the socket-buffer warnings hands the resolver the network stack.
 Re-adding `root-hints:` points at a file the compiled-in hints make unnecessary.
 Returning to mvance restores an image that cannot run on arm64.
 
+### Unbound tries a silent server again, and asks without 0x20 (2026-12-23)
+
+`unbound.conf`, here and in the standby's copy, sets `infra-keep-probing: yes`
+and `use-caps-for-id: no`.
+
+**Why.** While the WAN is down every nameserver goes silent, and Unbound's
+infrastructure cache doubles each one's timeout until it is marked down. A
+server marked down is not asked again until its entry expires,
+`infra-host-ttl`, 900 s, after it was made, unless `infra-keep-probing` lets a
+probe through once its backoff has passed (`services/cache/infra.c` at
+1.26.3). Without it, names not yet cached fail for up to a quarter of an hour
+after the WAN returns, and the router reboots every week. Behind a stand-in
+root that stopped answering for 431 s, Unbound with the setting answered new
+names the moment it answered again, and without it 446 s later
+(docs/records.md, Unbound's recursion).
+
+Unbound's manual calls `use-caps-for-id` an experimental draft, off by
+default. It randomises the case of each question and wants that case echoed.
+An authority that answers in lower case, as some load balancers do, sends
+Unbound to its fallback, which asks every server, and two answers that differ
+fail the name with SERVFAIL. Behind a stand-in that lower-cased its answers
+and picked one of four addresses, ten names of ten failed with it on and
+resolved with it off. Source ports and query IDs stay random, and DNSSEC
+validates what a signed zone answers.
+
+**What it costs.** A server that is truly down is probed again each time its
+backoff passes, two minutes at most, rather than left alone for fifteen. An
+unsigned zone's answers lose the few bits of guard against forgery that the
+case of their letters added.
+
+**What a naive change would break.** Turning `use-caps-for-id` back on fails
+names whose authority does not echo case and varies its answers, now and then
+and per name, and `caps-exempt` lists only the ones already known. Removing
+`infra-keep-probing` brings back a quarter of an hour of SERVFAIL for new
+names after each outage, which the cache hides by answering the names already
+asked (Recursion is proved by a name no cache holds, below). The standby's
+`gateway.conf` must stay a copy of this file, which `make validate` compares.
+
+### Recursion is proved by a name no cache holds (2026-12-23)
+
+`gateway-recursion.timer` runs `scripts/recursion.sh` every five minutes, and
+`make smoke` runs it too. It asks Unbound at `172.28.1.53` for a random label
+under `${DOMAIN}` and passes on NOERROR or NXDOMAIN. Each success reports to
+Uptime Kuma's push monitor *DNS, recursion of a name no cache holds*, in the
+gateway group, which is down once 1200 s pass silent. The monitor that asks
+`example.com` through AdGuard is named *DNS, a public name through AdGuard*.
+
+**Why.** Unbound keeps an answer `cache-min-ttl`, 300 s, at least, and with
+`serve-expired` hands it out for `serve-expired-ttl`, 3600 s, more. So
+`example.com` resolves for up to an hour after recursion stops, as does every
+name the household asked in that hour, while each new one fails. Behind a
+stand-in root that stopped answering, a name asked before the outage answered
+throughout it from the cache, served expired with a TTL of 30 once its 300 s
+had run, and 33 names of 33 asked during it failed. A random label is in no
+cache, so only recursion can answer it. Under `${DOMAIN}` it goes only to the
+root, the registry and the domain's own nameservers, and qname-minimisation
+shows the first two no more than the zone. Unbound is asked directly, since
+AdGuard answers `*.${DOMAIN}` with its rewrite.
+
+The unit has no `OnFailure=`, since a WAN outage fails it by design. The push
+monitor's group is held through the router's and the Pi's weekly reboots, so a
+reboot pages nobody, while recursion down for twenty minutes does.
+
+**What a naive change would break.** A fixed name, public or under
+`${DOMAIN}`, is cached after the first run and proves nothing for the next
+hour. Asking through AdGuard meets its rewrite. A probe in keepalived's
+`dns-health.sh` would move `${DNS_VIP}` at every WAN outage, which both nodes
+share. The shared unit sandbox refuses the `podman exec` that reports to Uptime
+Kuma, so the unit runs without it, as `gateway-health.service` does.
+
 ### The containers resolve through `1.1.1.1`, then `9.9.9.9` (2026-11-27)
 
 The gateway's containers resolve through `1.1.1.1`, then `9.9.9.9`, with
@@ -4158,14 +4228,14 @@ itself, through Authentik or its one local account, and its apps and Subsonic
 players reach `/rest` with Aurral's credentials, which forward auth would
 refuse. Its onboarding makes an administrator of whoever completes it while
 Aurral has none, and links Aurral to an aurral.org account
-(`backend/routes/onboarding.ts` at v3.4.1). The media VM completes it on
+(`backend/routes/onboarding.ts` at v3.5.2). The media VM completes it on
 Aurral's own port before Aurral serves, so no page here needs it, and a database
 reset there never offers it through the gateway. A Subsonic player signs every
 call with its password in the query, as `p=` in the clear or `enc:` and its hex,
 or as `t=`, its MD5 with the salt in `s=`, so an access log would hold it once
 for each song and cover, in the log, its archive and Vector's copies. A wrong
 password answers 200 with the error in the body (`backend/routes/subsonic.ts` at
-v3.4.1), so CrowdSec could not tell a guess from a song in those lines anyway.
+v3.5.2), so CrowdSec could not tell a guess from a song in those lines anyway.
 
 **What a naive change would break.** Dropping `aurral-refused`: a reset Aurral
 hands its administration, every source's key with it, to the first visitor. A
@@ -4187,7 +4257,7 @@ Its application, in the Media group, is bound to `jellyfin-users`,
 
 **Why.** Aurral asks for `openid` and `profile` with PKCE and a nonce, sends its
 secret by HTTP Basic and reads the groups claim again at each sign-in
-(`backend/services/oidcAuth.ts` at v3.4.1). It needs no address, so it gets no
+(`backend/services/oidcAuth.ts` at v3.5.2). It needs no address, so it gets no
 e-mail scope. It admits the household's media groups, as its own
 `OIDC_ALLOWED_GROUPS` does, and makes `gateway-admins` its administrators, who
 read every source's key in its settings. It keys an account on the issuer and
@@ -4223,7 +4293,7 @@ in any case and with or without a trailing slash. Uptime Kuma's
 **Why.** Audiobookshelf faces the household, as Jellyfin does. It signs people
 in itself, through Authentik or its one local account, and its phone apps reach
 it with its own tokens, which forward auth would refuse. Its `/init` makes a
-root account for whoever asks while it has none (`server/Server.js` at v3.0.0).
+root account for whoever asks while it has none (`server/Server.js` at v3.0.1).
 The media VM makes that account on a one-off before Audiobookshelf serves, so no
 page here needs `/init`, and a database reset there never offers it through the
 gateway. Priority 500 keeps the refusal ahead of every other router on the
@@ -4246,7 +4316,7 @@ service and chains as `audiobookshelf`, and writes no access log. Uptime Kuma's
 
 **Why.** Audiobookshelf's web client and phone apps put the session's token in
 the query of each cover, file and stream they fetch, as `?token=`, which it
-reads beside a bearer header (`server/Auth.js` at v3.0.0). A token signs in as
+reads beside a bearer header (`server/Auth.js` at v3.0.1). A token signs in as
 its account for an hour, or for an API key's whole life, so an access log would
 hold one for each cover and stream, in the log, its archive and Vector's
 archive on the Pi, where only the off-box copy blanks it. A bearer header is no
@@ -4279,7 +4349,7 @@ groups.
 VM sets it. Jellyfin's scope keeps every such name apart from the local account,
 which may not begin `sso-`. It reads its role from the claim it is told at each
 sign-in and takes the highest of `admin`, `user` and `guest`. It turns away an
-account given none (`server/auth/OidcAuthStrategy.js` at v3.0.0), so the groups
+account given none (`server/auth/OidcAuthStrategy.js` at v3.0.1), so the groups
 decide who administers it. Its phone apps return through
 `/auth/openid/mobile-redirect`, which hands the code on to the app, with PKCE.
 It needs no address, so it gets no e-mail scope. `make validate` compares the
@@ -6402,7 +6472,7 @@ profile, Jellyfin, SearXNG and Actual Budget, so its status means the VM is up
 rather than that an option is off. Actual Budget's link answers the group
 `personal` alone, which an administrator is not in unless added by hand, so from
 this dashboard it opens Authentik's refusal while its status is measured all the
-same. The latest run is in docs/records.md, under Homepage v2.9.1.
+same. The latest run is in docs/records.md, under Homepage v2.11.0.
 
 **What a naive change would break.** A tool's widget or a Proxmox token puts a
 credential where every administrator's browser reads it, and `make validate`
@@ -8399,6 +8469,101 @@ stops the updates that carry the television's security fixes. Dropping
 `important` lets a household exception through to it. Naming it by a persistent
 client's name rather than its address leaves the rules matching nothing after a
 rename in AdGuard's UI.
+
+### The Quest is refused Meta's shared CDN (2026-12-23)
+
+While `QUEST_HOST` names the Meta Quest's reserved address, a block of Custom
+filtering rules, between `! BEGIN selfhost-gateway quest` and
+`! END selfhost-gateway quest`, refuses that address `fbcdn.net` and every name
+under it, with `||fbcdn.net^$client=<address>,important`. It keeps
+`oculus.xx.fbcdn.net` and `oculus.fallback.xx.fbcdn.net` for the headset by
+important exceptions, `@@||<name>^$client=<address>,important`. The names are
+`config/static/adguard/quest.txt`'s, where a kept name begins `@@`.
+`adguard-filters.sh` writes the block at the filters step of setup and of every
+reload and proves each name with `check_host`. `make smoke` holds AdGuard to it
+daily.
+
+**Why.** The block is there to stop the headset's system updates, and no name
+serves them alone. The Quest asks `graph.oculus.com` whether one is due, the
+host that also signs it in and runs its store, so the question cannot be
+refused. The one download address found for an update, from 2021, is on
+Facebook's shared CDN: `scontent.fams1-1.fna.fbcdn.net`, in the output of
+Migushthe2nd's QuestFirmwareGrabber. That CDN also serves Facebook's pictures,
+video and pages, so refusing it to the household would break Facebook for
+everyone, and only the headset's own address is refused it. The store's
+downloads and pictures come from `securecdn.oculus.com` and
+`scontent.oculuscdn.com`, which are CNAMEs for `oculus.xx.fbcdn.net`. AdGuard
+checks a CNAME's target against the rules, and an important exception outranks
+an important block (`adguard-filters.sh` cites both in AdGuard's source), so
+the kept names leave sign-in, the store and game downloads working. A kept name
+must sit under a refused one, since an important exception anywhere else would
+only lift the household's lists for the headset, and `adguard-filters.sh`
+refuses one that does not. Empty, as `.env.example` ships it, `QUEST_HOST`
+writes nothing, and emptying it removes the block. The latest run is in
+docs/records.md, under The Quest's rules.
+
+**What it costs.** Facebook's pictures, video and pages fail on the headset, in
+its browser and its apps, and so does anything else Meta serves it from
+`fbcdn.net` outside Oculus's part. Meta may come to require the latest system
+software for the store or for multiplayer. Emptying `QUEST_HOST` and reloading
+then lets the update through.
+
+**What is unproven.** The download address is from 2021. Meta may now serve
+updates through Oculus's part of the CDN, which the block keeps, and the block
+would then stop nothing. After the headset next looks for an update, AdGuard's
+Query Log, searched for its address, shows whether a name under `fbcdn.net` was
+refused it then (docs/failure-modes.md).
+
+**Not done.** Turning off the headset's updater over ADB no longer serves:
+Oculess's README says that from v42 the home menu does not load while the
+updater is disabled. ibrah3m's Pi-hole list of the Quest's firmware hosts
+refuses `graph.oculus.com`, `facebook.com` and `www.meta.com` to every device
+that takes it.
+
+**What a naive change would break.** Refusing `oculus.com` or `oculuscdn.com`
+stops sign-in, the store and game downloads. Dropping `important` lets a
+household exception such as `@@||fbcdn.net^` through to the headset. A rule for
+`fbcdn.net` without `$client` breaks Facebook for the whole household. Naming
+the headset by a persistent client's name rather than its address leaves the
+rules matching nothing after a rename in AdGuard's UI.
+
+### The media VM resolves the names its own scripts call (2026-12-23)
+
+While `VM_MEDIA_HOST` names the media VM, a block of Custom filtering rules,
+between `! BEGIN selfhost-gateway media` and `! END selfhost-gateway media`,
+answers that address each name of `config/static/adguard/media.txt`, and every
+name under it, whatever the household's lists say, with
+`@@||<name>^$client=<address>,important`. The file names `api.mullvad.net`.
+`adguard-filters.sh` writes the block at the filters step of setup and of every
+reload and proves each name with `check_host`. `make smoke` holds AdGuard to it
+daily.
+
+**Why.** HaGeZi's DoH/VPN/TOR/Proxy Bypass list, in the default set, refuses
+`mullvad.net` and every name under it, so that a household device cannot slip
+past AdGuard through a VPN's app. The media VM's `scripts/mullvad.sh` asks
+`api.mullvad.net` to register the VM's WireGuard key and to check
+`SERVER_COUNTRIES`, `SERVER_CITIES` and `WIREGUARD_ENDPOINT_PORT`, so the list
+stopped a fresh install's vpn step: AdGuard answered the name with `0.0.0.0`,
+and the script said only that Mullvad's API did not answer. Asked of AdGuard's
+own `check_host` against the twenty default lists, 114 of 116 names the
+estate's hosts ask were answered. The two refused were Mullvad's, both by that
+list's `||mullvad.net^`, and a script here asks only `api.mullvad.net`
+(docs/records.md, The media VM's rules). An exception for that address alone
+keeps the list whole for the household. It is important, so it outranks every
+list and any rule the household adds, and it names the VM by the address the
+gateway already holds for its routes, monitors and firewall. gluetun's own
+lookups leave through its tunnel and never reach AdGuard. Empty, `VM_MEDIA_HOST`
+writes nothing, and emptying it removes the block. While the list still
+refuses the VM, `mullvad.sh` names AdGuard's answer, `VM_MEDIA_HOST` and
+`make reload` as the way out.
+
+**What it costs.** The media VM resolves Mullvad's API and the names under it,
+which nothing there asks but the script.
+
+**What a naive change would break.** An exception without `$client` lets every
+household device reach Mullvad's API, and Mullvad's app with it. Dropping
+`important` lets a household rule that refuses the name win again. Taking the
+list out of the default set loses its guard for the whole house.
 
 ### The work network resolves through AdGuard, unlogged, and may not reach SVLive (2026-12-09)
 

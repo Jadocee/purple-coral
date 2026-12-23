@@ -91,6 +91,15 @@ require_root() {
 STACK_PROJECT="$(sed -n 's/^name: *//p' "${ROOT}/compose.yaml" 2>/dev/null)" STACK_ROOTLESS=0
 # shellcheck disable=SC2034  # read by ../tools/podman.sh
 STACK_ENV_DIR="/etc/selfhost-${STACK_PROJECT:?compose.yaml names no project}/env"
+# A file a service binds from config/static is read as it starts. The
+# gateway's stack step follows each by its content (setup.sh, STATIC_READS).
+# The standby has no such step, so an up restarts its Unbound once
+# gateway.conf or unbound.conf is newer than its start.
+# shellcheck disable=SC2034  # read by ../tools/podman.sh
+case "${STACK_PROJECT}" in
+  standby) STACK_STATIC=1 ;;
+  *) STACK_STATIC=0 ;;
+esac
 # shellcheck source=../../tools/podman.sh
 source "${ROOT}/../tools/podman.sh" 2>/dev/null || {
   echo "tools/ is not checked out beside this directory, and the stacks run through it:" >&2

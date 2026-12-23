@@ -6,5 +6,5 @@
 # settings name, by hand or from an automation, inside its container. It
 # starts only one under a path listed, compared after resolving ".." and
 # links (IsPathAllowed, internal/services/externalprograms/service.go at
-# v1.39.0), and nothing can exist under /dev/null, so it starts none.
+# v1.40.0), and nothing can exist under /dev/null, so it starts none.
 externalProgramAllowList = ["/dev/null/qui-starts-no-program"]

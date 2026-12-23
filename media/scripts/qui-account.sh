@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # qui's one account. Its setup page makes it for whoever opens the page first
-# (internal/api/handlers/auth.go at v1.39.0), so the stack makes it before qui
+# (internal/api/handlers/auth.go at v1.40.0), so the stack makes it before qui
 # first serves anyone: QUI_USER, with QUI_PASSWORD, by qui's own create-user
 # on a one-off that publishes nothing, which reads the password from its
 # standard input when that is not a terminal (cmd/qui/main.go). An account

@@ -919,7 +919,7 @@ read-write and a read-only key made as healthchecks makes them:
 - Not run: against healthchecks.io itself, which needs an account's key, on the
   Pi or the Zero, or a timer pinging the stored URL.
 
-### ntfy, where every alert goes (2026-12-22)
+### ntfy, where every alert goes (2026-12-23)
 
 ntfy v2.38.4 at its pin, run as `stacks/observability.yaml` runs it, under
 Podman 4.9.3: UID 2586, a read-only root, every capability dropped,
@@ -968,6 +968,21 @@ It had no network, and each request came from inside its namespace.
 Not run: ntfy on the Pi behind Traefik, the phones' apps and an iPhone woken
 through ntfy.sh. The heartbeat's probe on a Pi. Kuma's notification from a
 running Kuma.
+
+On 2026-12-23, v2.39.0, read against v2.38.4 and taken before the three days the
+estate waits. It adds a register of Firebase devices, links to terms of service
+and an administrator's call for a primary address, moves clustering out of its
+trial under new names and is built with Go 1.27.5. Every option `server.yml`
+sets is still read, and the poll request still names only a message's ID and a
+SHA-256 of its topic. Run as above, with no network: v2.38.4 made both
+databases, then v2.39.0 started healthy on them in a second, moving the user
+database from schema 11 to 13 with two additions. v2.38.4 started again on
+schema 13, saying that is newer than it knows but backwards compatible, and
+v2.39.0 once more. Under each the passwords were taken from their files,
+`estate` published to `alerts` and `household` and was refused another topic and
+a read (403), `reader` read both and was refused a publish (403), and an
+anonymous publish was refused (403) and a wrong password (401). No line of the
+last start's log held a password or a hash.
 
 ### The email aliases' routing and sending (2026-12-23)
 
@@ -1211,6 +1226,81 @@ no list's host, so no topic of a list was named.
   and the PlayStation 5's, the Switch's and the Xbox's telemetry hosts refused.
 - Not run: against a PlayStation 5 or a delivery app, on the Pi, or with the
   Game Console list from its own host.
+
+### The Quest's rules (2026-12-23)
+
+AdGuard Home v1.0.3 at its pinned digest. Its upstream was a DNS stub that
+answered Meta's names as Google's public resolver did that day, with test
+addresses: `securecdn.oculus.com` and `scontent.oculuscdn.com` as CNAMEs for
+`oculus.xx.fbcdn.net`, `graph.oculus.com` for `oculus.c10r.facebook.com` and
+`static.xx.fbcdn.net` for `scontent.xx.fbcdn.net`. `QUEST_HOST` and `TV_HOST`
+were set, with `ADGUARD_BLOCK=ps5_updates`, and the operator's own rules held
+`||operator-own.example^` and `@@||fbcdn.net^`.
+
+- `adguard-filters.sh --rules` wrote the Quest's block beside the television's,
+  `fbcdn.net` refused and two names kept. `check_host` found `probe.fbcdn.net`
+  refused the headset despite the operator's exception, the household
+  untouched, and each kept name answered by its own exception. A second run
+  changed nothing, and `--check` passed.
+- On the wire, busybox `nslookup` from the headset's address got `0.0.0.0` for
+  `scontent.fams1-1.fna.fbcdn.net`, `static.xx.fbcdn.net` and a test name that
+  is a CNAME for `scontent.xx.fbcdn.net`, refused by its target. It got
+  answers for `securecdn.oculus.com` and `scontent.oculuscdn.com` through their
+  CNAMEs, for both kept names, `graph.oculus.com` and `www.facebook.com`.
+  Another address got answers for every one. The Query Log named the Quest's
+  rule beside each refusal.
+- Faults, each failed by `--check` and put right by the next run: a kept name's
+  exception taken out of the block in the UI, and the block deleted. An
+  important exception for `fbcdn.net` among the operator's rules failed the run
+  and `--check`, naming it. `QUEST_HOST` moved to another address took the
+  refusal with it, and emptied removed the block, the television's left as it
+  was.
+- Offline, `quest.txt` was refused with a kept name under no refused one, kept
+  names alone, a name both refused and kept, a kept name under another, nothing
+  named and a name in capitals, and `tv.txt` with a line marked `@@`.
+  `make validate` refused `QUEST_HOST` at the television's address, the
+  vacuum's and the Pi's, outside both subnets, inside `ADMIN_SUBNET` and at the
+  LAN's broadcast address, and passed it on the IoT network.
+- Not run: against a Quest, so the name its next update comes from is unproven
+  (docs/decisions.md, The Quest is refused Meta's shared CDN), on the Pi, or
+  through the standby sync.
+
+### The media VM's rules (2026-12-23)
+
+AdGuard Home v1.0.3 at its pinned digest, holding the default set's twenty
+lists as copies fetched that day, 1,895,015 rules with AdGuard's own DNS
+filter, and none of the operator's rules.
+
+- `check_host` answered 114 of 116 public names the estate reaches, those its
+  files name and those its images and apps call. It refused two, both by
+  HaGeZi's DoH/VPN/TOR/Proxy Bypass list's `||mullvad.net^`:
+  `api.mullvad.net`, which `mullvad.sh` asks, and `am.i.mullvad.net`, which
+  nothing here asks.
+- `adguard-filters.sh --rules` with `VM_MEDIA_HOST` set wrote the media VM's
+  block and reported every other kind as none. `check_host` then answered
+  `api.mullvad.net` and `probe.api.mullvad.net` for that address by its
+  exception, still refused both to another address and to no client, and
+  still refused `mullvad.net` itself to the VM. A second run changed nothing,
+  and `--check` passed.
+- With the block deleted, `--check` failed and named `make reload`.
+  `VM_MEDIA_HOST=media.lan` was refused as no IPv4 address, and emptied, the
+  block was removed.
+- Podman's bridge showed AdGuard every container at its gateway's address, so
+  for the run on the wire `VM_MEDIA_HOST` named that address. A container
+  resolving through AdGuard got `0.0.0.0` and `::` for `api.mullvad.net`
+  without the block, and no refusal with it (docs/records.md of the media VM,
+  Mullvad's device).
+- Not run: on the Pi, through the standby sync, or against Mullvad's API.
+
+### The relay check in `make smoke` (2026-12-23)
+
+`make smoke`'s judgement of AdGuard's settings ran on AdGuard's answers as
+files, its statistics in the shape of `/control/stats` at v1.0.3
+(`internal/stats/http.go`). With 5,000 queries counted, the router at 2%
+passed. The router at 78% failed, naming `PI_LAN_IP` and docs/05-router.md.
+An address outside the estate at 62% passed the router's line, with a note
+naming it as a likely relay. With 300 queries counted, and with none, it
+wrote no line. Not run: against a live AdGuard, or on the Pi.
 
 ### The Proxmox host's script (2026-12-22)
 
@@ -2344,6 +2434,30 @@ capability, logged no error and answered `alive.gw-health`, and the health
 check's lookup returned. It was taken before the three days the estate waits for
 a release. Not run: recursion, which the test host could not reach, or the Pi.
 
+### Unbound's recursion (2026-12-23)
+
+Unbound 1.26.3 at its pinned digest, in pairs: one with `unbound.conf` as it
+was, one as it is, each with root hints naming a stand-in that answered for
+the root and a zone `lab.` under it. The validator was off, since the
+stand-in signs nothing, and `drill` asked each from inside its container.
+
+- 0x20. The stand-in answered names under `lb.lab` with one of four addresses
+  at random and the question lower-cased, as a load balancer that ignores
+  case does. Of ten new names, the old file gave SERVFAIL for all ten and the
+  new one an address for each.
+- An outage. With one name warmed in the cache, the stand-in stopped
+  answering for 431 s. Both failed each of the 33 new names asked during it,
+  with SERVFAIL or no answer, and both answered the warmed name throughout,
+  from the cache, served expired with a TTL of 30 once its 300 s had run.
+  Once the stand-in answered again, the new file resolved new names at once,
+  and the old one gave SERVFAIL for 446 s more.
+- `scripts/recursion.sh`, pointed at a third Unbound with the new file,
+  passed twice with NOERROR. With the stand-in silent it failed twice after
+  8 s, naming no answer, while the warmed name still answered with a TTL
+  of 280.
+- Not run: on the Pi, against the real root with DNSSEC, or through
+  `gateway-recursion.timer` and its push to Uptime Kuma.
+
 ### PostgreSQL 19 on the Pi (2026-12-09)
 
 19.0 (`sha256:5486f5ec5895`) under Authentik 2026.11.0 in a box, its database
@@ -2398,7 +2512,21 @@ its entrypoint. The box held Authentik as setup made it from empty: 241 tables,
 Not run: the Pi, a memory limit under cgroup v2, which this machine's cgroups
 do not give a container, or a database larger than the box's.
 
-### Dozzle (2026-12-22)
+### Dozzle (2026-12-23)
+
+On 2026-12-23, v11.6.5, read against v11.6.4 and taken before the three days the
+estate waits. It hardens its sign-in and setup: request bodies capped,
+credential files written private, users signed out when `users.yml` changes and
+passwords over 72 bytes refused. With the shell on, inspect now shows a
+variable's value only to a request by address, by a name of one label, by a name
+under a local domain such as `.lan` or by one `DOZZLE_SHELL_ALLOWED_HOSTS` lists
+(`internal/web/inspect.go`). The shell stays off here. The files the estate
+cites are unchanged, as are its Docker client and its parsing of
+`DOZZLE_REMOTE_AGENT`. Under Podman 4.9.3 the hub, with the mounted
+`dozzle.yml`, this stack's settings and Podman's API in the engine's place, gave
+its version, served its page in 2 seconds and passed its health check.
+`GET /api/setup` answered 200, and each of the seven setup routes refused a JSON
+write with 403 and a form with 403 or 415, as before. The agent was not run.
 
 On 2026-12-22, v11.6.4, read against v11.6.3 and taken the day it came out.
 Under Podman 4.9.3 the hub, with the mounted `dozzle.yml`, this stack's
@@ -2563,7 +2691,17 @@ rendered unit carries the check at upstream's timings.
   that is not Cloudflare's.
 - Not run: on the Pi, in Safari or against real targets.
 
-### Homepage v2.10.0 (2026-12-11)
+### Homepage v2.11.0 (2026-12-23)
+
+Beside v2.10.0 on the configuration rendered from the gateway fixture, v2.11.0
+was healthy in 3 seconds, with "Gateway" the title after a start, a restart
+and a kill. A foreign `Host` was refused with 400 on the page,
+`/api/healthcheck` and `/api/services`. The custom stylesheet was served whole,
+and a stylesheet the page loads still sets Tailwind's cascade layers. The icon
+bases are still jsDelivr's. Every answer matched v2.10.0's. The release's
+changes are to widgets no tile here uses (Omada, BookOrbit, TrueNAS, Tracearr,
+SABnzbd and GameDig), and its Tailwind and Next.js are v2.10.0's. Taken before
+the three days the estate waits for a release. Not run: the CrowdSec tile.
 
 Beside v2.9.1 on the rendered configuration, v2.10.0 was healthy in 2 seconds,
 with "Gateway" the title after a start, a restart and a kill. A foreign `Host`

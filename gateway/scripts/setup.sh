@@ -59,8 +59,8 @@ STEPS=(
   "crowdsec|yes|CrowdSec registered with the Central API, sending no alert context or bans by hand, and never banning the allowlist's ranges (scripts/crowdsec-setup.sh)"
   "failover|yes|Floating DNS address and standby hand-off, when configured (scripts/failover-setup.sh)"
   "heartbeat|no|The heartbeat's check on healthchecks.io, made from HEALTHCHECKS_API_KEY while HEARTBEAT_URL is empty (../tools/healthchecks.py)"
-  "schedule|yes|Log rotation, pruning, backup and its off-box copy, drill, daily smoke test, the dashboard's CrowdSec and updates summaries, standby sync, heartbeat, geoblock list, weekly reboot (scripts/schedule.sh)"
-  "filters|no|Apply the default AdGuard blocklists, the topics ADGUARD_BLOCK names, and the rules for the robot vacuum, the television and the work network (scripts/adguard-filters.sh)"
+  "schedule|yes|Log rotation, pruning, backup and its off-box copy, drill, daily smoke test, the dashboard's CrowdSec and updates summaries, host health, Unbound's recursion probe, standby sync, heartbeat, geoblock list, weekly reboot (scripts/schedule.sh)"
+  "filters|no|Apply the default AdGuard blocklists, the topics ADGUARD_BLOCK names, and the rules for the robot vacuum, the television, the Quest, the work network and the media VM (scripts/adguard-filters.sh)"
   "email|no|The email aliases on Cloudflare Email Routing while EMAIL_ALIAS_DOMAIN is set: routing on, EMAIL_FORWARD_TO their mailbox, the catch-all and the gateway's own addresses, and while EMAIL_SEND_FROM is set Email Sending and each member's address a destination (../tools/email-aliases.py)"
 )
 
@@ -998,12 +998,15 @@ step_adguard() {
 # A reload leaves the blocklists as the operator keeps them and applies only
 # what follows .env: the topics' lists and rules and the blocked services, from
 # ADGUARD_BLOCK (docs/decisions.md, The household's blocked topics follow
-# .env), and the rules for the vacuum, the television and the work network,
-# from IOT_VACUUM_HOST, TV_HOST and WORK_SUBNET (docs/09-iot.md §6 and §8.3,
-# docs/10-work-devices.md §7).
+# .env), and the rules for the vacuum, the television, the Quest, the work
+# network and the media VM, from IOT_VACUUM_HOST, TV_HOST, QUEST_HOST,
+# WORK_SUBNET and VM_MEDIA_HOST (docs/09-iot.md §6 and §8.3,
+# docs/decisions.md, The Quest is refused Meta's shared CDN,
+# docs/10-work-devices.md §7, docs/decisions.md, The media VM resolves the
+# names its own scripts call).
 step_filters() {
-  local args=() what="blocklists, topics and the rules for the vacuum, the television and the work network"
-  [[ ${RELOAD} -eq 1 ]] && args=(--rules) what="topics and the rules for the vacuum, the television and the work network"
+  local args=() what="blocklists, topics and the rules for the vacuum, the television, the Quest, the work network and the media VM"
+  [[ ${RELOAD} -eq 1 ]] && args=(--rules) what="topics and the rules for the vacuum, the television, the Quest, the work network and the media VM"
   if [[ ! -f .env ]] || ! grep -qE '^[[:space:]]*ADGUARD_USER=.' .env; then
     skip "AdGuard's account is not in .env: run 'make adguard-filters' once it is"
     return 0
@@ -1059,8 +1062,8 @@ done
 
 if [[ ${RELOAD} -eq 1 ]]; then
   echo "Applying .env to the running install. The env and preflight steps belong to an"
-  echo "install and are left out, and the filters step writes the rules for the vacuum"
-  echo "and the work network alone."
+  echo "install and are left out, and the filters step writes the topics and the rules"
+  echo "alone, leaving the blocklists as they are."
 fi
 status=0
 

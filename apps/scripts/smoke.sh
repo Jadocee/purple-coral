@@ -500,7 +500,7 @@ if [[ -n "${published[searxng]:-}" ]]; then
     bad "SearXNG answered a search with ${code}"
   fi
   # /config reports the limiter as installed (limiter.is_installed() in
-  # webapp.py at 2026.12.20-7338ddb46), whatever settings.yml or
+  # webapp.py at 2026.12.23-bb5d8579f), whatever settings.yml or
   # SEARXNG_LIMITER asked for: without a Valkey it installs nothing. The
   # limiter refuses /config itself to curl, which says the same. /healthz,
   # which the gateway asks, it never refuses. What it does refuse is anything
@@ -520,7 +520,7 @@ if [[ -n "${published[searxng]:-}" ]]; then
   esac
   # The key SearXNG signs its image proxy's links with. It refuses upstream's
   # published default, ultrasecretkey, at start, but only outside debug mode
-  # (init() in webapp.py at 2026.12.20-7338ddb46), and a container not
+  # (init() in webapp.py at 2026.12.23-bb5d8579f), and a container not
   # recreated since .env changed keeps the key it started with. Its settings
   # loader, run beside granian in the same virtual environment (entrypoint.sh
   # at the same tag), and python here each sign a fresh nonce: equal
@@ -684,7 +684,7 @@ fi
 
 # changedetection.io's API takes its key while the access-token check in its
 # Settings is ticked, as it is on a new datastore. Unticked, it takes any
-# request at all (api/auth.py at 0.71.4).
+# request at all (api/auth.py at 0.71.5).
 if [[ -n "${published[changedetection]:-}" ]]; then
   code="$(curl -s -o /dev/null -w '%{http_code}' -m 10 "http://${VM_APPS_HOST}:${published[changedetection]}/api/v1/watch")"
   case "${code}" in
@@ -694,7 +694,7 @@ if [[ -n "${published[changedetection]:-}" ]]; then
   esac
   # Its pages send a visitor without a session to /login once it has a
   # password, which SALTED_PASS gives it from the first start
-  # (check_authentication in flask_app.py at 0.71.4). Without one, any
+  # (check_authentication in flask_app.py at 0.71.5). Without one, any
   # household member the gateway lets in could change or delete every watch.
   read -r code where < <(curl -s -o /dev/null -m 10 -w '%{http_code} %{redirect_url}\n' "http://${VM_APPS_HOST}:${published[changedetection]}/")
   case "${code} ${where:-}" in

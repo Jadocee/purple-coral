@@ -78,6 +78,26 @@ refused `version.bind`.
 
 Not run: recursion, for want of upstream DNS on the test host. On the Zero.
 
+### Unbound's restart after a pull (2026-12-23)
+
+In a sandbox box made fresh with `--images` (`../docs/sandbox.md`), on Debian
+13.8 with Podman 5.4.2 and cgroup v2, with no internet, after the stack step
+had installed both units.
+
+- Before `STACK_STATIC`, a line appended to `gateway.conf` after `sb-unbound`
+  started left `stack_stale` naming nothing, so no `up` would have restarted
+  it.
+- With it, `make up` started both containers. The same line made
+  `stack_stale` name `sb-unbound` alone, and the next `make up` printed
+  "Restarting what changed: sb-unbound". Unbound's start moved from 11:31:48
+  to 11:41:55, and AdGuard's stayed at 11:31:49.
+- After that restart, `stack_stale` named nothing and `stack_install` changed
+  no unit, so a further `up` restarts nothing.
+
+Not run: on the Zero. Unbound cannot recurse in the box, so its health check
+never passed, and each `make up` stopped waiting for it after 10 minutes, as
+the stack step does there.
+
 ### The two services' hardening (2026-11-16)
 
 Under Docker 29.9.2, with the gateway's services, which are these images at

@@ -2141,7 +2141,7 @@ Traefik does, a foreign `Host` and the MCP endpoint.
 **The first view.** The page is rendered per request from the configuration,
 which a start reads into memory, so the health check asks only
 `/api/healthcheck`. The first request after a start, a restart or a kill reads
-"Gateway" (docs/records.md, under Homepage v2.10.0). After `make reload` changes
+"Gateway" (docs/records.md, under Homepage v2.11.0). After `make reload` changes
 a setting, a browser that has visited before finds the configuration's hash
 changed. It has Homepage drop what it read, and reloads once by itself. A
 changed tile shows at the next request.

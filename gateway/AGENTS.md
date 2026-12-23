@@ -763,8 +763,8 @@ absolute path:
 - `gateway-backup.timer`, `gateway-log-prune.timer`,
   `gateway-restore-drill.timer`, `gateway-smoke.timer`,
   `gateway-crowdsec-summary.timer`, `gateway-crowdsec-hub.timer`,
-  `gateway-hardware-summary.timer`, `gateway-updates-summary.timer` and
-  `gateway-health.timer`.
+  `gateway-hardware-summary.timer`, `gateway-updates-summary.timer`,
+  `gateway-health.timer` and `gateway-recursion.timer`.
 - `gateway-backup-push.timer`, `gateway-offbox-verify.timer`,
   `gateway-standby-sync.timer`, `gateway-heartbeat.timer` and
   `gateway-reboot.timer`, when configured.

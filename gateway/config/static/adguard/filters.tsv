@@ -39,7 +39,9 @@
 # and the native tracker lists of Apple, Microsoft, Xiaomi and Amazon, each of
 # which can break its maker's services on the household's devices. The
 # topics, TikTok, dating, gambling and adult sites, food delivery and the
-# PlayStation 5's updates, are topics.tsv's, and follow .env.
+# PlayStation 5's updates, are topics.tsv's, and follow .env. The Meta Quest's
+# updates come from the CDN Facebook shares, so quest.txt refuses them to the
+# headset's address alone.
 #
 # The twentieth, added 2026-12-14, is Dandelion Sprout's Game Console Adblock
 # List, filter_6: 18 rules, 16 of them names the nineteen let through. It

@@ -145,7 +145,7 @@ services:
     # two together. Nothing pulls it by this name: make build and setup's
     # stack step take it from the estate's registry where CI built it from
     # these files, or build it (../tools/images.sh).
-    image: apps-changedetection:0.71.4
+    image: apps-changedetection:0.71.5
     build:
       context: ../images/changedetection
     pull_policy: never
@@ -153,7 +153,8 @@ services:
     profiles: [watch]
     # Root in its image, with no account of its own and no PUID. As the
     # stack's account it needs to write the datastore and nothing else
-    # (tested at 0.70.2, 0.70.3, 0.70.4, 0.71.1, 0.71.2, 0.71.3 and 0.71.4).
+    # (tested at 0.70.2, 0.70.3, 0.70.4, 0.71.1, 0.71.2, 0.71.3, 0.71.4 and
+    # 0.71.5).
     user: ${PUID}:${PGID}
     init: true
     read_only: true
@@ -184,14 +185,14 @@ services:
       # for it, at /.well-known/oauth-* and /oauth/*, are not registered at
       # all. Without this both are one switch in its settings from open,
       # with a read-only mode that asks no sign-in (flask_app.py and
-      # blueprint/mcp at 0.71.4).
+      # blueprint/mcp at 0.71.5).
       DISABLE_MCP: "true"
       # Its default is DEBUG.
       LOGGER_LEVEL: INFO
       # Its password, as the hash its sign-in checks, which setup's env step
       # makes from CHANGEDETECTION_PASSWORD. It takes the place of one set in
       # its Settings, which can then neither change nor remove it
-      # (flask_app.py and blueprint/settings at 0.71.4): every page asks for
+      # (flask_app.py and blueprint/settings at 0.71.5): every page asks for
       # it from the first start on.
       SALTED_PASS: ${CHANGEDETECTION_SALTED_PASS:?CHANGEDETECTION_SALTED_PASS must be set in .env}
     volumes:
@@ -201,7 +202,7 @@ services:
     # It fetches the pages it watches, plainly, without a browser: a page
     # that needs JavaScript would need a Playwright browser beside it, which
     # this stack does not run. Upstream's fetcher takes any HTTPS page's
-    # certificate at 0.71.4 (verify=False in content_fetchers/requests.py,
+    # certificate at 0.71.5 (verify=False in content_fetchers/requests.py,
     # which no setting changes). The image built here checks it against its
     # own CA bundle, so a page served by anyone on the path, or by whatever
     # answers for the site's name, is refused rather than recorded and

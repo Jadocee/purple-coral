@@ -813,7 +813,9 @@ version reports a setting differently from the value the last push recorded.
 Leave it and move the Pi: the next sync passes, because the standby then holds
 what the Pi sends. `FORCE=1` in between would push the old version's value,
 which the new one may refuse. The same order holds for everything else the
-parity check compares (§8, step 5).
+parity check compares (§8, step 5). For Unbound's file, that is `git pull` and
+`make up` on the Zero, which restarts `sb-unbound` once `gateway.conf` has
+changed, then `make reload` here, which restarts `gw-unbound`.
 
 adguardhome-sync's own pin exists only here. `make pull` fetches it, through
 the profile.
