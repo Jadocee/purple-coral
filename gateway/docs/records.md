@@ -969,13 +969,14 @@ Not run: ntfy on the Pi behind Traefik, the phones' apps and an iPhone woken
 through ntfy.sh. The heartbeat's probe on a Pi. Kuma's notification from a
 running Kuma.
 
-### The email aliases' routing (2026-12-22)
+### The email aliases' routing and sending (2026-12-23)
 
 `tools/email-aliases.py` against a stand-in for Cloudflare's API on a loopback
 port (`../tests/email-aliases.sh`), under Python 3.13. The stand-in held what
 Cloudflare holds and refused what its API reference says it refuses: a forward
 to a destination not verified (400, code 2054), a rule without exactly one
-matcher (422, code 2007) and a token it did not know (403). All 139 cases held:
+matcher (422, code 2007), a token it did not know (403), and on Email Sending's
+paths any token but the sending one. All 190 cases held:
 
 - With `EMAIL_ALIAS_DOMAIN` empty, setup and check sent nothing. A domain that
   is no domain, a mailbox at the alias domain, under it or of two addresses, a
@@ -1009,6 +1010,25 @@ matcher (422, code 2007) and a token it did not know (403). All 139 cases held:
 - 121 rules were read across three pages of 50, another domain's left out.
   403 exited 1, 429 and 500 exited 2, a redirect was refused unfollowed and a
   closed port exited 2.
+- With `EMAIL_SEND_FROM` set, a sender outside the domain, one with two dots in
+  a row, a sending token equal to the routing token or empty, 501 members'
+  addresses, a members' file that could not be read and a repeated `--members`
+  were each refused before anything was sent. With it empty, `--members` was
+  read and nothing sent to Email Sending.
+- A first setup started Email Sending for the domain, turned its copies off,
+  gave the sender an alias forwarding to the mailbox and made each new member's
+  address a destination once, in lower case, leaving out one at the domain and
+  a line that was no address. It counted one verified, none waiting and two
+  added, and printed no member's address. Every request to Email Sending
+  carried the sending token, and every other the routing token. A second setup
+  wrote nothing and counted two waiting.
+- `check` passed Email Sending, noted two of three addresses not verified, the
+  one at the domain and the odd line, naming none, and once each was verified
+  passed the members read from a file. It failed sending turned off, the
+  copies kept and sending never set up, and setup put each right with one
+  request. The domain was found on the third page of 46 sending domains, 20 to
+  a page, and a sending token the stand-in refused exited 1, naming it and the
+  permission it needs.
 
 Beside it:
 
@@ -1017,10 +1037,15 @@ Beside it:
   failed, and REFUSED and no reply skipped. The tool's lines became OK, FAIL
   and note, an unknown one failed, its exit 2 skipped and its exit 1 failed
   with the message on one line.
-- `validate.sh` on planted values passed the aliases on, and failed a mailbox
-  under the domain, a catch-all of `bounce`, a token equal to
+- On 2026-12-22, `validate.sh` on planted values passed the aliases on, and
+  failed a mailbox under the domain, a catch-all of `bounce`, a token equal to
   `CF_DNS_API_TOKEN`, a token with no domain, placeholders and malformed
   values. Off, it passed.
+- `validate.sh`'s recovery block alone, on planted values: on passed, as did a
+  sender in capitals. A sending token with recovery off, a sender with the
+  aliases off, at another domain, at a subdomain, with two dots, with no local
+  part or of two addresses failed, as did a token missing, holding a space or
+  equal to the routing, DNS or DDNS token.
 - `make alias` passed a note holding quotes and backticks as one argument, and
   took no `NAME` from the login shell's environment. On 2026-12-22, a note of
   ``a $x $(id) `id` it's "q" $$ \ end`` and a name of `o'x$y` each reached the
@@ -1030,7 +1055,7 @@ Beside it:
   machine cannot run, as before.
 
 Not run: against Cloudflare itself, which needs an account's token and a zone,
-a message sent through an alias, and the step on the Pi.
+a message sent through an alias or by Email Sending, and the step on the Pi.
 
 ### wg-easy's TOTP and password by command (2026-12-07)
 
@@ -1797,6 +1822,56 @@ with the fixture's `.env` and Authentik's own blueprints alone:
   the error.
 - Not run: a Pi, or the estate's own blueprints, whose second factor the sign-in
   flow then asks for.
+
+### Password recovery by email (2026-12-23)
+
+Authentik 2026.11.1's server, worker and Postgres at the pins, in one pod under
+rootful Podman, with the fixture's `.env`, the estate's blueprints and the
+stacks' settings for the three. Beside them, a stand-in for Cloudflare's relay
+took implicit TLS on port 465 under a certificate the worker trusted. It took a
+login as `api_token` with the token's file and no other, refusing another with
+`535 5.7.8`, refused a sender outside the domain with `550 5.7.1 Sender
+denied`, and kept each message. The flow was driven through Authentik's flow
+executor as a browser drives it, for three accounts: one with an authenticator
+app, one with no second factor and one deactivated. 36 checks held:
+
+- With `EMAIL_SEND_FROM` set, `authentik-blueprints.sh` found Authentik matching
+  the files: the flow, its five stages, the sign-in page's link and the
+  brand's.
+- The sign-in page named the flow. The mail came from `EMAIL_SEND_FROM`, as
+  envelope and header, with the subject the blueprint gives. Its link opened on
+  the page asking to continue, then asked for the second factor: a wrong code
+  was refused, and the right one led to the password. A short password was
+  refused. With the breach check off for the run, since the run's network
+  could not reach Have I Been Pwned, the new password was written and nobody
+  was signed in. The new password then signed in and the old one failed. The
+  link, opened again, led back to the start.
+- The account with no second factor was turned away after the link. The
+  deactivated one reset its password and stayed deactivated. A name matching no
+  one met the same page, and no mail was sent. The fourth mail asked for within
+  the hour was not sent.
+- Every login at the relay was `api_token` with the token's file.
+
+Beside it:
+
+- With the breach check on and Have I Been Pwned out of reach, every new
+  password was refused, as at joining.
+- Emptied, with the server and worker made again: the flow, its stages and its
+  prompts were deleted, and Authentik cleared both links. All seven of the
+  estate's blueprints read successful, the converge found Authentik matching,
+  and `--check` named only `akadmin`'s missing second factor, as on any fresh
+  install. Set again from there, the converge made all of it afresh and the
+  drive held again. A first form of the file, whose flow entry had no
+  condition, failed every apply once the flow was gone, and the worker retried
+  it without end. The condition ended that.
+- `scripts/recovery-mail.sh relay` passed the stand-in. It failed a wrong token
+  and a sender outside the domain, naming each, and noted the relay out of
+  reach. `members` printed each active account's address, the deactivated one
+  left out, and refused a terminal. `test` sent Authentik's test message, and
+  with the token refused gave the worker's timeout and the relay's answer.
+
+Not run: Cloudflare's relay and Email Sending themselves, a real mailbox, a
+phone's browser and the Pi.
 
 ## Traefik and the routes
 

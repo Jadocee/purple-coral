@@ -2919,7 +2919,19 @@ if [[ -n "${EMAIL_ALIAS_DOMAIN:-}" ]]; then
   if ! need python3; then
     skip "Email Routing's state: python3 is needed"
   else
-    aliases_out="$(python3 -I "${ROOT}/../tools/email-aliases.py" "${ROOT}/.env" check 2>&1)"; aliases_rc=$?
+    # While EMAIL_SEND_FROM is set, the members' addresses go through a pipe,
+    # counted and never named. A members' list that could not be read is said
+    # once, and the rest is checked without it.
+    if [[ -n "${EMAIL_SEND_FROM:-}" ]]; then
+      members_err="$(mktemp)"
+      aliases_out="$("${ROOT}/scripts/recovery-mail.sh" members 2>"${members_err}" |
+                     python3 -I "${ROOT}/../tools/email-aliases.py" "${ROOT}/.env" check --members - 2>&1)"
+      aliases_rc=$?
+      [[ -s "${members_err}" ]] && bad "the members' addresses could not be read: $(tr -s ' \n' ' ' <"${members_err}" | sed 's/^ //; s/ $//')"
+      rm -f "${members_err}"
+    else
+      aliases_out="$(python3 -I "${ROOT}/../tools/email-aliases.py" "${ROOT}/.env" check 2>&1)"; aliases_rc=$?
+    fi
     case ${aliases_rc} in
       0)
         while IFS=$'\t' read -r kind text; do
@@ -2938,24 +2950,43 @@ if [[ -n "${EMAIL_ALIAS_DOMAIN:-}" ]]; then
   fi
 fi
 
+# ---------------------------------------------------------------------------
+# Password recovery's mail, while EMAIL_SEND_FROM is set: the worker logs in
+# to Cloudflare's relay with the token's file and offers the sender, sending
+# nothing (scripts/recovery-mail.sh relay). Whether a reset reaches a member,
+# only one sent can say: make test-mail sends Authentik's test message.
+# ---------------------------------------------------------------------------
+if [[ -n "${EMAIL_SEND_FROM:-}" ]]; then
+  while IFS=$'\t' read -r kind text; do
+    case "${kind}" in
+      pass) pass "recovery mail: ${text}" ;;
+      bad) bad "recovery mail: ${text}" ;;
+      note) note "recovery mail: ${text}" ;;
+      "") ;;
+      *) bad "scripts/recovery-mail.sh relay printed what it should not: ${kind} ${text}" ;;
+    esac
+  done <<<"$("${ROOT}/scripts/recovery-mail.sh" relay 2>&1)"
+fi
+
 # The secrets that reach their containers as files (docs/secrets.md): in no
 # running container's environment, as container inspect would show it, and
 # each file where host-prep.sh writes it, as it writes it.
 leaked=()
 for c in $(pm ps --format '{{.Names}}' --filter name='^gw-' 2>/dev/null); do
   env_dump="$(pm inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "${c}" 2>/dev/null)"
-  for key in AUTHENTIK_SECRET_KEY PG_PASS CF_DNS_API_TOKEN; do
+  for key in AUTHENTIK_SECRET_KEY PG_PASS CF_DNS_API_TOKEN CF_EMAIL_SEND_TOKEN; do
     [[ -n "${!key:-}" ]] && grep -qF -- "${!key}" <<<"${env_dump}" && leaked+=("${c} holds ${key}")
   done
 done
 if (( ${#leaked[@]} )); then
   bad "a secret is in a running container's environment, which inspect shows: ${leaked[*]}. make reload, which writes the files and recreates them"
 else
-  pass "no running container's environment holds AUTHENTIK_SECRET_KEY, PG_PASS or CF_DNS_API_TOKEN"
+  pass "no running container's environment holds AUTHENTIK_SECRET_KEY, PG_PASS, CF_DNS_API_TOKEN or CF_EMAIL_SEND_TOKEN"
 fi
 {
   wrong=()
   for spec in "authentik/secret_key root 1000 440" "authentik/pg_pass root 1000 440" \
+              "authentik/email_token root 1000 440" \
               "postgres/pg_pass root 70 440" "traefik/cf_dns_api_token root 0 400"; do
     read -r rel user gid mode <<<"${spec}"
     got="$(stat -c '%U %g %a' "/etc/selfhost-gateway/secrets/${rel}" 2>/dev/null)"

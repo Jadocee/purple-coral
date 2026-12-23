@@ -46,7 +46,7 @@ root, and every later command as you could not read it.
 | `heartbeat` | no | with `HEALTHCHECKS_API_KEY` set and `HEARTBEAT_URL` empty, makes the heartbeat's check on healthchecks.io, or finds the one already named `gateway heartbeat`, stores its ping URL as `HEARTBEAT_URL` and empties the key (`../tools/healthchecks.py`, and [Being told when the Pi goes quiet](#being-told-when-the-pi-goes-quiet)). A refused key fails the step. healthchecks.io out of reach leaves `.env` as it was, for the next `make reload` |
 | `schedule` | yes | rotation, pruning, nightly backup, weekly drill, daily smoke test, CrowdSec's daily upkeep, the dashboard's CrowdSec and updates summaries, the off-box copy once `BACKUP_OFFBOX_REMOTE` and `BACKUP_AGE_RECIPIENT` are set, the standby sync once its account is in `.env`, the heartbeat once `HEARTBEAT_URL` is and the WireGuard geoblock's list once `GEO_ALLOW` is, its first list loaded at once ([03-security.md](03-security.md#geoblocking-wireguard)), and the Pi's weekly reboot at `WEEKLY_REBOOT` after the router's ([decisions.md](decisions.md), The Pi reboots once a week, after the router) |
 | `filters` | no | the default AdGuard blocklists, twenty of them, the topics `ADGUARD_BLOCK` names, and the rules for the robot vacuum, the television and the work network. A reload applies all but the blocklists |
-| `email` | no | with `EMAIL_ALIAS_DOMAIN` set, keeps Cloudflare Email Routing to `.env`: routing on with subaddressing, `EMAIL_FORWARD_TO` a destination, the catch-all as `EMAIL_CATCH_ALL` says and an alias for each of the gateway's own addresses at the domain (`../tools/email-aliases.py`, and [Email aliases](#email-aliases)). A refused token, or a problem it reports, fails the step. Cloudflare out of reach leaves everything as it was, for the next `make reload` |
+| `email` | no | with `EMAIL_ALIAS_DOMAIN` set, keeps Cloudflare Email Routing to `.env`: routing on with subaddressing, `EMAIL_FORWARD_TO` a destination, the catch-all as `EMAIL_CATCH_ALL` says and an alias for each of the gateway's own addresses at the domain (`../tools/email-aliases.py`, and [Email aliases](#email-aliases)). With `EMAIL_SEND_FROM` set as well, Email Sending on for the domain with no copy kept, and each active member's address a destination, read from Authentik and never printed ([Password recovery by email](#password-recovery-by-email)). A refused token, or a problem it reports, fails the step. Cloudflare out of reach leaves everything as it was, for the next `make reload` |
 
 The `env` step reads the LAN from this host's default route: `LAN_IF`,
 `LAN_SUBNET`, `PI_LAN_IP` as the address the Pi has now, `ROUTER_IP` and
@@ -1978,7 +1978,7 @@ once, and recheck them after any router firmware update or Omada re-adoption.
 | Edge router | one forward, one advertised resolver, VLAN `${DMZ_VLAN_ID}` switched and never routed, the static route to the DMZ and the management lock-down | [05-router.md](05-router.md) §9's checklist and §10's re-checks |
 | Access points | bridge mode with DHCP, DNS relay, UPnP and VPN off, plus a new passphrase whenever one is shared | [06-segments.md](06-segments.md) §3.2 |
 | Proxmox host | its firewall, its resolvers and a VLAN-aware `vmbr0` | [08-proxmox.md](08-proxmox.md) §5 and §8 |
-| Cloudflare | `${WG_HOST}` DNS-only, no address records in `${DOMAIN}` and two scoped tokens. With the email aliases, a third token and the mailbox's link opened | [Post-install](#post-install) steps 5 and 6, and [Email aliases](#email-aliases) |
+| Cloudflare | `${WG_HOST}` DNS-only, no address records in `${DOMAIN}` and two scoped tokens. With the email aliases, a third token and the mailbox's link opened. With password recovery, a fourth token and each member's link opened while the account is on Workers Free | [Post-install](#post-install) steps 5 and 6, [Email aliases](#email-aliases) and [Password recovery by email](#password-recovery-by-email) |
 | healthchecks.io | one check for the Pi and one for the standby | [Being told when the Pi goes quiet](#being-told-when-the-pi-goes-quiet) |
 | Off-box storage | a key that can write but not delete, versioning and the rule for incomplete uploads | [Copying it off the device](#copying-it-off-the-device) |
 | The standby, if failover is on | the Pi Zero 2 W built and checked | [07-standby.md](07-standby.md) §8 and §11 |
@@ -2187,4 +2187,49 @@ To turn the aliases off in `.env`, empty `EMAIL_ALIAS_DOMAIN`,
 `EMAIL_FORWARD_TO` and `CF_EMAIL_API_TOKEN`. `make email` and `make smoke` then
 leave Cloudflare alone, and it goes on forwarding as it was. To stop the mail
 too, disable Email Routing on the domain in Cloudflare's dashboard, which
-removes its records, then revoke the token.
+removes its records, then revoke the token. Password recovery, below, needs
+them, so empty its keys first.
+
+### Password recovery by email
+
+A member who has forgotten their password follows **Forgot username or
+password?** on the sign-in page, gives their username or address, and
+Authentik mails a link to the account's own address through Cloudflare Email
+Sending (docs/decisions.md, Password recovery by email through Cloudflare).
+The link lasts 30 minutes and opens on the LAN or over WireGuard, as every page
+here does. It opens on a page that asks to continue, then asks for the
+account's second factor, then a new password. It logs nobody in: the member
+then signs in with the new password. An account with no second factor is
+turned away, so an administrator resets it under Directory, Users. It needs the
+email aliases on.
+
+1. Make a custom API token in Cloudflare with `Account:Email Sending:Edit` on
+   the aliases' account and nothing else. Never one of the other three, which
+   `make validate` refuses.
+2. In `.env`, set `EMAIL_SEND_FROM` to an address at `EMAIL_ALIAS_DOMAIN`, such
+   as `recovery` at it, and `CF_EMAIL_SEND_TOKEN` to the token, then run
+   `make reload`. It writes the token's file, gives Authentik its mail settings
+   and the flow, and runs `make email`. That turns Email Sending on for the
+   domain, which adds the records that sign its mail, and a DMARC record where
+   the domain has none. It turns off the copy Cloudflare would keep of each
+   message, reset links among them, and gives `EMAIL_SEND_FROM` an alias that
+   forwards to `EMAIL_FORWARD_TO`, so a reply reaches someone.
+3. While the account is on Workers Free, Cloudflare sends only to addresses
+   verified on it. `make email` adds each active member's address, as
+   Authentik holds it, and Cloudflare mails each a link to confirm it. Each
+   member opens theirs once, and `make smoke` counts any not yet opened,
+   naming none. Run `make email` again whenever a member joins or changes
+   their address. Workers Paid lifts the limit, and nothing here changes with
+   it.
+4. Run `make test-mail`, which sends Authentik's test message to
+   `EMAIL_FORWARD_TO` the way a reset goes, and see it arrive.
+
+`make smoke` has Authentik's worker log in to Cloudflare's relay with the
+token's file and offer `EMAIL_SEND_FROM` as the sender, sending nothing, and
+fails a refusal of either. It fails Email Sending turned off and the copies
+kept.
+
+To turn recovery off, empty `EMAIL_SEND_FROM` and `CF_EMAIL_SEND_TOKEN` and run
+`make reload`, which deletes the flow and the sign-in page's link, then revoke
+the token. Email Sending stays on until it is disabled in Cloudflare's
+dashboard.

@@ -1,0 +1,218 @@
+# A forgotten password, reset by email, while .env sets EMAIL_SEND_FROM: the
+# sign-in page then offers "Forgot username or password?", which leads here
+# (docs/decisions.md, Password recovery by email through Cloudflare). With it
+# empty the flow and its stages are deleted, and with them the page's link and
+# the brand's, so nothing offers a way that sends no mail.
+#
+# What a member does:
+#
+#   1. gives their username or email address. A name that matches no one is
+#      answered as one that does, and no mail is sent.
+#   2. opens the link mailed to the account's own address within 30 minutes,
+#      on the LAN or over WireGuard like everything else here, and continues.
+#      The link works once.
+#   3. proves their second factor: a passkey, the authenticator app or a
+#      recovery code. An account without one is turned away, since the
+#      mailbox alone would then be the whole of it.
+#   4. chooses a new password, held to the same policy as joining and a
+#      change from their own settings: eight characters, strength and no
+#      breach (enrollment.yaml).
+#
+# The flow logs nobody in. The member then signs in as on any day, with the
+# new password and the second factor, so every sign-in passes the same
+# checks (require-mfa.yaml). A deactivated account stays deactivated.
+#
+# The worker sends the mail through Cloudflare (stacks/identity.yaml), and on
+# Workers Free Cloudflare sends only to addresses verified on the account,
+# which make email adds for each member (../../tools/email-aliases.py).
+version: 1
+metadata:
+  name: Gateway - Password recovery
+entries:
+  # The policy a chosen password is held to: upstream's, with the breach
+  # check enrollment.yaml adds. Applied first, so the prompt below finds it.
+  - model: authentik_blueprints.metaapplyblueprint
+    attrs:
+      identifiers:
+        name: Default - Password change flow
+      required: true
+
+  # Off, the flow goes, and its stage bindings and any link not yet used with
+  # it. Authentik then clears the brand's recovery flow and the sign-in page's
+  # (brands/models.py and stages/identification/models.py at 2026.11.1). The
+  # stages and prompts below go too, each by the same state. The flow goes
+  # only while there is one: for a flow it does not have, Authentik makes an
+  # unsaved one, which holds a key of its own, and fails the whole file as it
+  # deletes that (_validate_single and _apply_models in blueprints/v1/
+  # importer.py at 2026.11.1).
+  - model: authentik_flows.flow
+    id: flow
+    state: !If [!Env [EMAIL_SEND_FROM, ""], present, absent]
+    conditions:
+      - !If [!Env [EMAIL_SEND_FROM, ""], true, !Find [authentik_flows.flow, [slug, gateway-recovery]]]
+    identifiers:
+      slug: gateway-recovery
+    attrs:
+      name: Password recovery
+      title: Reset your password
+      designation: recovery
+      authentication: require_unauthenticated
+
+  - model: authentik_stages_identification.identificationstage
+    id: identification
+    state: !If [!Env [EMAIL_SEND_FROM, ""], present, absent]
+    identifiers:
+      name: gateway-recovery-identification
+    attrs:
+      user_fields:
+        - email
+        - username
+      # A name that matches no one is led on to the mail page all the same,
+      # where no mail is sent for it (stages/email/stage.py at 2026.11.1).
+      pretend_user_exists: true
+      show_matched_user: false
+  # Mail through the worker's own settings, the From among them. Three
+  # requests an hour for one address, where upstream allows five in five
+  # minutes, so a stranger who knows an address cannot fill its inbox. A
+  # deactivated account is never activated by the link, upstream's default
+  # for this field being to do so.
+  - model: authentik_stages_email.emailstage
+    id: email
+    state: !If [!Env [EMAIL_SEND_FROM, ""], present, absent]
+    identifiers:
+      name: gateway-recovery-email
+    attrs:
+      use_global_settings: true
+      subject: Reset your password
+      template: email/password_reset.html
+      token_expiry: minutes=30
+      activate_user_on_success: false
+      recovery_max_attempts: 3
+      recovery_cache_timeout: hours=1
+  # Every time, whatever the browser did before, and only with a device the
+  # account already has. A passkey, the app or a recovery code. A wrong code
+  # waits longer each time (django-otp's throttling, which the app's and the
+  # codes' devices take, at 2026.11.1).
+  - model: authentik_stages_authenticator_validate.authenticatorvalidatestage
+    id: mfa
+    state: !If [!Env [EMAIL_SEND_FROM, ""], present, absent]
+    identifiers:
+      name: gateway-recovery-mfa
+    attrs:
+      device_classes:
+        - webauthn
+        - totp
+        - static
+      not_configured_action: deny
+      last_auth_threshold: seconds=0
+  - model: authentik_stages_prompt.prompt
+    state: !If [!Env [EMAIL_SEND_FROM, ""], present, absent]
+    identifiers:
+      name: gateway-recovery-field-password
+    attrs:
+      field_key: password
+      label: New password
+      type: password
+      required: true
+      placeholder: New password
+      placeholder_expression: false
+      order: 0
+  - model: authentik_stages_prompt.prompt
+    state: !If [!Env [EMAIL_SEND_FROM, ""], present, absent]
+    identifiers:
+      name: gateway-recovery-field-password-repeat
+    attrs:
+      field_key: password_repeat
+      label: New password (repeat)
+      type: password
+      required: true
+      placeholder: New password (repeat)
+      placeholder_expression: false
+      order: 1
+  - model: authentik_stages_prompt.promptstage
+    id: password
+    state: !If [!Env [EMAIL_SEND_FROM, ""], present, absent]
+    identifiers:
+      name: gateway-recovery-password
+    # The fields by name, since a !KeyOf to a prompt deleted above would not
+    # resolve, and Authentik keeps an entry it cannot resolve rather than
+    # delete it (_apply_models in blueprints/v1/importer.py at 2026.11.1).
+    attrs:
+      fields:
+        - !Find [authentik_stages_prompt.prompt, [name, gateway-recovery-field-password]]
+        - !Find [authentik_stages_prompt.prompt, [name, gateway-recovery-field-password-repeat]]
+      validation_policies:
+        - !Find [authentik_policies_password.passwordpolicy, [name, default-password-change-password-policy]]
+  - model: authentik_stages_user_write.userwritestage
+    id: write
+    state: !If [!Env [EMAIL_SEND_FROM, ""], present, absent]
+    identifiers:
+      name: gateway-recovery-write
+    attrs:
+      user_creation_mode: never_create
+
+  # In order, each with Authentik's defaults for when its policies are
+  # judged, since none has any. The mailed link opens on a page that asks to
+  # continue, and only continuing spends it, so a mail scanner that opens
+  # links spends nothing. The flow then resumes after the mail page, kept with
+  # the link as it stood there (stages/email/flow.py at 2026.11.1).
+  - model: authentik_flows.flowstagebinding
+    conditions:
+      - !Env [EMAIL_SEND_FROM, ""]
+    identifiers:
+      target: !KeyOf flow
+      stage: !KeyOf identification
+      order: 10
+  - model: authentik_flows.flowstagebinding
+    conditions:
+      - !Env [EMAIL_SEND_FROM, ""]
+    identifiers:
+      target: !KeyOf flow
+      stage: !KeyOf email
+      order: 20
+  - model: authentik_flows.flowstagebinding
+    conditions:
+      - !Env [EMAIL_SEND_FROM, ""]
+    identifiers:
+      target: !KeyOf flow
+      stage: !KeyOf mfa
+      order: 30
+  - model: authentik_flows.flowstagebinding
+    conditions:
+      - !Env [EMAIL_SEND_FROM, ""]
+    identifiers:
+      target: !KeyOf flow
+      stage: !KeyOf password
+      order: 40
+  - model: authentik_flows.flowstagebinding
+    conditions:
+      - !Env [EMAIL_SEND_FROM, ""]
+    identifiers:
+      target: !KeyOf flow
+      stage: !KeyOf write
+      order: 50
+
+  # The sign-in page's link, and the brand's, which an administrator's
+  # "Send recovery link" for an account uses. Upstream's blueprints set
+  # neither. The page's fields are stated as require-mfa.yaml states them,
+  # since Authentik refuses the stage without one (stages/identification/
+  # api.py at 2026.11.1).
+  - model: authentik_stages_identification.identificationstage
+    conditions:
+      - !Env [EMAIL_SEND_FROM, ""]
+      - !Find [authentik_stages_identification.identificationstage, [name, default-authentication-identification]]
+    identifiers:
+      name: default-authentication-identification
+    attrs:
+      user_fields:
+        - email
+        - username
+      recovery_flow: !KeyOf flow
+  - model: authentik_brands.brand
+    conditions:
+      - !Env [EMAIL_SEND_FROM, ""]
+      - !Find [authentik_brands.brand, [default, true]]
+    identifiers:
+      default: true
+    attrs:
+      flow_recovery: !KeyOf flow

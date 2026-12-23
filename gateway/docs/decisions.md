@@ -282,6 +282,71 @@ mail between them, which `make smoke` fails. An alias forwarded to another
 mailbox by hand stays there until `MOVE=1`, which moves every such alias at
 once.
 
+### Password recovery by email through Cloudflare (2026-12-23)
+
+Optional, while `EMAIL_SEND_FROM` is set, and only with the email aliases on.
+`recovery.yaml` declares Authentik's recovery flow, `gateway-recovery`, and
+links the sign-in page and the brand to it. A member gives their username or
+address, opens the link mailed to the account's own address, proves their
+second factor and chooses a password. Authentik's worker sends the mail through
+Cloudflare Email Sending's relay, `smtp.mx.cloudflare.net` on port 465, logging
+in as `api_token` with `CF_EMAIL_SEND_TOKEN`, which it reads from a file.
+`make email` keeps Email Sending on for `EMAIL_ALIAS_DOMAIN` with no copy of
+what it sends, gives `EMAIL_SEND_FROM` an alias that forwards to
+`EMAIL_FORWARD_TO` and makes each active member's address a destination.
+
+**Why.** A forgotten password otherwise waits for an administrator. The link
+alone resets nothing: the flow asks for the account's own second factor and
+turns away an account with none, so a member's mailbox, if taken, is not their
+account too. It logs nobody in, so the new password then meets the sign-in
+page's checks like any other, and it never activates a deactivated account,
+which Authentik's email stage does by default. A name that matches no one is
+answered as one that does, and no mail is sent. Three mails an hour for one
+address stop a stranger filling a member's inbox.
+
+The mail cannot come from the Pi, for the reasons the aliases give: port 25,
+and a residential address that providers refuse. The domain is already
+Cloudflare's, and Email Sending signs for it (`cf-bounce._domainkey`), so a
+DMARC record of `p=reject` passes Authentik's mail and refuses a forger's.
+Cloudflare adds that record itself where the domain has none.
+
+While the account is on Workers Free, Cloudflare sends only to destination
+addresses verified on it. Any other recipient is refused with
+`550 5.7.1` at `RCPT TO`, and the whole message with `554 5.7.1` if it goes
+on. So `make email` reads each active member's address from Authentik, as
+root, and adds it, and Cloudflare mails each a link to confirm it. Workers
+Paid lifts the limit. The addresses travel in a pipe and are counted, never
+printed, since `make smoke`'s output stays in the journal.
+
+The token is a fourth Cloudflare token, with `Account:Email Sending:Edit`
+alone. Authentik's worker holds it, so it holds nothing more, and revoking it
+costs nothing the others hold. Email Sending's activity log keeps a copy of
+each message for some days by default, reset links among them, which
+`make email` turns off. A mailed link opens on a page that asks to continue,
+and only continuing spends it (stages/email/flow.py at 2026.11.1), so a mail
+scanner that opens links spends nothing. The link opens on the LAN or over
+WireGuard alone, as everything here does.
+
+Emptying `EMAIL_SEND_FROM` deletes the flow, its stages and its prompts, each
+entry's `state` an `!If` on it, and Authentik then clears both links. The flow
+entry applies only while recovery is on or the flow still exists: at
+2026.11.1, an absent entry with nothing to delete fails the whole file
+(`_validate_single` and `_apply_models` in blueprints/v1/importer.py), and the
+worker retries it without end. The prompt stage names its fields by `!Find`,
+since a `!KeyOf` to a deleted prompt cannot resolve, and Authentik keeps an
+entry it cannot resolve.
+
+**What a naive change would break.** A login stage at the end lets the link
+start a session that never meets the sign-in page's reputation check. Without
+the MFA stage, or with `not_configured_action: skip`, the mailbox alone takes
+the account. The email stage at upstream's defaults activates a deactivated
+account and sends five mails in five minutes. Dropping the flow entry's
+condition fails every apply of `recovery.yaml` once recovery is off and the
+flow is gone. Cloudflare refuses a sender outside `EMAIL_ALIAS_DOMAIN` with
+`550 5.7.1 Sender denied`. Reusing `CF_EMAIL_API_TOKEN` as the relay's password
+puts the routing token in Authentik's worker. Turning the activity log's copies
+back on keeps every reset link in Cloudflare's dashboard.
+
 ### Rejected: the router's own VPN (2026-10-03)
 
 The ER7206 has a VPN of its own, and it stays off.
@@ -2390,15 +2455,17 @@ so" restores a dependency the identity provider cannot see.
 
 ### Secrets reach their containers as files (2026-11-06)
 
-Authentik's secret key and database password, and the ACME token, reach their
-containers as files, never through their environment. `scripts/secret-files.sh`
+Authentik's secret key, database password and mail token, and the ACME token,
+reach their containers as files, never through their environment.
+`scripts/secret-files.sh`
 writes each from `.env` under `/etc/selfhost-gateway/secrets/<consumer>/`, owned
 by root and readable by that container's group alone: 1000 for Authentik, 70 for
 its Postgres and root for Traefik. The host step runs it, and so does everything
 else that starts one of the four, `make up` among them. Each consumer binds its
 directory read-only at `/run/secrets` and reads it through its own setting:
 Authentik's `file://`, `POSTGRES_PASSWORD_FILE` and lego's
-`CF_DNS_API_TOKEN_FILE`.
+`CF_DNS_API_TOKEN_FILE`. Authentik reads its mail token again for each message
+it sends (stages/email/models.py at 2026.11.1), so a new one needs no restart.
 
 **Why.** Container inspect returns a container's environment to whatever reads
 Podman's socket through a proxy that allows it, Traefik's provider, Vector and
@@ -2406,10 +2473,11 @@ Dozzle here. Traefik, which faces the internet, could otherwise read the key
 every Authentik session is signed with. A directory, not a file, is bound, since
 a rename leaves a file bind on the old inode.
 
-`make validate` fails an environment that carries any of the three, and
+`make validate` fails an environment that carries any of them, and
 `make smoke` a running container that does. The stacks expand a `$` in `.env`,
 `$$` included, which the files hold as written, so `make validate` fails a `$`
-in any of the three, as it fails quotes, blanks and comments around any value.
+in the three the stacks once carried, as it fails quotes, blanks and comments
+around any value.
 The file would otherwise hold other bytes than the container was given, and
 Postgres keeps the password its role was made with.
 
@@ -2503,9 +2571,9 @@ stops every render, since the stacks require it.
 
 ### Authentik is declared in blueprints (2026-12-02)
 
-`access.yaml`, `enrollment.yaml`, `require-mfa.yaml`, `sources.yaml` and
-`look.yaml` declare it, and `scripts/authentik-blueprints.sh` converges them on
-every install and reload.
+`access.yaml`, `enrollment.yaml`, `require-mfa.yaml`, `sources.yaml`,
+`recovery.yaml`, `alerts.yaml` and `look.yaml` declare it, and
+`scripts/authentik-blueprints.sh` converges them on every install and reload.
 
 **Why.** Clicked together, the providers, bindings and outpost are state no file
 records, lost on a rebuild and unreviewable. The worker applies a blueprint only

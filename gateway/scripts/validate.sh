@@ -206,7 +206,7 @@ placeholders=(DOMAIN ACME_EMAIL CF_DNS_API_TOKEN CF_DDNS_API_TOKEN WG_HOST WG_AD
               LINKDING_OIDC_CLIENT_SECRET QUI_OIDC_CLIENT_SECRET NAMETAG_OIDC_CLIENT_SECRET
               OPENGYM_OIDC_CLIENT_SECRET INBOX_ZERO_OIDC_CLIENT_SECRET AURRAL_OIDC_CLIENT_SECRET
               AUDIOBOOKSHELF_OIDC_CLIENT_SECRET UPTIME_KUMA_PASSWORD SECURITY_CONTACT
-              EMAIL_ALIAS_DOMAIN EMAIL_FORWARD_TO CF_EMAIL_API_TOKEN)
+              EMAIL_ALIAS_DOMAIN EMAIL_FORWARD_TO CF_EMAIL_API_TOKEN EMAIL_SEND_FROM CF_EMAIL_SEND_TOKEN)
 example_value() { grep -m1 -E "^${1}=" .env.example 2>/dev/null | cut -d= -f2-; }
 # The reserved names only as a whole name or a parent of one, so a real zone
 # such as counterexample.net is not taken for a placeholder.
@@ -741,6 +741,42 @@ else
   fi
   (( email_ok == 0 )) ||
     pass "the email aliases at ${alias_domain} have a mailbox outside it, a catch-all and a token of their own, which make email keeps Cloudflare to"
+fi
+
+# Password recovery by email (docs/decisions.md, Password recovery by email
+# through Cloudflare). Authentik sends from an address at the aliases' domain,
+# which Cloudflare signs for and whose replies an alias forwards, through
+# Cloudflare's relay with a fourth token as its password. That token lives in
+# a file Authentik's worker reads, so it holds Email Sending alone and is
+# never one of the others.
+send_from="${EMAIL_SEND_FROM:-}"
+send_from="${send_from,,}"
+send_token="${CF_EMAIL_SEND_TOKEN:-}"
+if [[ -z "${send_from}" ]]; then
+  if [[ -n "${send_token}" ]]; then
+    bad "CF_EMAIL_SEND_TOKEN is set while EMAIL_SEND_FROM is empty, so it does nothing: set EMAIL_SEND_FROM to turn password recovery on, or empty the token"
+  else
+    pass "password recovery by email is off: EMAIL_SEND_FROM is empty"
+  fi
+else
+  send_ok=1
+  send_local="${send_from%%@*}"
+  if [[ -z "${alias_domain}" ]]; then
+    bad "EMAIL_SEND_FROM is set while EMAIL_ALIAS_DOMAIN is empty: Authentik sends from the aliases' domain, so turn them on as well, or empty it"
+    send_ok=0
+  elif [[ "${send_from#*@}" != "${alias_domain}" || ! "${send_local}" =~ ^[a-z0-9]([a-z0-9._+-]{0,62}[a-z0-9])?$ || "${send_local}" == *..* ]]; then
+    bad "EMAIL_SEND_FROM is not an address at EMAIL_ALIAS_DOMAIN, such as recovery at that domain: Cloudflare sends for that domain alone"
+    send_ok=0
+  fi
+  if [[ -z "${send_token}" || "${send_token}" =~ [[:space:]] ]]; then
+    bad "CF_EMAIL_SEND_TOKEN is empty or holds a space while EMAIL_SEND_FROM is set: make one as docs/secrets.md says"
+    send_ok=0
+  elif [[ "${send_token}" == "${email_token}" || "${send_token}" == "${CF_DNS_API_TOKEN:-}" || "${send_token}" == "${CF_DDNS_API_TOKEN:-}" ]]; then
+    bad "CF_EMAIL_SEND_TOKEN equals another Cloudflare token in .env: Authentik's worker holds it, so it needs one of its own, with Email Sending alone"
+    send_ok=0
+  fi
+  (( send_ok == 0 )) ||
+    pass "password recovery mails from ${send_from} through Cloudflare, with a token of its own, which make email keeps Email Sending to"
 fi
 
 if [[ ! "${LOG_RETENTION_DAYS:-}" =~ ^[0-9]+$ ]]; then
@@ -2771,7 +2807,8 @@ except (OSError, ValueError, KeyError):
     print("UNREADABLE")
     sys.exit(0)
 problems = []
-values = {key: os.environ.get(key, "") for key in ("AUTHENTIK_SECRET_KEY", "PG_PASS", "CF_DNS_API_TOKEN")}
+values = {key: os.environ.get(key, "") for key in ("AUTHENTIK_SECRET_KEY", "PG_PASS", "CF_DNS_API_TOKEN",
+                                                    "CF_EMAIL_SEND_TOKEN")}
 for name, svc in sorted(services.items()):
     for key, value in sorted((svc.get("environment") or {}).items()):
         for secret, have in values.items():
@@ -2781,7 +2818,7 @@ for name, svc in sorted(services.items()):
 authentik = {"AUTHENTIK_SECRET_KEY": "file:///run/secrets/secret_key",
              "AUTHENTIK_POSTGRESQL__PASSWORD": "file:///run/secrets/pg_pass"}
 want = {"authentik-server": ("authentik", authentik),
-        "authentik-worker": ("authentik", authentik),
+        "authentik-worker": ("authentik", dict(authentik, AUTHENTIK_EMAIL__PASSWORD="file:///run/secrets/email_token")),
         "authentik-postgres": ("postgres", {"POSTGRES_PASSWORD_FILE": "/run/secrets/pg_pass"}),
         "traefik": ("traefik", {"CF_DNS_API_TOKEN_FILE": "/run/secrets/cf_dns_api_token"})}
 for name, (folder, keys) in sorted(want.items()):
@@ -2803,7 +2840,7 @@ print("\n".join(problems) if problems else "CLEAN")
 SECRETSPY
 )"
   if [[ "${secretfiles}" == CLEAN ]]; then
-    pass "Authentik's key and database password, and the ACME token, reach their containers as files under /run/secrets, in no environment"
+    pass "Authentik's key, database password and mail token, and the ACME token, reach their containers as files under /run/secrets, in no environment"
   elif [[ "${secretfiles}" == UNREADABLE ]]; then
     bad "could not read the services from the stacks' model, where the secrets reach their containers is unverified"
   else

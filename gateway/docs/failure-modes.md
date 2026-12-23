@@ -449,6 +449,23 @@ are AGENTS.md's, and a decision is cited by its title in
 | `make smoke` fails "the MX records name … beside or instead of Cloudflare's" | Another provider's MX record is still in the zone, so part of the domain's mail goes there. Delete it in Cloudflare's DNS records. A domain still taking mail elsewhere is the wrong one for the aliases |
 | `make alias` refuses: an alias "goes to a Worker" or "forwards to another mailbox" | A rule made in the dashboard, or before `EMAIL_FORWARD_TO` changed, which the tool leaves as it is. Change a Worker's rule in the dashboard. `make email MOVE=1` moves those on another mailbox |
 
+## Password recovery by email
+
+| Symptom | Cause and fix |
+|---|---|
+| A member's reset never arrives, and `make smoke` notes members' addresses that are not a verified destination | While the account is on Workers Free, Cloudflare sends only to addresses verified on it, and refuses any other recipient with `550 5.7.1` (docs/decisions.md, Password recovery by email through Cloudflare). `make email` adds each active member's address and Cloudflare mails each a link: the member opens theirs, then asks again. Workers Paid lifts the limit |
+| `make smoke` fails "Cloudflare refuses CF_EMAIL_SEND_TOKEN at its relay", with `5.7.8` | The token is wrong, revoked or lacks `Account:Email Sending:Edit`. Make another as docs/secrets.md says, set it in `.env` and `make reload`, which writes the file the worker reads at each send |
+| `make smoke` fails "Cloudflare refuses EMAIL_SEND_FROM as a sender", with `5.7.1 Sender denied` | Email Sending is not on for `EMAIL_ALIAS_DOMAIN`, or was disabled in the dashboard. `make email` turns it on |
+| `make email` says Cloudflare refused `CF_EMAIL_SEND_TOKEN`, 403 | The token lacks `Account:Email Sending:Edit` on the zone's account, or is scoped to another account. Add it in Cloudflare, then `make email` |
+| `make email` notes a member's address at the domain itself | That account's address in Authentik is an alias, which cannot be a destination, so Cloudflare sends it no reset on Workers Free. Give the account its mailbox's own address in Authentik |
+| `make test-mail` says Authentik could not send its test message, `ResultTimeout` | The worker tries a refused message again, so the command stops waiting. The line after it is the relay's own answer to the worker, and its row above says what to do |
+| Asking for a link shows the mail page, and no mail comes, after several asks | Three mails an hour for one address, by design: later asks are answered alike and send nothing until the hour has passed. A name that matches no account is answered the same way |
+| The link opens on a page asking to continue | By design: only continuing spends the link, so a mail scanner that opens it spends nothing |
+| The link leads back to the page asking for a username | It was used, or is older than 30 minutes, and each works once. Ask for another |
+| After the link, the flow turns the member away for want of an authenticator | The account has no second factor, so the mailbox alone would reset it, which the flow refuses. An administrator sets a password under Directory, Users, then the member enrols a factor at sign-in |
+| Choosing the new password fails, naming `api.pwnedpasswords.com` | Authentik could not ask Have I Been Pwned, and the check fails closed, as it does at joining. Try again once the service answers |
+| The sign-in page has no **Forgot username or password?** | `EMAIL_SEND_FROM` is empty, or no `make reload` has run since it was set. With it set, `make smoke` names the missing flow or link |
+
 ## Backups and restores
 
 | Symptom | Cause and fix |

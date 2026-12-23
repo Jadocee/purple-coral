@@ -165,6 +165,14 @@ entries:
       - !Find [authentik_flows.flow, [slug, default-password-change]]
     attrs:
       background: /static/dist/assets/purplecoral/security.svg
+  # A forgotten password reset by email, while recovery.yaml keeps the flow.
+  - model: authentik_flows.flow
+    identifiers:
+      slug: gateway-recovery
+    conditions:
+      - !Find [authentik_flows.flow, [slug, gateway-recovery]]
+    attrs:
+      background: /static/dist/assets/purplecoral/security.svg
   # An application opening, with or without asking first (access.yaml uses the
   # first).
   - model: authentik_flows.flow

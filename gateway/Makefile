@@ -8,7 +8,7 @@ STACK := ../tools/stack.sh .
         inventory inventory-baseline wan vm-env \
         ban unban decisions crowdsec crowdsec-enrol dmz bouncer clean invite authentik-password wg-easy-totp monitors \
         failover handover reclaim failover-status standby-sync geo secret-files pg-upgrade renovate-key nametag nutrition wake ntfy \
-        email aliases alias alias-burn
+        email aliases alias alias-burn test-mail
 
 help:
 	@grep -E '^[a-z-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
@@ -112,6 +112,9 @@ invite: ## A one-use link that adds someone to the household: make invite [FOR=n
 authentik-password: ## A new random password for akadmin, shown once, and one in .env that opens nothing
 	@sudo ./scripts/authentik-password.sh
 
+test-mail: ## Authentik's test message to EMAIL_FORWARD_TO through Cloudflare, the route a password reset takes
+	@sudo ./scripts/recovery-mail.sh test
+
 wg-easy-totp: ## TOTP on for wg-easy's admin, its key shown as a QR code, and a new password shown once
 	@sudo ./scripts/wg-easy-totp.sh
 
@@ -144,8 +147,8 @@ ntfy: ## The Pi's ntfy: its passwords where .env holds none, and ALERT_URL and H
 # since make expands a value it puts in the environment.
 typed = $(if $(findstring command line,$(origin $(1))),$(subst ','\'',$(value $(1))))
 unexport NAME NOTE
-email: ## Email Routing for EMAIL_ALIAS_DOMAIN as .env says: mailbox, catch-all, the gateway's own addresses (MOVE=1 moves aliases on another mailbox to it)
-	@python3 -I ../tools/email-aliases.py .env setup $(if $(filter 1,$(MOVE)),--move)
+email: ## Email Routing for EMAIL_ALIAS_DOMAIN as .env says: mailbox, catch-all, the gateway's own addresses, and Email Sending while EMAIL_SEND_FROM is set (MOVE=1 moves aliases on another mailbox to it)
+	@EMAIL_MOVE='$(filter 1,$(MOVE))' ./scripts/setup.sh --only email
 
 aliases: ## Every email alias at EMAIL_ALIAS_DOMAIN, what each does, and what becomes of an address with none
 	@python3 -I ../tools/email-aliases.py .env list

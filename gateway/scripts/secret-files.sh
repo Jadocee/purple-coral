@@ -34,10 +34,15 @@ python3 -I - "${secret_root}" <<'SECRETS'
 import os, sys
 root = sys.argv[1]
 # directory, its group, and each file in it with the .env key it holds.
-layout = [("authentik", 1000, [("secret_key", "AUTHENTIK_SECRET_KEY"), ("pg_pass", "PG_PASS")]),
+layout = [("authentik", 1000, [("secret_key", "AUTHENTIK_SECRET_KEY"), ("pg_pass", "PG_PASS"),
+                               ("email_token", "CF_EMAIL_SEND_TOKEN")]),
           ("postgres", 70, [("pg_pass", "PG_PASS")]),
           ("traefik", 0, [("cf_dns_api_token", "CF_DNS_API_TOKEN")]),
           ("ntfy", 2586, [("estate", "NTFY_PASSWORD"), ("reader", "NTFY_READER_PASSWORD")])]
+# Empty while recovery mail is off, and written empty then, since Authentik
+# reads a missing file as an error and an empty one as no password
+# (parse_uri in authentik/lib/config.py at 2026.11.1).
+optional = {"CF_EMAIL_SEND_TOKEN"}
 for folder, gid, files in layout:
     path = os.path.join(root, folder)
     os.makedirs(path, exist_ok=True)
@@ -45,7 +50,7 @@ for folder, gid, files in layout:
     os.chmod(path, 0o750 if gid else 0o700)
     for name, key in files:
         value = os.environ.get(key, "")
-        if not value:
+        if not value and key not in optional:
             sys.exit("%s is empty in .env, so %s/%s cannot be written" % (key, path, name))
         want, target, mode = value.encode(), os.path.join(path, name), 0o440 if gid else 0o400
         try:

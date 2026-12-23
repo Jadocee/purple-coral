@@ -274,7 +274,7 @@ directories.
    host tables admit `${PI_LAN_IP}` ahead of it. A relay in front of the Pi's
    ports would silently break both (docs/podman.md).
 7. **`.env` is never committed, and never archived in plaintext.** It holds the
-   Cloudflare token, Postgres password and Authentik secret key. `backup.sh`
+   Cloudflare tokens, Postgres password and Authentik secret key. `backup.sh`
    encrypts it to `BACKUP_AGE_RECIPIENT` or records only the variable names and
    says so loudly. A backup directory is a weaker place to keep secrets than
    the gateway itself. It is mode 600 from its first byte: the env step
@@ -840,7 +840,10 @@ standby's `tls/adguard.crt` again (docs/07-standby.md §8 step 4).
   one for the DDNS updater (docs/01-install.md, Post-install). With the email
   aliases on, it also holds `EMAIL_ALIAS_DOMAIN`'s Email Routing, its rules, the
   verified mailbox and a third token, which `make email` keeps to `.env`
-  (docs/01-install.md, Email aliases).
+  (docs/01-install.md, Email aliases). With password recovery on as well, it
+  holds that domain's Email Sending, each member's address as a destination
+  and a fourth token, which Authentik's worker reads from a file to send
+  through Cloudflare's relay (docs/01-install.md, Password recovery by email).
 - **healthchecks.io** holds one check for the Pi and one for the Zero,
   `gateway heartbeat` and `standby heartbeat`, each alerting outside the house.
   Setup makes each from a read-write key used once (docs/01-install.md, Being

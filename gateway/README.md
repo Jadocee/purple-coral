@@ -44,7 +44,10 @@ keeps it at a dynamic WAN address.
 Optional email aliases at a domain of the household's forward to one mailbox
 through Cloudflare Email Routing. Each service gets an alias of its own, burnt
 once it draws spam. The Pi keeps the routing to `.env`, and no mail passes
-through it ([docs/01-install.md](docs/01-install.md#email-aliases)).
+through it ([docs/01-install.md](docs/01-install.md#email-aliases)). With them
+on, a member who has forgotten their password can ask Authentik for a link,
+mailed through Cloudflare Email Sending, and reset it with their second factor
+([docs/01-install.md](docs/01-install.md#password-recovery-by-email)).
 
 Every Authentik login presents a second factor. Authentik itself is declared
 rather than clicked together: its blueprints say which group reaches each route
@@ -325,7 +328,7 @@ matches the resolved address.
 │   │   ├── unbound/          byte-identical on the standby, as its gateway.conf
 │   │   ├── adguard/          the default DNS blocklists, one per line, the topics ADGUARD_BLOCK may name, the appliances' and work network's names, and theme/, AdGuard's liquid glass
 │   │   ├── keepalived/       dns-health.sh, the probes, byte-identical on the standby
-│   │   ├── authentik/        blueprints for every route's access, the OpenID clients, invitations, the second factor and sign-in by Apple, Google and GitHub, with PurpleCoral's look in look.yaml, look.css and brand/, which Authentik serves itself
+│   │   ├── authentik/        blueprints for every route's access, the OpenID clients, invitations, the second factor, password recovery by email and sign-in by Apple, Google and GitHub, with PurpleCoral's look in look.yaml, look.css and brand/, which Authentik serves itself
 │   │   ├── socket-proxy/     docker-socket-proxy's own template and the block that confines CONTAINERS=1, with the policies of the dashboard and Dozzle
 │   │   ├── homepage/         the household's banner, which the admin dashboard serves itself
 │   │   ├── dozzle/           dozzle.yml, empty on purpose, so Dozzle never opens its setup wizard
@@ -340,6 +343,7 @@ matches the resolved address.
 │   ├── authentik-blueprints.sh  Authentik compared with its blueprints, and converged on them
 │   ├── invite.sh             a single-use link that adds someone to the household
 │   ├── authentik-password.sh  akadmin's password, new and shown once, and a dead value in .env
+│   ├── recovery-mail.sh      password recovery's mail: the members' addresses for make email, the relay's login for make smoke, make test-mail
 │   ├── wg-easy-totp.sh       TOTP on for wg-easy's admin, from a QR code, with a new password shown once
 │   ├── personal-profile.sh   Nametag or openNutrition on this side: its profile in PERSONAL_PROFILES, then a reload
 │   ├── uptime-kuma.sh        Uptime Kuma compared with its declared monitors, and converged on them
@@ -349,7 +353,7 @@ matches the resolved address.
 │   ├── render.sh             the one substitution list, host and container
 │   ├── trusted-admin.sh      trusted_admin's LAN half, for every script that renders the firewall
 │   ├── host-prep.sh          networks, volumes, sysctls and Podman's settings
-│   ├── secret-files.sh       the secrets Authentik, its Postgres and Traefik read from files, not their environment
+│   ├── secret-files.sh       the secrets Authentik, its Postgres, Traefik and ntfy read from files, not their environment
 │   ├── dmz-setup.sh          VLAN and firewall, with 120 s auto-revert
 │   ├── geo-allow.sh          GEO_ALLOW's countries into the WireGuard geoblock, from DB-IP's monthly list
 │   ├── bouncer-setup.sh      host CrowdSec firewall bouncer

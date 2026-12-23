@@ -61,7 +61,7 @@ STEPS=(
   "heartbeat|no|The heartbeat's check on healthchecks.io, made from HEALTHCHECKS_API_KEY while HEARTBEAT_URL is empty (../tools/healthchecks.py)"
   "schedule|yes|Log rotation, pruning, backup and its off-box copy, drill, daily smoke test, the dashboard's CrowdSec and updates summaries, standby sync, heartbeat, geoblock list, weekly reboot (scripts/schedule.sh)"
   "filters|no|Apply the default AdGuard blocklists, the topics ADGUARD_BLOCK names, and the rules for the robot vacuum, the television and the work network (scripts/adguard-filters.sh)"
-  "email|no|The email aliases on Cloudflare Email Routing while EMAIL_ALIAS_DOMAIN is set: routing on, EMAIL_FORWARD_TO their mailbox, the catch-all and the gateway's own addresses (../tools/email-aliases.py)"
+  "email|no|The email aliases on Cloudflare Email Routing while EMAIL_ALIAS_DOMAIN is set: routing on, EMAIL_FORWARD_TO their mailbox, the catch-all and the gateway's own addresses, and while EMAIL_SEND_FROM is set Email Sending and each member's address a destination (../tools/email-aliases.py)"
 )
 
 DRY_RUN=0
@@ -1020,13 +1020,22 @@ step_filters() {
 # Last, since nothing on the Pi waits on it: Cloudflare holds all of it. A
 # refused token, or a problem it reports, fails the step. Cloudflare out of
 # reach changes nothing, and the next make reload asks again. Aliases on
-# another mailbox stay there until make email MOVE=1 moves them.
+# another mailbox stay there until make email MOVE=1 moves them, which sets
+# EMAIL_MOVE. While EMAIL_SEND_FROM is set, the members' addresses are read
+# from Authentik as root and piped to the tool, which makes each a
+# destination that Cloudflare sends a reset to.
 step_email() {
   if [[ ${DRY_RUN} -eq 1 ]]; then
-    printf '    would keep Email Routing for EMAIL_ALIAS_DOMAIN to .env while it is set\n'
+    printf '    would keep Email Routing for EMAIL_ALIAS_DOMAIN to .env while it is set, and Email Sending while EMAIL_SEND_FROM is\n'
     return 0
   fi
-  python3 -I ../tools/email-aliases.py .env setup
+  local move=()
+  [[ "${EMAIL_MOVE:-}" == 1 ]] && move=(--move)
+  if [[ -n "$(env_value EMAIL_ALIAS_DOMAIN)" && -n "$(env_value EMAIL_SEND_FROM)" ]]; then
+    as_root ./scripts/recovery-mail.sh members | python3 -I ../tools/email-aliases.py .env setup "${move[@]}" --members -
+  else
+    python3 -I ../tools/email-aliases.py .env setup "${move[@]}"
+  fi
   case $? in
     0) return 0 ;;
     2) echo "    The next make reload asks again." >&2; return 0 ;;
