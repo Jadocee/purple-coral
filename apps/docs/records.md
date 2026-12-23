@@ -280,15 +280,27 @@ ConvertX 8 at rest, and SearXNG 8 once its server was bound to IPv4.
 
 Not run: on this VM, or ConvertX converting.
 
-### SearXNG (2026-12-22)
+### SearXNG (2026-12-23)
 
-The build of 2026-12-20, `7338ddb46`, read against `d370bd309`. It adds an
-engine for Parallel's search API, left inactive in upstream's `settings.yml`
-as it needs a key, and reads Keenable's snippet as text. The merged
-settings, `searx/utils.py`, `tracker_patterns.py`, `webapp.py` and
+The build of 2026-12-23, `bb5d8579f`, read against `7338ddb46` and taken
+before the three days the estate waits. It removes the `command` engine,
+which upstream's `settings.yml` named only in comments, for its security,
+and fixes the cache's check of a table's name and the weather of wttr.in and
+DuckDuckGo. `searx/utils.py`, `tracker_patterns.py`, `webapp.py` and
 Wikipedia's engine are as they were. Built from this tree's Dockerfile on
-Podman 4.9.3 with no network and run as 977:977, read-only with no
-capability, with `settings.yml`, `limiter.toml` and the stack's
+Podman 4.9.3 with no network and run as below, `/healthz` answered 200
+within a second of its start and a search page was 200 in 0.04 seconds with
+no engine reachable. Of 259 engines, 80 were on, and none runs a command.
+The five this VM removes were gone. Its errors were the tracker list's fetch
+and Radio Browser's start, which need the network. Python 3.14.8.
+
+On 2026-12-22, the build of 2026-12-20, `7338ddb46`, read against
+`d370bd309`. It adds an engine for Parallel's search API, left inactive in
+upstream's `settings.yml` as it needs a key, and reads Keenable's snippet as
+text. The merged settings, `searx/utils.py`, `tracker_patterns.py`,
+`webapp.py` and Wikipedia's engine are as they were. Built from this tree's
+Dockerfile on Podman 4.9.3 with no network and run as 977:977, read-only
+with no capability, with `settings.yml`, `limiter.toml` and the stack's
 `GRANIAN_HOST`, `/healthz` answered 200 within 2 seconds of its start. A
 search page was 200 in 0.23 seconds with no engine reachable. Of 258
 engines, 80 were on, the new one not among them, and the five this VM
@@ -326,7 +338,23 @@ box has no network and cannot apply a PID limit, so neither was there.
 
 Not run: a search that reaches an engine. On this VM.
 
-### changedetection.io (2026-12-18)
+### changedetection.io (2026-12-23)
+
+0.71.5, on 2026-12-23, read against 0.71.4 and taken before the three days
+the estate waits. It sets its cookies' path from the prefix a proxy
+forwards, per request, reworks favicons, clears a notification's error once
+one succeeds and adds Gemini's thinking level. Its API's sign-in, the diff
+page, the fetcher, the login sessions, the datastore, the MCP blueprint and
+its Dockerfile are 0.71.4's, and `__init__.py` changes its version alone.
+Built as below, every check of the build held. Run as below, it wrote a
+datastore at schema 36 with no watch, every file 1000's. `/` with no session
+went to `/login?redirect=/`, the API refused no key with 403, the two
+scripts under `static/js` answered 200 and `/settings` gave no CORS header
+to a foreign `Origin`. A sign-in set both cookies at path `/` and wrote
+`login-sessions.json`. `/mcp/v1`, `/.well-known/oauth-authorization-server`
+and `/oauth/authorize` answered 404 with a session and a `POST` to `/mcp/v1`
+405. Idle, it stopped in 1.3 seconds, exit 0, and no line of its log held
+the password. Not run: a stop during a check.
 
 0.71.4, on 2026-12-18 and taken before the three days the estate waits:
 its image built from its Dockerfile on Podman 4.9.3, the archives
@@ -567,7 +595,18 @@ does not match the password, `convert` on without `CONVERTX_EMAIL`, and
 
 Not run: on this VM, and ConvertX's account through the gateway's route.
 
-### The Omada controller (2026-12-22)
+### The Omada controller (2026-12-23)
+
+On 2026-12-23, the tag's build of 2026-12-22 against the pin's, whose image
+for amd64 was made on 2026-12-19, under Podman 4.9.3 and taken before the
+three days the estate waits. Of its 4,501 regular files under `/bin`,
+`/etc`, `/lib`, `/opt`, `/sbin`, `/usr` and `/var`, 22 changed: Kerberos's
+libraries from 1.20.1-6ubuntu2.12 to 1.20.1-6ubuntu2.13, Java's trusted
+certificates and the package manager's records. Run as below, with its two
+tmpfs mounts at mode 1777, from an empty data and logs directory with no
+network, it was up in 44 seconds, `configured` false and 6.4.0.53. `/`
+answered 200 with `SAMEORIGIN` and HSTS at `max-age=0`. `CapEff` was 0, and
+Java and MongoDB ran as 1000. It stopped in 9 seconds, exit 143.
 
 On 2026-12-22, the tag's build of that day against the pin's of 2026-12-19,
 under Podman 4.9.3. Of its 5,257 regular files, 24 changed: Perl's base from

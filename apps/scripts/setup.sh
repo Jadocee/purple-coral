@@ -166,7 +166,7 @@ PUT
   # changedetection.io's password, which it takes as SALTED_PASS
   # (stacks/extras.yaml) in its own form: a 32-byte salt, then pbkdf2_hmac's
   # SHA-256 of the password over that salt in 100,000 rounds, in base64
-  # (User.check_password in flask_app.py at 0.71.4). Each sign-in is bound to
+  # (User.check_password in flask_app.py at 0.71.5). Each sign-in is bound to
   # the hash itself (password_fingerprint there), so it is made again only
   # where it no longer matches CHANGEDETECTION_PASSWORD, and a reload that
   # changes neither signs nobody out. Where .env holds neither, a password

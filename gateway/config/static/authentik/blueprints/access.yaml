@@ -562,7 +562,7 @@ entries:
     # AURRAL_SSO_CLIENT_ID is this client_id, and its secret this secret.
     # Aurral asks for openid and profile with PKCE (S256) and a nonce, sends
     # its secret by HTTP Basic, and reads the groups claim again at each
-    # sign-in (backend/services/oidcAuth.ts at v3.4.1). It admits the
+    # sign-in (backend/services/oidcAuth.ts at v3.5.2). It admits the
     # household's media groups and gateway-admins, as its own
     # OIDC_ALLOWED_GROUPS does, and makes gateway-admins its administrators.
     # It keys an account on the issuer and sub, so a household member who
@@ -605,7 +605,7 @@ entries:
     # secret, which media/scripts/audiobookshelf.sh puts in Audiobookshelf's
     # settings. Its web client returns to /auth/openid/callback, and its
     # phone apps to /auth/openid/mobile-redirect, which hands the code on to
-    # the app (server/auth/OidcAuthStrategy.js at v3.0.0). It asks for
+    # the app (server/auth/OidcAuthStrategy.js at v3.0.1). It asks for
     # openid, profile and email, and for the scope its group claim names,
     # which decides each account's role at every sign-in. It makes an account
     # for a newcomer, keyed on sub and named by preferred_username, and

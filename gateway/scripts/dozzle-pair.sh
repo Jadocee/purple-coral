@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The certificate pair Dozzle and its agents authenticate each other with
 # (docs/03-security.md, "Dozzle's agents"). Each end presents the pair and
-# trusts its certificate alone (internal/agentcerts/certs.go at v11.6.4), so
+# trusts its certificate alone (internal/agentcerts/certs.go at v11.6.5), so
 # the pair is the credential: whoever holds it reads every container an agent
 # serves, environment included. It lives in .env, which the backup carries
 # encrypted, as DOZZLE_AGENT_CERT and DOZZLE_AGENT_KEY, each the base64 of its

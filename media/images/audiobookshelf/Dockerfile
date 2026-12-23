@@ -4,7 +4,7 @@
 # At every start, version 3 rewrites its client's build in place for the
 # base path it serves under, ROUTER_BASE_PATH, keeping a copy of each file it
 # changes, unless a state file says the build already carries that path
-# (scripts/rewriteBuildBasePath.mjs in /app/client-react at v3.0.0). On a
+# (scripts/rewriteBuildBasePath.mjs in /app/client-react at v3.0.1). On a
 # read-only root that rewrite stops the server. bake-base-path.mjs runs the
 # same rewrite here, once, for the empty path this image serves under,
 # removes the copy, and fails the build unless a second run, which is what
@@ -13,7 +13,7 @@
 # Nothing is fetched to build it. stacks/library.yaml builds this as
 # media-audiobookshelf, tagged with the release upstream names: move the two
 # together.
-FROM ghcr.io/advplyr/audiobookshelf:3.0.0@sha256:fa87af8f53744247b52ccefbfa7a99e825eb561acad2012e41fe562387db97ef AS upstream
+FROM ghcr.io/advplyr/audiobookshelf:3.0.1@sha256:75bb72d40f0bc36791f24c3a1aef95cd4ddab3e1e39ad5eab9ea4fca91a9ef69 AS upstream
 
 FROM upstream
 ENV ROUTER_BASE_PATH=""

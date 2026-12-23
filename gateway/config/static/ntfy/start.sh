@@ -3,7 +3,7 @@
 # the files scripts/secret-files.sh writes from .env, hashed with bcrypt by
 # ntfy itself, then ntfy's server with the hashes alone. Each start hashes
 # again, with a new salt, and ntfy replaces a provisioned account's hash with
-# the one it is given (server/server.go at v2.38.4), so a password changed in
+# the one it is given (maybeProvisionUsers in user/manager.go at v2.39.0), so a password changed in
 # .env holds from the next start and the old one is refused.
 #
 # The hashes reach ntfy in its own environment, set here, which Podman's

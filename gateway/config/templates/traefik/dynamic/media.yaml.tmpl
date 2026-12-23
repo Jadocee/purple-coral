@@ -179,7 +179,7 @@ http:
     # p= in the clear or enc: and its hex, or as t=, its MD5 with the salt in
     # s=, so the log, its archive and Vector's copies would hold it once per
     # song and cover. A wrong password answers 200 with the error in the body
-    # (backend/routes/subsonic.ts at v3.4.1), so CrowdSec cannot tell a guess
+    # (backend/routes/subsonic.ts at v3.5.2), so CrowdSec cannot tell a guess
     # from a song in these lines anyway. Any case, as a player may write it.
     aurral-subsonic:
       rule: 'Host(`music.${DOMAIN}`) && PathRegexp(`(?i)^/rest(/|$)`)'
@@ -200,7 +200,7 @@ http:
 
     # Refused to everyone: Aurral's onboarding, which makes an administrator
     # for whoever finishes it first while Aurral has none
-    # (backend/routes/onboarding.ts at v3.4.1). media/scripts/aurral.sh
+    # (backend/routes/onboarding.ts at v3.5.2). media/scripts/aurral.sh
     # completes it on the VM's loopback before Aurral serves anyone, so no
     # page here needs it, and a reset database never offers it through the
     # gateway. noop@internal answers 418, above Aurral's own router.
@@ -242,7 +242,7 @@ http:
     # their own only to write no access log. A browser's player and image
     # tags send no header, so the web client and the phone apps add ?token=
     # to each cover, file and stream they fetch: an access token, good for an
-    # hour, or an API key, good until revoked (server/Auth.js at v3.0.0),
+    # hour, or an API key, good until revoked (server/Auth.js at v3.0.1),
     # which the log, its archive and Vector's copies would otherwise hold.
     audiobookshelf-token:
       rule: 'Host(`audiobooks.${DOMAIN}`) && QueryRegexp(`token`, `.*`)'
@@ -264,7 +264,7 @@ http:
     # Refused to everyone: Audiobookshelf's /init, which makes a root account
     # for whoever asks first while it has none, in any case and with or
     # without a trailing slash, as Express routes it (server/Server.js at
-    # v3.0.0). media/scripts/audiobookshelf.sh makes that account on a
+    # v3.0.1). media/scripts/audiobookshelf.sh makes that account on a
     # one-off that publishes no port, before Audiobookshelf serves anyone, so
     # no page here needs it, and a reset database never offers it through
     # the gateway. noop@internal answers 418, above both routers above.
@@ -477,7 +477,7 @@ http:
 
     # Refused: qui's API page at /api/docs, a Swagger UI whose script and
     # styles come from cdn.jsdelivr.net (internal/web/swagger/index.html at
-    # v1.39.0), which no browser here reaches. The schema itself,
+    # v1.40.0), which no browser here reaches. The schema itself,
     # /api/openapi.json, still answers. qBittorrent's own page, when it
     # answers instead, has no such path. Above qbittorrent's router and below
     # the outpost's 1000.

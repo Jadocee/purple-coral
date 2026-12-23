@@ -1631,7 +1631,7 @@ for f, doc in sorted(docs.items()):
         problems.append("homepage/%s holds %s, named for a credential" % (f, ", ".join(named)))
     # Homepage turns an icon's name, mdi-, si-, sh- or a dashboard-icons file,
     # into a cdn.jsdelivr.net address the browser fetches (the resolved-icon
-    # bases in .next/static/chunks/pages/index-*.js at v2.10.0), and no browser
+    # bases in .next/static/chunks/pages/index-*.js at v2.11.0), and no browser
     # here reaches jsDelivr.
     icons = sorted(p for p, k in keys(doc) if str(k).lower() == "icon")
     if icons:
@@ -2100,7 +2100,7 @@ fi
 # whatever address it is given, and mints an agent certificate, which no
 # variable locks. So config/static/dozzle/dozzle.yml, comments alone, is
 # mounted read-only at /data/dozzle.yml: /data is then never empty, and the
-# window never opens (FreshDataDir in internal/config/file.go at v11.6.4). The
+# window never opens (FreshDataDir in internal/config/file.go at v11.6.5). The
 # six locks stay, for a start without the file. Each restates a default but
 # UPDATE_CONTAINERS, which is exactly why one gets deleted in a tidy-up. The
 # lock is the point.
@@ -2123,18 +2123,21 @@ if missing:
     problems.append("its setup wizard could write, unauthenticated, what these would lock were the mounted "
                     "dozzle.yml to go: %s" % " ".join(missing))
 # The none provider gives every caller every role (userRoles in
-# internal/web/cloud_chat.go at v11.6.4), so each switch is everyone's: with
-# the shell on, inspect shows every variable's value (inspectContainer in
-# internal/web/inspect.go), the Pi's secrets and each agent VM's, to Uptime
-# Kuma on gw_logs and every administrator Traefik admits. With actions on,
-# any of them stops and starts what the proxies allow.
+# internal/web/cloud_chat.go at v11.6.5), so each switch is everyone's. With
+# the shell on, inspect shows every variable's value, the Pi's secrets and
+# each agent VM's, to a request by address, by a name of one label, as
+# Uptime Kuma's on gw_logs, by a name under a local domain such as .lan or
+# by one DOZZLE_SHELL_ALLOWED_HOSTS lists (inspectContainer in
+# internal/web/inspect.go, shellAllowedOnHost in terminal.go). With actions
+# on, Uptime Kuma and every administrator Traefik admits stop and start what
+# the proxies allow.
 for k, then in (("DOZZLE_ENABLE_SHELL", "inspect shows every variable's value, the Pi's secrets and each agent "
                                         "VM's"),
                 ("DOZZLE_ENABLE_ACTIONS", "it stops, starts and restarts what the socket proxies allow")):
     if k in env and env[k] != "false":
         problems.append("%s is %r, not \"false\": with the none provider every caller holds every role, Uptime "
                         "Kuma and every administrator among them, and with it on %s" % (k, env[k], then))
-# Anything else stops it at start (internal/cli/config_file.go at v11.6.4).
+# Anything else stops it at start (internal/cli/config_file.go at v11.6.5).
 mode = env.get("DOZZLE_UPDATE_CONTAINERS")
 if mode is not None and mode not in ("off", "labelled", "all"):
     problems.append("DOZZLE_UPDATE_CONTAINERS is %r, and it exits at start for anything but off, labelled or all"
@@ -2214,7 +2217,7 @@ fi
 # since a pair outside its dates fails the handshake for that alone.
 # DOZZLE_REMOTE_AGENTS needs it, and each entry is an address and a port, then
 # a name and a group after each '|' (agent.ParseEndpoint,
-# internal/container/agent/client.go at v11.6.4). Dozzle reads the variable as
+# internal/container/agent/client.go at v11.6.5). Dozzle reads the variable as
 # one CSV record with Go's encoding/csv (go-arg v1.6.1), which refuses a quote
 # Python's csv takes and smoke.sh splits on bare commas, so a name or group is
 # held to characters all three read alike, and no quote at all. Dozzle's own
@@ -6910,7 +6913,7 @@ for method, path, refused in (
 
 # Aurral's onboarding makes an administrator of whoever completes it while
 # Aurral has none, and links Aurral to an aurral.org account
-# (backend/routes/onboarding.ts at v3.4.1). The media VM completes it before
+# (backend/routes/onboarding.ts at v3.5.2). The media VM completes it before
 # Aurral serves, and each request below must still be taken on
 # music.${DOMAIN} by a router on noop@internal, in any case and with a
 # trailing slash, and Aurral's own pages, API, sign-in and Subsonic API by none.
@@ -6952,14 +6955,14 @@ if os.environ.get("VM_MEDIA_HOST") and aurral_host not in waiting and next(
                     "false")
 
 # Audiobookshelf's /init makes a root account for whoever asks while it has
-# none (server/Server.js at v3.0.0). The media VM makes that account before
+# none (server/Server.js at v3.0.1). The media VM makes that account before
 # Audiobookshelf serves, and each request below must still be taken on
 # audiobooks.${DOMAIN} by a router on noop@internal, in any case and with a
 # trailing slash, and Audiobookshelf's own pages, API and sign-in by none. A
 # request with a token in its query, as its web client and its phone apps
 # send for each cover, file and stream, is taken by audiobookshelf-token,
 # which writes no access log: the token signs in as its account, for an hour
-# or, an API key, until revoked (server/auth/ at v3.0.0).
+# or, an API key, until revoked (server/auth/ at v3.0.1).
 abs_host = "audiobooks.%s" % domain
 for method, path, query, refused in (
         ("POST", "/init", {}, True), ("POST", "/INIT/", {}, True), ("GET", "/Init", {}, True),
@@ -8836,7 +8839,7 @@ out = []
 called = [("ALERT_URL", "Uptime Kuma's notifications", env.get("ALERT_URL", "")),
           ("LOG_REMOTE_URL", "Vector's remote sink", env.get("LOG_REMOTE_URL", ""))]
 # go-arg reads each variable as one CSV record (v1.6.1 parse.go), and Dozzle
-# v11.6.4 takes the URL, or an agent's host and port, before the first '|' of
+# v11.6.5 takes the URL, or an agent's host and port, before the first '|' of
 # each (container/host.go, container/agent/client.go).
 for entry in next(csv.reader([env.get("DOZZLE_REMOTE_HOSTS", "")]), []):
     if entry.strip():
@@ -10843,7 +10846,7 @@ else:
 # the other answers Unimplemented. Dozzle reads the variable as one CSV
 # record (go-arg v1.6.1), each entry an address, then a name and a group after
 # each '|' (agent.ParseEndpoint, internal/container/agent/client.go at
-# v11.6.4). Without PyYAML no service is read, so none of this is compared.
+# v11.6.5). Without PyYAML no service is read, so none of this is compared.
 dialled = {e.strip().split("|")[0] for e in next(csv.reader([os.environ.get("DOZZLE_REMOTE_AGENTS", "")]), [])
            if e.strip()}
 hub = re.search(r"(?m)^\s*image:\s*['\"]?(?:docker\.io/)?(amir20/dozzle:[^\s'\"]+)",
@@ -11042,7 +11045,7 @@ if aurral:
 # application it names for its issuer, keys and sign-out, and the claim it
 # reads roles from, which its client must give. Audiobookshelf returns to
 # /auth/openid/callback on the host it is asked at, and its phone apps to
-# /auth/openid/mobile-redirect (server/auth/OidcAuthStrategy.js at v3.0.0).
+# /auth/openid/mobile-redirect (server/auth/OidcAuthStrategy.js at v3.0.1).
 abs_client = clients.get("Audiobookshelf")
 if abs_client:
     try:

@@ -3,7 +3,7 @@
 # Authentik:
 #
 #   its account   until it has a root account, Audiobookshelf's /init makes
-#                 one for whoever asks first (server/Server.js at v3.0.0).
+#                 one for whoever asks first (server/Server.js at v3.0.1).
 #                 So the stack makes it before Audiobookshelf first serves
 #                 anyone, on a one-off that publishes no port: the account
 #                 AUDIOBOOKSHELF_ADMIN_USER, with AUDIOBOOKSHELF_ADMIN_PASSWORD,
@@ -281,7 +281,7 @@ def auth():
         return False
     # Audiobookshelf builds its OpenID client when the method is turned on
     # and keeps it until it is turned off (server/auth/OidcAuthStrategy.js
-    # at v3.0.0), so a setting changed while it is on is stored but not used.
+    # at v3.0.1), so a setting changed while it is on is stored but not used.
     # Turned off first, the client is built again from what is stored.
     if "openid" in (have.get("authActiveAuthMethods") or []) and any(k in OPENID_KEYS for k in wrong):
         call("PATCH", "/api/auth-settings", {"authActiveAuthMethods": ["local"]})

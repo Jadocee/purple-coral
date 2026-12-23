@@ -4158,14 +4158,14 @@ itself, through Authentik or its one local account, and its apps and Subsonic
 players reach `/rest` with Aurral's credentials, which forward auth would
 refuse. Its onboarding makes an administrator of whoever completes it while
 Aurral has none, and links Aurral to an aurral.org account
-(`backend/routes/onboarding.ts` at v3.4.1). The media VM completes it on
+(`backend/routes/onboarding.ts` at v3.5.2). The media VM completes it on
 Aurral's own port before Aurral serves, so no page here needs it, and a database
 reset there never offers it through the gateway. A Subsonic player signs every
 call with its password in the query, as `p=` in the clear or `enc:` and its hex,
 or as `t=`, its MD5 with the salt in `s=`, so an access log would hold it once
 for each song and cover, in the log, its archive and Vector's copies. A wrong
 password answers 200 with the error in the body (`backend/routes/subsonic.ts` at
-v3.4.1), so CrowdSec could not tell a guess from a song in those lines anyway.
+v3.5.2), so CrowdSec could not tell a guess from a song in those lines anyway.
 
 **What a naive change would break.** Dropping `aurral-refused`: a reset Aurral
 hands its administration, every source's key with it, to the first visitor. A
@@ -4187,7 +4187,7 @@ Its application, in the Media group, is bound to `jellyfin-users`,
 
 **Why.** Aurral asks for `openid` and `profile` with PKCE and a nonce, sends its
 secret by HTTP Basic and reads the groups claim again at each sign-in
-(`backend/services/oidcAuth.ts` at v3.4.1). It needs no address, so it gets no
+(`backend/services/oidcAuth.ts` at v3.5.2). It needs no address, so it gets no
 e-mail scope. It admits the household's media groups, as its own
 `OIDC_ALLOWED_GROUPS` does, and makes `gateway-admins` its administrators, who
 read every source's key in its settings. It keys an account on the issuer and
@@ -4223,7 +4223,7 @@ in any case and with or without a trailing slash. Uptime Kuma's
 **Why.** Audiobookshelf faces the household, as Jellyfin does. It signs people
 in itself, through Authentik or its one local account, and its phone apps reach
 it with its own tokens, which forward auth would refuse. Its `/init` makes a
-root account for whoever asks while it has none (`server/Server.js` at v3.0.0).
+root account for whoever asks while it has none (`server/Server.js` at v3.0.1).
 The media VM makes that account on a one-off before Audiobookshelf serves, so no
 page here needs `/init`, and a database reset there never offers it through the
 gateway. Priority 500 keeps the refusal ahead of every other router on the
@@ -4246,7 +4246,7 @@ service and chains as `audiobookshelf`, and writes no access log. Uptime Kuma's
 
 **Why.** Audiobookshelf's web client and phone apps put the session's token in
 the query of each cover, file and stream they fetch, as `?token=`, which it
-reads beside a bearer header (`server/Auth.js` at v3.0.0). A token signs in as
+reads beside a bearer header (`server/Auth.js` at v3.0.1). A token signs in as
 its account for an hour, or for an API key's whole life, so an access log would
 hold one for each cover and stream, in the log, its archive and Vector's
 archive on the Pi, where only the off-box copy blanks it. A bearer header is no
@@ -4279,7 +4279,7 @@ groups.
 VM sets it. Jellyfin's scope keeps every such name apart from the local account,
 which may not begin `sso-`. It reads its role from the claim it is told at each
 sign-in and takes the highest of `admin`, `user` and `guest`. It turns away an
-account given none (`server/auth/OidcAuthStrategy.js` at v3.0.0), so the groups
+account given none (`server/auth/OidcAuthStrategy.js` at v3.0.1), so the groups
 decide who administers it. Its phone apps return through
 `/auth/openid/mobile-redirect`, which hands the code on to the app, with PKCE.
 It needs no address, so it gets no e-mail scope. `make validate` compares the
@@ -6402,7 +6402,7 @@ profile, Jellyfin, SearXNG and Actual Budget, so its status means the VM is up
 rather than that an option is off. Actual Budget's link answers the group
 `personal` alone, which an administrator is not in unless added by hand, so from
 this dashboard it opens Authentik's refusal while its status is measured all the
-same. The latest run is in docs/records.md, under Homepage v2.9.1.
+same. The latest run is in docs/records.md, under Homepage v2.11.0.
 
 **What a naive change would break.** A tool's widget or a Proxmox token puts a
 credential where every administrator's browser reads it, and `make validate`

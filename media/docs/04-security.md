@@ -415,7 +415,7 @@ gateway's `WG_ADMIN_SUBNET`, ask for Authentik.
   every WireGuard peer behind Audiobookshelf's own login alone.
 - **Audiobookshelf's password form shares one limit.** Once ten passwords
   fail in ten minutes, it refuses every password for the rest of that time,
-  whoever typed them (server/utils/rateLimiterFactory.js at v3.0.0). Anyone
+  whoever typed them (server/utils/rateLimiterFactory.js at v3.0.1). Anyone
   on the LAN or WireGuard can so keep `AUDIOBOOKSHELF_ADMIN_USER` out of the
   form, and `make audiobooks` with it. Sign-in through Authentik is not
   counted.
@@ -423,7 +423,7 @@ gateway's `WG_ADMIN_SUBNET`, ask for Authentik.
   good for an hour and its refresh token for 30 days, and the phone apps
   hold both. Signing out ends the session and its refresh token, but a token
   already issued works until its hour is up (server/auth/TokenManager.js at
-  v3.0.0). Turning an account off in Audiobookshelf, or removing it, ends
+  v3.0.1). Turning an account off in Audiobookshelf, or removing it, ends
   both at once.
 - **Images come from their publishers.** Every tag is exact, and a pin is
   moved by a decision (`make check-tags` reports drift). A publisher that

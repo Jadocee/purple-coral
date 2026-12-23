@@ -919,7 +919,7 @@ read-write and a read-only key made as healthchecks makes them:
 - Not run: against healthchecks.io itself, which needs an account's key, on the
   Pi or the Zero, or a timer pinging the stored URL.
 
-### ntfy, where every alert goes (2026-12-22)
+### ntfy, where every alert goes (2026-12-23)
 
 ntfy v2.38.4 at its pin, run as `stacks/observability.yaml` runs it, under
 Podman 4.9.3: UID 2586, a read-only root, every capability dropped,
@@ -968,6 +968,21 @@ It had no network, and each request came from inside its namespace.
 Not run: ntfy on the Pi behind Traefik, the phones' apps and an iPhone woken
 through ntfy.sh. The heartbeat's probe on a Pi. Kuma's notification from a
 running Kuma.
+
+On 2026-12-23, v2.39.0, read against v2.38.4 and taken before the three days the
+estate waits. It adds a register of Firebase devices, links to terms of service
+and an administrator's call for a primary address, moves clustering out of its
+trial under new names and is built with Go 1.27.5. Every option `server.yml`
+sets is still read, and the poll request still names only a message's ID and a
+SHA-256 of its topic. Run as above, with no network: v2.38.4 made both
+databases, then v2.39.0 started healthy on them in a second, moving the user
+database from schema 11 to 13 with two additions. v2.38.4 started again on
+schema 13, saying that is newer than it knows but backwards compatible, and
+v2.39.0 once more. Under each the passwords were taken from their files,
+`estate` published to `alerts` and `household` and was refused another topic and
+a read (403), `reader` read both and was refused a publish (403), and an
+anonymous publish was refused (403) and a wrong password (401). No line of the
+last start's log held a password or a hash.
 
 ### The email aliases' routing and sending (2026-12-23)
 
@@ -2436,7 +2451,21 @@ its entrypoint. The box held Authentik as setup made it from empty: 241 tables,
 Not run: the Pi, a memory limit under cgroup v2, which this machine's cgroups
 do not give a container, or a database larger than the box's.
 
-### Dozzle (2026-12-22)
+### Dozzle (2026-12-23)
+
+On 2026-12-23, v11.6.5, read against v11.6.4 and taken before the three days the
+estate waits. It hardens its sign-in and setup: request bodies capped,
+credential files written private, users signed out when `users.yml` changes and
+passwords over 72 bytes refused. With the shell on, inspect now shows a
+variable's value only to a request by address, by a name of one label, by a name
+under a local domain such as `.lan` or by one `DOZZLE_SHELL_ALLOWED_HOSTS` lists
+(`internal/web/inspect.go`). The shell stays off here. The files the estate
+cites are unchanged, as are its Docker client and its parsing of
+`DOZZLE_REMOTE_AGENT`. Under Podman 4.9.3 the hub, with the mounted
+`dozzle.yml`, this stack's settings and Podman's API in the engine's place, gave
+its version, served its page in 2 seconds and passed its health check.
+`GET /api/setup` answered 200, and each of the seven setup routes refused a JSON
+write with 403 and a form with 403 or 415, as before. The agent was not run.
 
 On 2026-12-22, v11.6.4, read against v11.6.3 and taken the day it came out.
 Under Podman 4.9.3 the hub, with the mounted `dozzle.yml`, this stack's
@@ -2601,7 +2630,17 @@ rendered unit carries the check at upstream's timings.
   that is not Cloudflare's.
 - Not run: on the Pi, in Safari or against real targets.
 
-### Homepage v2.10.0 (2026-12-11)
+### Homepage v2.11.0 (2026-12-23)
+
+Beside v2.10.0 on the configuration rendered from the gateway fixture, v2.11.0
+was healthy in 3 seconds, with "Gateway" the title after a start, a restart
+and a kill. A foreign `Host` was refused with 400 on the page,
+`/api/healthcheck` and `/api/services`. The custom stylesheet was served whole,
+and a stylesheet the page loads still sets Tailwind's cascade layers. The icon
+bases are still jsDelivr's. Every answer matched v2.10.0's. The release's
+changes are to widgets no tile here uses (Omada, BookOrbit, TrueNAS, Tracearr,
+SABnzbd and GameDig), and its Tailwind and Next.js are v2.10.0's. Taken before
+the three days the estate waits for a release. Not run: the CrowdSec tile.
 
 Beside v2.9.1 on the rendered configuration, v2.10.0 was healthy in 2 seconds,
 with "Gateway" the title after a start, a restart and a kill. A foreign `Host`
