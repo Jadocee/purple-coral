@@ -8400,6 +8400,63 @@ stops the updates that carry the television's security fixes. Dropping
 client's name rather than its address leaves the rules matching nothing after a
 rename in AdGuard's UI.
 
+### The Quest is refused Meta's shared CDN (2026-12-23)
+
+While `QUEST_HOST` names the Meta Quest's reserved address, a block of Custom
+filtering rules, between `! BEGIN selfhost-gateway quest` and
+`! END selfhost-gateway quest`, refuses that address `fbcdn.net` and every name
+under it, with `||fbcdn.net^$client=<address>,important`. It keeps
+`oculus.xx.fbcdn.net` and `oculus.fallback.xx.fbcdn.net` for the headset by
+important exceptions, `@@||<name>^$client=<address>,important`. The names are
+`config/static/adguard/quest.txt`'s, where a kept name begins `@@`.
+`adguard-filters.sh` writes the block at the filters step of setup and of every
+reload and proves each name with `check_host`. `make smoke` holds AdGuard to it
+daily.
+
+**Why.** The block is there to stop the headset's system updates, and no name
+serves them alone. The Quest asks `graph.oculus.com` whether one is due, the
+host that also signs it in and runs its store, so the question cannot be
+refused. The one download address found for an update, from 2021, is on
+Facebook's shared CDN: `scontent.fams1-1.fna.fbcdn.net`, in the output of
+Migushthe2nd's QuestFirmwareGrabber. That CDN also serves Facebook's pictures,
+video and pages, so refusing it to the household would break Facebook for
+everyone, and only the headset's own address is refused it. The store's
+downloads and pictures come from `securecdn.oculus.com` and
+`scontent.oculuscdn.com`, which are CNAMEs for `oculus.xx.fbcdn.net`. AdGuard
+checks a CNAME's target against the rules, and an important exception outranks
+an important block (`adguard-filters.sh` cites both in AdGuard's source), so
+the kept names leave sign-in, the store and game downloads working. A kept name
+must sit under a refused one, since an important exception anywhere else would
+only lift the household's lists for the headset, and `adguard-filters.sh`
+refuses one that does not. Empty, as `.env.example` ships it, `QUEST_HOST`
+writes nothing, and emptying it removes the block. The latest run is in
+docs/records.md, under The Quest's rules.
+
+**What it costs.** Facebook's pictures, video and pages fail on the headset, in
+its browser and its apps, and so does anything else Meta serves it from
+`fbcdn.net` outside Oculus's part. Meta may come to require the latest system
+software for the store or for multiplayer. Emptying `QUEST_HOST` and reloading
+then lets the update through.
+
+**What is unproven.** The download address is from 2021. Meta may now serve
+updates through Oculus's part of the CDN, which the block keeps, and the block
+would then stop nothing. After the headset next looks for an update, AdGuard's
+Query Log, searched for its address, shows whether a name under `fbcdn.net` was
+refused it then (docs/failure-modes.md).
+
+**Not done.** Turning off the headset's updater over ADB no longer serves:
+Oculess's README says that from v42 the home menu does not load while the
+updater is disabled. ibrah3m's Pi-hole list of the Quest's firmware hosts
+refuses `graph.oculus.com`, `facebook.com` and `www.meta.com` to every device
+that takes it.
+
+**What a naive change would break.** Refusing `oculus.com` or `oculuscdn.com`
+stops sign-in, the store and game downloads. Dropping `important` lets a
+household exception such as `@@||fbcdn.net^` through to the headset. A rule for
+`fbcdn.net` without `$client` breaks Facebook for the whole household. Naming
+the headset by a persistent client's name rather than its address leaves the
+rules matching nothing after a rename in AdGuard's UI.
+
 ### The work network resolves through AdGuard, unlogged, and may not reach SVLive (2026-12-09)
 
 The work network resolves through AdGuard while `WORK_SUBNET` names it. A

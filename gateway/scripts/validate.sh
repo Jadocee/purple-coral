@@ -9772,14 +9772,16 @@ if [[ -f "${FILTERS}" ]]; then
   fi
 fi
 
-# The appliances' rules, the robot vacuum's (docs/09-iot.md §8.3) and the
-# television's (§6), asked of adguard-filters.sh as make reload asks it, which
-# refuses a vacuum.txt or tv.txt it cannot write rules from and an address
-# that is not four plain numbers. Where each address may be is judged here: on
-# LAN_SUBNET or IOT_SUBNET, where AdGuard meets the device by its own address,
-# and at none of the estate's own, whose lookups the rules would cut. Inside
-# ADMIN_SUBNET the device would pass admin-only too. The two may not share an
-# address, as one device cannot be both.
+# The devices' rules, the robot vacuum's (docs/09-iot.md §8.3), the
+# television's (§6) and the Meta Quest's (docs/decisions.md, The Quest is
+# refused Meta's shared CDN), asked of adguard-filters.sh as make reload asks
+# it, which refuses a vacuum.txt, tv.txt or quest.txt it cannot write rules
+# from and an address that is not four plain numbers. Where each address may
+# be is judged here: on LAN_SUBNET or IOT_SUBNET, where AdGuard meets the
+# device by its own address, and at none of the estate's own, whose lookups
+# the rules would cut. Inside ADMIN_SUBNET the device would pass admin-only
+# too. No two may share an address, as one device cannot be two, so each is
+# held apart from those before it.
 rules_written=1
 vacuum_rules="$(./scripts/adguard-filters.sh --print-rules 2>&1)" || rules_written=0
 placement() {  # placement VAR WHAT CUT
@@ -9787,7 +9789,8 @@ placement() {  # placement VAR WHAT CUT
     LAN_SUBNET="${LAN_SUBNET:-}" IOT_SUBNET="${IOT_SUBNET:-}" ADMIN_SUBNET="${ADMIN_SUBNET:-}" \
     PI_LAN_IP="${PI_LAN_IP:-}" ROUTER_IP="${ROUTER_IP:-}" DNS_VIP="${DNS_VIP:-}" \
     STANDBY_LAN_IP="${STANDBY_LAN_IP:-}" PROXMOX_HOST="${PROXMOX_HOST:-}" \
-    IOT_VACUUM_HOST="${IOT_VACUUM_HOST:-}" env "${vm_env[@]}" VMS="${vms[*]}" python3 - <<'PLACEPY'
+    IOT_VACUUM_HOST="${IOT_VACUUM_HOST:-}" TV_HOST="${TV_HOST:-}" \
+    env "${vm_env[@]}" VMS="${vms[*]}" python3 - <<'PLACEPY'
 import ipaddress, os
 
 env = os.environ
@@ -9810,8 +9813,8 @@ if nets["ADMIN_SUBNET"] is not None and host in nets["ADMIN_SUBNET"]:
     out.append("FAIL %s %s is inside ADMIN_SUBNET %s: membership of that range is the "
                "credential chain-admin accepts, and an appliance is no administrator" % (var, host, nets["ADMIN_SUBNET"]))
 others = ("PI_LAN_IP", "ROUTER_IP", "DNS_VIP", "STANDBY_LAN_IP", "PROXMOX_HOST") + tuple(env["VMS"].split())
-if var != "IOT_VACUUM_HOST":
-    others += ("IOT_VACUUM_HOST",)
+devices = ("IOT_VACUUM_HOST", "TV_HOST", "QUEST_HOST")
+others += devices[:devices.index(var)]
 for name in others:
     try:
         if env.get(name) and ipaddress.ip_address(env[name]) == host:
@@ -9850,6 +9853,20 @@ if (( rules_written == 1 )); then
     if [[ "${placed#OK }" == IOT_SUBNET ]]; then
       note "the television is on the IoT network, where lan-only answers it 403 for media.${DOMAIN:-DOMAIN}: docs/decisions.md, The wired TV stays on the LAN, unsegmented"
     fi
+  else
+    while IFS= read -r line; do
+      [[ -n "${line}" ]] && bad "${line#FAIL }"
+    done <<<"${placed}"
+  fi
+  if [[ -z "${QUEST_HOST:-}" ]]; then
+    pass "the Quest's names in config/static/adguard/quest.txt are well formed, and no rules are written while QUEST_HOST is empty"
+  elif ! placed="$(placement QUEST_HOST Quest "refuse that host the names of quest.txt, Meta's shared CDN among them")"; then
+    bad "the Quest's address could not be judged: unverified, not passed"
+  elif [[ "${placed}" == OK* ]]; then
+    refused="$(awk -v s="\$client=${QUEST_HOST},important" 'substr($0, 1, 2) == "||" && substr($0, length($0) - length(s) + 1) == s' <<<"${vacuum_rules}" | grep -c .)"
+    kept="$(awk -v s="\$client=${QUEST_HOST},important" 'substr($0, 1, 4) == "@@||" && substr($0, length($0) - length(s) + 1) == s' <<<"${vacuum_rules}" | grep -c .)"
+    if [[ "${refused}" == 1 ]]; then quest_said="name of quest.txt and those under it"; else quest_said="names of quest.txt and those under them"; fi
+    pass "the Quest's rules are written for QUEST_HOST ${QUEST_HOST}, a host of ${placed#OK } and none of the estate's own, which refuse it the ${refused} ${quest_said}, but for the ${kept} it keeps, whatever the household's lists say"
   else
     while IFS= read -r line; do
       [[ -n "${line}" ]] && bad "${line#FAIL }"

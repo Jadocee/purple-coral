@@ -1212,6 +1212,44 @@ no list's host, so no topic of a list was named.
 - Not run: against a PlayStation 5 or a delivery app, on the Pi, or with the
   Game Console list from its own host.
 
+### The Quest's rules (2026-12-23)
+
+AdGuard Home v1.0.3 at its pinned digest. Its upstream was a DNS stub that
+answered Meta's names as Google's public resolver did that day, with test
+addresses: `securecdn.oculus.com` and `scontent.oculuscdn.com` as CNAMEs for
+`oculus.xx.fbcdn.net`, `graph.oculus.com` for `oculus.c10r.facebook.com` and
+`static.xx.fbcdn.net` for `scontent.xx.fbcdn.net`. `QUEST_HOST` and `TV_HOST`
+were set, with `ADGUARD_BLOCK=ps5_updates`, and the operator's own rules held
+`||operator-own.example^` and `@@||fbcdn.net^`.
+
+- `adguard-filters.sh --rules` wrote the Quest's block beside the television's,
+  `fbcdn.net` refused and two names kept. `check_host` found `probe.fbcdn.net`
+  refused the headset despite the operator's exception, the household
+  untouched, and each kept name answered by its own exception. A second run
+  changed nothing, and `--check` passed.
+- On the wire, busybox `nslookup` from the headset's address got `0.0.0.0` for
+  `scontent.fams1-1.fna.fbcdn.net`, `static.xx.fbcdn.net` and a test name that
+  is a CNAME for `scontent.xx.fbcdn.net`, refused by its target. It got
+  answers for `securecdn.oculus.com` and `scontent.oculuscdn.com` through their
+  CNAMEs, for both kept names, `graph.oculus.com` and `www.facebook.com`.
+  Another address got answers for every one. The Query Log named the Quest's
+  rule beside each refusal.
+- Faults, each failed by `--check` and put right by the next run: a kept name's
+  exception taken out of the block in the UI, and the block deleted. An
+  important exception for `fbcdn.net` among the operator's rules failed the run
+  and `--check`, naming it. `QUEST_HOST` moved to another address took the
+  refusal with it, and emptied removed the block, the television's left as it
+  was.
+- Offline, `quest.txt` was refused with a kept name under no refused one, kept
+  names alone, a name both refused and kept, a kept name under another, nothing
+  named and a name in capitals, and `tv.txt` with a line marked `@@`.
+  `make validate` refused `QUEST_HOST` at the television's address, the
+  vacuum's and the Pi's, outside both subnets, inside `ADMIN_SUBNET` and at the
+  LAN's broadcast address, and passed it on the IoT network.
+- Not run: against a Quest, so the name its next update comes from is unproven
+  (docs/decisions.md, The Quest is refused Meta's shared CDN), on the Pi, or
+  through the standby sync.
+
 ### The Proxmox host's script (2026-12-22)
 
 `tests/proxmox-host.sh` ran `scripts/proxmox-host.sh` in a Debian 13 container

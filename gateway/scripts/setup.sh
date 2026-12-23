@@ -60,7 +60,7 @@ STEPS=(
   "failover|yes|Floating DNS address and standby hand-off, when configured (scripts/failover-setup.sh)"
   "heartbeat|no|The heartbeat's check on healthchecks.io, made from HEALTHCHECKS_API_KEY while HEARTBEAT_URL is empty (../tools/healthchecks.py)"
   "schedule|yes|Log rotation, pruning, backup and its off-box copy, drill, daily smoke test, the dashboard's CrowdSec and updates summaries, standby sync, heartbeat, geoblock list, weekly reboot (scripts/schedule.sh)"
-  "filters|no|Apply the default AdGuard blocklists, the topics ADGUARD_BLOCK names, and the rules for the robot vacuum, the television and the work network (scripts/adguard-filters.sh)"
+  "filters|no|Apply the default AdGuard blocklists, the topics ADGUARD_BLOCK names, and the rules for the robot vacuum, the television, the Quest and the work network (scripts/adguard-filters.sh)"
   "email|no|The email aliases on Cloudflare Email Routing while EMAIL_ALIAS_DOMAIN is set: routing on, EMAIL_FORWARD_TO their mailbox, the catch-all and the gateway's own addresses, and while EMAIL_SEND_FROM is set Email Sending and each member's address a destination (../tools/email-aliases.py)"
 )
 
@@ -998,12 +998,13 @@ step_adguard() {
 # A reload leaves the blocklists as the operator keeps them and applies only
 # what follows .env: the topics' lists and rules and the blocked services, from
 # ADGUARD_BLOCK (docs/decisions.md, The household's blocked topics follow
-# .env), and the rules for the vacuum, the television and the work network,
-# from IOT_VACUUM_HOST, TV_HOST and WORK_SUBNET (docs/09-iot.md §6 and §8.3,
-# docs/10-work-devices.md §7).
+# .env), and the rules for the vacuum, the television, the Quest and the work
+# network, from IOT_VACUUM_HOST, TV_HOST, QUEST_HOST and WORK_SUBNET
+# (docs/09-iot.md §6 and §8.3, docs/decisions.md, The Quest is refused Meta's
+# shared CDN, docs/10-work-devices.md §7).
 step_filters() {
-  local args=() what="blocklists, topics and the rules for the vacuum, the television and the work network"
-  [[ ${RELOAD} -eq 1 ]] && args=(--rules) what="topics and the rules for the vacuum, the television and the work network"
+  local args=() what="blocklists, topics and the rules for the vacuum, the television, the Quest and the work network"
+  [[ ${RELOAD} -eq 1 ]] && args=(--rules) what="topics and the rules for the vacuum, the television, the Quest and the work network"
   if [[ ! -f .env ]] || ! grep -qE '^[[:space:]]*ADGUARD_USER=.' .env; then
     skip "AdGuard's account is not in .env: run 'make adguard-filters' once it is"
     return 0

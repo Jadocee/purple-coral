@@ -1,0 +1,28 @@
+# The names the Meta Quest may not resolve while QUEST_HOST gives its reserved
+# address in .env: each name here and every name under it, but those marked
+# @@, which it keeps. AdGuard refuses them to that one address by important
+# rules make reload writes, which outrank any exception the household's own
+# rules make, and keeps each marked name by an important exception, which
+# outranks the refusal. The rest of the house is not touched
+# (docs/decisions.md, The Quest is refused Meta's shared CDN).
+#
+# One name a line, lower case, with no wildcard: each covers the names under
+# it, so a name under another adds nothing. A kept name begins @@ and sits
+# under a refused one, since keeping any other name would only lift the
+# household's lists for the Quest. A name goes here, then make reload, which
+# rewrites the rules.
+#
+# The Quest asks graph.oculus.com whether an update is due, the host that also
+# signs it in and runs its store, so the question cannot be refused. The
+# update itself has come from Facebook's shared CDN, under fbcdn.net, which
+# the household's Facebook and Messenger use too, so only the headset's own
+# address is refused it. Facebook's pictures, video and pages fail on the
+# headset with it.
+
+fbcdn.net
+
+# Oculus's own part of the CDN: securecdn.oculus.com and
+# scontent.oculuscdn.com are CNAMEs for the first, through which the store's
+# downloads and pictures come, and the second is its fallback.
+@@oculus.xx.fbcdn.net
+@@oculus.fallback.xx.fbcdn.net
