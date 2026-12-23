@@ -9,7 +9,11 @@
 # nothing, each catch-all, aliases made, burnt and put back, the list, smoke's
 # check naming no alias and no mailbox, rules read across pages, the token in
 # a header alone and never printed, and each refusal before anything is sent.
-# Each case states what it expects, and the run exits 1 if any does not hold.
+# While EMAIL_SEND_FROM is set: Email Sending started or put back with a token
+# of its own, which the stand-in alone accepts there, its copies turned off,
+# each member's address a destination, counted and never printed, domains read
+# across pages, and a sender outside the domain, a shared token or too many
+# members refused before anything is sent. Each case states what it expects, and the run exits 1 if any does not hold.
 # Run it when the tool or the API it speaks changes (the estate's AGENTS.md).
 #
 #   tests/email-aliases.sh   needs python3, and nothing else
@@ -36,6 +40,7 @@ TOOL = REPO / "tools/email-aliases.py"
 ZONE, ACCOUNT = uuid.uuid4().hex, uuid.uuid4().hex
 DOMAIN, DEST = "fixture.test", "household@mailbox.test"
 TOKEN = secrets.token_urlsafe(30)[:40]
+SEND_TOKEN = secrets.token_urlsafe(30)[:40]
 LETTERS = set("abcdefghjkmnpqrstuvwxyz23456789")
 
 
@@ -49,6 +54,7 @@ class State:
         if verified:
             self.addresses.append({"id": uuid.uuid4().hex, "email": DEST, "verified": "2026-01-02T02:20:00Z"})
         self.requests, self.mode, self.no_catch_all = [], mode, False
+        self.sending = []
 
 
 state = State()
@@ -146,6 +152,30 @@ def route(method, path, query, body):
                 rule.update(body, id=hit.group(1), source="api")
                 return ok(rule)
         return refused(404, 1000, "Not found")
+    s = "/client/v4/zones/%s/email/sending/subdomains" % ZONE
+    if path == s and method == "GET":
+        return paged(state.sending, query)
+    if path == s and method == "POST":
+        name = str((body or {}).get("name") or "")
+        for item in state.sending:
+            if item["name"] == name:
+                if item["enabled"]:
+                    return refused(409, 1001, "Sending subdomain already exists")
+                item["enabled"] = True
+                return ok(item)
+        item = {"tag": uuid.uuid4().hex, "name": name, "enabled": True, "preview_enabled": True,
+                "created": "2026-12-23T00:00:00Z"}
+        state.sending.append(item)
+        return ok(item)
+    hit = re.fullmatch(re.escape(s) + r"/([0-9a-f]{32})", path)
+    if hit and method == "PATCH":
+        if not isinstance(body, dict) or set(body) != {"preview_enabled"}:
+            return refused(422, 2007, "Invalid Input")
+        for item in state.sending:
+            if item["tag"] == hit.group(1):
+                item.update(body)
+                return ok(item)
+        return refused(404, 1000, "Not found")
     if path == a and method == "GET":
         want = query.get("verified", "true") == "true"
         return paged([x for x in state.addresses if bool(x["verified"]) == want], query)
@@ -175,7 +205,7 @@ class Standin(http.server.BaseHTTPRequestHandler):
             return
         elif state.mode in (403, 429, 500):
             code, payload = refused(state.mode, 10000 if state.mode == 403 else 10013, "Forced by the test")
-        elif self.headers.get("Authorization") != "Bearer " + TOKEN:
+        elif self.headers.get("Authorization") != "Bearer " + (SEND_TOKEN if "/email/sending/" in parts.path else TOKEN):
             code, payload = refused(403, 10000, "Authentication error")
         else:
             code, payload = route(method, parts.path, query, body)
@@ -237,14 +267,14 @@ class Run:
         self.said, self.why = flat(r.stdout), flat(r.stderr)
 
 
-def run(*args, api=None, **over):
+def run(*args, api=None, feed=None, **over):
     path = envfile(**over)
     full = dict(os.environ, CLOUDFLARE_API=api or API,
                 NO_PROXY="127.0.0.1," + os.environ.get("NO_PROXY", ""),
                 no_proxy="127.0.0.1," + os.environ.get("no_proxy", ""))
-    r = Run(subprocess.run([sys.executable, "-I", "-B", str(TOOL), str(path)] + list(args),
+    r = Run(subprocess.run([sys.executable, "-I", "-B", str(TOOL), str(path)] + list(args), input=feed,
                            env=full, capture_output=True, text=True, timeout=60))
-    check("the token is not in the output of %s" % " ".join(args), TOKEN not in r.text)
+    check("neither token is in the output of %s" % " ".join(args), TOKEN not in r.text and SEND_TOKEN not in r.text)
     return r
 
 
@@ -467,6 +497,124 @@ check("check reads a catch-all answered 404 as refusing", r.code == 0 and
       "bad\tevery address without an alias is refused, where EMAIL_CATCH_ALL says forwarded" in r.out)
 r = run("setup")
 check("setup sets a catch-all answered 404", r.code == 0 and not state.no_catch_all and forwards(state.catch_all))
+
+# --- Email Sending and the members' addresses ---------------------------------
+SENDER = "recovery@" + DOMAIN
+ON = {"EMAIL_SEND_FROM": SENDER, "CF_EMAIL_SEND_TOKEN": SEND_TOKEN}
+PEOPLE = ["Alex@Mailbox.test", "alex@mailbox.test", "someone@elsewhere.test", "sam@another.test",
+          "not an address", "member@" + DOMAIN, ""]
+LIST = "\n".join(PEOPLE) + "\n"
+NEW = ["alex@mailbox.test", "sam@another.test"]
+
+
+def sending_writes():
+    return [q for q in writes() if "/email/sending/" in q["path"]]
+
+
+def destinations_added():
+    return [q["body"]["email"] for q in writes() if q["path"].endswith("/email/routing/addresses")]
+
+
+def names_nobody(r):
+    return not any(p.lower() in r.text.lower() for p in PEOPLE if "@" in p)
+
+
+state.reset(settings={"enabled": True, "status": "ready", "support_subaddress": True}, verified=True)
+for over, label, why in (
+        ({"EMAIL_SEND_FROM": "recovery@elsewhere.test"}, "a sender outside the domain", "EMAIL_SEND_FROM is not an"),
+        ({"EMAIL_SEND_FROM": "re..covery@" + DOMAIN}, "a sender with two dots in a row", "EMAIL_SEND_FROM is not an"),
+        ({"CF_EMAIL_SEND_TOKEN": TOKEN}, "the routing token as the sending token", "CF_EMAIL_API_TOKEN itself"),
+        ({"CF_EMAIL_SEND_TOKEN": ""}, "an empty sending token", "CF_EMAIL_SEND_TOKEN is empty")):
+    state.requests.clear()
+    r = run("setup", "--members", "-", feed=LIST, **dict(ON, **over))
+    check("setup refuses %s before anything is sent" % label, r.code == 1 and why in r.why and not state.requests)
+state.requests.clear()
+r = run("setup", "--members", "-", feed="".join("m%03d@mailbox.test\n" % n for n in range(501)), **ON)
+check("501 members' addresses are refused before anything is sent",
+      r.code == 1 and "more than the 500" in r.why and not state.requests)
+r = run("setup", "--members", str(work / "missing"), **ON)
+check("a members' file that cannot be read exits 1", r.code == 1 and "cannot read the members' addresses" in r.why)
+for args in (("check", "--move"), ("setup", "--members", "-", "--members", "-")):
+    r = run(*args, feed=LIST, **ON)
+    check("%s refuses %s" % (args[0], " ".join(args[1:])), r.code == 1 and "usage" in r.err)
+
+state.requests.clear()
+r = run("setup", "--members", "-", feed=LIST)
+check("with EMAIL_SEND_FROM empty, setup leaves Email Sending and the members alone",
+      r.code == 0 and not sending_writes() and not destinations_added() and not state.sending)
+
+state.requests.clear()
+r = run("setup", "--members", "-", feed=LIST, **ON)
+check("setup with a sender exits 0", r.code == 0)
+check("it started Email Sending for the domain, naming it",
+      [q["body"] for q in sending_writes() if q["method"] == "POST"] == [{"name": DOMAIN}] and
+      len(state.sending) == 1 and state.sending[0]["enabled"] is True)
+check("it turned the copies off", state.sending[0]["preview_enabled"] is False and
+      [q["body"] for q in sending_writes() if q["method"] == "PATCH"] == [{"preview_enabled": False}])
+check("each new member's address became a destination once, in lower case, and none at the domain",
+      sorted(destinations_added()) == NEW)
+check("the sender has an alias forwarding to the mailbox, so a reply reaches someone",
+      forwards(rule_for(SENDER)))
+check("every request to Email Sending carried its own token, and every other the routing token",
+      all(q["auth"] == "Bearer " + (SEND_TOKEN if "/email/sending/" in q["path"] else TOKEN)
+          for q in state.requests))
+check("it counts the members' addresses: one verified, two added", "1 verified destination, 0 waiting on their "
+      "links and 2 added now" in r.said)
+check("it names the address at the domain and the odd line by count alone",
+      "1 member's address is at %s itself" % DOMAIN in r.said and "1 line of the members' list did not read "
+      "as an address, and was left out" in r.said)
+check("it names no member's address", names_nobody(r))
+
+state.requests.clear()
+r = run("setup", "--members", "-", feed=LIST, **ON)
+check("a second setup writes nothing, and counts two waiting on their links",
+      r.code == 0 and not writes() and "1 verified destination, 2 waiting on their links and 0 added now" in r.said)
+
+r = run("check", "--members", "-", feed=LIST, **ON)
+check("check passes Email Sending", r.code == 0 and "pass\tEmail Sending is on for %s" % DOMAIN in r.out and
+      "keeps a copy" not in r.out)
+check("check notes two of the three addresses not yet verified",
+      "note\t2 of the 3 members' addresses are not a verified destination" in r.out)
+check("check notes the address at the domain and the odd line",
+      "note\t1 member's address is at %s itself" % DOMAIN in r.out and
+      "note\t1 line of the members' list did not read as an address" in r.out)
+check("check names no member's address", names_nobody(r))
+listed = work / "members"
+listed.write_text(LIST)
+for item in state.addresses:
+    item["verified"] = item["verified"] or "2026-12-23T00:00:00Z"
+r = run("check", "--members", str(listed), **ON)
+check("once each link is opened, check passes the members, read from a file",
+      "pass\t3 members' addresses are each a verified destination" in r.out and names_nobody(r))
+
+state.sending[0]["enabled"] = False
+r = run("check", **ON)
+check("check fails Email Sending turned off", "bad\tEmail Sending is off for %s" % DOMAIN in r.out)
+state.requests.clear()
+r = run("setup", **ON)
+check("setup turns it back on with one request", r.code == 0 and state.sending[0]["enabled"] is True and
+      len(sending_writes()) == 1 and "Email Sending is on for %s now" % DOMAIN in r.said)
+state.sending[0]["preview_enabled"] = True
+r = run("check", **ON)
+check("check fails the copies kept", "bad\tCloudflare keeps a copy of each message Authentik sends" in r.out)
+r = run("setup", **ON)
+check("setup turns them off again", r.code == 0 and state.sending[0]["preview_enabled"] is False)
+state.sending.clear()
+r = run("check", **ON)
+check("check fails Email Sending never set up", "bad\tEmail Sending is not set up for %s" % DOMAIN in r.out)
+
+state.sending[:] = [{"tag": uuid.uuid4().hex, "name": "s%02d.%s" % (n, DOMAIN), "enabled": True,
+                     "preview_enabled": False} for n in range(45)]
+state.sending.append({"tag": uuid.uuid4().hex, "name": DOMAIN, "enabled": True, "preview_enabled": False})
+state.requests.clear()
+r = run("setup", **ON)
+pages = [q["query"] for q in state.requests if q["path"].endswith("/email/sending/subdomains")]
+check("setup finds the domain on the third page of sending domains, 20 to a page, and writes nothing",
+      r.code == 0 and not writes() and {q.get("page") for q in pages} == {"1", "2", "3"} and
+      {q.get("per_page") for q in pages} == {"20"})
+r = run("setup", **dict(ON, CF_EMAIL_SEND_TOKEN="B" * 40))
+check("a sending token Cloudflare refuses exits 1, naming it and the permission it needs",
+      r.code == 1 and "CF_EMAIL_SEND_TOKEN" in r.why and "Email Sending on EMAIL_ALIAS_DOMAIN's account" in r.why)
 
 # --- pages, failures and redirects ------------------------------------------
 state.reset(settings={"enabled": True, "status": "ready", "support_subaddress": True}, verified=True)

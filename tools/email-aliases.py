@@ -1,9 +1,11 @@
 """The household's email aliases on Cloudflare Email Routing: addresses at
 EMAIL_ALIAS_DOMAIN that forward to EMAIL_FORWARD_TO, one for each service,
 each burnt once it leaks (gateway/docs/decisions.md, Email aliases forward
-through Cloudflare Email Routing).
+through Cloudflare Email Routing). And, while EMAIL_SEND_FROM is set, the
+domain's Email Sending, which Authentik's password recovery mails through
+(gateway/docs/decisions.md, Password recovery by email through Cloudflare).
 
-  email-aliases.py ENV setup [--move]
+  email-aliases.py ENV setup [--move] [--members FILE]
                                       Email Routing on for the domain, with
                                       subaddressing, EMAIL_FORWARD_TO a
                                       destination, the catch-all as
@@ -11,7 +13,11 @@ through Cloudflare Email Routing).
                                       each of the gateway's own addresses
                                       there. --move points every alias that
                                       forwards to another mailbox at
-                                      EMAIL_FORWARD_TO
+                                      EMAIL_FORWARD_TO. While EMAIL_SEND_FROM
+                                      is set, Email Sending on for the
+                                      domain with no copy of what it sends
+                                      kept, and each address FILE lists, one
+                                      a line, a destination
   email-aliases.py ENV list           every alias at the domain, and what
                                       becomes of an address with none
   email-aliases.py ENV add [NAME] [NOTE]
@@ -20,14 +26,17 @@ through Cloudflare Email Routing).
                                       burnt
   email-aliases.py ENV burn NAME      NAME's mail dropped from now on,
                                       whatever the catch-all does
-  email-aliases.py ENV check          what make smoke reports, a line each,
+  email-aliases.py ENV check [--members FILE]
+                                      what make smoke reports, a line each,
                                       naming no alias and no mailbox
 
 A burnt alias keeps a rule that drops its mail, so a catch-all changed later
 never brings it back. Exits 0 when done, or when EMAIL_ALIAS_DOMAIN is empty
-for setup and check. Exits 1 when .env, the token or Cloudflare's answer will
-not do, and 2 when Cloudflare could not be reached or could not answer. The
-token travels in a header alone, never in an argument or the output.
+for setup and check. Exits 1 when .env, a token or Cloudflare's answer will
+not do, and 2 when Cloudflare could not be reached or could not answer. Each
+token travels in a header alone, never in an argument or the output, and no
+address FILE lists is ever printed. A FILE of a lone dash is the standard
+input.
 Standard library only.
 """
 import http.client
@@ -50,6 +59,8 @@ POLICIES = {"forward": "forwarded to EMAIL_FORWARD_TO", "drop": "dropped", "reje
 RULES = 200
 CROWDED = 180
 PAGE = 50
+SENDING_PAGE = 20
+MEMBERS = 500
 LONGEST = 90
 HOST = r"(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?"
 DOMAIN = re.compile(HOST)
@@ -91,8 +102,9 @@ def api_base():
 
 
 class Cloudflare:
-    def __init__(self, token):
-        self.base, self.token = api_base(), token
+    def __init__(self, token, key="CF_EMAIL_API_TOKEN", needs="Zone Read, Zone Settings and Email Routing Rules on "
+                 "EMAIL_ALIAS_DOMAIN's zone, and Email Routing Addresses on its account"):
+        self.base, self.token, self.key, self.needs = api_base(), token, key, needs
 
     def call(self, method, path, body=None, query=None):
         url = self.base + path + ("?" + urllib.parse.urlencode(query) if query else "")
@@ -127,9 +139,8 @@ class Cloudflare:
         said = ", ".join("%s (%s)" % (str(e.get("message") or "no reason").strip(), e.get("code"))
                          for e in reply.get("errors") or [] if isinstance(e, dict)) or "no reason given"
         if code in (401, 403):
-            stop(1, "Cloudflare refused CF_EMAIL_API_TOKEN for %s, %d: %s. The token needs Zone Read, Zone "
-                    "Settings and Email Routing Rules on EMAIL_ALIAS_DOMAIN's zone, and Email Routing Addresses "
-                    "on its account (docs/secrets.md)." % (what, code, said))
+            stop(1, "Cloudflare refused %s for %s, %d: %s. The token needs %s (docs/secrets.md)."
+                 % (self.key, what, code, said, self.needs))
         if code == 429 or code >= 500:
             stop(2, "Cloudflare answered %d for %s, so nothing more was changed." % (code, what))
         if code != 200 or reply.get("success") is not True:
@@ -137,15 +148,15 @@ class Cloudflare:
         info = reply.get("result_info")
         return reply.get("result"), info if isinstance(info, dict) else {}
 
-    def every(self, path, what, query=None):
+    def every(self, path, what, query=None, size=PAGE):
         found, page = [], 1
         while True:
-            result, info = self.ask("GET", path, what, query=dict(query or {}, page=page, per_page=PAGE))
+            result, info = self.ask("GET", path, what, query=dict(query or {}, page=page, per_page=size))
             if not isinstance(result, list):
                 stop(1, "Cloudflare answered %s with no list, so nothing was changed." % what)
             found.extend(r for r in result if isinstance(r, dict))
             total = info.get("total_pages")
-            if len(result) < PAGE or (isinstance(total, int) and page >= total) or page >= 40:
+            if len(result) < size or (isinstance(total, int) and page >= total) or page >= 40:
                 return found
             page += 1
 
@@ -174,7 +185,7 @@ def literal(address, actions, name, enabled=True, priority=0):
 
 
 class Routing:
-    def __init__(self, env):
+    def __init__(self, env, members=None):
         self.domain = env.get("EMAIL_ALIAS_DOMAIN", "").strip().lower().rstrip(".")
         self.mailbox = env.get("EMAIL_FORWARD_TO", "").strip()
         self.dest, self.stored = self.mailbox.lower(), None
@@ -196,7 +207,25 @@ class Routing:
             stop(1, "CF_EMAIL_API_TOKEN is empty or not a Cloudflare token. Make one as docs/secrets.md "
                     "says. Nothing was sent.")
         self.api = Cloudflare(token)
+        # Authentik's sender, at the domain itself, so its mail is signed for
+        # the domain its From names and a reply reaches EMAIL_FORWARD_TO.
+        self.sender, self.send_api = env.get("EMAIL_SEND_FROM", "").strip().lower(), None
+        if self.sender:
+            local, _, at = self.sender.partition("@")
+            if at != self.domain or not LOCAL.fullmatch(local) or ".." in local:
+                stop(1, "EMAIL_SEND_FROM is not an address at EMAIL_ALIAS_DOMAIN, %s, which Email Sending signs "
+                        "for. Nothing was sent." % self.domain)
+            send_token = env.get("CF_EMAIL_SEND_TOKEN", "").strip()
+            if not TOKEN.fullmatch(send_token) or send_token == token:
+                stop(1, "CF_EMAIL_SEND_TOKEN is empty, not a Cloudflare token or CF_EMAIL_API_TOKEN itself. Make "
+                        "one as docs/secrets.md says. Nothing was sent.")
+            self.send_api = Cloudflare(send_token, "CF_EMAIL_SEND_TOKEN",
+                                       "Email Sending on EMAIL_ALIAS_DOMAIN's account")
         self.estate = estate_addresses(env, self.domain)
+        self.held = None
+        # Counted before Cloudflare is asked anything, so a list too long
+        # stops the run with nothing sent.
+        self.members = members_of(members, self.domain) if members is not None and self.sender else None
         self.zone, self.account = self.find_zone()
 
     def find_zone(self):
@@ -225,15 +254,30 @@ class Routing:
                 found.setdefault(address, rule)
         return found
 
+    # Every destination on the account, by its address in lower case.
+    def destinations(self):
+        if self.held is None:
+            self.held = {}
+            path = "/accounts/%s/email/routing/addresses" % self.account
+            for verified in ("true", "false"):
+                for item in self.api.every(path, "the list of destination addresses", {"verified": verified}):
+                    self.held.setdefault(str(item.get("email") or "").strip().lower(), item)
+        return self.held
+
     # Cloudflare forwards only to a destination as it holds it, so a rule
     # names the mailbox as the account spelt it when it was added.
     def destination(self):
-        path = "/accounts/%s/email/routing/addresses" % self.account
-        for verified in ("true", "false"):
-            for item in self.api.every(path, "the list of destination addresses", {"verified": verified}):
-                if str(item.get("email") or "").strip().lower() == self.dest:
-                    self.stored = str(item["email"]).strip()
-                    return item
+        item = self.destinations().get(self.dest)
+        if item is not None:
+            self.stored = str(item["email"]).strip()
+        return item
+
+    # The domain as Email Sending holds it, or None while it has not begun.
+    def sending(self):
+        for item in self.send_api.every("/zones/%s/email/sending/subdomains" % self.zone,
+                                        "the list of sending domains", size=SENDING_PAGE):
+            if str(item.get("name") or "").strip().lower().rstrip(".") == self.domain:
+                return item
         return None
 
     def catch_all(self):
@@ -274,7 +318,47 @@ def estate_addresses(env, domain):
     acme = env.get("ACME_EMAIL", "").strip().lower()
     if acme.endswith("@" + domain):
         found.setdefault(acme, ("the ACME account's address", "ACME_EMAIL"))
+    sender = env.get("EMAIL_SEND_FROM", "").strip().lower()
+    if sender.endswith("@" + domain):
+        found.setdefault(sender, ("the sender of Authentik's mail", "EMAIL_SEND_FROM"))
     return found
+
+
+# FILE's lines, read whole before anything is asked of Cloudflare, so whoever
+# writes them never finds the pipe closed.
+def read_members(path):
+    try:
+        if path == "-":
+            return sys.stdin.read(1 << 20).splitlines()
+        with open(path, encoding="utf-8") as f:
+            return f.read(1 << 20).splitlines()
+    except (OSError, UnicodeDecodeError) as err:
+        stop(1, "cannot read the members' addresses: %s. Nothing was sent." % (getattr(err, "strerror", None) or err))
+
+
+# The members' addresses: those that read as one mailbox's address, in lower
+# case and once each, how many lines did not, and how many are at the domain
+# itself, which no destination can be.
+def members_of(lines, domain):
+    found, odd, own = [], 0, 0
+    for line in lines:
+        address = line.strip().lower()
+        if not address:
+            continue
+        hit = MAILBOX.fullmatch(address)
+        if not hit:
+            odd += 1
+        elif hit.group(1) == domain or hit.group(1).endswith("." + domain):
+            own += 1
+        elif address not in found:
+            found.append(address)
+    if len(found) > MEMBERS:
+        stop(1, "%d members' addresses is more than the %d this keeps. Nothing was sent." % (len(found), MEMBERS))
+    return found, odd, own
+
+
+def plural(n, one, many):
+    return "%d %s" % (n, one if n == 1 else many)
 
 
 def state_of(rule, dest):
@@ -309,6 +393,56 @@ def catch_all_now(rule, dest):
 def counts(rules, dest):
     states = [state_of(rule, dest) for rule in rules.values()]
     return states.count("forwards"), states.count("burnt"), len(states)
+
+
+# Email Sending for the domain, while EMAIL_SEND_FROM is set: on, with no
+# copy kept of what it sends, and each member's address a destination, since
+# on Workers Free Cloudflare sends to verified destinations alone and refuses
+# any other recipient with 550 5.7.1.
+def keep_sending(r):
+    problems = []
+    item = r.sending()
+    if item is None or item.get("enabled") is not True:
+        result, _ = r.send_api.ask("POST", "/zones/%s/email/sending/subdomains" % r.zone,
+                                   "Email Sending's start on %s" % r.domain, body={"name": r.domain})
+        item = result if isinstance(result, dict) else (item or {})
+        say("Email Sending is on for %s now, and Cloudflare keeps the records that sign and return what it sends."
+            % r.domain)
+    if item.get("preview_enabled") is not False:
+        if not item.get("tag"):
+            problems.append("Cloudflare answered for %s's Email Sending without its tag, so whether it keeps a copy "
+                            "of each message could not be changed. Email Sending's page in the dashboard turns the "
+                            "preview off." % r.domain)
+        else:
+            r.send_api.ask("PATCH", "/zones/%s/email/sending/subdomains/%s" % (r.zone, item["tag"]),
+                           "the copies Email Sending keeps", body={"preview_enabled": False})
+            say("Cloudflare keeps no copy of what Authentik sends now, reset links among them.")
+    if r.members is None:
+        return problems
+    found, odd, own = r.members
+    held = r.destinations()
+    added = [a for a in found if a not in held]
+    for address in added:
+        r.api.ask("POST", "/accounts/%s/email/routing/addresses" % r.account, "a member's address as a destination",
+                  body={"email": address})
+    verified = sum(1 for a in found if (held.get(a) or {}).get("verified"))
+    waiting = len(found) - verified - len(added)
+    if found:
+        say("Members' addresses: %s, %s and %s. Cloudflare mails each new one a link to confirm it, and on "
+            "Workers Free sends no reset to an address until its link is opened." % (
+                plural(verified, "verified destination", "verified destinations"),
+                plural(waiting, "waiting on its link", "waiting on their links"), plural(len(added), "added now",
+                                                                                         "added now")))
+    else:
+        say("No member has an address to send a reset to.")
+    if own:
+        say("%s at %s itself, which no destination can be, so on Workers Free Cloudflare sends no reset there: "
+            "give %s a mailbox's address in Authentik." % (plural(own, "member's address is", "members' addresses are"),
+                                                           r.domain, "that account" if own == 1 else "those accounts"))
+    if odd:
+        say("%s of the members' list did not read as an address, and %s left out."
+            % (plural(odd, "line", "lines"), "was" if odd == 1 else "were"))
+    return problems
 
 
 def setup(r, move=False):
@@ -387,6 +521,8 @@ def setup(r, move=False):
             "address is %s. %d of the %d rules a domain may hold are used."
             % (r.domain, forwarding, "" if forwarding == 1 else "es", "s" if forwarding == 1 else "",
                burnt, "is" if burnt == 1 else "are", POLICIES[r.policy], used, RULES))
+    if r.sender:
+        problems += keep_sending(r)
     for problem in problems:
         say(problem, sys.stderr)
     return 1 if problems else 0
@@ -490,6 +626,43 @@ def burn(r, name):
     return 0
 
 
+# What make smoke reports of Email Sending, counting the members' addresses
+# and naming none.
+def check_sending(r):
+    out = []
+    item = r.sending()
+    if item is None or item.get("enabled") is not True:
+        out.append(("bad", "Email Sending is %s for %s, so Cloudflare refuses Authentik's reset mail: make email "
+                           "turns it on" % ("off" if item else "not set up", r.domain)))
+    else:
+        out.append(("pass", "Email Sending is on for %s" % r.domain))
+        if item.get("preview_enabled") is not False:
+            out.append(("bad", "Cloudflare keeps a copy of each message Authentik sends, reset links among them: "
+                               "make email turns that off"))
+    if r.members is None:
+        return out
+    found, odd, own = r.members
+    held = r.destinations()
+    unverified = sum(1 for a in found if not (held.get(a) or {}).get("verified"))
+    if not found:
+        out.append(("note", "no member has an address to send a reset to"))
+    elif unverified:
+        which = ("the member's address is" if len(found) == 1 else "%d of the %d members' addresses %s"
+                 % (unverified, len(found), "is" if unverified == 1 else "are"))
+        out.append(("note", "%s not a verified destination, so on Workers Free Cloudflare sends no reset there: "
+                            "make email adds each, and its owner opens Cloudflare's link" % which))
+    else:
+        out.append(("pass", "%s a verified destination" % plural(
+            len(found), "member's address is", "members' addresses are each")))
+    if own:
+        out.append(("note", "%s at %s itself, which no destination can be, so on Workers Free Cloudflare sends no "
+                            "reset there" % (plural(own, "member's address is", "members' addresses are"),
+                                             r.domain)))
+    if odd:
+        out.append(("note", "%s of the members' list did not read as an address" % plural(odd, "line", "lines")))
+    return out
+
+
 def check(r):
     out = []
     settings = r.settings()
@@ -547,20 +720,32 @@ def check(r):
         "is" if burnt == 1 else "are", used, RULES)
     out.append(("note", line + ": delete burnt ones that draw no mail in the dashboard") if used >= CROWDED
                else ("pass", line))
+    if r.sender:
+        out += check_sending(r)
     for kind, text in out:
         print("%s\t%s" % (kind, text))
     return 0
 
 
 def main(argv):
-    usage = "usage: email-aliases.py ENV {setup [--move] | list | add [NAME] [NOTE] | burn NAME | check}"
+    usage = ("usage: email-aliases.py ENV {setup [--move] [--members FILE] | list | add [NAME] [NOTE] | burn NAME | "
+             "check [--members FILE]}")
     verbs = {"setup": 0, "list": 0, "add": (0, 2), "burn": 1, "check": 0}
     if len(argv) < 2 or argv[1] not in verbs:
         sys.exit(usage)
     path, verb, args = argv[0], argv[1], argv[2:]
-    move = verb == "setup" and args == ["--move"]
-    if move:
-        args = []
+    move, members = False, None
+    if verb in ("setup", "check"):
+        rest = []
+        while args:
+            arg = args.pop(0)
+            if arg == "--move" and verb == "setup" and not move:
+                move = True
+            elif arg == "--members" and args and members is None:
+                members = read_members(args.pop(0))
+            else:
+                rest.append(arg)
+        args = rest
     want = verbs[verb]
     low, high = want if isinstance(want, tuple) else (want, want)
     if not low <= len(args) <= high:
@@ -578,7 +763,7 @@ def main(argv):
             return 0
         stop(1, "EMAIL_ALIAS_DOMAIN is empty, so there are no email aliases. Set it, EMAIL_FORWARD_TO, "
                 "EMAIL_CATCH_ALL and CF_EMAIL_API_TOKEN in .env, then run make email.")
-    routing = Routing(env)
+    routing = Routing(env, members)
     if verb == "setup":
         return setup(routing, move)
     if verb == "list":
