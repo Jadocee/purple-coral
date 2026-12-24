@@ -61,7 +61,16 @@ host step run.
 
 Not run: the other readers under the stack's units, or this VM.
 
-### Setup from nothing, and after a purge (2026-12-14)
+### Setup from nothing, and after a purge (2026-12-24)
+
+On 2026-12-24, `fresh` ran preflight, validate, host and firewall again,
+each step as `estate` under the `PATH` OpenSSH's server gives an account
+but root on Debian, without `/usr/sbin`. Each passed, as did the login, the
+baseline's check, the purge and the host step and its check again. Before
+`scripts/lib.sh` added `/usr/sbin` to that `PATH`, preflight on the real VM
+named `nft` as missing. `host-packages.sh --check` failed one line: the
+image's sudo, built before sudo's floor last moved, which the packages
+step, not taken, upgrades. The run of 2026-12-14 follows.
 
 By `tests/sandbox.sh fresh` (`../docs/sandbox.md`), in a new isolated box,
 Debian 13 with OpenSSH 10.6p2 from the backports and Podman 5.4.2, with the
@@ -181,6 +190,29 @@ the library's mounts were `nofail`, 79 passed.
 - Not run: a card. `modprobe`, `nvidia-smi`, `mokutil` and the refresh
   were stood in for, the last writing a spec `nvidia-ctk` listed as
   `nvidia.com/gpu=all` (docs/gaps.md, item 5).
+
+### The card at the VM's start (2026-12-24)
+
+The operator's first run of the gateway setup's `vms` step, on the real
+host, made the media VM with NVIDIA's card, which `vfio-pci` held after the
+host's restart.
+
+- The VM's second start took the card as `hostpci0`. `qm start` warned
+  that writing `1` to the card's `reset` failed with "Inappropriate ioctl
+  for device", then "failed to reset PCI device", and the VM ran.
+- Read in qemu-server's `PCI.pm`: `prepare_pci_device` binds the card's
+  group to `vfio-pci`, then writes `1` to its `reset` where sysfs has one.
+  A failure there is a warning, and the start goes on. A card whose header
+  then reads `0xff` stops the start, "is not responding". pve-common's
+  `file_write` prints the first line of the warning.
+- Read in Linux's `drivers/pci/pci.c`: a function's reset methods are
+  probed as it is added, so a card's first function, alone on its bus then,
+  lists the bus reset. At a reset, the bus reset gives `-ENOTTY` while
+  another function shares the bus, as the card's sound function does, and
+  with no other method left the write fails with `ENOTTY`. That fits the
+  warning, and the VM's start shows the card answered.
+- Not run: the card in the VM, `make gpu` and `make transcode`, which the
+  install takes next (docs/gaps.md, item 5).
 
 ### sudo-rs in sudo's place (2026-11-23)
 

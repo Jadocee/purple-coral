@@ -61,10 +61,12 @@
 # operator and one for root, both shown once at the end, OpenSSH from
 # trixie-backports as tools/host-packages.sh pins it, and what make setup
 # needs to start. The host then checks the guest through its agent, turns
-# cloud-init off for good, takes the drive away and starts the VM afresh. A
-# first boot that cannot start the agent, most often one that never reached
-# Debian's mirror, powers itself off for the host to see. A VM that cannot
-# start at all is removed with its snippets, as nothing is on it yet.
+# cloud-init off for good, takes the drive away and starts the VM afresh,
+# waiting until its sshd listens. A first boot that cannot start the agent,
+# most often one that never reached Debian's mirror, powers itself off for
+# the host to see. A VM that cannot start at all is removed with its
+# snippets, as nothing is on it yet. One made that then does not come back
+# still shows its host keys and passwords.
 set -euo pipefail
 
 IMAGE_URL="https://cloud.debian.org/images/cloud/trixie/20261217-2695/debian-13-generic-amd64-20261217-2695.qcow2"
@@ -78,6 +80,7 @@ VLAN_TAG=1
 SSH_FLOOR="1:10.6p2-1~bpo13+1"
 PACKAGES=(qemu-guest-agent sudo git make ca-certificates)
 FIRST_BOOT_MINUTES=20
+SECOND_BOOT_MINUTES=5
 KEY_TYPES='ssh-mldsa44-ed25519|ssh-ed25519|sk-ssh-ed25519@openssh\.com|ecdsa-sha2-nistp(256|384|521)|sk-ecdsa-sha2-nistp256@openssh\.com|ssh-rsa'
 RSA_MIN=3072
 SYS=/sys
@@ -994,23 +997,67 @@ rm -f -- "${user_file:?}" "${network_file:?}"
 (( hdd_gib == 0 )) || qm set "${vmid}" --scsi1 "hdd:${hdd_gib},backup=0,iothread=1,discard=on" >/dev/null
 [[ -z "${hdd_kept}" ]] || qm set "${vmid}" --scsi1 "${hdd_kept},backup=0,iothread=1,discard=on" >/dev/null
 [[ -z "${slot}" ]] || qm set "${vmid}" --hostpci0 "${slot},pcie=1" >/dev/null
-if ! qm start "${vmid}"; then
+
+# Debian is made once the first boot passes, and the passwords are nowhere
+# else, so they are shown however the restart goes.
+keys_and_passwords() {
+  echo "${user} logs in over SSH with ${given}. Its host keys, for known_hosts:"
+  printf '%s\n' "${host_keys}"
+  show_passwords
+}
+start_rc=0
+said="$(qm start "${vmid}" 2>&1)" || start_rc=$?
+[[ -z "${said}" ]] || printf '%s\n' "${said}" >&2
+if (( start_rc )); then
   if [[ -z "${slot}" ]]; then
     echo "VM ${vmid} did not start again after its first boot, for the reason qm gives above. Debian is made all the" >&2
     echo "same, so once that is put right, qm start ${vmid} starts it." >&2
-    exit 1
+  else
+    echo "VM ${vmid} did not start with the card at ${slot}. Debian is made all the same." >&2
+    echo "The host's kernel log says why: journalctl -k -b | grep -i vfio. Without the card, it starts by" >&2
+    echo "  qm set ${vmid} --delete hostpci0 && qm start ${vmid}" >&2
   fi
-  echo "VM ${vmid} did not start with the card at ${slot}. Debian is made all the same." >&2
-  echo "The host's kernel log says why: journalctl -k -b | grep -i vfio. Without the card, it starts by" >&2
-  echo "  qm set ${vmid} --delete hostpci0 && qm start ${vmid}" >&2
+  keys_and_passwords
+  exit 1
+fi
+# qemu-server asks the kernel to reset the card before each start, goes on
+# with a warning when it cannot, then refuses a card that does not answer.
+if [[ -n "${slot}" ]] && grep -q "failed to reset PCI device" <<<"${said}"; then
+  echo "The warning above is harmless. The kernel has no reset for that function of the card alone, and Proxmox" >&2
+  echo "starts no VM whose card does not answer. The media VM's make transcode proves the card." >&2
+fi
+
+# A restart is a boot of its own, and the Pi logs in next, so the build ends
+# once the guest agent finds sshd listening again.
+agent_up=0 sshd_up=0
+deadline=$(( SECONDS + SECOND_BOOT_MINUTES * 60 ))
+while (( SECONDS < deadline )); do
+  if qm guest cmd "${vmid}" ping >/dev/null 2>&1; then
+    agent_up=1
+    out="$(qm guest exec "${vmid}" --timeout 10 -- sh -c 'ss -Hltn "sport = :22" | grep -q .' 2>/dev/null || true)"
+    if [[ "$(exec_code "${out}")" == 0 ]]; then sshd_up=1; break; fi
+  fi
+  grep -q 'status: running' < <(qm status "${vmid}" 2>/dev/null) || break
+  sleep 5
+done
+if (( ! sshd_up )); then
+  if ! grep -q 'status: running' < <(qm status "${vmid}" 2>/dev/null); then
+    echo "VM ${vmid} started again, then stopped before its sshd listened. Debian is made all the same." >&2
+    echo "qm start ${vmid} starts it, and its Console in the web UI then shows how far its boot gets." >&2
+  elif (( agent_up )); then
+    echo "VM ${vmid} started again, but its sshd did not listen within ${SECOND_BOOT_MINUTES} minutes. Debian is made all the same." >&2
+    echo "Its Console in the web UI shows why, and root's password below opens it." >&2
+  else
+    echo "VM ${vmid} started again, but its guest agent did not answer within ${SECOND_BOOT_MINUTES} minutes. Debian is made all the same." >&2
+    echo "Its Console in the web UI shows how far its boot got, and root's password below opens it." >&2
+  fi
+  keys_and_passwords
   exit 1
 fi
 
 echo
 echo "VM ${vmid}, ${vm}, runs Debian 13 at ${ip}, with cloud-init off and its drive gone."
-echo "${user} logs in over SSH with ${given}. Its host keys, for known_hosts:"
-printf '%s\n' "${host_keys}"
-show_passwords
+keys_and_passwords
 echo
 # The Pi's make proxmox-vm takes the steps after this itself.
 if [[ "${FROM_PI:-}" == 1 ]]; then

@@ -55,7 +55,16 @@ In a Debian 13 test host with systemd 257 as PID 1, `schedule.sh` ran with
 Not run: a calendar timer at its time (docs/gaps.md, item 7). This VM's own
 `backup.sh --nightly`.
 
-### Setup from nothing, and after a purge (2026-12-14)
+### Setup from nothing, and after a purge (2026-12-24)
+
+On 2026-12-24, `fresh` ran preflight, validate, host and firewall again,
+each step as `estate` under the `PATH` OpenSSH's server gives an account
+but root on Debian, without `/usr/sbin`. Each passed, as did the login, the
+baseline's check, the purge and the host step and its check again. Before
+`scripts/lib.sh` added `/usr/sbin` to that `PATH`, preflight on the real VM
+named `nft runuser` as missing. `host-packages.sh --check` failed one line: the
+image's sudo, built before sudo's floor last moved, which the packages
+step, not taken, upgrades. The run of 2026-12-14 follows.
 
 By `tests/sandbox.sh fresh` (`../docs/sandbox.md`), in a new isolated box,
 Debian 13 with OpenSSH 10.6p2 from the backports and Podman 5.4.2, rootless,

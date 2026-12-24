@@ -221,7 +221,15 @@ or one of Trivy's own pulls under the account. fstrim handing blocks back
 to Proxmox's pool. The removal on a real Podman. Debian's installer on a
 16 GiB disk (section 7, item 3).
 
-### A clean install (2026-12-14)
+### A clean install (2026-12-24)
+
+On 2026-12-24, `fresh` ran preflight, validate, host and firewall again,
+each step as `estate` under the `PATH` OpenSSH's server gives an account
+but root on Debian, without `/usr/sbin`. Each passed, as did the login, the
+baseline's check, the purge and the host step and its check again.
+`host-packages.sh --check` failed one line: the image's sudo, built before
+sudo's floor last moved, which the packages step, not taken, upgrades. The
+runs of 2026-12-14 follow.
 
 In sandbox boxes made fresh (`../docs/sandbox.md`), Debian 13 with OpenSSH
 10.6p2 from the backports and Podman 5.4.2, rootless.

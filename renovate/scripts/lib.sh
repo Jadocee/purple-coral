@@ -3,6 +3,11 @@
 # apps VM's, less what this VM has none of: an account for containers, data
 # trees, declared networks and backups.
 
+# Debian gives /usr/sbin, where nft and runuser are, to root's PATH alone,
+# in a login and in a command ssh runs alike. Steps run as root find them
+# through sudo's secure_path, and the operator's checks find them here.
+case ":${PATH}:" in *:/usr/sbin:*) ;; *) PATH="${PATH}:/usr/sbin" ;; esac
+
 # .env is a Compose env file, not a shell script. Sourcing it would execute
 # anything it contains and expand a doubled '$$' into a process ID, so every
 # script parses it literally through here, as each VM's lib.sh does.

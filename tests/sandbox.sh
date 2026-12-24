@@ -439,8 +439,12 @@ in_box() {
   shift 3
   opts=(--quiet --wait --collect -p KillMode=process "--uid=${user}" "--working-directory=${dir}"
     -E "TERM=${TERM:-xterm}")
+  # An account but root's gets the PATH OpenSSH's server gives it on Debian,
+  # as a command the Pi runs over ssh has it: /usr/sbin is root's alone. A
+  # unit's own PATH would hold /usr/sbin, and hide a check that needs it.
   [[ "${user}" == root ]] ||
-    opts+=(-E XDG_RUNTIME_DIR=/run/user/1000 -E DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus)
+    opts+=(-E XDG_RUNTIME_DIR=/run/user/1000 -E DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus
+      -E PATH=/usr/local/bin:/usr/bin:/bin:/usr/games)
   if [[ -t 0 && -t 1 ]]; then
     podman exec -it -w "${dir}" "${name}" systemd-run --pty "${opts[@]}" "$@"
   else

@@ -485,6 +485,7 @@ GPU workers. A Dispatcharr stream profile whose FFmpeg arguments use
 |---|---|
 | host `dmesg`: `BAR 1: can't reserve` | the host booted on the card without `initcall_blacklist=sysfb_init`: the host's `--check` says so, and `--gpu` adds it |
 | `proxmox-vm.sh`: `did not start with the card` | the host's `journalctl -k -b \| grep -i vfio` says why. `qm set <vmid> --delete hostpci0` starts the VM without it meanwhile |
+| `qm start`: `failed to reset PCI device`, then the VM runs | harmless: the kernel has no reset for the card alone, and Proxmox starts no VM whose card does not answer. `make transcode` proves the card |
 | `nvidia-smi` in the VM: `couldn't communicate with the NVIDIA driver` | the module is not loaded: `make gpu` says why, from Secure Boot's key to a module built for another kernel |
 | Jellyfin's unit fails: `setting up CDI devices: unresolvable CDI devices nvidia.com/gpu=all` | `/var/run/cdi/nvidia.yaml` is missing: `make gpu` runs `nvidia-cdi-refresh` again, and `journalctl -u nvidia-cdi-refresh` says why it failed |
 | `make transcode`: `nvidia-smi is not in the container` | Jellyfin's unit was rendered without the card: `make up` renders it from `COMPOSE_FILE` again and restarts it |
