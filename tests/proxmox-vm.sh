@@ -465,6 +465,15 @@ def start(vmid):
         die("VM %s already running" % vmid)
     if os.environ.get("FAKEPVE_START") == "nokvm":
         die("KVM virtualisation configured, but not available. Either disable in VM configuration or enable in BIOS.")
+    # qemu-server's reset of the card before each start, which the GTX 1070 Ti
+    # refuses, as pve-common's file_write and qemu-server's warning say it.
+    if "hostpci0" in conf:
+        fn = "%s.0" % conf["hostpci0"].split(",")[0]
+        sys.stderr.write("error writing '1' to '/sys/bus/pci/devices/%s/reset': Inappropriate ioctl for device\n" % fn)
+        sys.stderr.write("failed to reset PCI device '%s', but trying to continue as not all devices need a reset\n" % fn)
+    # FAKEPVE_AGENT=first: the guest agent's port on the first boot alone,
+    # while the cloud-init drive is there, so that no later boot answers.
+    agent = os.environ.get("FAKEPVE_AGENT") != "first" or "ide2" in conf
     mac = re.match(r"virtio=([0-9A-F:]+),", conf["net0"]).group(1)
     port = 22400 + vmid % 100
     secure = "pre-enrolled-keys=1" in conf.get("efidisk0", "")
@@ -484,10 +493,11 @@ def start(vmid):
             "-netdev", "hubport,id=net0,hubid=0" if os.environ.get("FAKEPVE_NET") == "isolated"
             else "user,id=net0,hostfwd=tcp:127.0.0.1:%d-:22" % port,
             "-device", "virtio-net-pci,mac=%s,netdev=net0,bus=pci.0,addr=0x12,id=net0" % mac,
-            "-chardev", "socket,path=%s,server=on,wait=off,id=qga0" % path(vmid, "qga"),
-            "-device", "virtio-serial,id=qgaserial,bus=pci.0,addr=0x8",
-            "-device", "virtserialport,chardev=qga0,name=org.qemu.guest_agent.0",
             "-display", "none", "-daemonize", "-pidfile", path(vmid, "pid")]
+    if agent:
+        cmd += ["-chardev", "socket,path=%s,server=on,wait=off,id=qga0" % path(vmid, "qga"),
+                "-device", "virtio-serial,id=qgaserial,bus=pci.0,addr=0x8",
+                "-device", "virtserialport,chardev=qga0,name=org.qemu.guest_agent.0"]
     # serial0: socket as Proxmox makes it, logged as well for the test to read,
     # to a file of its own, which a later start's console does not overwrite.
     if conf.get("serial0") == "socket":
@@ -1069,6 +1079,7 @@ expect "... the pinned image kept for the next VM" test -s "${IMPORT}/${pinned_n
 expect "... snippets allowed on local" has "$(pvesh get /storage/local --output-format json)" "snippets"
 expect "... VM 100, sized as apps/docs/01-proxmox.md says" has "${out}" "Creating VM 100, apps: 2 cores, 2048 MiB, a 32 GiB disk on local-lvm."
 expect "... done, cloud-init off and its drive gone" has "${out}" "VM 100, apps, runs Debian 13 at 10.0.2.15, with cloud-init off and its drive gone."
+expect "... no word of a card's reset, with no card" lacks "${out}" "The warning above is harmless"
 conf="$(qm config 100)"
 for want in "machine: q35" "bios: ovmf" "cpu: host" "cores: 2" "memory: 2048" "balloon: 1024" "scsihw: virtio-scsi-single" \
             "agent: enabled=1" "onboot: 1" "boot: order=scsi0" "ostype: l26" "tablet: 0"; do
@@ -1092,15 +1103,15 @@ root_pw="$(awk '/password, for the console alone:/ {print $NF}' <<<"${out}")"
 port="$(cat "${FAKE}/100.port")"
 awk -v p="[127.0.0.1]:${port}" '/for known_hosts:/ {k = 1; next} k && $2 ~ /^ssh-/ {print p, $2, $3; next} {k = 0}' <<<"${out}" >/tmp/known_hosts
 expect "the host keys printed, ML-DSA-44 and Ed25519" test "$(cut -d' ' -f2 /tmp/known_hosts | paste -sd ' ')" = "ssh-mldsa44-ed25519 ssh-ed25519"
-# The script returns once the VM is started again, before sshd listens, and
-# QEMU resets a connection the guest's network refuses.
+# The script returns once the guest agent finds sshd listening again, so the
+# banner comes at once. QEMU resets a connection the guest refuses.
 banner() { timeout 5 bash -c 'exec 3<>"/dev/tcp/127.0.0.1/$1" && head -c 4 <&3' _ "$1" 2>/dev/null; }
 start=${SECONDS}
 until [[ "$(banner "${port}")" == SSH- ]] || (( SECONDS - start >= 600 )); do sleep 5; done
 waited=$(( SECONDS - start ))
 echo "sshd answered ${waited} seconds after the script returned"
 out="$(tail -n 40 "${FAKE}/100.console" 2>/dev/null)"
-expect "sshd answering within ten minutes of the restart" test "${waited}" -lt 600
+expect "sshd answering as the script returns" test "${waited}" -lt 20
 
 section "7. the VM, as the operator finds it"
 out="$(vm_ssh 100 -v alex@127.0.0.1 echo in)"
@@ -1230,6 +1241,8 @@ expect "... VM 102, sized as media/docs/01-proxmox.md says" has "${out}" "Creati
 expect "... the disk named as its scsi1" has "${out}" "The library disk ${DISK} is its scsi1, left out of the host's backups."
 expect "... the card found by --gpu auto" has "${out}" "--gpu auto: the card at 0000:01:00, which vfio-pci holds."
 expect "... the card as its hostpci0, with Secure Boot off" has "${out}" "The NVIDIA card at 0000:01:00 is its hostpci0, and Secure Boot is off for its driver."
+expect "... qemu-server's warning of the card's reset shown, then said to be harmless" bash -c '[[
+  "$1" == *"failed to reset PCI device '"'"'0000:01:00.0'"'"', but trying to continue"*"The warning above is harmless."* ]]' _ "${out}"
 media_pw="$(awk '/password, for sudo:/ {print $NF}' <<<"${out}")"
 conf="$(qm config 102)"
 expect "config: EFI with no keys enrolled" grep -qE '^efidisk0: local-lvm:vm-102-disk-0,efitype=4m,pre-enrolled-keys=0' <<<"${conf}"
@@ -1242,7 +1255,7 @@ start=${SECONDS}
 until [[ "$(banner "${port}")" == SSH- ]] || (( SECONDS - start >= 600 )); do sleep 5; done
 waited=$(( SECONDS - start ))
 echo "sshd answered ${waited} seconds after the script returned"
-expect "sshd answering within ten minutes of the restart" test "${waited}" -lt 600
+expect "sshd answering as the script returns" test "${waited}" -lt 20
 out="$(vm_ssh 102 alex@127.0.0.1 'cat /etc/modprobe.d/selfhost-nouveau.conf; lsinitramfs "/boot/initrd.img-$(uname -r)" | grep -c "modprobe.d/selfhost-nouveau.conf"; [ "$(od -An -t u1 /sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c 2>/dev/null | awk "{print \$NF}")" = 1 ] || echo secure-boot-off; readlink -f /dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_drive-scsi1')"
 expect "nouveau kept off the card" grep -qx "blacklist nouveau" <<<"${out}"
 expect "... in the initramfs the VM boots" grep -qx 1 <<<"${out}"
@@ -1341,5 +1354,27 @@ expect "... its reader stopped with the script, the VM running on" bash -c '! gr
   [[ "$(qm status "$1")" == "status: running" ]]' _ "${id}"
 out="$(bash -s -- --remove "${id}" <"${S}" 2>&1)"; rc=$?
 expect "... then stopped and removed as a build that did not finish" bash -c '[[ $1 -eq 0 && "$2" == *"Removed VM $3, renovate"* ]]' _ "${rc}" "${out}" "${id}"
+
+section "15. a restart whose guest agent does not answer"
+# The guest agent's port on the first boot alone, and the restart's wait cut
+# to a minute.
+sed 's/^SECOND_BOOT_MINUTES=5$/SECOND_BOOT_MINUTES=1/' "${S}" >/tmp/proxmox-vm-restart.sh
+grep -qx 'SECOND_BOOT_MINUTES=1' /tmp/proxmox-vm-restart.sh ||
+  { echo "proxmox-vm.sh sets SECOND_BOOT_MINUTES on no line this test can move."; exit 2; }
+start=${SECONDS}
+export FAKEPVE_AGENT=first
+out="$(bash -s -- renovate "${NET[@]}" alex </tmp/proxmox-vm-restart.sh 2>&1)"; rc=$?
+unset FAKEPVE_AGENT
+echo "the script took $(( (SECONDS - start) / 60 )) minutes"
+id="$(sed -n 's/^Creating VM \([0-9]*\), renovate:.*/\1/p' <<<"${out}")"
+expect "exit 1, the VM made but not back" test "${rc}" -eq 1
+expect "... saying so" has "${out}" "VM ${id} started again, but its guest agent did not answer within 1 minutes. Debian is made all the same."
+expect "... not called running" lacks "${out}" "runs Debian 13"
+expect "... its host keys and both passwords shown all the same" bash -c '[[ "$1" == *"Its host keys, for known_hosts:"*" ssh-mldsa44-ed25519 "* &&
+  "$1" =~ "password, for sudo:"\ +[^[:space:]]+ && "$1" =~ "password, for the console alone: "[^[:space:]]+ ]]' _ "${out}"
+expect "... the VM running, made, with Start at boot" bash -c '[[ "$(qm status "$1")" == "status: running" ]] &&
+  ! qm config "$1" | grep -q "^cicustom:" && qm config "$1" | grep -qx "onboot: 1"' _ "${id}"
+qm stop "${id}"
+qm destroy "${id}"
 
 finish

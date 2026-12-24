@@ -282,6 +282,7 @@ while (( $# )); do
   esac
   shift
 done
+echo "Creating VM ${id}, ${vm}: 2 cores, 2048 MiB, a 32 GiB disk on local-lvm."
 if [[ -s "/var/lib/fakeqm/fails-${vm}" ]]; then
   printf 'name: %s\ncicustom: user=local:snippets/estate-%s-user.yaml\nnet0: virtio=BC:24:11:00:01:%02X,bridge=vmbr0,firewall=1\n' \
     "${vm}" "${vm}" "${id}" >"/etc/pve/qemu-server/${id}.conf"
@@ -297,14 +298,23 @@ fi
 } >"/etc/pve/qemu-server/${id}.conf"
 pw=op-sudo-pw
 [[ "${vm}" != personal ]] || pw=not-the-password
+keys() {
+  echo "${user} logs in over SSH with its key. Its host keys, for known_hosts:"
+  for k in mldsa44_ed25519 ed25519; do printf '  %s %s\n' "${ip}" "$(cut -d' ' -f1,2 "/etc/ssh/ssh_host_${k}_key.pub")"; done
+  echo
+  echo "Keep these in the password manager. They are shown this once:"
+  echo "  ${user}'s password, for sudo:          ${pw}"
+  echo "  root's password, for the console alone: root-${vm}-pw"
+}
+if [[ -e "/var/lib/fakeqm/restart-${vm}" ]]; then
+  echo "VM ${id} started again, but its guest agent did not answer within 5 minutes. Debian is made all the same." >&2
+  echo "Its Console in the web UI shows how far its boot got, and root's password below opens it." >&2
+  keys
+  exit 1
+fi
 echo
 echo "VM ${id}, ${vm}, runs Debian 13 at ${ip}, with cloud-init off and its drive gone."
-echo "${user} logs in over SSH with its key. Its host keys, for known_hosts:"
-for k in mldsa44_ed25519 ed25519; do printf '  %s %s\n' "${ip}" "$(cut -d' ' -f1,2 "/etc/ssh/ssh_host_${k}_key.pub")"; done
-echo
-echo "Keep these in the password manager. They are shown this once:"
-echo "  ${user}'s password, for sudo:          ${pw}"
-echo "  root's password, for the console alone: root-${vm}-pw"
+keys
 echo
 [[ "${FROM_PI:-}" != 1 ]] || echo "make proxmox-vm installs it from the Pi next."
 FAKE
@@ -627,6 +637,12 @@ expect "... and no Pi smoke after a failure" times "$(log pi)" "smoke uid=0" 1
 # --- 3. the Renovate and apps VMs again ------------------------------------------------
 section "3. make proxmox-vm VM='renovate apps', both made before, their steps taken again"
 printf 'echo "IN ACCEPT -source 0.0.0.0/0 # wider"\n' >>/vm/renovate/renovate/scripts/proxmox-firewall.sh
+# The Pi's checkout a commit ahead of the VMs', as a git pull there leaves it.
+printf 'moved\n' >/tmp/src/tools/moved.txt
+as_op "${G[@]}" -C /tmp/src add tools/moved.txt
+as_op "${G[@]}" -C /tmp/src commit -q -m moved
+as_op git -C "${PC}" pull -q --ff-only
+rev="$(as_op git -C "${PC}" rev-parse HEAD)"
 pi_run "VM=renovate apps" <<'STEPS'
 account on the VMs \[op\]: $
 
@@ -656,6 +672,10 @@ expect "... the firewall the Renovate VM's altered printer widens never reaches 
 expect "... the apps VM's firewall as it was, its devices kept" bash -c '[[ "$1" == *"/etc/pve/firewall/109.fw holds it already."* ]] &&
   grep -qx "OMADA_DEVICES=192.0.2.4, 192.0.2.5" /vm/apps/apps/.env && [[ "$(grep -c "^smoke uid=0$" /tmp/log/vm-apps)" == 2 ]]' _ "${out}"
 expect "... its host key read through the guest agent" grep -qx 'guest exec 111 --timeout 30 -- cat /etc/ssh/ssh_host_mldsa44_ed25519_key.pub' "${L}/qm"
+expect "... each checkout made before moved to the Pi's revision" bash -c '[[ "$(grep -c "^Its checkout moved from [0-9a-f]\{12\} to the Pi'"'"'s ${2:0:12}\.$" <<<"$1")" == 2 &&
+  "$1" != *"keeps them alike"* && "$3" == "$2" && "$4" == "$2" ]] && test -s /vm/apps/tools/moved.txt -a -s /vm/renovate/tools/moved.txt' \
+  _ "${out}" "${rev}" "$(as_op git -C /vm/apps rev-parse HEAD)" "$(as_op git -C /vm/renovate rev-parse HEAD)"
+expect "... the Renovate VM's own change to its checkout kept" grep -q wider /vm/renovate/renovate/scripts/proxmox-firewall.sh
 expect "... its token kept" line_is /vm/renovate/renovate/.env RENOVATE_TOKEN github_pat_TESTTOKEN123
 expect "... setup kept, firewall written, smoke run with the password typed" bash -c '[[ "$(grep -c "^keep=keep$" <<<"$1")" == 1 &&
   "$1" == *"smoke uid=0"* ]] && test -f /etc/pve/firewall/111.fw' _ "$(log vm-renovate)"
@@ -897,6 +917,48 @@ expect "... no VM made, saying why" bash -c '[[
   "$1" == *"The personal VM stopped at vmbr0, which make proxmox-host did not make VLAN-aware."* ]] && [[ "$(cat "$2")" == "$3" ]]' \
   _ "${out}" "${L}/builds" "${builds}"
 rm -f /var/lib/fakeqm/bridge /var/lib/fakeqm/bridge-stays
+
+# --- 10. a VM made whose restart does not come back ----------------------------------------
+section "10. the personal VM made, its restart not back, its passwords kept"
+# Section 9 removed the build that did not finish, so none is offered here.
+touch /var/lib/fakeqm/restart-personal
+pi_run "VM=personal" <<'STEPS'
+account on the VMs \[op\]: $
+
+The personal VM's address \[192\.0\.2\.23\]: $
+
+Go ahead\?.*\[Y/n\] $
+y
+STEPS
+rm -f /var/lib/fakeqm/restart-personal
+expect "the run fails" test "${rc}" = 2
+expect "... the personal VM stopped at its build, saying why" bash -c '[[ "$1" == *"its guest agent did not answer within 5 minutes"* &&
+  "$1" == *"The personal VM stopped at its build, which proxmox-vm.sh explains above."* ]]' _ "${out}"
+expect "... its passwords shown again at the end, under its ID" has "${out}" "the personal VM, VM 110: op's, for sudo: not-the-password"
+expect "... and nothing after its build taken" bash -c '[[ "$1" != *"== the personal VM: this account'"'"'s ssh held"* ]]' _ "${out}"
+
+# --- 11. a token the VM does not hold ---------------------------------------------------------
+section "11. the Renovate VM made before, its .env holding no token"
+# As an install that stopped before its .env step leaves it.
+as_op sed -i 's/^RENOVATE_TOKEN=.*$/RENOVATE_TOKEN=/' /vm/renovate/renovate/.env
+pi_run "VM=renovate" <<'STEPS'
+account on the VMs \[op\]: $
+
+The Renovate VM's address \[192\.0\.2\.24\]: $
+
+the rest: $
+
+the rest: $
+github_pat_NEWTOKEN456
+op's password on the Renovate VM, which its build showed, or Enter to type it at each sudo: $
+op-sudo-pw
+Go ahead\?.*\[Y/n\] $
+y
+STEPS
+expect "the run passes" test "${rc}" = 0
+expect "... Enter not offered to keep a token, and refused" bash -c '[[ "$1" != *"or Enter to keep the VM"* && "$1" == *"That is no GitHub token"* ]]' _ "${out}"
+expect "... the token typed written to its .env" line_is /vm/renovate/renovate/.env RENOVATE_TOKEN github_pat_NEWTOKEN456
+expect "... the VM's .env read through the guest agent" grep -qxF 'guest exec 111 --timeout 60 -- grep -Eq ^RENOVATE_TOKEN=(github_pat_|ghp_)[A-Za-z0-9_-]{8,}$ /opt/selfhost/renovate/.env' "${L}/qm"
 
 printf '\n%d passed, %d failed\n' "${passed}" "${failed}"
 (( failed == 0 ))

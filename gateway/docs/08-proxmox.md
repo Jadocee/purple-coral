@@ -809,8 +809,10 @@ The gateway's setup offers the first as its `vms` step, after the host's own
    types `wipe`, and Enter chooses again. Then Mullvad's account number,
    SearXNG's contact for the apps VM, the Renovate VM's GitHub token and, with
    `omada` in `APPS_PROFILES`, the Omada devices. The number and the token are
-   not shown as they are typed, and are kept nowhere on the Pi. It says the
-   plan back, and asks to go ahead.
+   not shown as they are typed, and are kept nowhere on the Pi. Enter keeps
+   the token of a Renovate VM made before, offered only where the guest agent
+   finds a well-formed one in its `.env`. It says the plan back, and asks to go
+   ahead.
 3. Removes each build that did not finish by `proxmox-vm.sh --remove`, and
    wipes each disk chosen for wiping by `proxmox-vm.sh --wipe`, below. Then,
    in one run of `make proxmox-host` (§6), makes `vmbr0` VLAN-aware where it
@@ -831,8 +833,11 @@ The gateway's setup offers the first as its `vms` step, after the host's own
    `MEDIA_PROFILES` has `logs`. Then `make reload`, so the Pi routes and answers
    the VMs before they install.
 7. Clones the repository into each VM's `/opt/selfhost`, its directory and
-   `tools/` alone, on the Pi's branch. Pipes `make vm-env` into its
-   `make env-import`, then writes the operator's values into its `.env`.
+   `tools/` alone, on the Pi's branch. A checkout made before is
+   fast-forwarded to the Pi's revision instead, so a fix pulled on the Pi
+   reaches the VM. One git cannot fast-forward is left as it is, and the run
+   names both revisions. Then pipes `make vm-env` into its
+   `make env-import`, and writes the operator's values into its `.env`.
 8. Runs its `make setup` over SSH. It answers sudo with the build's password,
    on a prompt of its own, and Mullvad's question with the number. It answers
    the firewall's `keep` and the question after it only once a fresh login
@@ -957,11 +962,15 @@ It:
    again. Should it not start with the card, Debian is made all the same,
    and the script names the host's log that says why and the command that
    starts the VM without it.
+8. Waits up to 5 minutes for the guest agent to find sshd listening again,
+   since the Pi logs in next. A VM that is not back by then is made all the
+   same, and the script says whether its agent answered or it stopped.
 
 It ends by printing the VM's host keys as `known_hosts` takes them, then two
 passwords, shown this once: the operator's, which sudo asks for, and root's,
 which opens the VM's Console alone, the way back in should sudo or SSH ever
-fail. Keep both in the password manager. Then `make proxmox-vm VM=<vm>`
+fail. A VM whose restart fails at step 7 or 8 still shows them, and the script
+exits 1. Keep both in the password manager. Then `make proxmox-vm VM=<vm>`
 installs it, as above. By hand instead, log in as the operator, clone the
 repository and follow the VM's docs/02-install.md. Once it runs, its
 `make proxmox-firewall` prints Proxmox's firewall around it, for

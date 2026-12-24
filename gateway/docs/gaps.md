@@ -293,24 +293,21 @@ its Auto-enroll, have not been seen, nor a Pi rebooted with its WAN down. The
 first `make reload` on the Pi with the key set is the proof of the enrolment,
 and `make smoke` says whether the console accepted it.
 
-### 56. proxmox-vm.sh and make proxmox-vm have not run on a Proxmox host
+### 56. make proxmox-vm has not installed a VM on a Proxmox host
 
-`tests/proxmox-vm.sh` booted the script's own cloud-init files on the pinned
-image under QEMU, on Proxmox's q35 layout with OVMF and Secure Boot, and logged
-in over SSH by the post-quantum host key (docs/records.md, the LAN VMs' script).
-Its `qm`, `pvesh` and `pvesm` were stand-ins, so Proxmox VE 9's own `qm create`
-with `import-from`, the cloud-init drive it builds from the snippets,
-`qm guest exec`, `qm disk resize` and `qm set` attaching the media VM's disk and
-card have not been seen taking these arguments. The first VM made on the host is
-the proof: the script ends with its host keys and passwords, or names what
-failed and leaves the VM to look into (docs/08-proxmox.md §10).
+The operator's first run of `make proxmox-vm`, on 2026-12-24, made each LAN VM
+on the host (docs/records.md, the LAN VMs made and installed from the Pi).
+Proxmox VE 9's own `qm create` with `import-from`, the cloud-init drive it
+builds from the snippets, `qm guest exec`, `qm disk resize` and `qm set`
+attaching the media VM's disk and card took the script's arguments. The Pi read
+the JSON `qm guest exec` printed as each checkout's directory was made. The
+Renovate VM's login then timed out at its restart, and each other VM's
+`make setup` stopped at preflight. Both are fixed.
 
-`make proxmox-vm` adds the JSON `qm guest exec` prints, which its test's
-stand-in printed in the shape of QEMU's `guest-exec-status`, with `exitcode`
-and `out-data`, and a file written to `/etc/pve/firewall` over SSH
-(docs/records.md, the LAN VMs made and installed from the Pi). Its first run
-from the Pi proves them too: each VM installed, or the step it stopped at
-named.
+Not yet seen: a file written to `/etc/pve/firewall` over SSH, which
+`tests/vm-install.sh` stood in for, and every step after `make setup`. The next
+run from the Pi proves them: each VM installed, or the step it stopped at named
+(docs/08-proxmox.md §10).
 
 ### 57. proxmox-host.sh --firewall has not run on a Proxmox host
 

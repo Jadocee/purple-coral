@@ -27,12 +27,12 @@ through. What ran in its place (docs/records.md):
 - `scripts/ollama.sh` against Ollama's pinned image on the CPU, and Debian's
   Vulkan ICD installed by the `gpu` step, its ICD in a stand-in spec.
 
-Not seen: the card on `vfio-pci` after the host's reboot, the VM starting
-with it, NVIDIA's module loaded on it, the spec `nvidia-cdi-refresh` writes
+The operator's first install, on 2026-12-24, held the card on `vfio-pci`
+after the host's restart and started the VM with it (docs/records.md). Not
+seen: NVIDIA's module loaded on it, the spec `nvidia-cdi-refresh` writes
 from the real driver, the card's own answers to `make transcode`, and
 Ollama's Vulkan runner finding the card and answering on it. Each is first
-seen on the host and the VM, by `proxmox-host.sh --check`, `make gpu`,
-`make transcode` and `make ollama`.
+seen in the VM, by `make gpu`, `make transcode` and `make ollama`.
 
 ### 7. Intro Skipper's detection has not run on real episodes
 

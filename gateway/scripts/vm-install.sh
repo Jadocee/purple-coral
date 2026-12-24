@@ -29,7 +29,8 @@
 #     each VM with logs on in DOZZLE_REMOTE_AGENTS, then make reload, so the
 #     Pi routes and answers the VMs before they install
 #  5. in each VM, the guest agent makes /opt/selfhost the operator's, and the
-#     repository is cloned there, the VM's directory and tools alone
+#     repository is cloned there, the VM's directory and tools alone. A
+#     checkout made before is fast-forwarded to the Pi's revision instead
 #  6. make vm-env here piped into its make env-import, and the operator's
 #     values written into its .env through ssh's input
 #  7. its make setup, under scripts/vm-drive.py, which answers sudo, the
@@ -76,6 +77,18 @@ step() { printf '\n== %s: %s\n' "${WHAT[$1]:-$1}" "$2"; }
 env_value() { sed -n "s/^${1}=//p" .env | tail -n 1; }
 host_ssh() { ssh -n -o ConnectTimeout=10 -o BatchMode=yes root@"${host}" "$@"; }
 host_run() { ssh -o ConnectTimeout=10 -o BatchMode=yes root@"${host}" "$@"; }
+# A command run in a VM by its guest agent, from root on the host, passing or
+# failing as the command's own exit code does.
+agent_run() {
+  local id="$1"
+  shift
+  host_ssh "qm guest exec ${id} --timeout 60 -- $(printf '%q ' "$@")" 2>/dev/null |
+    python3 -I -c 'import json, sys
+try:
+    sys.exit(0 if json.load(sys.stdin).get("exitcode") == 0 else 1)
+except ValueError:
+    sys.exit(1)'
+}
 # vm_ssh VM [-n] COMMAND: ssh joins COMMAND's words into one line for the
 # VM's shell, so a caller quotes what that shell must not split.
 vm_ssh() {
@@ -396,13 +409,20 @@ if [[ " ${chosen[*]} " == *" apps "* ]]; then
   fi
 fi
 if [[ " ${chosen[*]} " == *" renovate "* ]]; then
+  # Enter keeps the VM's own token only where its .env holds one in the form
+  # renovate/scripts/lib.sh accepts. An install that stopped before its .env
+  # step left none to keep.
+  token_form='(github_pat_|ghp_)[A-Za-z0-9_-]{8,}'
   keep=""
-  [[ -z "${on_host[renovate]:-}" ]] || keep=", or Enter to keep the VM's own"
+  if [[ -n "${on_host[renovate]:-}" ]] &&
+    agent_run "${on_host[renovate]}" grep -Eq "^RENOVATE_TOKEN=${token_form}\$" "${CHECKOUT}/renovate/.env"; then
+    keep=", or Enter to keep the VM's own"
+  fi
   while :; do
     read -r -s -p "The Renovate VM's GitHub token, github_pat_ and the rest${keep}: " token || token=""
     echo
-    [[ -z "${token}" && -n "${on_host[renovate]:-}" ]] && break
-    [[ "${token}" =~ ^(github_pat_|ghp_)[A-Za-z0-9_-]{8,}$ ]] && break
+    [[ -z "${token}" && -n "${keep}" ]] && break
+    [[ "${token}" =~ ^${token_form}$ ]] && break
     echo "  That is no GitHub token: github_pat_..., as renovate/docs/02-install.md §2 makes it, or ghp_... for a classic one."
   done
 fi
@@ -526,7 +546,7 @@ for vm in "${chosen[@]}"; do
   # descriptor: a terminal another account owns cannot be opened again by name.
   out="$({ echo FROM_PI=1; cat scripts/proxmox-vm.sh; } | host_run "bash -s -- $(printf '%q ' "${opts[@]}")" 2>&1 |
     tee >(cat >&2))" || rc=$?
-  vmid["${vm}"]="$(sed -n "/^VM \([0-9][0-9]*\), ${vm}, runs Debian 13 at .*/{s//\1/p;q;}" <<<"${out}")"
+  vmid["${vm}"]="$(sed -n "/^Creating VM \([0-9][0-9]*\), ${vm}: .*/{s//\1/p;q;}" <<<"${out}")"
   hostkey["${vm}"]="$(awk -v a="${addr[${vm}]}" -v k="${PQ_ALG}" '$1 == a && $2 == k { print $2, $3; exit }' <<<"${out}")"
   pass["${vm}"]="$(sed -n "/^  ${account}'s password, for sudo: */{s///p;q;}" <<<"${out}")"
   rootpw["${vm}"]="$(sed -n "/^  root's password, for the console alone: */{s///p;q;}" <<<"${out}")"
@@ -561,16 +581,6 @@ words = d.get("out-data", "").split()
 if d.get("exitcode") != 0 or len(words) < 2 or words[0] != sys.argv[1]:
     sys.exit(1)
 print(words[0], words[1])' "${PQ_ALG}"
-}
-agent_run() {
-  local id="$1"
-  shift
-  host_ssh "qm guest exec ${id} --timeout 60 -- $(printf '%q ' "$@")" 2>/dev/null |
-    python3 -I -c 'import json, sys
-try:
-    sys.exit(0 if json.load(sys.stdin).get("exitcode") == 0 else 1)
-except ValueError:
-    sys.exit(1)'
 }
 
 for vm in "${chosen[@]}"; do
@@ -724,7 +734,7 @@ firewall() {
 }
 
 install() {
-  local vm="$1" dir="${CHECKOUT}/$1" now b=""
+  local vm="$1" dir="${CHECKOUT}/$1" now moved b="" fresh=0
   step "${vm}" "the repository cloned to ${CHECKOUT}"
   if ! vm_ssh "${vm}" -n test -d "${CHECKOUT}/.git"; then
     agent_run "${vmid[${vm}]}" sh -c 'install -d -m 0755 "$1" && chown "$2": "$1"' sh "${CHECKOUT}" "${account}" ||
@@ -732,9 +742,17 @@ install() {
     [[ -z "${branch}" ]] || b="--branch $(printf '%q' "${branch}")"
     vm_ssh "${vm}" -n "git clone -q --filter=blob:none --sparse ${b} $(printf '%q' "${url}") ${CHECKOUT}" ||
       { fail "${vm}" "its checkout, which git explains above"; return 1; }
+    fresh=1
   fi
   vm_ssh "${vm}" -n "git -C ${CHECKOUT} sparse-checkout set ${vm} tools" || { fail "${vm}" "its checkout's directories"; return 1; }
   now="$(vm_ssh "${vm}" -n git -C "${CHECKOUT}" rev-parse HEAD 2>/dev/null)" || now=""
+  # A checkout made before follows the Pi's to its revision, where git can
+  # fast-forward it there, so that a fix pulled on the Pi reaches the VM.
+  if (( ! fresh )) && [[ -n "${rev}" && -n "${now}" && "${now}" != "${rev}" ]] &&
+    moved="$(vm_ssh "${vm}" -n "git -C ${CHECKOUT} fetch -q origin && git -C ${CHECKOUT} merge -q --ff-only ${rev} && git -C ${CHECKOUT} rev-parse HEAD")"; then
+    [[ "${moved}" != "${rev}" ]] || echo "Its checkout moved from ${now:0:12} to the Pi's ${rev:0:12}."
+    now="${moved}"
+  fi
   [[ -z "${rev}" || "${now}" == "${rev}" ]] ||
     echo "Its checkout is at ${now:0:12} and the Pi's at ${rev:0:12}: git pull on both keeps them alike."
 
