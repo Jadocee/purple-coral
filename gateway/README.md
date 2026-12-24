@@ -342,7 +342,7 @@ matches the resolved address.
 │   ├── wg-easy-config.sh     wg-easy's masquerade device and peer keepalive, via its API
 │   ├── authentik-blueprints.sh  Authentik compared with its blueprints, and converged on them
 │   ├── invite.sh             a single-use link that adds someone to the household
-│   ├── authentik-password.sh  akadmin's password, new and shown once, and a dead value in .env
+│   ├── authentik-password.sh  akadmin's password, new and shown once, and a dead value in .env. --check: whether the bootstrap password still opens it
 │   ├── recovery-mail.sh      password recovery's mail: the members' addresses for make email, the relay's login for make smoke, make test-mail
 │   ├── wg-easy-totp.sh       TOTP on for wg-easy's admin, from a QR code, with a new password shown once
 │   ├── personal-profile.sh   Nametag or openNutrition on this side: its profile in PERSONAL_PROFILES, then a reload

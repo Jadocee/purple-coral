@@ -58,17 +58,18 @@ UDP `WG_PORT` to the Pi.
 ## 4. WireGuard from away
 
 `make wan`, the A record for `WG_HOST` and a first peer tested on mobile data,
-then `make wg-easy-totp`.
+then `make wg-easy-totp`, unless setup's `accounts` step ran it.
 [gateway/docs/02-networking.md](../gateway/docs/02-networking.md#the-endpoint-from-away),
 and [gateway/docs/01-install.md](../gateway/docs/01-install.md), Post-install,
 step 3.
 
 ## 5. Authentik
 
-`make authentik-password`, then sign in at `https://auth.<domain>` as
-`akadmin` and enrol a second factor. `make invite` adds each member of the
-household. [gateway/docs/01-install.md](../gateway/docs/01-install.md),
-Post-install, step 4.
+`make authentik-password`, unless setup's `accounts` step ran it, then sign in
+at `https://auth.<domain>` as `akadmin` and enrol a second factor.
+`make invite` adds each member of the household.
+[gateway/docs/01-install.md](../gateway/docs/01-install.md), Post-install,
+step 4.
 
 ## 6. The Proxmox host
 

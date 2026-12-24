@@ -2633,6 +2633,13 @@ guessing is gone, and 2026.11.1's admin interface offers no unlock. A
 deactivated `akadmin` stays deactivated. With no account named `akadmin`, the
 command changes nothing, since a new password would have no account to open.
 
+From 2026-12-24 `make smoke` and the daily run fail while `.env`'s value, or
+the worker's copy, opens an active `akadmin`, as they do for wg-easy's admin.
+`authentik-password.sh --check` only compares: `User.check_password` writes
+only to upgrade a correct password's hash, and the password stage alone counts
+failed attempts. Setup's `accounts` step offers the command on a terminal while
+the check fails.
+
 **What a naive change would break.** A password taken as an argument is
 readable from `/proc` by every local account while the command runs. One
 written to a file or the journal keeps a superuser's password where backups and

@@ -7,12 +7,17 @@
 # (docs/decisions.md, akadmin's password is changed by command, shown once).
 #
 #   make authentik-password
-#   ./scripts/authentik-password.sh
+#   ./scripts/authentik-password.sh [--check]
 #
 # Each run replaces the password the last one showed. Run it after the
 # install, before akadmin's first sign-in, and akadmin's password is never one
 # that .env held. Authentik reads that line again only while no account is
 # named akadmin, so the command changes nothing while none is.
+#
+# --check changes nothing, and needs no terminal. It exits 1 while
+# AUTHENTIK_BOOTSTRAP_PASSWORD, as .env holds it or as the worker's
+# environment does, opens an active akadmin, 2 when that cannot be told, and
+# 0 otherwise. sudo make smoke runs it.
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -24,11 +29,67 @@ load_env "${ROOT}/.env"
 
 usage() { sed -n '2,/^[^#]/p' "$0" | sed '$d' | sed 's/^# \?//'; }
 
+check=0
 case "${1:-}" in
   "") ;;
+  --check) check=1 ;;
   -h|--help) usage; exit 0 ;;
   *) echo "Unknown argument: $1" >&2; usage >&2; exit 1 ;;
 esac
+
+# Bounded as invite.sh bounds its call, and for the same reasons. A password
+# reaches the worker through podman exec's environment, never an argument,
+# where every local account could read it from /proc while podman ran. The
+# result is the last line ak shell prints after "<key>=".
+ak_run() {
+  ( timeout -k 10 200 podman exec -e AK_PASSWORD gw-authentik-worker \
+      timeout -k 5 180 ak shell -c "$2" </dev/null 2>/dev/null |
+    sed -n "s/^$1=//p" | tail -n1 ) 2>/dev/null
+}
+
+# A comparison alone: User.check_password writes only to upgrade a correct
+# password's hash, and counts no failed attempt, which the password stage
+# alone counts (authentik/core/models.py and authentik/stages/password at
+# 2026.11.1). A password locked after failed sign-ins still counts as opening
+# akadmin, as the next unlock lets it in.
+CHECK_PY="$(cat <<'PY'
+import os
+from authentik.core.models import User
+
+user = User.objects.filter(username="akadmin").first()
+if user is None:
+    print("CHECK=absent")
+elif not user.is_active:
+    print("CHECK=inactive")
+else:
+    copies = {}
+    for name, value in (("env", os.environ.get("AK_PASSWORD", "")),
+                        ("worker", os.environ.get("AUTHENTIK_BOOTSTRAP_PASSWORD", ""))):
+        if value:
+            copies.setdefault(value, []).append(name)
+    opened = [n for value, names in copies.items() if user.check_password(value) for n in names]
+    print("CHECK=%s" % (",".join(opened) or "closed"))
+PY
+)"
+
+if (( check )); then
+  result="$(AK_PASSWORD="${AUTHENTIK_BOOTSTRAP_PASSWORD:-}" ak_run CHECK "${CHECK_PY}")"
+  case "${result}" in
+    absent) echo "No account is named akadmin, so no bootstrap password opens one."; exit 0 ;;
+    inactive) echo "akadmin is deactivated, so no password opens it."; exit 0 ;;
+    closed) echo "Neither AUTHENTIK_BOOTSTRAP_PASSWORD in .env nor the copy in the worker's environment opens akadmin."; exit 0 ;;
+    env|worker|env,worker)
+      case "${result}" in
+        env) who="AUTHENTIK_BOOTSTRAP_PASSWORD in .env" ;;
+        worker) who="The copy of AUTHENTIK_BOOTSTRAP_PASSWORD in the worker's environment, which Dozzle and Vector can read," ;;
+        *) who="AUTHENTIK_BOOTSTRAP_PASSWORD, in .env and in the worker's environment, which Dozzle and Vector can read," ;;
+      esac
+      echo "${who} opens akadmin, Authentik's superuser. make authentik-password, on a terminal, gives akadmin a password kept nowhere here." | fmt -w 80
+      exit 1 ;;
+    *) echo "Could not tell whether AUTHENTIK_BOOTSTRAP_PASSWORD opens akadmin: gw-authentik-worker is down, or ak shell failed." | fmt -w 80
+       exit 2 ;;
+  esac
+fi
 
 if [[ ! -t 1 ]]; then
   echo "akadmin's new password is shown once, on a terminal, and this output is not one, so nothing was changed. Run make authentik-password from a terminal." | fmt -w 80 >&2
@@ -74,12 +135,7 @@ else:
 PY
 )"
 
-# Bounded as invite.sh bounds its call, and for the same reasons. The password
-# reaches the worker through podman exec's environment, never an argument,
-# where every local account could read it from /proc while podman ran.
-result="$( ( AK_PASSWORD="${new}" timeout -k 10 200 podman exec -e AK_PASSWORD gw-authentik-worker \
-               timeout -k 5 180 ak shell -c "${PASSWORD_PY}" </dev/null 2>/dev/null |
-             sed -n 's/^PASSWORD=//p' | tail -n1 ) 2>/dev/null )"
+result="$(AK_PASSWORD="${new}" ak_run PASSWORD "${PASSWORD_PY}")"
 case "${result}" in
   "")
     echo "Could not tell whether akadmin's password changed: gw-authentik-worker is down, or ak shell failed. .env is left as it is. Run make authentik-password again once the worker is up: each run sets a password of its own." | fmt -w 80 >&2

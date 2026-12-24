@@ -47,6 +47,7 @@ root, and every later command as you could not read it.
 | `schedule` | yes | rotation, pruning, nightly backup, weekly drill, daily smoke test, CrowdSec's daily upkeep, the dashboard's CrowdSec and updates summaries, the off-box copy once `BACKUP_OFFBOX_REMOTE` and `BACKUP_AGE_RECIPIENT` are set, the standby sync once its account is in `.env`, the heartbeat once `HEARTBEAT_URL` is and the WireGuard geoblock's list once `GEO_ALLOW` is, its first list loaded at once ([03-security.md](03-security.md#geoblocking-wireguard)), and the Pi's weekly reboot at `WEEKLY_REBOOT` after the router's ([decisions.md](decisions.md), The Pi reboots once a week, after the router) |
 | `filters` | no | the default AdGuard blocklists, twenty of them, the topics `ADGUARD_BLOCK` names, and the rules for the robot vacuum, the television, the Meta Quest, the work network and the media VM. A reload applies all but the blocklists |
 | `email` | no | with `EMAIL_ALIAS_DOMAIN` set, keeps Cloudflare Email Routing to `.env`: routing on with subaddressing, `EMAIL_FORWARD_TO` a destination, the catch-all as `EMAIL_CATCH_ALL` says and an alias for each of the gateway's own addresses at the domain (`../tools/email-aliases.py`, and [Email aliases](#email-aliases)). With `EMAIL_SEND_FROM` set as well, Email Sending on for the domain with no copy kept, and each active member's address a destination, read from Authentik and never printed ([Password recovery by email](#password-recovery-by-email)). A refused token, or a problem it reports, fails the step. Cloudflare out of reach leaves everything as it was, for the next `make reload` |
+| `accounts` | yes | on a terminal, offers `make wg-easy-totp` while a password Dozzle and Vector can read opens wg-easy's `admin`, and `make authentik-password` while `AUTHENTIK_BOOTSTRAP_PASSWORD`, in `.env` or in the worker's environment, opens `akadmin` ([Post-install](#post-install) steps 3 and 4). Each shows its new password once. Off a terminal it names the command alone, and `make smoke` fails until each has run. `make reload` leaves it out |
 | `proxmox` | no | with `PROXMOX_HOST` set, on a terminal, offers the Proxmox host its own setup. `ssh-copy-id` puts this account's key on root there where the host does not take it already, an Ed25519 key made first where the account has none, then it runs what `make proxmox-host` runs ([08-proxmox.md](08-proxmox.md) §6). After the Pi's own steps, so a host out of reach holds up nothing of the Pi's. `make reload` leaves it out |
 | `vms` | no | with root on the Proxmox host taking this account's key, on a terminal, offers each LAN VM the host and `.env` do not both hold, and afresh each whose build did not finish, then makes and installs those taken, as `make proxmox-vm` does ([08-proxmox.md](08-proxmox.md) §10). A host that can start no VM, or has no `vmbr0`, stops it before any question. A disk offered that holds anything is wiped only once `wipe` is typed. It asks first for what only you know, Mullvad's account number, SearXNG's contact, the Omada devices and Renovate's token among it. Last, after the host's own step. `make reload` leaves it out |
 
@@ -330,7 +331,7 @@ make reload
 ```
 
 `make reload` is `setup.sh --reload`: the install's own steps, in the
-install's own order, without the three that belong only to an install. It
+install's own order, without the four that belong only to an install. It
 writes `.env` in its `sso` step alone, and only what `.env` lacks, and skips the
 preflight and the blocklists. Each step changes only what differs:
 
@@ -1709,7 +1710,8 @@ make pg-upgrade DROP_OLD=1
    tried, though, so a container that holds the password, as Dozzle and Vector
    can, is slowed rather than stopped (docs/decisions.md, wg-easy's admin
    account has its TOTP on). So **turn on TOTP** and **change the password**,
-   both by `make wg-easy-totp`, from a terminal, through wg-easy's own API:
+   both by `make wg-easy-totp`, which setup's `accounts` step offers on a
+   terminal, through wg-easy's own API:
 
    1. It runs `scripts/wg-easy-config.sh` first, while a login still works, so
       wg-easy agrees with `.env` before TOTP closes that login.
@@ -1749,11 +1751,13 @@ make pg-upgrade DROP_OLD=1
    install](#changing-env-after-the-install)).
 4. **Authentik** at `https://auth.<domain>`, from the LAN or over WireGuard:
    Authentik is not public. First run `make authentik-password` from a
-   terminal. It gives `akadmin` a new random password, shown once for your
-   password manager, and `AUTHENTIK_BOOTSTRAP_PASSWORD` in `.env` a random
-   value, so neither `.env` nor the worker's environment holds a password that
-   opens `akadmin` (docs/decisions.md, akadmin's password is changed by
-   command, shown once). Each run replaces the password the last one showed.
+   terminal, unless setup's `accounts` step did. It gives `akadmin` a new
+   random password, shown once for your password manager, and
+   `AUTHENTIK_BOOTSTRAP_PASSWORD` in `.env` a random value, so neither `.env`
+   nor the worker's environment holds a password that opens `akadmin`
+   (docs/decisions.md, akadmin's password is changed by command, shown once).
+   Each run replaces the password the last one showed. Until it has run,
+   `make smoke` and the daily run fail.
    Then sign in as `akadmin` with it. The first login makes the account enrol a
    passkey or TOTP, as every login must. Nothing else is clicked together:
    the blueprints in `config/static/authentik/blueprints/`, which the

@@ -676,6 +676,24 @@ a stand-in that listed no volumes, on a host routed by `eth0` on a /24.
 - Not run: on a Pi, where `timedatectl` gives the zone, or through `make setup`
   to its end.
 
+### The accounts step's offers (2026-12-24)
+
+`setup.sh --only accounts` in a copy of the checkout, its two checks and two
+commands stand-ins that logged each call and exited as each case set:
+
+- With both checks passing, it said each account was closed and ran nothing
+  else.
+- With wg-easy's check failing and no terminal, it printed the check's words
+  and skipped, naming the command. On a pseudo-terminal, Enter ran
+  `wg-easy-totp.sh`, and `n` skipped it.
+- With TOTP already on, the check's advice names no command, so the step
+  printed it and asked nothing.
+- With `wg-easy-totp.sh` failing, it still offered `akadmin`'s command and ran
+  it on Enter, then failed, naming `--only accounts` to resume.
+- A check that could not tell skipped, saying so, and `--dry-run` ran nothing.
+- Not run: the step against a live wg-easy and Authentik, whose checks ran
+  apart from it (`akadmin`'s password by command).
+
 ### Every host's health checks at two minutes, and the Pi's radios (2026-12-12)
 
 - `tools/estate.py check` read 60 health checks across the six directories,
@@ -1369,6 +1387,20 @@ that day, before `--hdd`, 215 of 215, and before `--gpu auto`, 210 of 210, and
 on 2026-12-14, before the quiet hours' new holds and the refusal below,
 201 of 201.
 
+- `--dns 192.0.2.2`, through a stand-in `pvesh` that writes `resolv.conf` as
+  Proxmox VE 9's API does (`update_etc_resolv_conf` in pve-common's
+  `INotify.pm`): `home.arpa` searched, the gateway then `1.1.1.1`, and the
+  `options` line kept. A second run asked Proxmox nothing. `--check --dns`
+  failed the resolvers before, naming the command, and passed after. The host's
+  own address, a network and a refusal from Proxmox each exited 1, leaving
+  `resolv.conf` as it was.
+- `make proxmox-host`, its `.env` holding `PI_LAN_IP`, `ADMIN_SUBNET` and
+  `LAN_SUBNET`, set those resolvers and turned the firewall on for
+  `ADMIN_SUBNET` and the Pi, and `CHECK=1` compared both. With failover on,
+  `DNS_VIP` came first. Reached from a LAN address outside `ADMIN_SUBNET`, with
+  no terminal, it named that machine and left the firewall as it was, and from
+  inside it asked nothing. `ARGS` naming both took its own, and with
+  `ADMIN_SUBNET` empty the run said so and left the firewall alone.
 - Proxmox's own key for root, RSA of 4096 bits, alone in `authorized_keys`, as
   a fresh host holds it: the first run exited 1 naming `ssh-copy-id`, said the
   host's own key was not counted and wrote no policy. The count before this,
@@ -1387,20 +1419,6 @@ on 2026-12-14, before the quiet hours' new holds and the refusal below,
   `--check` passed. A second run reloaded nothing. A stanza saying
   `bridge-vlan-aware no` on a bridge still aware failed `--check` as aware
   until the next boot alone, and a run set it to `yes` in place.
-- `--dns 192.0.2.2`, through a stand-in `pvesh` that writes `resolv.conf` as
-  Proxmox VE 9's API does (`update_etc_resolv_conf` in pve-common's
-  `INotify.pm`): `home.arpa` searched, the gateway then `1.1.1.1`, and the
-  `options` line kept. A second run asked Proxmox nothing. `--check --dns`
-  failed the resolvers before, naming the command, and passed after. The host's
-  own address, a network and a refusal from Proxmox each exited 1, leaving
-  `resolv.conf` as it was.
-- `make proxmox-host`, its `.env` holding `PI_LAN_IP`, `ADMIN_SUBNET` and
-  `LAN_SUBNET`, set those resolvers and turned the firewall on for
-  `ADMIN_SUBNET` and the Pi, and `CHECK=1` compared both. With failover on,
-  `DNS_VIP` came first. Reached from a LAN address outside `ADMIN_SUBNET`, with
-  no terminal, it named that machine and left the firewall as it was, and from
-  inside it asked nothing. `ARGS` naming both took its own, and with
-  `ADMIN_SUBNET` empty the run said so and left the firewall alone.
 - trixie's apt 3.0.4, with no network, exited 0 from `apt-get update` and 100
   with `--error-on=any`, each failed fetch an `E:` line with the host it could
   not resolve. With a stand-in answering so, a run with every package in
@@ -2201,11 +2219,24 @@ and dark, wide and phone-sized:
 - Not run: Firefox, Safari, a phone's own browser or a screen reader
   (docs/gaps.md, item 51).
 
-### `akadmin`'s password by command (2026-12-07)
+### `akadmin`'s password by command (2026-12-24)
 
-`make authentik-password`'s script, against Authentik 2026.11.0's server and
-worker and their Postgres at the pins, under Podman 4.9.3 on Ubuntu 24.04.5,
-with the fixture's `.env` and Authentik's own blueprints alone:
+On 2026-12-24, `authentik-password.sh --check` against Authentik 2026.11.1's
+worker and Postgres 19.0 at the pins, under Podman 4.9.3, with `akadmin` made
+by the bootstrap:
+
+- It exited 1 naming `.env` and the worker's environment while both held the
+  bootstrap password, and the worker's alone once `.env` held another value.
+  The password device's failed attempts stayed 0, and its hash as it was.
+- After the command on a terminal, which showed a password of 32 characters
+  and wrote `.env`, it exited 0. With `akadmin` deactivated it exited 0, saying
+  so, and with the worker stopped it exited 2.
+- Not run: `make smoke` on a whole install, which runs the same command.
+
+On 2026-12-07, `make authentik-password`'s script, against Authentik
+2026.11.0's server and worker and their Postgres at the pins, under Podman
+4.9.3 on Ubuntu 24.04.5, with the fixture's `.env` and Authentik's own
+blueprints alone:
 
 - Before it, the bootstrap password signed `akadmin` in through the default
   authentication flow. With its output not a terminal, the script refused and
