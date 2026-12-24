@@ -5,10 +5,12 @@
 # running, root's authorized_keys a link into /etc/pve and pveversion
 # answering. The run takes the script as the host would over SSH, without a
 # key and then with one, reads back what it wrote, logs in against the
-# policy, plants the faults --check must name and one sshd -t refuses. Each
-# case states what it expects, and the run exits 1 if any does not hold. Run
-# it when the script changes or OpenSSH's floor moves (the estate's
-# AGENTS.md, section 6).
+# policy, plants the faults --check must name and one sshd -t refuses. It
+# runs make proxmox-host as an account of the Pi's would, then logs in as
+# that account against a host that offers Ed25519 alone. Each case states
+# what it expects, and the run exits 1 if any does not hold. Run it when the
+# script or scripts/proxmox-ssh.sh changes, or OpenSSH's floor moves (the
+# estate's AGENTS.md, section 6).
 #
 #   tests/proxmox-host.sh    needs Podman, or Docker, Debian's archive and
 #                            Proxmox's no-subscription repository over HTTP,
@@ -73,8 +75,8 @@ export DEBIAN_FRONTEND=noninteractive
 printf '#!/bin/sh\nexit 101\n' >/usr/sbin/policy-rc.d
 chmod 0755 /usr/sbin/policy-rc.d
 apt-get update -qq >/dev/null 2>&1 || { echo "apt-get update failed: is Debian's archive reachable?"; exit 2; }
-apt-get install -y -qq --no-install-recommends openssh-server openssh-client >/dev/null 2>&1 ||
-  { echo "apt-get could not install trixie's OpenSSH"; exit 2; }
+apt-get install -y -qq --no-install-recommends openssh-server openssh-client make python3 >/dev/null 2>&1 ||
+  { echo "apt-get could not install trixie's OpenSSH, make and Python"; exit 2; }
 # ssh.service as systemd would run it, for the script's reload.
 cat >/usr/local/sbin/systemctl <<'STUB'
 #!/bin/bash
@@ -115,7 +117,10 @@ Signed-By: /usr/share/keyrings/proxmox-archive-keyring.gpg
 EOF
 printf 'deb https://enterprise.proxmox.com/debian/pve trixie pve-enterprise\n' >"${D}/pve-old.list"
 mkdir -p /etc/pve/priv /root/.ssh /keys
-: >/etc/pve/priv/authorized_keys
+# root's own key, which Proxmox makes at install and adds to the cluster's
+# authorized_keys, so that the file is never empty.
+ssh-keygen -q -t rsa -b 4096 -N '' -C "root@$(hostname)" -f /root/.ssh/id_rsa
+cat /root/.ssh/id_rsa.pub >/etc/pve/priv/authorized_keys
 ln -sf /etc/pve/priv/authorized_keys /root/.ssh/authorized_keys
 ssh-keygen -q -t ed25519 -N '' -C admin@test -f /keys/admin
 
@@ -124,6 +129,7 @@ expect "trixie's OpenSSH 10.0 running before" test "$(dpkg-query -W -f='${Versio
 out="$(apply)"; rc=$?
 expect "exit 1" test "${rc}" -eq 1
 expect "... saying why, and what to run" has "${out}" "ssh-copy-id root@<host>"
+expect "... the host's own key not counted" has "${out}" "beside the host's own"
 expect "... no policy written" test ! -e "${DROPIN}"
 expect "the enterprise repository off" grep -qx 'Enabled: no' "${D}/pve-enterprise.sources"
 expect "... and Ceph's" grep -qx 'Enabled: no' "${D}/ceph.sources"
@@ -196,11 +202,11 @@ out="$(apply -- --check)"; rc=$?
 expect "a file read first allowing passwords: exit 1" test "${rc}" -eq 1
 expect "... naming the setting" has "${out}" "sshd -T does not say passwordauthentication no"
 rm -f /etc/ssh/sshd_config.d/0-early.conf
-: >/etc/pve/priv/authorized_keys
+cat /root/.ssh/id_rsa.pub >/etc/pve/priv/authorized_keys
 out="$(apply -- --check)"; rc=$?
-expect "root's key gone: exit 1" test "${rc}" -eq 1
+expect "root's key gone, the host's own left: exit 1" test "${rc}" -eq 1
 expect "... saying nobody can log in" has "${out}" "nobody can log in over SSH"
-cat /keys/admin.pub >/etc/pve/priv/authorized_keys
+cat /root/.ssh/id_rsa.pub /keys/admin.pub >/etc/pve/priv/authorized_keys
 
 section "6. a policy sshd -t refuses"
 cp -p "${DROPIN}" /tmp/policy.before
@@ -303,7 +309,245 @@ out="$({ printf 'ALERT_URL=%q\n' 'https://ntfy.example/another'; cat "${S}"; } |
 expect "ALERT_URL ahead of the script on the same stdin: exit 0" test "${rc}" -eq 0
 expect "... compared to it" has "${out}" "OK    every notification goes to ALERT_URL"
 
-section "9. the firewall"
+section "9. make proxmox-host and setup's steps, from the Pi's checkout"
+# The Pi's operator, op, with a key root takes and the host's Ed25519 key
+# alone in known_hosts, hashed, as a first login over trixie's OpenSSH leaves
+# it. op's ~/.ssh/config reaches this sshd on its port and holds a line for
+# every host. The checkout is the gateway's directory with tools/ beside it,
+# and a .env of the test's, its ALERT_URL the one section 7 left on the host.
+OH=/home/op
+G=/tmp/gw
+HOLD="${OH}/.ssh/config.d/selfhost-proxmox.conf"
+url_now='https://ntfy.example/another'
+useradd -m -s /bin/bash op
+runuser -u op -- ssh-keygen -q -t ed25519 -N '' -C op@pi -f "${OH}/.ssh/id_ed25519"
+cp -p /etc/pve/priv/authorized_keys /tmp/authorized_keys.before
+cat "${OH}/.ssh/id_ed25519.pub" >>/etc/pve/priv/authorized_keys
+cp -a /tree/gateway "${G}"
+cp -a /tree/tools /tmp/tools
+printf 'PROXMOX_HOST=127.0.0.1\nALERT_URL=%s\n' "${url_now}" >"${G}/.env"
+chown -R op "${G}" /tmp/tools
+printf 'ServerAliveInterval 42\nHost 127.0.0.1\n    Port 22423\n' >"${OH}/.ssh/config"
+chmod 0644 "${OH}/.ssh/config"
+ed_only() {
+  printf '[127.0.0.1]:22423 %s\n' "$(cut -d' ' -f1,2 /etc/ssh/ssh_host_ed25519_key.pub)" >"${OH}/.ssh/known_hosts"
+  ssh-keygen -q -H -f "${OH}/.ssh/known_hosts" >/dev/null 2>&1
+  rm -f "${OH}/.ssh/known_hosts.old"
+  chown op "${OH}/.ssh/known_hosts"
+}
+ed_only
+chown op "${OH}/.ssh/config"
+as_op() { runuser -u op -- env HOME="${OH}" "$@" 2>&1; }
+# make proxmox-host as op, with the assignments before -- in its environment.
+# make exits 2 whenever its recipe fails, so this returns the recipe's own
+# status, as make names it.
+pi_env() {
+  local e=() o r
+  while [[ "$1" != -- ]]; do e+=("$1"); shift; done
+  shift
+  o="$(as_op env "${e[@]}" timeout 600 make -s --no-print-directory -C "${G}" proxmox-host "$@")"; r=$?
+  printf '%s\n' "${o}"
+  if (( r == 2 )) && [[ "${o}" =~ proxmox-host\]\ Error\ ([0-9]+)$ ]]; then return "${BASH_REMATCH[1]}"; fi
+  return "${r}"
+}
+pi() { pi_env -- "$@"; }
+pq_line() { ssh-keygen -F '[127.0.0.1]:22423' -f "${OH}/.ssh/known_hosts" | grep -c " ssh-mldsa44-ed25519 $(cut -d' ' -f2 /etc/ssh/ssh_host_mldsa44_ed25519_key.pub)"; }
+own_config="$(cat "${OH}/.ssh/config")"
+out="$(pi)"; rc=$?
+expect "make proxmox-host: exit 0" test "${rc}" -eq 0
+expect "... the script run on the host, with nothing to change" has "${out}" "Nothing to change"
+expect "... the hint without the caret" grep -qx '  HostKeyAlgorithms ssh-mldsa44-ed25519' <<<"${out}"
+expect "... the account held, saying so" has "${out}" "This account's ssh now takes 127.0.0.1's post-quantum host key alone"
+expect "... the key the run printed in known_hosts once" test "$(pq_line)" -eq 1
+expect "... hashed, as Debian's ssh hashes" bash -c 'ssh-keygen -F "[127.0.0.1]:22423" -f "$1" | grep -q "^|1|.* ssh-mldsa44-ed25519 "' _ "${OH}/.ssh/known_hosts"
+expect "... ~/.ssh/config's first line the include" test "$(head -n 1 "${OH}/.ssh/config")" = "Include config.d/selfhost-proxmox.conf"
+expect "... and the rest as the account had it, at its mode" bash -c '[[ "$(tail -n +2 "$1")" == "$2" && "$(stat -c %a "$1")" == 644 ]]' _ "${OH}/.ssh/config" "${own_config}"
+expect "... the hold the account's alone" test "$(stat -c '%a %U' "${HOLD}")" = "600 op"
+g="$(as_op ssh -G 127.0.0.1)"
+expect "ssh takes the post-quantum host key alone from the host" grep -qx 'hostkeyalgorithms ssh-mldsa44-ed25519' <<<"${g}"
+expect "... at the port the account's own line gives" grep -qx 'port 22423' <<<"${g}"
+g="$(as_op ssh -G other.test)"
+expect "... and any other host as before, the line for all of them still theirs" bash -c 'grep -qx "serveraliveinterval 42" <<<"$1" &&
+  ! grep -qx "hostkeyalgorithms ssh-mldsa44-ed25519" <<<"$1"' _ "${g}"
+out="$(as_op ssh -v -n -o BatchMode=yes root@127.0.0.1 true)"
+expect "a login as op: the host signs with ML-DSA-44 and Ed25519" has "${out}" "Server host key: ssh-mldsa44-ed25519"
+op_sums() { sha256sum "${OH}/.ssh/config" "${HOLD}"; pq_line; }
+before="$(op_sums)"
+out="$(pi)"; rc=$?
+expect "again: exit 0, a fresh login passing" bash -c '[[ $1 -eq 0 && "$2" == *"and a fresh login on it passed."* ]]' _ "${rc}" "${out}"
+expect "... nothing of op's changed" test "${before}" = "$(op_sums)"
+out="$(pi CHECK=1)"; rc=$?
+expect "CHECK=1: exit 0" test "${rc}" -eq 0
+expect "... the host compared to .env's ALERT_URL" has "${out}" "OK    every notification goes to ALERT_URL"
+expect "... and op noted as held" has "${out}" "OK    this account's ssh takes 127.0.0.1's post-quantum host key alone"
+sed -i 's#^ALERT_URL=.*#ALERT_URL=https://ntfy.example/elsewhere#' "${G}/.env"
+out="$(pi ARGS=--check)"; rc=$?
+expect "ARGS=--check with another ALERT_URL in .env: exit 1, the host comparing to it" bash -c '[[ $1 -eq 1 &&
+  "$2" == *"FAIL  the target selfhost-alert or the matcher selfhost-alert-every is not as this script writes it for this ALERT_URL"* ]]' _ "${rc}" "${out}"
+sed -i "s#^ALERT_URL=.*#ALERT_URL=${url_now}#" "${G}/.env"
+out="$(pi ARGS='--check --bogus')"; rc=$?
+expect "ARGS the script does not take: exit 2, its usage shown" bash -c '[[ $1 -eq 2 && "$2" == *"usage: proxmox-host.sh"* ]]' _ "${rc}" "${out}"
+expect "... and no word of the account" lacks "${out}" "this account's ssh"
+out="$(pi_env ARGS=--bogus -- CHECK=1)"; rc=$?
+expect "an ARGS from the environment, not the command line: not taken" test "${rc}" -eq 0
+sed -i 's#^ALERT_URL=.*#ALERT_URL=#' "${G}/.env"
+out="$(pi CHECK=1)"; rc=$?
+expect "ALERT_URL empty in .env: exit 0, saying none goes, and make ntfy" bash -c '[[ $1 -eq 0 &&
+  "$2" == *"ALERT_URL is empty in .env, so the run sends the host none. make ntfy points it at the Pi'"'"'s ntfy"* ]]' _ "${rc}" "${out}"
+expect "... the host's target kept and found" has "${out}" "OK    every notification goes to the webhook target selfhost-alert"
+sed -i "s#^ALERT_URL=.*#ALERT_URL=${url_now}#" "${G}/.env"
+
+# A host that offers Ed25519 alone, as one posing as it would: refused once
+# held, and taken by the caret's order, which only puts the other first.
+cp -p "${DROPIN}" /tmp/dropin.before
+sed -i 's/^HostKeyAlgorithms .*/HostKeyAlgorithms ssh-ed25519/' "${DROPIN}"
+systemctl reload ssh
+out="$(as_op ssh -n -o BatchMode=yes root@127.0.0.1 true)"
+expect "a host offering Ed25519 alone: op refuses it" has "${out}" "no matching host key type found. Their offer: ssh-ed25519"
+out="$(pi)"; rc=$?
+expect "... and make proxmox-host stops at ssh, naming the hold" bash -c '[[ $1 -eq 255 &&
+  "$2" == *"this account refuses it unless it offers its post-quantum host key, which a reinstalled host lacks"* ]]' _ "${rc}" "${out}"
+{ printf '[127.0.0.1]:22423 %s\n' "$(cut -d' ' -f1,2 /etc/ssh/ssh_host_mldsa44_ed25519_key.pub)"
+  printf '[127.0.0.1]:22423 %s\n' "$(cut -d' ' -f1,2 /etc/ssh/ssh_host_ed25519_key.pub)"; } >/tmp/both_known
+out="$(as_op ssh -v -n -o BatchMode=yes -o UserKnownHostsFile=/tmp/both_known -o HostKeyAlgorithms=^ssh-mldsa44-ed25519 root@127.0.0.1 true)"
+expect "... where ^ssh-mldsa44-ed25519 would take it, on Ed25519" has "${out}" "Server host key: ssh-ed25519"
+cp -p /tmp/dropin.before "${DROPIN}"
+systemctl reload ssh
+
+# A fresh login that fails, by a stand-in for ssh: the hold put back as it
+# was, here a hold by hand with the caret, which a run then replaces.
+mkdir -p /tmp/sshfail /tmp/oldssh
+cat >/tmp/sshfail/ssh <<'STUB'
+#!/bin/bash
+if [[ "${*: -1}" == true ]]; then echo "root@127.0.0.1: Permission denied (publickey)." >&2; exit 255; fi
+exec /usr/bin/ssh "$@"
+STUB
+cat >/tmp/oldssh/ssh <<'STUB'
+#!/bin/bash
+case "$1" in
+  -Q) /usr/bin/ssh "$@" | grep -vx 'ssh-mldsa44-ed25519' ;;
+  -V) echo "OpenSSH_10.0p2 Debian-7, OpenSSL 3.5.1 1 Jul 2025" >&2 ;;
+  *) exec /usr/bin/ssh "$@" ;;
+esac
+STUB
+chmod 0755 /tmp/sshfail/ssh /tmp/oldssh/ssh
+printf 'Host 127.0.0.1\n    HostKeyAlgorithms ^ssh-mldsa44-ed25519\n' >"${HOLD}"
+caret="$(sha256sum <"${HOLD}")"
+out="$(pi_env PATH="/tmp/sshfail:${PATH}" --)"; rc=$?
+expect "a fresh login that fails: exit 1" test "${rc}" -eq 1
+expect "... saying so, with what ssh said" bash -c 'grep -qxF "A fresh login to root@127.0.0.1 on its post-quantum host key alone failed. ssh said:" <<<"$1" &&
+  grep -qxF "  root@127.0.0.1: Permission denied (publickey)." <<<"$1"' _ "${out}"
+expect "... the hold put back as it was" bash -c '[[ "$(sha256sum <"$1")" == "$2" && "$3" == *"$1 is as it was."* ]]' _ "${HOLD}" "${caret}" "${out}"
+out="$(pi)"; rc=$?
+expect "then a run: exit 0, the caret's hold replaced" bash -c '[[ $1 -eq 0 && "$(tail -n 1 "$2")" == "    HostKeyAlgorithms ssh-mldsa44-ed25519" ]]' _ "${rc}" "${HOLD}"
+rm -f "${HOLD}"
+out="$(pi_env PATH="/tmp/oldssh:${PATH}" --)"; rc=$?
+expect "a client before OpenSSH 10.6: exit 1, naming its version and make packages" bash -c '[[ $1 -eq 1 &&
+  "$2" == *"This machine'"'"'s OpenSSH_10.0p2 cannot check a post-quantum host key"* && "$2" == *"make packages brings OpenSSH here to 10.6"* ]]' _ "${rc}" "${out}"
+expect "... and no hold written" test ! -e "${HOLD}"
+
+# A post-quantum key the host no longer offers, kept as ssh keeps it without
+# UpdateHostKeys: refused, with nothing of op's changed.
+ssh-keygen -q -t mldsa44-ed25519 -N '' -f /tmp/stale
+ed_only
+printf '[127.0.0.1]:22423 %s\n' "$(cut -d' ' -f1,2 /tmp/stale.pub)" >>"${OH}/.ssh/known_hosts"
+printf '    UpdateHostKeys no\n' >>"${OH}/.ssh/config"
+before="$(sha256sum "${OH}/.ssh/known_hosts")"
+out="$(pi)"; rc=$?
+expect "another post-quantum key known for the host: exit 1, saying what to do" bash -c '[[ $1 -eq 1 &&
+  "$2" == *"holds another post-quantum host key for [127.0.0.1]:22423, which the host no longer offers"* &&
+  "$2" == *"ssh-keygen -R '"'"'[127.0.0.1]:22423'"'"' and run this again."* ]]' _ "${rc}" "${out}"
+expect "... known_hosts as it was, and no hold" bash -c '[[ "$(sha256sum "$1")" == "$2" && ! -e "$3" ]]' _ "${OH}/.ssh/known_hosts" "${before}" "${HOLD}"
+sed -i '/UpdateHostKeys no/d' "${OH}/.ssh/config"
+ed_only
+out="$(pi)"; rc=$?
+expect "from Ed25519 alone again: exit 0, held" bash -c '[[ $1 -eq 0 && "$2" == *"now takes 127.0.0.1'"'"'s post-quantum host key alone"* ]]' _ "${rc}" "${out}"
+mv "${G}/.env" "${G}/.env.off"
+out="$(pi)"; rc=$?
+expect "no .env: exit 1, saying so" bash -c '[[ $1 -eq 1 && "$2" == *"Missing /tmp/gw/.env: copy .env.example"* ]]' _ "${rc}" "${out}"
+printf 'PROXMOX_HOST=\n' >"${G}/.env"
+chown op "${G}/.env"
+out="$(pi)"; rc=$?
+expect "PROXMOX_HOST empty: exit 1, saying so" bash -c '[[ $1 -eq 1 && "$2" == *"PROXMOX_HOST is empty in .env"* ]]' _ "${rc}" "${out}"
+mv "${G}/.env.off" "${G}/.env"
+
+# The gateway's setup: the env step asks for PROXMOX_HOST beside the
+# operator's values, and the last step offers the host its own setup, each
+# on a terminal alone. script gives a run one, fed the answers given, and
+# timeout ends a run left waiting for another.
+on_tty() {
+  local answers="$1" o r
+  shift
+  o="$(printf '%b' "${answers}" | as_op timeout 120 script -qec "cd ${G} && $*" /dev/null)"; r=$?
+  printf '%s\n' "${o//$'\r'/}"
+  return "${r}"
+}
+out="$(as_op bash -c "cd ${G} && ./scripts/setup.sh --only proxmox --dry-run")"; rc=$?
+expect "setup's proxmox step, a dry run: exit 0, saying what it would offer" bash -c '[[ $1 -eq 0 &&
+  "$2" == *"would offer to set up the Proxmox host at 127.0.0.1 over SSH, as make proxmox-host does"* ]]' _ "${rc}" "${out}"
+out="$(as_op bash -c "cd ${G} && ./scripts/setup.sh --only proxmox" </dev/null)"; rc=$?
+expect "... off a terminal: skipped, naming make proxmox-host" bash -c '[[ $1 -eq 0 &&
+  "$2" == *"skipped: not on a terminal, which the host'"'"'s first login needs. make proxmox-host sets it up"* ]]' _ "${rc}" "${out}"
+ed_only
+rm -f "${HOLD}"
+before="$(sha256sum "${OH}/.ssh/known_hosts")"
+out="$(on_tty 'n\n' ./scripts/setup.sh --only proxmox)"; rc=$?
+expect "... on a terminal, answered n: skipped, with nothing of op's changed" bash -c '[[ $1 -eq 0 &&
+  "$2" == *"skipped: make proxmox-host sets it up when you choose"* && "$(sha256sum "$3")" == "$4" && ! -e "$5" ]]' \
+  _ "${rc}" "${out}" "${OH}/.ssh/known_hosts" "${before}" "${HOLD}"
+out="$(on_tty '\n' ./scripts/setup.sh --only proxmox)"; rc=$?
+expect "... answered with Enter: exit 0, the step done" bash -c '[[ $1 -eq 0 && "$2" == *"Step '"'"'proxmox'"'"' done."* ]]' _ "${rc}" "${out}"
+expect "... op's key found on the host, with no password asked" has "${out}" "All keys were skipped because they already exist on the remote system"
+expect "... the script run there, and op held" has "${out}" "This account's ssh now takes 127.0.0.1's post-quantum host key alone"
+cp -p /tmp/authorized_keys.before /etc/pve/priv/authorized_keys
+out="$(on_tty '\n' ./scripts/setup.sh --only proxmox)"; rc=$?
+expect "... op's key not on a host that refuses passwords: exit 1, saying where to add it" bash -c '[[ $1 -eq 1 &&
+  "$2" == *"This account'"'"'s key is not on root@127.0.0.1. Once the host refuses passwords,"* ]]' _ "${rc}" "${out}"
+cat "${OH}/.ssh/id_ed25519.pub" >>/etc/pve/priv/authorized_keys
+cp -p "${G}/.env" /tmp/env.before
+sed -i 's/^PROXMOX_HOST=.*/PROXMOX_HOST=/' "${G}/.env"
+out="$(as_op bash -c "cd ${G} && ./scripts/setup.sh --only proxmox" </dev/null)"; rc=$?
+expect "... PROXMOX_HOST empty: skipped, saying how to add the host" bash -c '[[ $1 -eq 0 && "$2" == *"skipped: PROXMOX_HOST is empty."* ]]' _ "${rc}" "${out}"
+cat >"${G}/.env" <<'ENV'
+DOMAIN=home.test
+ACME_EMAIL=ops@home.test
+CF_DNS_API_TOKEN=abcdefghijklmnopqrstuvwxyz012345
+WG_HOST=vpn.public.test
+SECURITY_CONTACT=
+LAN_SUBNET=192.0.2.0/24
+PI_LAN_IP=192.0.2.2
+ROUTER_IP=192.0.2.1
+ADMIN_SUBNET=192.0.2.224/28
+DNS_VIP=
+STANDBY_LAN_IP=
+PROXMOX_HOST=
+VM_APPS_HOST=
+VM_MEDIA_HOST=192.0.2.22
+VM_PERSONAL_HOST=
+ENV
+chmod 0600 "${G}/.env"
+chown op "${G}/.env"
+out="$(on_tty 'mailto:ops@home.test\n192.0.2.2\n198.51.100.3\n192.0.2.22\n192.0.2.230\n192.0.2.010\n192.0.2.10\n' ./scripts/setup.sh --only env)"; rc=$?
+expect "setup's env step on a terminal: exit 0, PROXMOX_HOST asked after the operator's values" bash -c '[[ $1 -eq 0 &&
+  "$2" == *"PROXMOX_HOST, the Proxmox host'"'"'s address once it is installed, or Enter for none yet"* ]]' _ "${rc}" "${out}"
+expect "... the Pi's own address refused" has "${out}" "192.0.2.2 is PI_LAN_IP's address: the host needs one of its own"
+expect "... one off the LAN refused" has "${out}" "not a host on LAN_SUBNET 192.0.2.0/24"
+expect "... a VM's refused" has "${out}" "192.0.2.22 is VM_MEDIA_HOST's address"
+expect "... one in ADMIN_SUBNET refused" has "${out}" "inside ADMIN_SUBNET 192.0.2.224/28, the range chain-admin admits"
+expect "... a leading zero refused" has "${out}" "not an IPv4 address, written as four numbers with no leading zero"
+expect "... the next written, with .env still op's at 600" bash -c '[[ "$(grep -c "^PROXMOX_HOST=192.0.2.10$" "$1")" == 1 &&
+  "$(stat -c "%a %U" "$1")" == "600 op" ]]' _ "${G}/.env"
+sed -i 's/^SECURITY_CONTACT=.*/SECURITY_CONTACT=/' "${G}/.env"
+out="$(on_tty 'mailto:ops@home.test\n' ./scripts/setup.sh --only env)"; rc=$?
+expect "... with it set: exit 0, not asked again" bash -c '[[ $1 -eq 0 && "$2" != *"PROXMOX_HOST, the Proxmox host"* ]]' _ "${rc}" "${out}"
+sed -i 's/^PROXMOX_HOST=.*/PROXMOX_HOST=/; s/^SECURITY_CONTACT=.*/SECURITY_CONTACT=/' "${G}/.env"
+out="$(on_tty 'mailto:ops@home.test\n\n' ./scripts/setup.sh --only env)"; rc=$?
+expect "... Enter leaves it empty, and the install carries on" bash -c '[[ $1 -eq 0 && "$(grep -c "^PROXMOX_HOST=$" "$2")" == 1 &&
+  "$3" == *"Every value only you know is set, so the install carries on."* ]]' _ "${rc}" "${G}/.env" "${out}"
+cp -p /tmp/env.before "${G}/.env"
+cp -p /tmp/authorized_keys.before /etc/pve/priv/authorized_keys
+
+section "10. the firewall"
 FW=/etc/pve/firewall/cluster.fw
 printf '#!/bin/sh\necho "Status: ${FW_STATUS:-enabled/running}"\n' >/usr/local/sbin/pve-firewall
 chmod 0755 /usr/local/sbin/pve-firewall
@@ -405,7 +649,7 @@ expect "the script puts it back" test "$(body '[ALIASES]' | sed 's/ #[^|]*//g')"
 out="$(FW_STATUS=disabled/running bash -s -- --check <"${S}" 2>&1)"; rc=$?
 expect "pve-firewall not enforcing it: exit 1" has "${out}" "pve-firewall status does not say enabled/running"
 
-section "10. the card for the media VM"
+section "11. the card for the media VM"
 # The host the media VM's docs are written for, as sysfs shows it: a GTX
 # 1070 Ti and its HDMI audio behind a root port, in one IOMMU group, the
 # card the firmware booted on, nouveau holding both.
@@ -520,7 +764,7 @@ expect "... refreshed by proxmox-boot-tool, not update-grub" test "$(calls)" = "
 expect "... and no GRUB file" test ! -e "${GRUBD}"
 rm -f /etc/kernel/cmdline /etc/kernel/proxmox-boot-uuids
 
-section "11. the cores' governor and the quiet hours"
+section "12. the cores' governor and the quiet hours"
 # The Ryzen 5 2600's cores on Proxmox's default, the bridge's one port, a VM
 # with the card at 101, and every tool the quiet hours call, each logging.
 for c in 0 1; do
@@ -745,7 +989,7 @@ expect "... every file gone" bash -c '[[ ! -e "$1" && ! -e "$2" && ! -e /etc/sys
 out="$(gpu_apply --check)"
 expect "--check: the quiet hours off, noted" has "${out}" "NOTE  the quiet hours are off, so the host never sleeps"
 
-section "12. Wi-Fi and Bluetooth"
+section "13. Wi-Fi and Bluetooth"
 # A Wi-Fi card and a Bluetooth adapter as rfkill shows them, with a modem
 # beside them, and the script run as on the host itself, not a container.
 RADIOS=/etc/modprobe.d/selfhost-radios.conf SAVED=/var/lib/systemd/rfkill
@@ -812,7 +1056,7 @@ expect "--check: left on, noted" has "${out}" "NOTE  Wi-Fi and Bluetooth are lef
 out="$(host_apply --radios off)"
 expect "--radios off: refused again from the next boot, and blocked now" bash -c '[[ -n "$(grep -v "^#" "$1")" && "$2" == 1 ]]' _ "${RADIOS}" "$(soft rfkill0)"
 
-section "13. the HDD's thin pool"
+section "14. the HDD's thin pool"
 # The host's disks as /dev/disk/by-id names them: the SSD, the HDD for the
 # pool with the empty GPT Proxmox's Initialize Disk leaves, the media VM's
 # partitioned library, a USB disk and another blank HDD. LVM, wipefs, lsblk
@@ -974,7 +1218,7 @@ printf 'dir: hdd\n\tpath /mnt/hdd\n\tcontent backup\n' >>/etc/pve/storage.cfg
 out="$(pool_apply --hdd auto)"; rc=$?
 expect "a storage hdd of another kind: refused" bash -c '[[ $1 -eq 1 && "$2" == *"Storage hdd in /etc/pve/storage.cfg is not the thin pool hdd/hdd that --hdd makes"* ]]' _ "${rc}" "${out}"
 
-section "14. the disks' health"
+section "15. the disks' health"
 # smartctl answers from /fake/smart: --scan lists three disks, and each one's
 # -H and -c answers, exit status and sleep are files. apt-get's install of
 # bsd-mailx makes a mail that logs what it would send, df answers from files,
@@ -1157,6 +1401,55 @@ expect "the quiet hours held while a disk runs its self-test" has "${out}" "a di
 touch "${SM}/sdb.asleep"
 out="$(PATH="/tmp/disks:${PATH}" "${QBIN}" --dry-run 2>&1)"
 expect "... and a disk asleep not asked, so nothing holds" bash -c '[[ "$1" == *"Would poweroff now"* && "$1" != *"self-test runs"* ]]' _ "${out}"
+
+section "16. archives the host cannot look up"
+# apt-get update answers as trixie's apt does under --error-on=any when the
+# host's resolvers fail it, each archive's fetch an error and exit 100, or
+# with /tmp/nodns/notfound a repository that answers 404. resolv.conf is a
+# file of the test's.
+mkdir -p /tmp/nodns
+cat >/tmp/nodns/apt-get <<'STUB'
+#!/bin/bash
+echo "apt-get $*" >>/tmp/calls
+[[ " $* " == *" update "* ]] || exec /usr/bin/apt-get "$@"
+if [[ -e /tmp/nodns/notfound ]]; then
+  echo "E: Failed to fetch http://download.proxmox.com/debian/pve/dists/trixie/InRelease  404  Not Found [IP: 192.0.2.80 80]" >&2
+else
+  for u in deb.debian.org/debian/dists/trixie/InRelease security.debian.org/debian-security/dists/trixie-security/InRelease \
+    deb.debian.org/debian/dists/trixie-backports/InRelease download.proxmox.com/debian/pve/dists/trixie/InRelease; do
+    echo "E: Failed to fetch http://${u}  Temporary failure resolving '${u%%/*}'" >&2
+  done
+fi
+echo "E: Some index files failed to download. They have been ignored, or old ones used instead." >&2
+exit 100
+STUB
+chmod 0755 /tmp/nodns/apt-get
+nodns_apply() {
+  sed -e "s#^RESOLV=/etc/resolv.conf\$#RESOLV=/tmp/resolv.conf#" -e "s#^SYS=/sys\$#SYS=${F}#" -e "s#^PROC=/proc\$#PROC=${P}#" \
+    -e "s#^BYID=/dev/disk/by-id\$#BYID=${FB}#" "${S}" | PATH="/tmp/nodns:/tmp/disks:/tmp/lvm:${PATH}" bash -s 2>&1
+}
+printf 'search home.arpa\nnameserver 192.0.2.53\n' >/tmp/resolv.conf
+: >/tmp/calls
+out="$(nodns_apply)"; rc=$?
+expect "every package in place: exit 0, apt's reasons shown" bash -c '[[ $1 -eq 0 &&
+  "$2" == *"  E: Failed to fetch http://download.proxmox.com/debian/pve/dists/trixie/InRelease  Temporary failure resolving '"'"'download.proxmox.com'"'"'"* ]]' _ "${rc}" "${out}"
+expect "... each name it could not look up once, and the resolver it asked" has "${out}" \
+  "The host could not look up deb.debian.org, download.proxmox.com and security.debian.org, asking 192.0.2.53 (/tmp/resolv.conf)."
+expect "... what to set" has "${out}" "Make its resolvers the gateway, then 1.1.1.1 (docs/08-proxmox.md §5)."
+expect "... and the rest goes on, installing nothing" bash -c '[[ "$1" == *"The rest goes on."* ]] && ! grep -q "^apt-get install" /tmp/calls' _ "${out}"
+touch /tmp/nodns/notfound
+out="$(nodns_apply)"; rc=$?
+rm -f /tmp/nodns/notfound
+expect "a repository answering 404: exit 0, no word of the resolvers" bash -c '[[ $1 -eq 0 && "$2" == *"404  Not Found"* &&
+  "$2" == *"apt-get update failed, so the host fetches no update"* && "$2" != *"could not look up"* ]]' _ "${rc}" "${out}"
+apt-get purge -y -qq unattended-upgrades >/dev/null 2>&1
+printf 'search home.arpa\n' >/tmp/resolv.conf
+: >/tmp/calls
+out="$(nodns_apply)"; rc=$?
+expect "unattended-upgrades to install: exit 1, nothing installed, saying so" bash -c '[[ $1 -eq 1 &&
+  "$2" == *"apt-get update failed: the sources above are as written, and nothing was installed."* ]] &&
+  ! grep -q "^apt-get install" /tmp/calls && ! dpkg-query -W unattended-upgrades >/dev/null 2>&1' _ "${rc}" "${out}"
+expect "... and no resolver named" has "${out}" "asking no resolver (/tmp/resolv.conf)."
 
 printf '\n%d passed, %d failed\n' "${passed}" "${failed}"
 (( failed == 0 ))

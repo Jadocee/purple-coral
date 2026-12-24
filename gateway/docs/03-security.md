@@ -1245,10 +1245,19 @@ A client older than OpenSSH 9.0 or PuTTY 0.78 is refused with
 `no matching key exchange method found`. Windows 10's own OpenSSH, 8.1, is one:
 install a newer OpenSSH for Windows, or use WSL's. A client of OpenSSH 10.6 or
 later still asks for the Ed25519 host key before the post-quantum one, and
-other clients know Ed25519 alone. To hold a host to its post-quantum key, add
-`HostKeyAlgorithms ^ssh-mldsa44-ed25519` to `~/.ssh/config` and trust the key
-`--keys` prints, below. `ssh-keygen -t mldsa44-ed25519` makes a post-quantum
-login key, which `ADMIN_SSH_KEYS` takes.
+other clients know Ed25519 alone. To hold a client to a host's post-quantum
+key:
+
+1. Add the key `--keys` prints, below, to `known_hosts`. In the other order,
+   ssh takes a host it knows by Ed25519 alone to have changed its key.
+2. Under the host's `Host` line in `~/.ssh/config`, add
+   `HostKeyAlgorithms ssh-mldsa44-ed25519`, with nothing before the name. A
+   `^` only puts the key first, so the client still takes Ed25519 from a host
+   that offers nothing else.
+
+From the Pi, `make proxmox-host` does both for the Proxmox host
+([08-proxmox.md](08-proxmox.md) §6). `ssh-keygen -t mldsa44-ed25519` makes a
+post-quantum login key, which `ADMIN_SSH_KEYS` takes.
 
 The step never locks its operator out. It writes the policy only while an
 account that can sudo holds a key the policy takes, in an `authorized_keys` only

@@ -7,7 +7,7 @@ STACK := ../tools/stack.sh .
         backup-push backup-verify check-tags cache-report schedule adguard adguard-filters vacuum-report smoke client-env \
         inventory inventory-baseline wan vm-env \
         ban unban decisions crowdsec crowdsec-enrol dmz bouncer clean invite authentik-password wg-easy-totp monitors \
-        failover handover reclaim failover-status standby-sync geo secret-files pg-upgrade renovate-key nametag nutrition wake ntfy \
+        failover handover reclaim failover-status standby-sync geo secret-files pg-upgrade renovate-key nametag nutrition wake proxmox-host ntfy \
         email aliases alias alias-burn test-mail
 
 help:
@@ -241,6 +241,12 @@ schedule: ## Install log rotation, pruning, the nightly backup and its off-box c
 
 wake: ## Wake the Proxmox host by its magic packet, unless it answers already (PROXMOX_MAC, docs/08-proxmox.md §14)
 	@sudo ./scripts/wake.sh
+
+# ARGS, the script's options, is read from the command line alone and reaches
+# it as typed, as NAME and NOTE do above.
+unexport ARGS
+proxmox-host: ## The Proxmox host's setup over SSH with ALERT_URL, then this account's ssh held to its post-quantum host key (CHECK=1 compares, ARGS='--gpu auto')
+	@./scripts/proxmox-ssh.sh $(if $(filter 1,$(CHECK)),--check) '$(call typed,ARGS)'
 
 decisions: ## List active CrowdSec bans
 	$(STACK) exec crowdsec cscli decisions list

@@ -7,7 +7,10 @@
 #   ssh root@<host> bash -s -- --check < gateway/scripts/proxmox-host.sh
 #
 # The gateway's ALERT_URL goes ahead of the script on the same stdin, never
-# in argv, where any process on either machine could read it:
+# in argv, where any process on either machine could read it. From the Pi's
+# gateway/, make proxmox-host sends it so from .env, then has the Pi's ssh
+# take this host's post-quantum host key alone (scripts/proxmox-ssh.sh). From
+# another machine, read waits, showing nothing, for the URL and Enter:
 #
 #   read -rs ALERT_URL
 #   { printf 'ALERT_URL=%q\n' "${ALERT_URL}"; cat gateway/scripts/proxmox-host.sh; } |
@@ -21,15 +24,17 @@
 #   there, 10.6 or later, for its post-quantum host key.
 # - unattended-upgrades for Debian's security suite, its point releases and
 #   the backports' OpenSSH. Proxmox's own packages stay an upgrade by hand, as
-#   one stops the guests.
+#   one stops the guests. A source apt cannot fetch stops a run with these to
+#   install before it installs anything, naming an archive the host could
+#   not look up and the resolvers it asked (docs/08-proxmox.md §5).
 # - The daily update job's notice of pending updates, which pveupdate sends
 #   by default only from a host with a subscription.
 # - With ALERT_URL, a webhook target that sends every notification there,
 #   the topic or path and any password kept in the secrets only root reads.
 #   Without it, a target written before stays as it is.
 # - The estate's SSH policy, with root's logins by key alone, written only
-#   while root's authorized_keys holds a key it takes, and taken back if
-#   sshd -t refuses it.
+#   while root's authorized_keys holds a key it takes beside the host's own,
+#   which Proxmox adds there for itself, and taken back if sshd -t refuses it.
 # - The estate's kernel settings, tools/kernel-hardening.conf, as
 #   /etc/sysctl.d/60-selfhost-hardening.conf, applied at once by
 #   systemd-sysctl, which applies the file at every boot. A setting the
@@ -117,6 +122,7 @@ BP_PIN=/etc/apt/preferences.d/selfhost-backports
 UUCONF=/etc/apt/apt.conf.d/52selfhost-unattended-upgrades
 DROPIN=/etc/ssh/sshd_config.d/00-selfhost.conf
 AUTH_KEYS=/root/.ssh/authorized_keys
+RESOLV=/etc/resolv.conf
 # tools/host-packages.txt's floor for OpenSSH, which tests/proxmox-host.sh
 # holds this to.
 SSH_FLOOR="1:10.6p2-1~bpo13+1"
@@ -356,11 +362,17 @@ LogLevel VERBOSE
 EOF
 }
 
-# The keys in root's authorized_keys that the policy takes.
+# The keys in root's authorized_keys that the policy takes, root's own on
+# this host aside: Proxmox adds it there for itself, and it logs in from
+# this host alone, so it is no way in for the operator.
 root_keys() {
-  local bits rest kind n=0
+  local bits fp rest kind f own="" n=0
   [[ -s "${AUTH_KEYS}" ]] || { echo 0; return; }
-  while read -r bits _ rest; do
+  for f in "${AUTH_KEYS%/*}"/id_*.pub; do
+    if [[ -e "${f}" ]]; then own+="$(ssh-keygen -l -f "${f}" 2>/dev/null | awk '{ print $2 }')"$'\n'; fi
+  done
+  while read -r bits fp rest; do
+    if grep -qxF -- "${fp}" <<<"${own}"; then continue; fi
     kind="${rest##*(}"; kind="${kind%)}"
     case "${kind}" in
       MLDSA44-ED25519 | ED25519 | ED25519-SK | ECDSA | ECDSA-SK) n=$((n + 1)) ;;
@@ -417,6 +429,9 @@ put_file() {
 }
 
 openssh_version() { dpkg-query -W -f='${Version}' openssh-server 2>/dev/null || true; }
+
+# Lines as one phrase: a, b and c.
+and_list() { paste -sd ',' | sed -E 's/,([^,]*)$/ and \1/; s/,/, /g'; }
 
 effective() { sshd -T 2>/dev/null | sed 's/^[^ ]*/\L&/'; }
 
@@ -1667,7 +1682,7 @@ if [[ "${mode}" == check ]]; then
   done
   grep -qxE 'permitrootlogin (prohibit-password|without-password)' <<<"${conf}" ||
     bad "sshd -T does not say permitrootlogin prohibit-password"
-  if (( $(root_keys) == 0 )); then bad "root's ${AUTH_KEYS} holds no key the policy takes, so nobody can log in over SSH"; fi
+  if (( $(root_keys) == 0 )); then bad "root's ${AUTH_KEYS} holds no key the policy takes beside the host's own, so nobody can log in over SSH"; fi
   (( failed == 0 )) && ok "SSH holds the estate's policy (sshd -T)"
   if in_container; then
     note "this host is a container, whose kernel is its machine's, so the estate's kernel settings are neither written nor read here"
@@ -1795,10 +1810,27 @@ if [[ -n "${firewall}" && "$(fw_state)" != "$(fw_wanted)" ]]; then
   changed=1
 fi
 
-apt-get update -qq || { echo "apt-get update failed: the sources above are as written, and nothing was installed." >&2; exit 1; }
 have="$(openssh_version)"
+install=0
 if ! grep -q 'ok installed' < <(dpkg-query -W -f='${Status}' unattended-upgrades 2>/dev/null) ||
    [[ -z "${have}" ]] || ! dpkg --compare-versions "${have}" ge "${SSH_FLOOR}"; then
+  install=1
+fi
+# Unless told otherwise, apt-get update exits 0 when a fetch fails, and the
+# install then finds no package. Its reasons are read in C's words, the same
+# on every host, and an archive it could not look up points at the resolvers.
+if ! out="$(LC_ALL=C apt-get update -qq --error-on=any 2>&1)"; then
+  printf '%s\n' "${out}" | sed 's/^/  /' >&2
+  lost="$(grep -oE "resolv(e|ing) '[^':]+" <<<"${out}" | cut -d"'" -f2 | sort -u | and_list || true)"
+  if [[ -n "${lost}" ]]; then
+    asks="$(awk '$1 == "nameserver" { print $2 }' "${RESOLV}" 2>/dev/null | and_list || true)"
+    echo "The host could not look up ${lost}, asking ${asks:-no resolver} (${RESOLV})." >&2
+    echo "Make its resolvers the gateway, then 1.1.1.1 (docs/08-proxmox.md §5). If they already are, ip route show default must name the router. Then run this again." >&2
+  fi
+  (( install == 0 )) || { echo "apt-get update failed: the sources above are as written, and nothing was installed." >&2; exit 1; }
+  echo "apt-get update failed, so the host fetches no update until it succeeds. The rest goes on." >&2
+fi
+if (( install )); then
   apt-get install -y -qq --no-install-recommends -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold \
     unattended-upgrades "${SSH_PACKAGES[@]}" >/dev/null
   have="$(openssh_version)"
@@ -1817,8 +1849,9 @@ fi
 policy="$(policy_text)"
 if ! same "${DROPIN}" "${policy}"; then
   if (( $(root_keys) == 0 )); then
-    echo "Root's ${AUTH_KEYS} holds no key the policy takes (ML-DSA-44, Ed25519, ECDSA or RSA of ${RSA_MIN} bits or more)," >&2
-    echo "so SSH stays as it is. From the admin machine: ssh-copy-id root@<host>, then run this again." >&2
+    echo "Root's ${AUTH_KEYS} holds no key the policy takes (ML-DSA-44, Ed25519, ECDSA or RSA of ${RSA_MIN} bits or more)" >&2
+    echo "beside the host's own, which logs in from here alone, so SSH stays as it is." >&2
+    echo "From the admin machine: ssh-copy-id root@<host>, then run this again." >&2
     exit 1
   fi
   backup=""
@@ -2007,6 +2040,7 @@ for k in "${PQ_KEY}" "${ED_KEY}"; do
   [[ -s "${k}.pub" ]] && printf '  %s\n' "$(cut -d' ' -f1,2 "${k}.pub")"
 done
 if pq_host_key; then
-  echo "To hold this host to the post-quantum one, put under its Host in ~/.ssh/config:"
-  echo "  HostKeyAlgorithms ^${PQ_ALG}"
+  echo "For ssh to take the post-quantum one alone, add it to known_hosts first, then put this under the host's Host line in ~/.ssh/config:"
+  echo "  HostKeyAlgorithms ${PQ_ALG}"
+  echo "From the Pi's gateway/, make proxmox-host does both (docs/08-proxmox.md §6)."
 fi

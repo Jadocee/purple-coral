@@ -47,18 +47,21 @@ root, and every later command as you could not read it.
 | `schedule` | yes | rotation, pruning, nightly backup, weekly drill, daily smoke test, CrowdSec's daily upkeep, the dashboard's CrowdSec and updates summaries, the off-box copy once `BACKUP_OFFBOX_REMOTE` and `BACKUP_AGE_RECIPIENT` are set, the standby sync once its account is in `.env`, the heartbeat once `HEARTBEAT_URL` is and the WireGuard geoblock's list once `GEO_ALLOW` is, its first list loaded at once ([03-security.md](03-security.md#geoblocking-wireguard)), and the Pi's weekly reboot at `WEEKLY_REBOOT` after the router's ([decisions.md](decisions.md), The Pi reboots once a week, after the router) |
 | `filters` | no | the default AdGuard blocklists, twenty of them, the topics `ADGUARD_BLOCK` names, and the rules for the robot vacuum, the television, the Meta Quest, the work network and the media VM. A reload applies all but the blocklists |
 | `email` | no | with `EMAIL_ALIAS_DOMAIN` set, keeps Cloudflare Email Routing to `.env`: routing on with subaddressing, `EMAIL_FORWARD_TO` a destination, the catch-all as `EMAIL_CATCH_ALL` says and an alias for each of the gateway's own addresses at the domain (`../tools/email-aliases.py`, and [Email aliases](#email-aliases)). With `EMAIL_SEND_FROM` set as well, Email Sending on for the domain with no copy kept, and each active member's address a destination, read from Authentik and never printed ([Password recovery by email](#password-recovery-by-email)). A refused token, or a problem it reports, fails the step. Cloudflare out of reach leaves everything as it was, for the next `make reload` |
+| `proxmox` | no | with `PROXMOX_HOST` set, on a terminal, offers the Proxmox host its own setup. `ssh-copy-id` puts this account's key on root there, an Ed25519 key made first where the account has none, then it runs what `make proxmox-host` runs ([08-proxmox.md](08-proxmox.md) §6). Last, so a host out of reach holds up nothing of the Pi's. `make reload` leaves it out |
 
 The `env` step reads the LAN from this host's default route: `LAN_IF`,
 `LAN_SUBNET`, `PI_LAN_IP` as the address the Pi has now, `ROUTER_IP` and
-`ADMIN_SUBNET` as the LAN's `.224/28`. It takes them only from an interface on
-a private /24, and on a terminal it shows them first. `TZ` becomes the host's
-zone unless that is UTC. Then, on a terminal, it asks for the values only you
-know: `DOMAIN`, `ACME_EMAIL`, `CF_DNS_API_TOKEN`, which is not shown as you type
-it, `WG_HOST` and `SECURITY_CONTACT`. Each is checked as `validate.sh` would
-check it, so a typo, a placeholder or a `WG_HOST` inside `DOMAIN` is asked
-again. Once all are set the install carries on. Enter leaves one for later, and
-without a terminal none is asked. The run then stops after `env` and names
-what is still to set: fill it in `.env`, and resume with
+`ADMIN_SUBNET` as the LAN's `.224/28`. It takes them only from an interface on a
+private /24, and on a terminal it shows them first. `TZ` becomes the host's zone
+unless that is UTC. Then, on a terminal, it asks for the values only you know:
+`DOMAIN`, `ACME_EMAIL`, `CF_DNS_API_TOKEN`, which is not shown as you type it,
+`WG_HOST` and `SECURITY_CONTACT`. Each is checked as `validate.sh` would check
+it, so a typo, a placeholder or a `WG_HOST` inside `DOMAIN` is asked again.
+After them it asks for `PROXMOX_HOST`, for a Proxmox host already installed: an
+address of its own on the LAN, outside `ADMIN_SUBNET`, which Enter leaves empty.
+Once the values only you know are set, the install carries on. Enter leaves one
+for later, and without a terminal none is asked. The run then stops after `env`
+and names what is still to set: fill it in `.env`, and resume with
 `./scripts/setup.sh --from env`, which asks on a terminal for any still unset.
 
 Your SSH public key goes in `ADMIN_SSH_KEYS`, ML-DSA-44 with Ed25519, Ed25519,
@@ -108,8 +111,9 @@ AdGuard's wizard first.
 `PROXMOX_HOST`, each `VM_*_HOST`, `DMZ_WEB_HOST` and `DMZ_API_HOST` empty,
 this Pi routes to, watches, tiles and names none of the host's guests, and
 `make validate` holds no VM's directory to it. Set each as it comes up and
-`make reload`. [08-proxmox.md](08-proxmox.md) §13 has the steps, and what
-waits until then.
+`make reload`. A host installed before the Pi can be named at the `env` step,
+and the `proxmox` step then sets it up. [08-proxmox.md](08-proxmox.md) §13
+has the steps, and what waits until then.
 
 Individual steps, when something needs redoing:
 
@@ -584,16 +588,16 @@ ssh <pi> 'cd /opt/selfhost/gateway && make vm-env VM=media' |
   ssh <vm> 'cd /opt/selfhost/media && make env-import'      # then make reload there, for each VM
 ```
 
-and run `scripts/proxmox-host.sh` again with it ([08-proxmox.md](08-proxmox.md)
-§9). Then, on each phone, install the ntfy app, add the server
-`https://ntfy.<domain>` with the user `reader` and `NTFY_READER_PASSWORD`, and
-subscribe to `alerts`, `household` or both. Away from home a phone reaches the
-Pi over the VPN alone, which connects by itself once the phone is set up as
-[02-networking.md](02-networking.md) says, under "Connecting by itself away
-from home". An iPhone is woken through
-`NTFY_UPSTREAM`, ntfy.sh by default, which is told a message's ID and a hash
-of its topic's URL, never its title or text. The app then fetches the message
-from the Pi itself. Android's app holds its own connection to the Pi instead.
+and run `make proxmox-host` again, which carries it to the Proxmox host
+([08-proxmox.md](08-proxmox.md) §9). Then, on each phone, install the ntfy app,
+add the server `https://ntfy.<domain>` with the user `reader` and
+`NTFY_READER_PASSWORD`, and subscribe to `alerts`, `household` or both. Away
+from home a phone reaches the Pi over the VPN alone, which connects by itself
+once the phone is set up as [02-networking.md](02-networking.md) says, under
+"Connecting by itself away from home". An iPhone is woken through
+`NTFY_UPSTREAM`, ntfy.sh by default, which is told a message's ID and a hash of
+its topic's URL, never its title or text. The app then fetches the message from
+the Pi itself. Android's app holds its own connection to the Pi instead.
 
 That installs `gateway-alert@.service` and puts `OnFailure=` on the nightly
 backup, the weekly restore drill and the daily smoke test. It does the same for
