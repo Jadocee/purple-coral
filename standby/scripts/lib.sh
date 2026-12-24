@@ -1,6 +1,11 @@
 # shellcheck shell=bash
 # Shared helpers for the host-side scripts. Sourced, never executed.
 
+# Debian gives /usr/sbin, where nft is, to root's PATH alone, in a login and
+# in a command ssh runs alike. Steps run as root find it through sudo's
+# secure_path, and the operator's checks find it here.
+case ":${PATH}:" in *:/usr/sbin:*) ;; *) PATH="${PATH}:/usr/sbin" ;; esac
+
 # .env is a Compose env file, not a shell script. Sourcing it would execute
 # anything it contains and would expand any doubled '$$' into a process ID, so
 # every script parses it literally through here.

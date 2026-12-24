@@ -50,7 +50,14 @@ In a Debian 13 test host with systemd 257 as PID 1, `schedule.sh` ran with
 
 Not run: a calendar timer at its time. On the VM.
 
-### Setup from nothing, as far as the test kernel allows (2026-12-14)
+### Setup from nothing, as far as the test kernel allows (2026-12-24)
+
+On 2026-12-24, each step ran as `estate` under the `PATH` OpenSSH's
+server gives an account but root on Debian, without `/usr/sbin`. With
+`scripts/lib.sh` as it was, preflight failed, "Missing: nft runuser", as
+it had on the real VM. With `/usr/sbin` added to that `PATH` there,
+preflight, validate and firewall passed from nothing, and `fresh` skipped
+the host step as below. The run of 2026-12-14 follows.
 
 By `tests/sandbox.sh fresh` (`../docs/sandbox.md`), in a new isolated box,
 Debian 13 with OpenSSH 10.6p2 from the backports and Podman 5.4.2, rootless,

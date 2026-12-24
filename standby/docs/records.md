@@ -175,7 +175,13 @@ In the personal VM's test host, with an `sb-` container, a schedule unit and the
 Not run: on the Zero. The rest of `setup.sh` after a purge, which the next
 entry gives as far as the sandbox ran it.
 
-### Setup from nothing, and after a purge (2026-12-14)
+### Setup from nothing, and after a purge (2026-12-24)
+
+On 2026-12-24, `fresh` ran preflight and validate from nothing, each as
+`estate` under the `PATH` OpenSSH's server gives an account but root on
+Debian, without `/usr/sbin`, once `scripts/lib.sh` added `/usr/sbin` to it.
+Both passed, preflight with no note of a missing tool. The runs of
+2026-12-14 follow.
 
 In sandbox boxes made fresh with `--isolated --images` (`../docs/sandbox.md`),
 on Debian 13 with OpenSSH 10.6p2 from the backports, Podman 5.4.2 and cgroup

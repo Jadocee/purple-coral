@@ -236,7 +236,12 @@ On the machine of the entry above.
 - Not run: on the Pi, a real handover or a reinstall through a real backup and
   restore. The purge under Podman is the next entry's.
 
-### A purge and setup from nothing (2026-12-14)
+### A purge and setup from nothing (2026-12-24)
+
+On 2026-12-24, `fresh` ran preflight and validate from nothing, each as `estate`
+under the `PATH` OpenSSH's server gives an account but root on Debian, without
+`/usr/sbin`, once `scripts/lib.sh` added `/usr/sbin` to it. Both passed,
+preflight with no note of a missing tool. The run of 2026-12-14 follows.
 
 By `tests/sandbox.sh fresh` (`../docs/sandbox.md`), in a new isolated box, on
 Debian 13 with OpenSSH 10.6p2 from the backports and Podman 5.4.2, with the

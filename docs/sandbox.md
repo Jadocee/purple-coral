@@ -22,7 +22,7 @@ as Podman inside one needs.
 | `tests/sandbox.sh build [--ca FILE]` | Builds the box image, `localhost/estate-sandbox:trixie`, with every Debian package `tools/host-packages.txt` names, OpenSSH from the backports through the source and pin `tools/host-packages.sh --sources` writes, and age built at its pin by `tools/go/Containerfile` in `/usr/local/bin`. A box starts where a host stands after its packages step. Beside that it holds what testing needs and no host does: ShellCheck at the pin CI's workflow installs, e2fsprogs' `chattr`, and age-keygen at age's pin, off `PATH` in `/usr/local/libexec/estate-sandbox`. The image it replaces goes, unless a box or a snapshot still runs it. `--ca` trusts FILE's certificate in the build, where a proxy on the way to Go's module proxy or PyPI signs its own |
 | `tests/sandbox.sh up HOST [--isolated] [--images] [--env FILE]...` | Makes HOST's box and starts it, or starts it again. The account `estate` has sudo with no password. Each `--env` file's values are set over the box's `.env`, in order |
 | `tests/sandbox.sh sync HOST` | Copies the working tree in again. A file gone from the tree is removed. The `.env`, and what the host's runs wrote, stay |
-| `tests/sandbox.sh run HOST [--root] CMD...` | Runs CMD in the box's checkout, as `estate` or as root |
+| `tests/sandbox.sh run HOST [--root] CMD...` | Runs CMD in the box's checkout, as `estate` or as root. `estate` gets the `PATH` OpenSSH's server gives an account but root on Debian, without `/usr/sbin`, as a command the Pi runs over SSH does |
 | `tests/sandbox.sh shell HOST [--root]` | Opens a shell there |
 | `tests/sandbox.sh pull HOST` | Pulls the images HOST's stacks run into this machine's store, for a box made with `--images`. It reads them from the box's `.env`, so the box must be up |
 | `tests/sandbox.sh snapshot HOST NAME` | Keeps the box as it stands, with its volumes |
@@ -81,6 +81,9 @@ given, and runs these, each a step with a line of its own:
    `tools/host-baseline.sh --check` and
    `tools/host-packages.sh --check`, then `make purge YES=1`, the host step
    again and the baseline's check again.
+
+A step run as `estate` gets the `PATH` the `run` row above gives it, so one
+that finds a tool on root's `PATH` alone fails here as it would on a host.
 
 The host step applies SSH's policy only once an account that can sudo holds a
 key, and leaves passwords on otherwise. So `fresh` makes a key for the run and
