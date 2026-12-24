@@ -1294,10 +1294,11 @@ a router:
                The routes, groups and Jellyfin's client are already there.
                make invite adds someone to the household (docs/01-install.md)
   5. Proxmox   optional, with PROXMOX_HOST set and its step run: the host's
-               upgrade and reboot, then TOTP for root@pam and its firewall
-               (docs/08-proxmox.md §6 to §8). Each VM the vms step
-               installed: its address reserved on the router for the MAC
-               that step printed (docs/05-router.md §1)
+               upgrade and reboot, then TOTP for root@pam. Its firewall,
+               which the step turns on from .env, proved from a phone
+               outside ADMIN_SUBNET (docs/08-proxmox.md §6 to §8). Each VM
+               the vms step installed: its address reserved on the router
+               for the MAC that step printed (docs/05-router.md §1)
   6. Standby   optional, and off while DNS_VIP and STANDBY_LAN_IP are empty.
                To turn it on: set both and make reload. Then build
                standby/ on a Pi Zero 2 W, put its AdGuard

@@ -7839,8 +7839,17 @@ browser and a code to scan (docs/08-proxmox.md).
   from an address the set would not admit.
 - **`--check` fails the alias gone or widened**, the change that silently
   readmits the whole LAN.
+- **`.env` holds the resolvers and the firewall too** (2026-12-24).
+  `make proxmox-host` passes both from it unless `ARGS` names its own, so a
+  host the Pi set up does not wait on a hand step with its web UI open to the
+  LAN, or its apt on the resolver DHCP gave it. The resolvers come first,
+  through Proxmox's own API, as apt and the test notification look names up.
 
-**What a naive change would break.** Writing `cluster.fw` whole drops the
+**What a naive change would break.** Turning the firewall on from `.env`
+without a question locks out an operator who reached the Pi from a LAN address
+outside `${ADMIN_SUBNET}`: the next login to the web UI or SSH from that machine
+is refused. So `make proxmox-host` asks first on a terminal, and without one
+leaves the firewall as it is. Writing `cluster.fw` whole drops the
 operator's own rules, groups and aliases: the script rewrites the option, the
 alias and the set alone. Comparing the file byte for byte rewrites it after
 every save from the web UI, which sorts it: the script compares what the three

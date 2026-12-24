@@ -54,15 +54,15 @@ Each step is a section below, and each ends in a state the next one needs.
 3. Install, at the machine's own screen (§3).
 4. From a machine in `${ADMIN_SUBNET}`, log in at `https://${PROXMOX_HOST}:8006`
    (§4).
-5. Set the time zone, the resolvers and the router's reservation (§5). The
-   bridge's VLAN awareness comes with step 6.
+5. Set the time zone and the router's reservation (§5). The resolvers and
+   the bridge's VLAN awareness come with step 6.
 6. Set `PROXMOX_HOST` in the Pi's `.env`. From its `gateway/`,
    `ssh-copy-id root@${PROXMOX_HOST}`, then `make proxmox-host`. The gateway's
    setup asks for the address and offers both, as its last step. Upgrade and
    reboot (§6).
 7. TOTP for `root@pam` (§7).
-8. The firewall, the same script given `--firewall`: the web UI and SSH to
-   `${ADMIN_SUBNET}` and the Pi alone (§8).
+8. The firewall, which step 6 turns on from the Pi's `.env`: prove that the
+   web UI and SSH answer `${ADMIN_SUBNET}` and the Pi alone (§8).
 9. Notifications, which step 6 has already set from `.env`'s `ALERT_URL`
    (§9), and the disks' warnings, which step 6 has set as well (§15).
 10. The LAN VMs, made and installed by `make proxmox-vm` from the Pi, which
@@ -298,7 +298,8 @@ puts your key there. The node's **System** pages show the same settings.
 
 **Time.** `timedatectl set-timezone ${TZ}`. Chrony already keeps the clock.
 
-**DNS.**
+**DNS.** `make proxmox-host` sets these from the Pi's `.env` before it fetches
+anything (§6):
 
 | Field | Value |
 |---|---|
@@ -306,6 +307,8 @@ puts your key there. The node's **System** pages show the same settings.
 | DNS server 1 | `${PI_LAN_IP}`, or `${DNS_VIP}` with failover on |
 | DNS server 2 | `1.1.1.1` |
 | DNS server 3 | empty |
+
+A run of the script without the Pi's `.env` sets them with `--dns`, or by hand:
 
 ```bash
 pvesh set /nodes/$(hostname)/dns --search home.arpa --dns1 ${PI_LAN_IP} --dns2 1.1.1.1
@@ -417,6 +420,16 @@ After a restart, it waits up to 15 minutes for the host to answer on a new
 boot, then checks it as `CHECK=1` does. A restart by `ssh root@ reboot`
 returns at once, and a check run then is cut off as the host shuts down.
 
+Unless `ARGS` names its own, the run takes the host's resolvers and firewall
+from `.env`:
+
+- `--dns` the gateway's address, `${PI_LAN_IP}`, or `${DNS_VIP}` with failover
+  on (§5).
+- `--firewall ${ADMIN_SUBNET},${PI_LAN_IP}` (§8).
+- Run over SSH from a LAN address outside `${ADMIN_SUBNET}`, it names that
+  machine, which the firewall would refuse, and asks first on a terminal.
+  Without one, it leaves the firewall as it is.
+
 When ssh fails before the script runs, `make proxmox-host` says why: a host
 that does not answer, one whose key your account refuses, or one that refuses
 your key ([failure-modes.md](failure-modes.md#the-proxmox-host)). A machine
@@ -468,8 +481,11 @@ Each run changes only what differs. It:
    card. It refuses, with nothing changed, while the IOMMU is off or another
    device shares the card's IOMMU group. A run without `--gpu` leaves a card
    handed over before as it is (media/docs/01-proxmox.md §3).
-8. With `--firewall`, turns the host's firewall on (§8). A run without it
-   leaves the firewall as it is.
+8. With `--firewall`, turns the host's firewall on (§8). With
+   `--dns <address>`, sets the host's resolvers as §5 gives them, before
+   anything else and through Proxmox's own API. It refuses, with nothing
+   changed, anything but an IPv4 address other than the host's own. A run
+   without either option leaves what it sets as it is.
 9. Puts every core on the `schedutil` governor in place of Proxmox's
    `performance` (§14).
 10. With `--quiet-hours <DOMAIN>`, has the host sleep through the quiet hours
@@ -591,13 +607,14 @@ unless an alias named `local_network` says otherwise. So:
 
 1. **Prepare.** Work from a machine in `${ADMIN_SUBNET}`. Keep the host's own
    screen and keyboard within reach until step 3 passes.
-2. **Turn it on**, from the checkout's `gateway/`:
+2. **Turn it on.** `make proxmox-host` does, from the Pi's `.env` (§6). From
+   a machine without that `.env`, in the checkout's `gateway/`:
 
    ```bash
    ssh root@${PROXMOX_HOST} bash -s -- --firewall ${ADMIN_SUBNET},${PI_LAN_IP} < scripts/proxmox-host.sh
    ```
 
-   It writes `/etc/pve/firewall/cluster.fw`, keeping whatever else the file
+   Either writes `/etc/pve/firewall/cluster.fw`, keeping whatever else the file
    holds, and `pve-firewall` applies it within 10 seconds:
    - **The alias** `local_network` is `${PROXMOX_HOST}/32`, the host alone.
      This replaces the LAN-wide value Proxmox computes, as its documentation

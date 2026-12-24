@@ -2002,7 +2002,7 @@ once, and recheck them after any router firmware update or Omada re-adoption.
 |---|---|---|
 | Edge router | one forward, one advertised resolver, VLAN `${DMZ_VLAN_ID}` switched and never routed, the static route to the DMZ and the management lock-down | [05-router.md](05-router.md) §9's checklist and §10's re-checks |
 | Access points | bridge mode with DHCP, DNS relay, UPnP and VPN off, plus a new passphrase whenever one is shared | [06-segments.md](06-segments.md) §3.2 |
-| Proxmox host | its firewall and its resolvers | [08-proxmox.md](08-proxmox.md) §5 and §8 |
+| Proxmox host | the second factor for `root@pam` | [08-proxmox.md](08-proxmox.md) §7 |
 | Cloudflare | `${WG_HOST}` DNS-only, no address records in `${DOMAIN}` and two scoped tokens. With the email aliases, a third token and the mailbox's link opened. With password recovery, a fourth token and each member's link opened while the account is on Workers Free | [Post-install](#post-install) steps 5 and 6, [Email aliases](#email-aliases) and [Password recovery by email](#password-recovery-by-email) |
 | healthchecks.io | one check for the Pi and one for the standby | [Being told when the Pi goes quiet](#being-told-when-the-pi-goes-quiet) |
 | Off-box storage | a key that can write but not delete, versioning and the rule for incomplete uploads | [Copying it off the device](#copying-it-off-the-device) |

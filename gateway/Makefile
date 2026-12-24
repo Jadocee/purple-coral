@@ -246,7 +246,7 @@ wake: ## Wake the Proxmox host by its magic packet, unless it answers already (P
 # alone, so a variable the shell exports neither restarts the host nor adds an
 # option. ARGS reaches the script as typed, as NAME and NOTE do above.
 unexport ARGS REBOOT
-proxmox-host: ## The Proxmox host's setup over SSH with ALERT_URL, then this account's ssh held to its post-quantum host key (CHECK=1 compares, ARGS='--gpu auto', REBOOT=1 restarts the host, waits for it and checks it)
+proxmox-host: ## The Proxmox host's setup over SSH with ALERT_URL, its resolvers and its firewall from .env, then this account's ssh held to its post-quantum host key (CHECK=1 compares, ARGS='--gpu auto', REBOOT=1 restarts the host, waits for it and checks it)
 	@./scripts/proxmox-ssh.sh $(if $(filter 1,$(call typed,REBOOT)),--reboot) $(if $(filter 1,$(CHECK)),--check) '$(call typed,ARGS)'
 
 # VM is read from the command line alone here, as ARGS is above.

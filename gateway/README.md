@@ -374,8 +374,8 @@ matches the resolved address.
 │   ├── hardware-summary.sh   the Pi's temperature over the last day and its throttling, every 2 minutes, for the dashboard's Hardware group
 │   ├── updates-summary.sh    every checkout's pins with a release 3 days old, every 6 hours, for the dashboard's Updates group
 │   ├── renovate-key.sh       the key this Pi reads the Renovate VM's state with, for the dashboard
-│   ├── proxmox-host.sh       the Proxmox host's repositories, OpenSSH, updates, kernel settings, SSH policy, VLAN-aware bridge and firewall, sent over SSH
-│   ├── proxmox-ssh.sh        make proxmox-host: proxmox-host.sh sent with .env's ALERT_URL, this account's ssh held to the host's post-quantum key, and the restart a run needs
+│   ├── proxmox-host.sh       the Proxmox host's resolvers, repositories, OpenSSH, updates, kernel settings, SSH policy, VLAN-aware bridge and firewall, sent over SSH
+│   ├── proxmox-ssh.sh        make proxmox-host: proxmox-host.sh sent with .env's ALERT_URL, resolvers and firewall, this account's ssh held to the host's post-quantum key, and the restart a run needs
 │   ├── ssh-hold.sh           sourced: an account's ssh held to one host's post-quantum key alone, proven by a fresh login
 │   ├── proxmox-vm.sh         a LAN VM made on the Proxmox host from Debian's cloud image, sent over SSH. --survey prints the host's bridge, VMs, cards and disks, --remove removes a build that did not finish, and --wipe a free disk's signatures
 │   ├── vm-install.sh         make proxmox-vm and setup's vms step: each LAN VM made and installed from the Pi, its host firewall rendered here

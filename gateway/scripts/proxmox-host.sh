@@ -18,6 +18,11 @@
 #     ssh root@<host> bash -s
 #
 # Each run changes only what differs from this, and --check compares alone:
+# - With --dns <address>, the host's resolvers as docs/08-proxmox.md §5 gives
+#   them, set first, through Proxmox's own API: that address, the gateway's,
+#   then 1.1.1.1 while it does not answer, searching home.arpa. Refused, with
+#   nothing changed, for anything but an IPv4 address other than the host's.
+#   A run without it leaves them as they are.
 # - Proxmox's enterprise repositories off, as they refuse a host without a
 #   subscription, and its no-subscription repository on.
 # - Debian's trixie-backports as a source, pinned at 990 to OpenSSH alone, as
@@ -97,15 +102,16 @@
 set -euo pipefail
 
 usage() {
-  echo "usage: proxmox-host.sh [--check] [--gpu <address> | auto] [--firewall <address or CIDR>[,...]]" >&2
+  echo "usage: proxmox-host.sh [--check] [--dns <address>] [--gpu <address> | auto] [--firewall <address or CIDR>[,...]]" >&2
   echo "                       [--quiet-hours <domain> | off] [--sleep poweroff | suspend] [--radios on | off]" >&2
   echo "                       [--hdd /dev/disk/by-id/<disk> | auto]" >&2
   exit 2
 }
-mode=apply gpu="" firewall="" quiet="" sleep_mode="" radios="" hdd=""
+mode=apply dns="" gpu="" firewall="" quiet="" sleep_mode="" radios="" hdd=""
 while (( $# )); do
   case "$1" in
     --check) mode=check; shift ;;
+    --dns) [[ $# -ge 2 && -n "$2" ]] || usage; dns="$2"; shift 2 ;;
     --gpu) [[ $# -ge 2 && -n "$2" ]] || usage; gpu="$2"; shift 2 ;;
     --firewall) [[ $# -ge 2 && -n "$2" ]] || usage; firewall="$2"; shift 2 ;;
     --quiet-hours) [[ $# -ge 2 && -n "$2" ]] || usage; quiet="$2"; shift 2 ;;
@@ -580,6 +586,29 @@ fw_plan() {
       "next login. Run it from a machine in ADMIN_SUBNET."
   fi
   return 0
+}
+
+# --- the host's resolvers -----------------------------------------------------
+DNS_SEARCH=home.arpa
+DNS_FALLBACK=1.1.1.1
+
+# resolv.conf as Proxmox reads it, a line each: the last search or domain
+# line's first domain, then every resolver in order (PVE/INotify.pm).
+dns_state() {
+  { cat "${RESOLV}" 2>/dev/null || true; } | awk '
+    $1 == "search" || $1 == "domain" { s = $2 }
+    $1 == "nameserver" { ns[++n] = $2 }
+    END { print "search " s; for (i = 1; i <= n; i++) print "nameserver " ns[i] }'
+}
+dns_wanted() { printf 'search %s\nnameserver %s\nnameserver %s\n' "${DNS_SEARCH}" "${dns}" "${DNS_FALLBACK}"; }
+
+dns_check() {
+  [[ -n "${dns}" ]] || return 0
+  if [[ "$(dns_state)" == "$(dns_wanted)" ]]; then
+    ok "the host asks ${dns} for names, then ${DNS_FALLBACK}, searching ${DNS_SEARCH}"
+  else
+    bad "${RESOLV} does not ask ${dns}, then ${DNS_FALLBACK} alone, searching ${DNS_SEARCH}: run this script with --dns ${dns}"
+  fi
 }
 
 # What cluster.fw says of the three things --firewall sets, a line each,
@@ -1776,6 +1805,10 @@ if [[ -n "${firewall}" ]]; then
   node_named || refuse "${node_why^}."
   fw_plan
 fi
+if [[ -n "${dns}" ]]; then
+  { ip4_ok "${dns}" && [[ "${dns}" != */* ]]; } || refuse "'${dns}' is no IPv4 address. --dns takes the gateway's."
+  [[ "${dns}" != "${host_ip}" ]] || refuse "${dns} is this host's own address, which answers no lookup. --dns takes the gateway's."
+fi
 if [[ "${mode}" == apply && "${radios_wanted}" == off ]] && ! in_container; then
   up_now="$(wifi_up | paste -sd ',' | sed 's/,/, /g')"
   [[ -z "${up_now}" ]] ||
@@ -1854,6 +1887,7 @@ if [[ "${mode}" == check ]]; then
   else
     bad "${node_why}"
   fi
+  dns_check
   kvm_check
   bridge_check
   gpu_check
@@ -1875,6 +1909,17 @@ fi
 
 # --- apply -------------------------------------------------------------------
 changed=0
+# First, as everything after may look a name up: apt, and the test
+# notification, whose ntfy only the gateway's rewrite names.
+if [[ -n "${dns}" && "$(dns_state)" != "$(dns_wanted)" ]]; then
+  if ! out="$(pvesh set "/nodes/$(hostname)/dns" --search "${DNS_SEARCH}" --dns1 "${dns}" --dns2 "${DNS_FALLBACK}" 2>&1)"; then
+    printf '%s\n' "Proxmox did not take the resolvers, and nothing was changed. pvesh said:" >&2
+    printf '%s\n' "${out}" | sed 's/^/  /' >&2
+    exit 1
+  fi
+  echo "The host asks ${dns} for names, then ${DNS_FALLBACK} while it does not answer, searching ${DNS_SEARCH}."
+  changed=1
+fi
 for f in $(enterprise_on | sort -u); do
   if [[ "${f}" == *.sources ]]; then
     tmp="$(mktemp "${f}.XXXXXX")"
@@ -1960,7 +2005,7 @@ if ! out="$(LC_ALL=C apt-get update -qq --error-on=any 2>&1)"; then
   if [[ -n "${lost}" ]]; then
     asks="$(awk '$1 == "nameserver" { print $2 }' "${RESOLV}" 2>/dev/null | and_list || true)"
     echo "The host could not look up ${lost}, asking ${asks:-no resolver} (${RESOLV})." >&2
-    echo "Make its resolvers the gateway, then 1.1.1.1 (docs/08-proxmox.md §5). If they already are, ip route show default must name the router. Then run this again." >&2
+    echo "Make its resolvers the gateway, then 1.1.1.1 (docs/08-proxmox.md §5): make proxmox-host on the Pi sets them, as --dns does. If they already are, ip route show default must name the router. Then run this again." >&2
   fi
   (( install == 0 )) || { echo "apt-get update failed: the sources above are as written, and nothing was installed." >&2; exit 1; }
   echo "apt-get update failed, so the host fetches no update until it succeeds. The rest goes on." >&2

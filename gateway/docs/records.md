@@ -1356,8 +1356,9 @@ dressed as a fresh Proxmox VE 9 host, its enterprise repositories on, trixie's
 OpenSSH running, root's `authorized_keys` a link into `/etc/pve` holding
 Proxmox's own key for root and the node's name its address in `/etc/hosts`. Then
 an account of the Pi's ran `make proxmox-host` and the gateway setup's `env` and
-`proxmox` steps against it: 373 of 373. Earlier the same day, before `vmbr0`
-was made VLAN-aware, 364 of 364, before the check for `/dev/kvm`, 359 of 359,
+`proxmox` steps against it: 398 of 398. Earlier the same day, before the
+resolvers and the firewall came from `.env`, 373 of 373, before `vmbr0` was
+made VLAN-aware, 364 of 364, before the check for `/dev/kvm`, 359 of 359,
 before a restart still due was offered again, 357
 of 357, before the restart and ssh's failures told apart, 344 of 344, before
 those steps, 289 of 289, and before Proxmox's own key was set aside, 288 of 288.
@@ -1386,6 +1387,20 @@ on 2026-12-14, before the quiet hours' new holds and the refusal below,
   `--check` passed. A second run reloaded nothing. A stanza saying
   `bridge-vlan-aware no` on a bridge still aware failed `--check` as aware
   until the next boot alone, and a run set it to `yes` in place.
+- `--dns 192.0.2.2`, through a stand-in `pvesh` that writes `resolv.conf` as
+  Proxmox VE 9's API does (`update_etc_resolv_conf` in pve-common's
+  `INotify.pm`): `home.arpa` searched, the gateway then `1.1.1.1`, and the
+  `options` line kept. A second run asked Proxmox nothing. `--check --dns`
+  failed the resolvers before, naming the command, and passed after. The host's
+  own address, a network and a refusal from Proxmox each exited 1, leaving
+  `resolv.conf` as it was.
+- `make proxmox-host`, its `.env` holding `PI_LAN_IP`, `ADMIN_SUBNET` and
+  `LAN_SUBNET`, set those resolvers and turned the firewall on for
+  `ADMIN_SUBNET` and the Pi, and `CHECK=1` compared both. With failover on,
+  `DNS_VIP` came first. Reached from a LAN address outside `ADMIN_SUBNET`, with
+  no terminal, it named that machine and left the firewall as it was, and from
+  inside it asked nothing. `ARGS` naming both took its own, and with
+  `ADMIN_SUBNET` empty the run said so and left the firewall alone.
 - trixie's apt 3.0.4, with no network, exited 0 from `apt-get update` and 100
   with `--error-on=any`, each failed fetch an `E:` line with the host it could
   not resolve. With a stand-in answering so, a run with every package in

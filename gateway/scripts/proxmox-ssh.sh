@@ -8,9 +8,14 @@
 #   scripts/proxmox-ssh.sh --reboot
 #
 # The script travels to root over SSH, on stdin, with ALERT_URL and FROM_PI=1
-# ahead of it, so neither machine's process list shows the URL. Each argument
-# is split at its spaces into the script's options. After a run, the ssh of
-# the account that ran this takes the host's post-quantum host key, ML-DSA-44
+# ahead of it, so neither machine's process list shows the URL. Each argument is
+# split at its spaces into the script's options. Unless they name their own, the
+# host's resolvers and firewall follow .env: --dns the gateway's address,
+# DNS_VIP with failover on, and --firewall ADMIN_SUBNET and this Pi
+# (docs/08-proxmox.md §5 and §8). Run over SSH from a LAN address outside
+# ADMIN_SUBNET, the machine the firewall would refuse, it asks first on a
+# terminal, and without one leaves the firewall as it is. After a run, the ssh
+# of the account that ran this takes the host's post-quantum host key, ML-DSA-44
 # with Ed25519, and no other: the key the run printed, over a session
 # known_hosts already vouched for, held by scripts/ssh-hold.sh. With --check,
 # the host compares alone, and this side notes whether the account is held.
@@ -55,6 +60,46 @@ done
 if (( reboot )) && (( ${#opts[@]} > 1 )); then
   echo "--reboot, REBOOT=1, takes no other option: it restarts the host, waits for it and checks it." >&2
   exit 2
+fi
+
+named() { local o; for o in "${opts[@]}"; do [[ "${o}" == "$1" ]] && return 0; done; return 1; }
+in_net() {
+  python3 -I -c 'import ipaddress, sys
+sys.exit(0 if ipaddress.ip_address(sys.argv[1]) in ipaddress.ip_network(sys.argv[2], strict=False) else 1)' \
+    "$1" "$2" 2>/dev/null
+}
+
+# Whether this run turns the firewall on as .env says: not from a LAN address
+# outside ADMIN_SUBNET, which it would refuse, unless the operator says so.
+firewall_ok() {
+  local client="${SSH_CONNECTION:-}" answer=""
+  client="${client%% *}"
+  [[ -n "${client}" && -n "${lan}" && "${client}" != "${pi}" ]] || return 0
+  in_net "${client}" "${lan}" || return 0
+  in_net "${client}" "${admin}" && return 0
+  echo "You reach this Pi from ${client}, outside ADMIN_SUBNET, ${admin}. With the host's firewall on, its web UI"
+  echo "and SSH refuse that machine, as pve.<domain> does already. Reserve it an address in ADMIN_SUBNET on"
+  echo "the router (docs/01-install.md, Bring-up), and this Pi keeps its way in meanwhile."
+  if [[ -t 0 && -t 1 ]]; then
+    read -r -p "Turn the host's firewall on all the same? [y/N] " answer || answer=""
+    [[ "${answer,,}" == y* ]] && return 0
+  fi
+  echo "The host's firewall is left as it is."
+  return 1
+}
+
+if (( ! reboot )); then
+  pi="$(env_value PI_LAN_IP)" admin="$(env_value ADMIN_SUBNET)" lan="$(env_value LAN_SUBNET)"
+  resolver="${pi}"
+  [[ -z "$(env_value DNS_VIP)" || -z "$(env_value STANDBY_LAN_IP)" ]] || resolver="$(env_value DNS_VIP)"
+  if ! named --dns && [[ -n "${resolver}" ]]; then opts+=(--dns "${resolver}"); fi
+  if named --firewall; then
+    :
+  elif [[ -z "${admin}" || -z "${pi}" ]]; then
+    echo "ADMIN_SUBNET or PI_LAN_IP is empty in .env, so the host's firewall is left as it is."
+  elif (( check )) || firewall_ok; then
+    opts+=(--firewall "${admin},${pi}")
+  fi
 fi
 
 work="$(mktemp -d)"
