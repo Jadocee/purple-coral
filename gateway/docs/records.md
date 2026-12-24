@@ -1349,15 +1349,16 @@ dressed as a fresh Proxmox VE 9 host, its enterprise repositories on, trixie's
 OpenSSH running, root's `authorized_keys` a link into `/etc/pve` holding
 Proxmox's own key for root and the node's name its address in `/etc/hosts`. Then
 an account of the Pi's ran `make proxmox-host` and the gateway setup's `env` and
-`proxmox` steps against it: 359 of 359. Earlier the same day, before a restart
-still due was offered again, 357 of 357, before the restart and ssh's failures
-told apart, 344 of 344, before those steps, 289 of 289, and before Proxmox's own
-key was set aside, 288 of 288. On 2026-12-22, before a fetch apt could not make
-stopped the install, 281 of 281, and earlier that day, before the disks were
-watched, 249 of 249. On 2026-12-15, before `ALERT_URL` could carry a user part,
-240 of 240. Earlier that day, before `--hdd`, 215 of 215, and before
-`--gpu auto`, 210 of 210, and on 2026-12-14, before the quiet hours' new holds
-and the refusal below, 201 of 201.
+`proxmox` steps against it: 364 of 364. Earlier the same day, before the check
+for `/dev/kvm`, 359 of 359, before a restart still due was offered again, 357
+of 357, before the restart and ssh's failures told apart, 344 of 344, before
+those steps, 289 of 289, and before Proxmox's own key was set aside, 288 of 288.
+On 2026-12-22, before a fetch apt could not make stopped the install, 281 of
+281, and earlier that day, before the disks were watched, 249 of 249. On
+2026-12-15, before `ALERT_URL` could carry a user part, 240 of 240. Earlier
+that day, before `--hdd`, 215 of 215, and before `--gpu auto`, 210 of 210, and
+on 2026-12-14, before the quiet hours' new holds and the refusal below,
+201 of 201.
 
 - Proxmox's own key for root, RSA of 4096 bits, alone in `authorized_keys`, as
   a fresh host holds it: the first run exited 1 naming `ssh-copy-id`, said the
@@ -1365,6 +1366,9 @@ and the refusal below, 201 of 201.
   run alone on the same file, took that key, so a run over a password wrote
   the policy with no key of the operator's in place. With the operator's key
   gone and the host's own left, `--check` failed, saying nobody can log in.
+- With AMD's processor listing `svm_lock` but no `svm`, and no `/dev/kvm`,
+  `--check` failed, naming SVM Mode and docs/08-proxmox.md §2. A run said the
+  same as it ended, and exited 0. With the node made, `--check` passed it.
 - trixie's apt 3.0.4, with no network, exited 0 from `apt-get update` and 100
   with `--error-on=any`, each failed fetch an `E:` line with the host it could
   not resolve. With a stand-in answering so, a run with every package in
@@ -1469,10 +1473,15 @@ and the refusal below, 201 of 201.
   key, another post-quantum key already in `known_hosts`, no `.env` and an
   empty `PROXMOX_HOST` each exited 1, naming the cause, with nothing changed.
 - Under `--dry-run`, the gateway setup's `proxmox` step said what it would
-  offer. It skipped off a terminal and on `n`. On Enter, `ssh-copy-id` found
-  the account's key on root, and the step ran as `make proxmox-host` does and
-  held the account. With the key gone from root, which refused passwords, it
-  exited 1, saying where to add it. An empty `PROXMOX_HOST` skipped it.
+  offer. It skipped off a terminal and on `n`. On Enter, root took the
+  account's key already, so `ssh-copy-id` did not run and warned of nothing.
+  The step ran as `make proxmox-host` does and held the account. With the key
+  gone from root, which refused passwords, it exited 1, saying where to add
+  it. An empty `PROXMOX_HOST` skipped it. A first run of this round failed
+  the next two checks: the logins refused there, one more than before, put
+  127.0.0.1 past the threshold of sshd's `PerSourcePenalties`, which then
+  refused it for a while. The test now waits for a login to pass, as the Pi
+  would.
 - The `env` step asked for `PROXMOX_HOST` after the operator's values. It
   refused the Pi's address, one off the LAN, a VM's, one in `ADMIN_SUBNET`
   and one with a leading zero, then wrote the next, `.env` still at 600. Enter
@@ -1604,31 +1613,33 @@ and the refusal below, 201 of 201.
   The files follow Proxmox's own writer (proxmox-section-config), which
   writes each property as a tab, its name and its value, in order of name.
 
-### The LAN VMs' script (2026-12-15)
+### The LAN VMs' script (2026-12-24)
 
 `tests/proxmox-vm.sh` ran `scripts/proxmox-vm.sh` against stand-ins for `qm`,
 `pvesh` and `pvesm` that booted the pinned cloud image,
-debian-13-generic-amd64-20261209-2687, under QEMU on q35 with OVMF and Secure
-Boot's keys enrolled, but for the media VM with its card: 184 of 184. On
-2026-12-24, `--quick` alone, 86 of 86, with a stand-in `ip` showing `vmbr0`.
-`--survey` printed each VM by its ID, name, state and MAC, each display
-card's first function with its maker, driver and boot flag, each whole disk
-once by its first name under `/dev/disk/by-id` with the VM that has it, the
-host's own or free, and whether storage `hdd` is there. A VM whose disk path
-resolves to nothing, which stopped the survey before, was passed over.
-An address given without its prefix took the /24 of `vmbr0`'s address on its
-network, though a /32 came first, and the kernel's route's with a /32 alone.
-A /32 alone with no route, or `vmbr0` on another network, was refused,
+debian-13-generic-amd64-20261217-2695, under QEMU on q35 with OVMF and Secure
+Boot's keys enrolled, but for the media VM with its card: 237 of 237, and
+`--quick` alone, 110 of 110. Earlier the same day, before builds that did not
+finish and hosts without KVM, `--quick` alone, 86 of 86, with a stand-in `ip`
+showing `vmbr0`. On 2026-12-15, on the image's 20261209-2687, 184 of 184,
+after a first run failed one check, which still expected the size refusal's
+earlier wording. Earlier that day, before the apps VM's data disk, 157 of 157,
+and before the boot without the library disk, 153 of 153. On 2026-12-12,
+before `--gpu auto`, 148 of 148.
+
+`--survey` printed whether the host can start a VM and has storage `hdd`. It
+printed each VM by its ID, name, state and MAC, marking a build that did not
+finish. Each display card's first function came with its maker, driver and
+boot flag. Each whole disk came once, by its first name under
+`/dev/disk/by-id`, with the VM that has it, the host's own or free. A VM whose
+disk path resolves to nothing, which stopped the survey before, was passed
+over. An address given without its prefix took the /24 of `vmbr0`'s address
+on its network, though a /32 came first, and the kernel's route's with a /32
+alone. A /32 alone with no route, or `vmbr0` on another network, was refused,
 naming what `vmbr0` holds and the fix. A library disk named under
 `/dev/disk/by-id` that no disk has was refused, listing the host's whole
 disks by their names there, and the kernel's name for one gave its name
-there. A first
-run failed one check, which still expected the size refusal's earlier wording.
-Earlier on 2026-12-15, before the apps VM's data disk, 157 of 157, and before
-the boot without the library disk, 153 of 153. On 2026-12-12, before
-`--gpu auto`, 148 of 148. By Debian's manifests, the image differs from
-20261208-2686 in dbus 1.16.6 and glibc's 2.41-12+deb13u6 alone, its kernel the
-same.
+there.
 
 - Refused before anything was touched: an unknown VM, root as the operator,
   `--convert` for the media VM, an address past 255, a /31, a default route
@@ -1636,6 +1647,18 @@ same.
   host's own. Refused on the host, with no VM made and nothing left to import: a
   VM already called apps, an address that answers ping, a ping that cannot run
   and an image whose SHA-512 is not the pin's.
+- A host without `/dev/kvm`, AMD's processor listing `svm_lock` but no `svm`:
+  the build was refused before anything was touched, naming SVM Mode and
+  docs/08-proxmox.md §2, and `--survey` printed the same. With `svm` listed
+  it named `kvm_amd` instead. Intel's processor named its own setting without
+  `vmx` and `kvm_intel` with it. Another maker's named the firmware's
+  virtualisation.
+- `--survey` marked a VM whose `cicustom` named the build's snippets as a
+  build that did not finish. It marked neither a VM made whole nor one naming
+  snippets of its own. `--remove` refused both of those, an ID no VM has, no
+  ID at all and a VM holding a volume on storage `hdd`, which it named. It
+  changed nothing. Running, the build that did not finish was stopped, then
+  removed with its snippets, another snippet kept.
 - `--render`: cloud-init's schema took the user data and the network config. One
   account, in sudo alone and with a password, no default user, root's hash of
   the other password shown, passwords off for SSH, OpenSSH from trixie-backports
@@ -1691,9 +1714,9 @@ same.
   nothing, mounted both and started the account's manager, the image layer and
   the newest archive still there.
 - A first boot that never reached Debian's mirror: the VM powered itself off,
-  and the script exited 1, naming the log to read and how to start again. It
-  left the VM stopped with its drive and snippets, Start at boot off, and showed
-  no password.
+  and the script exited 1, naming the log to read and `--remove` to start
+  again. It left the VM stopped with its drive and snippets and Start at boot
+  off, and showed no password.
 - The media VM with NVIDIA's card at `01:00`, found by `--gpu auto`, and a
   library disk of 20 GiB, the card a stand-in in the host's config alone: VM 102
   was made in 5 minutes as media/docs/01-proxmox.md sizes it, with EFI and no
@@ -1710,20 +1733,30 @@ same.
   with other work, failed there: the old boot's sshd answered the wait, and the
   login after it met the shutdown. The test now waits for a login to another
   boot ID.
+- After those builds, `--survey` marked the personal VM's, left by the first
+  boot above, as a build that did not finish, and not the media VM. `--remove`
+  refused the media VM and removed the personal VM's build with its snippets.
+  The Renovate VM, its size read as `1 core`, met a first start refused as
+  `qm` refuses one without KVM. It showed `qm`'s reason, was removed with its
+  snippets as nothing was on it, and showed no password.
 - Not run: on a Proxmox host (docs/gaps.md, item 56), or with a card passed
   through.
 
 ### The LAN VMs made and installed from the Pi (2026-12-24)
 
 `tests/vm-install.sh` ran `make proxmox-vm` and the gateway setup's `vms` step
-as an account of the Pi's in a Debian 13 container: 55 of 55. A stand-in
-Proxmox host answered root's SSH with stand-ins for `qm`, `pvesm` and
-`pve-firewall`. Four stand-in VMs answered the operator's, each an sshd in a
-mount namespace of its own offering ML-DSA-44 and Ed25519 host keys. The
+as an account of the Pi's in a Debian 13 container: 68 of 68. Earlier the
+same day, before builds that did not finish and hosts without KVM, 55 of 55.
+A stand-in Proxmox host answered root's SSH with stand-ins for `qm`, `pvesm`
+and `pve-firewall`. Four stand-in VMs answered the operator's, each an sshd in
+a mount namespace of its own offering ML-DSA-44 and Ed25519 host keys. The
 host's `proxmox-vm.sh` printed what the real script prints and made nothing.
 Each VM's `make setup` asked its questions through sudo, or sudo-rs on the
 personal VM.
 
+- A host that could start no VM stopped the run before any question. It said
+  why and that `make proxmox-host CHECK=1` passes once it can, and made
+  nothing.
 - The media VM, offered and made: the library disk listed among the free
   disks, the host's own left out, and the plan said back before anything
   changed. The card went to `vfio-pci` and the host restarted first. The
@@ -1757,6 +1790,12 @@ personal VM.
   admitting every source, appended to that VM's own `proxmox-firewall.sh`,
   never reached the host, as the Pi printed the file from its own checkout.
   The apps VM's file was unchanged, its devices offered as the default.
+- The apps VM's build left unfinished: named and declined, it was left as it
+  was and nothing was done. Offered with no VM named, it was removed by
+  `proxmox-vm.sh --remove`, then storage `hdd` was made, with no restart, on
+  the one free disk the media VM's library did not hold. Then the VM was
+  made, in that order. The plan said both, and the VMs made whole were left
+  to their own runs.
 - `vm-drive.py` against a closed port showed ssh's own error and its 255.
 - The `vms` step: a dry run said what it would offer, off a terminal and with
   no host it left the VMs, and a host taking no key of the account's was left
@@ -1767,7 +1806,10 @@ personal VM.
   through the whole model, which needs secrets only the VM holds, so the Pi
   gives those placeholders. The survey stopped on a disk path resolving to
   nothing. The test expected `make` to exit 1, and read a log's last line
-  through a substitution that drops its newline.
+  through a substitution that drops its newline. The first run of this round
+  found one more: `make proxmox-vm` passes an empty name when given none,
+  which the check for builds that did not finish took for a named run, so
+  nothing was made. Fixed, that check reads only the names given.
 - Not run: on a Proxmox host with real VMs (docs/gaps.md, item 56), Mullvad's
   own account, or a card passed through.
 

@@ -85,8 +85,9 @@
 # --check also notes, without failing, the upgrades waiting, a kernel
 # installed that has not booted, a firewall that is off, no storage hdd and a
 # data disk there that no guest claims.
-# It checks a card handed over and a firewall that is on, if any, the node's
-# own address, how full each LVM thin pool is and each disk's own health.
+# It checks that the host can start a VM, a card handed over and a firewall
+# that is on, if any, the node's own address, how full each LVM thin pool is
+# and each disk's own health.
 set -euo pipefail
 
 usage() {
@@ -659,6 +660,7 @@ fw_check() {
 # --- the card for the media VM -------------------------------------------------
 SYS=/sys
 PROC=/proc
+KVM=/dev/kvm
 VFIO_CONF=/etc/modprobe.d/selfhost-vfio.conf
 VFIO_MODULES=/etc/modules-load.d/selfhost-vfio.conf
 GRUB_DROPIN=/etc/default/grub.d/selfhost-passthrough.cfg
@@ -783,6 +785,38 @@ vfio_devices() {
     [[ ",${ids_line}," == *",${id},"* ]] && echo "${dev##*/} $(driver_of "${dev##*/}")"
   done
   return 0
+}
+
+# Why this host can start no VM, or nothing where it can, in the words of
+# proxmox-vm.sh, which makes none then. qemu-server starts none without
+# /dev/kvm (kvm_version() in QemuServer.pm), which the kernel makes once
+# kvm_amd or kvm_intel loads, and the kernel takes the svm or vmx flag away
+# while the firmware has the feature off (amd.c and feat_ctl.c), so the flag
+# tells the firmware from the module. tools/estate.py check holds the two
+# copies alike.
+no_kvm() {
+  local vendor flag feature module setting
+  [[ ! -c "${KVM}" ]] || return 0
+  vendor="$(sed -n '/^vendor_id[[:space:]]*:[[:space:]]*/{s///p;q;}' "${PROC}/cpuinfo" 2>/dev/null)" || vendor=""
+  case "${vendor}" in
+    AuthenticAMD | HygonGenuine) flag=svm feature=SVM module=kvm_amd setting="SVM Mode" ;;
+    GenuineIntel) flag=vmx feature=VT-x module=kvm_intel setting="Intel Virtualization Technology" ;;
+    *)
+      echo "${KVM} is missing. Turn the processor's virtualisation on in the firmware's setup (docs/08-proxmox.md §2)"
+      return 0 ;;
+  esac
+  if grep -qE "^flags[[:space:]]*:.* ${flag}( |\$)" "${PROC}/cpuinfo" 2>/dev/null; then
+    echo "${KVM} is missing, though the processor offers ${feature}. ${module} is not loaded, and modprobe ${module} says why"
+  else
+    echo "${KVM} is missing, as ${feature} is off in the firmware. Turn on ${setting} in its setup (docs/08-proxmox.md §2)"
+  fi
+}
+
+kvm_check() {
+  local why
+  why="$(no_kvm)"
+  if [[ -z "${why}" ]]; then ok "${KVM} is there, so the host can start a VM"
+  else bad "the host can start no VM: ${why}"; fi
 }
 
 gpu_check() {
@@ -1726,6 +1760,7 @@ if [[ "${mode}" == check ]]; then
   else
     bad "${node_why}"
   fi
+  kvm_check
   gpu_check
   power_check
   radio_check
@@ -2064,3 +2099,5 @@ if pq_host_key && [[ "${FROM_PI:-}" != 1 ]]; then
   echo "  HostKeyAlgorithms ${PQ_ALG}"
   echo "From the Pi's gateway/, make proxmox-host does both (docs/08-proxmox.md §6)."
 fi
+why="$(no_kvm)"
+[[ -z "${why}" ]] || { echo; echo "The host can start no VM yet: ${why}." >&2; }

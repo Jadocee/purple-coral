@@ -1099,9 +1099,12 @@ step_email() {
 
 # This account's key on root@host, which the script logs in with. ssh-copy-id
 # adds the keys the host does not take yet, asking for root's password once,
-# which a fresh Proxmox host takes until the script's policy refuses it.
+# which a fresh Proxmox host takes until the script's policy refuses it. A host
+# that takes one already is left as it is, where ssh-copy-id would only warn
+# that it skipped each key.
 proxmox_key() {
   local host="$1"
+  ssh -n -o BatchMode=yes -o ConnectTimeout=10 root@"${host}" true 2>/dev/null && return 0
   if ! compgen -G "${HOME}/.ssh/id_*.pub" >/dev/null; then
     echo "    This account has no SSH key, so ssh-keygen makes one. Its passphrase, which Enter leaves empty, is asked at each login."
     ssh-keygen -q -t ed25519 -f "${HOME}/.ssh/id_ed25519" || return 1

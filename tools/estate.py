@@ -754,6 +754,9 @@ PARITY = [("scripts/proxmox-firewall.sh", ("apps", "media", "personal")),
 # alone, carries it in its kernel_text.
 KERNEL_FILE = "tools/kernel-hardening.conf"
 KERNEL_COPY = "gateway/scripts/proxmox-host.sh"
+# The functions the scripts that travel to the Proxmox host alone each carry,
+# the same in every one of them: a change to one copy is a change to all.
+FUNCTIONS = [("no_kvm", ("gateway/scripts/proxmox-host.sh", "gateway/scripts/proxmox-vm.sh"))]
 
 
 def cmd_parity():
@@ -782,9 +785,28 @@ def cmd_parity():
         found += 1
         report("error", KERNEL_COPY, script.count("\n", 0, m.start()) + 1, "kernel_text differs from %s, "
                "and the two are one file: make the same change in each" % KERNEL_FILE)
+    for name, files in FUNCTIONS:
+        copies = {}
+        for rel in files:
+            text = (ROOT / rel).read_text(encoding="utf-8")
+            m = re.search(r"^%s\(\) \{\n.*?^\}$" % re.escape(name), text, re.M | re.S)
+            if m:
+                copies[rel] = (m.group(0), text.count("\n", 0, m.start()) + 1)
+        missing = [rel for rel in files if rel not in copies]
+        if missing:
+            found += 1
+            report("error", missing[0], 1, "holds no %s(), which %s each carry" % (name, " and ".join(files)))
+            continue
+        apart = [rel for rel in files[1:] if copies[rel][0] != copies[files[0]][0]]
+        if apart:
+            found += 1
+            report("error", apart[0], copies[apart[0]][1], "%s() differs from %s's, and the copies are one "
+                   "function: make the same change in each" % (name, files[0]))
     if not found:
-        print("OK    %d files kept in several directories, every copy alike, and %s's copy of %s"
-              % (len(PARITY), KERNEL_COPY, KERNEL_FILE))
+        print("OK    %d files kept in several directories, every copy alike, %s's copy of %s, and %s alike in "
+              "each script that carries %s" % (len(PARITY), KERNEL_COPY, KERNEL_FILE,
+                                               "1 function" if len(FUNCTIONS) == 1 else "%d functions" % len(FUNCTIONS),
+                                               "it" if len(FUNCTIONS) == 1 else "them"))
 
 # Every Postgres starts through its directory's copy of start.sh, which
 # refuses an empty cluster beside an older major's and sizes the server to its
