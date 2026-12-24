@@ -570,9 +570,12 @@ fi
 # whole (internal/filtering/blocked.go L103-L117). AdGuard asks its lists
 # before its blocked services and stops at the first that decides
 # (internal/filtering/filtering.go L529-L538, L997-L1015), so a name both
-# block is refused by the list: probes names each blocked service's own
-# address, with what AdGuard must answer for it, and the three services the
-# household keeps unless ADGUARD_BLOCK names them, which must resolve.
+# block is refused by the list: probes names an address of each blocked
+# service, with what AdGuard must answer for it, and one of each service the
+# household keeps unless ADGUARD_BLOCK names it, which must resolve. A kept
+# service, once named, is probed at that same address. Steam is kept, since the
+# Steam Machine and every stream to the Quest run on it (docs/decisions.md,
+# Steam Link streams within the LAN).
 # paused exits 0 while the schedule pauses the services
 # (internal/schedule/schedule.go, Weekly.Contains).
 TOPICS_PY="$(cat <<'PY'
@@ -581,7 +584,7 @@ import datetime, json, os, re, sys
 WORD = re.compile(r"[a-z0-9_]+")
 FILE = re.compile(r"[a-z0-9_]+\.txt")
 OWN = {"vacuum.txt", "tv.txt", "quest.txt", "work.txt", "media.txt"}
-KEPT = {"facebook": "facebook.com", "reddit": "reddit.com", "twitter": "x.com"}
+KEPT = {"facebook": "facebook.com", "reddit": "reddit.com", "twitter": "x.com", "steam": "steampowered.com"}
 
 
 def rows(path, filters):
@@ -678,7 +681,8 @@ def resolve(value, path, filters, catalogue=None):
     for x in services:
         if x["id"] in want:
             names = [m.group(1) for r in x.get("rules") or [] for m in [re.fullmatch(r"\|\|([a-z0-9.-]+)\^", str(r))] if m]
-            own = [n for n in names if n == x["id"] + ".com"] or \
+            own = [n for n in names if n == KEPT.get(x["id"])] or \
+                [n for n in names if n == x["id"] + ".com"] or \
                 [n for n in names if n.split(".")[0] == x["id"]] or names
             if own:
                 out["probes"].append(["refused", x["id"], own[0]])

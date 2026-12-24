@@ -1746,9 +1746,10 @@ reload. The household's blocked services become exactly what it gives, and the
 page's schedule is kept. A topic's list is added and enabled while the topic is
 named, and disabled, never deleted, once it is not. The script proves the result
 with `check_host`: each blocked service's own address refused, and Facebook's,
-Reddit's and X's resolving unless the value names them. `make smoke` holds
-AdGuard to it daily. The latest run is in docs/records.md, under The household's
-blocked topics.
+Reddit's, X's and Steam's resolving unless the value names them. Steam's is
+there because the Steam Machine and every stream to the Quest run on it (Steam
+Link streams within the LAN). `make smoke` holds AdGuard to it daily. The latest
+run is in docs/records.md, under The household's blocked topics.
 
 **Why.** The catalogue is AdGuard's own maintained record of each service's
 addresses, and what it blocks shows on the page the operator looks at. It is

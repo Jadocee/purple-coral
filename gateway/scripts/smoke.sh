@@ -799,16 +799,16 @@ AGHPY
         done <<<"${verdict}"
       fi
       # What make reload applies from .env: the topics ADGUARD_BLOCK names,
-      # their lists, rules and the blocked services, with Facebook, Reddit and X
-      # resolving unless it names them (docs/decisions.md, The household's
-      # blocked topics follow .env), and the rules for the robot vacuum, the
-      # television, the Quest, the work network and the media VM, with the
-      # work network's client, from IOT_VACUUM_HOST, TV_HOST, QUEST_HOST,
-      # WORK_SUBNET, VM_MEDIA_HOST and their names files: held as those give
-      # them, and applied (docs/09-iot.md §6 and §8.3, docs/decisions.md, The
-      # Quest is refused Meta's shared CDN, The media VM resolves the names its
-      # own scripts call, docs/10-work-devices.md §7). The topics are always
-      # checked, so a check that says nothing failed.
+      # their lists, rules and the blocked services, with Facebook, Reddit, X
+      # and Steam resolving unless it names them (docs/decisions.md, The
+      # household's blocked topics follow .env), and the rules for the robot
+      # vacuum, the television, the Quest, the work network and the media VM,
+      # with the work network's client, from IOT_VACUUM_HOST, TV_HOST,
+      # QUEST_HOST, WORK_SUBNET, VM_MEDIA_HOST and their names files: held as
+      # those give them, and applied (docs/09-iot.md §6 and §8.3,
+      # docs/decisions.md, The Quest is refused Meta's shared CDN, The media VM
+      # resolves the names its own scripts call, docs/10-work-devices.md §7).
+      # The topics are always checked, so a check that says nothing failed.
       said=0
       while IFS= read -r line; do
         case "${line}" in
