@@ -826,11 +826,12 @@ standby's `tls/adguard.crt` again (docs/07-standby.md §8 step 4).
 - **The Omada EAP723**, which takes over from the downstream access point, and
   the Omada managed switch are adopted by the Omada controller on the apps VM
   (docs/decisions.md, An Omada controller for the access point and the
-  switch). The EAP723's SSIDs, their VLANs and SSID isolation, and the
-  switch's port profiles, are set there, outside this repository, and the
-  controller's own backups hold them. docs/10-work-devices.md §5 holds the
-  access point's settings and §12 the re-checks. docs/06-segments.md §3
-  covers the downstream router until it retires.
+  switch). The EAP723's SSIDs, their VLANs and SSID isolation, its radios
+  and the switch's port profiles are set there, outside this repository, and
+  the controller's own backups hold them. docs/10-work-devices.md §5 holds the
+  access point's settings and §12 the re-checks, and docs/11-vr-streaming.md
+  §2 the household SSID's radio, which the Quest streams SteamVR over.
+  docs/06-segments.md §3 covers the downstream router until it retires.
 - **The IoT access point** (the spare TP-Link Wi-Fi router) is one more. It
   holds its mode and radio settings, backed up by no one, and the router holds
   the IoT network, its port membership and its three rules. docs/09-iot.md is

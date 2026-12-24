@@ -55,7 +55,9 @@ laptops reach each other.
 4. Isolate exactly the two docks' ports and the EAP723's, and never the
    uplink. Under the Omada controller, an isolated port reaches every port that
    is not isolated and none that is (TP-Link, Omada document 116685). An
-   isolated uplink cuts every work device off the router.
+   isolated uplink cuts every work device off the router. An isolated port of
+   PC 1's, PC 2's or the gaming switch's cuts its computer off the Quest
+   ([11-vr-streaming.md](../../gateway/docs/11-vr-streaming.md) §3).
 5. Add tests to 10-work-devices.md §10 with a second device. Docked to docked,
    docked to wireless and wireless to wireless each fail over TCP, while each
    device still reaches the internet and DNS.

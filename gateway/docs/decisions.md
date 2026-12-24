@@ -8506,8 +8506,11 @@ docs/records.md, under The Quest's rules.
 **What it costs.** Facebook's pictures, video and pages fail on the headset, in
 its browser and its apps, and so does anything else Meta serves it from
 `fbcdn.net` outside Oculus's part. Meta may come to require the latest system
-software for the store or for multiplayer. Emptying `QUEST_HOST` and reloading
-then lets the update through.
+software for the store or for multiplayer, and Steam Link requires v74 or newer
+(docs/11-vr-streaming.md §5). Emptying `QUEST_HOST` and reloading then lets the
+update through. Horizon OS 2.13, rolling out from January to March 2027, is the
+Quest 2's last release, with security fixes to the end of 2027 (Meta, as
+UploadVR reported on 2026-11-02). A headset held back misses them.
 
 **What is unproven.** The download address is from 2021. Meta may now serve
 updates through Oculus's part of the CDN, which the block keeps, and the block
@@ -8527,6 +8530,80 @@ household exception such as `@@||fbcdn.net^` through to the headset. A rule for
 `fbcdn.net` without `$client` breaks Facebook for the whole household. Naming
 the headset by a persistent client's name rather than its address leaves the
 rules matching nothing after a rename in AdGuard's UI.
+
+### Steam Link streams within the LAN (2026-12-24)
+
+The Meta Quest 2 streams SteamVR from PC 1, PC 2 and the Steam Machine with
+Steam Link, over the household's Wi-Fi on VLAN 1. The computers are wired. The
+headset joins the household SSID on 5 GHz. The access point holds that radio on
+one fixed channel that needs no DFS, 80 MHz wide, with client isolation off.
+docs/11-vr-streaming.md holds the settings. Nothing on the Pi carries the
+stream. AdGuard proves `steampowered.com` resolves for the household, as it
+does a name each of Facebook's, Reddit's and X's (The household's blocked topics
+follow `.env`).
+
+**Why.** Valve supports Steam Link between a headset and a computer on one
+network alone, with client isolation off and no guest network (its FAQs "Steam
+Link For Meta, HTC and PICO Headsets" and "Remote Play Streaming Suggested
+Network Settings"). No reflector crosses a routed boundary here (No mDNS or
+SSDP reflector at any routed boundary), and the router refuses the IoT network
+the LAN, so the headset stays on the LAN. Valve asks for a wired computer,
+since one on Wi-Fi spends the channel's airtime twice. It asks for 5 GHz, at
+80 or 160 MHz, on an uncongested channel. It supports neither mesh networks
+nor several access points with one SSID or channel.
+
+The channel needs no DFS because a radio using DFS must leave its channel when
+it detects radar, which drops the stream mid-game, and must listen for radar
+before it starts on another channel that needs DFS. Australia's LIPD Class
+Licence 2025 requires DFS on every channel
+from 52 to 144 that it allows (Schedule 1, items 11 and 12, clauses 46 and 47).
+It requires none on 36 to 48, 5150 to 5250 MHz (items 8 and 10), or on 149 to
+165, 5725 to 5850 MHz (item 9). Every 160 MHz channel it allows takes in a DFS
+one, so 80 MHz is the widest steady width.
+
+Steam is one of the services the household keeps because the Steam Machine and
+every stream run on it. A list that came to refuse one of its names would
+break both with no sign but the failure. On 2026-12-24 no list and no topic
+refused the household any of 38 of Steam's, Valve's and Meta's names
+(docs/records.md, Steam's and Meta's names under the lists).
+
+**What it costs.** A fixed channel stays put when a neighbour moves onto it,
+so the operator re-checks it (docs/11-vr-streaming.md §8). Band Steering moves
+the household's dual-band devices onto 5 GHz, whose range is shorter. With
+isolation off, wireless devices on the household SSID reach one another, as
+wired ones on the LAN already do. On the EAP723 the work SSID shares the 5 GHz
+channel, so a call and a stream share its airtime.
+
+**What is unproven.** No stream has run here (docs/gaps.md, 60). Whether the
+EAP723 offers 149 to 161 in Australia is unknown until its channel list in the
+controller shows it. The Steam Machine streams under Valve's experimental Linux
+support.
+
+**Not done.**
+
+- A reflector, or a rule that lets the IoT network reach the computers. The
+  headset stays on the LAN instead.
+- 160 MHz, and DFS channels at any width.
+- 6 GHz, which neither the Quest 2 nor the EAP723 has.
+- A second access point or a mesh node for the play space, which Valve does
+  not support.
+- Bandwidth Control or QoS on the router, which act on what it routes. The
+  stream is switched.
+
+**What a naive change would break.**
+
+- Isolation on the household SSID, or the headset on a guest or IoT network:
+  Steam Link lists no computer. `make validate` notes a `QUEST_HOST` on the IoT
+  network.
+- An automatic channel, or WLAN Optimization left on: the radio can move to a
+  DFS channel or a narrower width, and a radar's detection then drops the
+  stream mid-game.
+- A mesh node or a second access point under the household SSID: unsupported,
+  and the headset may roam mid-stream.
+- Port Isolation on a computer's switch port, or the gaming switch's, once the
+  EAP723's port is isolated: the headset no longer reaches that computer.
+- `steam` or `gaming` in `ADGUARD_BLOCK`: Steam goes dark for the household,
+  the Steam Machine included, and AdGuard then proves it refused.
 
 ### The media VM resolves the names its own scripts call (2026-12-23)
 

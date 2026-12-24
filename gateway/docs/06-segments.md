@@ -495,6 +495,7 @@ precisely why it survives a bridge-mode conversion that otherwise went right.
 | UPnP/IGD **off** | a device behind it must not be able to open a path without being asked |
 | remote/WAN management **off** | as for the ER7206 |
 | any VPN client or server **off** | a VPN-client SSID is a second egress policy with no kill switch, on hardware this repository neither renders nor validates. A VPN server is the second remote-access path 05-router.md §7 rejects |
+| client or AP isolation **off**, and the 5 GHz radio as [11-vr-streaming.md](11-vr-streaming.md) §2 sets it | the Quest streams SteamVR from the household's computers over this radio, and isolation stops it finding them |
 | static management address, reserved on the ER7206 | the same arrangement §1 of 05-router.md uses for the Pi, and for the same reason |
 | uplink port untagged VLAN 1, **not** a member of VLAN `${DMZ_VLAN_ID}` | a consumer AP is a transparent layer-2 bridge. A port left tagged for VLAN 20 puts wireless clients inside the DMZ with a passphrase as the only barrier |
 | passphrase known to the household alone, and **rotated if it is ever shared** | there is no guest access (docs/decisions.md, No guest access). Whoever holds the passphrase is a `${LAN_SUBNET}` member with everything §1's table grants. Changing it on the AP, then on every household device, is the only way to take that back |

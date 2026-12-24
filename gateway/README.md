@@ -464,6 +464,7 @@ directory has no `.env`.
 | [docs/08-proxmox.md](docs/08-proxmox.md) | the Proxmox VE host: the address plan, the installer's network values and the web UI's setup, its firewall included |
 | [docs/09-iot.md](docs/09-iot.md) | the IoT network: a second router as an access point for appliances, the router's rules, the vacuum and the proof that it isolates |
 | [docs/10-work-devices.md](docs/10-work-devices.md) | work-issued laptops and phones: a network of their own, closed both ways, planned, with the decisions still open |
+| [docs/11-vr-streaming.md](docs/11-vr-streaming.md) | Steam Link from the household's computers to the Meta Quest 2: the path, the access point's radio, the wire, the computers, the headset and the proof |
 | [docs/decisions.md](docs/decisions.md) | each decision in force: what it is, why it stands and what a naive change would break |
 | [docs/gaps.md](docs/gaps.md) | the gaps still open, each under its number |
 | [docs/records.md](docs/records.md) | the latest run of each part that no automated check repeats, and what it showed |
