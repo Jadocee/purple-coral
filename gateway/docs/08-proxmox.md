@@ -54,8 +54,8 @@ Each step is a section below, and each ends in a state the next one needs.
 3. Install, at the machine's own screen (§3).
 4. From a machine in `${ADMIN_SUBNET}`, log in at `https://${PROXMOX_HOST}:8006`
    (§4).
-5. Set the time zone, the resolvers, the bridge's VLAN awareness and the
-   router's reservation (§5).
+5. Set the time zone, the resolvers and the router's reservation (§5). The
+   bridge's VLAN awareness comes with step 6.
 6. Set `PROXMOX_HOST` in the Pi's `.env`. From its `gateway/`,
    `ssh-copy-id root@${PROXMOX_HOST}`, then `make proxmox-host`. The gateway's
    setup asks for the address and offers both, as its last step. Upgrade and
@@ -334,9 +334,10 @@ If the router ever denies outbound DNS to everything but the Pi
 correct the file: the web UI's services look up the node's name there, and
 `proxmox-host.sh --check` (§6) fails it.
 
-**Network.** `vmbr0`'s stanza in `/etc/network/interfaces` keeps the
-installer's address, gateway and port, and gains the last two lines, which the
-web UI's **VLAN aware** tick writes:
+**Network.** `vmbr0` must be VLAN-aware. `proxmox-host.sh` makes it so (§6),
+as the web UI's **VLAN aware** tick does. Its stanza in
+`/etc/network/interfaces` keeps the installer's address, gateway and port, and
+gains the last two lines:
 
 ```text
 auto vmbr0
@@ -351,8 +352,10 @@ iface vmbr0 inet static
 ```
 
 `ifreload -a` applies it, as **Apply Configuration** does, and the host keeps
-its address throughout. Keep the host's own screen within reach all the same:
-a mistake in the file can take the address away, and with it the session.
+its address throughout. The script refuses while the web UI holds network
+changes not yet applied, and puts the file back if the reload fails. Keep the
+host's own screen within reach all the same: a mistake in the file can take
+the address away, and with it the session.
 
 The VLAN-aware bridge carries VLAN `${DMZ_VLAN_ID}` to the DMZ's VMs. Each of
 them takes VLAN Tag `${DMZ_VLAN_ID}` on its network device (docs/05-router.md
@@ -364,8 +367,10 @@ a sub-interface on VLAN `${DMZ_VLAN_ID}` and stand among the DMZ's hosts, where
 the Pi never sees what it sends them. Proxmox's firewall does not stop it
 either: of a tagged frame it checks the source MAC alone. Tag 1 leaves the port
 in VLAN 1 alone, untagged, which changes nothing the guest sends or receives. It
-belongs on this VLAN-aware bridge only. On one that is not, Proxmox would send
-the guest's traffic tagged.
+belongs on this VLAN-aware bridge only. On one that is not, Proxmox puts the
+guest on `vmbr0v1` over `nic0.1`, so its traffic leaves tagged, the replies
+arrive untagged on `vmbr0`, and the guest reaches nothing. `proxmox-vm.sh`
+makes no VM there (§10).
 
 The host takes no address in VLAN `${DMZ_VLAN_ID}`, so there is no
 `vmbr0.${DMZ_VLAN_ID}`. An address there would let the DMZ reach the host
@@ -493,6 +498,11 @@ Each run changes only what differs. It:
     daily and a long one monthly, `bsd-mailx` for its warnings where
     `/usr/bin/mail` is missing, and `selfhost-disks`, which tells hourly of a
     thin pool or a filesystem that is filling.
+14. Makes `vmbr0` VLAN-aware where it is not (§5): `bridge-vlan-aware yes`
+    and `bridge-vids 2-4094` in its stanza, then `ifreload -a`. It refuses,
+    with nothing changed, while `/etc/network/interfaces.new` holds the web
+    UI's changes not yet applied, or where no stanza names `vmbr0`. A reload
+    that fails, or leaves the bridge as it was, puts the file back.
 
 When apt cannot fetch a source, a run with OpenSSH or unattended-upgrades to
 install stops before installing anything. It names each archive the host
@@ -508,7 +518,9 @@ script in a container dressed as a fresh Proxmox VE 9 host, and
 `make proxmox-host` there as an account of the Pi's (records.md).
 
 `--check` fails a host without `/dev/kvm`, which can start no VM. It names the
-firmware's setting that is off (§2), and a run ends by saying the same.
+firmware's setting that is off (§2), and a run ends by saying the same. It
+fails `vmbr0` not VLAN-aware, now or in `/etc/network/interfaces`, as each LAN
+VM's VLAN tag 1 then cuts it off (§5).
 `--check` also notes, without failing, the upgrades that wait and a kernel
 installed but not yet booted. With a card handed over, it fails one whose
 functions are not yet `vfio-pci`'s, or a kernel started without the options
@@ -762,24 +774,35 @@ The gateway's setup offers the first as its `vms` step, after the host's own
 (docs/01-install.md). Each runs `scripts/vm-install.sh`, which:
 
 1. Surveys the host by `proxmox-vm.sh --survey`, below: whether it can start a
-   VM, the VMs it holds and which are builds that did not finish, its display
-   cards and their drivers, its whole disks and its storage `hdd`. A host that
-   can start no VM stops the run here, before any question.
+   VM and whether `vmbr0` carries one, the VMs it holds and which are builds
+   that did not finish, its display cards and their drivers, its whole disks
+   with what each holds and its storage `hdd`. A host that can start no VM, or
+   has no `vmbr0`, stops the run here, before any question.
 2. Asks for everything before it changes anything: the VMs, the operator's
    account on them and each VM's address, §1's plan by default. A VM whose
    build did not finish is offered afresh, removed first. Then the media VM's
    card and library disk, and a disk for storage `hdd` where the host has none
-   and the apps or personal VM is to be made. Then Mullvad's account number,
+   and the apps or personal VM is to be made. Each disk offered shows what it
+   holds. The library takes a blank disk or one with a filesystem labelled
+   `media`, and storage `hdd` a blank disk or one with an empty partition
+   table. A disk that holds anything else is taken only once the operator
+   types `wipe`, and Enter chooses again. Then Mullvad's account number,
    SearXNG's contact for the apps VM, the Renovate VM's GitHub token and, with
    `omada` in `APPS_PROFILES`, the Omada devices. The number and the token are
    not shown as they are typed, and are kept nowhere on the Pi. It says the
    plan back, and asks to go ahead.
-3. Removes each build that did not finish by `proxmox-vm.sh --remove`, below.
-   Then makes storage `hdd` on the disk chosen, and hands a card still on its
-   own driver to `vfio-pci`, restarting the host for it, each as
-   `make proxmox-host` does (§6).
+3. Removes each build that did not finish by `proxmox-vm.sh --remove`, and
+   wipes each disk chosen for wiping by `proxmox-vm.sh --wipe`, below. Then,
+   in one run of `make proxmox-host` (§6), makes `vmbr0` VLAN-aware where it
+   is not and storage `hdd` on the disk chosen. Then hands a card still on its
+   own driver to `vfio-pci`, restarting the host for it, unless the media VM
+   has stopped already. `vmbr0` still not VLAN-aware stops every build, as
+   each VM would reach nothing. Storage `hdd` chosen but not made stops the
+   apps and personal VMs, rather than make them without their data disks.
 4. Makes each VM the host does not hold by `proxmox-vm.sh`, below. A VM the
-   host holds already is taken as it is.
+   host holds already is taken as it is. A first boot that finds the LAN out
+   of reach, the build's exit 3, stops each build after it, as each would
+   meet the same fault.
 5. Holds this account's ssh to each VM's post-quantum host key, as
    `make proxmox-host` holds it to the host's. It takes the key from the
    build, or from the guest agent for a VM made before.
@@ -803,7 +826,8 @@ The gateway's setup offers the first as its `vms` step, after the host's own
 
 It ends with each VM's address and MAC, for the router's reservation, the one
 step left by hand (docs/05-router.md §1). Then the passwords each build
-showed, and the Pi's `make smoke`. A step that fails stops its VM alone.
+showed, and the Pi's `make smoke`. A step that fails stops its VM alone, but
+for those step 3 and step 4 name.
 `make proxmox-vm VM=<vm>` takes each step again, every one safe to repeat, and
 asks for the operator's password on a VM made before. `tests/vm-install.sh`
 runs it against a stand-in host and four stand-in VMs (records.md).
@@ -853,9 +877,18 @@ passed over. The third is the operator's account, any name but `root` and
   `--hdd keep`, with that ID as `--vmid`, attaches the kept disk as it is,
   the archives on it, to a VM made again without a dump (§12).
 - `--survey`, alone, prints what `make proxmox-vm` asks about and changes
-  nothing: whether the host can start a VM and has storage `hdd`, each VM's
-  ID, name, state and MAC and whether its build did not finish, each display
-  card's maker, driver and boot flag and each whole disk with what holds it.
+  nothing: whether the host can start a VM, whether `vmbr0` is VLAN-aware and
+  whether the host has storage `hdd`, each VM's ID, name, state and MAC and
+  whether its build did not finish, each display card's maker, driver and
+  boot flag and each whole disk with what holds it. For a disk nothing holds,
+  it adds what the disk holds: nothing, an empty partition table, a
+  filesystem labelled `media`, or anything else, named.
+- `--wipe /dev/disk/by-id/<disk>`, alone, erases every signature on a whole
+  disk neither the host nor a VM holds, its partitions' first and then its
+  own, so that storage `hdd` or the media VM's setup takes it as blank. It
+  refuses a disk the host has mounted or holds open, one a VM's settings name
+  and one the device mapper or a RAID holds. What it erases is beyond saving,
+  so `make proxmox-vm` runs it only once the operator types `wipe`.
 - `--remove <vmid>`, alone, removes a VM whose build did not finish, with its
   snippets. Such a VM's cloud-init settings still name the script's snippets,
   which the build clears once the first boot passes. It refuses any other VM.
@@ -866,7 +899,8 @@ passed over. The third is the operator's account, any name but `root` and
 It:
 
 1. Refuses a host without `/dev/kvm`, which can start no VM, naming the
-   firmware's setting (§2). Refuses a name Proxmox already holds and an
+   firmware's setting (§2), and one whose `vmbr0` is not VLAN-aware, where the
+   VM would reach nothing (§5). Refuses a name Proxmox already holds and an
    address that answers ping, so that a second run never makes a second VM.
 2. Downloads Debian 13's generic cloud image, pinned by URL and checked by its
    SHA-512, into `/var/lib/vz/import`, and removes one it pinned before. It
@@ -884,13 +918,20 @@ It:
    `../tools/host-packages.sh` pins it, and what `make setup` needs to start:
    `qemu-guest-agent`, `sudo`, `git`, `make` and `ca-certificates`. With
    `--gpu`, the first boot also keeps `nouveau` off the card from the next.
+   Where the guest agent did not install, a probe then writes to the
+   console what the VM reached: its address, its gateway's and resolver's
+   answers to ARP, the resolver's answer for Debian's mirror, and a
+   connection to the mirror, or to apt's proxy where it has one.
 5. Starts the VM and waits up to 20 minutes for that first boot, reading
-   cloud-init's status through the guest agent. A VM that does not start at
-   all is removed with its snippets, as nothing is on it yet.
+   cloud-init's status through the guest agent. The VM has a serial port for
+   this boot alone, which Debian's cloud image writes its console to, and the
+   host copies it to `/var/log/estate-<vm>-first-boot.log`. A VM that does
+   not start at all is removed with its snippets, as nothing is on it yet.
 6. Checks the guest through the agent: the operator in `sudo`, each package
    installed, OpenSSH at 10.6 or later, and the address and route on `ens18`.
 7. Turns cloud-init off for good, shuts the VM down, removes the cloud-init
-   drive and the snippets, sets **Start at boot**, attaches the media VM's
+   drive, the serial port, the snippets and the console's copy, sets
+   **Start at boot**, attaches the media VM's
    library disk, or the apps or personal VM's data disk, as `scsi1` and the
    media VM's card as `hostpci0`, and starts the VM
    again. Should it not start with the card, Debian is made all the same,
@@ -918,13 +959,16 @@ reboot with the card on `vfio-pci`, `nvidia-smi` names the card in the VM and
 `make transcode` passes there. Set to start sooner, a VM that hangs the host
 as it takes the card hangs it at every boot.
 
-**When the first boot fails**, the script stops and leaves the VM as it is, to
-look into from its Console. A first boot that cannot start the guest agent,
-most often one that never reached Debian's mirror, powers itself off: check
-the gateway, the resolver and VLAN 1 from its address, then start it,
-`qm start <vmid>`, and read `/var/log/cloud-init-output.log` at its Console.
-Then `make proxmox-vm VM=<vm>` offers to remove it and make it afresh. By
-hand, from the checkout's `gateway/`, remove it, then run the script again:
+**When the first boot fails**, the script stops and leaves the VM as it is,
+its console in `/var/log/estate-<vm>-first-boot.log` on the host. A first
+boot that cannot install and start the guest agent powers itself off, and
+the script says why from the probe's lines: no address taken, a gateway or
+resolver that does not answer ARP, a resolver that does not look the mirror
+up, or a mirror or proxy that refuses a connection. Each is a fault the next
+VM would meet too, so the script exits 3. Otherwise it shows apt's errors and
+exits 1. Put the fault right, then `make proxmox-vm VM=<vm>` offers to remove
+the VM and make it afresh. By hand, from the checkout's `gateway/`, remove
+it, then run the script again:
 
 ```bash
 ssh root@${PROXMOX_HOST} bash -s -- --remove <vmid> < scripts/proxmox-vm.sh

@@ -8,15 +8,18 @@
 #
 # With no VM named, it offers each the host and .env do not both hold. It
 # surveys the host first, proxmox-vm.sh --survey, and stops there if the host
-# can start no VM. Then it asks at once all it needs, so the long work runs
-# unattended: the account, each VM's address, the media VM's card and library
-# disk, storage hdd's disk where the host has none and the values only the
-# operator has. Those are Mullvad's account number for the media VM, SearXNG's
-# contact for the apps VM and the token for the Renovate VM. A VM whose build
-# did not finish is offered afresh, removed first. Then:
+# can start no VM or has no vmbr0. Then it asks at once all it needs, so the
+# long work runs unattended: the account, each VM's address, the media VM's
+# card and library disk, storage hdd's disk where the host has none and the
+# values only the operator has. Those are Mullvad's account number for the
+# media VM, SearXNG's contact for the apps VM and the token for the Renovate
+# VM. Each disk offered shows what it holds, and one that holds what its use
+# refuses is taken only once the operator types wipe. A VM whose build did not
+# finish is offered afresh, removed first. Then:
 #
-#  1. a VM whose build did not finish is removed, storage hdd made on the disk
-#     chosen, and a card the media VM takes handed to vfio-pci, the host
+#  1. a VM whose build did not finish is removed, each disk chosen for wiping
+#     wiped, vmbr0 made VLAN-aware where it is not, storage hdd made on the
+#     disk chosen, and a card the media VM takes handed to vfio-pci, the host
 #     restarted for it, each as make proxmox-host does
 #  2. proxmox-vm.sh makes each VM the host has none of by its name, and the
 #     build's own output gives its ID, host key and passwords
@@ -39,7 +42,11 @@
 #
 # It ends with each VM's address and MAC for the router's reservation, the
 # one step left by hand, and the passwords each build showed. A step that
-# fails stops its VM alone. Run again, it takes each step again, every one
+# fails stops its VM alone, but for three. vmbr0 that is still not VLAN-aware
+# stops every build, and storage hdd chosen but not made stops the apps and
+# personal VMs, which would lack their data disks. A first boot that finds the
+# LAN out of reach stops each build after it, as each would meet the same
+# fault. Run again, it takes each step again, every one
 # of them safe to repeat, and asks for the operator's password on a VM made
 # before. A secret travels on ssh's input or a terminal, never on a command
 # line, and none is written to disk here.
@@ -131,21 +138,28 @@ finish() {
 trap finish EXIT
 
 # The VMs on the host by name, and of them the builds that did not finish,
-# with each one's state.
-declare -A on_host=() left=() left_state=()
-cards=() disks=() hdd=no kvm=yes kvm_why=""
+# with each one's state. Then each whole disk by its by-id name, with its
+# kernel's name, size and model, use, and what it holds, as a class and in
+# words.
+declare -A on_host=() left=() left_state=() disk_kernel=() disk_about=() disk_use=() disk_class=() disk_holds=()
+cards=() disks=() hdd=no kvm=yes kvm_why="" bridge=yes bridge_why=""
 survey() {
-  local kind a b c d e facts
+  local kind a b c d e f facts
   facts="$(host_run bash -s -- --survey <scripts/proxmox-vm.sh)" || die "proxmox-vm.sh --survey failed on root@${host}, as it says above."
-  on_host=() left=() left_state=() cards=() disks=() hdd=no kvm=yes kvm_why=""
-  while IFS=$'\t' read -r kind a b c d e; do
+  on_host=() left=() left_state=() cards=() disks=() disk_kernel=() disk_about=() disk_use=() disk_class=() disk_holds=()
+  hdd=no kvm=yes kvm_why="" bridge=yes bridge_why=""
+  while IFS=$'\t' read -r kind a b c d e f; do
     case "${kind}" in
       kvm) kvm="${a}" kvm_why="${b}" ;;
+      bridge) bridge="${a}" bridge_why="${b}" ;;
       vm)
         on_host["${b}"]="${a}"
         [[ "${e}" != unfinished ]] || { left["${b}"]="${a}"; left_state["${b}"]="${c}"; } ;;
       card) [[ "${b}" == other ]] || cards+=("${a%.0}|${b}|${c}|${d}") ;;
-      disk) disks+=("${a}|${b}|${c}|${d}") ;;
+      disk)
+        disks+=("${a}")
+        disk_kernel["${a}"]="${b}" disk_about["${a}"]="${c}" disk_use["${a}"]="${d}"
+        disk_class["${a}"]="${e:-other}" disk_holds["${a}"]="${f:-what the survey did not say}" ;;
       hdd) hdd="${a}" ;;
     esac
   done <<<"${facts}"
@@ -153,6 +167,49 @@ survey() {
 survey
 [[ "${kvm}" == yes ]] ||
   die "The host can start no VM, so nothing is asked or made: ${kvm_why}. make proxmox-host CHECK=1 passes once it can."
+[[ "${bridge}" != missing ]] || die "Nothing is asked or made: ${bridge_why}."
+
+# A free disk as an offer shows it, with what it holds.
+disk_line() {
+  local about="${disk_about[$1]}" holds
+  [[ "${about}" != - ]] || about=""
+  case "${disk_class[$1]}" in
+    blank) holds="blank" ;;
+    table) holds="blank but for an empty partition table" ;;
+    *) holds="holds ${disk_holds[$1]}" ;;
+  esac
+  echo "$2) $1 (${disk_kernel[$1]}${about:+, ${about}}): ${holds}"
+}
+# A free disk chosen from an offer, from those in $2 onwards, by the number
+# the operator types, with $1 the classes its use takes as they are. For one
+# of any other class, the operator types wipe to have it wiped first, or Enter
+# to choose again. Sets picked, and wiped to 1 for a disk to wipe.
+picked="" wiped=0
+choose_disk() {
+  local fit="$1" none="$2" n=0 d a default=0
+  shift 2
+  for d in "$@"; do
+    n=$((n + 1))
+    disk_line "${d}" "  ${n}"
+  done
+  echo "  0) ${none}"
+  (( $# != 1 )) || default=1
+  picked="" wiped=0
+  while :; do
+    read -r -p "Which? [${default}] " a || exit 1
+    a="${a:-${default}}"
+    if ! [[ "${a}" =~ ^(0|[1-9][0-9]{0,2})$ ]] || (( a > $# )); then
+      echo "  A number from 0 to $#."
+      continue
+    fi
+    (( a )) || return 0
+    d="${!a}"
+    [[ " ${fit} " != *" ${disk_class[${d}]} "* ]] || { picked="${d}"; return 0; }
+    read -r -p "  ${d} holds ${disk_holds[${d}]}. Type wipe to erase it, every byte beyond saving, or Enter to choose again: " a ||
+      exit 1
+    if [[ "${a}" == wipe ]]; then picked="${d}" wiped=1; return 0; fi
+  done
+}
 
 # A build that did not finish holds nothing yet, as its first boot never
 # passed, so it is removed before its VM is made afresh, or left as it is and
@@ -238,7 +295,7 @@ for vm in "${chosen[@]}"; do
   addr["${vm}"]="${a}"
 done
 
-card="" card_maker="" handover=0 library="" mullvad="" mullvad_asked=0 searxng="" omada="" token=""
+card="" card_maker="" handover=0 library="" library_wipe=0 mullvad="" mullvad_asked=0 searxng="" omada="" token=""
 apps_profiles="$(env_value APPS_PROFILES)"
 if [[ " ${chosen[*]} " == *" media "* && -z "${on_host[media]:-}" ]]; then
   held=() all=() spare=()
@@ -267,26 +324,11 @@ if [[ " ${chosen[*]} " == *" media "* && -z "${on_host[media]:-}" ]]; then
   [[ -n "${card}" ]] || echo "The media VM has no card, so Jellyfin transcodes on the CPU (media/docs/01-proxmox.md §3)."
 
   free=()
-  for d in "${disks[@]}"; do [[ "${d##*|}" != free ]] || free+=("${d}"); done
+  for d in "${disks[@]}"; do [[ "${disk_use[${d}]}" != free ]] || free+=("${d}"); done
   if (( ${#free[@]} )); then
-    echo "The media VM's library disk, whole. Its setup formats a blank one, keeps one labelled media and refuses any other:"
-    n=0
-    for d in "${free[@]}"; do
-      IFS='|' read -r name kernel about _ <<<"${d}"
-      [[ "${about}" != - ]] || about=""
-      n=$((n + 1))
-      echo "  ${n}) ${name} (${kernel}${about:+, ${about}})"
-    done
-    echo "  0) none, the library on the VM's own disk"
-    default=0
-    (( ${#free[@]} != 1 )) || default=1
-    while :; do
-      read -r -p "Which? [${default}] " a || exit 1
-      a="${a:-${default}}"
-      [[ "${a}" =~ ^(0|[1-9][0-9]{0,2})$ ]] && (( a <= ${#free[@]} )) && break
-      echo "  A number from 0 to ${#free[@]}."
-    done
-    (( a == 0 )) || library="${free[a - 1]%%|*}"
+    echo "The media VM's library disk, whole. Its setup formats a blank one, keeps one with a filesystem labelled media and refuses any other:"
+    choose_disk "blank media" "none, the library on the VM's own disk" "${free[@]}"
+    library="${picked}" library_wipe="${wiped}"
   else
     echo "The host has no whole disk free for the media VM's library, so it stays on the VM's own disk."
   fi
@@ -294,8 +336,9 @@ fi
 
 # Storage hdd, where the host has none and a VM to be made keeps data on it,
 # on a whole disk the media VM's library does not take. make proxmox-host
-# refuses a disk that holds anything, so a disk with data on it stays as it is.
-pool="" pool_for=()
+# refuses a disk that holds anything, so one that does is wiped first once
+# the operator types wipe.
+pool="" pool_wipe=0 pool_for=()
 for vm in apps personal; do
   [[ " ${chosen[*]} " != *" ${vm} "* || -n "${on_host[${vm}]:-}" ]] || pool_for+=("${vm}")
 done
@@ -304,27 +347,12 @@ if (( ${#pool_for[@]} == 1 )); then pool_who="${WHAT[${pool_for[0]}]}" pool_whos
 if (( ${#pool_for[@]} )) && [[ "${hdd}" != yes ]]; then
   others=()
   for d in "${disks[@]}"; do
-    [[ "${d##*|}" != free || "${d%%|*}" == "${library}" ]] || others+=("${d}")
+    [[ "${disk_use[${d}]}" != free || "${d}" == "${library}" ]] || others+=("${d}")
   done
   if (( ${#others[@]} )); then
     echo "The host has no storage hdd, the pool for ${pool_whose} data. make proxmox-host takes a blank disk whole for it and refuses any other:"
-    n=0
-    for d in "${others[@]}"; do
-      IFS='|' read -r name kernel about _ <<<"${d}"
-      [[ "${about}" != - ]] || about=""
-      n=$((n + 1))
-      echo "  ${n}) ${name} (${kernel}${about:+, ${about}})"
-    done
-    echo "  0) none, so no data disk"
-    default=0
-    (( ${#others[@]} != 1 )) || default=1
-    while :; do
-      read -r -p "Which? [${default}] " a || exit 1
-      a="${a:-${default}}"
-      [[ "${a}" =~ ^(0|[1-9][0-9]{0,2})$ ]] && (( a <= ${#others[@]} )) && break
-      echo "  A number from 0 to ${#others[@]}."
-    done
-    (( a == 0 )) || pool="${others[a - 1]%%|*}"
+    choose_disk "blank table" "none, so no data disk" "${others[@]}"
+    pool="${picked}" pool_wipe="${wiped}"
   fi
 fi
 if [[ " ${chosen[*]} " == *" media "* ]] && grep -qx 'VPN_SERVICE_PROVIDER=mullvad' ../media/.env.example 2>/dev/null; then
@@ -387,6 +415,9 @@ for vm in "${chosen[@]}"; do
 done
 
 echo
+(( ! library_wipe )) || echo "${library} wiped first, erasing ${disk_holds[${library}]}, for the media VM's library."
+(( ! pool_wipe )) || echo "${pool} wiped first, erasing ${disk_holds[${pool}]}, for storage hdd."
+[[ "${bridge}" == yes ]] || echo "vmbr0 made VLAN-aware first, as make proxmox-host does, so that each VM's VLAN tag 1 keeps it on the LAN."
 [[ -z "${pool}" ]] || echo "Storage hdd made first, on ${pool}, for ${pool_whose} data."
 for vm in "${chosen[@]}"; do
   line="${WHAT[${vm}]^} at ${addr[${vm}]}"
@@ -424,15 +455,47 @@ for vm in "${remove[@]}"; do
     fail "${vm}" "the removal of VM ${left[${vm}]}, which proxmox-vm.sh explains above"
 done
 
-if [[ -n "${pool}" ]]; then
-  step "the host" "storage hdd made on ${pool}, for ${pool_whose} data"
-  PROXMOX_RESTART=no ./scripts/proxmox-ssh.sh --hdd "${pool}" || true
-  survey
-  [[ "${hdd}" == yes ]] ||
-    echo "The host still has no storage hdd, as make proxmox-host says above, so no data disk goes to ${pool_who}." >&2
+# A disk is wiped by proxmox-vm.sh, which refuses one the host or a VM holds.
+host_wipe() {
+  step "the host" "$1 wiped, for $2"
+  host_run bash -s -- --wipe "$1" <scripts/proxmox-vm.sh
+}
+if (( library_wipe )) && pending media; then
+  host_wipe "${library}" "the media VM's library" || fail media "the wipe of ${library}, which proxmox-vm.sh explains above"
+fi
+if (( pool_wipe )) && ! host_wipe "${pool}" "storage hdd"; then
+  echo "${pool} was not wiped, as proxmox-vm.sh says above, so storage hdd is not made on it." >&2
+  pool=""
+  pool_wipe=2
 fi
 
-if (( handover )); then
+# vmbr0 made VLAN-aware and storage hdd made in one run of the host's script.
+if [[ "${bridge}" != yes || -n "${pool}" ]]; then
+  what=() opts=()
+  [[ "${bridge}" == yes ]] || what+=("vmbr0 made VLAN-aware")
+  [[ -z "${pool}" ]] || { what+=("storage hdd made on ${pool}, for ${pool_whose} data"); opts+=(--hdd "${pool}"); }
+  if (( ${#what[@]} == 2 )); then step "the host" "${what[0]} and ${what[1]}"; else step "the host" "${what[0]}"; fi
+  PROXMOX_RESTART=no ./scripts/proxmox-ssh.sh "${opts[@]}" || true
+  survey
+  if [[ "${bridge}" != yes ]]; then
+    echo "vmbr0 is still not VLAN-aware, as make proxmox-host says above, so no VM is made: each would reach nothing." >&2
+    for vm in "${chosen[@]}"; do
+      [[ -n "${on_host[${vm}]:-}" ]] || ! pending "${vm}" || fail "${vm}" "vmbr0, which make proxmox-host did not make VLAN-aware"
+    done
+  fi
+fi
+# The apps and personal VMs wait for storage hdd that was chosen and not made,
+# rather than being made without their data disks.
+if (( pool_wipe == 2 )) || [[ -n "${pool}" && "${hdd}" != yes ]]; then
+  echo "The host has no storage hdd, so no VM that keeps its data there is made without its data disk." >&2
+  echo "make proxmox-host ARGS='--hdd <disk>' makes it on a blank disk, and make proxmox-vm then makes ${pool_who}." >&2
+  for vm in "${pool_for[@]}"; do
+    ! pending "${vm}" || fail "${vm}" "storage hdd, which was not made for its data disk"
+  done
+fi
+
+# The host restarts for the card, so not for a media VM that is not made.
+if (( handover )) && pending media; then
   step media "the card at ${card} handed to vfio-pci, then the host restarted and checked"
   PROXMOX_RESTART=yes ./scripts/proxmox-ssh.sh --gpu "${card}" || true
   survey
@@ -470,6 +533,18 @@ for vm in "${chosen[@]}"; do
   [[ -z "${pass[${vm}]}" ]] || built+=("${vm}")
   if (( rc )) || [[ -z "${vmid[${vm}]}" || -z "${hostkey[${vm}]}" || -z "${pass[${vm}]}" ]]; then
     fail "${vm}" "its build, which proxmox-vm.sh explains above"
+  fi
+  # proxmox-vm.sh's 3: its first boot found the LAN out of reach, which each
+  # VM after it would meet as well. One made before it goes on.
+  if (( rc == 3 )); then
+    later=0
+    for other in "${chosen[@]}"; do
+      if (( later )) && [[ -z "${on_host[${other}]:-}" ]] && pending "${other}"; then
+        fail "${other}" "the LAN, which ${WHAT[${vm}]} could not reach on its first boot, so its build was not tried"
+      fi
+      [[ "${other}" != "${vm}" ]] || later=1
+    done
+    break
   fi
 done
 

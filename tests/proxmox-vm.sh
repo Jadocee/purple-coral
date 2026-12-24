@@ -16,7 +16,7 @@
 #
 #   tests/proxmox-vm.sh           needs Podman, or Docker, Debian's archive,
 #                                 and the guest's mirror over HTTPS. About
-#                                 fifteen minutes, as QEMU emulates the CPU
+#                                 half an hour, as QEMU emulates the CPU
 #   tests/proxmox-vm.sh --quick   the refusals and cloud-init's files alone,
 #                                 in about a minute
 #
@@ -58,7 +58,15 @@ if [[ "${1:-}" != --inside ]]; then
 fi
 
 # --- inside the container, as root -------------------------------------------
-S=/tree/gateway/scripts/proxmox-vm.sh
+# The script with vmbr0's bridge files under /fake/net, as the container's
+# network is the machine's own, which has no vmbr0. The bridge is VLAN-aware,
+# as make proxmox-host leaves it, but where a case says otherwise.
+S=/tmp/proxmox-vm.sh
+BR=/fake/net/vmbr0/bridge
+sed "s#^BRIDGE_SYS=/sys/class/net/vmbr0/bridge\$#BRIDGE_SYS=${BR}#" /tree/gateway/scripts/proxmox-vm.sh >"${S}"
+grep -qx "BRIDGE_SYS=${BR}" "${S}" || { echo "proxmox-vm.sh names vmbr0's bridge files on no line this test can move."; exit 2; }
+mkdir -p "${BR}"
+echo 1 >"${BR}/vlan_filtering"
 FAKE=/var/lib/fakepve
 passed=0
 failed=0
@@ -247,7 +255,12 @@ expect "... and no rule of its own in sudoers" test "$(q "${ud}" '"sudo" in d["u
 expect "... nor keys for cloud-init, which drops ML-DSA-44's" test "$(q "${ud}" '"ssh_authorized_keys" in d["users"][0]')" = False
 AK='[f for f in d["write_files"] if f["path"] == "/home/alex/.ssh/authorized_keys"][0]'
 expect "alex's authorized_keys written after the account is made, alex's alone" test "$(q "${ud}" "(${AK}['defer'], ${AK}['owner'], ${AK}['permissions'])")" = "(True, 'alex:alex', '0600')"
-expect "... and its directory made alex's before the agent starts" test "$(q "${ud}" 'd["runcmd"]')" = "[['chown', 'alex:alex', '/home/alex/.ssh'], ['chmod', '0700', '/home/alex/.ssh'], ['systemctl', 'start', 'qemu-guest-agent.service']]"
+expect "... and its directory made alex's before the agent starts" test "$(q "${ud}" '[c for c in d["runcmd"] if isinstance(c, list)]')" = "[['chown', 'alex:alex', '/home/alex/.ssh'], ['chmod', '0700', '/home/alex/.ssh'], ['systemctl', 'start', 'qemu-guest-agent.service']]"
+probe="$(q "${ud}" 'd["runcmd"][-2]')"
+expect "... after a probe, for a guest agent that did not install, of ens18's address" has "${probe}" "dpkg-query -W -f='\${Status}' qemu-guest-agent"
+expect "... of the gateway and resolver, by ARP" has "${probe}" "for h in 10.0.2.2 10.0.2.3; do"
+expect "... and of the mirror, or apt's proxy" bash -c '[[ "$1" == *"show dev ens18"* && "$1" == *"getent ahostsv4 deb.debian.org"* && "$1" == *"Acquire::https\{0,1\}::Proxy"* ]]' _ "${probe}"
+expect "... which sh takes" sh -n -c "${probe}"
 keys="$(q "${ud}" "${AK}['content']")"
 expect "the ML-DSA-44 key from root's authorized_keys" has "${keys}" "${admin_pq}"
 expect "... and the Ed25519 one, without its from= option" has "${keys}" "ssh-ed25519 ${laptop} admin@laptop"
@@ -274,7 +287,7 @@ expect "... its user-data in cloud-init's schema" has "${out}" "Valid schema"
 ud="$(read_yaml /render-nvidia/user-data)"
 NV='[f for f in d["write_files"] if f["path"] == "/etc/modprobe.d/selfhost-nouveau.conf"]'
 expect "... nouveau kept off the card from the first boot" test "$(q "${ud}" "${NV}[0]['content'].split(chr(10))[-3:]")" = "['blacklist nouveau', 'options nouveau modeset=0', '']"
-expect "... and out of the initramfs before the agent starts" test "$(q "${ud}" 'd["runcmd"][-2:]')" = "[['update-initramfs', '-u', '-k', 'all'], ['systemctl', 'start', 'qemu-guest-agent.service']]"
+expect "... and out of the initramfs before the agent starts" test "$(q "${ud}" '[c for c in d["runcmd"] if isinstance(c, list)][-2:]')" = "[['update-initramfs', '-u', '-k', 'all'], ['systemctl', 'start', 'qemu-guest-agent.service']]"
 out="$(applyf media "${NET[@]}" alex --render /render-intel --mac BC:24:11:AA:BB:CE --gpu 04:00)"; rc=$?
 expect "the media VM with Intel's card, --render: exit 0" test "${rc}" -eq 0
 ud="$(read_yaml /render-intel/user-data)"
@@ -291,7 +304,7 @@ VZ = "/var/lib/vz"
 OVMF = "/usr/share/OVMF"
 KNOWN = {"name", "ostype", "machine", "bios", "efidisk0", "cpu", "cores", "memory", "balloon", "scsihw",
          "scsi0", "net0", "agent", "ide2", "boot", "onboot", "description", "cicustom", "hostpci0", "scsi1",
-         "tablet"}
+         "tablet", "serial0"}
 
 
 def die(msg, code=255):
@@ -468,13 +481,23 @@ def start(vmid):
             "-device", "virtio-scsi-pci,id=virtioscsi0,bus=pci.3,addr=0x1",
             "-drive", "file=%s,if=none,id=drive-scsi0,format=qcow2,discard=unmap" % path(vmid, "disk0.qcow2"),
             "-device", "scsi-hd,bus=virtioscsi0.0,drive=drive-scsi0,id=scsi0,bootindex=100",
-            "-netdev", "user,id=net0,hostfwd=tcp:127.0.0.1:%d-:22" % port,
+            "-netdev", "hubport,id=net0,hubid=0" if os.environ.get("FAKEPVE_NET") == "isolated"
+            else "user,id=net0,hostfwd=tcp:127.0.0.1:%d-:22" % port,
             "-device", "virtio-net-pci,mac=%s,netdev=net0,bus=pci.0,addr=0x12,id=net0" % mac,
             "-chardev", "socket,path=%s,server=on,wait=off,id=qga0" % path(vmid, "qga"),
             "-device", "virtio-serial,id=qgaserial,bus=pci.0,addr=0x8",
             "-device", "virtserialport,chardev=qga0,name=org.qemu.guest_agent.0",
-            "-display", "none", "-serial", "file:%s" % path(vmid, "console"),
-            "-daemonize", "-pidfile", path(vmid, "pid")]
+            "-display", "none", "-daemonize", "-pidfile", path(vmid, "pid")]
+    # serial0: socket as Proxmox makes it, logged as well for the test to read,
+    # to a file of its own, which a later start's console does not overwrite.
+    if conf.get("serial0") == "socket":
+        os.makedirs("/var/run/qemu-server", exist_ok=True)
+        cmd += ["-chardev", "socket,id=serial0,path=/var/run/qemu-server/%d.serial0,server=on,wait=off,logfile=%s"
+                % (vmid, path(vmid, "serial0.log")), "-serial", "chardev:serial0"]
+    elif "serial0" in conf:
+        die("fake: serial0 is a socket alone in this test")
+    else:
+        cmd += ["-serial", "file:%s" % path(vmid, "console")]
     if "scsi1" in conf:
         # The host's disk, which a container cannot open, as a sparse file of
         # its size, or a thin volume of storage hdd, under the name Proxmox
@@ -743,9 +766,12 @@ vm_ssh() {
 }
 
 section "4. the media VM's card and disk, refused on the host"
-# lsblk as the host would answer for the disk, from /fake/lsblk/<column>: a
-# line for the disk, then one for each partition.
-mkdir -p /fake/lsblk /dev/disk/by-id
+# lsblk as the host would answer for a disk, from /fake/lsblk/<its name>/<column>
+# or else /fake/lsblk/<column>: a line for the disk, then one for each
+# partition. wipefs as it would read the disk's own signatures, from
+# /fake/wipefs/<its name>, failing where /fake/wipefs/<its name>.fails is,
+# and with -a wipes them, each call kept in /tmp/wipefs.calls.
+mkdir -p /fake/lsblk /fake/wipefs /dev/disk/by-id
 cat >/usr/local/sbin/lsblk <<'STUB'
 #!/bin/bash
 col="" first=0
@@ -755,15 +781,33 @@ for a; do
   esac
   [[ "${a}" =~ ^[A-Z]+$ ]] && col="${a}"
 done
-[[ -n "${col}" && -f "/fake/lsblk/${col}" ]] || exit 32
-if (( first )); then head -n 1 "/fake/lsblk/${col}"; else cat "/fake/lsblk/${col}"; fi
+dev="${*: -1}"
+f="/fake/lsblk/${dev##*/}/${col}"
+[[ -f "${f}" ]] || f="/fake/lsblk/${col}"
+[[ -n "${col}" && -f "${f}" ]] || exit 32
+if (( first )); then head -n 1 "${f}"; else cat "${f}"; fi
 STUB
-chmod 0755 /usr/local/sbin/lsblk
+cat >/usr/local/sbin/wipefs <<'STUB'
+#!/bin/bash
+dev="${*: -1}"
+[[ -b "${dev}" && ! -e "/fake/wipefs/${dev##*/}.fails" ]] ||
+  { echo "wipefs: error: ${dev}: probing initialization failed: Permission denied" >&2; exit 1; }
+case "$1" in
+  --noheadings) cat "/fake/wipefs/${dev##*/}" 2>/dev/null || true ;;
+  -q) echo "wipefs $*" >>/tmp/wipefs.calls; : >"/fake/wipefs/${dev##*/}" ;;
+  *) exit 1 ;;
+esac
+STUB
+chmod 0755 /usr/local/sbin/lsblk /usr/local/sbin/wipefs
 disk_is() {
   printf '%s\n' disk part >/fake/lsblk/TYPE
   printf '%s\n' "" "" >/fake/lsblk/MOUNTPOINT
   printf '%s\n' "" ext4 >/fake/lsblk/FSTYPE
   printf '%s\n' 1 1 >/fake/lsblk/ROTA
+  printf '%s\n' /dev/sdx /dev/sdx1 >/fake/lsblk/NAME
+  printf '%s\n' "" old >/fake/lsblk/LABEL
+  printf '%s\n' PMBR gpt >/fake/wipefs/sdx
+  echo ext4 >/fake/wipefs/sdx1
 }
 disk_is
 DISK=/dev/disk/by-id/ata-TEST_DISK
@@ -815,6 +859,13 @@ expect "no VM made by any of them" test "$(pvesh get /cluster/resources --type v
 # anything: a VM with the disk, both cards, the disk and storage hdd.
 echo 1 >/fake/sys/bus/pci/devices/0000:04:00.0/boot_vga
 mknod /dev/sdy b 8 224 && ln -sfn ../../sdy /dev/disk/by-id/ata-TEST_HOST && ln -sfn ../../sdy /dev/disk/by-id/wwn-0xTEST
+mkdir -p /fake/lsblk/sdy
+printf '%s\n' disk >/fake/lsblk/sdy/TYPE
+printf '\n' >/fake/lsblk/sdy/MOUNTPOINT
+printf '\n' >/fake/lsblk/sdy/FSTYPE
+printf '%s\n' 1 >/fake/lsblk/sdy/ROTA
+printf '%s\n' /dev/sdy >/fake/lsblk/sdy/NAME
+printf '\n' >/fake/lsblk/sdy/LABEL
 ln -sfn ../../sdx /dev/disk/by-id/wwn-0xDATA
 mknod /dev/sdx1 b 8 241 && ln -sfn ../../sdx1 "${DISK}-part1"
 printf '{"name": "media", "scsi1": "%s,backup=0,iothread=1,size=20G", "net0": "virtio=BC:24:11:00:00:02,bridge=vmbr0,firewall=1"}\n' "${DISK}" >"${FAKE}/107.json"
@@ -825,7 +876,8 @@ expect "... each display card's first function, its maker, driver and whether it
   "$(printf 'card\t0000:01:00.0\tNVIDIA\tvfio-pci\t0')" "$(printf 'card\t0000:03:00.0\tother\tnone\t0')" "$(printf 'card\t0000:04:00.0\tIntel\ti915\t1')"
 expect "... each whole disk once, by its first by-id name" bash -c '[[ "$(grep -c "/dev/sdx" <<<"$1")" == 1 && "$(grep -c "/dev/sdy" <<<"$1")" == 1 &&
   "$1" == *"$2"* && "$1" == *"$3"* && "$1" != *wwn-0x* && "$1" != *-part1* ]]' _ "${out}" "$(printf 'disk\t%s\t/dev/sdx\t' "${DISK}")" "$(printf 'disk\t/dev/disk/by-id/ata-TEST_HOST\t/dev/sdy\t')"
-expect "... with the VM that has it" bash -c 'grep -q "^disk	[^	]*	/dev/sdx	.*	vm 107\$" <<<"$1" && grep -q "^disk	[^	]*	/dev/sdy	.*	free\$" <<<"$1"' _ "${out}"
+expect "... with the VM that has it" bash -c 'grep -q "^disk	[^	]*	/dev/sdx	.*	vm 107	-	-\$" <<<"$1" && grep -q "^disk	[^	]*	/dev/sdy	.*	free	" <<<"$1"' _ "${out}"
+expect "... and a free one blank" bash -c 'grep -q "^disk	[^	]*	/dev/sdy	.*	free	blank	-\$" <<<"$1"' _ "${out}"
 expect "... and storage hdd not there" has "${out}" "$(printf 'hdd\tno')"
 printf '{"name": "old", "scsi1": "/dev/gone/sdz,backup=0,size=20G", "net0": "virtio=BC:24:11:00:00:03,bridge=vmbr0,firewall=1"}\n' >"${FAKE}/108.json"
 out="$(bash -s -- --survey <"${FS}" 2>&1)"; rc=$?
@@ -834,12 +886,58 @@ expect "--survey: a VM whose disk is gone from the host, its path resolving to n
 rm -f "${FAKE}/107.json" "${FAKE}/108.json"
 printf '%s\n' "" /srv/old >/fake/lsblk/MOUNTPOINT
 out="$(bash -s -- --survey <"${FS}" 2>&1)"; rc=$?
-expect "--survey: a disk the host has mounted, the host's" bash -c 'grep -q "^disk.*	host\$" <<<"$1"' _ "${out}"
+expect "--survey: a disk the host has mounted, the host's" bash -c 'grep -q "^disk	[^	]*	/dev/sdx	.*	host	-	-\$" <<<"$1"' _ "${out}"
 disk_is
 : >"${FAKE}/hdd"
 out="$(bash -s -- --survey <"${FS}" 2>&1)"; rc=$?
-expect "--survey: a free disk, and storage hdd" bash -c '[[ "$1" == *"$2"* ]] && grep -q "^disk.*	free\$" <<<"$1"' _ "${out}" "$(printf 'hdd\tyes')"
+expect "--survey: a free disk, and storage hdd" bash -c '[[ "$1" == *"$2"* ]] && grep -q "^disk.*	free	" <<<"$1"' _ "${out}" "$(printf 'hdd\tyes')"
 rm -f "${FAKE}/hdd"
+expect "--survey: a free disk's partition, with its filesystem and label" bash -c 'grep -q "^disk	[^	]*	/dev/sdx	.*	free	other	sdx1 (ext4, labelled old)\$" <<<"$1"' _ "${out}"
+printf '%s\n' "" media >/fake/lsblk/LABEL
+expect "... one labelled media, which the media VM keeps" bash -c 'grep -q "	free	media	sdx1 (ext4, labelled media)\$" <<<"$1"' _ "$(bash -s -- --survey <"${FS}" 2>&1)"
+printf '%s\n' /dev/sdx >/fake/lsblk/NAME
+printf '%s\n' old >/fake/lsblk/LABEL
+echo ext4 >/fake/wipefs/sdx
+expect "... a filesystem on the whole disk" bash -c 'grep -q "	free	other	ext4 labelled old\$" <<<"$1"' _ "$(bash -s -- --survey <"${FS}" 2>&1)"
+printf '%s\n' PMBR gpt >/fake/wipefs/sdx
+printf '\n' >/fake/lsblk/LABEL
+expect "... a partition table with nothing in it, which storage hdd takes" bash -c 'grep -q "	free	table	an empty partition table\$" <<<"$1"' _ "$(bash -s -- --survey <"${FS}" 2>&1)"
+touch /fake/wipefs/sdx.fails
+expect "... and one wipefs cannot read, taken to hold something" bash -c 'grep -q "	free	other	signatures wipefs could not read\$" <<<"$1"' _ "$(bash -s -- --survey <"${FS}" 2>&1)"
+rm -f /fake/wipefs/sdx.fails
+disk_is
+
+# --wipe, which scripts/vm-install.sh runs for a disk the operator chose to
+# wipe, typing wipe.
+wipe() { rm -f /tmp/wipefs.calls; out="$(bash -s -- --wipe "$@" <"${FS}" 2>&1)"; rc=$?; }
+wipe
+expect "--wipe with no disk: the usage" bash -c '[[ $1 -eq 2 && "$2" == *"proxmox-vm.sh --wipe /dev/disk/by-id/<disk>"* ]]' _ "${rc}" "${out}"
+wipe /dev/sdx
+expect "... the kernel's name: refused" bash -c '[[ $1 -eq 1 && "$2" == *"is not a whole disk by its name under /dev/disk/by-id"* ]]' _ "${rc}" "${out}"
+wipe "${DISK}-part1"
+expect "... a partition: refused" bash -c '[[ $1 -eq 1 && "$2" == *"is not a whole disk by its name under /dev/disk/by-id"* ]]' _ "${rc}" "${out}"
+wipe /dev/disk/by-id/ata-NO_SUCH_DISK
+expect "... a disk not here: refused" bash -c '[[ $1 -eq 1 && "$2" == *"/dev/disk/by-id/ata-NO_SUCH_DISK is no whole disk here."* ]]' _ "${rc}" "${out}"
+printf '%s\n' "" /srv/old >/fake/lsblk/MOUNTPOINT
+wipe "${DISK}"
+expect "... one the host has mounted: refused" bash -c '[[ $1 -eq 1 && "$2" == *"is the host'"'"'s own, mounted or in use by it, so it is not wiped."* ]]' _ "${rc}" "${out}"
+disk_is
+printf '{"name": "media", "scsi1": "%s,backup=0,iothread=1,size=20G", "net0": "virtio=BC:24:11:00:00:02,bridge=vmbr0,firewall=1"}\n' "/dev/disk/by-id/wwn-0xDATA" >"${FAKE}/107.json"
+wipe "${DISK}"
+expect "... one a VM has, by another of its names: refused" bash -c '[[ $1 -eq 1 && "$2" == *"$3 is VM 107'"'"'s, so it is not wiped."* ]]' _ "${rc}" "${out}" "${DISK}"
+rm -f "${FAKE}/107.json"
+mkdir -p /fake/sys/class/block/sdx1/holders/dm-0
+wipe "${DISK}"
+expect "... one held by the device mapper: refused, naming the holder" bash -c '[[ $1 -eq 1 && "$2" == *"is held by dm-0, so it is not wiped."* ]]' _ "${rc}" "${out}"
+rm -rf /fake/sys/class/block/sdx1
+expect "... none of them wiped" test ! -e /tmp/wipefs.calls
+wipe "${DISK}"
+expect "... a free one: its partition wiped, then the disk" bash -c '[[ $1 -eq 0 && "$2" == "Wiped $3, which held sdx1 (ext4, labelled old)." ]] &&
+  [[ "$(paste -sd "|" /tmp/wipefs.calls)" == "wipefs -q -a /dev/sdx1|wipefs -q -a /dev/sdx" ]]' _ "${rc}" "${out}" "${DISK}"
+printf '%s\n' /dev/sdx >/fake/lsblk/NAME
+wipe "${DISK}"
+expect "... then blank, and left so" bash -c '[[ $1 -eq 0 && "$2" == "$3 is blank already." && ! -e /tmp/wipefs.calls ]]' _ "${rc}" "${out}" "${DISK}"
+disk_is
 out="$(bash -s -- --survey media <"${FS}" 2>&1)"; rc=$?
 expect "--survey with more: the usage" bash -c '[[ $1 -ne 0 && "$2" == *"proxmox-vm.sh --survey"* ]]' _ "${rc}" "${out}"
 expect "--survey: the host can start a VM" has "$(bash -s -- --survey <"${FS}" 2>&1)" "$(printf 'kvm\tyes')"
@@ -875,7 +973,23 @@ expect "... another maker: the firmware's virtualisation" has "$(bash -s -- --su
 mkdir -p /fake/dev && mknod /fake/dev/kvm c 10 232
 expect "... and once it is there, the host can start one" has "$(bash -s -- --survey <"${FK}" 2>&1)" "$(printf 'kvm\tyes')"
 
-section "4b. a build that did not finish"
+section "4b. a bridge that would cut the VM off"
+expect "--survey: vmbr0 VLAN-aware, so it carries a LAN VM" has "$(bash -s -- --survey <"${S}" 2>&1)" "$(printf 'bridge\tyes\n')"
+echo 0 >"${BR}/vlan_filtering"
+out="$(apply apps "${NET[@]}" alex)"; rc=$?
+expect "vmbr0 not VLAN-aware: refused, naming the host's step" bash -c '[[ $1 -eq 1 && "$2" == *"$3"* ]]' _ "${rc}" "${out}" \
+  "No VM is made: vmbr0 is not VLAN-aware, so a VM's VLAN tag 1 would send its traffic tagged and the VM would reach nothing. make proxmox-host makes it VLAN-aware (docs/08-proxmox.md §5)."
+expect "... and no VM made" test "$(pvesh get /cluster/resources --type vm --output-format json)" = "[]"
+expect "--survey: the same, for scripts/vm-install.sh to make it so first" has "$(bash -s -- --survey <"${S}" 2>&1)" \
+  "$(printf 'bridge\tunaware\tvmbr0 is not VLAN-aware')"
+mv "${BR}" /fake/net/vmbr0/bridge.kept
+out="$(apply apps "${NET[@]}" alex)"; rc=$?
+expect "no vmbr0 at all: refused" bash -c '[[ $1 -eq 1 && "$2" == *"No VM is made: there is no bridge vmbr0 here, which every VM is on"* ]]' _ "${rc}" "${out}"
+expect "--survey: the same, for scripts/vm-install.sh to stop on" has "$(bash -s -- --survey <"${S}" 2>&1)" "$(printf 'bridge\tmissing\tthere is no bridge vmbr0 here')"
+mv /fake/net/vmbr0/bridge.kept "${BR}"
+echo 1 >"${BR}/vlan_filtering"
+
+section "4c. a build that did not finish"
 # Its first boot never passed, so cicustom still names the estate's snippets.
 mkdir -p /var/lib/vz/snippets
 touch /var/lib/vz/snippets/estate-media-user.yaml /var/lib/vz/snippets/estate-media-network.yaml /var/lib/vz/snippets/other.yaml
@@ -967,6 +1081,10 @@ expect "config: a data disk of 64 GiB on storage hdd, out of backups" grep -qx '
 expect "... named in the summary" has "${out}" "Its data disk, 64 GiB thin on the host's HDD (storage hdd), is its scsi1, left out of the host's backups."
 expect "config: no cloud-init drive and no cicustom left" lacks "${conf}" "cloudinit"
 expect "config: ... nor cicustom" lacks "${conf}" "cicustom"
+expect "config: ... nor the serial port of the first boot" lacks "${conf}" "serial0"
+# The bracket keeps the pattern from matching the command line it is on.
+expect "the first boot's console copied no longer, and its copy gone" bash -c '! grep -qs "IO::Socket::UNI[X]" /proc/[0-9]*/cmdline && [[ ! -e /var/log/estate-apps-first-boot.log ]]'
+expect "... though the console had what cloud-init printed" grep -q "Cloud-init v. .* finished" "${FAKE}/100.serial0.log"
 expect "the snippets taken away" test -z "$(ls -A /var/lib/vz/snippets)"
 expect "the VM running again" test "$(qm status 100)" = "status: running"
 op_pw="$(awk '/password, for sudo:/ {print $NF}' <<<"${out}")"
@@ -1086,11 +1204,17 @@ export FAKEPVE_MIRROR=dead
 out="$(apply personal "${NET[@]}" bea)"; rc=$?
 unset FAKEPVE_MIRROR
 echo "the script took $(( (SECONDS - start) / 60 )) minutes"
-expect "exit 1" test "${rc}" -eq 1
+expect "exit 3, a fault the next VM would meet as well" test "${rc}" -eq 3
 expect "... VM 101, sized as personal/docs/01-proxmox.md says" has "${out}" "Creating VM 101, personal: 2 cores, 3072 MiB, a 32 GiB disk on local-lvm."
 expect "... the VM powered itself off, and the script says so" has "${out}" "powered itself off on its first boot"
-expect "... naming the log to read" has "${out}" "/var/log/cloud-init-output.log"
-expect "... and how to start again" has "${out}" "This script's --remove 101 removes it with its"
+expect "... and why, from its console: apt's proxy out of reach" has "${out}" \
+  "It reached 10.0.2.2 and 10.0.2.3, but no connection opened to 10.0.2.2:9, the proxy apt goes through."
+expect "... naming its console's copy on the host" has "${out}" "Its whole console is in /var/log/estate-personal-first-boot.log on the host."
+expect "... which holds the probe's lines" grep -q "selfhost-probe: connect 10.0.2.2:9 no" /var/log/estate-personal-first-boot.log
+expect "... readable by root and its group alone" test "$(stat -c %a /var/log/estate-personal-first-boot.log)" = 640
+expect "... its copier gone with the VM" bash -c '! grep -qs "IO::Socket::UNI[X]" /proc/[0-9]*/cmdline'
+expect "... and how to start again" has "${out}" "This script's --remove 101 removes it with its snippets"
+expect "... with no word of a Console login, for which no password is shown" lacks "${out}" "Console"
 expect "the VM left stopped" test "$(qm status 101)" = "status: stopped"
 expect "... with its cloud-init drive and snippets, to start again" test -s /var/lib/vz/snippets/estate-personal-user.yaml
 expect "... and Start at boot still off" grep -qx "onboot: 0" <<<"$(qm config 101)"
@@ -1179,5 +1303,43 @@ expect "... then the VM removed, as nothing is on it yet" bash -c '[[ "$1" == *"
   "VM 101 did not start, for the reason qm gives above. Nothing is on it yet, so it goes:" "Removed VM 101, renovate, a build that did not finish, with its snippets."
 expect "... with its snippets" test ! -e /var/lib/vz/snippets/estate-renovate-user.yaml
 expect "... and no password shown" lacks "${out}" "password, for sudo"
+
+section "13. a first boot whose frames reach nothing"
+# The VM's NIC on a hub with nothing else on it, as a VM's is when its VLAN tag
+# sends its traffic where nothing answers.
+start=${SECONDS}
+export FAKEPVE_NET=isolated
+out="$(apply renovate "${NET[@]}" alex)"; rc=$?
+unset FAKEPVE_NET
+echo "the script took $(( (SECONDS - start) / 60 )) minutes"
+expect "exit 3, a fault the next VM would meet as well" test "${rc}" -eq 3
+expect "... the VM's address held, and neither the gateway nor the resolver answering its ARP" has "${out}" \
+  "It held 10.0.2.15/24, but neither 10.0.2.2 nor 10.0.2.3 answered its ARP, so it reached nothing on the LAN."
+expect "... the router's port named, as vmbr0 is VLAN-aware" has "${out}" \
+  "vmbr0 is VLAN-aware, so the router's port the host is on must carry VLAN 1 untagged (docs/05-router.md §4)."
+out="$(bash -s -- --remove 101 <"${S}" 2>&1)"; rc=$?
+expect "... and removed as a build that did not finish" bash -c '[[ $1 -eq 0 && "$2" == *"Removed VM 101, renovate"* ]]' _ "${rc}" "${out}"
+
+section "14. a first boot that does not finish in time"
+# The build's wait cut to a minute, which no first boot here finishes in. Its
+# output goes to a file, so that a reader left holding it would not hold the
+# test as well.
+sed 's/^FIRST_BOOT_MINUTES=20$/FIRST_BOOT_MINUTES=1/' "${S}" >/tmp/proxmox-vm-short.sh
+grep -qx 'FIRST_BOOT_MINUTES=1' /tmp/proxmox-vm-short.sh ||
+  { echo "proxmox-vm.sh sets FIRST_BOOT_MINUTES on no line this test can move."; exit 2; }
+start=${SECONDS}
+timeout 900 bash -s -- renovate "${NET[@]}" alex </tmp/proxmox-vm-short.sh >/tmp/short.out 2>&1; rc=$?
+took=$(( SECONDS - start ))
+out="$(cat /tmp/short.out)"
+id="$(sed -n 's/^Creating VM \([0-9]*\), renovate:.*/\1/p' <<<"${out}")"
+expect "exit 1, soon after the wait ends" bash -c '[[ $1 -eq 1 && $2 -lt 300 ]]' _ "${rc}" "${took}"
+expect "... saying so, with the console's last lines" has "${out}" \
+  "The first boot did not finish within 1 minutes: cloud-init still runs. Its console's last lines:"
+expect "... naming its console's copy on the host, which holds the boot so far" bash -c '[[ "$1" == *"$2"* ]] && test -s /var/log/estate-renovate-first-boot.log' \
+  _ "${out}" "Its whole console is in /var/log/estate-renovate-first-boot.log on the host."
+expect "... its reader stopped with the script, the VM running on" bash -c '! grep -qs "IO::Socket::UNI[X]" /proc/[0-9]*/cmdline &&
+  [[ "$(qm status "$1")" == "status: running" ]]' _ "${id}"
+out="$(bash -s -- --remove "${id}" <"${S}" 2>&1)"; rc=$?
+expect "... then stopped and removed as a build that did not finish" bash -c '[[ $1 -eq 0 && "$2" == *"Removed VM $3, renovate"* ]]' _ "${rc}" "${out}" "${id}"
 
 finish

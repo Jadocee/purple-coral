@@ -23,9 +23,20 @@
 #   3b. the apps VM's build left unfinished: kept when named and declined,
 #      then offered, removed and made afresh, storage hdd made for it first
 #
-# Then vm-drive.py alone and setup.sh's vms step. Each case states what it
-# expects, and the run exits 1 if any does not hold. Run it when
-# vm-install.sh, vm-drive.py, ssh-hold.sh or the vms step changes.
+# Then vm-drive.py alone and setup.sh's vms step, and after them:
+#
+#   6. the apps VM made afresh on a host whose vmbr0 is not VLAN-aware, with
+#      storage hdd's disk holding ext4: wiped once wipe is typed, then the
+#      bridge and the pool made in one run of the host's script
+#   7. storage hdd not made, so the apps VM waits for it
+#   8. the apps VM's first boot reaching nothing, so the personal VM's build
+#      after it is not tried, then the personal VM's, the apps VM made before
+#      it going on
+#   9. vmbr0 still not VLAN-aware after the host's run, so no VM is made
+#
+# Each case states what it expects, and the run exits 1 if any does not
+# hold. Run it when vm-install.sh, vm-drive.py, ssh-hold.sh or the vms step
+# changes.
 #
 #   tests/vm-install.sh    needs Podman, or Docker, and Debian's archive over
 #                          HTTP
@@ -208,16 +219,28 @@ git -c safe.directory='*' -C /tree ls-files -z --cached --others --exclude-stand
 tar -C /tree --null -T /tmp/files --ignore-failed-read -cf /tmp/tree.tar 2>/dev/null
 tar -C /tmp/src -xf /tmp/tree.tar
 tar -C /tmp/real -xf /tmp/tree.tar
+# The real survey of section 5 with vmbr0's bridge files under /fake/net, as
+# the container's network is the machine's own, which has no vmbr0.
+sed -i 's#^BRIDGE_SYS=/sys/class/net/vmbr0/bridge$#BRIDGE_SYS=/fake/net/vmbr0/bridge#' /tmp/real/gateway/scripts/proxmox-vm.sh
+grep -qx 'BRIDGE_SYS=/fake/net/vmbr0/bridge' /tmp/real/gateway/scripts/proxmox-vm.sh ||
+  { echo "proxmox-vm.sh names vmbr0's bridge files on no line this test can move."; exit 2; }
+install -d -m 0755 /fake/net/vmbr0/bridge
+echo 1 >/fake/net/vmbr0/bridge/vlan_filtering
 
 cat >/tmp/src/gateway/scripts/proxmox-vm.sh <<'FAKE'
 #!/usr/bin/env bash
 # The test's stand-in for proxmox-vm.sh on the host: --survey from the test's
-# files, --remove and a build that writes the VM's file and prints what the
-# real one prints as it ends. A VM whose file names cicustom is a build that
-# did not finish, stopped.
+# files, --remove, --wipe and a build that writes the VM's file and prints
+# what the real one prints as it ends. A VM whose file names cicustom is a
+# build that did not finish, stopped. /var/lib/fakeqm/bridge holds the
+# bridge's state where it is not yes, holds-<disk> what a free disk holds
+# where it is not blank, and fails-<vm> the code a build's first boot fails
+# with.
 set -u
+holds() { if [[ -s "/var/lib/fakeqm/holds-$1" ]]; then cat "/var/lib/fakeqm/holds-$1"; else printf 'blank\t-'; fi; }
 if [[ "${1:-}" == --survey ]]; then
   if [[ -s /var/lib/fakeqm/kvm ]]; then printf 'kvm\tno\t%s\n' "$(cat /var/lib/fakeqm/kvm)"; else printf 'kvm\tyes\n'; fi
+  if [[ -s /var/lib/fakeqm/bridge ]]; then printf 'bridge\t%s\n' "$(cat /var/lib/fakeqm/bridge)"; else printf 'bridge\tyes\n'; fi
   for c in /etc/pve/qemu-server/*.conf; do
     [[ -e "${c}" ]] || continue
     id="${c##*/}" state=running left=-
@@ -228,12 +251,18 @@ if [[ "${1:-}" == --survey ]]; then
   printf 'card\t0000:00:02.0\tIntel\ti915\t1\n'
   printf 'card\t0000:01:00.0\tNVIDIA\t%s\t0\n' "$(cat /var/lib/fakeqm/nvidia)"
   printf 'card\t0000:05:00.0\tother\tnone\t0\n'
-  printf 'disk\t/dev/disk/by-id/ata-HOST\t/dev/sda\t256G HOST\thost\n'
-  use=free
-  if grep -qs ata-LIBRARY /etc/pve/qemu-server/*.conf; then use="vm 108"; fi
-  printf 'disk\t/dev/disk/by-id/ata-LIBRARY\t/dev/sdb\t4T LIBRARY\t%s\n' "${use}"
-  printf 'disk\t/dev/disk/by-id/ata-SPARE\t/dev/sdc\t-\tfree\n'
+  printf 'disk\t/dev/disk/by-id/ata-HOST\t/dev/sda\t256G HOST\thost\t-\t-\n'
+  use=free h="$(holds LIBRARY)"
+  if grep -qs ata-LIBRARY /etc/pve/qemu-server/*.conf; then use="vm 108" h="$(printf -- '-\t-')"; fi
+  printf 'disk\t/dev/disk/by-id/ata-LIBRARY\t/dev/sdb\t4T LIBRARY\t%s\t%s\n' "${use}" "${h}"
+  printf 'disk\t/dev/disk/by-id/ata-SPARE\t/dev/sdc\t-\tfree\t%s\n' "$(holds SPARE)"
   if [[ -e /var/lib/fakeqm/hdd ]]; then printf 'hdd\tyes\n'; else printf 'hdd\tno\n'; fi
+  exit 0
+fi
+if [[ "${1:-}" == --wipe ]]; then
+  echo "--wipe $2" >>/tmp/log/wiped
+  echo "Wiped $2, which held $(holds "${2##*/ata-}" | cut -f2)."
+  rm -f "/var/lib/fakeqm/holds-${2##*/ata-}"
   exit 0
 fi
 if [[ "${1:-}" == --remove ]]; then
@@ -253,6 +282,13 @@ while (( $# )); do
   esac
   shift
 done
+if [[ -s "/var/lib/fakeqm/fails-${vm}" ]]; then
+  printf 'name: %s\ncicustom: user=local:snippets/estate-%s-user.yaml\nnet0: virtio=BC:24:11:00:01:%02X,bridge=vmbr0,firewall=1\n' \
+    "${vm}" "${vm}" "${id}" >"/etc/pve/qemu-server/${id}.conf"
+  echo "VM ${id} powered itself off on its first boot, as cloud-init could not install and start its guest agent." >&2
+  echo "It held ${ip}/24, but neither 192.0.2.1 nor 192.0.2.53 answered its ARP, so it reached nothing on the LAN." >&2
+  exit "$(cat "/var/lib/fakeqm/fails-${vm}")"
+fi
 {
   echo "name: ${vm}"
   printf 'net0: virtio=BC:24:11:00:01:%02X,bridge=vmbr0,firewall=1\n' "${id}"
@@ -274,12 +310,22 @@ echo
 FAKE
 cat >/tmp/src/gateway/scripts/proxmox-ssh.sh <<'FAKE'
 #!/usr/bin/env bash
-# The test's stand-in for proxmox-ssh.sh: storage hdd made, or the card
-# handed over, as a restart leaves it.
+# The test's stand-in for proxmox-ssh.sh: the card handed over, as a restart
+# leaves it, or else vmbr0 made VLAN-aware, unless bridge-stays says it is
+# not, and storage hdd made, unless hdd-fails says it is not.
 printf 'PROXMOX_RESTART=%s %s\n' "${PROXMOX_RESTART:-}" "$*" >>/tmp/log/proxmox-ssh
 case " $* " in
-  *" --hdd "*) ssh -n root@192.0.2.9 'touch /var/lib/fakeqm/hdd' ;;
-  *) ssh -n root@192.0.2.9 'echo vfio-pci >/var/lib/fakeqm/nvidia' ;;
+  *" --gpu "*) ssh -n root@192.0.2.9 'echo vfio-pci >/var/lib/fakeqm/nvidia' ;;
+  *)
+    ssh -n root@192.0.2.9 '[ -e /var/lib/fakeqm/bridge-stays ] || rm -f /var/lib/fakeqm/bridge'
+    case " $* " in
+      *" --hdd "*)
+        if ssh -n root@192.0.2.9 'test -e /var/lib/fakeqm/hdd-fails'; then
+          echo "${2##*/} holds ext4, and the pool takes the disk whole. Nothing was changed." >&2
+          exit 1
+        fi
+        ssh -n root@192.0.2.9 'touch /var/lib/fakeqm/hdd' ;;
+    esac ;;
 esac
 FAKE
 printf '#!/usr/bin/env bash\necho "setup $*" >>/tmp/log/pi\n' >/tmp/src/gateway/scripts/setup.sh
@@ -432,9 +478,18 @@ expect "... before any question, saying why and how to tell it is put right" bas
   "$1" != *"account on the VMs"* ]]' _ "${out}" "The host can start no VM, so nothing is asked or made: /dev/kvm is missing, as SVM is off in the firmware. Turn on SVM Mode in its setup (docs/08-proxmox.md §2). make proxmox-host CHECK=1 passes once it can."
 expect "... and nothing made" test ! -e "${L}/builds"
 rm -f /var/lib/fakeqm/kvm
+printf 'missing\tthere is no bridge vmbr0 here, which every VM is on and which Proxmox'"'"'s installer makes (docs/08-proxmox.md §5)' \
+  >/var/lib/fakeqm/bridge
+pi_run </dev/null
+expect "no vmbr0: the run stops before any question too, saying why" bash -c '[[ $1 == 2 && "$2" == *"$3"* && "$2" != *"Make and install"* ]] &&
+  test ! -e "$4"' _ "${rc}" "${out}" \
+  "Nothing is asked or made: there is no bridge vmbr0 here, which every VM is on and which Proxmox's installer makes (docs/08-proxmox.md §5)." \
+  "${L}/builds"
+rm -f /var/lib/fakeqm/bridge
 
 # --- 1. the media VM, offered ----------------------------------------------------
 section "1. make proxmox-vm, the media VM offered and made with its card and library disk"
+printf 'media\tsdb1 (ext4, labelled media)' >/var/lib/fakeqm/holds-LIBRARY
 pi_run <<'STEPS'
 Make and install the media VM\? \[Y/n\] $
 y
@@ -464,8 +519,11 @@ Go ahead\? Each VM takes 20 minutes to an hour, and nothing more is asked\. \[Y/
 y
 STEPS
 expect "the run passes" test "${rc}" = 0
-expect "... the library disk offered among the free disks, the host's own left out" bash -c '[[ "$1" == *"  1) /dev/disk/by-id/ata-LIBRARY (/dev/sdb, 4T LIBRARY)"* &&
-  "$1" == *"  2) /dev/disk/by-id/ata-SPARE (/dev/sdc)"* && "$1" != *ata-HOST* ]]' _ "${out}"
+expect "... the library disk offered among the free disks, with what each holds, the host's own left out" bash -c '[[
+  "$1" == *"  1) /dev/disk/by-id/ata-LIBRARY (/dev/sdb, 4T LIBRARY): holds sdb1 (ext4, labelled media)"* &&
+  "$1" == *"  2) /dev/disk/by-id/ata-SPARE (/dev/sdc): blank"* && "$1" != *ata-HOST* ]]' _ "${out}"
+expect "... a library labelled media taken as it is, no wipe asked" bash -c '[[ "$1" != *"Type wipe"* && "$1" != *"wiped first"* ]] && test ! -e "$2"' \
+  _ "${out}" "${L}/wiped"
 expect "... the plan said back before anything changes" has "${out}" \
   "The media VM at 192.0.2.22, with the NVIDIA card at 0000:01:00 after the host's restart, /dev/disk/by-id/ata-LIBRARY."
 expect "... the card handed over and the host restarted first" test "$(log proxmox-ssh)" = "PROXMOX_RESTART=yes --gpu 0000:01:00"
@@ -638,7 +696,7 @@ expect "... a disk for storage hdd offered, the library and the host's own left 
   "$1" == *"  1) /dev/disk/by-id/ata-SPARE (/dev/sdc)"* && "$1" == *"  0) none, so no data disk"* && "$1" != *"ata-LIBRARY ("* && "$1" != *"ata-HOST ("* ]]' _ "${out}" \
   "The host has no storage hdd, the pool for the apps VM's data. make proxmox-host takes a blank disk whole for it and refuses any other:"
 expect "... the plan said back" bash -c '[[ "$1" == *"Storage hdd made first, on /dev/disk/by-id/ata-SPARE, for the apps VM'"'"'s data."* &&
-  "$1" == *"The apps VM at 192.0.2.21, in place of VM 109, with a 64 GiB data disk on storage hdd."* ]]' _ "${out}"
+  "$1" == *"The apps VM at 192.0.2.21, in place of VM 109, with a 64 GiB data disk on storage hdd."* && "$1" != *"VLAN-aware"* ]]' _ "${out}"
 expect "... the build removed, then storage hdd made, then the VM made, in that order" python3 -I -c 'import sys
 t = sys.argv[1]
 marks = ["== the apps VM: VM 109, a build that did not finish, removed from the host", "Removed VM 109",
@@ -682,6 +740,163 @@ out="$(tr -d '\r' </tmp/transcript)"
 expect "... and one that does runs the installer, the real survey finding each VM made" bash -c '[[ "$1" == 0 &&
   "$2" == *"The media VM is on the host, as VM 108, and in .env: make proxmox-vm VM=media takes its steps again."* &&
   "$2" == *"The personal VM is on the host, as VM 110, and in .env"* && "$2" == *"No VM chosen, so nothing was done."* ]]' _ "${rc}" "${out}"
+
+# --- 6. vmbr0 and storage hdd's disk put right first ------------------------------------
+section "6. the apps VM afresh, vmbr0 made VLAN-aware and storage hdd's disk wiped first"
+printf 'cicustom: user=local:snippets/estate-apps-user.yaml\n' >>/etc/pve/qemu-server/109.conf
+rm -f /var/lib/fakeqm/hdd
+printf 'other\text4 labelled old' >/var/lib/fakeqm/holds-SPARE
+printf 'unaware\tvmbr0 is not VLAN-aware, so a VM'"'"'s VLAN tag 1 would send its traffic tagged and the VM would reach nothing. make proxmox-host makes it VLAN-aware (docs/08-proxmox.md §5)' \
+  >/var/lib/fakeqm/bridge
+pi_run <<'STEPS'
+The apps VM is on the host as VM 109, a build that did not finish\. Remove it and make the apps VM afresh\? \[Y/n\] $
+y
+account on the VMs \[op\]: $
+
+The apps VM's address \[192\.0\.2\.21\]: $
+
+Which\? \[1\] $
+
+holds ext4 labelled old\. Type wipe to erase it, every byte beyond saving, or Enter to choose again: $
+
+Which\? \[1\] $
+1
+Type wipe to erase it, every byte beyond saving, or Enter to choose again: $
+wipe
+SearXNG's contact for Wikimedia, mailto:<address> or an https:// address: $
+mailto:ops@home.fixture.test
+The Omada devices' addresses, comma-separated: $
+192.0.2.4,192.0.2.5
+Go ahead\?.*\[Y/n\] $
+y
+STEPS
+expect "the run passes" test "${rc}" = 0
+expect "... storage hdd's disk offered with what it holds" has "${out}" "  1) /dev/disk/by-id/ata-SPARE (/dev/sdc): holds ext4 labelled old"
+expect "... Enter at the wipe, asked again which" test "$(grep -c "or Enter to choose again: " <<<"${out}")" = 2
+expect "... the plan said back: the wipe, the bridge and the pool first" bash -c '[[
+  "$1" == *"/dev/disk/by-id/ata-SPARE wiped first, erasing ext4 labelled old, for storage hdd."* &&
+  "$1" == *"vmbr0 made VLAN-aware first, as make proxmox-host does, so that each VM'"'"'s VLAN tag 1 keeps it on the LAN."* &&
+  "$1" == *"Storage hdd made first, on /dev/disk/by-id/ata-SPARE, for the apps VM'"'"'s data."* ]]' _ "${out}"
+expect "... the build removed, the disk wiped, the bridge and pool made in one run, then the VM made" python3 -I -c 'import sys
+t = sys.argv[1]
+marks = ["Removed VM 109", "== the host: /dev/disk/by-id/ata-SPARE wiped, for storage hdd",
+         "Wiped /dev/disk/by-id/ata-SPARE, which held ext4 labelled old.",
+         "== the host: vmbr0 made VLAN-aware and storage hdd made on /dev/disk/by-id/ata-SPARE, for the apps VM'"'"'s data",
+         "== the apps VM: made on the host by proxmox-vm.sh"]
+at = [t.find(m) for m in marks]
+sys.exit(0 if -1 not in at and at == sorted(at) else 1)' "${out}"
+expect "... wiped by proxmox-vm.sh --wipe" test "$(log wiped)" = "--wipe /dev/disk/by-id/ata-SPARE"
+expect "... the host's script run once, with no restart" test "$(tail -n 1 "${L}/proxmox-ssh")" = "PROXMOX_RESTART=no --hdd /dev/disk/by-id/ata-SPARE"
+expect "... the bridge and the pool there after it" bash -c 'test ! -e /var/lib/fakeqm/bridge && test -e /var/lib/fakeqm/hdd'
+expect "... the VM installed" has "${out}" "The apps VM, VM 109, is installed at 192.0.2.21."
+
+# --- 7. storage hdd not made ----------------------------------------------------------
+section "7. storage hdd not made, so the apps VM waits for it"
+printf 'cicustom: user=local:snippets/estate-apps-user.yaml\n' >>/etc/pve/qemu-server/109.conf
+rm -f /var/lib/fakeqm/hdd
+printf 'table\tan empty partition table' >/var/lib/fakeqm/holds-SPARE
+touch /var/lib/fakeqm/hdd-fails
+builds="$(log builds)"
+pi_run "VM=apps" <<'STEPS'
+The apps VM is on the host as VM 109, a build that did not finish\. Remove it and make the apps VM afresh\? \[Y/n\] $
+y
+account on the VMs \[op\]: $
+
+The apps VM's address \[192\.0\.2\.21\]: $
+
+Which\? \[1\] $
+
+SearXNG's contact for Wikimedia, mailto:<address> or an https:// address: $
+mailto:ops@home.fixture.test
+The Omada devices' addresses, comma-separated: $
+192.0.2.4,192.0.2.5
+Go ahead\?.*\[Y/n\] $
+y
+STEPS
+expect "the run fails" test "${rc}" = 2
+expect "... a disk with an empty partition table taken for the pool as it is" bash -c '[[
+  "$1" == *"  1) /dev/disk/by-id/ata-SPARE (/dev/sdc): blank but for an empty partition table"* && "$1" != *"Type wipe"* ]]' _ "${out}"
+expect "... make proxmox-host's refusal shown" has "${out}" "ata-SPARE holds ext4, and the pool takes the disk whole. Nothing was changed."
+expect "... the apps VM not made without its data disk, saying how to go on" bash -c '[[
+  "$1" == *"The host has no storage hdd, so no VM that keeps its data there is made without its data disk."* &&
+  "$1" == *"make proxmox-host ARGS='"'"'--hdd <disk>'"'"' makes it on a blank disk, and make proxmox-vm then makes the apps VM."* &&
+  "$1" == *"The apps VM stopped at storage hdd, which was not made for its data disk. make proxmox-vm VM=apps takes its steps again."* ]]' _ "${out}"
+expect "... no build tried" test "$(log builds)" = "${builds}"
+rm -f /var/lib/fakeqm/hdd-fails
+touch /var/lib/fakeqm/hdd
+
+# --- 8. a first boot that reaches nothing -------------------------------------------------
+section "8. the apps VM's first boot reaching nothing, the personal VM's build not tried"
+printf 'cicustom: user=local:snippets/estate-personal-user.yaml\n' >>/etc/pve/qemu-server/110.conf
+echo 3 >/var/lib/fakeqm/fails-apps
+pi_run "VM=apps personal" <<'STEPS'
+The personal VM is on the host as VM 110, a build that did not finish\. Remove it and make the personal VM afresh\? \[Y/n\] $
+y
+account on the VMs \[op\]: $
+
+The apps VM's address \[192\.0\.2\.21\]: $
+
+The personal VM's address \[192\.0\.2\.23\]: $
+
+SearXNG's contact for Wikimedia, mailto:<address> or an https:// address: $
+mailto:ops@home.fixture.test
+The Omada devices' addresses, comma-separated: $
+192.0.2.4,192.0.2.5
+Go ahead\?.*\[Y/n\] $
+y
+STEPS
+expect "the run fails" test "${rc}" = 2
+expect "... the apps VM's build saying why" has "${out}" "It held 192.0.2.21/24, but neither 192.0.2.1 nor 192.0.2.53 answered its ARP"
+expect "... the personal VM's build not tried, saying why" bash -c '[[
+  "$1" == *"The apps VM stopped at its build, which proxmox-vm.sh explains above."* &&
+  "$1" == *"The personal VM stopped at the LAN, which the apps VM could not reach on its first boot, so its build was not tried."* ]] &&
+  [[ "$(tail -n 1 "$2")" == "FROM_PI=1 apps 192.0.2.21/24 op --dns 192.0.2.53 --convert --omada" ]]' _ "${out}" "${L}/builds"
+rm -f /var/lib/fakeqm/fails-apps
+echo 3 >/var/lib/fakeqm/fails-personal
+pi_run "VM=apps personal" <<'STEPS'
+The apps VM is on the host as VM 109, a build that did not finish\. Remove it and make the apps VM afresh\? \[Y/n\] $
+y
+account on the VMs \[op\]: $
+
+The apps VM's address \[192\.0\.2\.21\]: $
+
+The personal VM's address \[192\.0\.2\.23\]: $
+
+SearXNG's contact for Wikimedia, mailto:<address> or an https:// address: $
+mailto:ops@home.fixture.test
+The Omada devices' addresses, comma-separated: $
+192.0.2.4,192.0.2.5
+Go ahead\?.*\[Y/n\] $
+y
+STEPS
+expect "the personal VM's first boot reaching nothing after the apps VM's build: the run fails" test "${rc}" = 2
+expect "... the apps VM, made before it, installed all the same" bash -c '[[ "$1" == *"The apps VM, VM 109, is installed at 192.0.2.21."* &&
+  "$1" != *"The apps VM stopped"* && "$1" == *"The personal VM stopped at its build, which proxmox-vm.sh explains above."* ]]' _ "${out}"
+rm -f /var/lib/fakeqm/fails-personal
+
+# --- 9. vmbr0 that stays as it was ---------------------------------------------------------
+section "9. vmbr0 still not VLAN-aware after the host's run, so no VM is made"
+printf 'unaware\tvmbr0 is not VLAN-aware, so a VM'"'"'s VLAN tag 1 would send its traffic tagged and the VM would reach nothing. make proxmox-host makes it VLAN-aware (docs/08-proxmox.md §5)' \
+  >/var/lib/fakeqm/bridge
+touch /var/lib/fakeqm/bridge-stays
+builds="$(log builds)"
+pi_run "VM=personal" <<'STEPS'
+The personal VM is on the host as VM 110, a build that did not finish\. Remove it and make the personal VM afresh\? \[Y/n\] $
+y
+account on the VMs \[op\]: $
+
+The personal VM's address \[192\.0\.2\.23\]: $
+
+Go ahead\?.*\[Y/n\] $
+y
+STEPS
+expect "the run fails" test "${rc}" = 2
+expect "... the host's script run for the bridge alone" test "$(tail -n 1 "${L}/proxmox-ssh")" = "PROXMOX_RESTART=no "
+expect "... no VM made, saying why" bash -c '[[
+  "$1" == *"vmbr0 is still not VLAN-aware, as make proxmox-host says above, so no VM is made: each would reach nothing."* &&
+  "$1" == *"The personal VM stopped at vmbr0, which make proxmox-host did not make VLAN-aware."* ]] && [[ "$(cat "$2")" == "$3" ]]' \
+  _ "${out}" "${L}/builds" "${builds}"
+rm -f /var/lib/fakeqm/bridge /var/lib/fakeqm/bridge-stays
 
 printf '\n%d passed, %d failed\n' "${passed}" "${failed}"
 (( failed == 0 ))

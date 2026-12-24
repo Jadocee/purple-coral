@@ -1349,8 +1349,9 @@ dressed as a fresh Proxmox VE 9 host, its enterprise repositories on, trixie's
 OpenSSH running, root's `authorized_keys` a link into `/etc/pve` holding
 Proxmox's own key for root and the node's name its address in `/etc/hosts`. Then
 an account of the Pi's ran `make proxmox-host` and the gateway setup's `env` and
-`proxmox` steps against it: 364 of 364. Earlier the same day, before the check
-for `/dev/kvm`, 359 of 359, before a restart still due was offered again, 357
+`proxmox` steps against it: 373 of 373. Earlier the same day, before `vmbr0`
+was made VLAN-aware, 364 of 364, before the check for `/dev/kvm`, 359 of 359,
+before a restart still due was offered again, 357
 of 357, before the restart and ssh's failures told apart, 344 of 344, before
 those steps, 289 of 289, and before Proxmox's own key was set aside, 288 of 288.
 On 2026-12-22, before a fetch apt could not make stopped the install, 281 of
@@ -1369,6 +1370,15 @@ on 2026-12-14, before the quiet hours' new holds and the refusal below,
 - With AMD's processor listing `svm_lock` but no `svm`, and no `/dev/kvm`,
   `--check` failed, naming SVM Mode and docs/08-proxmox.md §2. A run said the
   same as it ended, and exited 0. With the node made, `--check` passed it.
+- `vmbr0` as the installer leaves it, its stanza without VLAN lines and its
+  `vlan_filtering` 0: `--check` failed it. A run exited 1, with nothing
+  changed and no reload, while `interfaces.new` held the web UI's changes,
+  and where no stanza named `vmbr0`. A stand-in `ifreload` that failed left
+  the file as it was and the bridge unaware, and the run showed what it said.
+  Then a run wrote the two lines the web UI's tick writes, reloaded once and
+  `--check` passed. A second run reloaded nothing. A stanza saying
+  `bridge-vlan-aware no` on a bridge still aware failed `--check` as aware
+  until the next boot alone, and a run set it to `yes` in place.
 - trixie's apt 3.0.4, with no network, exited 0 from `apt-get update` and 100
   with `--error-on=any`, each failed fetch an `E:` line with the host it could
   not resolve. With a stand-in answering so, a run with every package in
@@ -1618,20 +1628,23 @@ on 2026-12-14, before the quiet hours' new holds and the refusal below,
 `tests/proxmox-vm.sh` ran `scripts/proxmox-vm.sh` against stand-ins for `qm`,
 `pvesh` and `pvesm` that booted the pinned cloud image,
 debian-13-generic-amd64-20261217-2695, under QEMU on q35 with OVMF and Secure
-Boot's keys enrolled, but for the media VM with its card: 237 of 237, and
-`--quick` alone, 110 of 110. Earlier the same day, before builds that did not
-finish and hosts without KVM, `--quick` alone, 86 of 86, with a stand-in `ip`
-showing `vmbr0`. On 2026-12-15, on the image's 20261209-2687, 184 of 184,
-after a first run failed one check, which still expected the size refusal's
-earlier wording. Earlier that day, before the apps VM's data disk, 157 of 157,
-and before the boot without the library disk, 153 of 153. On 2026-12-12,
-before `--gpu auto`, 148 of 148.
+Boot's keys enrolled, but for the media VM with its card: 280 of 280, and
+`--quick` alone, 136 of 136. Earlier the same day, before the bridge's check,
+the disks' contents and the first boot's console, 237 of 237, and `--quick`
+alone, 110 of 110. Before builds that did not finish and hosts without KVM,
+`--quick` alone, 86 of 86, with a stand-in `ip` showing `vmbr0`. On
+2026-12-15, on the image's 20261209-2687, 184 of 184, after a first run failed
+one check, which still expected the size refusal's earlier wording. Earlier
+that day, before the apps VM's data disk, 157 of 157, and before the boot
+without the library disk, 153 of 153. On 2026-12-12, before `--gpu auto`, 148
+of 148.
 
-`--survey` printed whether the host can start a VM and has storage `hdd`. It
-printed each VM by its ID, name, state and MAC, marking a build that did not
-finish. Each display card's first function came with its maker, driver and
-boot flag. Each whole disk came once, by its first name under
-`/dev/disk/by-id`, with the VM that has it, the host's own or free. A VM whose
+`--survey` printed whether the host can start a VM, whether `vmbr0` is
+VLAN-aware and whether the host has storage `hdd`. It printed each VM by its
+ID, name, state and MAC, marking a build that did not finish. Each display
+card's first function came with its maker, driver and boot flag. Each whole
+disk came once, by its first name under `/dev/disk/by-id`, with the VM that
+has it, the host's own or free. A VM whose
 disk path resolves to nothing, which stopped the survey before, was passed
 over. An address given without its prefix took the /24 of `vmbr0`'s address
 on its network, though a /32 came first, and the kernel's route's with a /32
@@ -1653,6 +1666,18 @@ there.
   it named `kvm_amd` instead. Intel's processor named its own setting without
   `vmx` and `kvm_intel` with it. Another maker's named the firmware's
   virtualisation.
+- `vmbr0` with `vlan_filtering` 0: the build was refused before anything was
+  touched, saying the VM would reach nothing and naming `make proxmox-host`,
+  and `--survey` printed the same. With no `vmbr0` at all, both said so.
+- `--survey` said what each free disk holds: nothing, ext4 on a partition
+  with its label, a filesystem labelled `media`, ext4 on the whole disk, an
+  empty partition table, or signatures `wipefs` could not read, taken to be
+  something. A disk the host had mounted was the host's, with nothing more
+  said. `--wipe` refused the kernel's name, a partition, a name no disk has,
+  a disk the host had mounted, a VM's disk by another of its names and a disk
+  the device mapper held, and wiped none of them. Given a free disk, it wiped
+  the partition, then the disk, and said what they had held. Run again, it
+  said the disk was blank and wiped nothing.
 - `--survey` marked a VM whose `cicustom` named the build's snippets as a
   build that did not finish. It marked neither a VM made whole nor one naming
   snippets of its own. `--remove` refused both of those, an ID no VM has, no
@@ -1666,6 +1691,9 @@ there.
   router advertisements. The account's `authorized_keys` held root's ML-DSA-44
   and Ed25519 keys, written after the account was made, as cloud-init 25.1 drops
   a key of a type it does not know, ML-DSA-44's among them, without a word.
+  Before the guest agent was started, a probe that `sh -n` took looked, where
+  the agent had not installed, at `ens18`'s address, the gateway's and the
+  resolver's ARP, and the mirror or apt's proxy.
 - The media VM's options, refused before anything was touched: `--gpu` and
   `--data-disk` for the apps VM, a library disk by a name that can change at
   boot, a partition as the disk and a card at an address `lspci` would not
@@ -1689,8 +1717,10 @@ there.
   script returned once it had started the VM again, and sshd answered 46 seconds
   later. A first run on this image, which logged in at once, had every login
   reset by the guest before sshd listened, so the test now waits for sshd's
-  banner. cloud-init was then off, its drive and snippets were gone and Start at
-  boot was on. The script printed the ML-DSA-44 and Ed25519 host keys.
+  banner. cloud-init was then off, its drive, serial port and snippets were gone
+  and Start at boot was on. The first boot's console, which the serial port
+  carried, held cloud-init's closing line, and the host's copy of it was gone
+  with its reader. The script printed the ML-DSA-44 and Ed25519 host keys.
 - The operator logged in with the ML-DSA-44 key over ML-KEM, the VM signing with
   ML-DSA-44. Inside were the hostname, the fixed address, its route and
   resolver, cloud-init off by its marker, no debian account, a UEFI boot and
@@ -1713,9 +1743,12 @@ there.
   as it was, and the summary named it. In the new VM, the step partitioned
   nothing, mounted both and started the account's manager, the image layer and
   the newest archive still there.
-- A first boot that never reached Debian's mirror: the VM powered itself off,
-  and the script exited 1, naming the log to read and `--remove` to start
-  again. It left the VM stopped with its drive and snippets and Start at boot
+- A first boot whose apt went through a proxy that refused it: the VM powered
+  itself off, and the script exited 3. It said the VM reached the gateway and
+  the resolver, but no connection opened to the proxy. It named the console's
+  copy on the host, readable by root and its group alone and holding the
+  probe's lines, and `--remove` to start again, with no word of a Console
+  login. It left the VM stopped with its drive and snippets and Start at boot
   off, and showed no password.
 - The media VM with NVIDIA's card at `01:00`, found by `--gpu auto`, and a
   library disk of 20 GiB, the card a stand-in in the host's config alone: VM 102
@@ -1739,14 +1772,32 @@ there.
   The Renovate VM, its size read as `1 core`, met a first start refused as
   `qm` refuses one without KVM. It showed `qm`'s reason, was removed with its
   snippets as nothing was on it, and showed no password.
+- A first boot on a network that reached nothing, its frames going nowhere:
+  the script exited 3, saying the VM held its address but neither the
+  gateway nor the resolver answered its ARP. It named the router's port the
+  host is on, as `vmbr0` is VLAN-aware. `--remove` then removed it.
+- A first boot given one minute: the script exited 1 soon after, with the
+  console's last lines, and named its copy. The reader had stopped with the
+  script, the VM ran on, and `--remove` stopped and removed it.
+- The first run of this round failed three checks, each the test's own: two
+  looked for the console's reader with a pattern their own command line
+  held, and a later start's console overwrote the first boot's. In the
+  second, the media VM's kernel stalled on its first boot, starved of timer
+  interrupts under emulation. The build gave up after 20 minutes, but the
+  console's reader lived on, holding the output the test read, and the test
+  hung. Over SSH it would have held `make proxmox-vm` the same way. Fixed,
+  the reader is stopped with the script and holds none of its output, and
+  the one-minute case above checks it.
 - Not run: on a Proxmox host (docs/gaps.md, item 56), or with a card passed
   through.
 
 ### The LAN VMs made and installed from the Pi (2026-12-24)
 
 `tests/vm-install.sh` ran `make proxmox-vm` and the gateway setup's `vms` step
-as an account of the Pi's in a Debian 13 container: 68 of 68. Earlier the
-same day, before builds that did not finish and hosts without KVM, 55 of 55.
+as an account of the Pi's in a Debian 13 container: 92 of 92. Earlier the
+same day, before the bridge, the disks' contents and the first boot's
+diagnosis, 68 of 68, and before builds that did not finish and hosts without
+KVM, 55 of 55.
 A stand-in Proxmox host answered root's SSH with stand-ins for `qm`, `pvesm`
 and `pve-firewall`. Four stand-in VMs answered the operator's, each an sshd in
 a mount namespace of its own offering ML-DSA-44 and Ed25519 host keys. The
@@ -1756,10 +1807,12 @@ personal VM.
 
 - A host that could start no VM stopped the run before any question. It said
   why and that `make proxmox-host CHECK=1` passes once it can, and made
-  nothing.
+  nothing. A host without `vmbr0` stopped it the same way.
 - The media VM, offered and made: the library disk listed among the free
-  disks, the host's own left out, and the plan said back before anything
-  changed. The card went to `vfio-pci` and the host restarted first. The
+  disks with what each holds, the host's own left out, and the plan said back
+  before anything changed. A library holding a filesystem labelled `media`
+  was taken as it was, with no wipe asked. The card went to `vfio-pci` and
+  the host restarted first. The
   build took the card, the disk, the LAN's prefix and `DNS_VIP`. The Pi's
   `.env` gained the VM's address and its Dozzle agent, and `make reload` ran
   once, before the install. The account's ssh took the VM's post-quantum key
@@ -1796,6 +1849,23 @@ personal VM.
   the one free disk the media VM's library did not hold. Then the VM was
   made, in that order. The plan said both, and the VMs made whole were left
   to their own runs.
+- The apps VM afresh on a host whose `vmbr0` was not VLAN-aware, the one free
+  disk holding ext4: Enter at the wipe asked again, and `wipe` took it. The
+  plan named the wipe, the bridge and the pool. The build was removed, the
+  disk wiped by `proxmox-vm.sh --wipe`, then one run of the host's script made
+  the bridge VLAN-aware and the pool, with no restart, and then the VM was
+  made, in that order.
+- A disk with an empty partition table was offered for the pool as it was.
+  The host's script refusing it, its words were shown, and the apps VM was
+  not made without its data disk. The run said how to make the pool, then the
+  VM, and tried no build.
+- The apps VM's first boot reaching nothing, the build's exit 3: its words
+  were shown, and the personal VM after it was not tried, saying why. With
+  the personal VM's first boot failing so after the apps VM's build, the apps
+  VM was installed all the same. A review of the change found it would have
+  stopped too, and the case came with the fix.
+- `vmbr0` still not VLAN-aware after the host's run: no VM was made, saying
+  why.
 - `vm-drive.py` against a closed port showed ssh's own error and its 255.
 - The `vms` step: a dry run said what it would offer, off a terminal and with
   no host it left the VMs, and a host taking no key of the account's was left

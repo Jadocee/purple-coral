@@ -69,6 +69,12 @@
 #   radio rfkill knows blocked at once. Refused, with nothing changed, while
 #   Wi-Fi is up. --radios on leaves them on, and a run without --radios keeps
 #   the choice made before (docs/08-proxmox.md §6).
+# - vmbr0 VLAN-aware, as the web UI's VLAN aware tick makes it, now and from
+#   every boot. Each LAN VM takes VLAN tag 1, which keeps it on the LAN on
+#   such a bridge alone (docs/08-proxmox.md §5). Refused, with nothing
+#   changed, while the web UI holds network changes not yet applied, or where
+#   /etc/network/interfaces has no stanza for it. An ifreload that fails puts
+#   the file back as it was.
 # - With --hdd <disk>, a whole disk by its name under /dev/disk/by-id, or
 #   with --hdd auto the one disk here that is blank, built in and no VM's, an
 #   LVM thin pool across it as storage hdd, which holds the apps and personal
@@ -85,9 +91,9 @@
 # --check also notes, without failing, the upgrades waiting, a kernel
 # installed that has not booted, a firewall that is off, no storage hdd and a
 # data disk there that no guest claims.
-# It checks that the host can start a VM, a card handed over and a firewall
-# that is on, if any, the node's own address, how full each LVM thin pool is
-# and each disk's own health.
+# It checks that the host can start a VM and that vmbr0 is VLAN-aware, a
+# card handed over and a firewall that is on, if any, the node's own address,
+# how full each LVM thin pool is and each disk's own health.
 set -euo pipefail
 
 usage() {
@@ -1297,6 +1303,93 @@ radio_check() {
   return 0
 }
 
+# --- the bridge every guest is on --------------------------------------------
+BRIDGE=vmbr0
+BRIDGE_SYS=/sys/class/net/vmbr0/bridge
+IFACES=/etc/network/interfaces
+VIDS=2-4094
+
+# Whether the running bridge filters by VLAN, as pve-common's tap_plug reads it
+# when it plugs a guest in (src/PVE/Network.pm).
+bridge_aware() { [[ "$(cat "${BRIDGE_SYS}/vlan_filtering" 2>/dev/null)" == 1 ]]; }
+# Whether IFACES says so for the next boot, in any of the bridge's stanzas,
+# each running to the next line that starts with a keyword.
+bridge_said() {
+  awk -v b="${BRIDGE}" '
+    $1 == "iface" { s = ($2 == b); next }
+    /^[^ \t#]/ { s = 0 }
+    s && $1 == "bridge-vlan-aware" && $2 == "yes" { found = 1 }
+    END { exit !found }' "${IFACES}" 2>/dev/null
+}
+# IFACES with the bridge VLAN-aware, as the web UI's VLAN aware tick writes it:
+# bridge-vlan-aware set to yes where the bridge's stanzas name it, and else
+# added after the first stanza's last option line, with bridge-vids where no
+# stanza names them.
+bridge_text() {
+  awk -v b="${BRIDGE}" -v vids="${VIDS}" '
+    NR == FNR {
+      if ($1 == "iface") { s = ($2 == b); first = s && !seen; if (s) seen = 1; if (first) end = FNR; next }
+      if ($0 ~ /^[^ \t#]/) { s = 0; first = 0; next }
+      if (s && $1 == "bridge-vlan-aware") aware = FNR
+      if (s && $1 == "bridge-vids") listed = 1
+      if (first && $0 ~ /^[ \t]+[^ \t#]/) end = FNR
+      next
+    }
+    FNR == aware { sub(/bridge-vlan-aware[ \t]+[^ \t]+/, "bridge-vlan-aware yes") }
+    { print }
+    FNR == end && !aware { print "\tbridge-vlan-aware yes" }
+    FNR == end && !listed { print "\tbridge-vids " vids }' "${IFACES}" "${IFACES}"
+}
+
+# Whether the run makes the bridge VLAN-aware. Refused, with nothing changed,
+# where the web UI holds network changes of its own or no stanza names the
+# bridge.
+bridge_fix=0
+bridge_plan() {
+  [[ -d "${BRIDGE_SYS}" ]] || return 0
+  bridge_aware && bridge_said && return 0
+  [[ ! -e "${IFACES}.new" ]] ||
+    refuse "The web UI holds network changes not yet applied, in ${IFACES}.new, so ${BRIDGE} is not made VLAN-aware" \
+      "beside them: under System > Network, apply or revert them, then run this again."
+  grep -qE "^iface[[:space:]]+${BRIDGE}[[:space:]]" "${IFACES}" 2>/dev/null ||
+    refuse "${IFACES} has no stanza for ${BRIDGE}, so it is not made VLAN-aware here: tick VLAN aware on it under System >" \
+      "Network (docs/08-proxmox.md §5)."
+  command -v ifreload >/dev/null ||
+    refuse "ifreload is missing here, so ${BRIDGE} is not made VLAN-aware: Proxmox's ifupdown2 provides it."
+  bridge_fix=1
+}
+
+# The bridge VLAN-aware from now and from every boot. An ifreload that fails,
+# or leaves the bridge as it was, puts IFACES back and reloads it.
+bridge_make() {
+  local backup out
+  backup="$(mktemp)"
+  cp -p "${IFACES}" "${backup}"
+  put_file "${IFACES}" "$(bridge_text)" >/dev/null || true
+  if ! out="$(ifreload -a 2>&1)" || ! bridge_aware; then
+    cp -p "${backup}" "${IFACES}"
+    rm -f "${backup:?}"
+    ifreload -a >/dev/null 2>&1 || true
+    echo "ifreload -a did not make ${BRIDGE} VLAN-aware, so ${IFACES} is as it was. What it said:" >&2
+    printf '%s\n' "${out:-nothing}" | tail -n 15 | sed 's/^/  /' >&2
+    exit 1
+  fi
+  rm -f "${backup:?}"
+  echo "${BRIDGE} is VLAN-aware now, so each LAN VM's VLAN tag 1 keeps it on the LAN, untagged on the wire."
+}
+
+bridge_check() {
+  if [[ ! -d "${BRIDGE_SYS}" ]]; then
+    bad "there is no bridge ${BRIDGE}, which every guest is on: Proxmox's installer makes it (docs/08-proxmox.md §5)"
+  elif ! bridge_aware; then
+    bad "${BRIDGE} is not VLAN-aware, so a LAN VM, given VLAN tag 1, sends its traffic tagged and reaches nothing: this script without --check makes it so (docs/08-proxmox.md §5)"
+  elif ! bridge_said; then
+    bad "${BRIDGE} is VLAN-aware until the next boot alone, as ${IFACES} does not say so: this script without --check writes it"
+  else
+    ok "${BRIDGE} is VLAN-aware, so each LAN VM's VLAN tag 1 keeps it on the LAN"
+  fi
+}
+
 # --- the HDD's thin pool, for the apps and personal VMs -----------------------
 BYID=/dev/disk/by-id
 STORAGE_CFG=/etc/pve/storage.cfg
@@ -1675,6 +1768,7 @@ disk_check() {
 
 [[ -z "${slot}" ]] || gpu_plan
 [[ -z "${hdd}" ]] || hdd_plan
+[[ "${mode}" != apply ]] || bridge_plan
 host_ip="$(node_ip)"
 node_named() { [[ -n "${host_ip}" && "${host_ip}" != 127.* ]]; }
 node_why="this node's name, $(hostname), is ${host_ip:-nowhere} in /etc/hosts, where Proxmox looks its own address up: make it the host's address (docs/08-proxmox.md §5)"
@@ -1761,6 +1855,7 @@ if [[ "${mode}" == check ]]; then
     bad "${node_why}"
   fi
   kvm_check
+  bridge_check
   gpu_check
   power_check
   radio_check
@@ -2029,6 +2124,10 @@ if [[ "${radios_wanted}" == off ]] && ! in_container; then
     if { echo 1 >"${r}/soft"; } 2>/dev/null; then echo "Blocked ${name} now."; changed=1
     else echo "${name} could not be blocked: --check names it while it stays on." >&2; fi
   done < <(radio_list)
+fi
+if (( bridge_fix )); then
+  bridge_make </dev/null
+  changed=1
 fi
 if [[ -n "${hdd_dev}" ]]; then
   hdd_make </dev/null

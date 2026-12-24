@@ -44,7 +44,12 @@ if [[ "${1:-}" != --inside ]]; then
 fi
 
 # --- inside the container, as root -------------------------------------------
-S=/tree/gateway/scripts/proxmox-host.sh
+# The script with vmbr0's bridge files under /fake/net, as the container's
+# network is the machine's own, which has no vmbr0.
+S=/tmp/proxmox-host.sh
+NET=/fake/net/vmbr0/bridge
+sed "s#^BRIDGE_SYS=/sys/class/net/vmbr0/bridge\$#BRIDGE_SYS=${NET}#" /tree/gateway/scripts/proxmox-host.sh >"${S}"
+grep -qx "BRIDGE_SYS=${NET}" "${S}" || { echo "The script names vmbr0's bridge files on no line this test can move."; exit 2; }
 D=/etc/apt/sources.list.d
 DROPIN=/etc/ssh/sshd_config.d/00-selfhost.conf
 passed=0
@@ -109,6 +114,42 @@ printf '#!/bin/sh\necho "pve-manager/9.1.2/0000000000000000 (running kernel: 6.1
 chmod 0755 /usr/local/bin/pveversion
 # /etc/hosts as the installer writes it, the node's name its address alone.
 printf '127.0.0.1 localhost.localdomain localhost\n192.168.0.10 pve.home.arpa %s\n' "$(hostname)" >/etc/hosts
+# vmbr0 as the installer writes it and the web UI's VLAN aware tick leaves it,
+# and ifupdown2's ifreload as far as the script needs it: the bridge's VLAN
+# filtering follows the file, or the reload fails while /run/ifreload-fails is
+# there. Section 5 takes the tick away.
+mkdir -p /etc/network "${NET}"
+cat >/etc/network/interfaces <<'EOF'
+auto lo
+iface lo inet loopback
+
+iface nic0 inet manual
+
+auto vmbr0
+iface vmbr0 inet static
+	address 192.168.0.10/24
+	gateway 192.168.0.1
+	bridge-ports nic0
+	bridge-stp off
+	bridge-fd 0
+	bridge-vlan-aware yes
+	bridge-vids 2-4094
+
+source /etc/network/interfaces.d/*
+EOF
+echo 1 >"${NET}/vlan_filtering"
+cat >/usr/local/sbin/ifreload <<'EOF'
+#!/bin/bash
+echo "ifreload $*" >>/tmp/ifreload.calls
+if [[ -e /run/ifreload-fails ]]; then
+  echo "error: vmbr0: cmd '/sbin/bridge vlan add vid 2-4094 dev nic0' failed: returned 255" >&2
+  exit 1
+fi
+awk '$1 == "iface" { s = ($2 == "vmbr0"); next } /^[^ \t#]/ { s = 0 } s && $1 == "bridge-vlan-aware" && $2 == "yes" { f = 1 }
+  END { exit !f }' /etc/network/interfaces
+echo $(( ! $? )) >/fake/net/vmbr0/bridge/vlan_filtering
+EOF
+chmod 0755 /usr/local/sbin/ifreload
 install -m 0644 /pvekey/proxmox-archive-keyring.gpg /usr/share/keyrings/proxmox-archive-keyring.gpg
 cat >"${D}/pve-enterprise.sources" <<'EOF'
 Types: deb
@@ -234,6 +275,53 @@ out="$(kvm_apply --check)"; rc=$?
 expect "... once it is there, the check passes" bash -c '[[ $1 -eq 0 && "$2" == *"OK    /fake/kvm/dev/kvm is there"* ]]' _ "${rc}" "${out}"
 rm -rf /fake/kvm
 
+# vmbr0 as Proxmox's installer leaves it, not VLAN-aware, so a LAN VM's VLAN
+# tag 1 puts it on vmbr0v1, tagged on the wire.
+cp -p /etc/network/interfaces /tmp/interfaces.aware
+sed -i '/bridge-vlan-aware\|bridge-vids/d' /etc/network/interfaces
+cp -p /etc/network/interfaces /tmp/interfaces.fresh
+echo 0 >"${NET}/vlan_filtering"
+rm -f /tmp/ifreload.calls
+out="$(apply -- --check)"; rc=$?
+expect "vmbr0 not VLAN-aware: exit 1, naming it" bash -c '[[ $1 -eq 1 && "$2" == *"FAIL  vmbr0 is not VLAN-aware, so a LAN VM, given VLAN tag 1, sends its traffic tagged and reaches nothing"* ]]' \
+  _ "${rc}" "${out}"
+: >/etc/network/interfaces.new
+out="$(apply)"; rc=$?
+expect "... a run refused while the web UI holds changes not yet applied, nothing changed" bash -c '[[ $1 -eq 1 &&
+  "$2" == *"The web UI holds network changes not yet applied, in /etc/network/interfaces.new"* && "$2" == *"Nothing was changed."* ]] &&
+  cmp -s /etc/network/interfaces /tmp/interfaces.fresh && [[ ! -e /tmp/ifreload.calls ]]' _ "${rc}" "${out}"
+rm -f /etc/network/interfaces.new
+sed -i 's/vmbr0/vmbr9/g' /etc/network/interfaces
+out="$(apply)"; rc=$?
+expect "... refused where no stanza names vmbr0" bash -c '[[ $1 -eq 1 && "$2" == *"/etc/network/interfaces has no stanza for vmbr0"* &&
+  ! -e /tmp/ifreload.calls ]]' _ "${rc}" "${out}"
+cp -p /tmp/interfaces.fresh /etc/network/interfaces
+touch /run/ifreload-fails
+out="$(apply)"; rc=$?
+expect "... an ifreload that fails: exit 1, the file put back as it was" bash -c '[[ $1 -eq 1 &&
+  "$2" == *"ifreload -a did not make vmbr0 VLAN-aware, so /etc/network/interfaces is as it was. What it said:"* &&
+  "$2" == *"returned 255"* ]] && cmp -s /etc/network/interfaces /tmp/interfaces.fresh && [[ "$(cat "$3/vlan_filtering")" == 0 ]]' \
+  _ "${rc}" "${out}" "${NET}"
+rm -f /run/ifreload-fails /tmp/ifreload.calls
+out="$(apply)"; rc=$?
+expect "... made VLAN-aware, as the web UI's tick writes it, and reloaded once" bash -c '[[ $1 -eq 0 &&
+  "$2" == *"vmbr0 is VLAN-aware now, so each LAN VM'"'"'s VLAN tag 1 keeps it on the LAN, untagged on the wire."* ]] &&
+  cmp -s /etc/network/interfaces /tmp/interfaces.aware && [[ "$(cat "$3/vlan_filtering")" == 1 && "$(cat /tmp/ifreload.calls)" == "ifreload -a" ]]' \
+  _ "${rc}" "${out}" "${NET}"
+rm -f /tmp/ifreload.calls
+out="$(apply)"; rc=$?
+expect "... a second run leaves it, with no reload" bash -c '[[ $1 -eq 0 && ! -e /tmp/ifreload.calls ]]' _ "${rc}" "${out}"
+out="$(apply -- --check)"; rc=$?
+expect "... and the check passes" bash -c '[[ $1 -eq 0 && "$2" == *"OK    vmbr0 is VLAN-aware, so each LAN VM'"'"'s VLAN tag 1 keeps it on the LAN"* ]]' _ "${rc}" "${out}"
+sed -i 's/bridge-vlan-aware yes/bridge-vlan-aware no/' /etc/network/interfaces
+out="$(apply -- --check)"; rc=$?
+expect "VLAN-aware until the next boot alone: exit 1, naming the file" bash -c '[[ $1 -eq 1 &&
+  "$2" == *"FAIL  vmbr0 is VLAN-aware until the next boot alone, as /etc/network/interfaces does not say so"* ]]' _ "${rc}" "${out}"
+out="$(apply)"; rc=$?
+expect "... a run sets its no to yes in place, bridge-vids kept" bash -c '[[ $1 -eq 0 ]] && cmp -s /etc/network/interfaces /tmp/interfaces.aware' \
+  _ "${rc}" "${out}"
+rm -f /tmp/ifreload.calls
+
 section "6. a policy sshd -t refuses"
 cp -p "${DROPIN}" /tmp/policy.before
 printf 'MaxAuthTries 6\n' >>"${DROPIN}"
@@ -353,6 +441,7 @@ runuser -u op -- ssh-keygen -q -t ed25519 -N '' -C op@pi -f "${OH}/.ssh/id_ed255
 cp -p /etc/pve/priv/authorized_keys /tmp/authorized_keys.before
 cat "${OH}/.ssh/id_ed25519.pub" >>/etc/pve/priv/authorized_keys
 cp -a /tree/gateway "${G}"
+cp "${S}" "${G}/scripts/proxmox-host.sh"
 cp -a /tree/tools /tmp/tools
 printf 'PROXMOX_HOST=127.0.0.1\nALERT_URL=%s\n' "${url_now}" >"${G}/.env"
 chown -R op "${G}" /tmp/tools
@@ -538,7 +627,7 @@ b="$(boot)"
 out="$(pi_env PROXMOX_RESTART=yes --)"; rc=$?
 expect "... PROXMOX_RESTART=yes off a terminal: restarted without a question, then checked" bash -c '[[ $1 -eq 0 &&
   "$2" != *"[Y/n]"* && "$2" == *"answers again, on a new boot"* && "$2" == *"OK    SSH holds"* && "$3" != "$4" ]]' _ "${rc}" "${out}" "${b}" "$(boot)"
-cp -p /tree/gateway/scripts/proxmox-host.sh "${G}/scripts/proxmox-host.sh"
+cp -p "${S}" "${G}/scripts/proxmox-host.sh"
 b="$(boot)"
 out="$(pi REBOOT=1)"; rc=$?
 expect "REBOOT=1: exit 0, restarted with no run, then checked" bash -c '[[ $1 -eq 0 && "$2" != *"Nothing to change"* &&
@@ -576,7 +665,7 @@ expect "a connection closed while the script ran, as a restart closes it: exit 2
   "$2" == *"Partway."* && "$2" == *"The connection to root@127.0.0.1 closed while the script ran"* && "$2" != *"which a reinstalled host lacks"* ]]' \
   _ "${rc}" "${out}"
 rm -f /run/drop-mid-run
-cp -p /tree/gateway/scripts/proxmox-host.sh "${G}/scripts/proxmox-host.sh"
+cp -p "${S}" "${G}/scripts/proxmox-host.sh"
 
 # The gateway's setup: the env step asks for PROXMOX_HOST beside the
 # operator's values, and the last step offers the host its own setup, each

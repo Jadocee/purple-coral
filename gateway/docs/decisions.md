@@ -7961,6 +7961,52 @@ takes one whose card failed after its build, with Debian set up on it.
 `--destroy-unreferenced-disks 1` frees a kept data disk that the VM's
 configuration no longer names.
 
+### The host's script makes `vmbr0` VLAN-aware (2026-12-24)
+
+`proxmox-host.sh` makes `vmbr0` VLAN-aware, and its `--check` fails a bridge
+that is not. `proxmox-vm.sh` refuses to make a VM there, and `make proxmox-vm`
+runs the host's script for it before any build (docs/08-proxmox.md §5).
+
+**Why.**
+
+- **The tag needs it.** Each LAN VM takes VLAN tag 1 (the decision below). On
+  a bridge that is not VLAN-aware, that tag cuts the VM off from the LAN.
+- **The step was by hand, and easy to miss.** A host left with the
+  installer's bridge made VMs that powered off on their first boot, as none
+  reached Debian's mirror, with nothing to say why.
+- **The change is the web UI's own.** It writes the same two lines the
+  **VLAN aware** tick writes, and applies them as **Apply Configuration**
+  does. The host keeps its address throughout.
+- **A failed change is undone.** A reload that fails, or leaves the bridge as
+  it was, puts the file back and reloads again. Changes the web UI holds
+  unapplied stop the run first, as the reload would apply them too.
+
+**What a naive change would break.** Untagged guests would reach the LAN on
+the installer's bridge, but each would become a trunk for the DMZ's VLAN once
+the bridge is made aware. Writing the file without `ifreload -a` changes
+nothing until the next boot.
+
+### A disk that holds anything is wiped only once `wipe` is typed (2026-12-24)
+
+`make proxmox-vm` shows what each free disk holds. A disk the chosen use
+would refuse is offered for wiping, and `proxmox-vm.sh --wipe` erases it only
+once the operator types `wipe`. Enter chooses again.
+
+**Why.**
+
+- **The run stopped at the disk.** `proxmox-host.sh --hdd` refuses a disk
+  with a filesystem on it, rightly, after every question had been answered.
+  Asked first, the operator decides with the disk's contents in view.
+- **A word, not a key.** `y` or Enter could erase a disk by habit. Typing
+  `wipe` cannot be done by accident, and the question names what is erased.
+- **It wipes what the host does not hold.** The host's own disks, a disk a VM
+  names and one the device mapper or a RAID holds are refused, whatever is
+  typed.
+
+**What a naive change would break.** Formatting whatever disk is chosen would
+erase one the operator only meant to look at. Refusing every disk that is not
+blank, as before, leaves the operator to wipe it by hand and run again.
+
 ### Every guest on `vmbr0` but the DMZ's takes VLAN tag 1 (2026-10-07)
 
 Every guest on `vmbr0` but the DMZ's takes VLAN tag 1, never no tag.
@@ -7987,7 +8033,8 @@ the host does (docs/08-proxmox.md §11).
 
 Tag 1 on a bridge that is not VLAN-aware is wrong the other way: Proxmox builds
 `vmbr0v1` on `nic0.1` for it (`tap_plug` and `activate_bridge_vlan`), and the
-guest's traffic leaves tagged.
+guest's traffic leaves tagged. So the host's script makes `vmbr0` VLAN-aware
+(the decision above).
 
 ### The Proxmox host is a desktop with a Ryzen 5 2600 (2026-10-11)
 

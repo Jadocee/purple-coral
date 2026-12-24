@@ -19,7 +19,7 @@ re-adoption.
 | Router and access point | Export both configurations after each change, encrypted, into `BACKUP_DEST/router/`. | gateway/docs/05-router.md §11 |
 | Managed switch | Tag VLAN 20 to the Pi and the Proxmox host alone. | gateway/docs/05-router.md §4 |
 | Access point | Bridge mode, with DHCP, DNS relay, UPnP and its VPN off. Rotate the passphrase if it is ever shared. | gateway/docs/05-router.md §10 |
-| Proxmox host | Set the firewall, the resolvers and a VLAN-aware `vmbr0`. | gateway/docs/08-proxmox.md §5 and §8 |
+| Proxmox host | Set the firewall and the resolvers. | gateway/docs/08-proxmox.md §5 and §8 |
 | Cloudflare | Keep `WG_HOST` DNS-only, never proxied, and give `DOMAIN` no address records. Make a scoped DNS-01 token, and a separate token for DDNS. | gateway/docs/01-install.md, Bring-up |
 | Cloudflare Email Routing, with the aliases on | Make the aliases' own token. Open the link Cloudflare mails `EMAIL_FORWARD_TO`, at the first `make email` and after any change of mailbox. Send a message to an alias and see it arrive. Publish `v=DMARC1; p=reject` at the domain's `_dmarc`. | gateway/docs/01-install.md, "Email aliases" |
 | Cloudflare Email Sending, with password recovery on | Make recovery's own token, with `Account:Email Sending:Edit` alone. While the account is on Workers Free, have each member open the link Cloudflare mails their address after `make email`, and each new member too. Run `make test-mail` and see it arrive. | gateway/docs/01-install.md, "Password recovery by email" |
