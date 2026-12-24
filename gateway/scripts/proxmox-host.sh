@@ -1902,8 +1902,16 @@ if [[ -n "${slot}" ]]; then
   if (( boot )); then
     if [[ -s "${BOOT_UUIDS}" ]]; then quietly proxmox-boot-tool refresh; else quietly update-grub; fi
   fi
-  if (( initramfs || boot )); then
-    changed=1
+  # Handed over by this run, or by an earlier one that no boot has followed:
+  # a card a driver took despite the files is --check's to name.
+  since="$(awk '/^btime / {print $2}' "${PROC}/stat" 2>/dev/null)"
+  due=$(( initramfs || boot ))
+  if (( ! due )) && [[ -n "${since}" ]] && (( $(stat -c %Y "${VFIO_CONF}" 2>/dev/null || echo 0) > since )) &&
+    awk '$2 != "vfio-pci" {f = 1} END {exit !f}' < <(vfio_devices); then
+    due=1
+  fi
+  if (( due )); then
+    (( ! (initramfs || boot) )) || changed=1
     # The Pi's make proxmox-host offers the restart on this line's word.
     if [[ "${FROM_PI:-}" == 1 ]]; then
       echo "Restart due: the ${card} card at ${slot} goes to vfio-pci from the host's next boot."

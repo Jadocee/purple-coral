@@ -47,7 +47,8 @@ root, and every later command as you could not read it.
 | `schedule` | yes | rotation, pruning, nightly backup, weekly drill, daily smoke test, CrowdSec's daily upkeep, the dashboard's CrowdSec and updates summaries, the off-box copy once `BACKUP_OFFBOX_REMOTE` and `BACKUP_AGE_RECIPIENT` are set, the standby sync once its account is in `.env`, the heartbeat once `HEARTBEAT_URL` is and the WireGuard geoblock's list once `GEO_ALLOW` is, its first list loaded at once ([03-security.md](03-security.md#geoblocking-wireguard)), and the Pi's weekly reboot at `WEEKLY_REBOOT` after the router's ([decisions.md](decisions.md), The Pi reboots once a week, after the router) |
 | `filters` | no | the default AdGuard blocklists, twenty of them, the topics `ADGUARD_BLOCK` names, and the rules for the robot vacuum, the television, the Meta Quest, the work network and the media VM. A reload applies all but the blocklists |
 | `email` | no | with `EMAIL_ALIAS_DOMAIN` set, keeps Cloudflare Email Routing to `.env`: routing on with subaddressing, `EMAIL_FORWARD_TO` a destination, the catch-all as `EMAIL_CATCH_ALL` says and an alias for each of the gateway's own addresses at the domain (`../tools/email-aliases.py`, and [Email aliases](#email-aliases)). With `EMAIL_SEND_FROM` set as well, Email Sending on for the domain with no copy kept, and each active member's address a destination, read from Authentik and never printed ([Password recovery by email](#password-recovery-by-email)). A refused token, or a problem it reports, fails the step. Cloudflare out of reach leaves everything as it was, for the next `make reload` |
-| `proxmox` | no | with `PROXMOX_HOST` set, on a terminal, offers the Proxmox host its own setup. `ssh-copy-id` puts this account's key on root there, an Ed25519 key made first where the account has none, then it runs what `make proxmox-host` runs ([08-proxmox.md](08-proxmox.md) §6). Last, so a host out of reach holds up nothing of the Pi's. `make reload` leaves it out |
+| `proxmox` | no | with `PROXMOX_HOST` set, on a terminal, offers the Proxmox host its own setup. `ssh-copy-id` puts this account's key on root there, an Ed25519 key made first where the account has none, then it runs what `make proxmox-host` runs ([08-proxmox.md](08-proxmox.md) §6). After the Pi's own steps, so a host out of reach holds up nothing of the Pi's. `make reload` leaves it out |
+| `vms` | no | with root on the Proxmox host taking this account's key, on a terminal, offers each LAN VM the host and `.env` do not both hold, then makes and installs those taken, as `make proxmox-vm` does ([08-proxmox.md](08-proxmox.md) §10). It asks first for what only you know, Mullvad's account number, SearXNG's contact, the Omada devices and Renovate's token among it. Last, after the host's own step. `make reload` leaves it out |
 
 The `env` step reads the LAN from this host's default route: `LAN_IF`,
 `LAN_SUBNET`, `PI_LAN_IP` as the address the Pi has now, `ROUTER_IP` and
@@ -111,9 +112,10 @@ AdGuard's wizard first.
 `PROXMOX_HOST`, each `VM_*_HOST`, `DMZ_WEB_HOST` and `DMZ_API_HOST` empty,
 this Pi routes to, watches, tiles and names none of the host's guests, and
 `make validate` holds no VM's directory to it. Set each as it comes up and
-`make reload`. A host installed before the Pi can be named at the `env` step,
-and the `proxmox` step then sets it up. [08-proxmox.md](08-proxmox.md) §13
-has the steps, and what waits until then.
+`make reload`. A host installed before the Pi can be named at the `env` step.
+The `proxmox` step then sets it up, and the `vms` step makes and installs its
+VMs, setting each `VM_*_HOST` itself. [08-proxmox.md](08-proxmox.md) §13 has
+the steps, and what waits until then.
 
 Individual steps, when something needs redoing:
 

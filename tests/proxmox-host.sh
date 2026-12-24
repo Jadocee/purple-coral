@@ -795,6 +795,9 @@ expect "... and that the screen goes dark" has "${out}" "its screen goes dark as
 out="$(gpu_apply --gpu 0000:01:00)"; rc=$?
 expect "again: nothing to change" has "${out}" "Nothing to change"
 expect "... nothing run again" test -z "$(calls)"
+expect "... the reboot still due, the card nouveau's since the files" has "${out}" "goes to vfio-pci from the host's next boot: reboot the host"
+out="$({ echo FROM_PI=1; sed -e "s#^SYS=/sys\$#SYS=${F}#" -e "s#^PROC=/proc\$#PROC=${P}#" "${S}"; } | bash -s -- --gpu 01:00 2>&1)"; rc=$?
+expect "... and from the Pi, the restart it offers" has "${out}" "Restart due: the NVIDIA card at 0000:01:00 goes to vfio-pci from the host's next boot."
 out="$(gpu_apply --gpu auto)"; rc=$?
 expect "--gpu auto: the one display controller, the card" has "${out}" "--gpu auto: the card at 0000:01:00, 10de:1b82."
 expect "... the same files, so nothing to change" has "${out}" "Nothing to change"

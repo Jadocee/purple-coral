@@ -377,7 +377,9 @@ matches the resolved address.
 │   ├── proxmox-host.sh       the Proxmox host's repositories, OpenSSH, updates, kernel settings, SSH policy and firewall, sent over SSH
 │   ├── proxmox-ssh.sh        make proxmox-host: proxmox-host.sh sent with .env's ALERT_URL, this account's ssh held to the host's post-quantum key, and the restart a run needs
 │   ├── ssh-hold.sh           sourced: an account's ssh held to one host's post-quantum key alone, proven by a fresh login
-│   ├── proxmox-vm.sh         a LAN VM made on the Proxmox host from Debian's cloud image, sent over SSH
+│   ├── proxmox-vm.sh         a LAN VM made on the Proxmox host from Debian's cloud image, sent over SSH. --survey prints the host's VMs, cards and disks
+│   ├── vm-install.sh         make proxmox-vm and setup's vms step: each LAN VM made and installed from the Pi, its host firewall rendered here
+│   ├── vm-drive.py           a VM's make target run over SSH, its sudo, Mullvad's number, keep and the fresh login's question answered
 │   ├── dozzle-pair.sh        the certificate pair Dozzle and its agents authenticate with, into .env
 │   ├── check-tags.sh         registry drift for every pinned image, with --min-age DAYS and --json
 │   ├── cache-report.sh       who uses Squid, and what the cache saves

@@ -1347,17 +1347,17 @@ wrote no line. Not run: against a live AdGuard, or on the Pi.
 `tests/proxmox-host.sh` ran `scripts/proxmox-host.sh` in a Debian 13 container
 dressed as a fresh Proxmox VE 9 host, its enterprise repositories on, trixie's
 OpenSSH running, root's `authorized_keys` a link into `/etc/pve` holding
-Proxmox's own key for root and the node's name its address in `/etc/hosts`.
-Then an account of the Pi's ran `make proxmox-host` and the gateway setup's
-`env` and `proxmox` steps against it: 357 of 357. Earlier the same day, before
-the restart and ssh's failures told apart, 344 of 344, before those steps,
-289 of 289, and before Proxmox's own key was set aside, 288 of 288. On
-2026-12-22, before a fetch apt could not make stopped the install, 281 of 281,
-and earlier that day, before the disks were watched, 249 of 249. On
-2026-12-15, before `ALERT_URL` could carry a user part, 240 of 240. Earlier
-that day, before `--hdd`, 215 of 215, and before `--gpu auto`, 210 of 210, and
-on 2026-12-14, before the quiet hours' new holds and the refusal below, 201 of
-201.
+Proxmox's own key for root and the node's name its address in `/etc/hosts`. Then
+an account of the Pi's ran `make proxmox-host` and the gateway setup's `env` and
+`proxmox` steps against it: 359 of 359. Earlier the same day, before a restart
+still due was offered again, 357 of 357, before the restart and ssh's failures
+told apart, 344 of 344, before those steps, 289 of 289, and before Proxmox's own
+key was set aside, 288 of 288. On 2026-12-22, before a fetch apt could not make
+stopped the install, 281 of 281, and earlier that day, before the disks were
+watched, 249 of 249. On 2026-12-15, before `ALERT_URL` could carry a user part,
+240 of 240. Earlier that day, before `--hdd`, 215 of 215, and before
+`--gpu auto`, 210 of 210, and on 2026-12-14, before the quiet hours' new holds
+and the refusal below, 201 of 201.
 
 - Proxmox's own key for root, RSA of 4096 bits, alone in `authorized_keys`, as
   a fresh host holds it: the first run exited 1 naming `ssh-copy-id`, said the
@@ -1407,6 +1407,10 @@ on 2026-12-14, before the quiet hours' new holds and the refusal below, 201 of
   these runs exited 127 before asking anything: listing
   the guests with `qm list`, which the stand-in host lacks, failed under
   `pipefail`. Fixed, the list is left empty.
+- `--gpu` run again with its files in place, no boot since they were written
+  and the card still on its own driver, changed nothing and still said to
+  reboot. From the Pi, it said `Restart due:`, so the restart was offered
+  again.
 - A host that answered nothing gave exit 255 and said it is off, starting or
   asleep, with no word of the post-quantum hold. A session cut while the
   script ran said so, and that a restart cuts one. A host offering Ed25519
@@ -1606,7 +1610,12 @@ on 2026-12-14, before the quiet hours' new holds and the refusal below, 201 of
 `pvesh` and `pvesm` that booted the pinned cloud image,
 debian-13-generic-amd64-20261209-2687, under QEMU on q35 with OVMF and Secure
 Boot's keys enrolled, but for the media VM with its card: 184 of 184. On
-2026-12-24, `--quick` alone, 76 of 76, with a stand-in `ip` showing `vmbr0`.
+2026-12-24, `--quick` alone, 86 of 86, with a stand-in `ip` showing `vmbr0`.
+`--survey` printed each VM by its ID, name, state and MAC, each display
+card's first function with its maker, driver and boot flag, each whole disk
+once by its first name under `/dev/disk/by-id` with the VM that has it, the
+host's own or free, and whether storage `hdd` is there. A VM whose disk path
+resolves to nothing, which stopped the survey before, was passed over.
 An address given without its prefix took the /24 of `vmbr0`'s address on its
 network, though a /32 came first, and the kernel's route's with a /32 alone.
 A /32 alone with no route, or `vmbr0` on another network, was refused,
@@ -1703,6 +1712,64 @@ same.
   boot ID.
 - Not run: on a Proxmox host (docs/gaps.md, item 56), or with a card passed
   through.
+
+### The LAN VMs made and installed from the Pi (2026-12-24)
+
+`tests/vm-install.sh` ran `make proxmox-vm` and the gateway setup's `vms` step
+as an account of the Pi's in a Debian 13 container: 55 of 55. A stand-in
+Proxmox host answered root's SSH with stand-ins for `qm`, `pvesm` and
+`pve-firewall`. Four stand-in VMs answered the operator's, each an sshd in a
+mount namespace of its own offering ML-DSA-44 and Ed25519 host keys. The
+host's `proxmox-vm.sh` printed what the real script prints and made nothing.
+Each VM's `make setup` asked its questions through sudo, or sudo-rs on the
+personal VM.
+
+- The media VM, offered and made: the library disk listed among the free
+  disks, the host's own left out, and the plan said back before anything
+  changed. The card went to `vfio-pci` and the host restarted first. The
+  build took the card, the disk, the LAN's prefix and `DNS_VIP`. The Pi's
+  `.env` gained the VM's address and its Dozzle agent, and `make reload` ran
+  once, before the install. The account's ssh took the VM's post-quantum key
+  alone. The checkout held `media/` and `tools/` alone, the operator's, and
+  `.env` the Pi's values at mode 600.
+- sudo was answered on the run's own prompt,
+  `[estate-<16 hex digits>] password: `, and Mullvad's number without its
+  spaces, shown nowhere. `keep` and the question after it were answered once a
+  fresh login passed. The firewall, printed on the Pi, was kept after a fresh
+  login through it. Then `make smoke` and `make transcode` as root, Start at
+  boot, the router's reservation with the VM's MAC, the passwords again and
+  the Pi's `make smoke`.
+- The apps, Renovate and personal VMs in one run: each build took its own
+  options, `--convert --omada` for the apps VM. The apps VM's `.env` took
+  SearXNG's contact and the Omada devices, and its firewall admitted the
+  devices to the controller's ports alone. The Renovate VM's `.env` took the
+  token, shown nowhere, and the Pi's key for it, which `renovate-key.sh` made.
+  A fresh login refused, its setup's `keep` went unanswered and the change
+  reverted, so it stopped there with no firewall written.
+- sudo-rs wrapped the prompt as `[sudo: <prompt>] Password: `, which was
+  answered. Given a wrong password from the build, sudo-rs said
+  `Authentication failed`, and the run left the password to the operator,
+  who typed it. A fresh login refused through the personal VM's firewall took
+  the file away again. The media VM, outside the run, was given the apps VM
+  to link. No Pi smoke followed the failures, and `make` exited 2.
+- Run again over the Renovate and apps VMs: nothing was made, the Renovate
+  VM's host key came from the guest agent and Enter kept its token. A rule
+  admitting every source, appended to that VM's own `proxmox-firewall.sh`,
+  never reached the host, as the Pi printed the file from its own checkout.
+  The apps VM's file was unchanged, its devices offered as the default.
+- `vm-drive.py` against a closed port showed ssh's own error and its 255.
+- The `vms` step: a dry run said what it would offer, off a terminal and with
+  no host it left the VMs, and a host taking no key of the account's was left
+  alone. With one that did, it ran the installer, and the real survey found
+  each VM made, so nothing was chosen.
+- The first runs found five faults, each fixed. `tee /dev/stderr` could not
+  open another account's terminal. The apps VM's printer reads its ports
+  through the whole model, which needs secrets only the VM holds, so the Pi
+  gives those placeholders. The survey stopped on a disk path resolving to
+  nothing. The test expected `make` to exit 1, and read a log's last line
+  through a substitution that drops its newline.
+- Not run: on a Proxmox host with real VMs (docs/gaps.md, item 56), Mullvad's
+  own account, or a card passed through.
 
 ### The Proxmox pages (2026-11-07)
 

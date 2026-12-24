@@ -21,10 +21,10 @@
 #
 # A reload is the same order with the install-only steps left out: it never
 # makes .env, though the sso and ntfy steps fill the keys it lacks. It skips
-# the preflight, the Proxmox host's own setup and the blocklists, though not
-# the robot vacuum's AdGuard rules, which follow .env, and runs the firewall
-# step only when what it would install differs from what is loaded. Changing a
-# value after the install is otherwise the same as installing it.
+# the preflight, the Proxmox host's own setup, the VMs and the blocklists,
+# though not the robot vacuum's AdGuard rules, which follow .env, and runs the
+# firewall step only when what it would install differs from what is loaded.
+# Changing a value after the install is otherwise the same as installing it.
 #
 # Steps needing root call sudo themselves, so run this as the user who owns
 # the checkout rather than as root.
@@ -63,6 +63,7 @@ STEPS=(
   "filters|no|Apply the default AdGuard blocklists, the topics ADGUARD_BLOCK names, and the rules for the robot vacuum, the television, the Quest, the work network and the media VM (scripts/adguard-filters.sh)"
   "email|no|The email aliases on Cloudflare Email Routing while EMAIL_ALIAS_DOMAIN is set: routing on, EMAIL_FORWARD_TO their mailbox, the catch-all and the gateway's own addresses, and while EMAIL_SEND_FROM is set Email Sending and each member's address a destination (../tools/email-aliases.py)"
   "proxmox|no|The Proxmox host's own setup over SSH, offered on a terminal while PROXMOX_HOST is set: this account's key put there, then what make proxmox-host runs (scripts/proxmox-ssh.sh)"
+  "vms|no|The LAN VMs, offered on a terminal once root on the Proxmox host takes this account's key: each made there and installed from here, with what only the operator knows asked first, as make proxmox-vm does (scripts/vm-install.sh)"
 )
 
 DRY_RUN=0
@@ -538,10 +539,10 @@ p.write_text(s)
     MEDIA_PROFILES, the apps VM's as APPS_PROFILES and the personal VM's as
     PERSONAL_PROFILES.
 
-    Leave each VM_*_HOST and the DMZ's two hosts empty until each runs. Set
-    them then, and make reload (docs/08-proxmox.md §13). PROXMOX_HOST is asked
-    for below on a terminal, for a Proxmox host already installed, and the
-    last step offers to set that host up.
+    Leave each VM_*_HOST and the DMZ's two hosts empty until each runs.
+    PROXMOX_HOST is asked for below on a terminal, for a Proxmox host already
+    installed. The proxmox step offers to set that host up, and the vms step
+    to make and install the VMs on it, which sets each VM_*_HOST.
 NEXT
   env_detect || return 1
   if on_terminal; then
@@ -1147,6 +1148,32 @@ step_proxmox() {
   ./scripts/proxmox-ssh.sh
 }
 
+# The LAN VMs, last, once root on the host takes this account's key, which
+# the proxmox step puts there. A terminal alone is offered them: they ask for
+# what only the operator knows, and which VMs it wants. make proxmox-vm runs
+# the same later (docs/08-proxmox.md §10).
+step_vms() {
+  local host
+  host="$(env_value PROXMOX_HOST)"
+  if [[ -z "${host}" ]]; then
+    skip "PROXMOX_HOST is empty, so the VMs wait for the host. make proxmox-vm makes them once it is set up (docs/08-proxmox.md §10)"
+    return 0
+  fi
+  if [[ ${DRY_RUN} -eq 1 ]]; then
+    printf '    would offer to make and install the LAN VMs on the Proxmox host at %s, as make proxmox-vm does\n' "${host}"
+    return 0
+  fi
+  if ! on_terminal; then
+    skip "not on a terminal, which the VMs' questions need. make proxmox-vm makes them (docs/08-proxmox.md §10)"
+    return 0
+  fi
+  if ! ssh -n -o BatchMode=yes -o ConnectTimeout=10 root@"${host}" true 2>/dev/null; then
+    skip "root@${host} takes no key of this account's yet. make proxmox-host, then make proxmox-vm (docs/08-proxmox.md §10)"
+    return 0
+  fi
+  ./scripts/vm-install.sh
+}
+
 # --- driver -----------------------------------------------------------------
 
 SELECTED=()
@@ -1157,14 +1184,14 @@ for entry in "${STEPS[@]}"; do
   [[ -n "${FROM}" && "${name}" == "${FROM}" ]] && started=1
   [[ ${started} -eq 1 ]] || continue
   [[ -z "${ONLY}" || "${ONLY}" == "${name}" ]] || continue
-  [[ ${RELOAD} -eq 1 && " env preflight proxmox " == *" ${name} "* ]] && continue
+  [[ ${RELOAD} -eq 1 && " env preflight proxmox vms " == *" ${name} "* ]] && continue
   SELECTED+=("${entry}")
 done
 
 if [[ ${RELOAD} -eq 1 ]]; then
-  echo "Applying .env to the running install. The env, preflight and proxmox steps belong"
-  echo "to an install and are left out, and the filters step writes the topics and the"
-  echo "rules alone, leaving the blocklists as they are."
+  echo "Applying .env to the running install. The env, preflight, proxmox and vms steps"
+  echo "belong to an install and are left out, and the filters step writes the topics and"
+  echo "the rules alone, leaving the blocklists as they are."
 fi
 status=0
 
@@ -1265,7 +1292,9 @@ a router:
                make invite adds someone to the household (docs/01-install.md)
   5. Proxmox   optional, with PROXMOX_HOST set and its step run: the host's
                upgrade and reboot, then TOTP for root@pam and its firewall
-               (docs/08-proxmox.md §6 to §8)
+               (docs/08-proxmox.md §6 to §8). Each VM the vms step
+               installed: its address reserved on the router for the MAC
+               that step printed (docs/05-router.md §1)
   6. Standby   optional, and off while DNS_VIP and STANDBY_LAN_IP are empty.
                To turn it on: set both and make reload. Then build
                standby/ on a Pi Zero 2 W, put its AdGuard

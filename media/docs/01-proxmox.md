@@ -29,7 +29,10 @@ with these settings and installs Debian on it (the gateway's
 docs/08-proxmox.md, section 10). The web UI shows them under the VM's
 **Hardware** and **Options**. With `--data-disk` and `--gpu` it attaches the
 library disk and the card as well, and setup's `storage` and `gpu` steps make
-each ready in the VM (sections 2 and 3).
+each ready in the VM (sections 2 and 3). The gateway's `make proxmox-vm` runs
+the script from the Pi, handing the card over first, then installs the VM as
+docs/02-install.md does. It asks first for what only the operator knows,
+Mullvad's account number among it.
 
 | Setting | Value | Why |
 |---|---|---|

@@ -503,6 +503,13 @@ def qm(args):
         cmd, rest = "guest " + rest[0], rest[1:]
     if cmd == "disk" and rest and rest[0] == "resize":
         cmd, rest = "disk resize", rest[1:]
+    if cmd == "list" and not rest:
+        print("      VMID NAME                 STATUS     MEM(MB)    BOOTDISK(GB) PID       ")
+        for v in vmids():
+            conf, p = load(v), pid(v)
+            print("%10d %-20s %-10s %-10s %12s %-10s" % (v, conf.get("name", "VM%d" % v), "running" if p else "stopped",
+                                                        conf.get("memory", "2048"), "32.00", p or 0))
+        return
     if not rest or not rest[0].isdigit():
         die("400 not enough arguments")
     vmid, rest = int(rest[0]), rest[1:]
@@ -783,6 +790,38 @@ out="$(applyf media "${NET[@]}" alex --data-disk "${DISK}")"; rc=$?
 expect "a disk another VM has: refused" has "${out}" "VM 107 has ${DISK} already"
 rm -f "${FAKE}/107.json"
 expect "no VM made by any of them" test "$(pvesh get /cluster/resources --type vm --output-format json)" = "[]"
+
+# What scripts/vm-install.sh asks of the host before it asks the operator
+# anything: a VM with the disk, both cards, the disk and storage hdd.
+echo 1 >/fake/sys/bus/pci/devices/0000:04:00.0/boot_vga
+mknod /dev/sdy b 8 224 && ln -sfn ../../sdy /dev/disk/by-id/ata-TEST_HOST && ln -sfn ../../sdy /dev/disk/by-id/wwn-0xTEST
+ln -sfn ../../sdx /dev/disk/by-id/wwn-0xDATA
+mknod /dev/sdx1 b 8 241 && ln -sfn ../../sdx1 "${DISK}-part1"
+printf '{"name": "media", "scsi1": "%s,backup=0,iothread=1,size=20G", "net0": "virtio=BC:24:11:00:00:02,bridge=vmbr0,firewall=1"}\n' "${DISK}" >"${FAKE}/107.json"
+out="$(bash -s -- --survey <"${FS}" 2>&1)"; rc=$?
+expect "--survey: exit 0" test "${rc}" -eq 0
+expect "... the VM by its ID, name, state and MAC" has "${out}" "$(printf 'vm\t107\tmedia\tstopped\tBC:24:11:00:00:02')"
+expect "... each display card's first function, its maker, driver and whether it boots the host" bash -c '[[ "$1" == *"$2"* && "$1" == *"$3"* && "$1" == *"$4"* && "$1" != *0000:01:00.1* ]]' _ "${out}" \
+  "$(printf 'card\t0000:01:00.0\tNVIDIA\tvfio-pci\t0')" "$(printf 'card\t0000:03:00.0\tother\tnone\t0')" "$(printf 'card\t0000:04:00.0\tIntel\ti915\t1')"
+expect "... each whole disk once, by its first by-id name" bash -c '[[ "$(grep -c "/dev/sdx" <<<"$1")" == 1 && "$(grep -c "/dev/sdy" <<<"$1")" == 1 &&
+  "$1" == *"$2"* && "$1" == *"$3"* && "$1" != *wwn-0x* && "$1" != *-part1* ]]' _ "${out}" "$(printf 'disk\t%s\t/dev/sdx\t' "${DISK}")" "$(printf 'disk\t/dev/disk/by-id/ata-TEST_HOST\t/dev/sdy\t')"
+expect "... with the VM that has it" bash -c 'grep -q "^disk	[^	]*	/dev/sdx	.*	vm 107\$" <<<"$1" && grep -q "^disk	[^	]*	/dev/sdy	.*	free\$" <<<"$1"' _ "${out}"
+expect "... and storage hdd not there" has "${out}" "$(printf 'hdd\tno')"
+printf '{"name": "old", "scsi1": "/dev/gone/sdz,backup=0,size=20G", "net0": "virtio=BC:24:11:00:00:03,bridge=vmbr0,firewall=1"}\n' >"${FAKE}/108.json"
+out="$(bash -s -- --survey <"${FS}" 2>&1)"; rc=$?
+expect "--survey: a VM whose disk is gone from the host, its path resolving to nothing" bash -c '[[ $1 -eq 0 && "$2" == *"$3"* ]]' _ "${rc}" "${out}" \
+  "$(printf 'vm\t108\told\t')"
+rm -f "${FAKE}/107.json" "${FAKE}/108.json"
+printf '%s\n' "" /srv/old >/fake/lsblk/MOUNTPOINT
+out="$(bash -s -- --survey <"${FS}" 2>&1)"; rc=$?
+expect "--survey: a disk the host has mounted, the host's" bash -c 'grep -q "^disk.*	host\$" <<<"$1"' _ "${out}"
+disk_is
+: >"${FAKE}/hdd"
+out="$(bash -s -- --survey <"${FS}" 2>&1)"; rc=$?
+expect "--survey: a free disk, and storage hdd" bash -c '[[ "$1" == *"$2"* ]] && grep -q "^disk.*	free\$" <<<"$1"' _ "${out}" "$(printf 'hdd\tyes')"
+rm -f "${FAKE}/hdd"
+out="$(bash -s -- --survey media <"${FS}" 2>&1)"; rc=$?
+expect "--survey with more: the usage" bash -c '[[ $1 -ne 0 && "$2" == *"proxmox-vm.sh --survey"* ]]' _ "${rc}" "${out}"
 (( QUICK )) && finish
 
 section "5. refused on the host"

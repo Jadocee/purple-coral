@@ -7,7 +7,7 @@ STACK := ../tools/stack.sh .
         backup-push backup-verify check-tags cache-report schedule adguard adguard-filters vacuum-report smoke client-env \
         inventory inventory-baseline wan vm-env \
         ban unban decisions crowdsec crowdsec-enrol dmz bouncer clean invite authentik-password wg-easy-totp monitors \
-        failover handover reclaim failover-status standby-sync geo secret-files pg-upgrade renovate-key nametag nutrition wake proxmox-host ntfy \
+        failover handover reclaim failover-status standby-sync geo secret-files pg-upgrade renovate-key nametag nutrition wake proxmox-host proxmox-vm ntfy \
         email aliases alias alias-burn test-mail
 
 help:
@@ -248,6 +248,10 @@ wake: ## Wake the Proxmox host by its magic packet, unless it answers already (P
 unexport ARGS REBOOT
 proxmox-host: ## The Proxmox host's setup over SSH with ALERT_URL, then this account's ssh held to its post-quantum host key (CHECK=1 compares, ARGS='--gpu auto', REBOOT=1 restarts the host, waits for it and checks it)
 	@./scripts/proxmox-ssh.sh $(if $(filter 1,$(call typed,REBOOT)),--reboot) $(if $(filter 1,$(CHECK)),--check) '$(call typed,ARGS)'
+
+# VM is read from the command line alone here, as ARGS is above.
+proxmox-vm: ## Make and install the LAN VMs on the Proxmox host from here, asking first for what only the operator knows (VM='media apps' names them, docs/08-proxmox.md §10)
+	@./scripts/vm-install.sh '$(call typed,VM)'
 
 decisions: ## List active CrowdSec bans
 	$(STACK) exec crowdsec cscli decisions list
