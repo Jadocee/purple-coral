@@ -461,6 +461,11 @@ compares alone, exiting 1 on any difference. It:
     `/usr/bin/mail` is missing, and `selfhost-disks`, which tells hourly of a
     thin pool or a filesystem that is filling.
 
+When apt cannot fetch a source, a run with OpenSSH or unattended-upgrades to
+install stops before installing anything. It names each archive the host
+could not look up and the resolvers it asked, which §5 sets. A run with
+nothing to install reports the failure and goes on.
+
 It ends by printing the host keys as a `known_hosts` file takes them. Log in
 afresh from another terminal before closing this one, as a reload spares the
 session it runs in. The machine's console and the web UI's **Shell** stay the

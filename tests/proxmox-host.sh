@@ -1158,5 +1158,54 @@ touch "${SM}/sdb.asleep"
 out="$(PATH="/tmp/disks:${PATH}" "${QBIN}" --dry-run 2>&1)"
 expect "... and a disk asleep not asked, so nothing holds" bash -c '[[ "$1" == *"Would poweroff now"* && "$1" != *"self-test runs"* ]]' _ "${out}"
 
+section "15. archives the host cannot look up"
+# apt-get update answers as trixie's apt does under --error-on=any when the
+# host's resolvers fail it, each archive's fetch an error and exit 100, or
+# with /tmp/nodns/notfound a repository that answers 404. resolv.conf is a
+# file of the test's.
+mkdir -p /tmp/nodns
+cat >/tmp/nodns/apt-get <<'STUB'
+#!/bin/bash
+echo "apt-get $*" >>/tmp/calls
+[[ " $* " == *" update "* ]] || exec /usr/bin/apt-get "$@"
+if [[ -e /tmp/nodns/notfound ]]; then
+  echo "E: Failed to fetch http://download.proxmox.com/debian/pve/dists/trixie/InRelease  404  Not Found [IP: 192.0.2.80 80]" >&2
+else
+  for u in deb.debian.org/debian/dists/trixie/InRelease security.debian.org/debian-security/dists/trixie-security/InRelease \
+    deb.debian.org/debian/dists/trixie-backports/InRelease download.proxmox.com/debian/pve/dists/trixie/InRelease; do
+    echo "E: Failed to fetch http://${u}  Temporary failure resolving '${u%%/*}'" >&2
+  done
+fi
+echo "E: Some index files failed to download. They have been ignored, or old ones used instead." >&2
+exit 100
+STUB
+chmod 0755 /tmp/nodns/apt-get
+nodns_apply() {
+  sed -e "s#^RESOLV=/etc/resolv.conf\$#RESOLV=/tmp/resolv.conf#" -e "s#^SYS=/sys\$#SYS=${F}#" -e "s#^PROC=/proc\$#PROC=${P}#" \
+    -e "s#^BYID=/dev/disk/by-id\$#BYID=${FB}#" "${S}" | PATH="/tmp/nodns:/tmp/disks:/tmp/lvm:${PATH}" bash -s 2>&1
+}
+printf 'search home.arpa\nnameserver 192.0.2.53\n' >/tmp/resolv.conf
+: >/tmp/calls
+out="$(nodns_apply)"; rc=$?
+expect "every package in place: exit 0, apt's reasons shown" bash -c '[[ $1 -eq 0 &&
+  "$2" == *"  E: Failed to fetch http://download.proxmox.com/debian/pve/dists/trixie/InRelease  Temporary failure resolving '"'"'download.proxmox.com'"'"'"* ]]' _ "${rc}" "${out}"
+expect "... each name it could not look up once, and the resolver it asked" has "${out}" \
+  "The host could not look up deb.debian.org, download.proxmox.com and security.debian.org, asking 192.0.2.53 (/tmp/resolv.conf)."
+expect "... what to set" has "${out}" "Make its resolvers the gateway, then 1.1.1.1 (docs/08-proxmox.md §5)."
+expect "... and the rest goes on, installing nothing" bash -c '[[ "$1" == *"The rest goes on."* ]] && ! grep -q "^apt-get install" /tmp/calls' _ "${out}"
+touch /tmp/nodns/notfound
+out="$(nodns_apply)"; rc=$?
+rm -f /tmp/nodns/notfound
+expect "a repository answering 404: exit 0, no word of the resolvers" bash -c '[[ $1 -eq 0 && "$2" == *"404  Not Found"* &&
+  "$2" == *"apt-get update failed, so the host fetches no update"* && "$2" != *"could not look up"* ]]' _ "${rc}" "${out}"
+apt-get purge -y -qq unattended-upgrades >/dev/null 2>&1
+printf 'search home.arpa\n' >/tmp/resolv.conf
+: >/tmp/calls
+out="$(nodns_apply)"; rc=$?
+expect "unattended-upgrades to install: exit 1, nothing installed, saying so" bash -c '[[ $1 -eq 1 &&
+  "$2" == *"apt-get update failed: the sources above are as written, and nothing was installed."* ]] &&
+  ! grep -q "^apt-get install" /tmp/calls && ! dpkg-query -W unattended-upgrades >/dev/null 2>&1' _ "${rc}" "${out}"
+expect "... and no resolver named" has "${out}" "asking no resolver (/tmp/resolv.conf)."
+
 printf '\n%d passed, %d failed\n' "${passed}" "${failed}"
 (( failed == 0 ))

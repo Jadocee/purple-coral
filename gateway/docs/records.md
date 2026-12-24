@@ -1302,17 +1302,26 @@ An address outside the estate at 62% passed the router's line, with a note
 naming it as a likely relay. With 300 queries counted, and with none, it
 wrote no line. Not run: against a live AdGuard, or on the Pi.
 
-### The Proxmox host's script (2026-12-22)
+### The Proxmox host's script (2026-12-24)
 
 `tests/proxmox-host.sh` ran `scripts/proxmox-host.sh` in a Debian 13 container
 dressed as a fresh Proxmox VE 9 host, its enterprise repositories on, trixie's
 OpenSSH running, root's `authorized_keys` a link into `/etc/pve` and the node's
-name its address in `/etc/hosts`: 281 of 281. Earlier the same day, before
-the disks were watched, 249 of 249. On 2026-12-15, before `ALERT_URL` could
-carry a user part, 240 of 240. Earlier that day, before
+name its address in `/etc/hosts`: 288 of 288. On 2026-12-22, before a fetch
+apt could not make stopped the install, 281 of 281, and earlier that day,
+before the disks were watched, 249 of 249. On 2026-12-15, before `ALERT_URL`
+could carry a user part, 240 of 240. Earlier that day, before
 `--hdd`, 215 of 215, and before `--gpu auto`, 210 of 210, and on 2026-12-14,
 before the quiet hours' new holds and the refusal below, 201 of 201.
 
+- trixie's apt 3.0.4, with no network, exited 0 from `apt-get update` and 100
+  with `--error-on=any`, each failed fetch an `E:` line with the host it could
+  not resolve. With a stand-in answering so, a run with every package in
+  place showed apt's lines, named deb.debian.org, download.proxmox.com and
+  security.debian.org once each with the one resolver in `resolv.conf`, said
+  what to set, went on and installed nothing. A repository answering 404 went
+  on without a word of the resolvers. With unattended-upgrades purged and no
+  resolver named, a run exited 1 before installing anything, saying so.
 - An `ALERT_URL` with a user part, as the Pi's own ntfy takes it, made the
   webhook send a Basic `Authorization` header built from a secret `auth`,
   `estate` and the password in base64, with the topic the secret `path`. The

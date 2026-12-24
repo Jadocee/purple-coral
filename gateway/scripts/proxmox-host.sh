@@ -21,7 +21,9 @@
 #   there, 10.6 or later, for its post-quantum host key.
 # - unattended-upgrades for Debian's security suite, its point releases and
 #   the backports' OpenSSH. Proxmox's own packages stay an upgrade by hand, as
-#   one stops the guests.
+#   one stops the guests. A source apt cannot fetch stops a run with these to
+#   install before it installs anything, naming an archive the host could
+#   not look up and the resolvers it asked (docs/08-proxmox.md §5).
 # - The daily update job's notice of pending updates, which pveupdate sends
 #   by default only from a host with a subscription.
 # - With ALERT_URL, a webhook target that sends every notification there,
@@ -117,6 +119,7 @@ BP_PIN=/etc/apt/preferences.d/selfhost-backports
 UUCONF=/etc/apt/apt.conf.d/52selfhost-unattended-upgrades
 DROPIN=/etc/ssh/sshd_config.d/00-selfhost.conf
 AUTH_KEYS=/root/.ssh/authorized_keys
+RESOLV=/etc/resolv.conf
 # tools/host-packages.txt's floor for OpenSSH, which tests/proxmox-host.sh
 # holds this to.
 SSH_FLOOR="1:10.6p2-1~bpo13+1"
@@ -417,6 +420,9 @@ put_file() {
 }
 
 openssh_version() { dpkg-query -W -f='${Version}' openssh-server 2>/dev/null || true; }
+
+# Lines as one phrase: a, b and c.
+and_list() { paste -sd ',' | sed -E 's/,([^,]*)$/ and \1/; s/,/, /g'; }
 
 effective() { sshd -T 2>/dev/null | sed 's/^[^ ]*/\L&/'; }
 
@@ -1795,10 +1801,27 @@ if [[ -n "${firewall}" && "$(fw_state)" != "$(fw_wanted)" ]]; then
   changed=1
 fi
 
-apt-get update -qq || { echo "apt-get update failed: the sources above are as written, and nothing was installed." >&2; exit 1; }
 have="$(openssh_version)"
+install=0
 if ! grep -q 'ok installed' < <(dpkg-query -W -f='${Status}' unattended-upgrades 2>/dev/null) ||
    [[ -z "${have}" ]] || ! dpkg --compare-versions "${have}" ge "${SSH_FLOOR}"; then
+  install=1
+fi
+# Unless told otherwise, apt-get update exits 0 when a fetch fails, and the
+# install then finds no package. Its reasons are read in C's words, the same
+# on every host, and an archive it could not look up points at the resolvers.
+if ! out="$(LC_ALL=C apt-get update -qq --error-on=any 2>&1)"; then
+  printf '%s\n' "${out}" | sed 's/^/  /' >&2
+  lost="$(grep -oE "resolv(e|ing) '[^':]+" <<<"${out}" | cut -d"'" -f2 | sort -u | and_list || true)"
+  if [[ -n "${lost}" ]]; then
+    asks="$(awk '$1 == "nameserver" { print $2 }' "${RESOLV}" 2>/dev/null | and_list || true)"
+    echo "The host could not look up ${lost}, asking ${asks:-no resolver} (${RESOLV})." >&2
+    echo "Make its resolvers the gateway, then 1.1.1.1 (docs/08-proxmox.md §5). If they already are, ip route show default must name the router. Then run this again." >&2
+  fi
+  (( install == 0 )) || { echo "apt-get update failed: the sources above are as written, and nothing was installed." >&2; exit 1; }
+  echo "apt-get update failed, so the host fetches no update until it succeeds. The rest goes on." >&2
+fi
+if (( install )); then
   apt-get install -y -qq --no-install-recommends -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold \
     unattended-upgrades "${SSH_PACKAGES[@]}" >/dev/null
   have="$(openssh_version)"
