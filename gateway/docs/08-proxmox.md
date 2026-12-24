@@ -56,14 +56,15 @@ Each step is a section below, and each ends in a state the next one needs.
    (§4).
 5. Set the time zone, the resolvers, the bridge's VLAN awareness and the
    router's reservation (§5).
-6. From the checkout's `gateway/`, `ssh-copy-id root@${PROXMOX_HOST}`, then
-   `ssh root@${PROXMOX_HOST} bash -s < scripts/proxmox-host.sh`. Upgrade and
+6. Set `PROXMOX_HOST` in the Pi's `.env`. From its `gateway/`,
+   `ssh-copy-id root@${PROXMOX_HOST}`, then `make proxmox-host`. The gateway's
+   setup asks for the address and offers both, as its last step. Upgrade and
    reboot (§6).
 7. TOTP for `root@pam` (§7).
 8. The firewall, the same script given `--firewall`: the web UI and SSH to
    `${ADMIN_SUBNET}` and the Pi alone (§8).
-9. Notifications, which step 6 has already set when given `ALERT_URL` (§9),
-   and the disks' warnings, which step 6 has set as well (§15).
+9. Notifications, which step 6 has already set from `.env`'s `ALERT_URL`
+   (§9), and the disks' warnings, which step 6 has set as well (§15).
 10. The guests, each from its own docs/01-proxmox.md (§10). The media VM's
     card comes first, by `--gpu`, and the second HDD's pool before the apps
     and personal VMs, by `--hdd` (§6).
@@ -374,25 +375,40 @@ the router shows for that address. That is `vmbr0`'s MAC:
 ## 6. Packages and SSH
 
 `scripts/proxmox-host.sh` sets up what the host itself needs, as no checkout
-runs there. Put your key on the host first, from the admin machine:
-`ssh-copy-id root@${PROXMOX_HOST}`. Then, from the checkout's `gateway/`:
+runs there. The Pi runs it, as its `.env` names the host and holds the
+gateway's `ALERT_URL`. Put the key of your account on the Pi on the host
+first: `ssh-copy-id root@${PROXMOX_HOST}`. Then, from the Pi's `gateway/`:
+
+```bash
+make proxmox-host
+```
+
+The gateway's setup does both as its last step, `proxmox`, which it offers on
+a terminal while `PROXMOX_HOST` is set ([01-install.md](01-install.md)).
+`make proxmox-host` sends the script to root over SSH, with `ALERT_URL` ahead of
+it on the same stdin, so neither machine's process list shows the URL. The host
+then sends its notifications where the gateway's alerts go (§9). Once the run
+passes, your account's ssh takes the host's post-quantum host key and no other
+([decisions.md](decisions.md#the-pis-account-takes-the-proxmox-hosts-post-quantum-host-key-alone-2026-12-24)):
+
+- The key the run printed goes into `known_hosts` where it is missing, hashed
+  as Debian's ssh hashes it.
+- `~/.ssh/config.d/selfhost-proxmox.conf` names that key alone for the host,
+  and the first line of `~/.ssh/config` includes the file.
+- A fresh login on that key alone must pass, or the file is put back as it
+  was.
+
+`make proxmox-host CHECK=1` compares alone, exiting 1 on any difference, and
+notes whether your account is held. `ARGS` passes the script's options, as in
+`make proxmox-host ARGS='--gpu auto'`. A machine without the gateway's `.env`
+runs the script itself, with `bash -s -- --check` to compare:
 
 ```bash
 ssh root@${PROXMOX_HOST} bash -s < scripts/proxmox-host.sh
 ```
 
-To send the host's notifications where the gateway's alerts go, give it the
-gateway's `ALERT_URL` as well (§9). Paste the URL at the silent prompt. It
-travels ahead of the script on the same stdin, so neither machine's process
-list shows it:
-
-```bash
-read -rs ALERT_URL
-{ printf 'ALERT_URL=%q\n' "${ALERT_URL}"; cat scripts/proxmox-host.sh; } | ssh root@${PROXMOX_HOST} bash -s
-```
-
-Each run changes only what differs, and the same with `bash -s -- --check`
-compares alone, exiting 1 on any difference. It:
+That run sends no `ALERT_URL`, so it keeps the target an earlier run wrote.
+Each run changes only what differs. It:
 
 1. Turns Proxmox's enterprise repositories off (`Enabled: no`), which refuse
    a host without a subscription, and its no-subscription repository on, as
@@ -468,11 +484,13 @@ install stops before installing anything. It names each archive the host
 could not look up and the resolvers it asked, which §5 sets. A run with
 nothing to install reports the failure and goes on.
 
-It ends by printing the host keys as a `known_hosts` file takes them. Log in
-afresh from another terminal before closing this one, as a reload spares the
-session it runs in. The machine's console and the web UI's **Shell** stay the
-way in if the key is lost. `tests/proxmox-host.sh` runs the script in a
-container dressed as a fresh Proxmox VE 9 host (records.md).
+It ends by printing the host keys as a `known_hosts` file takes them.
+`make proxmox-host` ends with a fresh login of its own. After a run by hand,
+log in afresh from another terminal before closing this one, as a reload
+spares the session it runs in. The machine's console and the web UI's
+**Shell** stay the way in if the key is lost. `tests/proxmox-host.sh` runs the
+script in a container dressed as a fresh Proxmox VE 9 host, and
+`make proxmox-host` there as an account of the Pi's (records.md).
 
 `--check` also notes, without failing, the upgrades that wait and a kernel
 installed but not yet booted. With a card handed over, it fails one whose
@@ -1044,7 +1062,7 @@ later needs nothing changed there: its routes find their providers waiting.
 
 **Adding the host later**, once §1 to §12 have it running:
 
-1. Set `PROXMOX_HOST` in the gateway's `.env`.
+1. Set `PROXMOX_HOST` in the gateway's `.env`, if §6 has not.
 2. For each service VM, once its own `docs/02-install.md` has it running, set
    its address, `VM_MEDIA_HOST`, `VM_APPS_HOST` or `VM_PERSONAL_HOST`, as its
    own `.env` has it. Copy its `COMPOSE_PROFILES` as `MEDIA_PROFILES`,

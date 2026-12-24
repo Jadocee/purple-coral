@@ -7,7 +7,10 @@
 #   ssh root@<host> bash -s -- --check < gateway/scripts/proxmox-host.sh
 #
 # The gateway's ALERT_URL goes ahead of the script on the same stdin, never
-# in argv, where any process on either machine could read it:
+# in argv, where any process on either machine could read it. From the Pi's
+# gateway/, make proxmox-host sends it so from .env, then has the Pi's ssh
+# take this host's post-quantum host key alone (scripts/proxmox-ssh.sh). From
+# another machine, read waits, showing nothing, for the URL and Enter:
 #
 #   read -rs ALERT_URL
 #   { printf 'ALERT_URL=%q\n' "${ALERT_URL}"; cat gateway/scripts/proxmox-host.sh; } |
@@ -2037,6 +2040,7 @@ for k in "${PQ_KEY}" "${ED_KEY}"; do
   [[ -s "${k}.pub" ]] && printf '  %s\n' "$(cut -d' ' -f1,2 "${k}.pub")"
 done
 if pq_host_key; then
-  echo "To hold this host to the post-quantum one, put under its Host in ~/.ssh/config:"
-  echo "  HostKeyAlgorithms ^${PQ_ALG}"
+  echo "For ssh to take the post-quantum one alone, add it to known_hosts first, then put this under the host's Host line in ~/.ssh/config:"
+  echo "  HostKeyAlgorithms ${PQ_ALG}"
+  echo "From the Pi's gateway/, make proxmox-host does both (docs/08-proxmox.md §6)."
 fi

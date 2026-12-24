@@ -21,10 +21,10 @@
 #
 # A reload is the same order with the install-only steps left out: it never
 # makes .env, though the sso and ntfy steps fill the keys it lacks. It skips
-# the preflight and the blocklists, though not the robot vacuum's AdGuard
-# rules, which follow .env, and runs the firewall step only when what it would
-# install differs from what is loaded. Changing a value after the install is
-# otherwise the same as installing it.
+# the preflight, the Proxmox host's own setup and the blocklists, though not
+# the robot vacuum's AdGuard rules, which follow .env, and runs the firewall
+# step only when what it would install differs from what is loaded. Changing a
+# value after the install is otherwise the same as installing it.
 #
 # Steps needing root call sudo themselves, so run this as the user who owns
 # the checkout rather than as root.
@@ -43,7 +43,7 @@ source "${ROOT}/../tools/progress.sh" ||
 # name|needs root|description
 STEPS=(
   "packages|yes|Podman and Debian's other packages at their floors (../tools/host-packages.sh)"
-  "env|no|Create .env: its secrets generated, its LAN and zone read from this host, and on a terminal the rest asked for"
+  "env|no|Create .env: its secrets generated, its LAN and zone read from this host, and on a terminal the rest asked for, the Proxmox host's address among them"
   "sso|no|Each VM's seed, and every OpenID client's secret derived from it, where .env holds none (../tools/sso-secret.py)"
   "ntfy|no|The Pi's ntfy: its two passwords where .env holds none, and ALERT_URL and HOUSEHOLD_ALERT_URL pointed at it where each is empty (scripts/ntfy-setup.sh)"
   "preflight|no|Check the tools, a 64-bit host, and that .env is private and describes this LAN"
@@ -62,6 +62,7 @@ STEPS=(
   "schedule|yes|Log rotation, pruning, backup and its off-box copy, drill, daily smoke test, the dashboard's CrowdSec and updates summaries, host health, Unbound's recursion probe, standby sync, heartbeat, geoblock list, weekly reboot (scripts/schedule.sh)"
   "filters|no|Apply the default AdGuard blocklists, the topics ADGUARD_BLOCK names, and the rules for the robot vacuum, the television, the Quest, the work network and the media VM (scripts/adguard-filters.sh)"
   "email|no|The email aliases on Cloudflare Email Routing while EMAIL_ALIAS_DOMAIN is set: routing on, EMAIL_FORWARD_TO their mailbox, the catch-all and the gateway's own addresses, and while EMAIL_SEND_FROM is set Email Sending and each member's address a destination (../tools/email-aliases.py)"
+  "proxmox|no|The Proxmox host's own setup over SSH, offered on a terminal while PROXMOX_HOST is set: this account's key put there, then what make proxmox-host runs (scripts/proxmox-ssh.sh)"
 )
 
 DRY_RUN=0
@@ -223,6 +224,40 @@ check_SECURITY_CONTACT() {
   return 0
 }
 
+# As validate.sh holds it: an address of its own on the LAN, outside the range
+# chain-admin admits, as the host is one of the machines that chain protects.
+check_PROXMOX_HOST() {
+  ADDR="$1" LAN="$(env_value LAN_SUBNET)" ADMIN="$(env_value ADMIN_SUBNET)" \
+    TAKEN="$(for key in PI_LAN_IP ROUTER_IP DNS_VIP STANDBY_LAN_IP $(sed -n 's/^\(VM_[A-Z0-9_]*_HOST\)=.*/\1/p' .env); do
+               printf '%s=%s\n' "${key}" "$(env_value "${key}")"
+             done)" python3 -I - <<'ADDR'
+import ipaddress, os, sys
+def refuse(why):
+    print(why)
+    sys.exit(1)
+try:
+    addr = ipaddress.IPv4Address(os.environ["ADDR"])
+except ValueError:
+    refuse("not an IPv4 address, written as four numbers with no leading zero")
+try:
+    lan = ipaddress.ip_network(os.environ["LAN"], strict=False)
+except ValueError:
+    lan = None
+if lan is not None and (addr not in lan or addr in (lan.network_address, lan.broadcast_address)):
+    refuse("not a host on LAN_SUBNET %s, where the Proxmox host is cabled" % lan)
+for line in os.environ["TAKEN"].splitlines():
+    key, _, value = line.partition("=")
+    if value == str(addr):
+        refuse("%s is %s's address: the host needs one of its own" % (addr, key))
+try:
+    admin = ipaddress.ip_network(os.environ["ADMIN"], strict=False)
+except ValueError:
+    admin = None
+if admin is not None and addr in admin:
+    refuse("inside ADMIN_SUBNET %s, the range chain-admin admits, which must not hold a host it protects" % admin)
+ADDR
+}
+
 # One value, asked until it passes its check or is left empty, printed as
 # KEY=value. The question and a refusal go to the terminal. 2 is the end of
 # input, which leaves this value and the rest for later.
@@ -268,6 +303,17 @@ env_ask() {
     [[ ${rc} -eq 2 ]] && break
   done
   return 0
+}
+
+# PROXMOX_HOST, offered while it is empty and the LAN is set: a host already
+# installed is then in every step's render, its route, monitors and tile among
+# them, and the proxmox step offers to set it up. Enter leaves the estate
+# without one, as .env.example ships it (docs/08-proxmox.md §13).
+env_proxmox() {
+  local line
+  [[ -z "$(env_value PROXMOX_HOST)" && ${LAN_LEFT} -eq 0 ]] || return 0
+  line="$(ask PROXMOX_HOST "PROXMOX_HOST, the Proxmox host's address once it is installed, or Enter for none yet")"
+  [[ -z "${line}" ]] || env_put .env PROXMOX_HOST "${line#*=}"
 }
 
 # The LAN, from this host's default route, in place of the example's, when the
@@ -346,6 +392,7 @@ step_env() {
     if [[ ${DRY_RUN} -eq 0 && -n "$(env_unset)" ]] && on_terminal; then
       echo "    .env exists, and these are still the example's: $(env_unset)"
       env_ask || return 1
+      env_proxmox || return 1
       env_left
       return
     fi
@@ -491,12 +538,15 @@ p.write_text(s)
     MEDIA_PROFILES, the apps VM's as APPS_PROFILES and the personal VM's as
     PERSONAL_PROFILES.
 
-    Leave PROXMOX_HOST, each VM_*_HOST and the DMZ's two hosts empty until
-    each runs. Set them then, and make reload (docs/08-proxmox.md §13).
+    Leave each VM_*_HOST and the DMZ's two hosts empty until each runs. Set
+    them then, and make reload (docs/08-proxmox.md §13). PROXMOX_HOST is asked
+    for below on a terminal, for a Proxmox host already installed, and the
+    last step offers to set that host up.
 NEXT
   env_detect || return 1
   if on_terminal; then
     env_ask || return 1
+    env_proxmox || return 1
   fi
   env_left
 }
@@ -546,8 +596,8 @@ step_ntfy() {
     cat <<'MOVED'
     Every VM reads the new URLs by this Pi's make vm-env piped into its make
     env-import, then make reload there. The Proxmox host's notifications move
-    when gateway/scripts/proxmox-host.sh runs there again (docs/08-proxmox.md
-    §9). Each phone signs in to https://ntfy.<domain> as reader, with
+    at its next make proxmox-host (docs/08-proxmox.md §9). Each phone signs
+    in to https://ntfy.<domain> as reader, with
     NTFY_READER_PASSWORD, and subscribes to alerts, household or both
     (docs/01-install.md, Being told when something fails).
 MOVED
@@ -1046,6 +1096,57 @@ step_email() {
   esac
 }
 
+# This account's key on root@host, which the script logs in with. ssh-copy-id
+# adds the keys the host does not take yet, asking for root's password once,
+# which a fresh Proxmox host takes until the script's policy refuses it.
+proxmox_key() {
+  local host="$1"
+  if ! compgen -G "${HOME}/.ssh/id_*.pub" >/dev/null; then
+    echo "    This account has no SSH key, so ssh-keygen makes one. Its passphrase, which Enter leaves empty, is asked at each login."
+    ssh-keygen -q -t ed25519 -f "${HOME}/.ssh/id_ed25519" || return 1
+  fi
+  cat <<'TRUST'
+    If ssh asks whether to trust the host's key, compare its fingerprint with
+    what ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub prints in the web
+    UI's Shell.
+TRUST
+  ssh-copy-id root@"${host}" && return 0
+  cat >&2 <<KEY
+    This account's key is not on root@${host}. Once the host refuses passwords,
+    add it in the web UI's Shell (docs/failure-modes.md), then run this step
+    again.
+KEY
+  return 1
+}
+
+# The Proxmox host's own setup, last, so a host out of reach holds up nothing
+# of this Pi's. A terminal alone is offered it: the host's first login asks
+# for root's password and for trust in the host's key. make proxmox-host runs
+# the same later (docs/08-proxmox.md §6).
+step_proxmox() {
+  local host yes
+  host="$(env_value PROXMOX_HOST)"
+  if [[ -z "${host}" ]]; then
+    skip "PROXMOX_HOST is empty. Once the host is installed, set it, then make reload and make proxmox-host (docs/08-proxmox.md §13)"
+    return 0
+  fi
+  if [[ ${DRY_RUN} -eq 1 ]]; then
+    printf '    would offer to set up the Proxmox host at %s over SSH, as make proxmox-host does\n' "${host}"
+    return 0
+  fi
+  if ! on_terminal; then
+    skip "not on a terminal, which the host's first login needs. make proxmox-host sets it up (docs/08-proxmox.md §6)"
+    return 0
+  fi
+  read -r -p "    Set up the Proxmox host at ${host} now, over SSH? [Y/n] " yes || yes=n
+  if [[ "${yes,,}" == n* ]]; then
+    skip "make proxmox-host sets it up when you choose (docs/08-proxmox.md §6)"
+    return 0
+  fi
+  proxmox_key "${host}" || return 1
+  ./scripts/proxmox-ssh.sh
+}
+
 # --- driver -----------------------------------------------------------------
 
 SELECTED=()
@@ -1056,14 +1157,14 @@ for entry in "${STEPS[@]}"; do
   [[ -n "${FROM}" && "${name}" == "${FROM}" ]] && started=1
   [[ ${started} -eq 1 ]] || continue
   [[ -z "${ONLY}" || "${ONLY}" == "${name}" ]] || continue
-  [[ ${RELOAD} -eq 1 && " env preflight " == *" ${name} "* ]] && continue
+  [[ ${RELOAD} -eq 1 && " env preflight proxmox " == *" ${name} "* ]] && continue
   SELECTED+=("${entry}")
 done
 
 if [[ ${RELOAD} -eq 1 ]]; then
-  echo "Applying .env to the running install. The env and preflight steps belong to an"
-  echo "install and are left out, and the filters step writes the topics and the rules"
-  echo "alone, leaving the blocklists as they are."
+  echo "Applying .env to the running install. The env, preflight and proxmox steps belong"
+  echo "to an install and are left out, and the filters step writes the topics and the"
+  echo "rules alone, leaving the blocklists as they are."
 fi
 status=0
 
@@ -1124,8 +1225,8 @@ Reload complete. What .env also names, and no script here can change:
               in Kuma's settings too, or the monitors step is refused
   ntfy        NTFY_PASSWORD, which the ntfy step put in ALERT_URL and
               HOUSEHOLD_ALERT_URL: each VM's make vm-env and env-import,
-              then its make reload, and scripts/proxmox-host.sh on the
-              Proxmox host again. NTFY_READER_PASSWORD: each phone's sign-in
+              then its make reload, and make proxmox-host for the Proxmox
+              host. NTFY_READER_PASSWORD: each phone's sign-in
   Email       EMAIL_FORWARD_TO: the link Cloudflare mails it, opened before
               any alias forwards there, then make email MOVE=1 for the
               aliases made before it
@@ -1162,7 +1263,10 @@ a router:
                https://auth.<domain> as akadmin and enrol a second factor.
                The routes, groups and Jellyfin's client are already there.
                make invite adds someone to the household (docs/01-install.md)
-  5. Standby   optional, and off while DNS_VIP and STANDBY_LAN_IP are empty.
+  5. Proxmox   optional, with PROXMOX_HOST set and its step run: the host's
+               upgrade and reboot, then TOTP for root@pam and its firewall
+               (docs/08-proxmox.md §6 to §8)
+  6. Standby   optional, and off while DNS_VIP and STANDBY_LAN_IP are empty.
                To turn it on: set both and make reload. Then build
                standby/ on a Pi Zero 2 W, put its AdGuard
                account in .env as STANDBY_ADGUARD_USER and

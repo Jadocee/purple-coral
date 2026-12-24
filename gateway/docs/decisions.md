@@ -7813,13 +7813,20 @@ from away.
 
 ### The host is set up over SSH, its firewall by its script (2026-12-12)
 
-Every step after the installer is a command over SSH from a machine in
-`${ADMIN_SUBNET}`, and `scripts/proxmox-host.sh --firewall` writes the
-firewall above. The web UI keeps the first login and the second factor, which
-need a browser and a code to scan (docs/08-proxmox.md).
+Every step after the installer is a command over SSH, from the Pi or a
+machine in `${ADMIN_SUBNET}`, and `scripts/proxmox-host.sh --firewall` writes
+the firewall above. The Pi runs the host's script by `make proxmox-host`, and
+the gateway's setup offers that run as its last step once `PROXMOX_HOST` is
+set. The web UI keeps the first login and the second factor, which need a
+browser and a code to scan (docs/08-proxmox.md).
 
 **Why.**
 
+- **The Pi holds what the run needs** (2026-12-24). Its `.env` names the host
+  and holds `ALERT_URL`, which a silent prompt for a paste left empty without
+  a word. Setup asks for the address before anything renders, so the host's
+  route, monitors and tile come with the install. It offers the host its
+  setup last, so a host out of reach holds up nothing of the Pi's.
 - **A command can be read, repeated and checked.** A step in the web UI leaves
   no record of what was clicked, and a reinstall repeats it from memory. A
   command is the same each time, and `--check` reads back what the script
@@ -7838,6 +7845,34 @@ alias and the set alone. Comparing the file byte for byte rewrites it after
 every save from the web UI, which sorts it: the script compares what the three
 say. Without the session check, a run from outside the set ends the admin's
 access at the next login.
+
+### The Pi's account takes the Proxmox host's post-quantum host key alone (2026-12-24)
+
+Once `make proxmox-host` passes, the account that ran it takes the host's
+ML-DSA-44 with Ed25519 host key and no other. The key the run printed goes
+into `known_hosts`. Then `~/.ssh/config.d/selfhost-proxmox.conf`, which the
+first line of `~/.ssh/config` includes, names it alone for the host. A fresh
+login on it must pass, or the file is put back (docs/08-proxmox.md §6).
+
+**Why.**
+
+- **OpenSSH 10.6 asks for the post-quantum key last.** Its default list puts
+  `ssh-mldsa44-ed25519` after every other kind, and a client prefers the kinds
+  `known_hosts` already holds. A client that met the host by Ed25519 so stays
+  on Ed25519.
+- **A `^` only reorders.** `HostKeyAlgorithms ^ssh-mldsa44-ed25519` puts the
+  key first and keeps the rest, so a host that offers Ed25519 alone is still
+  taken. Naming the key alone refuses that host (records.md).
+- **The include comes first.** ssh keeps the first value it reads for each
+  setting, so a line appended after a `Host *` block would lose to it.
+
+**What a naive change would break.** Holding the account before the key is in
+`known_hosts` makes ssh report the host's key as changed, and refuse it.
+Taking the key from `ssh-keyscan` trusts whoever answers at the address: the
+key comes from the run, over a session the key already known vouched for. A
+hold that no login proves could lock the account out unseen. A reinstalled
+host offers no post-quantum key until its script runs again, so the held
+account is refused, as an impostor is (docs/failure-modes.md).
 
 ### Every guest on `vmbr0` but the DMZ's takes VLAN tag 1 (2026-10-07)
 

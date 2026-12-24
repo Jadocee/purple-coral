@@ -1307,14 +1307,16 @@ wrote no line. Not run: against a live AdGuard, or on the Pi.
 `tests/proxmox-host.sh` ran `scripts/proxmox-host.sh` in a Debian 13 container
 dressed as a fresh Proxmox VE 9 host, its enterprise repositories on, trixie's
 OpenSSH running, root's `authorized_keys` a link into `/etc/pve` holding
-Proxmox's own key for root and the node's name its address in `/etc/hosts`:
-289 of 289. Earlier the same day, before Proxmox's own key was set aside,
-288 of 288. On 2026-12-22, before a fetch apt could not make stopped the
-install, 281 of 281, and earlier that day, before the disks were watched,
-249 of 249. On 2026-12-15, before `ALERT_URL`
-could carry a user part, 240 of 240. Earlier that day, before
-`--hdd`, 215 of 215, and before `--gpu auto`, 210 of 210, and on 2026-12-14,
-before the quiet hours' new holds and the refusal below, 201 of 201.
+Proxmox's own key for root and the node's name its address in `/etc/hosts`.
+Then an account of the Pi's ran `make proxmox-host` and the gateway setup's
+`env` and `proxmox` steps against it: 344 of 344. Earlier the same day, before
+those, 289 of 289, and before Proxmox's own key was set aside, 288 of 288. On
+2026-12-22, before a fetch apt could not make stopped the install, 281 of 281,
+and earlier that day, before the disks were watched, 249 of 249. On
+2026-12-15, before `ALERT_URL` could carry a user part, 240 of 240. Earlier
+that day, before `--hdd`, 215 of 215, and before `--gpu auto`, 210 of 210, and
+on 2026-12-14, before the quiet hours' new holds and the refusal below, 201 of
+201.
 
 - Proxmox's own key for root, RSA of 4096 bits, alone in `authorized_keys`, as
   a fresh host holds it: the first run exited 1 naming `ssh-copy-id`, said the
@@ -1385,6 +1387,35 @@ before the quiet hours' new holds and the refusal below, 201 of 201.
 - Over SSH, as the guide sends it, `ssh root@ bash -s -- --check` with the
   script on stdin passed, read the node's address, and with `ALERT_URL` ahead
   of the script on the same stdin compared the target to it.
+- `make proxmox-host`, from an account holding the host's Ed25519 key alone in
+  a hashed `known_hosts`, sent the script with `.env`'s `ALERT_URL` ahead of
+  it, and the host changed nothing. The account's `known_hosts` gained the
+  post-quantum key, hashed. `~/.ssh/config.d/selfhost-proxmox.conf` named that
+  key alone, at mode 600, and the first line of `~/.ssh/config` included it,
+  the rest kept with its mode. `ssh -G` gave the host that key alone, and
+  another host the account's own settings. A login then went over ML-DSA-44
+  with Ed25519. A second run changed nothing, and `CHECK=1` passed, noting the
+  account held.
+- `CHECK=1` with another `ALERT_URL` in `.env` exited 1, naming the target.
+  `ARGS` reached the script, and a bad option exited 2 with its usage alone.
+  An empty `ALERT_URL` sent none, saying so, and the host kept its target.
+- With the host offering Ed25519 alone, as one posing as it would, the held
+  account was refused. `make proxmox-host` stopped at ssh, exiting 255 and
+  naming the hold. `HostKeyAlgorithms ^ssh-mldsa44-ed25519`, with both keys
+  known, took that host on Ed25519.
+- A fresh login that failed, by a stand-in for ssh, put back the hold as it
+  was, a caret hold by hand, and exited 1 saying so. An ssh too old for the
+  key, another post-quantum key already in `known_hosts`, no `.env` and an
+  empty `PROXMOX_HOST` each exited 1, naming the cause, with nothing changed.
+- Under `--dry-run`, the gateway setup's `proxmox` step said what it would
+  offer. It skipped off a terminal and on `n`. On Enter, `ssh-copy-id` found
+  the account's key on root, and the step ran as `make proxmox-host` does and
+  held the account. With the key gone from root, which refused passwords, it
+  exited 1, saying where to add it. An empty `PROXMOX_HOST` skipped it.
+- The `env` step asked for `PROXMOX_HOST` after the operator's values. It
+  refused the Pi's address, one off the LAN, a VM's, one in `ADMIN_SUBNET`
+  and one with a leading zero, then wrote the next, `.env` still at 600. Enter
+  left it empty and the install carried on. Once set, it was not asked again.
 - `--firewall` over SSH from 127.0.0.1, which the entries did not hold, was
   refused with nothing written, as were an entry holding the host's address
   and one that is no IPv4 address. From an address in `ADMIN_SUBNET` it turned
