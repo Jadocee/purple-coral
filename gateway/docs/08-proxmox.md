@@ -579,6 +579,9 @@ and store them with the password.
 - The machine's own console and SSH still use the Linux password and keys,
   untouched by the second factor.
 
+`make proxmox-host CHECK=1` (§6) notes, without failing, a `root@pam` that
+lacks a second factor or recovery keys.
+
 **Optional: an account of your own for day-to-day work.**
 
 1. Make it, in realm *Proxmox VE authentication server*, with the role

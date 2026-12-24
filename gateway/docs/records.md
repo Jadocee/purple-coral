@@ -1374,9 +1374,10 @@ dressed as a fresh Proxmox VE 9 host, its enterprise repositories on, trixie's
 OpenSSH running, root's `authorized_keys` a link into `/etc/pve` holding
 Proxmox's own key for root and the node's name its address in `/etc/hosts`. Then
 an account of the Pi's ran `make proxmox-host` and the gateway setup's `env` and
-`proxmox` steps against it: 398 of 398. Earlier the same day, before the
-resolvers and the firewall came from `.env`, 373 of 373, before `vmbr0` was
-made VLAN-aware, 364 of 364, before the check for `/dev/kvm`, 359 of 359,
+`proxmox` steps against it: 405 of 405. Earlier the same day, before
+`root@pam`'s second factors were read, 398 of 398, before the resolvers and the
+firewall came from `.env`, 373 of 373, before `vmbr0` was made VLAN-aware, 364
+of 364, before the check for `/dev/kvm`, 359 of 359,
 before a restart still due was offered again, 357
 of 357, before the restart and ssh's failures told apart, 344 of 344, before
 those steps, 289 of 289, and before Proxmox's own key was set aside, 288 of 288.
@@ -1401,6 +1402,12 @@ on 2026-12-14, before the quiet hours' new holds and the refusal below,
   no terminal, it named that machine and left the firewall as it was, and from
   inside it asked nothing. `ARGS` naming both took its own, and with
   `ADMIN_SUBNET` empty the run said so and left the firewall alone.
+- `root@pam`'s second factors, as a stand-in `pvesh` listed them for
+  `GET /access/tfa/{userid}`: none, a TOTP disabled, recovery keys alone, a
+  WebAuthn key alone, and TOTP with recovery keys. `--check` noted each of the
+  first four and passed the last, its exit code the same throughout. A refusal
+  from Proxmox was noted, and the check went on. The first version ended the
+  whole check there, as `set -e` took the failed pipeline.
 - Proxmox's own key for root, RSA of 4096 bits, alone in `authorized_keys`, as
   a fresh host holds it: the first run exited 1 naming `ssh-copy-id`, said the
   host's own key was not counted and wrote no policy. The count before this,
@@ -1834,10 +1841,10 @@ there.
 ### The LAN VMs made and installed from the Pi (2026-12-24)
 
 `tests/vm-install.sh` ran `make proxmox-vm` and the gateway setup's `vms` step
-as an account of the Pi's in a Debian 13 container: 92 of 92. Earlier the
-same day, before the bridge, the disks' contents and the first boot's
-diagnosis, 68 of 68, and before builds that did not finish and hosts without
-KVM, 55 of 55.
+as an account of the Pi's in a Debian 13 container: 92 of 92, before and
+after setup gained its `accounts` step. Earlier the same day, before the
+bridge, the disks' contents and the first boot's diagnosis, 68 of 68, and
+before builds that did not finish and hosts without KVM, 55 of 55.
 A stand-in Proxmox host answered root's SSH with stand-ins for `qm`, `pvesm`
 and `pve-firewall`. Four stand-in VMs answered the operator's, each an sshd in
 a mount namespace of its own offering ML-DSA-44 and Ed25519 host keys. The

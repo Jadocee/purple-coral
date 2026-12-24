@@ -611,6 +611,32 @@ dns_check() {
   fi
 }
 
+# root@pam's second factors as the web UI adds them (docs/08-proxmox.md §7),
+# noted rather than failed, as no run of this script sets them. Proxmox's
+# login asks for more than the password while an enabled factor or recovery
+# keys remain, and lists the keys as one entry. Perl's JSON::PP reads the
+# list, as Proxmox's own code is Perl and python3 is not among its packages.
+tfa_check() {
+  command -v pvesh >/dev/null || return 0
+  local list got=""
+  if list="$(pvesh get /access/tfa/root@pam --output-format json 2>/dev/null)"; then
+    got="$(perl -MJSON::PP -e '
+      my ($factors, $keys) = (0, 0);
+      for my $e (@{ decode_json(join "", <STDIN>) }) {
+        if ($e->{type} eq "recovery") { $keys = 1 }
+        elsif (!exists $e->{enable} || $e->{enable}) { $factors++ }
+      }
+      print $factors ? 1 : 0, " $keys\n";' <<<"${list}" 2>/dev/null)" || got=""
+  fi
+  case "${got}" in
+    "1 1") ok "root@pam signs in to the web UI with a second factor, and has recovery keys" ;;
+    "1 0") note "root@pam has no recovery keys for a lost phone: add them (docs/08-proxmox.md §7)" ;;
+    "0 1") note "root@pam has recovery keys alone, so each login to the web UI spends one: give it TOTP (docs/08-proxmox.md §7)" ;;
+    "0 0") note "root@pam's password alone signs it in to the web UI: give it TOTP and recovery keys (docs/08-proxmox.md §7)" ;;
+    *) note "Proxmox's API did not say which second factors root@pam has (pvesh get /access/tfa/root@pam)" ;;
+  esac
+}
+
 # What cluster.fw says of the three things --firewall sets, a line each,
 # sorted: whether the firewall is on, the local_network alias and each entry
 # of the management set.
@@ -1888,6 +1914,7 @@ if [[ "${mode}" == check ]]; then
     bad "${node_why}"
   fi
   dns_check
+  tfa_check
   kvm_check
   bridge_check
   gpu_check

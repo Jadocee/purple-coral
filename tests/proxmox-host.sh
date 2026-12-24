@@ -80,8 +80,8 @@ export DEBIAN_FRONTEND=noninteractive
 printf '#!/bin/sh\nexit 101\n' >/usr/sbin/policy-rc.d
 chmod 0755 /usr/sbin/policy-rc.d
 apt-get update -qq >/dev/null 2>&1 || { echo "apt-get update failed: is Debian's archive reachable?"; exit 2; }
-apt-get install -y -qq --no-install-recommends openssh-server openssh-client make python3 >/dev/null 2>&1 ||
-  { echo "apt-get could not install trixie's OpenSSH, make and Python"; exit 2; }
+apt-get install -y -qq --no-install-recommends openssh-server openssh-client make python3 perl >/dev/null 2>&1 ||
+  { echo "apt-get could not install trixie's OpenSSH, make, Python and Perl"; exit 2; }
 # ssh.service as systemd would run it, for the script's reload, and a restart
 # as the Pi sees one: sshd gone, then back on a new boot ID, which
 # /run/fake-boot-id stands for. With /run/no-return, it stays gone.
@@ -845,14 +845,20 @@ expect "pve-firewall not enforcing it: exit 1" has "${out}" "pve-firewall status
 # pvesh set /nodes/<node>/dns as Proxmox VE 9's API answers it, writing
 # resolv.conf as PVE/INotify.pm's update_etc_resolv_conf does: the search
 # domain, each resolver given once and in order, then every other line of the
-# file kept. With /tmp/pvesh-refuses it refuses, as the API does a bad value.
+# file kept. pvesh get /access/tfa/root@pam answers /tmp/pvesh-tfa.json, as
+# GET /access/tfa/{userid} lists a user's second factors, or no factor at all.
+# With /tmp/pvesh-refuses it refuses either, as the API does a bad value.
 # resolv.conf is a file of the test's, in this script's copies and the Pi's.
 R=/tmp/resolv10.conf
 cat >/usr/local/bin/pvesh <<'STUB'
 #!/bin/bash
 echo "pvesh $*" >>/tmp/pvesh-calls
-[[ "$1" == set && "$2" == /nodes/*/dns ]] || { echo "this stand-in answers pvesh set /nodes/<node>/dns alone" >&2; exit 1; }
 [[ ! -e /tmp/pvesh-refuses ]] || { echo "400 Parameter verification failed." >&2; exit 255; }
+if [[ "$*" == "get /access/tfa/root@pam --output-format json" ]]; then
+  cat /tmp/pvesh-tfa.json 2>/dev/null || echo '[]'
+  exit 0
+fi
+[[ "$1" == set && "$2" == /nodes/*/dns ]] || { echo "this stand-in answers pvesh set /nodes/<node>/dns and get /access/tfa/root@pam alone" >&2; exit 1; }
 shift 2
 declare -A v
 while (( $# >= 2 )); do v["${1#--}"]="$2"; shift 2; done
@@ -878,10 +884,10 @@ grep -qx "RESOLV=${R}" "${S10}" || { echo "The script names resolv.conf on no li
 dns_run() { bash -s "$@" <"${S10}" 2>&1; }
 lines() { paste -sd'|' "${R}"; }
 printf 'search lan\nnameserver 192.0.2.53\nnameserver 192.0.2.54\nnameserver 192.0.2.55\noptions edns0 trust-ad\n' >"${R}"
-: >/tmp/pvesh-calls
 out="$(dns_run -- --check --dns 192.0.2.2)"; rc=$?
 expect "--check --dns, the router's resolvers: exit 1" test "${rc}" -eq 1
 expect "... naming what to run" has "${out}" "FAIL  ${R} does not ask 192.0.2.2, then 1.1.1.1 alone, searching home.arpa: run this script with --dns 192.0.2.2"
+: >/tmp/pvesh-calls
 out="$(dns_run -- --dns 192.168.0.10)"; rc=$?
 expect "--dns the host's own address: exit 1, refused" bash -c '[[ $1 -eq 1 && "$2" == *"192.168.0.10 is this host'"'"'s own address, which answers no lookup"* &&
   "$2" == *"Nothing was changed."* ]]' _ "${rc}" "${out}"
@@ -908,6 +914,30 @@ out="$(dns_run -- --check --dns 192.0.2.2)"; rc=$?
 expect "--check --dns: the resolvers compared" has "${out}" "OK    the host asks 192.0.2.2 for names, then 1.1.1.1, searching home.arpa"
 out="$(dns_run -- --check)"; rc=$?
 expect "--check alone: no word of them" lacks "${out}" "for names"
+
+# root@pam's second factors, as the API lists them: recovery keys one entry,
+# enable left out while true.
+tfa() { printf '%s\n' "$1" >/tmp/pvesh-tfa.json; dns_run -- --check; }
+out="$(tfa '[]')"; rc0=$?
+expect "--check, root@pam with no second factor: noted" has "${out}" \
+  "NOTE  root@pam's password alone signs it in to the web UI: give it TOTP and recovery keys (docs/08-proxmox.md §7)"
+out="$(tfa '[{"created":1767225600,"description":"phone","enable":false,"id":"totp-1","type":"totp"}]')"
+expect "... its one TOTP disabled: the same" has "${out}" "NOTE  root@pam's password alone signs it in to the web UI"
+out="$(tfa '[{"created":1767225600,"id":"recovery","type":"recovery"}]')"
+expect "... recovery keys alone: each login spends one" has "${out}" \
+  "NOTE  root@pam has recovery keys alone, so each login to the web UI spends one: give it TOTP (docs/08-proxmox.md §7)"
+out="$(tfa '[{"created":1767225600,"description":"key","id":"webauthn-1","type":"webauthn"}]')"
+expect "... a second factor without recovery keys: noted" has "${out}" \
+  "NOTE  root@pam has no recovery keys for a lost phone: add them (docs/08-proxmox.md §7)"
+out="$(tfa '[{"created":1767225600,"id":"recovery","type":"recovery"},{"created":1767225600,"description":"phone","id":"totp-1","type":"totp"}]')"; rc=$?
+expect "... TOTP and recovery keys: OK, and no note of root@pam" bash -c '[[ "$1" == *"OK    root@pam signs in to the web UI with a second factor, and has recovery keys"* &&
+  "$1" != *"NOTE  root@pam"* ]]' _ "${out}"
+expect "... a note leaves the exit code as the rest makes it" test "${rc0}" -eq "${rc}"
+touch /tmp/pvesh-refuses
+out="$(dns_run -- --check)"
+rm -f /tmp/pvesh-refuses /tmp/pvesh-tfa.json
+expect "... Proxmox refusing: noted, neither passed nor failed" has "${out}" \
+  "NOTE  Proxmox's API did not say which second factors root@pam has (pvesh get /access/tfa/root@pam)"
 
 # make proxmox-host takes both from the Pi's .env. The host sees the Pi's
 # session come from 127.0.0.1, which ADMIN_SUBNET holds here.
