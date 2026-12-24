@@ -20,7 +20,7 @@ so it is never stale.
 | gateway | crowdsec | `docker.io/crowdsecurity/crowdsec` | `v1.8.3` | `sha256:37c8e8120838` | always | gateway/stacks/security.yaml:3 |
 | gateway | dashboard-socket-proxy | `ghcr.io/tecnativa/docker-socket-proxy` | `v0.5.0` | `sha256:1f5038b54f06` | always | gateway/stacks/observability.yaml:437 |
 | gateway | docker-socket-proxy | `ghcr.io/tecnativa/docker-socket-proxy` | `v0.5.0` | `sha256:1f5038b54f06` | always | gateway/stacks/core.yaml:80 |
-| gateway | dozzle | `docker.io/amir20/dozzle` | `v11.6.5` | `sha256:bfde342a8916` | always | gateway/stacks/observability.yaml:3 |
+| gateway | dozzle | `docker.io/amir20/dozzle` | `v11.6.6` | `sha256:c3760318c983` | always | gateway/stacks/observability.yaml:3 |
 | gateway | dozzle-socket-proxy | `ghcr.io/tecnativa/docker-socket-proxy` | `v0.5.0` | `sha256:1f5038b54f06` | always | gateway/stacks/observability.yaml:460 |
 | gateway | homepage | `docker.io/gethomepage/homepage` | `v2.11.0` | `sha256:4a82cc6e2cd6` | always | gateway/stacks/observability.yaml:333 |
 | gateway | ntfy | `docker.io/binwiederhier/ntfy` | `v2.39.0` | `sha256:0d9454429e6a` | always | gateway/stacks/observability.yaml:262 |
@@ -36,11 +36,11 @@ so it is never stale.
 | media | bookshelf | `ghcr.io/pennydreadful/bookshelf` | `softcover-v0.4.21.182` | `sha256:23defe59522d` | books | media/stacks/vpn.yaml:440 |
 | media | config-render | `docker.io/library/alpine` | `3.25.1` | `sha256:deacde40308b` | unpack, declutter, janitorr, soulseek | media/stacks/automation.yaml:50 |
 | media | decluttarr | `ghcr.io/manimatter/decluttarr` | `v2.2.0` | `sha256:fd3dc206c17d` | declutter | media/stacks/automation.yaml:120 |
-| media | dispatcharr | `ghcr.io/dispatcharr/dispatcharr` | `0.35.0` | `sha256:edc4167e5fc3` | iptv | media/stacks/vpn.yaml:521 |
+| media | dispatcharr | `ghcr.io/dispatcharr/dispatcharr` | `0.35.1` | `sha256:0885574e929b` | iptv | media/stacks/vpn.yaml:521 |
 | media | dispatcharr-cache | `docker.io/valkey/valkey` | `9.2.2-alpine` | `sha256:63acba13b60a` | iptv | media/stacks/vpn.yaml:652 |
-| media | dispatcharr-celery | `ghcr.io/dispatcharr/dispatcharr` | `0.35.0` | `sha256:edc4167e5fc3` | iptv | media/stacks/vpn.yaml:568 |
+| media | dispatcharr-celery | `ghcr.io/dispatcharr/dispatcharr` | `0.35.1` | `sha256:0885574e929b` | iptv | media/stacks/vpn.yaml:568 |
 | media | dispatcharr-db | `docker.io/library/postgres` | `19.0-alpine` | `sha256:6b82e2d3451f` | iptv | media/stacks/vpn.yaml:600 |
-| media | dozzle-agent | `docker.io/amir20/dozzle` | `v11.6.5` | `sha256:bfde342a8916` | logs | media/stacks/logs.yaml:22 |
+| media | dozzle-agent | `docker.io/amir20/dozzle` | `v11.6.6` | `sha256:c3760318c983` | logs | media/stacks/logs.yaml:22 |
 | media | dozzle-socket-proxy | `ghcr.io/tecnativa/docker-socket-proxy` | `v0.5.0` | `sha256:1f5038b54f06` | logs | media/stacks/logs.yaml:98 |
 | media | gluetun | `ghcr.io/qdm12/gluetun` | `v3.41.3` | `sha256:fa19cc76b2af` | always | media/stacks/vpn.yaml:65 |
 | media | janitorr | `ghcr.io/schaka/janitorr` | `v1.8.0` | `sha256:96d4d3631509` | janitorr | media/stacks/automation.yaml:369 |
@@ -53,8 +53,8 @@ so it is never stale.
 | media | prowlarr | `ghcr.io/linuxserver/prowlarr` | `3.2.1` | `sha256:e89b1e7cabe9` | always | media/stacks/vpn.yaml:305 |
 | media | qbittorrent | `ghcr.io/linuxserver/qbittorrent` | `5.3.1` | `sha256:af8cc154ff90` | always | media/stacks/vpn.yaml:216 |
 | media | qui | `ghcr.io/autobrr/qui` | `v1.40.0` | `sha256:5f84882afaa8` | qui | media/stacks/automation.yaml:243 |
-| media | radarr | `ghcr.io/linuxserver/radarr` | `7.0.3` | `sha256:07d984c203ea` | always | media/stacks/vpn.yaml:384 |
-| media | sabnzbd | `ghcr.io/linuxserver/sabnzbd` | `5.2.0` | `sha256:21977cca8cc4` | usenet | media/stacks/vpn.yaml:236 |
+| media | radarr | `ghcr.io/linuxserver/radarr` | `7.1.2` | `sha256:70ac2568d013` | always | media/stacks/vpn.yaml:384 |
+| media | sabnzbd | `ghcr.io/linuxserver/sabnzbd` | `5.2.0` | `sha256:361b58afad0c` | usenet | media/stacks/vpn.yaml:236 |
 | media | seerr | `ghcr.io/seerr-team/seerr` | `v3.5.2` | `sha256:aadee014b40e` | requests | media/stacks/requests.yaml:12 |
 | media | slskd | `ghcr.io/slskd/slskd` | `0.26.2` | `sha256:d0963a3e5b16` | soulseek | media/stacks/vpn.yaml:261 |
 | media | sonarr | `ghcr.io/linuxserver/sonarr` | `4.0.20` | `sha256:cc6192b35a9e` | always | media/stacks/vpn.yaml:358 |
@@ -62,7 +62,7 @@ so it is never stale.
 | media | unpackerr | `ghcr.io/unpackerr/unpackerr` | `1.1.1` | `sha256:37cb1b91844c` | unpack | media/stacks/automation.yaml:94 |
 | apps | convertx | `docker.io/c4illin/convertx` | `v0.20.0` | `sha256:6259e0c1e063` | convert | apps/stacks/extras.yaml:61 |
 | apps | cyberchef | `ghcr.io/gchq/cyberchef` | `11.7.0` | `sha256:a9a35401a497` | always | apps/stacks/tools.yaml:105 |
-| apps | omada | `docker.io/mbentley/omada-controller` | `6.4.0.53` | `sha256:800b6ab378dc` | omada | apps/stacks/omada.yaml:14 |
+| apps | omada | `docker.io/mbentley/omada-controller` | `6.4.0.53` | `sha256:9e665735ff64` | omada | apps/stacks/omada.yaml:14 |
 | apps | privatebin | `docker.io/privatebin/nginx-fpm-alpine` | `2.1.1` | `sha256:a5be065b001c` | paste | apps/stacks/extras.yaml:16 |
 | personal | actual | `docker.io/actualbudget/actual-server` | `26.12.0` | `sha256:8d54b6672b0f` | always | personal/stacks/budget.yaml:10 |
 | personal | ghostfolio | `docker.io/ghostfolio/ghostfolio` | `3.108.0` | `sha256:00693f77fe54` | always | personal/stacks/wealth.yaml:10 |
@@ -73,12 +73,12 @@ so it is never stale.
 | personal | linkding | `docker.io/sissbruecker/linkding` | `1.47.0` | `sha256:e35cb50e0581` | always | personal/stacks/bookmarks.yaml:10 |
 | personal | nametag | `ghcr.io/mattogodoy/nametag` | `0.70.0` | `sha256:59e05df23686` | circle | personal/stacks/circle.yaml:14 |
 | personal | nametag-db | `docker.io/library/postgres` | `19.0-alpine` | `sha256:6b82e2d3451f` | circle | personal/stacks/circle.yaml:118 |
-| personal | opengym | `ghcr.io/duartesantos8/opengym-web` | `1.4.7` | `sha256:082c6734871e` | gym | personal/stacks/gym.yaml:123 |
-| personal | opengym-api | `ghcr.io/duartesantos8/opengym-api` | `1.4.7` | `sha256:8f66d869af24` | gym | personal/stacks/gym.yaml:15 |
+| personal | opengym | `ghcr.io/duartesantos8/opengym-web` | `1.4.7` | `sha256:f513e0e257cf` | gym | personal/stacks/gym.yaml:123 |
+| personal | opengym-api | `ghcr.io/duartesantos8/opengym-api` | `1.4.7` | `sha256:a3ce0f7d77d6` | gym | personal/stacks/gym.yaml:15 |
 | personal | opennutrition | `ghcr.io/duartesantos8/opennutrition` | `0.3.3` | `sha256:1dc9eb3f8ba0` | nutrition | personal/stacks/nutrition.yaml:16 |
 | personal | opennutrition-db | `docker.io/library/postgres` | `19.0-alpine` | `sha256:6b82e2d3451f` | nutrition | personal/stacks/nutrition.yaml:138 |
 | personal | opennutrition-seed | `ghcr.io/duartesantos8/opennutrition-tools` | `0.3.3` | `sha256:cb021ec5e942` | jobs | personal/stacks/nutrition.yaml:111 |
-| renovate | renovate | `ghcr.io/renovatebot/renovate` | `45.49.6` | `sha256:912af70bc66d` | job | renovate/compose.yaml:16 |
+| renovate | renovate | `ghcr.io/renovatebot/renovate` | `45.51.0` | `sha256:0e5df769fac0` | job | renovate/compose.yaml:16 |
 | renovate | trivy | `docker.io/aquasec/trivy` | `0.77.0` | `sha256:6c905f47039c` | scan | renovate/compose.yaml:66 |
 
 ## Images built here
@@ -131,7 +131,7 @@ from its Go module's source at that version, in `/usr/local/bin`.
 | make | debian | `>=4.4.1-2` | all | packages step |
 | nftables | debian | `>=1.1.3-1` | all | packages step |
 | python3 | debian | `>=3.13.5-1` | all | packages step |
-| sudo | debian | `>=1.9.16p2-3+deb13u8` | all | packages step |
+| sudo | debian | `>=1.9.16p2-3+deb13u9` | all | packages step |
 | sudo-rs | debian | `>=0.2.5-5+deb13u1` | all | packages step |
 | unattended-upgrades | debian | `>=2.12` | all | packages step |
 | util-linux | debian | `>=2.41.5-0+deb13u1` | all | packages step |

@@ -552,7 +552,14 @@ under Podman 4.9.3 on this build:
 
 Not run: `tests/proxmox-vm.sh` whole, which boots each VM under QEMU.
 
-### Debian's floors (2026-12-22)
+### Debian's floors (2026-12-24)
+
+On 2026-12-24, `tools/estate.py floors` against trixie, its point updates, its
+security suite and its backports, on amd64 and arm64: sudo's floor was behind
+trixie-security's 1.9.16p2-3+deb13u9 and was raised. That build undoes a
+regression of deb13u7's, sudo failing where `libsss-sudo` is installed but sssd
+is not running, by its changelog. The other 40 stood at the archive's newest
+builds. Not run: the new build on a host or in a box.
 
 On 2026-12-22, `tools/estate.py floors` against trixie, its point updates, its
 security suite and its backports, on amd64 and arm64: sudo's floor was behind
@@ -2804,7 +2811,20 @@ its entrypoint. The box held Authentik as setup made it from empty: 241 tables,
 Not run: the Pi, a memory limit under cgroup v2, which this machine's cgroups
 do not give a container, or a database larger than the box's.
 
-### Dozzle (2026-12-23)
+### Dozzle (2026-12-24)
+
+On 2026-12-24, v11.6.6, read at its tag, commit 1bc0bdc6, against v11.6.5 and
+taken before the three days the estate waits. Its 44 commits fix swarm and
+Kubernetes hosts, alerts, search and the level read from some logs. Two files
+the estate cites changed: `internal/container/agent/client.go` gains swarm
+service calls, and `internal/web/cloud_chat.go` keys its user reference with a
+secret that swarm nodes share. What is cited of each holds. The agent's new
+service update refuses with actions off, as its other actions do. Its Docker
+client and go-arg are unchanged. Under Podman 4.9.3 the hub, with the mounted
+`dozzle.yml`, this stack's settings and Podman's API in the engine's place,
+gave its version, served its page in a second and passed its health check.
+`GET /api/setup` answered 200, and each of the seven setup routes refused a JSON
+write with 403 and a form with 403 or 415, as before. The agent was not run.
 
 On 2026-12-23, v11.6.5, read against v11.6.4 and taken before the three days the
 estate waits. It hardens its sign-in and setup: request bodies capped,

@@ -2373,7 +2373,7 @@ for dl in ("qbittorrent", "unpackerr", "qui"):
 if "jellyfin" in services and (data_root + "/media", "/data/media", True) not in binds("jellyfin"):
     fail("jellyfin does not mount DATA_ROOT/media read-only at /data/media")
 # Dispatcharr records to /data/recordings, fixed (apps/channels/tasks.py at
-# v0.35.0), inside the config tree it mounts at /data: in Celery, which
+# v0.35.1), inside the config tree it mounts at /data: in Celery, which
 # records, and in the web container, which lists and plays the recordings.
 # DATA_ROOT/recordings is mounted over it in both, so a recording fills the
 # HDD and not the OS disk, and nothing else of DATA_ROOT: it streams IPTV in
@@ -2737,7 +2737,7 @@ if agent is not None:
              " the pair's files, nothing more")
     # Set to false, the agent itself refuses actions and the shell from any
     # hub. Unset, it does what the hub asks (internal/cli/agent_command.go at
-    # v11.6.5).
+    # v11.6.6).
     want_env = {"DOZZLE_NO_ANALYTICS": "true", "DOZZLE_CERT": "/run/dozzle-pair/cert.pem",
                 "DOZZLE_KEY": "/run/dozzle-pair/key.pem", "DOZZLE_ENABLE_ACTIONS": "false",
                 "DOZZLE_ENABLE_SHELL": "false"}

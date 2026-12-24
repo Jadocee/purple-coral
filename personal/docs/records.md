@@ -596,7 +596,7 @@ read-only root, tmpfs at `/tmp` and `/var/run/postgresql`, its volume on
 
 Not run: on the VM, or under a memory limit.
 
-### openGym (2026-12-14)
+### openGym (2026-12-24)
 
 openGym 1.4.6's server and web container on their pinned images under the
 account's own Podman 5.4.2 in the sandbox's personal box, each started with
@@ -652,6 +652,13 @@ authenticator app, and made passkeys with a virtual authenticator.
   `https://gym.home.fixture.test/?link=` and the code opened the code's
   sheet, naming the profile, and **Create passkey** signed the device in
   with a new passkey.
+- On 2026-12-24, the server's and web container's builds of 1.4.7 from the
+  same commit, 30ae44c5, under Podman 4.9.3, taken before the three days the
+  estate waits. Each moves Alpine's packages alone: the server's to Alpine
+  3.25.1 with apk-tools 3.0.15 and BusyBox r13, the web container's to
+  apk-tools 3.0.15 and BusyBox r35. As 1000 with a read-only root and no
+  capability, the server listened on 3000 and the web container served `/`
+  with 200. Not run: the web container's path to the server.
 - On 2026-12-14, the server and web container 1.4.6 from empty, then 1.4.7
   over its `/data`, under Podman 4.9.3 as 1000 with a read-only root, no
   capability and the stack's settings, taken before the three days the

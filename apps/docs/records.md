@@ -595,7 +595,12 @@ does not match the password, `convert` on without `CONVERTX_EMAIL`, and
 
 Not run: on this VM, and ConvertX's account through the gateway's route.
 
-### The Omada controller (2026-12-23)
+### The Omada controller (2026-12-24)
+
+On 2026-12-24, the tag's build of 2026-12-23 against the pin's of 2026-12-22,
+under Podman 4.9.3 and taken before the three days the estate waits. Its 146
+packages are at the same versions, and no file in it differs from the pin's
+in name or size: the same contents built again. It was not run.
 
 On 2026-12-23, the tag's build of 2026-12-22 against the pin's, whose image
 for amd64 was made on 2026-12-19, under Podman 4.9.3 and taken before the
