@@ -1,9 +1,9 @@
 # shellcheck shell=bash
 # Shared helpers for the host-side scripts. Sourced, never executed.
 
-# Debian gives /usr/sbin, where nft is, to root's PATH alone, in a login and
-# in a command ssh runs alike. Steps run as root find it through sudo's
-# secure_path, and the operator's checks find it here.
+# Debian gives /usr/sbin, where nft and logrotate are, to root's PATH alone,
+# in a login and in a command ssh runs alike. Steps run as root find them
+# through sudo's secure_path, and the operator's checks find them here.
 case ":${PATH}:" in *:/usr/sbin:*) ;; *) PATH="${PATH}:/usr/sbin" ;; esac
 
 # .env is a Compose env file, not a shell script. Sourcing it would execute
