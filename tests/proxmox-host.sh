@@ -115,7 +115,10 @@ Signed-By: /usr/share/keyrings/proxmox-archive-keyring.gpg
 EOF
 printf 'deb https://enterprise.proxmox.com/debian/pve trixie pve-enterprise\n' >"${D}/pve-old.list"
 mkdir -p /etc/pve/priv /root/.ssh /keys
-: >/etc/pve/priv/authorized_keys
+# root's own key, which Proxmox makes at install and adds to the cluster's
+# authorized_keys, so that the file is never empty.
+ssh-keygen -q -t rsa -b 4096 -N '' -C "root@$(hostname)" -f /root/.ssh/id_rsa
+cat /root/.ssh/id_rsa.pub >/etc/pve/priv/authorized_keys
 ln -sf /etc/pve/priv/authorized_keys /root/.ssh/authorized_keys
 ssh-keygen -q -t ed25519 -N '' -C admin@test -f /keys/admin
 
@@ -124,6 +127,7 @@ expect "trixie's OpenSSH 10.0 running before" test "$(dpkg-query -W -f='${Versio
 out="$(apply)"; rc=$?
 expect "exit 1" test "${rc}" -eq 1
 expect "... saying why, and what to run" has "${out}" "ssh-copy-id root@<host>"
+expect "... the host's own key not counted" has "${out}" "beside the host's own"
 expect "... no policy written" test ! -e "${DROPIN}"
 expect "the enterprise repository off" grep -qx 'Enabled: no' "${D}/pve-enterprise.sources"
 expect "... and Ceph's" grep -qx 'Enabled: no' "${D}/ceph.sources"
@@ -196,11 +200,11 @@ out="$(apply -- --check)"; rc=$?
 expect "a file read first allowing passwords: exit 1" test "${rc}" -eq 1
 expect "... naming the setting" has "${out}" "sshd -T does not say passwordauthentication no"
 rm -f /etc/ssh/sshd_config.d/0-early.conf
-: >/etc/pve/priv/authorized_keys
+cat /root/.ssh/id_rsa.pub >/etc/pve/priv/authorized_keys
 out="$(apply -- --check)"; rc=$?
-expect "root's key gone: exit 1" test "${rc}" -eq 1
+expect "root's key gone, the host's own left: exit 1" test "${rc}" -eq 1
 expect "... saying nobody can log in" has "${out}" "nobody can log in over SSH"
-cat /keys/admin.pub >/etc/pve/priv/authorized_keys
+cat /root/.ssh/id_rsa.pub /keys/admin.pub >/etc/pve/priv/authorized_keys
 
 section "6. a policy sshd -t refuses"
 cp -p "${DROPIN}" /tmp/policy.before

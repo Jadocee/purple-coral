@@ -413,7 +413,9 @@ compares alone, exiting 1 on any difference. It:
    prohibit-password` rather than the other hosts' `no`, because root is the
    host's only account and the VMs' pages copy their firewall files with
    `ssh root@`. It writes the policy only while root's `authorized_keys`
-   holds a key the policy takes, and takes it back if `sshd -t` refuses it.
+   holds a key the policy takes beside the host's own, which Proxmox adds
+   there for itself and which logs in from the host alone. It takes the
+   policy back if `sshd -t` refuses it.
    Forwarding is left as Debian has it and no group is named.
 6. Writes the estate's kernel settings, `../tools/kernel-hardening.conf`, as
    `/etc/sysctl.d/60-selfhost-hardening.conf` and applies them at once, as

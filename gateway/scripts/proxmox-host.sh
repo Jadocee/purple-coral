@@ -30,8 +30,8 @@
 #   the topic or path and any password kept in the secrets only root reads.
 #   Without it, a target written before stays as it is.
 # - The estate's SSH policy, with root's logins by key alone, written only
-#   while root's authorized_keys holds a key it takes, and taken back if
-#   sshd -t refuses it.
+#   while root's authorized_keys holds a key it takes beside the host's own,
+#   which Proxmox adds there for itself, and taken back if sshd -t refuses it.
 # - The estate's kernel settings, tools/kernel-hardening.conf, as
 #   /etc/sysctl.d/60-selfhost-hardening.conf, applied at once by
 #   systemd-sysctl, which applies the file at every boot. A setting the
@@ -359,11 +359,17 @@ LogLevel VERBOSE
 EOF
 }
 
-# The keys in root's authorized_keys that the policy takes.
+# The keys in root's authorized_keys that the policy takes, root's own on
+# this host aside: Proxmox adds it there for itself, and it logs in from
+# this host alone, so it is no way in for the operator.
 root_keys() {
-  local bits rest kind n=0
+  local bits fp rest kind f own="" n=0
   [[ -s "${AUTH_KEYS}" ]] || { echo 0; return; }
-  while read -r bits _ rest; do
+  for f in "${AUTH_KEYS%/*}"/id_*.pub; do
+    if [[ -e "${f}" ]]; then own+="$(ssh-keygen -l -f "${f}" 2>/dev/null | awk '{ print $2 }')"$'\n'; fi
+  done
+  while read -r bits fp rest; do
+    if grep -qxF -- "${fp}" <<<"${own}"; then continue; fi
     kind="${rest##*(}"; kind="${kind%)}"
     case "${kind}" in
       MLDSA44-ED25519 | ED25519 | ED25519-SK | ECDSA | ECDSA-SK) n=$((n + 1)) ;;
@@ -1673,7 +1679,7 @@ if [[ "${mode}" == check ]]; then
   done
   grep -qxE 'permitrootlogin (prohibit-password|without-password)' <<<"${conf}" ||
     bad "sshd -T does not say permitrootlogin prohibit-password"
-  if (( $(root_keys) == 0 )); then bad "root's ${AUTH_KEYS} holds no key the policy takes, so nobody can log in over SSH"; fi
+  if (( $(root_keys) == 0 )); then bad "root's ${AUTH_KEYS} holds no key the policy takes beside the host's own, so nobody can log in over SSH"; fi
   (( failed == 0 )) && ok "SSH holds the estate's policy (sshd -T)"
   if in_container; then
     note "this host is a container, whose kernel is its machine's, so the estate's kernel settings are neither written nor read here"
@@ -1840,8 +1846,9 @@ fi
 policy="$(policy_text)"
 if ! same "${DROPIN}" "${policy}"; then
   if (( $(root_keys) == 0 )); then
-    echo "Root's ${AUTH_KEYS} holds no key the policy takes (ML-DSA-44, Ed25519, ECDSA or RSA of ${RSA_MIN} bits or more)," >&2
-    echo "so SSH stays as it is. From the admin machine: ssh-copy-id root@<host>, then run this again." >&2
+    echo "Root's ${AUTH_KEYS} holds no key the policy takes (ML-DSA-44, Ed25519, ECDSA or RSA of ${RSA_MIN} bits or more)" >&2
+    echo "beside the host's own, which logs in from here alone, so SSH stays as it is." >&2
+    echo "From the admin machine: ssh-copy-id root@<host>, then run this again." >&2
     exit 1
   fi
   backup=""

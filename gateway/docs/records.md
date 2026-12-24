@@ -1306,14 +1306,22 @@ wrote no line. Not run: against a live AdGuard, or on the Pi.
 
 `tests/proxmox-host.sh` ran `scripts/proxmox-host.sh` in a Debian 13 container
 dressed as a fresh Proxmox VE 9 host, its enterprise repositories on, trixie's
-OpenSSH running, root's `authorized_keys` a link into `/etc/pve` and the node's
-name its address in `/etc/hosts`: 288 of 288. On 2026-12-22, before a fetch
-apt could not make stopped the install, 281 of 281, and earlier that day,
-before the disks were watched, 249 of 249. On 2026-12-15, before `ALERT_URL`
+OpenSSH running, root's `authorized_keys` a link into `/etc/pve` holding
+Proxmox's own key for root and the node's name its address in `/etc/hosts`:
+289 of 289. Earlier the same day, before Proxmox's own key was set aside,
+288 of 288. On 2026-12-22, before a fetch apt could not make stopped the
+install, 281 of 281, and earlier that day, before the disks were watched,
+249 of 249. On 2026-12-15, before `ALERT_URL`
 could carry a user part, 240 of 240. Earlier that day, before
 `--hdd`, 215 of 215, and before `--gpu auto`, 210 of 210, and on 2026-12-14,
 before the quiet hours' new holds and the refusal below, 201 of 201.
 
+- Proxmox's own key for root, RSA of 4096 bits, alone in `authorized_keys`, as
+  a fresh host holds it: the first run exited 1 naming `ssh-copy-id`, said the
+  host's own key was not counted and wrote no policy. The count before this,
+  run alone on the same file, took that key, so a run over a password wrote
+  the policy with no key of the operator's in place. With the operator's key
+  gone and the host's own left, `--check` failed, saying nobody can log in.
 - trixie's apt 3.0.4, with no network, exited 0 from `apt-get update` and 100
   with `--error-on=any`, each failed fetch an `E:` line with the host it could
   not resolve. With a stand-in answering so, a run with every package in
