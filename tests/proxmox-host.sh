@@ -95,6 +95,9 @@ STUB
 chmod 0755 /usr/local/sbin/systemctl
 printf 'Port 22423\nListenAddress 127.0.0.1\nPidFile /run/sshd.pid\n' >/etc/ssh/sshd_config.d/zz-test.conf
 mkdir -p /run/sshd && /usr/sbin/sshd
+# The node the kernel makes once kvm_amd or kvm_intel loads, which --check
+# looks for.
+[[ -c /dev/kvm ]] || mknod /dev/kvm c 10 232 || { echo "mknod could not make /dev/kvm: is the container given MKNOD?"; exit 2; }
 
 section "1. refused where Proxmox is not"
 out="$(apply)"; rc=$?
@@ -186,6 +189,7 @@ expect "... every file as it was" test "${before}" = "$(sums)"
 out="$(apply -- --check)"; rc=$?
 expect "--check: exit 0" test "${rc}" -eq 0
 expect "... no FAIL" lacks "${out}" "FAIL"
+expect "... the host able to start a VM" has "${out}" "OK    /dev/kvm is there, so the host can start a VM"
 expect "... OpenSSH at its floor" has "${out}" "at or above 1:10.6p2-1~bpo13+1"
 expect "... the kernel left to the machine, as this is a container" has "${out}" "NOTE  this host is a container, whose kernel is its machine's"
 expect "... and no kernel settings written" test ! -e /etc/sysctl.d/60-selfhost-hardening.conf
@@ -213,6 +217,22 @@ out="$(apply -- --check)"; rc=$?
 expect "root's key gone, the host's own left: exit 1" test "${rc}" -eq 1
 expect "... saying nobody can log in" has "${out}" "nobody can log in over SSH"
 cat /root/.ssh/id_rsa.pub /keys/admin.pub >/etc/pve/priv/authorized_keys
+# The script with /dev/kvm and /proc/cpuinfo where this test makes them: AMD's
+# processor, its SVM off in the firmware, so the kernel lists no svm flag.
+kvm_apply() { sed -e 's#^KVM=/dev/kvm$#KVM=/fake/kvm/dev/kvm#' -e 's#^PROC=/proc$#PROC=/fake/kvm/proc#' "${S}" | bash -s -- "$@" 2>&1; }
+mkdir -p /fake/kvm/proc /fake/kvm/dev
+printf 'processor\t: 0\nvendor_id\t: AuthenticAMD\nflags\t\t: fpu sse2 svm_lock\n' >/fake/kvm/proc/cpuinfo
+out="$(kvm_apply --check)"; rc=$?
+expect "no /dev/kvm: exit 1" test "${rc}" -eq 1
+expect "... naming the firmware's setting" has "${out}" \
+  "FAIL  the host can start no VM: /fake/kvm/dev/kvm is missing, as SVM is off in the firmware. Turn on SVM Mode in its setup (docs/08-proxmox.md §2)"
+out="$(kvm_apply)"; rc=$?
+expect "... and a run says so as it ends, still exit 0" bash -c '[[ $1 -eq 0 && "$(tail -n 1 <<<"$2")" == "$3" ]]' _ "${rc}" "${out}" \
+  "The host can start no VM yet: /fake/kvm/dev/kvm is missing, as SVM is off in the firmware. Turn on SVM Mode in its setup (docs/08-proxmox.md §2)."
+mknod /fake/kvm/dev/kvm c 10 232
+out="$(kvm_apply --check)"; rc=$?
+expect "... once it is there, the check passes" bash -c '[[ $1 -eq 0 && "$2" == *"OK    /fake/kvm/dev/kvm is there"* ]]' _ "${rc}" "${out}"
+rm -rf /fake/kvm
 
 section "6. a policy sshd -t refuses"
 cp -p "${DROPIN}" /tmp/policy.before
@@ -576,13 +596,18 @@ expect "... on a terminal, answered n: skipped, with nothing of op's changed" ba
   _ "${rc}" "${out}" "${OH}/.ssh/known_hosts" "${before}" "${HOLD}"
 out="$(on_tty '\n' ./scripts/setup.sh --only proxmox)"; rc=$?
 expect "... answered with Enter: exit 0, the step done" bash -c '[[ $1 -eq 0 && "$2" == *"Step '"'"'proxmox'"'"' done."* ]]' _ "${rc}" "${out}"
-expect "... op's key found on the host, with no password asked" has "${out}" "All keys were skipped because they already exist on the remote system"
+expect "... op's key taken by the host already, so neither ssh-copy-id nor the trust note" bash -c '[[ "$1" != *"All keys were skipped"* &&
+  "$1" != *"If ssh asks whether to trust"* ]]' _ "${out}"
 expect "... the script run there, and op held" has "${out}" "This account's ssh now takes 127.0.0.1's post-quantum host key alone"
 cp -p /tmp/authorized_keys.before /etc/pve/priv/authorized_keys
 out="$(on_tty '\n' ./scripts/setup.sh --only proxmox)"; rc=$?
 expect "... op's key not on a host that refuses passwords: exit 1, saying where to add it" bash -c '[[ $1 -eq 1 &&
   "$2" == *"This account'"'"'s key is not on root@127.0.0.1. Once the host refuses passwords,"* ]]' _ "${rc}" "${out}"
 cat "${OH}/.ssh/id_ed25519.pub" >>/etc/pve/priv/authorized_keys
+# The logins refused above count against 127.0.0.1 in sshd's
+# PerSourcePenalties, as they would against the Pi, so the next one waits for
+# them to lapse.
+for _ in {1..40}; do login >/dev/null && break; sleep 2; done
 cp -p "${G}/.env" /tmp/env.before
 sed -i 's/^PROXMOX_HOST=.*/PROXMOX_HOST=/' "${G}/.env"
 out="$(as_op bash -c "cd ${G} && ./scripts/setup.sh --only proxmox" </dev/null)"; rc=$?

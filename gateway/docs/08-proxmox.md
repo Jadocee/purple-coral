@@ -146,7 +146,9 @@ fits into the 16 GB as §10 sets out.
 **The host's firmware (BIOS or UEFI setup).** The names below are AMD's on
 AM4 boards. Where each sits, and its exact label, varies by maker:
 
-- **SVM Mode on** (AMD-V): every VM needs it.
+- **SVM Mode on** (AMD-V): every VM needs it. Without it the kernel makes no
+  `/dev/kvm`. `proxmox-host.sh --check` then fails, and `make proxmox-vm`
+  stops before it asks anything (§6 and §10).
 - **IOMMU: Enabled**, not Auto, which some boards read as off. Often under
   *AMD CBS > NBIO Common Options*. Passing the GTX 1070 Ti through needs it.
 - **Above 4G Decoding on**, where offered: a passed-through card's memory is
@@ -505,6 +507,8 @@ spares the session it runs in. The machine's console and the web UI's
 script in a container dressed as a fresh Proxmox VE 9 host, and
 `make proxmox-host` there as an account of the Pi's (records.md).
 
+`--check` fails a host without `/dev/kvm`, which can start no VM. It names the
+firmware's setting that is off (§2), and a run ends by saying the same.
 `--check` also notes, without failing, the upgrades that wait and a kernel
 installed but not yet booted. With a card handed over, it fails one whose
 functions are not yet `vfio-pci`'s, or a kernel started without the options
@@ -757,17 +761,23 @@ make proxmox-vm VM='apps personal'  # these alone, made before or not
 The gateway's setup offers the first as its `vms` step, after the host's own
 (docs/01-install.md). Each runs `scripts/vm-install.sh`, which:
 
-1. Surveys the host by `proxmox-vm.sh --survey`, below: the VMs it holds, its
-   display cards and their drivers, its whole disks and its storage `hdd`.
+1. Surveys the host by `proxmox-vm.sh --survey`, below: whether it can start a
+   VM, the VMs it holds and which are builds that did not finish, its display
+   cards and their drivers, its whole disks and its storage `hdd`. A host that
+   can start no VM stops the run here, before any question.
 2. Asks for everything before it changes anything: the VMs, the operator's
-   account on them and each VM's address, §1's plan by default. Then the media
-   VM's card and library disk, Mullvad's account number, SearXNG's contact for
-   the apps VM, the Omada devices with `omada` in `APPS_PROFILES`, and the
-   Renovate VM's GitHub token. The number and the token are not shown as they
-   are typed, and are kept nowhere on the Pi. It says the plan back, and asks
-   to go ahead.
-3. Hands a card still on its own driver to `vfio-pci`, and restarts the host
-   for it as `make proxmox-host` does (§6).
+   account on them and each VM's address, §1's plan by default. A VM whose
+   build did not finish is offered afresh, removed first. Then the media VM's
+   card and library disk, and a disk for storage `hdd` where the host has none
+   and the apps or personal VM is to be made. Then Mullvad's account number,
+   SearXNG's contact for the apps VM, the Renovate VM's GitHub token and, with
+   `omada` in `APPS_PROFILES`, the Omada devices. The number and the token are
+   not shown as they are typed, and are kept nowhere on the Pi. It says the
+   plan back, and asks to go ahead.
+3. Removes each build that did not finish by `proxmox-vm.sh --remove`, below.
+   Then makes storage `hdd` on the disk chosen, and hands a card still on its
+   own driver to `vfio-pci`, restarting the host for it, each as
+   `make proxmox-host` does (§6).
 4. Makes each VM the host does not hold by `proxmox-vm.sh`, below. A VM the
    host holds already is taken as it is.
 5. Holds this account's ssh to each VM's post-quantum host key, as
@@ -843,14 +853,21 @@ passed over. The third is the operator's account, any name but `root` and
   `--hdd keep`, with that ID as `--vmid`, attaches the kept disk as it is,
   the archives on it, to a VM made again without a dump (§12).
 - `--survey`, alone, prints what `make proxmox-vm` asks about and changes
-  nothing: each VM's ID, name, state and MAC, each display card's maker,
-  driver and boot flag, each whole disk with what holds it, and whether the
-  host has storage `hdd`.
+  nothing: whether the host can start a VM and has storage `hdd`, each VM's
+  ID, name, state and MAC and whether its build did not finish, each display
+  card's maker, driver and boot flag and each whole disk with what holds it.
+- `--remove <vmid>`, alone, removes a VM whose build did not finish, with its
+  snippets. Such a VM's cloud-init settings still name the script's snippets,
+  which the build clears once the first boot passes. It refuses any other VM.
+  It also refuses one holding a volume on storage `hdd`, which `qm destroy`
+  would free with it
+  ([decisions.md](decisions.md#only-a-vm-whose-build-did-not-finish-is-removed-2026-12-24)).
 
 It:
 
-1. Refuses a name Proxmox already holds and an address that answers ping, so
-   that a second run never makes a second VM.
+1. Refuses a host without `/dev/kvm`, which can start no VM, naming the
+   firmware's setting (§2). Refuses a name Proxmox already holds and an
+   address that answers ping, so that a second run never makes a second VM.
 2. Downloads Debian 13's generic cloud image, pinned by URL and checked by its
    SHA-512, into `/var/lib/vz/import`, and removes one it pinned before. It
    gives storage `local` the snippets content type if it lacks it.
@@ -868,7 +885,8 @@ It:
    `qemu-guest-agent`, `sudo`, `git`, `make` and `ca-certificates`. With
    `--gpu`, the first boot also keeps `nouveau` off the card from the next.
 5. Starts the VM and waits up to 20 minutes for that first boot, reading
-   cloud-init's status through the guest agent.
+   cloud-init's status through the guest agent. A VM that does not start at
+   all is removed with its snippets, as nothing is on it yet.
 6. Checks the guest through the agent: the operator in `sudo`, each package
    installed, OpenSSH at 10.6 or later, and the address and route on `ens18`.
 7. Turns cloud-init off for good, shuts the VM down, removes the cloud-init
@@ -901,15 +919,15 @@ reboot with the card on `vfio-pci`, `nvidia-smi` names the card in the VM and
 as it takes the card hangs it at every boot.
 
 **When the first boot fails**, the script stops and leaves the VM as it is, to
-look into from its Console, and prints how to remove it. A first boot that
-cannot start the guest agent, most often one that never reached Debian's
-mirror, powers itself off: check the gateway, the resolver and VLAN 1 from its
-address, then start it, `qm start <vmid>`, and read
-`/var/log/cloud-init-output.log` at its Console. Then remove it and run the
-script again:
+look into from its Console. A first boot that cannot start the guest agent,
+most often one that never reached Debian's mirror, powers itself off: check
+the gateway, the resolver and VLAN 1 from its address, then start it,
+`qm start <vmid>`, and read `/var/log/cloud-init-output.log` at its Console.
+Then `make proxmox-vm VM=<vm>` offers to remove it and make it afresh. By
+hand, from the checkout's `gateway/`, remove it, then run the script again:
 
 ```bash
-qm stop <vmid>; qm destroy <vmid> --purge; rm -f /var/lib/vz/snippets/estate-<vm>-*.yaml
+ssh root@${PROXMOX_HOST} bash -s -- --remove <vmid> < scripts/proxmox-vm.sh
 ```
 
 `tests/proxmox-vm.sh` boots the script's own files on the pinned image under

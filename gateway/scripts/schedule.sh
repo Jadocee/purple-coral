@@ -591,8 +591,8 @@ VERIFYTIMER
   offbox_to="${BACKUP_OFFBOX_REMOTE}"
   [[ "${offbox_to}" == *:* && -n "${offbox_to%%:*}" && "${offbox_to%%:*}" != *[,=]* ]] ||
     offbox_to="a connection string, not shown, which backup-push.sh refuses"
-  OFFBOX="gateway-backup-push.timer            nightly at 03:45 to ${offbox_to}
-  gateway-offbox-verify.timer          the 1st and 15th at 10:20, the newest copy read back"
+  OFFBOX="gateway-backup-push.timer             nightly at 03:45 to ${offbox_to}
+  gateway-offbox-verify.timer           the 1st and 15th at 10:20, the newest copy read back"
 else
   # Removed rather than left behind: a timer still firing at a remote the
   # operator has since removed from .env fails every night for a reason that is
@@ -601,9 +601,9 @@ else
   rm -f /etc/systemd/system/gateway-backup-push.{service,timer} /etc/systemd/system/gateway-offbox-verify.{service,timer}
   systemctl daemon-reload
   if [[ -n "${BACKUP_OFFBOX_REMOTE:-}" ]]; then
-    OFFBOX="off-box copy NOT installed         BACKUP_OFFBOX_REMOTE is set but BACKUP_AGE_RECIPIENT is not"
+    OFFBOX="off-box copy NOT installed            BACKUP_OFFBOX_REMOTE is set but BACKUP_AGE_RECIPIENT is not"
   else
-    OFFBOX="off-box copy not configured        set BACKUP_OFFBOX_REMOTE and BACKUP_AGE_RECIPIENT (docs/01-install.md)"
+    OFFBOX="off-box copy not configured           set BACKUP_OFFBOX_REMOTE and BACKUP_AGE_RECIPIENT (docs/01-install.md)"
   fi
 fi
 
@@ -762,7 +762,10 @@ else
   systemctl disable --now gateway-wake.path >/dev/null 2>&1 || true
   rm -f /etc/systemd/system/gateway-wake.{service,path}
   systemctl daemon-reload
-  WAKE="wake on request not configured        set PROXMOX_HOST and PROXMOX_MAC (docs/08-proxmox.md §14)"
+  unset_vars=()
+  [[ -n "${PROXMOX_HOST:-}" ]] || unset_vars+=(PROXMOX_HOST)
+  [[ -n "${PROXMOX_MAC:-}" ]] || unset_vars+=(PROXMOX_MAC)
+  WAKE="wake on request not configured        set ${unset_vars[0]}${unset_vars[1]:+ and ${unset_vars[1]}} (docs/08-proxmox.md §14)"
 fi
 
 # The WireGuard geoblock's list, guarded on GEO_ALLOW (docs/03-security.md).

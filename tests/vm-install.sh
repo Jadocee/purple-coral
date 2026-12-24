@@ -12,6 +12,7 @@
 # make env-import and make proxmox-firewall. A program answers the run's
 # questions as the operator would, wrong answers first:
 #
+#   0. a host that can start no VM, the run stopped before any question
 #   1. the media VM offered and made, its card handed over first, then
 #      installed with Mullvad's number, its firewall, smoke and transcode
 #   2. the apps, Renovate and personal VMs named: the apps VM installed, the
@@ -19,6 +20,8 @@
 #      refusing the build's password and its firewall refusing the login
 #   3. the Renovate and apps VMs named again, made before, their steps taken
 #      again, a printer altered in the Renovate VM to widen its firewall
+#   3b. the apps VM's build left unfinished: kept when named and declined,
+#      then offered, removed and made afresh, storage hdd made for it first
 #
 # Then vm-drive.py alone and setup.sh's vms step. Each case states what it
 # expects, and the run exits 1 if any does not hold. Run it when
@@ -29,7 +32,8 @@
 #
 # The container runs on the host's network so that a proxy the caller's
 # environment names is reachable, so each sshd listens on 127.0.0.1 alone,
-# from 22431 to 22435. It may make mount namespaces, for the VMs' checkouts.
+# from 22431 to 22435. It may make mount namespaces, for the VMs' checkouts,
+# and device nodes, for the host's /dev/kvm.
 set -uo pipefail
 
 IMAGE="docker.io/library/debian:trixie@sha256:db311a288aef4e4e0a3c2c1de9a948150774c7a16ac449fc117c899faff8902c"
@@ -38,7 +42,7 @@ if [[ "${1:-}" != --inside ]]; then
   ROOT="$(cd "$(dirname "$0")/.." && pwd)"
   engine="$(command -v podman || command -v docker)" ||
     { echo "Neither Podman nor Docker is installed here." >&2; exit 2; }
-  "${engine}" run --rm --network host --cap-add SYS_ADMIN -e HTTP_PROXY -e HTTPS_PROXY -e NO_PROXY \
+  "${engine}" run --rm --network host --cap-add SYS_ADMIN --cap-add MKNOD -e HTTP_PROXY -e HTTPS_PROXY -e NO_PROXY \
     -e http_proxy -e https_proxy -e no_proxy -v "${ROOT}:/tree:ro" "${IMAGE}" \
     bash /tree/tests/vm-install.sh --inside
   exit $?
@@ -106,6 +110,9 @@ install -d -m 0755 /run/sshd /etc/pve /etc/pve/firewall /etc/pve/qemu-server /va
 install -d -m 0777 "${L}"
 echo nouveau >/var/lib/fakeqm/nvidia
 touch /var/lib/fakeqm/hdd
+# The node the kernel makes once kvm_amd or kvm_intel loads, which the real
+# survey looks for in section 5.
+[[ -c /dev/kvm ]] || mknod /dev/kvm c 10 232 || { echo "mknod could not make /dev/kvm: is the container given MKNOD?"; exit 2; }
 
 sshd_conf() {
   printf 'Port %s\nListenAddress 127.0.0.1\nHostKey /etc/ssh/ssh_host_mldsa44_ed25519_key\n' "$2"
@@ -205,15 +212,18 @@ tar -C /tmp/real -xf /tmp/tree.tar
 cat >/tmp/src/gateway/scripts/proxmox-vm.sh <<'FAKE'
 #!/usr/bin/env bash
 # The test's stand-in for proxmox-vm.sh on the host: --survey from the test's
-# files, and a build that writes the VM's file and prints what the real one
-# prints as it ends.
+# files, --remove and a build that writes the VM's file and prints what the
+# real one prints as it ends. A VM whose file names cicustom is a build that
+# did not finish, stopped.
 set -u
 if [[ "${1:-}" == --survey ]]; then
+  if [[ -s /var/lib/fakeqm/kvm ]]; then printf 'kvm\tno\t%s\n' "$(cat /var/lib/fakeqm/kvm)"; else printf 'kvm\tyes\n'; fi
   for c in /etc/pve/qemu-server/*.conf; do
     [[ -e "${c}" ]] || continue
-    id="${c##*/}"
-    printf 'vm\t%s\t%s\trunning\t%s\n' "${id%.conf}" "$(sed -n 's/^name: //p' "${c}")" \
-      "$(sed -n 's/^net0: [a-z0-9]*=\([0-9A-F:]*\),.*/\1/p' "${c}")"
+    id="${c##*/}" state=running left=-
+    if grep -q '^cicustom: ' "${c}"; then state=stopped left=unfinished; fi
+    printf 'vm\t%s\t%s\t%s\t%s\t%s\n' "${id%.conf}" "$(sed -n 's/^name: //p' "${c}")" "${state}" \
+      "$(sed -n 's/^net0: [a-z0-9]*=\([0-9A-F:]*\),.*/\1/p' "${c}")" "${left}"
   done
   printf 'card\t0000:00:02.0\tIntel\ti915\t1\n'
   printf 'card\t0000:01:00.0\tNVIDIA\t%s\t0\n' "$(cat /var/lib/fakeqm/nvidia)"
@@ -223,7 +233,13 @@ if [[ "${1:-}" == --survey ]]; then
   if grep -qs ata-LIBRARY /etc/pve/qemu-server/*.conf; then use="vm 108"; fi
   printf 'disk\t/dev/disk/by-id/ata-LIBRARY\t/dev/sdb\t4T LIBRARY\t%s\n' "${use}"
   printf 'disk\t/dev/disk/by-id/ata-SPARE\t/dev/sdc\t-\tfree\n'
-  printf 'hdd\tyes\n'
+  if [[ -e /var/lib/fakeqm/hdd ]]; then printf 'hdd\tyes\n'; else printf 'hdd\tno\n'; fi
+  exit 0
+fi
+if [[ "${1:-}" == --remove ]]; then
+  echo "--remove $2" >>/tmp/log/removed
+  rm -f "/etc/pve/qemu-server/$2.conf" "/etc/pve/firewall/$2.fw"
+  echo "Removed VM $2, a build that did not finish, with its snippets."
   exit 0
 fi
 printf 'FROM_PI=%s %s\n' "${FROM_PI:-}" "$*" >>/tmp/log/builds
@@ -258,10 +274,13 @@ echo
 FAKE
 cat >/tmp/src/gateway/scripts/proxmox-ssh.sh <<'FAKE'
 #!/usr/bin/env bash
-# The test's stand-in for proxmox-ssh.sh: the card handed over, as a restart
-# leaves it.
+# The test's stand-in for proxmox-ssh.sh: storage hdd made, or the card
+# handed over, as a restart leaves it.
 printf 'PROXMOX_RESTART=%s %s\n' "${PROXMOX_RESTART:-}" "$*" >>/tmp/log/proxmox-ssh
-ssh -n root@192.0.2.9 'echo vfio-pci >/var/lib/fakeqm/nvidia'
+case " $* " in
+  *" --hdd "*) ssh -n root@192.0.2.9 'touch /var/lib/fakeqm/hdd' ;;
+  *) ssh -n root@192.0.2.9 'echo vfio-pci >/var/lib/fakeqm/nvidia' ;;
+esac
 FAKE
 printf '#!/usr/bin/env bash\necho "setup $*" >>/tmp/log/pi\n' >/tmp/src/gateway/scripts/setup.sh
 printf '#!/usr/bin/env bash\necho "smoke uid=$(id -u)" >>/tmp/log/pi\n' >/tmp/src/gateway/scripts/smoke.sh
@@ -403,6 +422,16 @@ pi_run() {
 }
 log() { cat "${L}/$1" 2>/dev/null; }
 fw() { [[ -f "/etc/pve/firewall/$1.fw" ]]; }
+
+# --- 0. no KVM --------------------------------------------------------------------
+section "0. make proxmox-vm on a host that can start no VM"
+echo "/dev/kvm is missing, as SVM is off in the firmware. Turn on SVM Mode in its setup (docs/08-proxmox.md §2)" >/var/lib/fakeqm/kvm
+pi_run </dev/null
+expect "the run stops" test "${rc}" = 2
+expect "... before any question, saying why and how to tell it is put right" bash -c '[[ "$1" == *"$2"* && "$1" != *"Make and install"* &&
+  "$1" != *"account on the VMs"* ]]' _ "${out}" "The host can start no VM, so nothing is asked or made: /dev/kvm is missing, as SVM is off in the firmware. Turn on SVM Mode in its setup (docs/08-proxmox.md §2). make proxmox-host CHECK=1 passes once it can."
+expect "... and nothing made" test ! -e "${L}/builds"
+rm -f /var/lib/fakeqm/kvm
 
 # --- 1. the media VM, offered ----------------------------------------------------
 section "1. make proxmox-vm, the media VM offered and made with its card and library disk"
@@ -575,6 +604,52 @@ expect "... setup kept, firewall written, smoke run with the password typed" bas
 expect "... no passwords to show, none made" lacks "${out}" "Each VM's passwords"
 expect "... no reload, nothing in .env changed, then the Pi's smoke" bash -c '[[ "$(grep -c "setup --reload" <<<"$1")" == 2 &&
   "$(grep -c "smoke uid=0" <<<"$1")" == 2 ]]' _ "$(log pi)"
+
+# --- 3b. the apps VM's build left unfinished ---------------------------------------------
+section "3b. the apps VM's build left unfinished, then made afresh with storage hdd"
+printf 'cicustom: user=local:snippets/estate-apps-user.yaml,network=local:snippets/estate-apps-network.yaml\n' >>/etc/pve/qemu-server/109.conf
+rm -f /var/lib/fakeqm/hdd
+pi_run "VM=apps" <<'STEPS'
+The apps VM is on the host as VM 109, a build that did not finish\. Remove it and make the apps VM afresh\? \[Y/n\] $
+n
+STEPS
+expect "named and declined: the run passes, nothing done" bash -c '[[ "$1" == 0 && "$2" == *"VM 109 is left as it is, and the apps VM with it."* &&
+  "$2" == *"No VM is left to make, so nothing was done."* && "$2" != *"account on the VMs"* ]] && test ! -e "$3"' _ "${rc}" "${out}" "${L}/removed"
+pi_run <<'STEPS'
+The apps VM is on the host as VM 109, a build that did not finish\. Remove it and make the apps VM afresh\? \[Y/n\] $
+y
+account on the VMs \[op\]: $
+
+The apps VM's address \[192\.0\.2\.21\]: $
+
+Which\? \[1\] $
+
+SearXNG's contact for Wikimedia, mailto:<address> or an https:// address: $
+mailto:ops@home.fixture.test
+The Omada devices' addresses, comma-separated: $
+192.0.2.4,192.0.2.5
+Go ahead\?.*\[Y/n\] $
+y
+STEPS
+expect "offered with no VM named: the run passes" test "${rc}" = 0
+expect "... the VMs made whole left to their own runs, none offered" bash -c '[[ "$1" == *"The media VM is on the host, as VM 108, and in .env"* &&
+  "$1" == *"The Renovate VM is on the host, as VM 111, and in .env"* && "$1" != *"Make and install"* ]]' _ "${out}"
+expect "... a disk for storage hdd offered, the library and the host's own left out" bash -c '[[ "$1" == *"$2"* &&
+  "$1" == *"  1) /dev/disk/by-id/ata-SPARE (/dev/sdc)"* && "$1" == *"  0) none, so no data disk"* && "$1" != *"ata-LIBRARY ("* && "$1" != *"ata-HOST ("* ]]' _ "${out}" \
+  "The host has no storage hdd, the pool for the apps VM's data. make proxmox-host takes a blank disk whole for it and refuses any other:"
+expect "... the plan said back" bash -c '[[ "$1" == *"Storage hdd made first, on /dev/disk/by-id/ata-SPARE, for the apps VM'"'"'s data."* &&
+  "$1" == *"The apps VM at 192.0.2.21, in place of VM 109, with a 64 GiB data disk on storage hdd."* ]]' _ "${out}"
+expect "... the build removed, then storage hdd made, then the VM made, in that order" python3 -I -c 'import sys
+t = sys.argv[1]
+marks = ["== the apps VM: VM 109, a build that did not finish, removed from the host", "Removed VM 109",
+         "== the host: storage hdd made on /dev/disk/by-id/ata-SPARE", "== the apps VM: made on the host by proxmox-vm.sh"]
+at = [t.find(m) for m in marks]
+sys.exit(0 if -1 not in at and at == sorted(at) else 1)' "${out}"
+expect "... removed by proxmox-vm.sh --remove" test "$(log removed)" = "--remove 109"
+expect "... storage hdd made by make proxmox-host, with no restart" test "$(tail -n 1 "${L}/proxmox-ssh")" = "PROXMOX_RESTART=no --hdd /dev/disk/by-id/ata-SPARE"
+expect "... the VM made with its options" test "$(tail -n 1 "${L}/builds")" = "FROM_PI=1 apps 192.0.2.21/24 op --dns 192.0.2.53 --convert --omada"
+expect "... installed, its firewall written afresh" bash -c '[[ "$1" == *"The apps VM, VM 109, is installed at 192.0.2.21."* ]] &&
+  test -f /etc/pve/firewall/109.fw && ! grep -q "^cicustom" /etc/pve/qemu-server/109.conf' _ "${out}"
 
 # --- 4. vm-drive.py alone ----------------------------------------------------------------
 section "4. vm-drive.py, its ssh failing"

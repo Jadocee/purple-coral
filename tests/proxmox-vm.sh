@@ -450,6 +450,8 @@ def start(vmid):
     conf = load(vmid)
     if pid(vmid):
         die("VM %s already running" % vmid)
+    if os.environ.get("FAKEPVE_START") == "nokvm":
+        die("KVM virtualisation configured, but not available. Either disable in VM configuration or enable in BIOS.")
     mac = re.match(r"virtio=([0-9A-F:]+),", conf["net0"]).group(1)
     port = 22400 + vmid % 100
     secure = "pre-enrolled-keys=1" in conf.get("efidisk0", "")
@@ -587,6 +589,21 @@ def qm(args):
     elif cmd == "status":
         load(vmid)
         print("status: %s" % ("running" if pid(vmid) else "stopped"))
+    elif cmd == "destroy":
+        # As destroy_vm in qemu-server: the volumes the settings name and the
+        # VM owns, and the rest of its ID only with destroy-unreferenced-disks.
+        conf = load(vmid)
+        opts = options(rest, {"purge", "destroy-unreferenced-disks", "skiplock"})
+        if pid(vmid):
+            die("VM %d is running - destroy failed" % vmid)
+        named = {m.group(1) for v in conf.values() for m in [re.match(r"hdd:(vm-%d-disk-\d+)," % vmid, str(v))] if m}
+        for f in os.listdir(STATE):
+            m = re.fullmatch(r"hdd-(vm-%d-disk-\d+)\.raw" % vmid, f)
+            if m and (m.group(1) in named or opts.get("destroy-unreferenced-disks") == "1"):
+                os.remove(STATE + "/" + f)
+        for f in os.listdir(STATE):
+            if f.startswith("%d." % vmid):
+                shutil.rmtree(STATE + "/" + f) if os.path.isdir(STATE + "/" + f) else os.remove(STATE + "/" + f)
     elif cmd == "start":
         start(vmid)
     elif cmd in ("shutdown", "stop"):
@@ -699,6 +716,9 @@ for c in qm pvesh pvesm; do
   chmod 0755 "/usr/local/sbin/${c}"
 done
 printf '#!/bin/sh\necho "pve-manager/9.1.2/0000000000000000 (running kernel: 6.17.2-1-pve)"\n' >/usr/local/sbin/pveversion
+# The node the kernel makes once kvm_amd or kvm_intel loads, which the script
+# looks for before it makes a VM. QEMU here emulates, and never opens it.
+[[ -c /dev/kvm ]] || mknod /dev/kvm c 10 232 || { echo "mknod could not make /dev/kvm: is the container given MKNOD?"; exit 2; }
 # Debian's mirror, as the image comes from /image here. FAKEPVE_CURL=corrupt
 # hands over something else.
 cat >/usr/local/sbin/curl <<'STUB'
@@ -822,6 +842,79 @@ expect "--survey: a free disk, and storage hdd" bash -c '[[ "$1" == *"$2"* ]] &&
 rm -f "${FAKE}/hdd"
 out="$(bash -s -- --survey media <"${FS}" 2>&1)"; rc=$?
 expect "--survey with more: the usage" bash -c '[[ $1 -ne 0 && "$2" == *"proxmox-vm.sh --survey"* ]]' _ "${rc}" "${out}"
+expect "--survey: the host can start a VM" has "$(bash -s -- --survey <"${FS}" 2>&1)" "$(printf 'kvm\tyes')"
+
+section "4a. a host that can start no VM"
+# The script with /dev/kvm and /proc/cpuinfo where this test makes them.
+FK=/tmp/proxmox-vm-fakekvm.sh
+sed -e 's|^PROC=/proc$|PROC=/fake/proc|' -e 's|^KVM=/dev/kvm$|KVM=/fake/dev/kvm|' "${FS}" >"${FK}"
+grep -qx 'PROC=/fake/proc' "${FK}" && grep -qx 'KVM=/fake/dev/kvm' "${FK}" ||
+  { echo "proxmox-vm.sh no longer sets PROC and KVM on lines of their own, which this test replaces."; exit 2; }
+applyk() { bash -s -- "$@" <"${FK}" 2>&1; }
+cpu() { mkdir -p /fake/proc; printf 'processor\t: 0\nvendor_id\t: %s\nflags\t\t: fpu vme %s\n' "$1" "$2" >/fake/proc/cpuinfo; }
+cpu AuthenticAMD "sse2 svm_lock ht"
+out="$(applyk apps "${NET[@]}" alex)"; rc=$?
+expect "AMD's processor without the svm flag, and no /dev/kvm: refused" test "${rc}" -eq 1
+expect "... naming the firmware's setting, svm_lock no stand-in for svm" has "${out}" \
+  "This host can start no VM, so none is made: /fake/dev/kvm is missing, as SVM is off in the firmware. Turn on SVM Mode in its setup (docs/08-proxmox.md §2)."
+expect "... and no VM made" test "$(pvesh get /cluster/resources --type vm --output-format json)" = "[]"
+out="$(bash -s -- --survey <"${FK}" 2>&1)"; rc=$?
+expect "--survey: the same, for scripts/vm-install.sh to stop on" bash -c '[[ $1 -eq 0 && "$2" == *"$3"* ]]' _ "${rc}" "${out}" \
+  "$(printf 'kvm\tno\t/fake/dev/kvm is missing, as SVM is off in the firmware.')"
+cpu AuthenticAMD "sse2 svm"
+expect "... the svm flag there: kvm_amd named" has "$(bash -s -- --survey <"${FK}" 2>&1)" \
+  "/fake/dev/kvm is missing, though the processor offers SVM. kvm_amd is not loaded, and modprobe kvm_amd says why"
+cpu GenuineIntel "sse2 ht"
+expect "... Intel's processor without vmx: its setting named" has "$(bash -s -- --survey <"${FK}" 2>&1)" \
+  "as VT-x is off in the firmware. Turn on Intel Virtualization Technology in its setup"
+cpu GenuineIntel "vmx sse2"
+expect "... with vmx: kvm_intel named" has "$(bash -s -- --survey <"${FK}" 2>&1)" "kvm_intel is not loaded"
+cpu CentaurHauls "sse2"
+expect "... another maker: the firmware's virtualisation" has "$(bash -s -- --survey <"${FK}" 2>&1)" \
+  "/fake/dev/kvm is missing. Turn the processor's virtualisation on in the firmware's setup"
+mkdir -p /fake/dev && mknod /fake/dev/kvm c 10 232
+expect "... and once it is there, the host can start one" has "$(bash -s -- --survey <"${FK}" 2>&1)" "$(printf 'kvm\tyes')"
+
+section "4b. a build that did not finish"
+# Its first boot never passed, so cicustom still names the estate's snippets.
+mkdir -p /var/lib/vz/snippets
+touch /var/lib/vz/snippets/estate-media-user.yaml /var/lib/vz/snippets/estate-media-network.yaml /var/lib/vz/snippets/other.yaml
+printf '{"name": "media", "cicustom": "user=local:snippets/estate-media-user.yaml,network=local:snippets/estate-media-network.yaml", "net0": "virtio=BC:24:11:00:00:04,bridge=vmbr0,firewall=1"}\n' >"${FAKE}/100.json"
+printf '{"name": "apps", "net0": "virtio=BC:24:11:00:00:05,bridge=vmbr0,firewall=1"}\n' >"${FAKE}/101.json"
+printf '{"name": "notes", "cicustom": "user=local:snippets/other.yaml", "net0": "virtio=BC:24:11:00:00:06,bridge=vmbr0"}\n' >"${FAKE}/103.json"
+out="$(bash -s -- --survey <"${S}" 2>&1)"
+expect "--survey: the build that did not finish, marked so" has "${out}" "$(printf 'vm\t100\tmedia\tstopped\tBC:24:11:00:00:04\tunfinished\n')"
+expect "... a VM made whole, not" has "${out}" "$(printf 'vm\t101\tapps\tstopped\tBC:24:11:00:00:05\t-\n')"
+expect "... nor one whose cicustom names snippets of its own" has "${out}" "$(printf 'vm\t103\tnotes\tstopped\tBC:24:11:00:00:06\t-\n')"
+out="$(bash -s -- --remove 101 <"${S}" 2>&1)"; rc=$?
+expect "--remove: a VM made whole, refused" bash -c '[[ $1 -eq 1 && "$2" == *"$3"* ]]' _ "${rc}" "${out}" \
+  "VM 101, apps, is no build of this script's that did not finish, so it is left as it is."
+out="$(bash -s -- --remove 103 <"${S}" 2>&1)"; rc=$?
+expect "... and one made otherwise" test "${rc}" -eq 1
+expect "... both left" bash -c '[[ -f $1/101.json && -f $1/103.json && -f /var/lib/vz/snippets/other.yaml ]]' _ "${FAKE}"
+out="$(bash -s -- --remove 109 <"${S}" 2>&1)"; rc=$?
+expect "--remove: no such VM, refused" bash -c '[[ $1 -eq 1 && "$2" == *"No VM 109 is on this host"* ]]' _ "${rc}" "${out}"
+out="$(bash -s -- --remove 1o1 <"${S}" 2>&1)"; rc=$?
+expect "--remove: no VM ID, the usage" bash -c '[[ $1 -eq 2 && "$2" == *"proxmox-vm.sh --remove <vmid>"* ]]' _ "${rc}" "${out}"
+: >"${FAKE}/hdd"
+: >"${FAKE}/hdd-vm-102-disk-0.raw"
+printf '{"name": "personal", "cicustom": "user=local:snippets/estate-personal-user.yaml,network=local:snippets/estate-personal-network.yaml", "unused0": "hdd:vm-102-disk-0,size=64G", "net0": "virtio=BC:24:11:00:00:07,bridge=vmbr0"}\n' >"${FAKE}/102.json"
+out="$(bash -s -- --remove 102 <"${S}" 2>&1)"; rc=$?
+expect "--remove: one holding a volume on storage hdd, refused, naming it" bash -c '[[ $1 -eq 1 && "$2" == *"$3"* ]]' _ "${rc}" "${out}" \
+  "VM 102 holds hdd:vm-102-disk-0 as unused0 on storage hdd, which qm destroy would free with it, so it is left as it is."
+expect "... the volume kept" test -f "${FAKE}/hdd-vm-102-disk-0.raw"
+rm -f "${FAKE}/102.json" "${FAKE}/hdd-vm-102-disk-0.raw" "${FAKE}/hdd"
+# A process stands in for its QEMU, so it runs.
+sleep 600 &
+echo $! >"${FAKE}/100.pid"
+expect "the build that did not finish, running" test "$(qm status 100)" = "status: running"
+out="$(bash -s -- --remove 100 <"${S}" 2>&1)"; rc=$?
+expect "--remove: stopped first, then removed" bash -c '[[ $1 -eq 0 && "$2" == *"$3"* ]]' _ "${rc}" "${out}" \
+  "Removed VM 100, media, a build that did not finish, with its snippets."
+expect "... its settings gone" test ! -e "${FAKE}/100.json"
+expect "... its snippets gone, another left" bash -c '[[ ! -e /var/lib/vz/snippets/estate-media-user.yaml && ! -e /var/lib/vz/snippets/estate-media-network.yaml &&
+  -f /var/lib/vz/snippets/other.yaml ]]'
+rm -f "${FAKE}/101.json" "${FAKE}/103.json" /var/lib/vz/snippets/other.yaml
 (( QUICK )) && finish
 
 section "5. refused on the host"
@@ -997,7 +1090,7 @@ expect "exit 1" test "${rc}" -eq 1
 expect "... VM 101, sized as personal/docs/01-proxmox.md says" has "${out}" "Creating VM 101, personal: 2 cores, 3072 MiB, a 32 GiB disk on local-lvm."
 expect "... the VM powered itself off, and the script says so" has "${out}" "powered itself off on its first boot"
 expect "... naming the log to read" has "${out}" "/var/log/cloud-init-output.log"
-expect "... and how to start again" has "${out}" "qm destroy 101 --purge"
+expect "... and how to start again" has "${out}" "This script's --remove 101 removes it with its"
 expect "the VM left stopped" test "$(qm status 101)" = "status: stopped"
 expect "... with its cloud-init drive and snippets, to start again" test -s /var/lib/vz/snippets/estate-personal-user.yaml
 expect "... and Start at boot still off" grep -qx "onboot: 0" <<<"$(qm config 101)"
@@ -1065,5 +1158,26 @@ printf '%s\n' "${media_pw}" | vm_ssh 102 alex@127.0.0.1 'sudo -S -p "" sh -c "e2
 out="$(vm_ssh 102 alex@127.0.0.1 'findmnt -nro TARGET -M /srv/media/data; findmnt -nro TARGET -M /srv/backup')"
 expect "... and the storage step mounts both once it is back" test "$(paste -sd ' ' <<<"${out}")" = "/srv/media/data /srv/backup"
 qm shutdown 102 --timeout 300
+
+section "12. the builds that did not finish, removed"
+out="$(bash -s -- --survey <"${S}" 2>&1)"
+expect "--survey: the personal VM's build marked so" has "${out}" "$(printf 'vm\t101\tpersonal\tstopped\t')"
+expect "... and the media VM, made, not" bash -c 'grep -qP "^vm\t102\tmedia\t[a-z]+\t[0-9A-F:]+\t-$" <<<"$1"' _ "${out}"
+expect "... the personal VM's line the build that did not finish" bash -c 'grep -qP "^vm\t101\tpersonal\t.*\tunfinished$" <<<"$1"' _ "${out}"
+out="$(bash -s -- --remove 102 <"${S}" 2>&1)"; rc=$?
+expect "--remove: the media VM, made, refused" test "${rc}" -eq 1
+out="$(bash -s -- --remove 101 <"${S}" 2>&1)"; rc=$?
+expect "--remove: the personal VM's build, removed" bash -c '[[ $1 -eq 0 && "$2" == *"Removed VM 101, personal"* ]]' _ "${rc}" "${out}"
+expect "... and its snippets with it" test ! -e /var/lib/vz/snippets/estate-personal-user.yaml
+export FAKEPVE_START=nokvm
+out="$(apply renovate "${NET[@]}" alex)"; rc=$?
+unset FAKEPVE_START
+expect "a first start qm refuses: exit 1" test "${rc}" -eq 1
+expect "... VM 101, sized as renovate/docs/01-proxmox.md says, one core" has "${out}" "Creating VM 101, renovate: 1 core, 1536 MiB, a 16 GiB disk on local-lvm."
+expect "... qm's reason shown" has "${out}" "KVM virtualisation configured, but not available"
+expect "... then the VM removed, as nothing is on it yet" bash -c '[[ "$1" == *"$2"* && "$1" == *"$3"* ]]' _ "${out}" \
+  "VM 101 did not start, for the reason qm gives above. Nothing is on it yet, so it goes:" "Removed VM 101, renovate, a build that did not finish, with its snippets."
+expect "... with its snippets" test ! -e /var/lib/vz/snippets/estate-renovate-user.yaml
+expect "... and no password shown" lacks "${out}" "password, for sudo"
 
 finish

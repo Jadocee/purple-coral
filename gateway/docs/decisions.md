@@ -7932,6 +7932,35 @@ the operator out. Taking a VM's host key from `ssh-keyscan` trusts whoever
 answers at the address: it comes from the build's output, or the guest agent,
 over the host's session the Pi already holds.
 
+### Only a VM whose build did not finish is removed (2026-12-24)
+
+`proxmox-vm.sh` removes a VM that does not start at its first `qm start`, with
+its snippets. `--remove <vmid>` removes one whose build did not finish, and
+`make proxmox-vm` offers it for each such VM, then makes the VM afresh
+(docs/08-proxmox.md §10). Both refuse any other VM.
+
+**Why.**
+
+- **The mark is the build's own.** Such a VM's `cicustom` names the script's
+  snippets, `estate-<vm>-user.yaml` and `estate-<vm>-network.yaml`, which the
+  build clears once the first boot passes. A VM made by hand, or one made
+  whole, never carries it.
+- **Nothing is on it yet.** Its data disk, library disk and card are attached
+  only after the first boot, so `qm destroy` frees the OS, EFI and cloud-init
+  disks of a VM nobody used.
+- **A volume on storage `hdd` is refused.** `qm destroy` frees every volume a
+  VM's configuration names, and a data disk kept from an earlier VM of the same
+  ID (docs/08-proxmox.md §12) would go with it.
+- **No VM is made where none can start.** The survey and the build each
+  refuse a host without `/dev/kvm`, as every first start there fails. The run
+  that met it left a VM per build for the operator to remove by hand.
+
+**What a naive change would break.** Removing a VM by its name takes one the
+operator made by hand with that name. Removing every VM that will not start
+takes one whose card failed after its build, with Debian set up on it.
+`--destroy-unreferenced-disks 1` frees a kept data disk that the VM's
+configuration no longer names.
+
 ### Every guest on `vmbr0` but the DMZ's takes VLAN tag 1 (2026-10-07)
 
 Every guest on `vmbr0` but the DMZ's takes VLAN tag 1, never no tag.

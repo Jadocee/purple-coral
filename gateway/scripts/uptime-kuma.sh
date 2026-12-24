@@ -447,7 +447,9 @@ async function main() {
         if (!m.active) say("PAUSED", d.name);
         const beats = state.beats[m.id] || [];
         const last = beats[beats.length - 1];
-        if (m.active && last && last.status === 0) say("DOWN", d.name + ": " + (last.msg || "down"));
+        if (m.active && last && last.status === 0) {
+            say("DOWN", d.name + ": " + String(last.msg || "down").replace(/\s+/g, " ") + (d.job ? "\t" + d.job : ""));
+        }
     }
 
     const wanted = new Set([...Object.keys(input.monitors), ...Object.keys(input.groups).map((k) => "group:" + k)]);
@@ -614,6 +616,36 @@ if (( status == 124 || status == 137 )); then
   result="ERROR=Uptime Kuma had not finished answering after 10 minutes"
   status=2
 fi
+# Why a push monitor's job went quiet, from its own units: a timer that is not
+# running, or a last run that failed, with the first breach a health check
+# found, which it writes as it fails. Its push alone reports it, and only after
+# a run that passed.
+quiet_job() {
+  local job="$1" result file breaches=()
+  if ! systemctl is-active --quiet "${job}.timer" 2>/dev/null; then
+    echo "${job}.timer is not running, so nothing reports. setup's schedule step installs it."
+    return 0
+  fi
+  result="$(systemctl show -p Result --value "${job}.service" 2>/dev/null)" || result=""
+  case "${result}" in
+    success) echo "${job}.service's last run passed, so its report did not reach Uptime Kuma." ;;
+    timeout) echo "${job}.service's last run overran its time limit." ;;
+    exit-code) echo "${job}.service's last run failed." ;;
+    "") echo "systemd knows no ${job}.service." ;;
+    *) echo "${job}.service's last run ended in ${result}." ;;
+  esac
+  file="/run/selfhost-health/${job%-health}.breaches"
+  if [[ "${result}" == exit-code && "${job}" == *-health && -r "${file}" ]]; then
+    mapfile -t breaches <"${file}"
+    if (( ${#breaches[@]} > 1 )); then
+      echo "It found ${#breaches[@]} breaches, the first: ${breaches[0]}."
+    elif (( ${#breaches[@]} )); then
+      echo "It found a breach: ${breaches[0]}."
+    fi
+  fi
+  echo "journalctl -u ${job}.service says more."
+}
+
 indent=""
 [[ ${MODE} == converge ]] && indent="    "
 while IFS= read -r line; do
@@ -621,6 +653,10 @@ while IFS= read -r line; do
     CHANGED=*) echo "${indent}${line#CHANGED=}" ;;
     DRIFT=*)   echo "${indent}${line#DRIFT=}" ;;
     PAUSED=*)  echo "${indent}note: paused in the UI, and left paused: ${line#PAUSED=}" ;;
+    DOWN=*$'\t'*)
+      line="${line#DOWN=}"
+      echo "${indent}note: down now: ${line%$'\t'*}"
+      while IFS= read -r why; do echo "${indent}  ${why}"; done < <(quiet_job "${line##*$'\t'}") ;;
     DOWN=*)    echo "${indent}note: down now: ${line#DOWN=}" ;;
     NOTE=*)    echo "${indent}note: ${line#NOTE=}" ;;
     REFUSED=*) echo "${indent}Uptime Kuma refused the login: ${line#REFUSED=}" >&2 ;;
