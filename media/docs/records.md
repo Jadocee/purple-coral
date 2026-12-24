@@ -1051,7 +1051,25 @@ Not run: Homarr's integrations against the real services and a sign-in
 through Authentik itself. Nor was the banner seen in another browser or
 through the gateway (docs/gaps.md, item 39).
 
-### Dispatcharr 0.35.0 (2026-12-22)
+### Dispatcharr 0.35.1 (2026-12-24)
+
+On 2026-12-24, 0.35.1, read at its tag, commit 58da2fdf, against 0.35.0 and
+taken before the three days the estate waits, under Podman 4.9.3 in modular
+mode beside the pinned Postgres and Valkey, with the stack's capabilities.
+
+- Its 16 commits fix the live proxy's stops and failover, the guide's choice
+  among sources sharing a `tvg-id`, the DVR's file names when two recordings
+  start together and M3U streams with unusable hash keys. They add no
+  migration.
+- Its init now also gives `PUID` the EPG and M3U caches under `/app/media`,
+  in the container's own layer here. A warning of a small `/dev/shm` runs in
+  the all-in-one mode alone.
+- Of the files the estate cites, only `apps/channels/tasks.py` changed, and
+  its DVR still writes under `/data/recordings`.
+- From empty it answered, refused its API without a session with 401 and
+  applied its 191 migrations. Six processes ran as root with the five
+  capabilities the stack grants and fifteen as `dispatch` with none. It
+  stopped in 4 seconds with exit 0 and answered again after a start.
 
 On 2026-12-22, 0.35.0, read at its tag, commit 6e9e7420, against 0.34.1,
 under Podman 4.9.3 on a test host, the all-in-one image alone, as its own
@@ -1192,11 +1210,22 @@ Radarr each holding one finished download, on a test host's Docker.
 
 Not run: against the real Starr apps.
 
-### The \*arrs and qBittorrent (2026-12-23)
+### The \*arrs and qBittorrent (2026-12-24)
 
 Each from an empty `/config`, with the stack's capabilities, account and Forms
 authentication, on a test host's Docker unless a line names Podman.
 
+- On 2026-12-24, Radarr 7.1.2's build ls332, read at its tag, commit
+  20851c9c, against 7.0.3 under Podman 4.9.3 with no network, taken before
+  the three days the estate waits.
+  Its 48 commits move .NET to 10.0.16, keep API keys in escaped query
+  strings and Slack's webhook out of its logs, update a vulnerable
+  cryptography library, time out ffprobe and keep housekeeping from running
+  beside other tasks. With the stack's API key and Forms authentication it
+  answered `/ping` in 5 seconds. Each of the 14 endpoints `downloads.sh`
+  reads answered 200 in 7.0.3's shape, and the schemas of download clients,
+  indexers and notifications held the same fields. Over 7.0.3's `/config` it
+  migrated and answered `/ping` in 3 seconds. It logged no error.
 - On 2026-12-23, Prowlarr 3.2.1's build ls174, read against 3.1.0 under
   Podman 4.9.3 with no network and no account, taken before the three days
   the estate waits.
@@ -1464,7 +1493,12 @@ autobrr v1.92.0 on its pinned image, on Podman 4.9.3 in a test container.
 Not run: the script's own one-off through `../tools/stack.sh`, its stop of
 a running autobrr first, or this VM.
 
-### SABnzbd, slskd and soularr (2026-12-22)
+### SABnzbd, slskd and soularr (2026-12-24)
+
+On 2026-12-24, SABnzbd 5.2.0's build ls289, under Podman 4.9.3 with no network
+and the stack's capabilities. It moves Alpine's apk-tools to 3.0.13 and
+BusyBox to r35 alone. It started from an empty `/config`, and its page
+answered with a redirect, 302.
 
 On 2026-12-22, soularr v1.2.4, read against v1.2.3. Its image is built on
 Alpine, 3.25.1 with Python 3.11.18, in Debian's place. A request to slskd now

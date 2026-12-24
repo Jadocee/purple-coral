@@ -55,7 +55,7 @@ mkdir -p "${stage}/sqlite" "${stage}/postgres"
 # here because they are dumped instead, the all-in-one image's cluster that
 # Dispatcharr's carry keeps among them, and rendered/ because every `up`
 # writes it again from .env. Dispatcharr's DVR writes to /data/recordings,
-# fixed at v0.35.0 (apps/channels/tasks.py): media, like the library, and
+# fixed at v0.35.1 (apps/channels/tasks.py): media, like the library, and
 # growing while a recording runs. DATA_ROOT/recordings is mounted there, so
 # on this side of the mount dispatcharr/recordings is an empty mount point.
 # Ollama's models are gigabytes the ollama step pulls again, at their pinned

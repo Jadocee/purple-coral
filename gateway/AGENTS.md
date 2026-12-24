@@ -813,11 +813,11 @@ standby's `tls/adguard.crt` again (docs/07-standby.md §8 step 4).
 - **The Proxmox host** is optional: the estate has none while `PROXMOX_HOST` and
   its guests' addresses are empty (docs/08-proxmox.md §13). When present, it
   holds configuration this repository cannot render or validate: its static
-  address and default route, its resolvers, the VLAN-aware `vmbr0` that carries
-  VLAN 20 and its guests' VLAN tags. docs/08-proxmox.md has each of them and the
-  checks that re-verify them after a reinstall or a major upgrade. Its
-  firewall's `management` set and `local_network` alias are written and checked
-  over SSH by `scripts/proxmox-host.sh --firewall`.
+  address and default route, its resolvers and the DMZ guests' VLAN tags.
+  docs/08-proxmox.md has each of them and the checks that re-verify them after
+  a reinstall or a major upgrade. `scripts/proxmox-host.sh` writes and checks
+  over SSH the VLAN-aware `vmbr0` that carries VLAN 20, and with `--firewall`
+  the firewall's `management` set and `local_network` alias.
 - **The edge router** holds configuration this repository cannot render or
   validate: the one WireGuard forward, the advertised resolver, VLAN 20's port
   membership and the static route to the DMZ. It is documented in

@@ -32,7 +32,7 @@
 #                folder, so nothing is transcoded until the household
 #                chooses how.
 #   Dispatcharr  (iptv) its setup makes the first administrator for whoever
-#                opens it first (apps/accounts/api_views.py at v0.35.0).
+#                opens it first (apps/accounts/api_views.py at v0.35.1).
 #                This makes DISPATCHARR_USER with DISPATCHARR_PASSWORD. One
 #                that exists is left alone, its password with it.
 #   Bazarr       (subtitles) makes its key as it first starts, under auth in

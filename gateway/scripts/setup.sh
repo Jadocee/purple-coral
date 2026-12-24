@@ -21,7 +21,8 @@
 #
 # A reload is the same order with the install-only steps left out: it never
 # makes .env, though the sso and ntfy steps fill the keys it lacks. It skips
-# the preflight, the Proxmox host's own setup, the VMs and the blocklists,
+# the preflight, the accounts' new passwords, the Proxmox host's own setup, the
+# VMs and the blocklists,
 # though not the robot vacuum's AdGuard rules, which follow .env, and runs the
 # firewall step only when what it would install differs from what is loaded.
 # Changing a value after the install is otherwise the same as installing it.
@@ -62,6 +63,7 @@ STEPS=(
   "schedule|yes|Log rotation, pruning, backup and its off-box copy, drill, daily smoke test, the dashboard's CrowdSec and updates summaries, host health, Unbound's recursion probe, standby sync, heartbeat, geoblock list, weekly reboot (scripts/schedule.sh)"
   "filters|no|Apply the default AdGuard blocklists, the topics ADGUARD_BLOCK names, and the rules for the robot vacuum, the television, the Quest, the work network and the media VM (scripts/adguard-filters.sh)"
   "email|no|The email aliases on Cloudflare Email Routing while EMAIL_ALIAS_DOMAIN is set: routing on, EMAIL_FORWARD_TO their mailbox, the catch-all and the gateway's own addresses, and while EMAIL_SEND_FROM is set Email Sending and each member's address a destination (../tools/email-aliases.py)"
+  "accounts|yes|wg-easy's TOTP and akadmin's new password, each offered on a terminal while a password .env or a container's environment holds opens the account (scripts/wg-easy-totp.sh and scripts/authentik-password.sh)"
   "proxmox|no|The Proxmox host's own setup over SSH, offered on a terminal while PROXMOX_HOST is set: this account's key put there, then what make proxmox-host runs (scripts/proxmox-ssh.sh)"
   "vms|no|The LAN VMs, offered on a terminal once root on the Proxmox host takes this account's key: each made there and installed from here, with what only the operator knows asked first, as make proxmox-vm does (scripts/vm-install.sh)"
 )
@@ -1097,6 +1099,50 @@ step_email() {
   esac
 }
 
+# Offers make <target> while the check that follows says a password others
+# can read opens <account>, and names make <target> as the way to close it.
+# Otherwise the check's own words say what to do.
+account_offer() {
+  local who="$1" target="$2" what="$3" said rc yes
+  shift 3
+  said="$(as_root "$@" 2>&1)"; rc=$?
+  case "${rc}" in
+    0) echo "    ${who}: no password others can read opens it."; return 0 ;;
+    1) printf '%s\n' "${said}" | fold -s -w 74 | sed 's/ *$//; s/^/    /' ;;
+    *) skip "whether a password others can read opens ${who} could not be told. sudo make smoke says once it can"; return 0 ;;
+  esac
+  [[ "${said}" == *"make ${target}"* ]] || return 0
+  if ! on_terminal; then
+    skip "not on a terminal, which make ${target} needs. sudo make smoke fails until it has run"
+    return 0
+  fi
+  read -r -p "    Run make ${target} now, which ${what}? [Y/n] " yes || yes=n
+  if [[ "${yes,,}" == n* ]]; then
+    skip "make ${target} when you choose. sudo make smoke fails until it has run"
+    return 0
+  fi
+  as_root "./scripts/${target}.sh"
+}
+
+# The two passwords the install leaves where others can read them: wg-easy's
+# admin password in .env and its container's environment, and akadmin's
+# bootstrap password in .env and the worker's. Each command shows its new
+# password once, so a terminal alone is offered them. Both are offered even
+# when the first fails, and make wg-easy-totp and make authentik-password run
+# the same later (docs/01-install.md, Post-install).
+step_accounts() {
+  local failed=0
+  if [[ ${DRY_RUN} -eq 1 ]]; then
+    printf '    would offer wg-easy'"'"'s TOTP and akadmin'"'"'s new password while a password others can read opens either\n'
+    return 0
+  fi
+  account_offer "wg-easy's admin" wg-easy-totp "turns TOTP on and shows a new password once" \
+    ./scripts/wg-easy-config.sh --check-password || failed=1
+  account_offer akadmin authentik-password "shows akadmin's new password once" \
+    ./scripts/authentik-password.sh --check || failed=1
+  return "${failed}"
+}
+
 # This account's key on root@host, which the script logs in with. ssh-copy-id
 # adds the keys the host does not take yet, asking for root's password once,
 # which a fresh Proxmox host takes until the script's policy refuses it. A host
@@ -1187,14 +1233,14 @@ for entry in "${STEPS[@]}"; do
   [[ -n "${FROM}" && "${name}" == "${FROM}" ]] && started=1
   [[ ${started} -eq 1 ]] || continue
   [[ -z "${ONLY}" || "${ONLY}" == "${name}" ]] || continue
-  [[ ${RELOAD} -eq 1 && " env preflight proxmox vms " == *" ${name} "* ]] && continue
+  [[ ${RELOAD} -eq 1 && " env preflight accounts proxmox vms " == *" ${name} "* ]] && continue
   SELECTED+=("${entry}")
 done
 
 if [[ ${RELOAD} -eq 1 ]]; then
-  echo "Applying .env to the running install. The env, preflight, proxmox and vms steps"
-  echo "belong to an install and are left out, and the filters step writes the topics and"
-  echo "the rules alone, leaving the blocklists as they are."
+  echo "Applying .env to the running install. The env, preflight, accounts, proxmox and"
+  echo "vms steps belong to an install and are left out, and the filters step writes the"
+  echo "topics and the rules alone, leaving the blocklists as they are."
 fi
 status=0
 
@@ -1283,21 +1329,25 @@ a router:
                Pi through it, and the A record WG_HOST needs, DNS only.
                Then a peer on a phone, tested on mobile data
                (docs/02-networking.md, The endpoint from away)
-  3. wg-easy   make wg-easy-totp: TOTP on for admin, its key shown here as
-               a QR code, and a new password shown once. WG_ADMIN_PASSWORD
-               stays in .env as it is. sudo make smoke and the daily run fail
-               until it is done. After that no script can write to wg-easy:
-               make reload names any value to set by hand (docs/01-install.md)
-  4. Authentik make authentik-password: a new password for akadmin, shown
-               once, and a value in .env that opens nothing. Then sign in at
-               https://auth.<domain> as akadmin and enrol a second factor.
-               The routes, groups and Jellyfin's client are already there.
-               make invite adds someone to the household (docs/01-install.md)
+  3. wg-easy   unless the accounts step ran it, make wg-easy-totp: TOTP on
+               for admin, its key shown here as a QR code, and a new
+               password shown once. WG_ADMIN_PASSWORD stays in .env as it
+               is. sudo make smoke and the daily run fail until it is done.
+               After that no script can write to wg-easy: make reload names
+               any value to set by hand (docs/01-install.md)
+  4. Authentik unless the accounts step ran it, make authentik-password: a
+               new password for akadmin, shown once, and a value in .env
+               that opens nothing. sudo make smoke and the daily run fail
+               until it is done. Then sign in at https://auth.<domain> as
+               akadmin and enrol a second factor. The routes, groups and
+               Jellyfin's client are already there. make invite adds
+               someone to the household (docs/01-install.md)
   5. Proxmox   optional, with PROXMOX_HOST set and its step run: the host's
-               upgrade and reboot, then TOTP for root@pam and its firewall
-               (docs/08-proxmox.md §6 to §8). Each VM the vms step
-               installed: its address reserved on the router for the MAC
-               that step printed (docs/05-router.md §1)
+               upgrade and reboot, then TOTP for root@pam. Its firewall,
+               which the step turns on from .env, proved from a phone
+               outside ADMIN_SUBNET (docs/08-proxmox.md §6 to §8). Each VM
+               the vms step installed: its address reserved on the router
+               for the MAC that step printed (docs/05-router.md §1)
   6. Standby   optional, and off while DNS_VIP and STANDBY_LAN_IP are empty.
                To turn it on: set both and make reload. Then build
                standby/ on a Pi Zero 2 W, put its AdGuard

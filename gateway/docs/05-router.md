@@ -405,9 +405,8 @@ DMZ. Keep that network off the gateway where the controller allows it. Where
 it does not, connect nothing to the router's LAN ports but the switch's
 uplink, so the VLAN it floods there reaches nothing.
 
-**6. Proxmox.** On the node, **System > Network**, edit `vmbr0`, tick **VLAN
-aware**, then *Apply Configuration*. `/etc/network/interfaces` gains
-`bridge-vlan-aware yes` and `bridge-vids 2-4094`. On each DMZ guest,
+**6. Proxmox.** `make proxmox-host` makes `vmbr0` VLAN-aware, as the node's
+**VLAN aware** tick does (docs/08-proxmox.md §5). On each DMZ guest,
 **Hardware > Network Device** (a container's **Network**): bridge `vmbr0`,
 VLAN Tag `${DMZ_VLAN_ID}`. Inside the guest, static addressing, since nothing
 serves DHCP on the DMZ:

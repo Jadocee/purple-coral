@@ -71,18 +71,29 @@ it).
 
 Not run: on Proxmox. Against GitHub with a real token.
 
-### Renovate at its pin, 45.49.6 (2026-12-23)
+### Renovate at its pin, 45.51.0 (2026-12-24)
 
-Its 30 commits since 45.47.3, read at its tag and taken before the three
-days the estate waits, move its base image to 14.18.8, rework how a commit
-is prepared and pushed and add a workaround preset for Zig on Codeberg.
-They change no manager, datasource or option the estate uses, and the one
-change to `lib/config/options/index.ts` is the base image's default.
-`lib/util/git/url.ts`, the Debian datasource's `packages.ts` and
-`generate.ts` are unchanged. Under Podman 4.9.3 with no network it gave its
-version, and `renovate-config-validator --strict` accepted
-`renovate.json5` as a repository configuration and as a global one. An
-option planted in a copy, `notAnOption`, was refused, exit 1.
+Its 22 commits since 45.49.6, read at its tag, commit a879c72c, and taken
+before the three days the estate waits, move its base image to 14.20.0, share
+how platforms match a pull request's state and list, and keep every hyphen
+part of a Composer constraint. They change no manager, datasource or option
+the estate uses, and the one change to `lib/config/options/index.ts` is the
+base image's default. `lib/util/git/url.ts`, the Debian datasource's
+`packages.ts` and `generate.ts` are unchanged. Under Podman 4.9.3 with no
+network it gave its version, and `renovate-config-validator --strict` accepted
+`renovate.json5` as a repository configuration and as a global one. An option
+planted in a copy, `notAnOption`, was refused, exit 1.
+
+On 2026-12-23, 45.49.6. Its 30 commits since 45.47.3, read at its tag and
+taken before the three days the estate waits, move its base image to 14.18.8,
+rework how a commit is prepared and pushed and add a workaround preset for Zig
+on Codeberg. They change no manager, datasource or option the estate uses, and
+the one change to `lib/config/options/index.ts` is the base image's default.
+`lib/util/git/url.ts`, the Debian datasource's `packages.ts` and `generate.ts`
+are unchanged. Under Podman 4.9.3 with no network it gave its version, and
+`renovate-config-validator --strict` accepted `renovate.json5` as a repository
+configuration and as a global one. An option planted in a copy, `notAnOption`,
+was refused, exit 1.
 
 On 2026-12-22, 45.47.3. Its 39 commits since 45.43.4, read at its tag,
 commit ed01bb28, move its base image to 14.17.1, rename a replacement

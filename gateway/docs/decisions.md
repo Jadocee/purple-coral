@@ -2633,6 +2633,13 @@ guessing is gone, and 2026.11.1's admin interface offers no unlock. A
 deactivated `akadmin` stays deactivated. With no account named `akadmin`, the
 command changes nothing, since a new password would have no account to open.
 
+From 2026-12-24 `make smoke` and the daily run fail while `.env`'s value, or
+the worker's copy, opens an active `akadmin`, as they do for wg-easy's admin.
+`authentik-password.sh --check` only compares: `User.check_password` writes
+only to upgrade a correct password's hash, and the password stage alone counts
+failed attempts. Setup's `accounts` step offers the command on a terminal while
+the check fails.
+
 **What a naive change would break.** A password taken as an argument is
 readable from `/proc` by every local account while the command runs. One
 written to a file or the journal keeps a superuser's password where backups and
@@ -7839,8 +7846,17 @@ browser and a code to scan (docs/08-proxmox.md).
   from an address the set would not admit.
 - **`--check` fails the alias gone or widened**, the change that silently
   readmits the whole LAN.
+- **`.env` holds the resolvers and the firewall too** (2026-12-24).
+  `make proxmox-host` passes both from it unless `ARGS` names its own, so a
+  host the Pi set up does not wait on a hand step with its web UI open to the
+  LAN, or its apt on the resolver DHCP gave it. The resolvers come first,
+  through Proxmox's own API, as apt and the test notification look names up.
 
-**What a naive change would break.** Writing `cluster.fw` whole drops the
+**What a naive change would break.** Turning the firewall on from `.env`
+without a question locks out an operator who reached the Pi from a LAN address
+outside `${ADMIN_SUBNET}`: the next login to the web UI or SSH from that machine
+is refused. So `make proxmox-host` asks first on a terminal, and without one
+leaves the firewall as it is. Writing `cluster.fw` whole drops the
 operator's own rules, groups and aliases: the script rewrites the option, the
 alias and the set alone. Comparing the file byte for byte rewrites it after
 every save from the web UI, which sorts it: the script compares what the three
@@ -7961,6 +7977,52 @@ takes one whose card failed after its build, with Debian set up on it.
 `--destroy-unreferenced-disks 1` frees a kept data disk that the VM's
 configuration no longer names.
 
+### The host's script makes `vmbr0` VLAN-aware (2026-12-24)
+
+`proxmox-host.sh` makes `vmbr0` VLAN-aware, and its `--check` fails a bridge
+that is not. `proxmox-vm.sh` refuses to make a VM there, and `make proxmox-vm`
+runs the host's script for it before any build (docs/08-proxmox.md §5).
+
+**Why.**
+
+- **The tag needs it.** Each LAN VM takes VLAN tag 1 (the decision below). On
+  a bridge that is not VLAN-aware, that tag cuts the VM off from the LAN.
+- **The step was by hand, and easy to miss.** A host left with the
+  installer's bridge made VMs that powered off on their first boot, as none
+  reached Debian's mirror, with nothing to say why.
+- **The change is the web UI's own.** It writes the same two lines the
+  **VLAN aware** tick writes, and applies them as **Apply Configuration**
+  does. The host keeps its address throughout.
+- **A failed change is undone.** A reload that fails, or leaves the bridge as
+  it was, puts the file back and reloads again. Changes the web UI holds
+  unapplied stop the run first, as the reload would apply them too.
+
+**What a naive change would break.** Untagged guests would reach the LAN on
+the installer's bridge, but each would become a trunk for the DMZ's VLAN once
+the bridge is made aware. Writing the file without `ifreload -a` changes
+nothing until the next boot.
+
+### A disk that holds anything is wiped only once `wipe` is typed (2026-12-24)
+
+`make proxmox-vm` shows what each free disk holds. A disk the chosen use
+would refuse is offered for wiping, and `proxmox-vm.sh --wipe` erases it only
+once the operator types `wipe`. Enter chooses again.
+
+**Why.**
+
+- **The run stopped at the disk.** `proxmox-host.sh --hdd` refuses a disk
+  with a filesystem on it, rightly, after every question had been answered.
+  Asked first, the operator decides with the disk's contents in view.
+- **A word, not a key.** `y` or Enter could erase a disk by habit. Typing
+  `wipe` cannot be done by accident, and the question names what is erased.
+- **It wipes what the host does not hold.** The host's own disks, a disk a VM
+  names and one the device mapper or a RAID holds are refused, whatever is
+  typed.
+
+**What a naive change would break.** Formatting whatever disk is chosen would
+erase one the operator only meant to look at. Refusing every disk that is not
+blank, as before, leaves the operator to wipe it by hand and run again.
+
 ### Every guest on `vmbr0` but the DMZ's takes VLAN tag 1 (2026-10-07)
 
 Every guest on `vmbr0` but the DMZ's takes VLAN tag 1, never no tag.
@@ -7987,7 +8049,8 @@ the host does (docs/08-proxmox.md §11).
 
 Tag 1 on a bridge that is not VLAN-aware is wrong the other way: Proxmox builds
 `vmbr0v1` on `nic0.1` for it (`tap_plug` and `activate_bridge_vlan`), and the
-guest's traffic leaves tagged.
+guest's traffic leaves tagged. So the host's script makes `vmbr0` VLAN-aware
+(the decision above).
 
 ### The Proxmox host is a desktop with a Ryzen 5 2600 (2026-10-11)
 

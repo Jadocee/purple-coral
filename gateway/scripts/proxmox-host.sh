@@ -18,6 +18,11 @@
 #     ssh root@<host> bash -s
 #
 # Each run changes only what differs from this, and --check compares alone:
+# - With --dns <address>, the host's resolvers as docs/08-proxmox.md §5 gives
+#   them, set first, through Proxmox's own API: that address, the gateway's,
+#   then 1.1.1.1 while it does not answer, searching home.arpa. Refused, with
+#   nothing changed, for anything but an IPv4 address other than the host's.
+#   A run without it leaves them as they are.
 # - Proxmox's enterprise repositories off, as they refuse a host without a
 #   subscription, and its no-subscription repository on.
 # - Debian's trixie-backports as a source, pinned at 990 to OpenSSH alone, as
@@ -69,6 +74,12 @@
 #   radio rfkill knows blocked at once. Refused, with nothing changed, while
 #   Wi-Fi is up. --radios on leaves them on, and a run without --radios keeps
 #   the choice made before (docs/08-proxmox.md §6).
+# - vmbr0 VLAN-aware, as the web UI's VLAN aware tick makes it, now and from
+#   every boot. Each LAN VM takes VLAN tag 1, which keeps it on the LAN on
+#   such a bridge alone (docs/08-proxmox.md §5). Refused, with nothing
+#   changed, while the web UI holds network changes not yet applied, or where
+#   /etc/network/interfaces has no stanza for it. An ifreload that fails puts
+#   the file back as it was.
 # - With --hdd <disk>, a whole disk by its name under /dev/disk/by-id, or
 #   with --hdd auto the one disk here that is blank, built in and no VM's, an
 #   LVM thin pool across it as storage hdd, which holds the apps and personal
@@ -85,21 +96,22 @@
 # --check also notes, without failing, the upgrades waiting, a kernel
 # installed that has not booted, a firewall that is off, no storage hdd and a
 # data disk there that no guest claims.
-# It checks that the host can start a VM, a card handed over and a firewall
-# that is on, if any, the node's own address, how full each LVM thin pool is
-# and each disk's own health.
+# It checks that the host can start a VM and that vmbr0 is VLAN-aware, a
+# card handed over and a firewall that is on, if any, the node's own address,
+# how full each LVM thin pool is and each disk's own health.
 set -euo pipefail
 
 usage() {
-  echo "usage: proxmox-host.sh [--check] [--gpu <address> | auto] [--firewall <address or CIDR>[,...]]" >&2
+  echo "usage: proxmox-host.sh [--check] [--dns <address>] [--gpu <address> | auto] [--firewall <address or CIDR>[,...]]" >&2
   echo "                       [--quiet-hours <domain> | off] [--sleep poweroff | suspend] [--radios on | off]" >&2
   echo "                       [--hdd /dev/disk/by-id/<disk> | auto]" >&2
   exit 2
 }
-mode=apply gpu="" firewall="" quiet="" sleep_mode="" radios="" hdd=""
+mode=apply dns="" gpu="" firewall="" quiet="" sleep_mode="" radios="" hdd=""
 while (( $# )); do
   case "$1" in
     --check) mode=check; shift ;;
+    --dns) [[ $# -ge 2 && -n "$2" ]] || usage; dns="$2"; shift 2 ;;
     --gpu) [[ $# -ge 2 && -n "$2" ]] || usage; gpu="$2"; shift 2 ;;
     --firewall) [[ $# -ge 2 && -n "$2" ]] || usage; firewall="$2"; shift 2 ;;
     --quiet-hours) [[ $# -ge 2 && -n "$2" ]] || usage; quiet="$2"; shift 2 ;;
@@ -574,6 +586,55 @@ fw_plan() {
       "next login. Run it from a machine in ADMIN_SUBNET."
   fi
   return 0
+}
+
+# --- the host's resolvers -----------------------------------------------------
+DNS_SEARCH=home.arpa
+DNS_FALLBACK=1.1.1.1
+
+# resolv.conf as Proxmox reads it, a line each: the last search or domain
+# line's first domain, then every resolver in order (PVE/INotify.pm).
+dns_state() {
+  { cat "${RESOLV}" 2>/dev/null || true; } | awk '
+    $1 == "search" || $1 == "domain" { s = $2 }
+    $1 == "nameserver" { ns[++n] = $2 }
+    END { print "search " s; for (i = 1; i <= n; i++) print "nameserver " ns[i] }'
+}
+dns_wanted() { printf 'search %s\nnameserver %s\nnameserver %s\n' "${DNS_SEARCH}" "${dns}" "${DNS_FALLBACK}"; }
+
+dns_check() {
+  [[ -n "${dns}" ]] || return 0
+  if [[ "$(dns_state)" == "$(dns_wanted)" ]]; then
+    ok "the host asks ${dns} for names, then ${DNS_FALLBACK}, searching ${DNS_SEARCH}"
+  else
+    bad "${RESOLV} does not ask ${dns}, then ${DNS_FALLBACK} alone, searching ${DNS_SEARCH}: run this script with --dns ${dns}"
+  fi
+}
+
+# root@pam's second factors as the web UI adds them (docs/08-proxmox.md §7),
+# noted rather than failed, as no run of this script sets them. Proxmox's
+# login asks for more than the password while an enabled factor or recovery
+# keys remain, and lists the keys as one entry. Perl's JSON::PP reads the
+# list, as Proxmox's own code is Perl and python3 is not among its packages.
+tfa_check() {
+  command -v pvesh >/dev/null || return 0
+  local list got=""
+  if list="$(pvesh get /access/tfa/root@pam --output-format json 2>/dev/null)"; then
+    got="$(perl -MJSON::PP -e '
+      my ($factors, $keys) = (0, 0);
+      for my $e (@{ decode_json(join "", <STDIN>) }) {
+        if ($e->{type} eq "recovery") { $keys = 1 }
+        elsif (!exists $e->{enable} || $e->{enable}) { $factors++ }
+      }
+      print $factors ? 1 : 0, " $keys\n";' <<<"${list}" 2>/dev/null)" || got=""
+  fi
+  case "${got}" in
+    "1 1") ok "root@pam signs in to the web UI with a second factor, and has recovery keys" ;;
+    "1 0") note "root@pam has no recovery keys for a lost phone: add them (docs/08-proxmox.md §7)" ;;
+    "0 1") note "root@pam has recovery keys alone, so each login to the web UI spends one: give it TOTP (docs/08-proxmox.md §7)" ;;
+    "0 0") note "root@pam's password alone signs it in to the web UI: give it TOTP and recovery keys (docs/08-proxmox.md §7)" ;;
+    *) note "Proxmox's API did not say which second factors root@pam has (pvesh get /access/tfa/root@pam)" ;;
+  esac
 }
 
 # What cluster.fw says of the three things --firewall sets, a line each,
@@ -1297,6 +1358,93 @@ radio_check() {
   return 0
 }
 
+# --- the bridge every guest is on --------------------------------------------
+BRIDGE=vmbr0
+BRIDGE_SYS=/sys/class/net/vmbr0/bridge
+IFACES=/etc/network/interfaces
+VIDS=2-4094
+
+# Whether the running bridge filters by VLAN, as pve-common's tap_plug reads it
+# when it plugs a guest in (src/PVE/Network.pm).
+bridge_aware() { [[ "$(cat "${BRIDGE_SYS}/vlan_filtering" 2>/dev/null)" == 1 ]]; }
+# Whether IFACES says so for the next boot, in any of the bridge's stanzas,
+# each running to the next line that starts with a keyword.
+bridge_said() {
+  awk -v b="${BRIDGE}" '
+    $1 == "iface" { s = ($2 == b); next }
+    /^[^ \t#]/ { s = 0 }
+    s && $1 == "bridge-vlan-aware" && $2 == "yes" { found = 1 }
+    END { exit !found }' "${IFACES}" 2>/dev/null
+}
+# IFACES with the bridge VLAN-aware, as the web UI's VLAN aware tick writes it:
+# bridge-vlan-aware set to yes where the bridge's stanzas name it, and else
+# added after the first stanza's last option line, with bridge-vids where no
+# stanza names them.
+bridge_text() {
+  awk -v b="${BRIDGE}" -v vids="${VIDS}" '
+    NR == FNR {
+      if ($1 == "iface") { s = ($2 == b); first = s && !seen; if (s) seen = 1; if (first) end = FNR; next }
+      if ($0 ~ /^[^ \t#]/) { s = 0; first = 0; next }
+      if (s && $1 == "bridge-vlan-aware") aware = FNR
+      if (s && $1 == "bridge-vids") listed = 1
+      if (first && $0 ~ /^[ \t]+[^ \t#]/) end = FNR
+      next
+    }
+    FNR == aware { sub(/bridge-vlan-aware[ \t]+[^ \t]+/, "bridge-vlan-aware yes") }
+    { print }
+    FNR == end && !aware { print "\tbridge-vlan-aware yes" }
+    FNR == end && !listed { print "\tbridge-vids " vids }' "${IFACES}" "${IFACES}"
+}
+
+# Whether the run makes the bridge VLAN-aware. Refused, with nothing changed,
+# where the web UI holds network changes of its own or no stanza names the
+# bridge.
+bridge_fix=0
+bridge_plan() {
+  [[ -d "${BRIDGE_SYS}" ]] || return 0
+  bridge_aware && bridge_said && return 0
+  [[ ! -e "${IFACES}.new" ]] ||
+    refuse "The web UI holds network changes not yet applied, in ${IFACES}.new, so ${BRIDGE} is not made VLAN-aware" \
+      "beside them: under System > Network, apply or revert them, then run this again."
+  grep -qE "^iface[[:space:]]+${BRIDGE}[[:space:]]" "${IFACES}" 2>/dev/null ||
+    refuse "${IFACES} has no stanza for ${BRIDGE}, so it is not made VLAN-aware here: tick VLAN aware on it under System >" \
+      "Network (docs/08-proxmox.md §5)."
+  command -v ifreload >/dev/null ||
+    refuse "ifreload is missing here, so ${BRIDGE} is not made VLAN-aware: Proxmox's ifupdown2 provides it."
+  bridge_fix=1
+}
+
+# The bridge VLAN-aware from now and from every boot. An ifreload that fails,
+# or leaves the bridge as it was, puts IFACES back and reloads it.
+bridge_make() {
+  local backup out
+  backup="$(mktemp)"
+  cp -p "${IFACES}" "${backup}"
+  put_file "${IFACES}" "$(bridge_text)" >/dev/null || true
+  if ! out="$(ifreload -a 2>&1)" || ! bridge_aware; then
+    cp -p "${backup}" "${IFACES}"
+    rm -f "${backup:?}"
+    ifreload -a >/dev/null 2>&1 || true
+    echo "ifreload -a did not make ${BRIDGE} VLAN-aware, so ${IFACES} is as it was. What it said:" >&2
+    printf '%s\n' "${out:-nothing}" | tail -n 15 | sed 's/^/  /' >&2
+    exit 1
+  fi
+  rm -f "${backup:?}"
+  echo "${BRIDGE} is VLAN-aware now, so each LAN VM's VLAN tag 1 keeps it on the LAN, untagged on the wire."
+}
+
+bridge_check() {
+  if [[ ! -d "${BRIDGE_SYS}" ]]; then
+    bad "there is no bridge ${BRIDGE}, which every guest is on: Proxmox's installer makes it (docs/08-proxmox.md §5)"
+  elif ! bridge_aware; then
+    bad "${BRIDGE} is not VLAN-aware, so a LAN VM, given VLAN tag 1, sends its traffic tagged and reaches nothing: this script without --check makes it so (docs/08-proxmox.md §5)"
+  elif ! bridge_said; then
+    bad "${BRIDGE} is VLAN-aware until the next boot alone, as ${IFACES} does not say so: this script without --check writes it"
+  else
+    ok "${BRIDGE} is VLAN-aware, so each LAN VM's VLAN tag 1 keeps it on the LAN"
+  fi
+}
+
 # --- the HDD's thin pool, for the apps and personal VMs -----------------------
 BYID=/dev/disk/by-id
 STORAGE_CFG=/etc/pve/storage.cfg
@@ -1675,12 +1823,17 @@ disk_check() {
 
 [[ -z "${slot}" ]] || gpu_plan
 [[ -z "${hdd}" ]] || hdd_plan
+[[ "${mode}" != apply ]] || bridge_plan
 host_ip="$(node_ip)"
 node_named() { [[ -n "${host_ip}" && "${host_ip}" != 127.* ]]; }
 node_why="this node's name, $(hostname), is ${host_ip:-nowhere} in /etc/hosts, where Proxmox looks its own address up: make it the host's address (docs/08-proxmox.md §5)"
 if [[ -n "${firewall}" ]]; then
   node_named || refuse "${node_why^}."
   fw_plan
+fi
+if [[ -n "${dns}" ]]; then
+  { ip4_ok "${dns}" && [[ "${dns}" != */* ]]; } || refuse "'${dns}' is no IPv4 address. --dns takes the gateway's."
+  [[ "${dns}" != "${host_ip}" ]] || refuse "${dns} is this host's own address, which answers no lookup. --dns takes the gateway's."
 fi
 if [[ "${mode}" == apply && "${radios_wanted}" == off ]] && ! in_container; then
   up_now="$(wifi_up | paste -sd ',' | sed 's/,/, /g')"
@@ -1760,7 +1913,10 @@ if [[ "${mode}" == check ]]; then
   else
     bad "${node_why}"
   fi
+  dns_check
+  tfa_check
   kvm_check
+  bridge_check
   gpu_check
   power_check
   radio_check
@@ -1780,6 +1936,17 @@ fi
 
 # --- apply -------------------------------------------------------------------
 changed=0
+# First, as everything after may look a name up: apt, and the test
+# notification, whose ntfy only the gateway's rewrite names.
+if [[ -n "${dns}" && "$(dns_state)" != "$(dns_wanted)" ]]; then
+  if ! out="$(pvesh set "/nodes/$(hostname)/dns" --search "${DNS_SEARCH}" --dns1 "${dns}" --dns2 "${DNS_FALLBACK}" 2>&1)"; then
+    printf '%s\n' "Proxmox did not take the resolvers, and nothing was changed. pvesh said:" >&2
+    printf '%s\n' "${out}" | sed 's/^/  /' >&2
+    exit 1
+  fi
+  echo "The host asks ${dns} for names, then ${DNS_FALLBACK} while it does not answer, searching ${DNS_SEARCH}."
+  changed=1
+fi
 for f in $(enterprise_on | sort -u); do
   if [[ "${f}" == *.sources ]]; then
     tmp="$(mktemp "${f}.XXXXXX")"
@@ -1865,7 +2032,7 @@ if ! out="$(LC_ALL=C apt-get update -qq --error-on=any 2>&1)"; then
   if [[ -n "${lost}" ]]; then
     asks="$(awk '$1 == "nameserver" { print $2 }' "${RESOLV}" 2>/dev/null | and_list || true)"
     echo "The host could not look up ${lost}, asking ${asks:-no resolver} (${RESOLV})." >&2
-    echo "Make its resolvers the gateway, then 1.1.1.1 (docs/08-proxmox.md §5). If they already are, ip route show default must name the router. Then run this again." >&2
+    echo "Make its resolvers the gateway, then 1.1.1.1 (docs/08-proxmox.md §5): make proxmox-host on the Pi sets them, as --dns does. If they already are, ip route show default must name the router. Then run this again." >&2
   fi
   (( install == 0 )) || { echo "apt-get update failed: the sources above are as written, and nothing was installed." >&2; exit 1; }
   echo "apt-get update failed, so the host fetches no update until it succeeds. The rest goes on." >&2
@@ -2029,6 +2196,10 @@ if [[ "${radios_wanted}" == off ]] && ! in_container; then
     if { echo 1 >"${r}/soft"; } 2>/dev/null; then echo "Blocked ${name} now."; changed=1
     else echo "${name} could not be blocked: --check names it while it stays on." >&2; fi
   done < <(radio_list)
+fi
+if (( bridge_fix )); then
+  bridge_make </dev/null
+  changed=1
 fi
 if [[ -n "${hdd_dev}" ]]; then
   hdd_make </dev/null

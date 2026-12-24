@@ -63,7 +63,7 @@ fi
 
 # Celery runs as PUID and reads Django's secret from /data/jwt, which the web's
 # entrypoint makes as root, mode 0600, and only while it is missing
-# (docker/entrypoint.sh and docker/entrypoint.celery.sh at v0.35.0). Made here
+# (docker/entrypoint.sh and docker/entrypoint.celery.sh at v0.35.1). Made here
 # first, or handed to PUID where the web made it, it is read by both: the web
 # reads it as root. Celery would otherwise start with an empty secret, which
 # Django refuses. The web writes the folder as root in its container, so

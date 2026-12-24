@@ -44,7 +44,12 @@ if [[ "${1:-}" != --inside ]]; then
 fi
 
 # --- inside the container, as root -------------------------------------------
-S=/tree/gateway/scripts/proxmox-host.sh
+# The script with vmbr0's bridge files under /fake/net, as the container's
+# network is the machine's own, which has no vmbr0.
+S=/tmp/proxmox-host.sh
+NET=/fake/net/vmbr0/bridge
+sed "s#^BRIDGE_SYS=/sys/class/net/vmbr0/bridge\$#BRIDGE_SYS=${NET}#" /tree/gateway/scripts/proxmox-host.sh >"${S}"
+grep -qx "BRIDGE_SYS=${NET}" "${S}" || { echo "The script names vmbr0's bridge files on no line this test can move."; exit 2; }
 D=/etc/apt/sources.list.d
 DROPIN=/etc/ssh/sshd_config.d/00-selfhost.conf
 passed=0
@@ -75,8 +80,8 @@ export DEBIAN_FRONTEND=noninteractive
 printf '#!/bin/sh\nexit 101\n' >/usr/sbin/policy-rc.d
 chmod 0755 /usr/sbin/policy-rc.d
 apt-get update -qq >/dev/null 2>&1 || { echo "apt-get update failed: is Debian's archive reachable?"; exit 2; }
-apt-get install -y -qq --no-install-recommends openssh-server openssh-client make python3 >/dev/null 2>&1 ||
-  { echo "apt-get could not install trixie's OpenSSH, make and Python"; exit 2; }
+apt-get install -y -qq --no-install-recommends openssh-server openssh-client make python3 perl >/dev/null 2>&1 ||
+  { echo "apt-get could not install trixie's OpenSSH, make, Python and Perl"; exit 2; }
 # ssh.service as systemd would run it, for the script's reload, and a restart
 # as the Pi sees one: sshd gone, then back on a new boot ID, which
 # /run/fake-boot-id stands for. With /run/no-return, it stays gone.
@@ -109,6 +114,42 @@ printf '#!/bin/sh\necho "pve-manager/9.1.2/0000000000000000 (running kernel: 6.1
 chmod 0755 /usr/local/bin/pveversion
 # /etc/hosts as the installer writes it, the node's name its address alone.
 printf '127.0.0.1 localhost.localdomain localhost\n192.168.0.10 pve.home.arpa %s\n' "$(hostname)" >/etc/hosts
+# vmbr0 as the installer writes it and the web UI's VLAN aware tick leaves it,
+# and ifupdown2's ifreload as far as the script needs it: the bridge's VLAN
+# filtering follows the file, or the reload fails while /run/ifreload-fails is
+# there. Section 5 takes the tick away.
+mkdir -p /etc/network "${NET}"
+cat >/etc/network/interfaces <<'EOF'
+auto lo
+iface lo inet loopback
+
+iface nic0 inet manual
+
+auto vmbr0
+iface vmbr0 inet static
+	address 192.168.0.10/24
+	gateway 192.168.0.1
+	bridge-ports nic0
+	bridge-stp off
+	bridge-fd 0
+	bridge-vlan-aware yes
+	bridge-vids 2-4094
+
+source /etc/network/interfaces.d/*
+EOF
+echo 1 >"${NET}/vlan_filtering"
+cat >/usr/local/sbin/ifreload <<'EOF'
+#!/bin/bash
+echo "ifreload $*" >>/tmp/ifreload.calls
+if [[ -e /run/ifreload-fails ]]; then
+  echo "error: vmbr0: cmd '/sbin/bridge vlan add vid 2-4094 dev nic0' failed: returned 255" >&2
+  exit 1
+fi
+awk '$1 == "iface" { s = ($2 == "vmbr0"); next } /^[^ \t#]/ { s = 0 } s && $1 == "bridge-vlan-aware" && $2 == "yes" { f = 1 }
+  END { exit !f }' /etc/network/interfaces
+echo $(( ! $? )) >/fake/net/vmbr0/bridge/vlan_filtering
+EOF
+chmod 0755 /usr/local/sbin/ifreload
 install -m 0644 /pvekey/proxmox-archive-keyring.gpg /usr/share/keyrings/proxmox-archive-keyring.gpg
 cat >"${D}/pve-enterprise.sources" <<'EOF'
 Types: deb
@@ -234,6 +275,53 @@ out="$(kvm_apply --check)"; rc=$?
 expect "... once it is there, the check passes" bash -c '[[ $1 -eq 0 && "$2" == *"OK    /fake/kvm/dev/kvm is there"* ]]' _ "${rc}" "${out}"
 rm -rf /fake/kvm
 
+# vmbr0 as Proxmox's installer leaves it, not VLAN-aware, so a LAN VM's VLAN
+# tag 1 puts it on vmbr0v1, tagged on the wire.
+cp -p /etc/network/interfaces /tmp/interfaces.aware
+sed -i '/bridge-vlan-aware\|bridge-vids/d' /etc/network/interfaces
+cp -p /etc/network/interfaces /tmp/interfaces.fresh
+echo 0 >"${NET}/vlan_filtering"
+rm -f /tmp/ifreload.calls
+out="$(apply -- --check)"; rc=$?
+expect "vmbr0 not VLAN-aware: exit 1, naming it" bash -c '[[ $1 -eq 1 && "$2" == *"FAIL  vmbr0 is not VLAN-aware, so a LAN VM, given VLAN tag 1, sends its traffic tagged and reaches nothing"* ]]' \
+  _ "${rc}" "${out}"
+: >/etc/network/interfaces.new
+out="$(apply)"; rc=$?
+expect "... a run refused while the web UI holds changes not yet applied, nothing changed" bash -c '[[ $1 -eq 1 &&
+  "$2" == *"The web UI holds network changes not yet applied, in /etc/network/interfaces.new"* && "$2" == *"Nothing was changed."* ]] &&
+  cmp -s /etc/network/interfaces /tmp/interfaces.fresh && [[ ! -e /tmp/ifreload.calls ]]' _ "${rc}" "${out}"
+rm -f /etc/network/interfaces.new
+sed -i 's/vmbr0/vmbr9/g' /etc/network/interfaces
+out="$(apply)"; rc=$?
+expect "... refused where no stanza names vmbr0" bash -c '[[ $1 -eq 1 && "$2" == *"/etc/network/interfaces has no stanza for vmbr0"* &&
+  ! -e /tmp/ifreload.calls ]]' _ "${rc}" "${out}"
+cp -p /tmp/interfaces.fresh /etc/network/interfaces
+touch /run/ifreload-fails
+out="$(apply)"; rc=$?
+expect "... an ifreload that fails: exit 1, the file put back as it was" bash -c '[[ $1 -eq 1 &&
+  "$2" == *"ifreload -a did not make vmbr0 VLAN-aware, so /etc/network/interfaces is as it was. What it said:"* &&
+  "$2" == *"returned 255"* ]] && cmp -s /etc/network/interfaces /tmp/interfaces.fresh && [[ "$(cat "$3/vlan_filtering")" == 0 ]]' \
+  _ "${rc}" "${out}" "${NET}"
+rm -f /run/ifreload-fails /tmp/ifreload.calls
+out="$(apply)"; rc=$?
+expect "... made VLAN-aware, as the web UI's tick writes it, and reloaded once" bash -c '[[ $1 -eq 0 &&
+  "$2" == *"vmbr0 is VLAN-aware now, so each LAN VM'"'"'s VLAN tag 1 keeps it on the LAN, untagged on the wire."* ]] &&
+  cmp -s /etc/network/interfaces /tmp/interfaces.aware && [[ "$(cat "$3/vlan_filtering")" == 1 && "$(cat /tmp/ifreload.calls)" == "ifreload -a" ]]' \
+  _ "${rc}" "${out}" "${NET}"
+rm -f /tmp/ifreload.calls
+out="$(apply)"; rc=$?
+expect "... a second run leaves it, with no reload" bash -c '[[ $1 -eq 0 && ! -e /tmp/ifreload.calls ]]' _ "${rc}" "${out}"
+out="$(apply -- --check)"; rc=$?
+expect "... and the check passes" bash -c '[[ $1 -eq 0 && "$2" == *"OK    vmbr0 is VLAN-aware, so each LAN VM'"'"'s VLAN tag 1 keeps it on the LAN"* ]]' _ "${rc}" "${out}"
+sed -i 's/bridge-vlan-aware yes/bridge-vlan-aware no/' /etc/network/interfaces
+out="$(apply -- --check)"; rc=$?
+expect "VLAN-aware until the next boot alone: exit 1, naming the file" bash -c '[[ $1 -eq 1 &&
+  "$2" == *"FAIL  vmbr0 is VLAN-aware until the next boot alone, as /etc/network/interfaces does not say so"* ]]' _ "${rc}" "${out}"
+out="$(apply)"; rc=$?
+expect "... a run sets its no to yes in place, bridge-vids kept" bash -c '[[ $1 -eq 0 ]] && cmp -s /etc/network/interfaces /tmp/interfaces.aware' \
+  _ "${rc}" "${out}"
+rm -f /tmp/ifreload.calls
+
 section "6. a policy sshd -t refuses"
 cp -p "${DROPIN}" /tmp/policy.before
 printf 'MaxAuthTries 6\n' >>"${DROPIN}"
@@ -353,6 +441,7 @@ runuser -u op -- ssh-keygen -q -t ed25519 -N '' -C op@pi -f "${OH}/.ssh/id_ed255
 cp -p /etc/pve/priv/authorized_keys /tmp/authorized_keys.before
 cat "${OH}/.ssh/id_ed25519.pub" >>/etc/pve/priv/authorized_keys
 cp -a /tree/gateway "${G}"
+cp "${S}" "${G}/scripts/proxmox-host.sh"
 cp -a /tree/tools /tmp/tools
 printf 'PROXMOX_HOST=127.0.0.1\nALERT_URL=%s\n' "${url_now}" >"${G}/.env"
 chown -R op "${G}" /tmp/tools
@@ -538,7 +627,7 @@ b="$(boot)"
 out="$(pi_env PROXMOX_RESTART=yes --)"; rc=$?
 expect "... PROXMOX_RESTART=yes off a terminal: restarted without a question, then checked" bash -c '[[ $1 -eq 0 &&
   "$2" != *"[Y/n]"* && "$2" == *"answers again, on a new boot"* && "$2" == *"OK    SSH holds"* && "$3" != "$4" ]]' _ "${rc}" "${out}" "${b}" "$(boot)"
-cp -p /tree/gateway/scripts/proxmox-host.sh "${G}/scripts/proxmox-host.sh"
+cp -p "${S}" "${G}/scripts/proxmox-host.sh"
 b="$(boot)"
 out="$(pi REBOOT=1)"; rc=$?
 expect "REBOOT=1: exit 0, restarted with no run, then checked" bash -c '[[ $1 -eq 0 && "$2" != *"Nothing to change"* &&
@@ -576,7 +665,7 @@ expect "a connection closed while the script ran, as a restart closes it: exit 2
   "$2" == *"Partway."* && "$2" == *"The connection to root@127.0.0.1 closed while the script ran"* && "$2" != *"which a reinstalled host lacks"* ]]' \
   _ "${rc}" "${out}"
 rm -f /run/drop-mid-run
-cp -p /tree/gateway/scripts/proxmox-host.sh "${G}/scripts/proxmox-host.sh"
+cp -p "${S}" "${G}/scripts/proxmox-host.sh"
 
 # The gateway's setup: the env step asks for PROXMOX_HOST beside the
 # operator's values, and the last step offers the host its own setup, each
@@ -651,7 +740,7 @@ expect "... Enter leaves it empty, and the install carries on" bash -c '[[ $1 -e
 cp -p /tmp/env.before "${G}/.env"
 cp -p /tmp/authorized_keys.before /etc/pve/priv/authorized_keys
 
-section "10. the firewall"
+section "10. the firewall, and the resolvers"
 FW=/etc/pve/firewall/cluster.fw
 printf '#!/bin/sh\necho "Status: ${FW_STATUS:-enabled/running}"\n' >/usr/local/sbin/pve-firewall
 chmod 0755 /usr/local/sbin/pve-firewall
@@ -752,6 +841,146 @@ out="$(from_admin -- --firewall 192.168.0.224/28,192.168.0.2)"; rc=$?
 expect "the script puts it back" test "$(body '[ALIASES]' | sed 's/ #[^|]*//g')" = "nas 192.168.0.30|local_network 192.168.0.10/32"
 out="$(FW_STATUS=disabled/running bash -s -- --check <"${S}" 2>&1)"; rc=$?
 expect "pve-firewall not enforcing it: exit 1" has "${out}" "pve-firewall status does not say enabled/running"
+
+# pvesh set /nodes/<node>/dns as Proxmox VE 9's API answers it, writing
+# resolv.conf as PVE/INotify.pm's update_etc_resolv_conf does: the search
+# domain, each resolver given once and in order, then every other line of the
+# file kept. pvesh get /access/tfa/root@pam answers /tmp/pvesh-tfa.json, as
+# GET /access/tfa/{userid} lists a user's second factors, or no factor at all.
+# With /tmp/pvesh-refuses it refuses either, as the API does a bad value.
+# resolv.conf is a file of the test's, in this script's copies and the Pi's.
+R=/tmp/resolv10.conf
+cat >/usr/local/bin/pvesh <<'STUB'
+#!/bin/bash
+echo "pvesh $*" >>/tmp/pvesh-calls
+[[ ! -e /tmp/pvesh-refuses ]] || { echo "400 Parameter verification failed." >&2; exit 255; }
+if [[ "$*" == "get /access/tfa/root@pam --output-format json" ]]; then
+  cat /tmp/pvesh-tfa.json 2>/dev/null || echo '[]'
+  exit 0
+fi
+[[ "$1" == set && "$2" == /nodes/*/dns ]] || { echo "this stand-in answers pvesh set /nodes/<node>/dns and get /access/tfa/root@pam alone" >&2; exit 1; }
+shift 2
+declare -A v
+while (( $# >= 2 )); do v["${1#--}"]="$2"; shift 2; done
+[[ -n "${v[search]:-}" ]] || { echo "400 Parameter verification failed. search: property is missing" >&2; exit 255; }
+f=/tmp/resolv10.conf
+{
+  echo "search ${v[search]}"
+  seen=" "
+  for k in dns1 dns2 dns3; do
+    ns="${v[$k]:-}"
+    [[ -n "${ns}" && "${ns}" != 0.0.0.0 && "${seen}" != *" ${ns} "* ]] || continue
+    seen+="${ns} "
+    echo "nameserver ${ns}"
+  done
+  grep -vE '^(search|domain|nameserver)[[:space:]]' "${f}" 2>/dev/null
+} >"${f}.new"
+mv -f "${f}.new" "${f}"
+STUB
+chmod 0755 /usr/local/bin/pvesh
+S10=/tmp/proxmox-host-resolv.sh
+sed "s#^RESOLV=/etc/resolv.conf\$#RESOLV=${R}#" "${S}" >"${S10}"
+grep -qx "RESOLV=${R}" "${S10}" || { echo "The script names resolv.conf on no line this test can move."; exit 2; }
+dns_run() { bash -s "$@" <"${S10}" 2>&1; }
+lines() { paste -sd'|' "${R}"; }
+printf 'search lan\nnameserver 192.0.2.53\nnameserver 192.0.2.54\nnameserver 192.0.2.55\noptions edns0 trust-ad\n' >"${R}"
+out="$(dns_run -- --check --dns 192.0.2.2)"; rc=$?
+expect "--check --dns, the router's resolvers: exit 1" test "${rc}" -eq 1
+expect "... naming what to run" has "${out}" "FAIL  ${R} does not ask 192.0.2.2, then 1.1.1.1 alone, searching home.arpa: run this script with --dns 192.0.2.2"
+: >/tmp/pvesh-calls
+out="$(dns_run -- --dns 192.168.0.10)"; rc=$?
+expect "--dns the host's own address: exit 1, refused" bash -c '[[ $1 -eq 1 && "$2" == *"192.168.0.10 is this host'"'"'s own address, which answers no lookup"* &&
+  "$2" == *"Nothing was changed."* ]]' _ "${rc}" "${out}"
+out="$(dns_run -- --dns 192.0.2.0/24)"; rc=$?
+expect "--dns a network: exit 1, refused" bash -c '[[ $1 -eq 1 && "$2" == *"'"'"'192.0.2.0/24'"'"' is no IPv4 address. --dns takes the gateway'"'"'s."* ]]' _ "${rc}" "${out}"
+expect "... and neither asked Proxmox" test ! -s /tmp/pvesh-calls
+touch /tmp/pvesh-refuses
+before="$(sha256sum "${R}")"
+out="$(dns_run -- --dns 192.0.2.2)"; rc=$?
+rm -f /tmp/pvesh-refuses
+expect "Proxmox refusing the resolvers: exit 1, saying what it said" bash -c '[[ $1 -eq 1 &&
+  "$2" == *"Proxmox did not take the resolvers, and nothing was changed. pvesh said:"* && "$2" == *"  400 Parameter verification failed."* ]]' _ "${rc}" "${out}"
+expect "... resolv.conf as it was" test "${before}" = "$(sha256sum "${R}")"
+: >/tmp/pvesh-calls
+out="$(dns_run -- --dns 192.0.2.2)"; rc=$?
+expect "--dns 192.0.2.2: exit 0, saying so" bash -c '[[ $1 -eq 0 &&
+  "$2" == *"The host asks 192.0.2.2 for names, then 1.1.1.1 while it does not answer, searching home.arpa."* ]]' _ "${rc}" "${out}"
+expect "... through Proxmox's API, for this node" test "$(cat /tmp/pvesh-calls)" = "pvesh set /nodes/$(hostname)/dns --search home.arpa --dns1 192.0.2.2 --dns2 1.1.1.1"
+expect "... the gateway, then 1.1.1.1 alone, the other line kept" test "$(lines)" = "search home.arpa|nameserver 192.0.2.2|nameserver 1.1.1.1|options edns0 trust-ad"
+: >/tmp/pvesh-calls
+out="$(dns_run -- --dns 192.0.2.2)"; rc=$?
+expect "again: nothing to change, Proxmox not asked" bash -c '[[ $1 -eq 0 && "$2" == *"Nothing to change"* && ! -s /tmp/pvesh-calls ]]' _ "${rc}" "${out}"
+out="$(dns_run -- --check --dns 192.0.2.2)"; rc=$?
+expect "--check --dns: the resolvers compared" has "${out}" "OK    the host asks 192.0.2.2 for names, then 1.1.1.1, searching home.arpa"
+out="$(dns_run -- --check)"; rc=$?
+expect "--check alone: no word of them" lacks "${out}" "for names"
+
+# root@pam's second factors, as the API lists them: recovery keys one entry,
+# enable left out while true.
+tfa() { printf '%s\n' "$1" >/tmp/pvesh-tfa.json; dns_run -- --check; }
+out="$(tfa '[]')"; rc0=$?
+expect "--check, root@pam with no second factor: noted" has "${out}" \
+  "NOTE  root@pam's password alone signs it in to the web UI: give it TOTP and recovery keys (docs/08-proxmox.md §7)"
+out="$(tfa '[{"created":1767225600,"description":"phone","enable":false,"id":"totp-1","type":"totp"}]')"
+expect "... its one TOTP disabled: the same" has "${out}" "NOTE  root@pam's password alone signs it in to the web UI"
+out="$(tfa '[{"created":1767225600,"id":"recovery","type":"recovery"}]')"
+expect "... recovery keys alone: each login spends one" has "${out}" \
+  "NOTE  root@pam has recovery keys alone, so each login to the web UI spends one: give it TOTP (docs/08-proxmox.md §7)"
+out="$(tfa '[{"created":1767225600,"description":"key","id":"webauthn-1","type":"webauthn"}]')"
+expect "... a second factor without recovery keys: noted" has "${out}" \
+  "NOTE  root@pam has no recovery keys for a lost phone: add them (docs/08-proxmox.md §7)"
+out="$(tfa '[{"created":1767225600,"id":"recovery","type":"recovery"},{"created":1767225600,"description":"phone","id":"totp-1","type":"totp"}]')"; rc=$?
+expect "... TOTP and recovery keys: OK, and no note of root@pam" bash -c '[[ "$1" == *"OK    root@pam signs in to the web UI with a second factor, and has recovery keys"* &&
+  "$1" != *"NOTE  root@pam"* ]]' _ "${out}"
+expect "... a note leaves the exit code as the rest makes it" test "${rc0}" -eq "${rc}"
+touch /tmp/pvesh-refuses
+out="$(dns_run -- --check)"
+rm -f /tmp/pvesh-refuses /tmp/pvesh-tfa.json
+expect "... Proxmox refusing: noted, neither passed nor failed" has "${out}" \
+  "NOTE  Proxmox's API did not say which second factors root@pam has (pvesh get /access/tfa/root@pam)"
+
+# make proxmox-host takes both from the Pi's .env. The host sees the Pi's
+# session come from 127.0.0.1, which ADMIN_SUBNET holds here.
+cp -p "${FW}" /tmp/cluster.fw.before
+cat "${OH}/.ssh/id_ed25519.pub" >>/etc/pve/priv/authorized_keys
+cp "${S10}" "${G}/scripts/proxmox-host.sh"
+cp -p "${G}/.env" /tmp/gw.env.before
+pi_dotenv() { { cat /tmp/gw.env.before; printf '%s\n' "$@"; } >"${G}/.env"; chown op "${G}/.env"; }
+pi_dotenv LAN_SUBNET=127.0.0.0/24 PI_LAN_IP=192.0.2.2 ADMIN_SUBNET=127.0.0.0/28
+printf 'search home.arpa\nnameserver 192.0.2.53\n' >"${R}"
+out="$(pi)"; rc=$?
+expect "make proxmox-host with .env's addresses: exit 0" test "${rc}" -eq 0
+expect "... the resolvers the gateway's, then 1.1.1.1" test "$(lines)" = "search home.arpa|nameserver 192.0.2.2|nameserver 1.1.1.1"
+expect "... the firewall on for ADMIN_SUBNET and the Pi, saying so" bash -c '[[ "$1" == *"The firewall is on, and within 10 seconds the web UI, SSH and the consoles answer 127.0.0.0/28,192.0.2.2 alone."* &&
+  "$2" == "127.0.0.0/28|192.0.2.2" ]]' _ "${out}" "$(body '[IPSET management]')"
+out="$(pi CHECK=1)"; rc=$?
+expect "... CHECK=1 compares both with .env" bash -c '[[ "$1" == *"OK    the host asks 192.0.2.2 for names, then 1.1.1.1, searching home.arpa"* &&
+  "$1" == *"OK    the firewall is on, the web UI and SSH answering 127.0.0.0/28,192.0.2.2 alone"* ]]' _ "${out}"
+pi_dotenv LAN_SUBNET=127.0.0.0/24 PI_LAN_IP=192.0.2.2 ADMIN_SUBNET=127.0.0.0/28 DNS_VIP=192.0.2.4 STANDBY_LAN_IP=192.0.2.3
+out="$(pi)"; rc=$?
+expect "failover on: DNS_VIP first" test "$(lines)" = "search home.arpa|nameserver 192.0.2.4|nameserver 1.1.1.1"
+pi_dotenv LAN_SUBNET=127.0.0.0/24 PI_LAN_IP=192.0.2.2 ADMIN_SUBNET=127.0.0.0/29
+out="$(pi_env SSH_CONNECTION='127.0.0.50 51000 127.0.0.1 22' --)"; rc=$?
+expect "the operator on the LAN outside ADMIN_SUBNET, no terminal: exit 0" test "${rc}" -eq 0
+expect "... told which machine would be refused" has "${out}" "You reach this Pi from 127.0.0.50, outside ADMIN_SUBNET, 127.0.0.0/29."
+expect "... the firewall left as it is" bash -c '[[ "$1" == *"The host'"'"'s firewall is left as it is."* && "$2" == "127.0.0.0/28|192.0.2.2" ]]' _ "${out}" "$(body '[IPSET management]')"
+expect "... the resolvers .env's all the same" test "$(lines)" = "search home.arpa|nameserver 192.0.2.2|nameserver 1.1.1.1"
+out="$(pi_env SSH_CONNECTION='127.0.0.5 51000 127.0.0.1 22' --)"; rc=$?
+expect "the operator inside ADMIN_SUBNET: the firewall follows .env, asking nothing" bash -c '[[ $1 -eq 0 && "$2" != *"You reach this Pi from"* &&
+  "$3" == "127.0.0.0/29|192.0.2.2" ]]' _ "${rc}" "${out}" "$(body '[IPSET management]')"
+out="$(pi_env SSH_CONNECTION='10.8.0.2 51000 127.0.0.1 22' -- ARGS='--firewall 127.0.0.0/28,192.0.2.9 --dns 192.0.2.8')"; rc=$?
+expect "ARGS naming both: theirs taken" bash -c '[[ $1 -eq 0 && "$2" == "127.0.0.0/28|192.0.2.9" &&
+  "$3" == "search home.arpa|nameserver 192.0.2.8|nameserver 1.1.1.1" ]]' _ "${rc}" "$(body '[IPSET management]')" "$(lines)"
+pi_dotenv LAN_SUBNET=127.0.0.0/24 PI_LAN_IP=192.0.2.2 ADMIN_SUBNET=
+out="$(pi)"; rc=$?
+expect "ADMIN_SUBNET empty: exit 0, the firewall left as it is, saying why" bash -c '[[ $1 -eq 0 &&
+  "$2" == *"ADMIN_SUBNET or PI_LAN_IP is empty in .env, so the host'"'"'s firewall is left as it is."* && "$3" == "127.0.0.0/28|192.0.2.9" ]]' \
+  _ "${rc}" "${out}" "$(body '[IPSET management]')"
+cp -p /tmp/gw.env.before "${G}/.env"
+cp "${S}" "${G}/scripts/proxmox-host.sh"
+cp -p /tmp/cluster.fw.before "${FW}"
+cp -p /tmp/authorized_keys.before /etc/pve/priv/authorized_keys
+rm -f /usr/local/bin/pvesh
 
 section "11. the card for the media VM"
 # The host the media VM's docs are written for, as sysfs shows it: a GTX
@@ -1542,7 +1771,7 @@ expect "every package in place: exit 0, apt's reasons shown" bash -c '[[ $1 -eq 
   "$2" == *"  E: Failed to fetch http://download.proxmox.com/debian/pve/dists/trixie/InRelease  Temporary failure resolving '"'"'download.proxmox.com'"'"'"* ]]' _ "${rc}" "${out}"
 expect "... each name it could not look up once, and the resolver it asked" has "${out}" \
   "The host could not look up deb.debian.org, download.proxmox.com and security.debian.org, asking 192.0.2.53 (/tmp/resolv.conf)."
-expect "... what to set" has "${out}" "Make its resolvers the gateway, then 1.1.1.1 (docs/08-proxmox.md §5)."
+expect "... what to set, and what sets it" has "${out}" "Make its resolvers the gateway, then 1.1.1.1 (docs/08-proxmox.md §5): make proxmox-host on the Pi sets them, as --dns does."
 expect "... and the rest goes on, installing nothing" bash -c '[[ "$1" == *"The rest goes on."* ]] && ! grep -q "^apt-get install" /tmp/calls' _ "${out}"
 touch /tmp/nodns/notfound
 out="$(nodns_apply)"; rc=$?

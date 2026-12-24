@@ -2404,6 +2404,18 @@ case $? in
      printf '      instead. A binding named above as one no blueprint declares is removed in Authentik: an\n'
      printf '      apply never removes one.\n' ;;
 esac
+# akadmin is the superuser the bootstrap made, and its password is .env's
+# AUTHENTIK_BOOTSTRAP_PASSWORD until make authentik-password replaces it. That
+# copy is in every backup of .env and in the worker's environment, which Dozzle
+# and Vector can read, so smoke fails while either opens akadmin, as it does
+# for wg-easy's admin above. The check only compares: a wrong password counts
+# no failed attempt.
+akpass="$("${ROOT}/scripts/authentik-password.sh" --check 2>&1)"
+case $? in
+  0) pass "${akpass%.}" ;;
+  *) bad "a password others can read opens akadmin, or whether one does could not be told:"
+     printf '%s\n' "${akpass}" | sed 's/^/      /' ;;
+esac
 
 # ---------------------------------------------------------------------------
 # The outpost, asked as Traefik asks it. The comparison above reads what
