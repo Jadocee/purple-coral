@@ -1,0 +1,629 @@
+#!/usr/bin/env bash
+# Makes and installs the LAN VMs on the Proxmox host from the Pi, every step
+# their docs/02-install.md takes, so none is taken by hand
+# (docs/08-proxmox.md §10):
+#
+#   make proxmox-vm [VM='media apps personal renovate']
+#   scripts/vm-install.sh [<vm>...]
+#
+# With no VM named, it offers each the host and .env do not both hold. It
+# surveys the host first, proxmox-vm.sh --survey, then asks at once all it
+# needs, so the long work runs unattended: the account, each VM's address,
+# the media VM's card and library disk, and the values only the operator
+# has, Mullvad's account number for the media VM, SearXNG's contact for the
+# apps VM and the token for the Renovate VM. Then:
+#
+#  1. a card the media VM takes is handed to vfio-pci, and the host restarted
+#     for it, as make proxmox-host does
+#  2. proxmox-vm.sh makes each VM the host has none of by its name, and the
+#     build's own output gives its ID, host key and passwords
+#  3. this account's ssh is held to each VM's post-quantum host key, from the
+#     build or, for a VM made before, the guest agent (scripts/ssh-hold.sh)
+#  4. VM_<VM>_HOST goes in .env, with the Renovate VM's RENOVATE_HOST_KEY and
+#     each VM with logs on in DOZZLE_REMOTE_AGENTS, then make reload, so the
+#     Pi routes and answers the VMs before they install
+#  5. in each VM, the guest agent makes /opt/selfhost the operator's, and the
+#     repository is cloned there, the VM's directory and tools alone
+#  6. make vm-env here piped into its make env-import, and the operator's
+#     values written into its .env through ssh's input
+#  7. its make setup, under scripts/vm-drive.py, which answers sudo, the
+#     firewall's keep, the question after a fresh login and Mullvad's
+#  8. Proxmox's firewall around it, printed here by its directory's own
+#     proxmox-firewall.sh from the values this Pi sends it, never by the VM,
+#     written to /etc/pve/firewall/<vmid>.fw and kept once a fresh login
+#     passes through it, then its make smoke
+#  9. for the media VM with its card, make transcode, then Start at boot
+#
+# It ends with each VM's address and MAC for the router's reservation, the
+# one step left by hand, and the passwords each build showed. A step that
+# fails stops its VM alone. Run again, it takes each step again, every one
+# of them safe to repeat, and asks for the operator's password on a VM made
+# before. A secret travels on ssh's input or a terminal, never on a command
+# line, and none is written to disk here.
+set -euo pipefail
+umask 077
+
+[[ "${HOME:-}" == /* ]] || { echo "HOME names no directory, so this account's ssh files cannot be found." >&2; exit 1; }
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cd "${ROOT}"
+# shellcheck source=scripts/lib.sh
+source "${ROOT}/scripts/lib.sh"
+# shellcheck source=scripts/ssh-hold.sh
+source "${ROOT}/scripts/ssh-hold.sh"
+
+VMS=(media apps personal renovate)
+# The last part of each VM's address in docs/08-proxmox.md §1's plan.
+declare -A PLAN=([apps]=21 [media]=22 [personal]=23 [renovate]=24)
+declare -A WHAT=([media]="the media VM" [apps]="the apps VM" [personal]="the personal VM" [renovate]="the Renovate VM")
+CHECKOUT=/opt/selfhost
+REPOSITORY=https://github.com/Jadocee/purple-coral.git
+WRITER="scripts/vm-install.sh, make proxmox-vm"
+# pve-firewall applies a changed file within 10 seconds.
+FIREWALL_WAIT=20
+
+die() { printf '%s\n' "$*" >&2; exit 1; }
+step() { printf '\n== %s: %s\n' "${WHAT[$1]}" "$2"; }
+env_value() { sed -n "s/^${1}=//p" .env | tail -n 1; }
+host_ssh() { ssh -n -o ConnectTimeout=10 -o BatchMode=yes root@"${host}" "$@"; }
+host_run() { ssh -o ConnectTimeout=10 -o BatchMode=yes root@"${host}" "$@"; }
+# vm_ssh VM [-n] COMMAND: ssh joins COMMAND's words into one line for the
+# VM's shell, so a caller quotes what that shell must not split.
+vm_ssh() {
+  local vm="$1" quiet=()
+  shift
+  [[ "$1" != -n ]] || { quiet=(-n); shift; }
+  ssh "${quiet[@]}" -o ConnectTimeout=10 -o BatchMode=yes "${account}@${addr[${vm}]}" "$@"
+}
+in_list() { [[ ",$2," == *",$1,"* ]]; }
+
+[[ -t 0 && -t 1 ]] || die "make proxmox-vm asks for what only the operator knows, so it runs on a terminal."
+[[ -f .env ]] || die "Missing ${ROOT}/.env: make setup makes it."
+host="$(env_value PROXMOX_HOST)"
+[[ -n "${host}" ]] || die "PROXMOX_HOST is empty in .env: set it to the host's address (docs/08-proxmox.md §1), then make proxmox-host."
+[[ "${host}" =~ ^[A-Za-z0-9][A-Za-z0-9.:-]*$ ]] || die "PROXMOX_HOST in .env is no address ssh can take: ${host}"
+pq_client || die "This account's ssh takes no post-quantum host key, which each VM is held to: make reload brings OpenSSH from trixie-backports."
+pi_ip="$(env_value PI_LAN_IP)"
+lan="$(env_value LAN_SUBNET)"
+resolver="$(env_value DNS_VIP)"
+resolver="${resolver:-${pi_ip}}"
+python3 -I -c 'import ipaddress, sys; n = ipaddress.IPv4Network(sys.argv[1]); ipaddress.IPv4Address(sys.argv[2])
+sys.exit(0 if 8 <= n.prefixlen <= 30 else 1)' "${lan}" "${pi_ip}" 2>/dev/null ||
+  die "LAN_SUBNET and PI_LAN_IP in .env are no LAN and address of it: make validate says why."
+contact="$(env_value SECURITY_CONTACT)"
+[[ "${contact}" != mailto:security@example.com ]] || contact=""
+
+# An address of LAN_SUBNET's, neither its network's nor its broadcast's.
+lan_host() {
+  python3 -I -c 'import ipaddress, sys
+try:
+    a, n = ipaddress.IPv4Address(sys.argv[1]), ipaddress.IPv4Network(sys.argv[2])
+except ValueError:
+    sys.exit(1)
+sys.exit(0 if a in n and a not in (n.network_address, n.broadcast_address) else 1)' "$1" "${lan}"
+}
+plan_address() { python3 -I -c 'import ipaddress, sys; print(ipaddress.IPv4Network(sys.argv[1]).network_address + int(sys.argv[2]))' "${lan}" "$1"; }
+
+if ! said="$(host_ssh true 2>&1)"; then
+  printf '%s\n' "${said}" >&2
+  die "root@${host} did not take this account's key, as ssh says above. make proxmox-host puts it there and holds this account to the host's post-quantum key (docs/08-proxmox.md §6)."
+fi
+[[ -f "${HOME}/.ssh/config.d/selfhost-proxmox.conf" ]] ||
+  echo "This account's ssh still takes the host's Ed25519 key: make proxmox-host holds it to the post-quantum one."
+
+work="$(mktemp -d)"
+declare -A addr=() vmid=() pass=() rootpw=() hostkey=() result=()
+built=()
+# Each build's passwords, shown again as the run ends, however it ends.
+finish() {
+  local vm
+  rm -rf "${work:?}"
+  (( ${#built[@]} )) || return 0
+  echo
+  echo "Each VM's passwords, as its build showed them. Keep them in the password manager:"
+  for vm in "${built[@]}"; do
+    echo "  ${WHAT[${vm}]}, VM ${vmid[${vm}]}: ${account}'s, for sudo: ${pass[${vm}]}"
+    echo "    root's, for its Console alone: ${rootpw[${vm}]}"
+  done
+}
+trap finish EXIT
+
+declare -A on_host=()
+cards=() disks=() hdd=no
+survey() {
+  local kind a b c d facts
+  facts="$(host_run bash -s -- --survey <scripts/proxmox-vm.sh)" || die "proxmox-vm.sh --survey failed on root@${host}, as it says above."
+  on_host=() cards=() disks=() hdd=no
+  while IFS=$'\t' read -r kind a b c d; do
+    case "${kind}" in
+      vm) on_host["${b}"]="${a}" ;;
+      card) [[ "${b}" == other ]] || cards+=("${a%.0}|${b}|${c}|${d}") ;;
+      disk) disks+=("${a}|${b}|${c}|${d}") ;;
+      hdd) hdd="${a}" ;;
+    esac
+  done <<<"${facts}"
+}
+survey
+
+# --- which VMs ----------------------------------------------------------------
+chosen=()
+if (( $# )); then
+  for arg in "$@"; do
+    read -ra words <<<"${arg}"
+    for vm in "${words[@]}"; do
+      [[ -n "${WHAT[${vm}]:-}" ]] || die "No VM is called '${vm}': media, apps, personal or renovate."
+      [[ " ${chosen[*]} " == *" ${vm} "* ]] || chosen+=("${vm}")
+    done
+  done
+fi
+if (( ! ${#chosen[@]} )); then
+  for vm in "${VMS[@]}"; do
+    if [[ -n "${on_host[${vm}]:-}" && -n "$(env_value "VM_${vm^^}_HOST")" ]]; then
+      echo "${WHAT[${vm}]^} is on the host, as VM ${on_host[${vm}]}, and in .env: make proxmox-vm VM=${vm} takes its steps again."
+      continue
+    fi
+    read -r -p "Make and install ${WHAT[${vm}]}? [Y/n] " answer || answer=n
+    [[ "${answer,,}" == n* ]] || chosen+=("${vm}")
+  done
+fi
+(( ${#chosen[@]} )) || { echo "No VM chosen, so nothing was done."; exit 0; }
+
+# --- the questions, all of them before anything changes --------------------------
+me="$(id -un)"
+read -r -p "The operator's account on the VMs [${me}]: " account || exit 1
+account="${account:-${me}}"
+[[ "${account}" =~ ^[a-z_][a-z0-9_-]{0,31}$ && "${account}" != root && "${account}" != debian ]] ||
+  die "'${account}' is no name for the operator: lower case letters, digits, _ and -, starting with a letter, and not root."
+
+for vm in "${chosen[@]}"; do
+  default="$(env_value "VM_${vm^^}_HOST")"
+  [[ -n "${default}" ]] || default="$(plan_address "${PLAN[${vm}]}")"
+  while :; do
+    read -r -p "${WHAT[${vm}]^}'s address [${default}]: " a || exit 1
+    a="${a:-${default}}"
+    if ! lan_host "${a}"; then echo "  ${a} is no address in LAN_SUBNET, ${lan}."; continue; fi
+    taken=""
+    for k in PI_LAN_IP PROXMOX_HOST DNS_VIP STANDBY_LAN_IP; do [[ "$(env_value "${k}")" != "${a}" ]] || taken="${k}"; done
+    if [[ -n "${taken}" ]]; then echo "  ${a} is .env's ${taken}."; continue; fi
+    for other in "${VMS[@]}"; do
+      [[ "${other}" == "${vm}" || "${addr[${other}]:-$(env_value "VM_${other^^}_HOST")}" != "${a}" ]] || taken="${other}"
+    done
+    if [[ -n "${taken}" ]]; then echo "  ${a} is ${WHAT[${taken}]}'s already."; continue; fi
+    if [[ -z "${on_host[${vm}]:-}" ]] && ping -c 2 -W 1 "${a}" >/dev/null 2>&1; then
+      echo "  ${a} answers ping: another host holds it."
+      continue
+    fi
+    break
+  done
+  addr["${vm}"]="${a}"
+done
+
+card="" card_maker="" handover=0 library="" mullvad="" mullvad_asked=0 searxng="" omada="" token=""
+apps_profiles="$(env_value APPS_PROFILES)"
+if [[ " ${chosen[*]} " == *" media "* && -z "${on_host[media]:-}" ]]; then
+  held=() all=() spare=()
+  for c in "${cards[@]}"; do
+    IFS='|' read -r slot maker driver boot <<<"${c}"
+    all+=("${c}")
+    [[ "${driver}" != vfio-pci ]] || held+=("${c}")
+    [[ "${boot}" == 1 ]] || spare+=("${c}")
+  done
+  pick=""
+  if (( ${#held[@]} == 1 )); then
+    IFS='|' read -r card card_maker _ _ <<<"${held[0]}"
+    echo "The media VM takes the ${card_maker} card at ${card}, which vfio-pci holds."
+  elif (( ${#held[@]} > 1 )); then
+    echo "vfio-pci holds ${#held[@]} cards, so the media VM takes none: make proxmox-vm cannot tell which is its."
+  elif (( ${#all[@]} == 1 )); then
+    pick="${all[0]}"
+  elif (( ${#spare[@]} == 1 )); then
+    pick="${spare[0]}"
+  fi
+  if [[ -n "${pick}" ]]; then
+    IFS='|' read -r slot maker driver _ <<<"${pick}"
+    read -r -p "Hand the ${maker} card at ${slot}, on ${driver} now, to the media VM? The host restarts for it, with its guests. [Y/n] " a || a=n
+    if [[ "${a,,}" != n* ]]; then card="${slot}" card_maker="${maker}" handover=1; fi
+  fi
+  [[ -n "${card}" ]] || echo "The media VM has no card, so Jellyfin transcodes on the CPU (media/docs/01-proxmox.md §3)."
+
+  free=()
+  for d in "${disks[@]}"; do [[ "${d##*|}" != free ]] || free+=("${d}"); done
+  if (( ${#free[@]} )); then
+    echo "The media VM's library disk, whole. Its setup formats a blank one, keeps one labelled media and refuses any other:"
+    n=0
+    for d in "${free[@]}"; do
+      IFS='|' read -r name kernel about _ <<<"${d}"
+      [[ "${about}" != - ]] || about=""
+      n=$((n + 1))
+      echo "  ${n}) ${name} (${kernel}${about:+, ${about}})"
+    done
+    echo "  0) none, the library on the VM's own disk"
+    default=0
+    (( ${#free[@]} != 1 )) || default=1
+    while :; do
+      read -r -p "Which? [${default}] " a || exit 1
+      a="${a:-${default}}"
+      [[ "${a}" =~ ^(0|[1-9][0-9]{0,2})$ ]] && (( a <= ${#free[@]} )) && break
+      echo "  A number from 0 to ${#free[@]}."
+    done
+    (( a == 0 )) || library="${free[a - 1]%%|*}"
+  else
+    echo "The host has no whole disk free for the media VM's library, so it stays on the VM's own disk."
+  fi
+fi
+if [[ " ${chosen[*]} " == *" media "* ]] && grep -qx 'VPN_SERVICE_PROVIDER=mullvad' ../media/.env.example 2>/dev/null; then
+  mullvad_asked=1
+  while :; do
+    read -r -s -p "Mullvad's account number, 16 digits, kept nowhere, or Enter to type it when the VM asks: " mullvad || mullvad=""
+    echo
+    mullvad="${mullvad//[[:space:]]/}"
+    [[ -z "${mullvad}" || "${mullvad}" =~ ^[0-9]{16}$ ]] && break
+    echo "  That is not 16 digits."
+  done
+fi
+if [[ " ${chosen[*]} " == *" apps "* ]]; then
+  while :; do
+    read -r -p "SearXNG's contact for Wikimedia, mailto:<address> or an https:// address${contact:+ [${contact}]}: " searxng || exit 1
+    searxng="${searxng:-${contact}}"
+    [[ -z "${searxng}" && -n "${on_host[apps]:-}" ]] && break
+    [[ "${searxng}" =~ ^(mailto:[^[:space:]@]+@[^[:space:]@]+|https://[^[:space:]]+)$ ]] && break
+    echo "  mailto:<address> or https://<address>, as apps/.env.example says."
+  done
+  if in_list omada "${apps_profiles}"; then
+    # The devices the host's firewall admits already, as the default.
+    kept=""
+    if [[ -n "${on_host[apps]:-}" ]]; then
+      kept="$(host_ssh cat "/etc/pve/firewall/${on_host[apps]}.fw" 2>/dev/null |
+        sed -n 's/^IN ACCEPT -source \([0-9.,]*\) -p tcp .*# the Omada devices$/\1/p')" || kept=""
+      kept="${kept%%$'\n'*}"
+    fi
+    while :; do
+      read -r -p "The Omada devices' addresses, comma-separated${kept:+ [${kept//,/, }]}: " omada || exit 1
+      omada="${omada:-${kept}}"
+      omada="${omada// /}"
+      ok=1
+      IFS=',' read -ra list <<<"${omada}"
+      (( ${#list[@]} )) || ok=0
+      for d in "${list[@]}"; do lan_host "${d}" || ok=0; done
+      (( ok )) && break
+      echo "  Addresses in LAN_SUBNET, ${lan}, comma-separated."
+    done
+    omada="${omada//,/, }"
+  fi
+fi
+if [[ " ${chosen[*]} " == *" renovate "* ]]; then
+  keep=""
+  [[ -z "${on_host[renovate]:-}" ]] || keep=", or Enter to keep the VM's own"
+  while :; do
+    read -r -s -p "The Renovate VM's GitHub token, github_pat_ and the rest${keep}: " token || token=""
+    echo
+    [[ -z "${token}" && -n "${on_host[renovate]:-}" ]] && break
+    [[ "${token}" =~ ^(github_pat_|ghp_)[A-Za-z0-9_-]{8,}$ ]] && break
+    echo "  That is no GitHub token: github_pat_..., as renovate/docs/02-install.md §2 makes it, or ghp_... for a classic one."
+  done
+fi
+for vm in "${chosen[@]}"; do
+  [[ -n "${on_host[${vm}]:-}" ]] || continue
+  vmid["${vm}"]="${on_host[${vm}]}"
+  read -r -s -p "${account}'s password on ${WHAT[${vm}]}, which its build showed, or Enter to type it at each sudo: " p || p=""
+  echo
+  pass["${vm}"]="${p}"
+done
+
+echo
+for vm in "${chosen[@]}"; do
+  line="${WHAT[${vm}]^} at ${addr[${vm}]}"
+  if [[ -n "${on_host[${vm}]:-}" ]]; then
+    line+=", VM ${on_host[${vm}]} on the host already: its steps taken again"
+  else
+    case "${vm}" in
+      media)
+        line+="${card:+, with the ${card_maker} card at ${card}}"
+        if (( handover )); then line+=" after the host's restart"; fi
+        line+=", ${library:-no library disk}" ;;
+      apps | personal)
+        if [[ "${hdd}" == yes ]]; then line+=", with a 64 GiB data disk on storage hdd"; fi ;;
+    esac
+  fi
+  echo "${line}."
+done
+later="nothing more is asked"
+(( ! mullvad_asked )) || [[ -n "${mullvad}" ]] || later="the VMs ask for what was left to type"
+for vm in "${chosen[@]}"; do
+  [[ -z "${on_host[${vm}]:-}" || -n "${pass[${vm}]}" ]] || later="the VMs ask for what was left to type"
+done
+read -r -p "Go ahead? Each VM takes 20 minutes to an hour, and ${later}. [Y/n] " a || a=n
+[[ "${a,,}" != n* ]] || { echo "Nothing was done."; exit 0; }
+
+# --- the work ---------------------------------------------------------------------
+fail() { result["$1"]="$2"; printf '%s\n' "${WHAT[$1]^} stopped at ${2}." >&2; }
+pending() { [[ -z "${result[$1]:-}" ]]; }
+
+if (( handover )); then
+  step media "the card at ${card} handed to vfio-pci, then the host restarted and checked"
+  PROXMOX_RESTART=yes ./scripts/proxmox-ssh.sh --gpu "${card}" || true
+  survey
+  driver=""
+  for c in "${cards[@]}"; do [[ "${c%%|*}" != "${card}" ]] || { IFS='|' read -r _ _ driver _ <<<"${c}"; }; done
+  if [[ "${driver}" != vfio-pci ]]; then
+    echo "The card at ${card} is on ${driver:-no driver}, not vfio-pci, after the restart, so the media VM is made without it." >&2
+    echo "make proxmox-host CHECK=1 says why. Once it passes, media/docs/01-proxmox.md §3 attaches the card to the VM." >&2
+    card=""
+  fi
+fi
+
+for vm in "${chosen[@]}"; do
+  [[ -z "${on_host[${vm}]:-}" ]] || continue
+  opts=("${vm}" "${addr[${vm}]}/${lan#*/}" "${account}" --dns "${resolver}")
+  case "${vm}" in
+    media)
+      [[ -z "${card}" ]] || opts+=(--gpu "${card}")
+      [[ -z "${library}" ]] || opts+=(--data-disk "${library}") ;;
+    apps)
+      ! in_list convert "${apps_profiles}" || opts+=(--convert)
+      ! in_list omada "${apps_profiles}" || opts+=(--omada) ;;
+  esac
+  step "${vm}" "made on the host by proxmox-vm.sh"
+  rc=0
+  # The build's output shown as it comes, through a copy of this shell's own
+  # descriptor: a terminal another account owns cannot be opened again by name.
+  out="$({ echo FROM_PI=1; cat scripts/proxmox-vm.sh; } | host_run "bash -s -- $(printf '%q ' "${opts[@]}")" 2>&1 |
+    tee >(cat >&2))" || rc=$?
+  vmid["${vm}"]="$(sed -n "/^VM \([0-9][0-9]*\), ${vm}, runs Debian 13 at .*/{s//\1/p;q;}" <<<"${out}")"
+  hostkey["${vm}"]="$(awk -v a="${addr[${vm}]}" -v k="${PQ_ALG}" '$1 == a && $2 == k { print $2, $3; exit }' <<<"${out}")"
+  pass["${vm}"]="$(sed -n "/^  ${account}'s password, for sudo: */{s///p;q;}" <<<"${out}")"
+  rootpw["${vm}"]="$(sed -n "/^  root's password, for the console alone: */{s///p;q;}" <<<"${out}")"
+  [[ -z "${pass[${vm}]}" ]] || built+=("${vm}")
+  if (( rc )) || [[ -z "${vmid[${vm}]}" || -z "${hostkey[${vm}]}" || -z "${pass[${vm}]}" ]]; then
+    fail "${vm}" "its build, which proxmox-vm.sh explains above"
+  fi
+done
+
+# The VM's post-quantum host key through the guest agent, from root on the
+# host, whose own key this account's ssh holds.
+agent_key() {
+  host_ssh "qm guest exec $1 --timeout 30 -- cat /etc/ssh/ssh_host_mldsa44_ed25519_key.pub" 2>/dev/null |
+    python3 -I -c 'import json, sys
+try:
+    d = json.load(sys.stdin)
+except ValueError:
+    sys.exit(1)
+words = d.get("out-data", "").split()
+if d.get("exitcode") != 0 or len(words) < 2 or words[0] != sys.argv[1]:
+    sys.exit(1)
+print(words[0], words[1])' "${PQ_ALG}"
+}
+agent_run() {
+  local id="$1"
+  shift
+  host_ssh "qm guest exec ${id} --timeout 60 -- $(printf '%q ' "$@")" 2>/dev/null |
+    python3 -I -c 'import json, sys
+try:
+    sys.exit(0 if json.load(sys.stdin).get("exitcode") == 0 else 1)
+except ValueError:
+    sys.exit(1)'
+}
+
+for vm in "${chosen[@]}"; do
+  pending "${vm}" || continue
+  step "${vm}" "this account's ssh held to its post-quantum host key"
+  if [[ -z "${hostkey[${vm}]:-}" ]] && ! hostkey["${vm}"]="$(agent_key "${vmid[${vm}]}")"; then
+    echo "The guest agent of VM ${vmid[${vm}]} gave no post-quantum host key: is the VM running?" >&2
+    fail "${vm}" "its host key"
+    continue
+  fi
+  hold_pq "${vm}" "${addr[${vm}]}" "${account}" "${hostkey[${vm}]}" "${WHAT[${vm}]}" \
+    "Its Console in the web UI reaches it as root, with the password its build showed." "${WRITER}" ||
+    fail "${vm}" "this account's ssh held to its host key"
+done
+
+changed=0
+put_pi() {
+  [[ "$(env_value "$1")" != "$2" ]] || return 0
+  env_put .env "$1" "$2"
+  echo "set $1 in .env"
+  changed=1
+}
+for vm in "${chosen[@]}"; do
+  pending "${vm}" || continue
+  put_pi "VM_${vm^^}_HOST" "${addr[${vm}]}"
+  if [[ "${vm}" == renovate ]]; then
+    ./scripts/renovate-key.sh >/dev/null || { fail renovate "the Pi's key for it, which renovate-key.sh explains above"; continue; }
+    put_pi RENOVATE_HOST_KEY "${hostkey[renovate]}"
+  fi
+  if in_list logs "$(env_value "${vm^^}_PROFILES")"; then
+    agents="$(env_value DOZZLE_REMOTE_AGENTS)"
+    in_list "${addr[${vm}]}:7007|${vm}" "${agents}" || put_pi DOZZLE_REMOTE_AGENTS "${agents:+${agents},}${addr[${vm}]}:7007|${vm}"
+  fi
+done
+if (( changed )); then
+  printf '\n== the Pi: make reload, so it routes and answers the VMs before they install\n'
+  if ! ./scripts/setup.sh --reload; then
+    for vm in "${chosen[@]}"; do pending "${vm}" && result["${vm}"]="the Pi's make reload, which says why above"; done
+  fi
+fi
+
+url="$(git -C "${ROOT}" remote get-url origin 2>/dev/null)" || url=""
+# A credential in the Pi's address for it stays on the Pi.
+case "${url}" in
+  "") url="${REPOSITORY}" ;;
+  git@github.com:*) url="https://github.com/${url#git@github.com:}" ;;
+  https://*@*) url="https://${url#https://*@}" ;;
+esac
+branch="$(git -C "${ROOT}" rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null)" || branch=""
+branch="${branch#*/}"
+rev="$(git -C "${ROOT}" rev-parse HEAD 2>/dev/null)" || rev=""
+
+# Values only the operator has, written into the VM's .env by a program that
+# reaches python on ssh's input, the values inside it, through tools/envfile.py
+# there. A key its .env.example lacks is refused, and an empty value skipped.
+vm_put() {
+  local vm="$1"
+  shift
+  python3 -I - "$@" <<'GEN' | vm_ssh "${vm}" "cd ${CHECKOUT}/${vm} && python3 -I -"
+import json, os, sys
+values = {k: os.environ[k] for k in sys.argv[1:] if os.environ.get(k)}
+print("VALUES = %r" % json.dumps(values))
+print('''import json, os, sys
+sys.path.insert(0, os.path.realpath("../tools"))
+from envfile import load, save
+values = json.loads(VALUES)
+example = load(".env.example")[1]
+refused = sorted(k for k in values if k not in example)
+if refused:
+    sys.exit(".env.example names no %s, so nothing was written." % ", ".join(refused))
+if any("\\n" in v or "\\r" in v for v in values.values()):
+    sys.exit("A value holds a line break, which .env cannot hold, so nothing was written.")
+text, env = load(".env")
+changes = [(k, v) for k, v in values.items() if env.get(k) != v]
+if changes:
+    save(".env", text, changes)
+for k, _ in changes:
+    print("set %s" % k)''')
+GEN
+}
+
+drive() {
+  local vm="$1"
+  shift
+  VM_SUDO_PASSWORD="${pass[${vm}]:-}" VM_MULLVAD_ACCOUNT="$([[ "${vm}" != media ]] || printf '%s' "${mullvad}")" \
+    python3 -I scripts/vm-drive.py "${account}@${addr[${vm}]}" "${CHECKOUT}/${vm}" "$@"
+}
+
+# Proxmox's firewall around the VM, printed by the VM directory's own
+# proxmox-firewall.sh in a copy of this checkout's, from the values this Pi
+# sends the VM and the operator's. Never by the VM itself: the host enforces
+# the file where the VM's root cannot reach, and a VM asked for it could
+# answer with wider limits.
+render_firewall() {
+  local vm="$1" t="${work}/fw"
+  rm -rf "${t:?}"
+  mkdir -p "${t}" && cp -a "../${vm}" ../tools "${t}/" && rm -f "${t}/${vm}/.env" || return 1
+  python3 -I ../tools/vm-env.py export "${vm}" | (cd "${t}/${vm}" && python3 -I ../tools/vm-env.py import >/dev/null) ||
+    return 1
+  # The stacks require the VM's own secrets, which never leave it, so each
+  # value they require and the Pi does not send is a placeholder here. The
+  # ports a printer reads come from the stacks and the profiles alone.
+  (cd "${t}/${vm}" && python3 -I - "${omada}" <<'FILL') || return 1
+import glob, re, sys
+sys.path.insert(0, "../tools")
+from envfile import load, save
+text, env = load(".env")
+required = set()
+for name in ["compose.yaml"] + sorted(glob.glob("stacks/*.yaml")):
+    with open(name, encoding="utf-8") as f:
+        required |= set(re.findall(r"\$\{([A-Za-z_][A-Za-z0-9_]*):?\?", f.read()))
+changes = [(k, "held-by-the-vm") for k in sorted(required) if not env.get(k)]
+if sys.argv[1]:
+    changes.append(("OMADA_DEVICES", sys.argv[1]))
+if changes:
+    save(".env", text, changes)
+FILL
+  "${t}/${vm}/scripts/proxmox-firewall.sh" 2>"${work}/fw.err" || { cat "${work}/fw.err" >&2; return 1; }
+}
+
+# The firewall written on the host, kept once a fresh login passes through
+# it, and put back as it was otherwise.
+firewall() {
+  local vm="$1" fw old had=0 said file="/etc/pve/firewall/${vmid[$1]}.fw"
+  fw="$(render_firewall "${vm}")" || return 1
+  if [[ "${fw}" != "[OPTIONS]"$'\n'* || "${fw}" != *$'\n'"enable: 1"$'\n'* || "${fw}" != *$'\n'"policy_in: DROP"$'\n'* ||
+    "${fw}" != *$'\n'"[IPSET ipfilter-net0]"$'\n'"${addr[${vm}]}"$'\n'* ]]; then
+    echo "${vm}/scripts/proxmox-firewall.sh printed no firewall of the estate's for ${addr[${vm}]}, so the host's was left as it was." >&2
+    return 1
+  fi
+  grep -q 'Status: enabled' < <(host_ssh pve-firewall status 2>/dev/null) ||
+    echo "The host's firewall is off, so this file takes effect once it is on (docs/08-proxmox.md §8)."
+  grep -q '^net0: .*firewall=1' < <(host_ssh qm config "${vmid[${vm}]}" 2>/dev/null) ||
+    echo "VM ${vmid[${vm}]}'s network device has Firewall unticked, so this file takes effect once it is ticked: Hardware, Network Device (net0)."
+  if old="$(host_ssh cat "${file}" 2>/dev/null)"; then had=1; fi
+  if (( had )) && [[ "${old}" == "${fw}" ]]; then
+    echo "${file} holds it already."
+    return 0
+  fi
+  printf '%s\n' "${fw}" | host_run "cat >${file}" || return 1
+  echo "Wrote ${file}. A fresh login checks it in ${FIREWALL_WAIT} seconds."
+  sleep "${FIREWALL_WAIT}"
+  if said="$(fresh_login "${account}@${addr[${vm}]}" 2>&1)"; then
+    echo "A fresh login passed through it, so it stays."
+    return 0
+  fi
+  printf '%s\n' "${said}" | sed 's/^/  /' >&2
+  if (( had )); then printf '%s\n' "${old}" | host_run "cat >${file}"; else host_ssh rm -f "${file}"; fi
+  echo "A fresh login failed through ${file}, as ssh says above, so it is as it was. Its rules are in ${vm}/docs/01-proxmox.md, Proxmox's firewall around the VM." >&2
+  return 1
+}
+
+install() {
+  local vm="$1" dir="${CHECKOUT}/$1" now b=""
+  step "${vm}" "the repository cloned to ${CHECKOUT}"
+  if ! vm_ssh "${vm}" -n test -d "${CHECKOUT}/.git"; then
+    agent_run "${vmid[${vm}]}" sh -c 'install -d -m 0755 "$1" && chown "$2": "$1"' sh "${CHECKOUT}" "${account}" ||
+      { echo "The guest agent of VM ${vmid[${vm}]} could not make ${CHECKOUT} ${account}'s." >&2; fail "${vm}" "its checkout"; return 1; }
+    [[ -z "${branch}" ]] || b="--branch $(printf '%q' "${branch}")"
+    vm_ssh "${vm}" -n "git clone -q --filter=blob:none --sparse ${b} $(printf '%q' "${url}") ${CHECKOUT}" ||
+      { fail "${vm}" "its checkout, which git explains above"; return 1; }
+  fi
+  vm_ssh "${vm}" -n "git -C ${CHECKOUT} sparse-checkout set ${vm} tools" || { fail "${vm}" "its checkout's directories"; return 1; }
+  now="$(vm_ssh "${vm}" -n git -C "${CHECKOUT}" rev-parse HEAD 2>/dev/null)" || now=""
+  [[ -z "${rev}" || "${now}" == "${rev}" ]] ||
+    echo "Its checkout is at ${now:0:12} and the Pi's at ${rev:0:12}: git pull on both keeps them alike."
+
+  step "${vm}" "the Pi's values and the operator's in its .env"
+  python3 -I ../tools/vm-env.py export "${vm}" | vm_ssh "${vm}" "cd ${dir} && make -s env-import" ||
+    { fail "${vm}" "make env-import"; return 1; }
+  case "${vm}" in
+    apps) SEARXNG_CONTACT_URL="${searxng}" OMADA_DEVICES="${omada}" vm_put apps SEARXNG_CONTACT_URL OMADA_DEVICES ;;
+    renovate) RENOVATE_TOKEN="${token}" vm_put renovate RENOVATE_TOKEN ;;
+  esac || { fail "${vm}" "the operator's values in its .env"; return 1; }
+
+  step "${vm}" "make setup, its questions answered from here"
+  drive "${vm}" make setup || { fail "${vm}" "make setup, which says above how to resume"; return 1; }
+
+  step "${vm}" "Proxmox's firewall around it, /etc/pve/firewall/${vmid[${vm}]}.fw"
+  firewall "${vm}" || { fail "${vm}" "Proxmox's firewall around it"; return 1; }
+  step "${vm}" "make smoke"
+  drive "${vm}" make smoke || { fail "${vm}" "make smoke, which says above what failed"; return 1; }
+
+  if [[ "${vm}" == media ]] && grep -q '^hostpci0:' < <(host_ssh qm config "${vmid[media]}" 2>/dev/null); then
+    step media "make transcode, then Start at boot"
+    drive media make transcode || { fail media "make transcode, which says above what failed"; return 1; }
+    host_ssh qm set "${vmid[media]}" --onboot 1 >/dev/null || { fail media "Start at boot"; return 1; }
+    echo "VM ${vmid[media]} starts at boot from now on, its card proved."
+  fi
+  result["${vm}"]=ok
+}
+
+for vm in "${chosen[@]}"; do
+  pending "${vm}" || continue
+  install "${vm}" || true
+done
+
+# A media VM installed before, not in this run, whose dashboard now has the
+# apps or personal VM to link.
+if [[ " ${chosen[*]} " != *" media "* && -n "$(env_value VM_MEDIA_HOST)" ]] &&
+  [[ "${result[apps]:-}" == ok || "${result[personal]:-}" == ok ]]; then
+  addr[media]="$(env_value VM_MEDIA_HOST)"
+  printf '\n== the media VM: its dashboard given the VMs it links\n'
+  if python3 -I ../tools/vm-env.py export media | vm_ssh media "cd ${CHECKOUT}/media && make -s env-import"; then
+    drive media make reload || echo "The media VM's make reload failed, as it says above: run it there." >&2
+  else
+    echo "The media VM's make env-import failed, as it says above: media/docs/02-install.md §3 runs it by hand." >&2
+  fi
+fi
+
+echo
+status=0
+for vm in "${chosen[@]}"; do
+  if [[ "${result[${vm}]:-}" == ok ]]; then
+    m="$(host_ssh qm config "${vmid[${vm}]}" 2>/dev/null | sed -n 's/^net0: [a-z0-9]*=\([0-9A-Fa-f:]*\),.*/\1/p')" || m=""
+    echo "${WHAT[${vm}]^}, VM ${vmid[${vm}]}, is installed at ${addr[${vm}]}. Reserve that address for ${m:-its MAC} on the router (docs/05-router.md §1)."
+  else
+    status=1
+    echo "${WHAT[${vm}]^} stopped at ${result[${vm}]:-a step that did not finish}. make proxmox-vm VM=${vm} takes its steps again."
+  fi
+done
+if (( ! status )); then
+  printf '\n== the Pi: make smoke, which now checks the VMs as well\n'
+  sudo ./scripts/smoke.sh || status=1
+fi
+exit "${status}"

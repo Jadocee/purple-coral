@@ -40,6 +40,12 @@
 #   --render <dir>   write the cloud-init files to <dir> and stop, with no
 #                    Proxmox needed. tests/proxmox-vm.sh boots them
 #
+#   ssh root@<host> bash -s -- --survey < gateway/scripts/proxmox-vm.sh
+#
+# prints what scripts/vm-install.sh asks of the host before it asks the
+# operator anything, and changes nothing: its VMs, display cards, whole disks
+# and whether it has storage hdd.
+#
 # The disk is Debian 13's cloud image, pinned and checked by its SHA-512.
 # Its first boot takes cloud-init's files from a drive Proxmox builds: the
 # address, the operator in group sudo with the keys, a password for the
@@ -69,9 +75,77 @@ usage() {
   echo "usage: proxmox-vm.sh <media|apps|personal|renovate> <address>[/<prefix>] <user> [--gateway <ip>] [--dns <ip>]" >&2
   echo "       [--key '<public key>']... [--vmid <n>] [--storage <id>] [--convert] [--omada] [--render <dir>]" >&2
   echo "       [--gpu <address> | auto] [--data-disk /dev/disk/by-id/<disk>] [--hdd <GiB> | keep]" >&2
+  echo "       proxmox-vm.sh --survey" >&2
   exit 2
 }
 die() { printf '%s\n' "$*" >&2; exit 1; }
+
+# The host's whole disks, a line each, its fields by tabs: the first name
+# under /dev/disk/by-id, the kernel's name, size and model, and "host" where
+# the host holds the disk itself, mounted or a member of LVM, ZFS, RAID or
+# swap, or "free".
+host_disks() {
+  local l real seen=" " use about
+  for l in /dev/disk/by-id/*; do
+    [[ -b "${l}" && "${l}" != *-part[0-9]* ]] || continue
+    real="$(readlink -f "${l}")" || continue
+    [[ "${seen}" != *" ${real} "* && "$(lsblk -ndro TYPE "${real}" 2>/dev/null)" == disk ]] || continue
+    seen+="${real} "
+    use=free
+    if grep -qvx '' < <(lsblk -nro MOUNTPOINT "${real}" 2>/dev/null) ||
+      grep -qxE 'LVM2_member|zfs_member|linux_raid_member|swap' < <(lsblk -nro FSTYPE "${real}" 2>/dev/null); then
+      use=host
+    fi
+    about="$(lsblk -ndo SIZE,MODEL "${real}" 2>/dev/null | sed 's/^ *//; s/ *$//; s/  */ /g')" || about=""
+    printf '%s\t%s\t%s\t%s\n' "${l}" "${real}" "${about:--}" "${use}"
+  done
+}
+
+# What --survey prints, a fact a line, its fields by tabs, a field lacking a
+# value given as -, since read joins empty fields between tabs:
+#   vm    <vmid> <name> <status> <net0's MAC>
+#   card  <PCI address> <NVIDIA, Intel, AMD or other> <driver or none> <boot_vga>
+#   disk  <by-id name> <kernel's name> <size and model> <free, host or vm <vmid>>
+#   hdd   <yes or no>
+survey() {
+  local id name status conf mac dev d drv maker l real about use
+  local -A attached=()
+  while read -r id name status _; do
+    [[ "${id}" =~ ^[0-9]+$ ]] || continue
+    conf="$(qm config "${id}" 2>/dev/null)" || conf=""
+    mac="$(sed -n 's/^net0: [a-z0-9]*=\([0-9A-Fa-f:]*\),.*/\1/p' <<<"${conf}")"
+    printf 'vm\t%s\t%s\t%s\t%s\n' "${id}" "${name}" "${status}" "${mac:--}"
+    # A disk gone from the host resolves to nothing, and names no disk here.
+    while read -r dev; do
+      real="$(readlink -f "${dev}" 2>/dev/null)" || real=""
+      [[ -z "${real}" ]] || attached["${real}"]="${id}"
+    done < <(sed -nE 's#^(scsi|sata|virtio|ide)[0-9]+: (/dev/[^,]+).*#\2#p' <<<"${conf}")
+  done < <(qm list 2>/dev/null)
+  for d in "${SYS}"/bus/pci/devices/*.0; do
+    [[ "$(cat "${d}/class" 2>/dev/null)" == 0x03* ]] || continue
+    case "$(cat "${d}/vendor" 2>/dev/null)" in
+      0x10de) maker=NVIDIA ;;
+      0x8086) maker=Intel ;;
+      0x1002) maker=AMD ;;
+      *) maker=other ;;
+    esac
+    drv="$(readlink "${d}/driver" 2>/dev/null)" || drv=none
+    printf 'card\t%s\t%s\t%s\t%s\n' "${d##*/}" "${maker}" "${drv##*/}" "$(cat "${d}/boot_vga" 2>/dev/null || echo 0)"
+  done
+  while IFS=$'\t' read -r l real about use; do
+    [[ -z "${attached[${real}]:-}" ]] || use="vm ${attached[${real}]}"
+    printf 'disk\t%s\t%s\t%s\t%s\n' "${l}" "${real}" "${about}" "${use}"
+  done < <(host_disks)
+  if pvesm status --storage hdd >/dev/null 2>&1; then printf 'hdd\tyes\n'; else printf 'hdd\tno\n'; fi
+}
+
+if [[ "${1:-}" == --survey ]]; then
+  (( $# == 1 )) || usage
+  [[ $EUID -eq 0 ]] || die "Run as root, as ssh root@ does."
+  command -v qm >/dev/null && command -v pvesm >/dev/null || die "This is no Proxmox host: qm or pvesm is missing."
+  survey
+  exit 0
+fi
 
 gateway="" dns="" vmid="" storage=local-lvm convert=0 omada=0 render="" mac="" gpu="" data_disk="" hdd="" keys=() args=()
 while (( $# )); do
@@ -154,10 +228,29 @@ if [[ -n "${hdd}" ]]; then
     (( hdd <= 4096 )) || die "--hdd takes the data disk's size in GiB, 4096 at most, 0 for none, or keep."
   fi
 fi
+# The host's whole disks by their names under /dev/disk/by-id, each with its
+# kernel name, size and model, and whether the host itself holds it: one name
+# a disk, after the line the message gives. With a name the kernel gave a
+# disk, that disk's name there alone.
+disk_help() {
+  local l real about use own list=""
+  while IFS=$'\t' read -r l real about use; do
+    if [[ "$1" != /dev/disk/by-id/* && "$(readlink -f "$1")" == "${real}" ]]; then
+      echo "$1 is ${l} there: give that."
+      return 0
+    fi
+    own=""
+    [[ "${use}" != host ]] || own=", the host's own"
+    [[ "${about}" != - ]] || about=""
+    list+=$'\n'"  ${l} (${real}${about:+, ${about}}${own})"
+  done < <(host_disks)
+  if [[ -n "${list}" ]]; then echo "The host's whole disks, by those names:${list}"
+  else echo "ls -l /dev/disk/by-id/ | grep -v part lists them."; fi
+}
 if [[ -n "${data_disk}" ]]; then
   [[ "${vm}" == media ]] || die "--data-disk is the media VM's alone."
   [[ "${data_disk}" =~ ^/dev/disk/by-id/[A-Za-z0-9._:-]+$ && "${data_disk}" != *-part[0-9]* ]] ||
-    die "'${data_disk}' is not a whole disk under /dev/disk/by-id, whose names stay the same from boot to boot: ls -l /dev/disk/by-id/ | grep -v part lists them."
+    die "'${data_disk}' is not a whole disk under /dev/disk/by-id, whose names stay the same from boot to boot. $(disk_help "${data_disk}")"
 fi
 [[ "${user}" =~ ^[a-z_][a-z0-9_-]{0,31}$ && "${user}" != root && "${user}" != debian ]] ||
   die "'${user}' is no name for the operator: lower case letters, digits, _ and -, starting with a letter, and not root."
@@ -169,9 +262,27 @@ ip="${address%/*}"
 prefix=""
 [[ "${address}" == */* ]] && prefix="${address#*/}"
 [[ "${ip}" =~ ${ipv4_re} ]] || die "'${ip}' is no IPv4 address."
-if [[ -z "${prefix}" ]]; then
-  prefix="$(ip -4 -o addr show dev "${BRIDGE}" 2>/dev/null | awk '{split($4, a, "/"); print a[2]; exit}')"
-  [[ -n "${prefix}" ]] || die "${BRIDGE} has no IPv4 address here to take the prefix from: give the address as ${ip}/<prefix>."
+# The LAN's prefix: that of the bridge's own address on the network that
+# holds the VM's, or of the kernel's route there. A /31 or /32, such as an
+# address routed to the host beside its own, holds no LAN and is passed over.
+lan_prefix() {
+  local net a p m
+  while read -r net; do
+    a="${net%/*}" p="${net#*/}"
+    [[ "${net}" == */* && "${a}" =~ ${ipv4_re} && "${p}" =~ ^[0-9]+$ ]] && (( p >= 8 && p <= 30 )) || continue
+    m=$(( (0xffffffff << (32 - p)) & 0xffffffff ))
+    if (( ($(ip_int "${ip}") & m) == ($(ip_int "${a}") & m) )); then echo "${p}"; return 0; fi
+  done < <(ip -4 -o addr show dev "${BRIDGE}" 2>/dev/null | awk '{for (i = 3; i < NF; i++) if ($i == "inet") print $(i + 1)}'
+    ip -4 route show dev "${BRIDGE}" scope link 2>/dev/null | awk '{print $1}')
+  return 1
+}
+if [[ -z "${prefix}" ]] && ! prefix="$(lan_prefix)"; then
+  bridge_addrs="$(ip -4 -o addr show dev "${BRIDGE}" 2>/dev/null | awk '{for (i = 3; i < NF; i++) if ($i == "inet") {printf "%s%s", s, $(i + 1); s = ", "}}')"
+  [[ -n "${bridge_addrs}" ]] || die "${BRIDGE} has no IPv4 address here to take the prefix from: give the address as ${ip}/<prefix>."
+  die "${BRIDGE} holds ${bridge_addrs}, and none of it is a LAN that holds ${ip}, so the VM's prefix cannot be taken from it." \
+    "Give the address as ${ip}/<prefix>, ${ip}/24 on most home networks. A host that holds its own address as /32 reaches" \
+    "the LAN through the router alone: give ${BRIDGE}'s address line in /etc/network/interfaces the LAN's prefix, then" \
+    "ifreload -a (docs/08-proxmox.md §5)."
 fi
 [[ "${prefix}" =~ ^[0-9]+$ ]] && (( prefix >= 8 && prefix <= 30 )) || die "/${prefix} is no prefix for a LAN address."
 [[ -n "${gateway}" ]] ||
@@ -388,7 +499,7 @@ if [[ -n "${slot}" ]]; then
 fi
 disk_opts=""
 if [[ -n "${data_disk}" ]]; then
-  [[ -b "${data_disk}" ]] || die "${data_disk} is no disk here: ls -l /dev/disk/by-id/ | grep -v part lists them."
+  [[ -b "${data_disk}" ]] || die "${data_disk} is no disk here. $(disk_help "${data_disk}")"
   real="$(readlink -f "${data_disk}")"
   [[ "$(lsblk -ndro TYPE "${real}")" == disk ]] || die "${data_disk} is ${real}, which is no whole disk."
   in_use="$(grep -m 1 . < <(lsblk -nro MOUNTPOINT "${real}") || true)"
@@ -578,9 +689,14 @@ echo "${user} logs in over SSH with ${given}. Its host keys, for known_hosts:"
 printf '%s\n' "${host_keys}"
 show_passwords
 echo
-echo "Next, from the admin machine: ssh ${user}@${ip}, clone the repository and"
-echo "follow ${vm}/docs/02-install.md. Its make proxmox-firewall prints the file for"
-echo "/etc/pve/firewall/${vmid}.fw (${vm}/docs/01-proxmox.md)."
+# The Pi's make proxmox-vm takes the steps after this itself.
+if [[ "${FROM_PI:-}" == 1 ]]; then
+  echo "make proxmox-vm installs it from the Pi next."
+else
+  echo "Next, from the admin machine: ssh ${user}@${ip}, clone the repository and"
+  echo "follow ${vm}/docs/02-install.md. Its make proxmox-firewall prints the file for"
+  echo "/etc/pve/firewall/${vmid}.fw (${vm}/docs/01-proxmox.md)."
+fi
 if [[ "${vm}" == apps || "${vm}" == personal ]]; then
   echo
   if (( hdd_gib )); then
@@ -603,8 +719,12 @@ if [[ "${vm}" == media ]]; then
   fi
   if [[ -n "${slot}" ]]; then
     echo "The ${card} card at ${slot} is its hostpci0, and Secure Boot is off for its driver."
-    echo "Setup's gpu step installs its driver. Once make transcode passes on the VM, Start"
-    echo "at boot goes on: qm set ${vmid} --onboot 1."
+    if [[ "${FROM_PI:-}" == 1 ]]; then
+      echo "Setup's gpu step installs its driver, and Start at boot goes on once make transcode passes."
+    else
+      echo "Setup's gpu step installs its driver. Once make transcode passes on the VM, Start"
+      echo "at boot goes on: qm set ${vmid} --onboot 1."
+    fi
   else
     echo "It has no card, so Jellyfin transcodes on the CPU: media/docs/01-proxmox.md section 3."
   fi

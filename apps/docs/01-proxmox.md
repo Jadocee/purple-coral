@@ -19,7 +19,9 @@ estate runs on every VM: the root's AGENTS.md, section 6, says why.
 The gateway's `scripts/proxmox-vm.sh` creates the VM on the Proxmox host
 with these settings and installs Debian on it (the gateway's
 docs/08-proxmox.md, section 10). The web UI shows them under the VM's
-**Hardware** and **Options**.
+**Hardware** and **Options**. The gateway's `make proxmox-vm` runs the
+script from the Pi, then installs the VM as docs/02-install.md does, asking
+first for what only the operator knows.
 
 | Setting | Value | Why |
 |---|---|---|

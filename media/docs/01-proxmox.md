@@ -29,7 +29,10 @@ with these settings and installs Debian on it (the gateway's
 docs/08-proxmox.md, section 10). The web UI shows them under the VM's
 **Hardware** and **Options**. With `--data-disk` and `--gpu` it attaches the
 library disk and the card as well, and setup's `storage` and `gpu` steps make
-each ready in the VM (sections 2 and 3).
+each ready in the VM (sections 2 and 3). The gateway's `make proxmox-vm` runs
+the script from the Pi, handing the card over first, then installs the VM as
+docs/02-install.md does. It asks first for what only the operator knows,
+Mullvad's account number among it.
 
 | Setting | Value | Why |
 |---|---|---|
@@ -262,13 +265,24 @@ usual ones on an AMD board such as this host's:
 - The card in the top x16 slot, the one wired to the CPU, where it normally
   gets an IOMMU group of its own.
 
-**2. The host.** From the admin machine's checkout, in `gateway/`, hand the
-card over, reboot the host and check it:
+**2. The host.** From the Pi's `gateway/`, hand the card over:
+
+```bash
+make proxmox-host ARGS='--gpu auto'
+#   --gpu auto: the card at 0000:01:00, 10de:1b82.
+#   Restart it now, and check it once it is back? [Y/n]
+```
+
+The card goes to `vfio-pci` from the host's next boot, so the run offers the
+restart. It then waits for the host to answer on a new boot, and checks it
+(the gateway's docs/08-proxmox.md, section 6). From another machine's
+checkout, in `gateway/`, the same by hand waits for the host before its
+check:
 
 ```bash
 ssh root@<the Proxmox host> bash -s -- --gpu auto < scripts/proxmox-host.sh
-#   --gpu auto: the card at 0000:01:00, 10de:1b82.
 ssh root@<the Proxmox host> reboot
+#   once the host answers again, after a minute or more:
 ssh root@<the Proxmox host> bash -s -- --check < scripts/proxmox-host.sh
 ```
 

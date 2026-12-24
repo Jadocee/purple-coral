@@ -134,6 +134,45 @@ out="$(apply apps 10.0.2.15/31 alex --gateway 10.0.2.2 --dns 10.0.2.3)"; rc=$?
 expect "a /31: refused" has "${out}" "is no prefix for a LAN address"
 out="$(apply apps 10.0.2.15/24 alex --gateway 10.0.3.1 --dns 10.0.2.3)"; rc=$?
 expect "a default route outside the prefix: refused" has "${out}" "is outside 10.0.2.15/24"
+
+# vmbr0 as the host's ip shows it, from /fake/ip/addr and /fake/ip/route, and
+# any other question to the real ip.
+mkdir -p /fake/ip
+cat >/usr/local/sbin/ip <<'STUB'
+#!/bin/bash
+if [[ " $* " == *" dev vmbr0 "* ]]; then
+  case " $* " in
+    *" addr "*) cat /fake/ip/addr 2>/dev/null ;;
+    *" route "*) cat /fake/ip/route 2>/dev/null ;;
+  esac
+  exit 0
+fi
+for p in /usr/bin/ip /usr/sbin/ip; do [[ -x "${p}" ]] && exec "${p}" "$@"; done
+exit 127
+STUB
+chmod 0755 /usr/local/sbin/ip
+inet() { printf '5: vmbr0    inet %s scope global vmbr0\\       valid_lft forever preferred_lft forever\n' "$@"; }
+inet 10.0.2.99/32 10.0.2.20/24 >/fake/ip/addr
+out="$(apply apps 10.0.2.15 alex --gateway 10.0.2.2 --dns 10.0.2.3 --render /render-prefix --mac BC:24:11:AA:BB:C0)"; rc=$?
+expect "no prefix given, vmbr0 holding a /32 ahead of its LAN's /24: exit 0, the LAN's taken" bash -c '[[ $1 -eq 0 &&
+  "$(cat /render-prefix/network-config)" == *"10.0.2.15/24"* ]]' _ "${rc}"
+inet 10.0.2.20/32 >/fake/ip/addr
+printf '%s\n' "10.0.2.0/24 proto kernel scope link src 10.0.2.20" >/fake/ip/route
+out="$(apply apps 10.0.2.15 alex --gateway 10.0.2.2 --dns 10.0.2.3 --render /render-route --mac BC:24:11:AA:BB:C1)"; rc=$?
+expect "... vmbr0 holding a /32 alone, with the LAN's route: the route's prefix taken" bash -c '[[ $1 -eq 0 &&
+  "$(cat /render-route/network-config)" == *"10.0.2.15/24"* ]]' _ "${rc}"
+: >/fake/ip/route
+out="$(apply apps 10.0.2.15 alex --gateway 10.0.2.2 --dns 10.0.2.3)"; rc=$?
+expect "... a /32 alone, and no route: refused, naming what vmbr0 holds and the fix" bash -c '[[ $1 -eq 1 &&
+  "$2" == *"vmbr0 holds 10.0.2.20/32, and none of it is a LAN that holds 10.0.2.15"* && "$2" == *"10.0.2.15/24 on most home networks"* ]]' \
+  _ "${rc}" "${out}"
+inet 10.9.0.5/24 >/fake/ip/addr
+out="$(apply apps 10.0.2.15 alex --gateway 10.0.2.2 --dns 10.0.2.3)"; rc=$?
+expect "... vmbr0 on another network alone: refused" has "${out}" "vmbr0 holds 10.9.0.5/24, and none of it is a LAN that holds 10.0.2.15"
+: >/fake/ip/addr
+out="$(apply apps 10.0.2.15 alex --gateway 10.0.2.2 --dns 10.0.2.3)"; rc=$?
+expect "... vmbr0 with no address: refused" has "${out}" "vmbr0 has no IPv4 address here to take the prefix from"
+rm -f /usr/local/sbin/ip
 out="$(apply apps "${NET[@]}" alex --key "$(cat /keys/weak.pub)")"; rc=$?
 expect "an RSA key of 2048 bits: refused" has "${out}" "The policy takes no such key"
 cp /root/.ssh/authorized_keys /root/authorized_keys.kept
@@ -464,6 +503,13 @@ def qm(args):
         cmd, rest = "guest " + rest[0], rest[1:]
     if cmd == "disk" and rest and rest[0] == "resize":
         cmd, rest = "disk resize", rest[1:]
+    if cmd == "list" and not rest:
+        print("      VMID NAME                 STATUS     MEM(MB)    BOOTDISK(GB) PID       ")
+        for v in vmids():
+            conf, p = load(v), pid(v)
+            print("%10d %-20s %-10s %-10s %12s %-10s" % (v, conf.get("name", "VM%d" % v), "running" if p else "stopped",
+                                                        conf.get("memory", "2048"), "32.00", p or 0))
+        return
     if not rest or not rest[0].isdigit():
         die("400 not enough arguments")
     vmid, rest = int(rest[0]), rest[1:]
@@ -718,6 +764,11 @@ rm -f "${FAKE}/106.json"
 out="$(applyf media "${NET[@]}" alex --data-disk "${DISK}")"; rc=$?
 expect "a library disk that is not here: refused" has "${out}" "${DISK} is no disk here"
 mknod /dev/sdx b 8 240 && ln -sfn ../../sdx "${DISK}" || { echo "mknod could not make a disk's node: is the container given MKNOD?"; exit 2; }
+out="$(applyf media "${NET[@]}" alex --data-disk /dev/disk/by-id/sdx)"; rc=$?
+expect "a by-id name no disk has: refused, naming the host's whole disks by theirs" bash -c '[[ $1 -eq 1 &&
+  "$2" == *"/dev/disk/by-id/sdx is no disk here. The host'"'"'s whole disks, by those names:"* && "$2" == *"  $3 (/dev/sdx)"* ]]' _ "${rc}" "${out}" "${DISK}"
+out="$(applyf media "${NET[@]}" alex --data-disk /dev/sdx)"; rc=$?
+expect "... the kernel's name for one: refused, naming its by-id name" has "${out}" "/dev/sdx is ${DISK} there: give that."
 printf '%s\n' part >/fake/lsblk/TYPE
 out="$(applyf media "${NET[@]}" alex --data-disk "${DISK}")"; rc=$?
 expect "a partition behind the by-id name: refused" has "${out}" "${DISK} is /dev/sdx, which is no whole disk"
@@ -739,6 +790,38 @@ out="$(applyf media "${NET[@]}" alex --data-disk "${DISK}")"; rc=$?
 expect "a disk another VM has: refused" has "${out}" "VM 107 has ${DISK} already"
 rm -f "${FAKE}/107.json"
 expect "no VM made by any of them" test "$(pvesh get /cluster/resources --type vm --output-format json)" = "[]"
+
+# What scripts/vm-install.sh asks of the host before it asks the operator
+# anything: a VM with the disk, both cards, the disk and storage hdd.
+echo 1 >/fake/sys/bus/pci/devices/0000:04:00.0/boot_vga
+mknod /dev/sdy b 8 224 && ln -sfn ../../sdy /dev/disk/by-id/ata-TEST_HOST && ln -sfn ../../sdy /dev/disk/by-id/wwn-0xTEST
+ln -sfn ../../sdx /dev/disk/by-id/wwn-0xDATA
+mknod /dev/sdx1 b 8 241 && ln -sfn ../../sdx1 "${DISK}-part1"
+printf '{"name": "media", "scsi1": "%s,backup=0,iothread=1,size=20G", "net0": "virtio=BC:24:11:00:00:02,bridge=vmbr0,firewall=1"}\n' "${DISK}" >"${FAKE}/107.json"
+out="$(bash -s -- --survey <"${FS}" 2>&1)"; rc=$?
+expect "--survey: exit 0" test "${rc}" -eq 0
+expect "... the VM by its ID, name, state and MAC" has "${out}" "$(printf 'vm\t107\tmedia\tstopped\tBC:24:11:00:00:02')"
+expect "... each display card's first function, its maker, driver and whether it boots the host" bash -c '[[ "$1" == *"$2"* && "$1" == *"$3"* && "$1" == *"$4"* && "$1" != *0000:01:00.1* ]]' _ "${out}" \
+  "$(printf 'card\t0000:01:00.0\tNVIDIA\tvfio-pci\t0')" "$(printf 'card\t0000:03:00.0\tother\tnone\t0')" "$(printf 'card\t0000:04:00.0\tIntel\ti915\t1')"
+expect "... each whole disk once, by its first by-id name" bash -c '[[ "$(grep -c "/dev/sdx" <<<"$1")" == 1 && "$(grep -c "/dev/sdy" <<<"$1")" == 1 &&
+  "$1" == *"$2"* && "$1" == *"$3"* && "$1" != *wwn-0x* && "$1" != *-part1* ]]' _ "${out}" "$(printf 'disk\t%s\t/dev/sdx\t' "${DISK}")" "$(printf 'disk\t/dev/disk/by-id/ata-TEST_HOST\t/dev/sdy\t')"
+expect "... with the VM that has it" bash -c 'grep -q "^disk	[^	]*	/dev/sdx	.*	vm 107\$" <<<"$1" && grep -q "^disk	[^	]*	/dev/sdy	.*	free\$" <<<"$1"' _ "${out}"
+expect "... and storage hdd not there" has "${out}" "$(printf 'hdd\tno')"
+printf '{"name": "old", "scsi1": "/dev/gone/sdz,backup=0,size=20G", "net0": "virtio=BC:24:11:00:00:03,bridge=vmbr0,firewall=1"}\n' >"${FAKE}/108.json"
+out="$(bash -s -- --survey <"${FS}" 2>&1)"; rc=$?
+expect "--survey: a VM whose disk is gone from the host, its path resolving to nothing" bash -c '[[ $1 -eq 0 && "$2" == *"$3"* ]]' _ "${rc}" "${out}" \
+  "$(printf 'vm\t108\told\t')"
+rm -f "${FAKE}/107.json" "${FAKE}/108.json"
+printf '%s\n' "" /srv/old >/fake/lsblk/MOUNTPOINT
+out="$(bash -s -- --survey <"${FS}" 2>&1)"; rc=$?
+expect "--survey: a disk the host has mounted, the host's" bash -c 'grep -q "^disk.*	host\$" <<<"$1"' _ "${out}"
+disk_is
+: >"${FAKE}/hdd"
+out="$(bash -s -- --survey <"${FS}" 2>&1)"; rc=$?
+expect "--survey: a free disk, and storage hdd" bash -c '[[ "$1" == *"$2"* ]] && grep -q "^disk.*	free\$" <<<"$1"' _ "${out}" "$(printf 'hdd\tyes')"
+rm -f "${FAKE}/hdd"
+out="$(bash -s -- --survey media <"${FS}" 2>&1)"; rc=$?
+expect "--survey with more: the usage" bash -c '[[ $1 -ne 0 && "$2" == *"proxmox-vm.sh --survey"* ]]' _ "${rc}" "${out}"
 (( QUICK )) && finish
 
 section "5. refused on the host"

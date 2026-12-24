@@ -8,9 +8,10 @@
 #
 # The gateway's ALERT_URL goes ahead of the script on the same stdin, never
 # in argv, where any process on either machine could read it. From the Pi's
-# gateway/, make proxmox-host sends it so from .env, then has the Pi's ssh
-# take this host's post-quantum host key alone (scripts/proxmox-ssh.sh). From
-# another machine, read waits, showing nothing, for the URL and Enter:
+# gateway/, make proxmox-host sends it so from .env, with FROM_PI=1, then has
+# the Pi's ssh take this host's post-quantum host key alone and restarts the
+# host where a run says one is due (scripts/proxmox-ssh.sh). From another
+# machine, read waits, showing nothing, for the URL and Enter:
 #
 #   read -rs ALERT_URL
 #   { printf 'ALERT_URL=%q\n' "${ALERT_URL}"; cat gateway/scripts/proxmox-host.sh; } |
@@ -161,6 +162,10 @@ fi
 
 failed=0
 ok() { printf 'OK    %s\n' "$*"; }
+# The Pi's make proxmox-host restarts the host, waits for it and checks it.
+restart_hint() {
+  if [[ "${FROM_PI:-}" == 1 ]]; then echo "restart it with make proxmox-host REBOOT=1"; else echo "reboot the host"; fi
+}
 bad() { printf 'FAIL  %s\n' "$*"; failed=1; }
 note() { printf 'NOTE  %s\n' "$*"; }
 refuse() { printf '%s\n' "$@" "Nothing was changed." >&2; exit 1; }
@@ -797,7 +802,7 @@ gpu_check() {
   if [[ -z "${loose}" ]]; then
     ok "the card's functions are vfio-pci's, for the media VM: $(awk '{printf "%s%s", sep, $1; sep = ", "}' <<<"${devs}")"
   elif [[ -n "${boot}" ]] && (( written > boot )); then
-    bad "${VFIO_CONF} was written after this boot, so the card is not yet vfio-pci's (${loose}): reboot the host"
+    bad "${VFIO_CONF} was written after this boot, so the card is not yet vfio-pci's (${loose}): $(restart_hint)"
   else
     bad "a host driver claimed the card before vfio-pci (${loose}), though ${VFIO_CONF} hands it over (media/docs/01-proxmox.md section 3)"
   fi
@@ -806,7 +811,7 @@ gpu_check() {
   done <<<"${devs}"
   for token in "${need[@]}"; do
     [[ " $(cat "${PROC}/cmdline" 2>/dev/null) " == *" ${token} "* ]] ||
-      bad "the running kernel was not started with ${token}: run this script with --gpu, then reboot the host"
+      bad "the running kernel was not started with ${token}: run this script with --gpu, then $(restart_hint)"
   done
   [[ -n "$(ls -A "${SYS}/kernel/iommu_groups" 2>/dev/null)" ]] ||
     bad "the IOMMU is off, so the card cannot pass to the VM: turn it on in the firmware's setup"
@@ -1734,7 +1739,7 @@ if [[ "${mode}" == check ]]; then
     note "${#pending[@]} upgrades wait for apt-get dist-upgrade (docs/08-proxmox.md §6): $(printf '%s\n' "${pending[@]:0:8}" | paste -sd ',' | sed 's/,/, /g')${more}"
   fi
   k="$(kernel_waiting)"
-  [[ -z "${k}" ]] || note "kernel ${k} is installed and $(uname -r) runs: reboot the node when the guests can stop"
+  [[ -z "${k}" ]] || note "kernel ${k} is installed and $(uname -r) runs: when the guests can stop, $(restart_hint)"
   exit "${failed}"
 fi
 
@@ -1897,10 +1902,23 @@ if [[ -n "${slot}" ]]; then
   if (( boot )); then
     if [[ -s "${BOOT_UUIDS}" ]]; then quietly proxmox-boot-tool refresh; else quietly update-grub; fi
   fi
-  if (( initramfs || boot )); then
-    changed=1
-    echo "The ${card} card at ${slot} goes to vfio-pci from the host's next boot: reboot the host, then run"
-    echo "this script with --check, which says whether it did."
+  # Handed over by this run, or by an earlier one that no boot has followed:
+  # a card a driver took despite the files is --check's to name.
+  since="$(awk '/^btime / {print $2}' "${PROC}/stat" 2>/dev/null)"
+  due=$(( initramfs || boot ))
+  if (( ! due )) && [[ -n "${since}" ]] && (( $(stat -c %Y "${VFIO_CONF}" 2>/dev/null || echo 0) > since )) &&
+    awk '$2 != "vfio-pci" {f = 1} END {exit !f}' < <(vfio_devices); then
+    due=1
+  fi
+  if (( due )); then
+    (( ! (initramfs || boot) )) || changed=1
+    # The Pi's make proxmox-host offers the restart on this line's word.
+    if [[ "${FROM_PI:-}" == 1 ]]; then
+      echo "Restart due: the ${card} card at ${slot} goes to vfio-pci from the host's next boot."
+    else
+      echo "The ${card} card at ${slot} goes to vfio-pci from the host's next boot: reboot the host, then run"
+      echo "this script with --check, which says whether it did."
+    fi
     if (( ${#tokens[@]} > 1 )); then
       echo "The host boots on this card, so from then on its screen goes dark as its kernel starts. Reach it by"
       echo "its web UI or SSH from ADMIN_SUBNET (media/docs/01-proxmox.md section 3 gives the screen back for a boot)."
@@ -2039,7 +2057,9 @@ echo "The host keys, as a known_hosts file takes them after the host's name:"
 for k in "${PQ_KEY}" "${ED_KEY}"; do
   [[ -s "${k}.pub" ]] && printf '  %s\n' "$(cut -d' ' -f1,2 "${k}.pub")"
 done
-if pq_host_key; then
+# The Pi's make proxmox-host holds its own ssh to the first, so the steps by
+# hand are for another machine's.
+if pq_host_key && [[ "${FROM_PI:-}" != 1 ]]; then
   echo "For ssh to take the post-quantum one alone, add it to known_hosts first, then put this under the host's Host line in ~/.ssh/config:"
   echo "  HostKeyAlgorithms ${PQ_ALG}"
   echo "From the Pi's gateway/, make proxmox-host does both (docs/08-proxmox.md §6)."

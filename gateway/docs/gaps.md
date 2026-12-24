@@ -293,7 +293,7 @@ its Auto-enroll, have not been seen, nor a Pi rebooted with its WAN down. The
 first `make reload` on the Pi with the key set is the proof of the enrolment,
 and `make smoke` says whether the console accepted it.
 
-### 56. proxmox-vm.sh has not run on a Proxmox host
+### 56. proxmox-vm.sh and make proxmox-vm have not run on a Proxmox host
 
 `tests/proxmox-vm.sh` booted the script's own cloud-init files on the pinned
 image under QEMU, on Proxmox's q35 layout with OVMF and Secure Boot, and logged
@@ -304,6 +304,13 @@ with `import-from`, the cloud-init drive it builds from the snippets,
 card have not been seen taking these arguments. The first VM made on the host is
 the proof: the script ends with its host keys and passwords, or names what
 failed and leaves the VM to look into (docs/08-proxmox.md §10).
+
+`make proxmox-vm` adds the JSON `qm guest exec` prints, which its test's
+stand-in printed in the shape of QEMU's `guest-exec-status`, with `exitcode`
+and `out-data`, and a file written to `/etc/pve/firewall` over SSH
+(docs/records.md, the LAN VMs made and installed from the Pi). Its first run
+from the Pi proves them too: each VM installed, or the step it stopped at
+named.
 
 ### 57. proxmox-host.sh --firewall has not run on a Proxmox host
 

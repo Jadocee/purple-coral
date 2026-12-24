@@ -65,9 +65,10 @@ Each step is a section below, and each ends in a state the next one needs.
    `${ADMIN_SUBNET}` and the Pi alone (§8).
 9. Notifications, which step 6 has already set from `.env`'s `ALERT_URL`
    (§9), and the disks' warnings, which step 6 has set as well (§15).
-10. The guests, each from its own docs/01-proxmox.md (§10). The media VM's
-    card comes first, by `--gpu`, and the second HDD's pool before the apps
-    and personal VMs, by `--hdd` (§6).
+10. The LAN VMs, made and installed by `make proxmox-vm` from the Pi, which
+    the gateway's setup offers after the host's own step (§10). The second
+    HDD's pool comes first, by `--hdd` (§6), so the apps and personal VMs have
+    their data disks on it. The DMZ's VMs are made from their own docs.
 11. Verify (§11), then whole-VM backups (§12).
 12. Optionally, the quiet hours, in which the host sleeps while its guests are
     idle (§14).
@@ -400,8 +401,20 @@ passes, your account's ssh takes the host's post-quantum host key and no other
 
 `make proxmox-host CHECK=1` compares alone, exiting 1 on any difference, and
 notes whether your account is held. `ARGS` passes the script's options, as in
-`make proxmox-host ARGS='--gpu auto'`. A machine without the gateway's `.env`
-runs the script itself, with `bash -s -- --check` to compare:
+`make proxmox-host ARGS='--gpu auto'`. A run that needs the host restarted, as
+`--gpu` does, says a restart is due. `make proxmox-host` then names the guests
+running and asks on a terminal whether to restart the host now.
+`PROXMOX_RESTART=yes` in its environment restarts it without asking, and `no`
+passes over it. `make proxmox-host REBOOT=1` restarts the host at any time.
+After a restart, it waits up to 15 minutes for the host to answer on a new
+boot, then checks it as `CHECK=1` does. A restart by `ssh root@ reboot`
+returns at once, and a check run then is cut off as the host shuts down.
+
+When ssh fails before the script runs, `make proxmox-host` says why: a host
+that does not answer, one whose key your account refuses, or one that refuses
+your key ([failure-modes.md](failure-modes.md#the-proxmox-host)). A machine
+without the gateway's `.env` runs the script itself, with `bash -s -- --check`
+to compare:
 
 ```bash
 ssh root@${PROXMOX_HOST} bash -s < scripts/proxmox-host.sh
@@ -495,7 +508,7 @@ script in a container dressed as a fresh Proxmox VE 9 host, and
 `--check` also notes, without failing, the upgrades that wait and a kernel
 installed but not yet booted. With a card handed over, it fails one whose
 functions are not yet `vfio-pci`'s, or a kernel started without the options
-`--gpu` wrote: reboot the host after `--gpu`, then check. With the radios off,
+`--gpu` wrote, until the host restarts. With the radios off,
 it fails one that rfkill does not block. It fails a thin pool, `local-lvm` on
 the SSD or `hdd`, that is missing, or 90% full of data or of metadata, as a
 full pool fails every write of every guest disk on it, and notes one whose
@@ -733,10 +746,63 @@ whole system: two 16 GB modules, or two more 8 GB ones where the board has free
 slots. It gives the media VM back the 8 GiB its Tdarr and IPTV profiles want,
 gives the personal VM 4 GiB and leaves room for ZFS's mirror (§3).
 
+**Making and installing the LAN VMs from the Pi.** Once `make proxmox-host`
+passes (§6), from the Pi's `gateway/`:
+
+```bash
+make proxmox-vm                     # each VM not both on the host and in .env
+make proxmox-vm VM='apps personal'  # these alone, made before or not
+```
+
+The gateway's setup offers the first as its `vms` step, after the host's own
+(docs/01-install.md). Each runs `scripts/vm-install.sh`, which:
+
+1. Surveys the host by `proxmox-vm.sh --survey`, below: the VMs it holds, its
+   display cards and their drivers, its whole disks and its storage `hdd`.
+2. Asks for everything before it changes anything: the VMs, the operator's
+   account on them and each VM's address, §1's plan by default. Then the media
+   VM's card and library disk, Mullvad's account number, SearXNG's contact for
+   the apps VM, the Omada devices with `omada` in `APPS_PROFILES`, and the
+   Renovate VM's GitHub token. The number and the token are not shown as they
+   are typed, and are kept nowhere on the Pi. It says the plan back, and asks
+   to go ahead.
+3. Hands a card still on its own driver to `vfio-pci`, and restarts the host
+   for it as `make proxmox-host` does (§6).
+4. Makes each VM the host does not hold by `proxmox-vm.sh`, below. A VM the
+   host holds already is taken as it is.
+5. Holds this account's ssh to each VM's post-quantum host key, as
+   `make proxmox-host` holds it to the host's. It takes the key from the
+   build, or from the guest agent for a VM made before.
+6. Sets each VM's address in `.env`, with the Renovate VM's keys
+   (renovate/docs/02-install.md §5) and the media VM's Dozzle agent where
+   `MEDIA_PROFILES` has `logs`. Then `make reload`, so the Pi routes and answers
+   the VMs before they install.
+7. Clones the repository into each VM's `/opt/selfhost`, its directory and
+   `tools/` alone, on the Pi's branch. Pipes `make vm-env` into its
+   `make env-import`, then writes the operator's values into its `.env`.
+8. Runs its `make setup` over SSH. It answers sudo with the build's password,
+   on a prompt of its own, and Mullvad's question with the number. It answers
+   the firewall's `keep` and the question after it only once a fresh login
+   passes. sudo refusing the password leaves it to the operator to type.
+9. Writes Proxmox's firewall around it to `/etc/pve/firewall/<vmid>.fw`,
+   printed on the Pi by the VM directory's own `proxmox-firewall.sh`, never by
+   the VM (decisions.md). It keeps the file once a fresh login passes through
+   it, and puts back what was there otherwise.
+10. Runs its `make smoke`. For the media VM with its card, `make transcode`,
+    then sets **Start at boot**.
+
+It ends with each VM's address and MAC, for the router's reservation, the one
+step left by hand (docs/05-router.md §1). Then the passwords each build
+showed, and the Pi's `make smoke`. A step that fails stops its VM alone.
+`make proxmox-vm VM=<vm>` takes each step again, every one safe to repeat, and
+asks for the operator's password on a VM made before. `tests/vm-install.sh`
+runs it against a stand-in host and four stand-in VMs (records.md).
+
 **Making a LAN VM.** `scripts/proxmox-vm.sh` makes each of the four LAN VMs
-from nothing. Like `proxmox-host.sh` (§6) it travels over SSH from the admin
-machine's checkout and runs on the host as root. From the checkout's
-`gateway/`, for the apps VM:
+from nothing, and `make proxmox-vm` runs it for each VM it makes. Like
+`proxmox-host.sh` (§6) it travels over SSH from the admin machine's checkout
+and runs on the host as root. By hand, from the checkout's `gateway/`, for the
+apps VM:
 
 ```bash
 ssh root@${PROXMOX_HOST} bash -s -- apps ${VM_APPS_HOST} <you> --dns ${PI_LAN_IP} < scripts/proxmox-vm.sh
@@ -744,8 +810,11 @@ ssh root@${PROXMOX_HOST} bash -s -- apps ${VM_APPS_HOST} <you> --dns ${PI_LAN_IP
 
 The first argument names the VM, `media`, `apps`, `personal` or `renovate`,
 and so its size in the table above. The second is its address from §1, with
-vmbr0's prefix unless one is given. The third is the operator's account, any
-name but `root` and `debian`. The options:
+a prefix such as `/24` or without one. Without one, the VM takes the prefix
+of `vmbr0`'s own address on the network that holds the VM's, or of the
+kernel's route there. A `/31` or `/32` on `vmbr0` holds no LAN, so it is
+passed over. The third is the operator's account, any name but `root` and
+`debian`. The options:
 
 - `--dns <ip>` is the VM's `DNS_SERVERS`: `${PI_LAN_IP}`, or `${DNS_VIP}` with
   failover on. Without it, the host's own first resolver.
@@ -764,13 +833,19 @@ name but `root` and `debian`. The options:
 - `--data-disk /dev/disk/by-id/<disk>` gives the media VM its library disk,
   whole, by a name that stays the same from boot to boot. It refuses a
   partition, a disk the host has mounted, holds open or takes up at boot as
-  an LVM, ZFS, RAID or swap member, and a disk another VM has.
+  an LVM, ZFS, RAID or swap member, and a disk another VM has. Given a name
+  no disk has, it lists the host's whole disks by their names there, with
+  each one's size and model, and marks those the host holds itself.
 - `--hdd <GiB>` sizes the apps or personal VM's data disk on storage `hdd`,
   64 GiB by default wherever the host has the storage, and `--hdd 0` gives
   none. It refuses a size where the host has no storage `hdd`, and a new
   disk where the storage still holds one an earlier VM of the same ID left.
   `--hdd keep`, with that ID as `--vmid`, attaches the kept disk as it is,
   the archives on it, to a VM made again without a dump (§12).
+- `--survey`, alone, prints what `make proxmox-vm` asks about and changes
+  nothing: each VM's ID, name, state and MAC, each display card's maker,
+  driver and boot flag, each whole disk with what holds it, and whether the
+  host has storage `hdd`.
 
 It:
 
@@ -807,8 +882,9 @@ It:
 It ends by printing the VM's host keys as `known_hosts` takes them, then two
 passwords, shown this once: the operator's, which sudo asks for, and root's,
 which opens the VM's Console alone, the way back in should sudo or SSH ever
-fail. Keep both in the password manager. Then log in as the operator, clone
-the repository and follow the VM's docs/02-install.md. Once it runs, its
+fail. Keep both in the password manager. Then `make proxmox-vm VM=<vm>`
+installs it, as above. By hand instead, log in as the operator, clone the
+repository and follow the VM's docs/02-install.md. Once it runs, its
 `make proxmox-firewall` prints Proxmox's firewall around it, for
 `/etc/pve/firewall/<vmid>.fw`, which needs §8 here. What the gateway expects of
 each VM is in docs/04-services.md.
@@ -816,12 +892,13 @@ each VM is in docs/04-services.md.
 **The media VM** is made with `--gpu` and `--data-disk` once
 `proxmox-host.sh --check` passes with the card handed over (§6), and its
 setup's `storage` and `gpu` steps make the disk and the card ready inside it
-(media/docs/01-proxmox.md §2 and §3). One step stays by hand: **Options >
-Start at boot**, which the script leaves off for this VM alone, or
+(media/docs/01-proxmox.md §2 and §3). `proxmox-vm.sh` leaves **Start at
+boot** off for this VM alone, and `make proxmox-vm` sets it once
+`make transcode` passes there. By hand, it is **Options > Start at boot**, or
 `qm set <vmid> --onboot 1`. Set it only once the host has come back from a
-reboot with the card on `vfio-pci`, `nvidia-smi` names the card in the VM
-and `make transcode` passes there. Set to start sooner, a VM that hangs the
-host as it takes the card hangs it at every boot.
+reboot with the card on `vfio-pci`, `nvidia-smi` names the card in the VM and
+`make transcode` passes there. Set to start sooner, a VM that hangs the host
+as it takes the card hangs it at every boot.
 
 **When the first boot fails**, the script stops and leaves the VM as it is, to
 look into from its Console, and prints how to remove it. A first boot that
@@ -994,9 +1071,9 @@ VM's `docs/records.md`: that is the number a lost SSD will cost.
 2. Add the `vmbackup` storage again, as above: the same NAS share, or the
    same USB disk, with `--is_mountpoint yes`.
 3. Before the media VM, hand the card to `vfio-pci` again:
-   `proxmox-host.sh --gpu auto` (§6), a reboot, then `--check`. Its dump
-   keeps `hostpci0`, which would fail on a host that does not yet give the
-   card up.
+   `make proxmox-host ARGS='--gpu auto'` (§6), with the restart it offers.
+   Its dump keeps `hostpci0`, which would fail on a host that does not yet
+   give the card up.
 4. Restore each VM to its own ID, from its newest dump:
 
    ```bash
@@ -1063,22 +1140,26 @@ later needs nothing changed there: its routes find their providers waiting.
 **Adding the host later**, once §1 to §12 have it running:
 
 1. Set `PROXMOX_HOST` in the gateway's `.env`, if §6 has not.
-2. For each service VM, once its own `docs/02-install.md` has it running, set
-   its address, `VM_MEDIA_HOST`, `VM_APPS_HOST` or `VM_PERSONAL_HOST`, as its
-   own `.env` has it. Copy its `COMPOSE_PROFILES` as `MEDIA_PROFILES`,
-   `APPS_PROFILES` or `PERSONAL_PROFILES`. The media VM's Dozzle agent, under
-   its `logs` profile, is named in `DOZZLE_REMOTE_AGENTS` too
-   (docs/03-security.md, "Dozzle's agents").
-3. For each of the DMZ's hosts, once it runs on VLAN `${DMZ_VLAN_ID}`, set
-   `DMZ_WEB_HOST` or `DMZ_API_HOST`. For the Renovate VM, set
+2. `make proxmox-vm` (§10). It makes and installs the LAN VMs, sets each one's
+   address in `.env` with what goes with it, and runs `make reload` and
+   `make smoke` itself. Each VM's profiles are this `.env`'s `MEDIA_PROFILES`,
+   `APPS_PROFILES` and `PERSONAL_PROFILES`.
+3. For a VM installed by hand instead, once its own `docs/02-install.md` has
+   it running, set its address, `VM_MEDIA_HOST`, `VM_APPS_HOST` or
+   `VM_PERSONAL_HOST`, as its own `.env` has it. Copy its `COMPOSE_PROFILES`
+   as `MEDIA_PROFILES`, `APPS_PROFILES` or `PERSONAL_PROFILES`. The media VM's
+   Dozzle agent, under its `logs` profile, is named in `DOZZLE_REMOTE_AGENTS`
+   too (docs/03-security.md, "Dozzle's agents"). For the Renovate VM, set
    `VM_RENOVATE_HOST`, and for its dashboard tiles its host key and this Pi's
    key (renovate/docs/02-install.md §5).
-4. `make validate`, which now compares each VM's directory, then
-   `make reload`. Its firewall step loads the new `vm_hosts` and asks for
-   `keep` within 120 seconds. Its stack step renders the new routes, which
-   Traefik reads at once, and recreates Homepage for its new tiles. Its
-   monitors step adds the new groups and monitors.
-5. `make smoke`.
+4. For each of the DMZ's hosts, once it runs on VLAN `${DMZ_VLAN_ID}`, set
+   `DMZ_WEB_HOST` or `DMZ_API_HOST`.
+5. After step 3 or 4, `make validate`, which now compares each VM's
+   directory, then `make reload`. Its firewall step loads the new `vm_hosts`
+   and asks for `keep` within 120 seconds. Its stack step renders the new
+   routes, which Traefik reads at once, and recreates Homepage for its new
+   tiles. Its monitors step adds the new groups and monitors.
+6. `make smoke`.
 
 Each address can be set alone and in any order, a VM at a time. Emptied
 again, what names it goes at the next `make reload`, its monitors removed

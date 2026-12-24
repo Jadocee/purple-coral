@@ -7875,6 +7875,63 @@ hold that no login proves could lock the account out unseen. A reinstalled
 host offers no post-quantum key until its script runs again, so the held
 account is refused, as an impostor is (docs/failure-modes.md).
 
+### The Pi restarts the Proxmox host on a new boot ID, and asks first (2026-12-24)
+
+A run of the host's script that needs a restart, as `--gpu` does, prints
+`Restart due:` when the Pi sends it. `make proxmox-host` then asks on a
+terminal, naming the guests running, and restarts the host where the operator
+agrees. It reads `/proc/sys/kernel/random/boot_id` before the restart, waits
+until the host answers with another, then runs the check
+(docs/08-proxmox.md §6).
+
+**Why.**
+
+- **A restart stops every guest.** So it is asked, never assumed: off a
+  terminal, only `PROXMOX_RESTART=yes` restarts the host.
+- **`ssh root@ reboot` returns at once.** A check run straight after it is cut
+  off as the host shuts down, with the card's line unread (records.md).
+- **The boot ID proves the boot.** A host still shutting down answers ping and
+  even SSH for a moment. Another boot ID can only come from a new boot.
+
+**What a naive change would break.** Waiting for ping or an SSH answer alone
+can take the old boot for the new one, and check a host on its way down.
+Restarting off a terminal by default would stop the guests of a run meant only
+to change a setting.
+
+### The Pi makes and installs the LAN VMs, and writes their host firewall (2026-12-24)
+
+`make proxmox-vm`, which the gateway's setup offers as its `vms` step, makes
+each LAN VM with `proxmox-vm.sh` and installs it from the Pi: the checkout,
+`.env`, `make setup`, Proxmox's firewall around it and `make smoke`. It asks
+for everything first, then runs unattended, answering each VM's questions over
+SSH (docs/08-proxmox.md §10).
+
+**Why.**
+
+- **The Pi holds nearly every value.** `make vm-env` carries the shared ones,
+  and the operator's own, Mullvad's number, SearXNG's contact, the Omada
+  devices and Renovate's token, are asked once before anything changes. A
+  build of an hour then needs nobody watching.
+- **An answer is given only when it is true.** sudo is answered on a prompt
+  the run makes up for the purpose, so no other question gets the password.
+  `keep` and the question after a fresh login are answered only once a fresh
+  login from the Pi passes, the check the operator would make.
+- **The host's firewall is rendered on the Pi.** It is the one control a VM's
+  root cannot reach. Asked for the file, a compromised VM could widen its own
+  limits through the Pi on any run after the first. So the Pi runs the VM
+  directory's own printer from its full clone, with the values it sends the
+  VM and placeholders for the secrets only the VM holds, which no rule reads.
+- **Secrets stay off command lines and disks.** Mullvad's number and the token
+  travel on ssh's input or a terminal, and the run never prints them.
+
+**What a naive change would break.** Answering sudo on its default prompt can
+type the password into whatever asks for one. Writing the VM's own
+`make proxmox-firewall` output to the host lets the VM set its own limits.
+Answering `keep` without a fresh login keeps a firewall that may have locked
+the operator out. Taking a VM's host key from `ssh-keyscan` trusts whoever
+answers at the address: it comes from the build's output, or the guest agent,
+over the host's session the Pi already holds.
+
 ### Every guest on `vmbr0` but the DMZ's takes VLAN tag 1 (2026-10-07)
 
 Every guest on `vmbr0` but the DMZ's takes VLAN tag 1, never no tag.
