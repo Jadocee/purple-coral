@@ -1265,6 +1265,46 @@ were set, with `ADGUARD_BLOCK=ps5_updates`, and the operator's own rules held
   (docs/decisions.md, The Quest is refused Meta's shared CDN), on the Pi, or
   through the standby sync.
 
+### Steam's and Meta's names under the lists (2026-12-24)
+
+AdGuard Home v1.0.3 at its pinned digest, with the 20 lists of `filters.tsv` and
+the lists of the `tiktok`, `dating`, `gambling` and `adult` topics, as
+downloaded that day, loaded as local files: 2,324,391 rules. Its upstream was a
+DNS stub that answered every name with a test address. `QUEST_HOST` was set,
+with `ADGUARD_BLOCK=delivery,ps5_updates`.
+
+- Before any rule of the estate's, `check_host` found none of 38 of Steam's,
+  Valve's and Meta's names refused the household: `steampowered.com`,
+  `steamcommunity.com`, `steamstatic.com`, `steamcontent.com`,
+  `steamserver.net`, `valvesoftware.com`, Steam's Akamai names,
+  `graph.oculus.com` and `securecdn.oculus.com` among them. `ad.doubleclick.net`
+  was refused, so the lists were in force.
+- `adguard-filters.sh --rules` then wrote the topics' block and the Quest's, and
+  reported `steampowered.com` resolving beside Facebook's, Reddit's and X's
+  names. From the headset's address `check_host` found none of the 38 refused,
+  and the two names the Quest keeps were answered by its block's exceptions.
+  `--check` passed.
+- On the wire, busybox `nslookup` from a container at the household's address
+  and one at the headset's got the stub's answer for `steampowered.com`,
+  `store.steampowered.com`, `steamcommunity.com`, `cdn.steamstatic.com`,
+  `cache1.steamcontent.com`, a name under `steamserver.net`,
+  `valvesoftware.com`, `steamcdn-a.akamaihd.net`, `graph.oculus.com`,
+  `securecdn.oculus.com` and `oculus.xx.fbcdn.net`. Both got `0.0.0.0` for
+  `doordash.com`, and the headset alone for `static.xx.fbcdn.net`.
+- `ADGUARD_BLOCK` naming `steam` set the service, and the run proved
+  `steampowered.com` refused, as it did with `gaming`, whose 22 services include
+  Steam's. Named, `twitter` was proved refused at `x.com`, with
+  `steampowered.com` still resolving. Until this change the run proved a named
+  `steam` at `csgo.wmsj.cn`, its catalogue's first name. It now proves a kept
+  service, once named, at the name it otherwise proves open.
+- A rule of the operator's own, `||steampowered.com^`, failed `--rules` and
+  `--check` once AdGuard had applied it, each naming the rule. Taken out, both
+  passed.
+- `make validate` noted a `QUEST_HOST` on `IOT_SUBNET`, naming the decision, and
+  said nothing of one on `LAN_SUBNET`.
+- Not run: AdGuard fetching the lists from their hosts itself, the Pi, or any
+  stream (docs/gaps.md, 60).
+
 ### The media VM's rules (2026-12-23)
 
 AdGuard Home v1.0.3 at its pinned digest, holding the default set's twenty

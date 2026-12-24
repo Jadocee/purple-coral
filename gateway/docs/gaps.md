@@ -5,7 +5,7 @@ The gaps still open on the Pi. Each keeps its number, so a reference such as
 and what closed it is described where it now lives: a decision in
 docs/decisions.md, a check in the scripts or a run in docs/records.md. The
 closed gaps are in this page's history up to commit 6e0eafe. A new gap takes the
-next number, 60.
+next number, 61.
 
 ### 2. IPv6 can come back on at the router unseen
 
@@ -343,3 +343,17 @@ by email, and the email aliases' routing and sending). Not run:
 
 `make test-mail` arriving, then a member's own reset from the sign-in page, on
 the LAN and away from home over WireGuard, is the proof.
+
+### 60. Steam Link to the Quest is set out, not streamed
+
+docs/11-vr-streaming.md sets the stream out from Valve's FAQs and Australia's
+radio rules, and no stream has run here (docs/decisions.md, Steam Link streams
+within the LAN). Not run:
+
+- any computer here streaming to the headset, over Wi-Fi or USB
+- the access point's radio as §2 of that page sets it, on either access point
+- the EAP723's channel list, so whether it offers 149 to 161 in Australia
+- the Steam Machine's stream, under Valve's experimental Linux support
+
+That page's §7, run from each computer, is the proof, with the result in
+docs/records.md.

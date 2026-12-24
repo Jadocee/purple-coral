@@ -9872,6 +9872,9 @@ if (( rules_written == 1 )); then
     kept="$(awk -v s="\$client=${QUEST_HOST},important" 'substr($0, 1, 4) == "@@||" && substr($0, length($0) - length(s) + 1) == s' <<<"${vacuum_rules}" | grep -c .)"
     if [[ "${refused}" == 1 ]]; then quest_said="name of quest.txt and those under it"; else quest_said="names of quest.txt and those under them"; fi
     pass "the Quest's rules are written for QUEST_HOST ${QUEST_HOST}, a host of ${placed#OK } and none of the estate's own, which refuse it the ${refused} ${quest_said}, but for the ${kept} it keeps, whatever the household's lists say"
+    if [[ "${placed#OK }" == IOT_SUBNET ]]; then
+      note "the Quest is on the IoT network, where Steam Link finds no computer to stream from: docs/decisions.md, Steam Link streams within the LAN"
+    fi
   else
     while IFS= read -r line; do
       [[ -n "${line}" ]] && bad "${line#FAIL }"

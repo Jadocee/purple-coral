@@ -1648,10 +1648,10 @@ make pg-upgrade DROP_OLD=1
    beside them, such as `roblox`. The first four topics block their services in
    AdGuard's catalogue and add a list for the names the catalogue misses.
    `delivery`, the food delivery services, and `ps5_updates`, the PlayStation
-   5's system updates, refuse the names in their own files. Facebook, Reddit
-   and X stay open unless named. Change the line and run `make reload`. The
-   page's services follow the line, so a service ticked there is unticked at
-   the next reload, while its schedule stays yours (docs/decisions.md, The
+   5's system updates, refuse the names in their own files. Facebook, Reddit,
+   X and Steam stay open unless named. Change the line and run `make reload`.
+   The page's services follow the line, so a service ticked there is unticked
+   at the next reload, while its schedule stays yours (docs/decisions.md, The
    household's blocked topics follow `.env`).
 
    The Meta Quest's system updates come from the CDN Facebook shares, so no

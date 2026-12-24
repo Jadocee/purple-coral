@@ -366,6 +366,17 @@ are AGENTS.md's, and a decision is cited by its title in
 | The Meta Quest installs a system update while `QUEST_HOST` is set | The update came through a name the block keeps or does not refuse, the headset asked another resolver, or its address is no longer `QUEST_HOST`. Search AdGuard's Query Log for the address around the update. No query from it means the reservation moved or the router hands out another resolver ([05-router.md](05-router.md) §2). A name outside `fbcdn.net` that serves updates alone goes in `quest.txt`, then `make reload`. A kept name cannot be refused without the store's downloads |
 | The Roborock app cannot pair the vacuum | Band steering, a hidden SSID, WPA3 alone, unusual characters in the name or passphrase, or no 2.4 GHz radio under that name (docs/09-iot.md §8) |
 
+## Streaming to the Quest
+
+| Symptom | Cause and fix |
+|---|---|
+| Steam Link on the Quest lists no computer | The headset and the computer are not on one network, or something between them refuses the stream. Check the headset is on the household SSID, with an address in `${LAN_SUBNET}` (docs/11-vr-streaming.md §5). Then check Remote Play, Windows' Private profile and the firewall's ports (§4), client isolation on the access point (§2) and Port Isolation on the computer's switch port (§3) |
+| Steam Link's Wi-Fi indicator shows an exclamation mark | The headset joined on 2.4 GHz. Set Band Steering as docs/11-vr-streaming.md §2 gives, or bring the headset nearer the access point. A 5 GHz SSID of its own is the fallback (§2) |
+| The stream stutters, smears or drops for a moment, then recovers | The radio, most likely. In order: the computer on Wi-Fi rather than its cable or a link below a gigabit (docs/11-vr-streaming.md §3), a second access point or mesh node on the household SSID, a neighbour on the channel, Battery Saver on (§5), Steam Link's bandwidth off `Auto` (§4) or a download or another stream at the same time |
+| The stream stops, and the access point comes back on another channel or at a narrower width | The radio is on a DFS channel and heard radar, or WLAN Optimization moved it. Fix it on 36 or 149 at 80 MHz, and turn WLAN Optimization's schedule off (docs/11-vr-streaming.md §2) |
+| Steam Link will not install, or asks for newer system software | The headset's system is older than v74, and `QUEST_HOST` refuses it updates. Empty `QUEST_HOST`, run `make reload` and update the headset, then set it again and reload (docs/11-vr-streaming.md §5) |
+| Steam goes offline on the computers, or the Steam Machine's store will not load, at home alone | `ADGUARD_BLOCK` names `steam` or `gaming`: take it out and run `make reload`. Otherwise a list refuses one of Steam's names. `make smoke` fails naming `steampowered.com` when it is that one, and AdGuard's Query Log, searched for the computer's address, names the rule for any other. Add an exception for the name to Custom filtering rules, outside the blocks |
+
 ## Squid
 
 | Symptom | Cause and fix |

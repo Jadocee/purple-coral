@@ -267,7 +267,8 @@ also powers it. Neither the injector nor the adapter comes in the box, and an
 | Work SSID | its own name, such as `home-work`, broadcast, on VLAN 40 | not the household's, and not the IoT network's |
 | Work SSID's bands | 5 GHz, with 2.4 GHz under the same name for range | conferencing wants the 5 GHz band's capacity, and work devices handle band steering |
 | Work SSID's security | WPA3-Personal, or WPA2/WPA3 where a device needs WPA2. A long random passphrase, the work network's alone | a device that learns it gains the internet and nothing else |
-| SSID isolation | on for the work SSID | two work devices, perhaps two employers', have no reason to reach each other |
+| SSID isolation | on for the work SSID, off for the household's | two work devices, perhaps two employers', have no reason to reach each other. Steam Link needs it off on the household's ([11-vr-streaming.md](11-vr-streaming.md) §2) |
+| 5 GHz radio | as [11-vr-streaming.md](11-vr-streaming.md) §2 sets it | the Quest streams SteamVR over it from the household's computers |
 | Household SSID | VLAN off, so untagged on VLAN 1. A new passphrase | moving the household onto it is the rotation §9 and 09-iot.md §11 ask for |
 | Guest Network | off on every SSID | Omada's guest mode blocks every private address. The boundary here is the router's rules, not a checkbox |
 | Firmware | current, pushed by the controller once checked against TP-Link's advisories | the controller holds both networks' settings, behind the gateway's `chain-admin` |
@@ -519,7 +520,7 @@ before.
 | The segment's DHCP hands out `${DNS_VIP}` alone | the Work network's DHCP | an adoption: controllers default to the gateway |
 | `WORK_SUBNET` the same in the Pi's and the standby's `.env`, and AdGuard's rules and client as `.env` and `work.txt` give them | `make validate` on both hosts, `make smoke` on the Pi | a change to the segment's range, a name added to `work.txt`, a restore of AdGuard |
 | IPv6 off on the segment | the Work network | as for the LAN, 05-router.md §10 |
-| The EAP723's work SSID on VLAN 40 with SSID isolation on, its household SSID untagged, Guest Network off on both, Cloud Access off | the Omada controller | each firmware update, re-adoption or restore of the controller: §10's first block, once per SSID |
+| The EAP723's work SSID on VLAN 40 with SSID isolation on, its household SSID untagged with isolation off, Guest Network off on both, Cloud Access off, and the radio as [11-vr-streaming.md](11-vr-streaming.md) §2 sets it | the Omada controller | each firmware update, re-adoption or restore of the controller: §10's first block, once per SSID |
 | The `WORK` labels match the ports | the switch, the docks and both ends of the uplink's cable | any recabling |
 | The household passphrase has changed since the last work device left the LAN | the EAP723's household SSID | once, and again if a work device ever goes back |
 
