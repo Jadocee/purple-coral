@@ -77,12 +77,18 @@ chmod 0755 /usr/sbin/policy-rc.d
 apt-get update -qq >/dev/null 2>&1 || { echo "apt-get update failed: is Debian's archive reachable?"; exit 2; }
 apt-get install -y -qq --no-install-recommends openssh-server openssh-client make python3 >/dev/null 2>&1 ||
   { echo "apt-get could not install trixie's OpenSSH, make and Python"; exit 2; }
-# ssh.service as systemd would run it, for the script's reload.
+# ssh.service as systemd would run it, for the script's reload, and a restart
+# as the Pi sees one: sshd gone, then back on a new boot ID, which
+# /run/fake-boot-id stands for. With /run/no-return, it stays gone.
 cat >/usr/local/sbin/systemctl <<'STUB'
 #!/bin/bash
 p="$(cat /run/sshd.pid 2>/dev/null)"
 case "$1" in
   reload) [[ -n "${p}" ]] && kill -HUP "${p}" && sleep 2 ;;
+  reboot)
+    [[ ! -e /run/refuse-reboot ]] || { echo 'Call to Reboot failed: Operation inhibited by "selfhost-quiet"'; exit 1; }
+    setsid bash -c 'sleep 1; [[ -n "$1" ]] && kill "$1"; [[ -e /run/no-return ]] && exit 0
+      sleep 3; cat /proc/sys/kernel/random/uuid >/run/fake-boot-id; /usr/sbin/sshd' _ "${p}" </dev/null >/dev/null 2>&1 & ;;
   *) echo "systemctl $*: not in this test" >&2; exit 1 ;;
 esac
 STUB
@@ -301,6 +307,9 @@ remote() {
   timeout 120 ssh -p 22423 -i /keys/admin -o IdentitiesOnly=yes -o BatchMode=yes -o UserKnownHostsFile=/tmp/known_hosts \
     -o StrictHostKeyChecking=yes root@127.0.0.1 bash -s "$@" 2>&1
 }
+out="$(remote <"${S}")"; rc=$?
+expect "ssh root@ bash -s: exit 0, with the steps by hand that hold ssh to the post-quantum key" bash -c '[[ $1 -eq 0 &&
+  "$2" == *"  HostKeyAlgorithms ssh-mldsa44-ed25519"* && "$2" == *"From the Pi'"'"'s gateway/, make proxmox-host does both"* ]]' _ "${rc}" "${out}"
 out="$(remote -- --check <"${S}")"; rc=$?
 expect "ssh root@ bash -s -- --check: exit 0" test "${rc}" -eq 0
 expect "... every check run" has "${out}" "OK    SSH holds the estate's policy (sshd -T)"
@@ -356,7 +365,8 @@ own_config="$(cat "${OH}/.ssh/config")"
 out="$(pi)"; rc=$?
 expect "make proxmox-host: exit 0" test "${rc}" -eq 0
 expect "... the script run on the host, with nothing to change" has "${out}" "Nothing to change"
-expect "... the hint without the caret" grep -qx '  HostKeyAlgorithms ssh-mldsa44-ed25519' <<<"${out}"
+expect "... the host's keys shown, and none of the steps by hand the run takes itself" bash -c '[[ "$1" == *"  ssh-mldsa44-ed25519 "* &&
+  "$1" != *"For ssh to take the post-quantum one alone"* && "$1" != *"make proxmox-host does both"* ]]' _ "${out}"
 expect "... the account held, saying so" has "${out}" "This account's ssh now takes 127.0.0.1's post-quantum host key alone"
 expect "... the key the run printed in known_hosts once" test "$(pq_line)" -eq 1
 expect "... hashed, as Debian's ssh hashes" bash -c 'ssh-keygen -F "[127.0.0.1]:22423" -f "$1" | grep -q "^|1|.* ssh-mldsa44-ed25519 "' _ "${OH}/.ssh/known_hosts"
@@ -406,6 +416,7 @@ out="$(as_op ssh -n -o BatchMode=yes root@127.0.0.1 true)"
 expect "a host offering Ed25519 alone: op refuses it" has "${out}" "no matching host key type found. Their offer: ssh-ed25519"
 out="$(pi)"; rc=$?
 expect "... and make proxmox-host stops at ssh, naming the hold" bash -c '[[ $1 -eq 255 &&
+  "$2" == *"root@127.0.0.1 offers a host key this account does not take"* &&
   "$2" == *"this account refuses it unless it offers its post-quantum host key, which a reinstalled host lacks"* ]]' _ "${rc}" "${out}"
 { printf '[127.0.0.1]:22423 %s\n' "$(cut -d' ' -f1,2 /etc/ssh/ssh_host_mldsa44_ed25519_key.pub)"
   printf '[127.0.0.1]:22423 %s\n' "$(cut -d' ' -f1,2 /etc/ssh/ssh_host_ed25519_key.pub)"; } >/tmp/both_known
@@ -471,10 +482,8 @@ out="$(pi)"; rc=$?
 expect "PROXMOX_HOST empty: exit 1, saying so" bash -c '[[ $1 -eq 1 && "$2" == *"PROXMOX_HOST is empty in .env"* ]]' _ "${rc}" "${out}"
 mv "${G}/.env.off" "${G}/.env"
 
-# The gateway's setup: the env step asks for PROXMOX_HOST beside the
-# operator's values, and the last step offers the host its own setup, each
-# on a terminal alone. script gives a run one, fed the answers given, and
-# timeout ends a run left waiting for another.
+# script gives a run a terminal, fed the answers given, and timeout ends a
+# run left waiting for another.
 on_tty() {
   local answers="$1" o r
   shift
@@ -482,6 +491,76 @@ on_tty() {
   printf '%s\n' "${o//$'\r'/}"
   return "${r}"
 }
+
+# A run that says a restart is due, as one handing the card over does: the
+# host restarted where the operator says so, waited for until it answers on
+# a new boot, then checked. The boot ID is /run/fake-boot-id's here, which
+# the stand-in systemctl renews.
+cat /proc/sys/kernel/random/uuid >/run/fake-boot-id
+sed -i 's#^BOOT_ID=.*#BOOT_ID=/run/fake-boot-id#' "${G}/scripts/proxmox-ssh.sh"
+sed -i 's#^(( changed )) || echo "Nothing to change: the host is as this script leaves it."$#&\n[[ "${FROM_PI:-}" != 1 ]] || echo "Restart due: the test'"'"'s card goes to vfio-pci from the host'"'"'s next boot."#' \
+  "${G}/scripts/proxmox-host.sh"
+boot() { cat /run/fake-boot-id; }
+b="$(boot)"
+out="$(pi)"; rc=$?
+expect "a run that says a restart is due, off a terminal: exit 0, the host left running, naming REBOOT=1" bash -c '[[ $1 -eq 0 &&
+  "$2" == *"Restart due: the test'"'"'s card"* && "$2" == *"make proxmox-host REBOOT=1 restarts the host, waits for it and checks it."* &&
+  "$3" == "$4" ]]' _ "${rc}" "${out}" "${b}" "$(boot)"
+out="$(on_tty 'n\n' make -s --no-print-directory proxmox-host)"; rc=$?
+expect "... on a terminal, answered n: asked, exit 0, the host left running" bash -c '[[ $1 -eq 0 &&
+  "$2" == *"The host restarts for this: the test'"'"'s card goes to vfio-pci"* && "$2" == *"Restart it now, and check it once it is back? [Y/n]"* &&
+  "$3" == "$4" ]]' _ "${rc}" "${out}" "${b}" "$(boot)"
+out="$(on_tty '\n' make -s --no-print-directory proxmox-host)"; rc=$?
+expect "... answered with Enter: exit 0, restarted, waited for on a new boot, then checked" bash -c '[[ $1 -eq 0 &&
+  "$2" == *"Restarting 127.0.0.1."* && "$2" == *"127.0.0.1 answers again, on a new boot"* &&
+  "$2" == *"OK    SSH holds the estate'"'"'s policy (sshd -T)"* && "$3" != "$4" ]]' _ "${rc}" "${out}" "${b}" "$(boot)"
+b="$(boot)"
+out="$(pi_env PROXMOX_RESTART=yes --)"; rc=$?
+expect "... PROXMOX_RESTART=yes off a terminal: restarted without a question, then checked" bash -c '[[ $1 -eq 0 &&
+  "$2" != *"[Y/n]"* && "$2" == *"answers again, on a new boot"* && "$2" == *"OK    SSH holds"* && "$3" != "$4" ]]' _ "${rc}" "${out}" "${b}" "$(boot)"
+cp -p /tree/gateway/scripts/proxmox-host.sh "${G}/scripts/proxmox-host.sh"
+b="$(boot)"
+out="$(pi REBOOT=1)"; rc=$?
+expect "REBOOT=1: exit 0, restarted with no run, then checked" bash -c '[[ $1 -eq 0 && "$2" != *"Nothing to change"* &&
+  "$2" == *"answers again, on a new boot"* && "$2" == *"OK    SSH holds"* && "$3" != "$4" ]]' _ "${rc}" "${out}" "${b}" "$(boot)"
+b="$(boot)"
+out="$(pi_env REBOOT=1 -- CHECK=1)"; rc=$?
+expect "... REBOOT=1 from the environment, not the command line: no restart" bash -c '[[ $1 -eq 0 && "$2" != *"Restarting"* && "$3" == "$4" ]]' _ "${rc}" "${out}" "${b}" "$(boot)"
+out="$(pi REBOOT=1 ARGS=--check)"; rc=$?
+expect "... REBOOT=1 with ARGS: exit 2, saying it takes no other option" bash -c '[[ $1 -eq 2 && "$2" == *"--reboot, REBOOT=1, takes no other option"* ]]' _ "${rc}" "${out}"
+touch /run/refuse-reboot
+b="$(boot)"
+out="$(pi REBOOT=1)"; rc=$?
+expect "... a restart the host refuses: exit 1 at once, with systemctl's words" bash -c '[[ $1 -eq 1 &&
+  "$2" == *"root@127.0.0.1 refused the restart, so it runs as it was. systemctl said:"* && "$2" == *"Operation inhibited"* &&
+  "$3" == "$4" ]]' _ "${rc}" "${out}" "${b}" "$(boot)"
+rm -f /run/refuse-reboot
+sed -i 's#^RESTART_WAIT=.*#RESTART_WAIT=12#' "${G}/scripts/proxmox-ssh.sh"
+touch /run/no-return
+out="$(pi REBOOT=1)"; rc=$?
+expect "... a host that does not come back: exit 1, saying where to look" bash -c '[[ $1 -eq 1 &&
+  "$2" == *"127.0.0.1 has not answered on a new boot since the restart. Check its power light"* ]]' _ "${rc}" "${out}"
+down() { ! up; }
+expect "... and sshd stayed down" down
+out="$(pi CHECK=1)"; rc=$?
+expect "a host that does not answer at all: exit 255, saying it is off, starting or asleep, and no word of the hold" bash -c '[[ $1 -eq 255 &&
+  "$2" == *"root@127.0.0.1 does not answer SSH: it is off, starting, restarting or asleep in its quiet hours"* && "$2" != *"which a reinstalled host lacks"* ]]' \
+  _ "${rc}" "${out}"
+rm -f /run/no-return
+/usr/sbin/sshd
+sed -i 's#^RESTART_WAIT=.*#RESTART_WAIT=900#' "${G}/scripts/proxmox-ssh.sh"
+sed -i 's#^failed=0$#&\n[[ ! -e /run/drop-mid-run ]] || { echo "Partway."; sleep 1; kill -9 "${PPID}"; }#' "${G}/scripts/proxmox-host.sh"
+touch /run/drop-mid-run
+out="$(pi CHECK=1)"; rc=$?
+expect "a connection closed while the script ran, as a restart closes it: exit 255, saying so, and no word of the hold" bash -c '[[ $1 -eq 255 &&
+  "$2" == *"Partway."* && "$2" == *"The connection to root@127.0.0.1 closed while the script ran"* && "$2" != *"which a reinstalled host lacks"* ]]' \
+  _ "${rc}" "${out}"
+rm -f /run/drop-mid-run
+cp -p /tree/gateway/scripts/proxmox-host.sh "${G}/scripts/proxmox-host.sh"
+
+# The gateway's setup: the env step asks for PROXMOX_HOST beside the
+# operator's values, and the last step offers the host its own setup, each
+# on a terminal alone.
 out="$(as_op bash -c "cd ${G} && ./scripts/setup.sh --only proxmox --dry-run")"; rc=$?
 expect "setup's proxmox step, a dry run: exit 0, saying what it would offer" bash -c '[[ $1 -eq 0 &&
   "$2" == *"would offer to set up the Proxmox host at 127.0.0.1 over SSH, as make proxmox-host does"* ]]' _ "${rc}" "${out}"

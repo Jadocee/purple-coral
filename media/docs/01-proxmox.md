@@ -262,13 +262,24 @@ usual ones on an AMD board such as this host's:
 - The card in the top x16 slot, the one wired to the CPU, where it normally
   gets an IOMMU group of its own.
 
-**2. The host.** From the admin machine's checkout, in `gateway/`, hand the
-card over, reboot the host and check it:
+**2. The host.** From the Pi's `gateway/`, hand the card over:
+
+```bash
+make proxmox-host ARGS='--gpu auto'
+#   --gpu auto: the card at 0000:01:00, 10de:1b82.
+#   Restart it now, and check it once it is back? [Y/n]
+```
+
+The card goes to `vfio-pci` from the host's next boot, so the run offers the
+restart. It then waits for the host to answer on a new boot, and checks it
+(the gateway's docs/08-proxmox.md, section 6). From another machine's
+checkout, in `gateway/`, the same by hand waits for the host before its
+check:
 
 ```bash
 ssh root@<the Proxmox host> bash -s -- --gpu auto < scripts/proxmox-host.sh
-#   --gpu auto: the card at 0000:01:00, 10de:1b82.
 ssh root@<the Proxmox host> reboot
+#   once the host answers again, after a minute or more:
 ssh root@<the Proxmox host> bash -s -- --check < scripts/proxmox-host.sh
 ```
 

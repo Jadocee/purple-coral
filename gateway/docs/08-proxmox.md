@@ -400,8 +400,20 @@ passes, your account's ssh takes the host's post-quantum host key and no other
 
 `make proxmox-host CHECK=1` compares alone, exiting 1 on any difference, and
 notes whether your account is held. `ARGS` passes the script's options, as in
-`make proxmox-host ARGS='--gpu auto'`. A machine without the gateway's `.env`
-runs the script itself, with `bash -s -- --check` to compare:
+`make proxmox-host ARGS='--gpu auto'`. A run that needs the host restarted, as
+`--gpu` does, says a restart is due. `make proxmox-host` then names the guests
+running and asks on a terminal whether to restart the host now.
+`PROXMOX_RESTART=yes` in its environment restarts it without asking, and `no`
+passes over it. `make proxmox-host REBOOT=1` restarts the host at any time.
+After a restart, it waits up to 15 minutes for the host to answer on a new
+boot, then checks it as `CHECK=1` does. A restart by `ssh root@ reboot`
+returns at once, and a check run then is cut off as the host shuts down.
+
+When ssh fails before the script runs, `make proxmox-host` says why: a host
+that does not answer, one whose key your account refuses, or one that refuses
+your key ([failure-modes.md](failure-modes.md#the-proxmox-host)). A machine
+without the gateway's `.env` runs the script itself, with `bash -s -- --check`
+to compare:
 
 ```bash
 ssh root@${PROXMOX_HOST} bash -s < scripts/proxmox-host.sh
@@ -495,7 +507,7 @@ script in a container dressed as a fresh Proxmox VE 9 host, and
 `--check` also notes, without failing, the upgrades that wait and a kernel
 installed but not yet booted. With a card handed over, it fails one whose
 functions are not yet `vfio-pci`'s, or a kernel started without the options
-`--gpu` wrote: reboot the host after `--gpu`, then check. With the radios off,
+`--gpu` wrote, until the host restarts. With the radios off,
 it fails one that rfkill does not block. It fails a thin pool, `local-lvm` on
 the SSD or `hdd`, that is missing, or 90% full of data or of metadata, as a
 full pool fails every write of every guest disk on it, and notes one whose
@@ -744,8 +756,11 @@ ssh root@${PROXMOX_HOST} bash -s -- apps ${VM_APPS_HOST} <you> --dns ${PI_LAN_IP
 
 The first argument names the VM, `media`, `apps`, `personal` or `renovate`,
 and so its size in the table above. The second is its address from §1, with
-vmbr0's prefix unless one is given. The third is the operator's account, any
-name but `root` and `debian`. The options:
+a prefix such as `/24` or without one. Without one, the VM takes the prefix
+of `vmbr0`'s own address on the network that holds the VM's, or of the
+kernel's route there. A `/31` or `/32` on `vmbr0` holds no LAN, so it is
+passed over. The third is the operator's account, any name but `root` and
+`debian`. The options:
 
 - `--dns <ip>` is the VM's `DNS_SERVERS`: `${PI_LAN_IP}`, or `${DNS_VIP}` with
   failover on. Without it, the host's own first resolver.
@@ -764,7 +779,9 @@ name but `root` and `debian`. The options:
 - `--data-disk /dev/disk/by-id/<disk>` gives the media VM its library disk,
   whole, by a name that stays the same from boot to boot. It refuses a
   partition, a disk the host has mounted, holds open or takes up at boot as
-  an LVM, ZFS, RAID or swap member, and a disk another VM has.
+  an LVM, ZFS, RAID or swap member, and a disk another VM has. Given a name
+  no disk has, it lists the host's whole disks by their names there, with
+  each one's size and model, and marks those the host holds itself.
 - `--hdd <GiB>` sizes the apps or personal VM's data disk on storage `hdd`,
   64 GiB by default wherever the host has the storage, and `--hdd 0` gives
   none. It refuses a size where the host has no storage `hdd`, and a new
@@ -994,9 +1011,9 @@ VM's `docs/records.md`: that is the number a lost SSD will cost.
 2. Add the `vmbackup` storage again, as above: the same NAS share, or the
    same USB disk, with `--is_mountpoint yes`.
 3. Before the media VM, hand the card to `vfio-pci` again:
-   `proxmox-host.sh --gpu auto` (§6), a reboot, then `--check`. Its dump
-   keeps `hostpci0`, which would fail on a host that does not yet give the
-   card up.
+   `make proxmox-host ARGS='--gpu auto'` (§6), with the restart it offers.
+   Its dump keeps `hostpci0`, which would fail on a host that does not yet
+   give the card up.
 4. Restore each VM to its own ID, from its newest dump:
 
    ```bash

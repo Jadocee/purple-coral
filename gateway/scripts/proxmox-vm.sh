@@ -154,10 +154,36 @@ if [[ -n "${hdd}" ]]; then
     (( hdd <= 4096 )) || die "--hdd takes the data disk's size in GiB, 4096 at most, 0 for none, or keep."
   fi
 fi
+# The host's whole disks by their names under /dev/disk/by-id, each with its
+# kernel name, size and model, and whether the host itself holds it: one name
+# a disk, after the line the message gives. With a name the kernel gave a
+# disk, that disk's name there alone.
+disk_help() {
+  local l real seen=" " list="" own about
+  for l in /dev/disk/by-id/*; do
+    [[ -b "${l}" && "${l}" != *-part[0-9]* ]] || continue
+    real="$(readlink -f "${l}")"
+    [[ "${seen}" != *" ${real} "* && "$(lsblk -ndro TYPE "${real}" 2>/dev/null)" == disk ]] || continue
+    seen+="${real} "
+    if [[ "$1" != /dev/disk/by-id/* && "$(readlink -f "$1")" == "${real}" ]]; then
+      echo "$1 is ${l} there: give that."
+      return 0
+    fi
+    own=""
+    if grep -qvx '' < <(lsblk -nro MOUNTPOINT "${real}" 2>/dev/null) ||
+      grep -qxE 'LVM2_member|zfs_member|linux_raid_member|swap' < <(lsblk -nro FSTYPE "${real}" 2>/dev/null); then
+      own=", the host's own"
+    fi
+    about="$(lsblk -ndo SIZE,MODEL "${real}" 2>/dev/null | sed 's/^ *//; s/ *$//; s/  */ /g')"
+    list+=$'\n'"  ${l} (${real}${about:+, ${about}}${own})"
+  done
+  if [[ -n "${list}" ]]; then echo "The host's whole disks, by those names:${list}"
+  else echo "ls -l /dev/disk/by-id/ | grep -v part lists them."; fi
+}
 if [[ -n "${data_disk}" ]]; then
   [[ "${vm}" == media ]] || die "--data-disk is the media VM's alone."
   [[ "${data_disk}" =~ ^/dev/disk/by-id/[A-Za-z0-9._:-]+$ && "${data_disk}" != *-part[0-9]* ]] ||
-    die "'${data_disk}' is not a whole disk under /dev/disk/by-id, whose names stay the same from boot to boot: ls -l /dev/disk/by-id/ | grep -v part lists them."
+    die "'${data_disk}' is not a whole disk under /dev/disk/by-id, whose names stay the same from boot to boot. $(disk_help "${data_disk}")"
 fi
 [[ "${user}" =~ ^[a-z_][a-z0-9_-]{0,31}$ && "${user}" != root && "${user}" != debian ]] ||
   die "'${user}' is no name for the operator: lower case letters, digits, _ and -, starting with a letter, and not root."
@@ -169,9 +195,27 @@ ip="${address%/*}"
 prefix=""
 [[ "${address}" == */* ]] && prefix="${address#*/}"
 [[ "${ip}" =~ ${ipv4_re} ]] || die "'${ip}' is no IPv4 address."
-if [[ -z "${prefix}" ]]; then
-  prefix="$(ip -4 -o addr show dev "${BRIDGE}" 2>/dev/null | awk '{split($4, a, "/"); print a[2]; exit}')"
-  [[ -n "${prefix}" ]] || die "${BRIDGE} has no IPv4 address here to take the prefix from: give the address as ${ip}/<prefix>."
+# The LAN's prefix: that of the bridge's own address on the network that
+# holds the VM's, or of the kernel's route there. A /31 or /32, such as an
+# address routed to the host beside its own, holds no LAN and is passed over.
+lan_prefix() {
+  local net a p m
+  while read -r net; do
+    a="${net%/*}" p="${net#*/}"
+    [[ "${net}" == */* && "${a}" =~ ${ipv4_re} && "${p}" =~ ^[0-9]+$ ]] && (( p >= 8 && p <= 30 )) || continue
+    m=$(( (0xffffffff << (32 - p)) & 0xffffffff ))
+    if (( ($(ip_int "${ip}") & m) == ($(ip_int "${a}") & m) )); then echo "${p}"; return 0; fi
+  done < <(ip -4 -o addr show dev "${BRIDGE}" 2>/dev/null | awk '{for (i = 3; i < NF; i++) if ($i == "inet") print $(i + 1)}'
+    ip -4 route show dev "${BRIDGE}" scope link 2>/dev/null | awk '{print $1}')
+  return 1
+}
+if [[ -z "${prefix}" ]] && ! prefix="$(lan_prefix)"; then
+  bridge_addrs="$(ip -4 -o addr show dev "${BRIDGE}" 2>/dev/null | awk '{for (i = 3; i < NF; i++) if ($i == "inet") {printf "%s%s", s, $(i + 1); s = ", "}}')"
+  [[ -n "${bridge_addrs}" ]] || die "${BRIDGE} has no IPv4 address here to take the prefix from: give the address as ${ip}/<prefix>."
+  die "${BRIDGE} holds ${bridge_addrs}, and none of it is a LAN that holds ${ip}, so the VM's prefix cannot be taken from it." \
+    "Give the address as ${ip}/<prefix>, ${ip}/24 on most home networks. A host that holds its own address as /32 reaches" \
+    "the LAN through the router alone: give ${BRIDGE}'s address line in /etc/network/interfaces the LAN's prefix, then" \
+    "ifreload -a (docs/08-proxmox.md §5)."
 fi
 [[ "${prefix}" =~ ^[0-9]+$ ]] && (( prefix >= 8 && prefix <= 30 )) || die "/${prefix} is no prefix for a LAN address."
 [[ -n "${gateway}" ]] ||
@@ -388,7 +432,7 @@ if [[ -n "${slot}" ]]; then
 fi
 disk_opts=""
 if [[ -n "${data_disk}" ]]; then
-  [[ -b "${data_disk}" ]] || die "${data_disk} is no disk here: ls -l /dev/disk/by-id/ | grep -v part lists them."
+  [[ -b "${data_disk}" ]] || die "${data_disk} is no disk here. $(disk_help "${data_disk}")"
   real="$(readlink -f "${data_disk}")"
   [[ "$(lsblk -ndro TYPE "${real}")" == disk ]] || die "${data_disk} is ${real}, which is no whole disk."
   in_use="$(grep -m 1 . < <(lsblk -nro MOUNTPOINT "${real}") || true)"

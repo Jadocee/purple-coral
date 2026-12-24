@@ -134,6 +134,45 @@ out="$(apply apps 10.0.2.15/31 alex --gateway 10.0.2.2 --dns 10.0.2.3)"; rc=$?
 expect "a /31: refused" has "${out}" "is no prefix for a LAN address"
 out="$(apply apps 10.0.2.15/24 alex --gateway 10.0.3.1 --dns 10.0.2.3)"; rc=$?
 expect "a default route outside the prefix: refused" has "${out}" "is outside 10.0.2.15/24"
+
+# vmbr0 as the host's ip shows it, from /fake/ip/addr and /fake/ip/route, and
+# any other question to the real ip.
+mkdir -p /fake/ip
+cat >/usr/local/sbin/ip <<'STUB'
+#!/bin/bash
+if [[ " $* " == *" dev vmbr0 "* ]]; then
+  case " $* " in
+    *" addr "*) cat /fake/ip/addr 2>/dev/null ;;
+    *" route "*) cat /fake/ip/route 2>/dev/null ;;
+  esac
+  exit 0
+fi
+for p in /usr/bin/ip /usr/sbin/ip; do [[ -x "${p}" ]] && exec "${p}" "$@"; done
+exit 127
+STUB
+chmod 0755 /usr/local/sbin/ip
+inet() { printf '5: vmbr0    inet %s scope global vmbr0\\       valid_lft forever preferred_lft forever\n' "$@"; }
+inet 10.0.2.99/32 10.0.2.20/24 >/fake/ip/addr
+out="$(apply apps 10.0.2.15 alex --gateway 10.0.2.2 --dns 10.0.2.3 --render /render-prefix --mac BC:24:11:AA:BB:C0)"; rc=$?
+expect "no prefix given, vmbr0 holding a /32 ahead of its LAN's /24: exit 0, the LAN's taken" bash -c '[[ $1 -eq 0 &&
+  "$(cat /render-prefix/network-config)" == *"10.0.2.15/24"* ]]' _ "${rc}"
+inet 10.0.2.20/32 >/fake/ip/addr
+printf '%s\n' "10.0.2.0/24 proto kernel scope link src 10.0.2.20" >/fake/ip/route
+out="$(apply apps 10.0.2.15 alex --gateway 10.0.2.2 --dns 10.0.2.3 --render /render-route --mac BC:24:11:AA:BB:C1)"; rc=$?
+expect "... vmbr0 holding a /32 alone, with the LAN's route: the route's prefix taken" bash -c '[[ $1 -eq 0 &&
+  "$(cat /render-route/network-config)" == *"10.0.2.15/24"* ]]' _ "${rc}"
+: >/fake/ip/route
+out="$(apply apps 10.0.2.15 alex --gateway 10.0.2.2 --dns 10.0.2.3)"; rc=$?
+expect "... a /32 alone, and no route: refused, naming what vmbr0 holds and the fix" bash -c '[[ $1 -eq 1 &&
+  "$2" == *"vmbr0 holds 10.0.2.20/32, and none of it is a LAN that holds 10.0.2.15"* && "$2" == *"10.0.2.15/24 on most home networks"* ]]' \
+  _ "${rc}" "${out}"
+inet 10.9.0.5/24 >/fake/ip/addr
+out="$(apply apps 10.0.2.15 alex --gateway 10.0.2.2 --dns 10.0.2.3)"; rc=$?
+expect "... vmbr0 on another network alone: refused" has "${out}" "vmbr0 holds 10.9.0.5/24, and none of it is a LAN that holds 10.0.2.15"
+: >/fake/ip/addr
+out="$(apply apps 10.0.2.15 alex --gateway 10.0.2.2 --dns 10.0.2.3)"; rc=$?
+expect "... vmbr0 with no address: refused" has "${out}" "vmbr0 has no IPv4 address here to take the prefix from"
+rm -f /usr/local/sbin/ip
 out="$(apply apps "${NET[@]}" alex --key "$(cat /keys/weak.pub)")"; rc=$?
 expect "an RSA key of 2048 bits: refused" has "${out}" "The policy takes no such key"
 cp /root/.ssh/authorized_keys /root/authorized_keys.kept
@@ -718,6 +757,11 @@ rm -f "${FAKE}/106.json"
 out="$(applyf media "${NET[@]}" alex --data-disk "${DISK}")"; rc=$?
 expect "a library disk that is not here: refused" has "${out}" "${DISK} is no disk here"
 mknod /dev/sdx b 8 240 && ln -sfn ../../sdx "${DISK}" || { echo "mknod could not make a disk's node: is the container given MKNOD?"; exit 2; }
+out="$(applyf media "${NET[@]}" alex --data-disk /dev/disk/by-id/sdx)"; rc=$?
+expect "a by-id name no disk has: refused, naming the host's whole disks by theirs" bash -c '[[ $1 -eq 1 &&
+  "$2" == *"/dev/disk/by-id/sdx is no disk here. The host'"'"'s whole disks, by those names:"* && "$2" == *"  $3 (/dev/sdx)"* ]]' _ "${rc}" "${out}" "${DISK}"
+out="$(applyf media "${NET[@]}" alex --data-disk /dev/sdx)"; rc=$?
+expect "... the kernel's name for one: refused, naming its by-id name" has "${out}" "/dev/sdx is ${DISK} there: give that."
 printf '%s\n' part >/fake/lsblk/TYPE
 out="$(applyf media "${NET[@]}" alex --data-disk "${DISK}")"; rc=$?
 expect "a partition behind the by-id name: refused" has "${out}" "${DISK} is /dev/sdx, which is no whole disk"

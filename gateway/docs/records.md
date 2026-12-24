@@ -1349,8 +1349,9 @@ dressed as a fresh Proxmox VE 9 host, its enterprise repositories on, trixie's
 OpenSSH running, root's `authorized_keys` a link into `/etc/pve` holding
 Proxmox's own key for root and the node's name its address in `/etc/hosts`.
 Then an account of the Pi's ran `make proxmox-host` and the gateway setup's
-`env` and `proxmox` steps against it: 344 of 344. Earlier the same day, before
-those, 289 of 289, and before Proxmox's own key was set aside, 288 of 288. On
+`env` and `proxmox` steps against it: 357 of 357. Earlier the same day, before
+the restart and ssh's failures told apart, 344 of 344, before those steps,
+289 of 289, and before Proxmox's own key was set aside, 288 of 288. On
 2026-12-22, before a fetch apt could not make stopped the install, 281 of 281,
 and earlier that day, before the disks were watched, 249 of 249. On
 2026-12-15, before `ALERT_URL` could carry a user part, 240 of 240. Earlier
@@ -1395,6 +1396,22 @@ on 2026-12-14, before the quiet hours' new holds and the refusal below, 201 of
   once, then not again.
 - The quiet hours held while a disk ran its self-test, naming it, and a disk
   asleep was not asked, so nothing held.
+- A run that said `Restart due:` left the host running off a terminal, and on
+  one when answered `n`, naming `REBOOT=1`. Answered with Enter, and with
+  `PROXMOX_RESTART=yes` off a terminal, it restarted the host, waited until
+  the host answered on a new boot ID, then checked it. `REBOOT=1` did the
+  same with no run, was not taken from the environment and refused another
+  option. A host that never came back was named after the wait, with where to
+  look. A restart systemd refused, as an inhibitor refuses one, exited 1 at
+  once with systemctl's words, the host still on its old boot. The first of
+  these runs exited 127 before asking anything: listing
+  the guests with `qm list`, which the stand-in host lacks, failed under
+  `pipefail`. Fixed, the list is left empty.
+- A host that answered nothing gave exit 255 and said it is off, starting or
+  asleep, with no word of the post-quantum hold. A session cut while the
+  script ran said so, and that a restart cuts one. A host offering Ed25519
+  alone named the hold, as before. Under the Pi, the run printed the host's
+  keys without the steps by hand that make proxmox-host takes itself.
 - `--quiet-hours` without `--sleep`, on a host that had never had the quiet
   hours, ended at once without a word, as reading their missing settings
   failed under `pipefail`. Fixed, it powers off, the default.
@@ -1588,7 +1605,15 @@ on 2026-12-14, before the quiet hours' new holds and the refusal below, 201 of
 `tests/proxmox-vm.sh` ran `scripts/proxmox-vm.sh` against stand-ins for `qm`,
 `pvesh` and `pvesm` that booted the pinned cloud image,
 debian-13-generic-amd64-20261209-2687, under QEMU on q35 with OVMF and Secure
-Boot's keys enrolled, but for the media VM with its card: 184 of 184. A first
+Boot's keys enrolled, but for the media VM with its card: 184 of 184. On
+2026-12-24, `--quick` alone, 76 of 76, with a stand-in `ip` showing `vmbr0`.
+An address given without its prefix took the /24 of `vmbr0`'s address on its
+network, though a /32 came first, and the kernel's route's with a /32 alone.
+A /32 alone with no route, or `vmbr0` on another network, was refused,
+naming what `vmbr0` holds and the fix. A library disk named under
+`/dev/disk/by-id` that no disk has was refused, listing the host's whole
+disks by their names there, and the kernel's name for one gave its name
+there. A first
 run failed one check, which still expected the size refusal's earlier wording.
 Earlier on 2026-12-15, before the apps VM's data disk, 157 of 157, and before
 the boot without the library disk, 153 of 153. On 2026-12-12, before

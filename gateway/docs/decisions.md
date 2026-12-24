@@ -7875,6 +7875,29 @@ hold that no login proves could lock the account out unseen. A reinstalled
 host offers no post-quantum key until its script runs again, so the held
 account is refused, as an impostor is (docs/failure-modes.md).
 
+### The Pi restarts the Proxmox host on a new boot ID, and asks first (2026-12-24)
+
+A run of the host's script that needs a restart, as `--gpu` does, prints
+`Restart due:` when the Pi sends it. `make proxmox-host` then asks on a
+terminal, naming the guests running, and restarts the host where the operator
+agrees. It reads `/proc/sys/kernel/random/boot_id` before the restart, waits
+until the host answers with another, then runs the check
+(docs/08-proxmox.md §6).
+
+**Why.**
+
+- **A restart stops every guest.** So it is asked, never assumed: off a
+  terminal, only `PROXMOX_RESTART=yes` restarts the host.
+- **`ssh root@ reboot` returns at once.** A check run straight after it is cut
+  off as the host shuts down, with the card's line unread (records.md).
+- **The boot ID proves the boot.** A host still shutting down answers ping and
+  even SSH for a moment. Another boot ID can only come from a new boot.
+
+**What a naive change would break.** Waiting for ping or an SSH answer alone
+can take the old boot for the new one, and check a host on its way down.
+Restarting off a terminal by default would stop the guests of a run meant only
+to change a setting.
+
 ### Every guest on `vmbr0` but the DMZ's takes VLAN tag 1 (2026-10-07)
 
 Every guest on `vmbr0` but the DMZ's takes VLAN tag 1, never no tag.
