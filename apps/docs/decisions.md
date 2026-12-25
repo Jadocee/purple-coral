@@ -1160,8 +1160,8 @@ Proxmox's firewall admit `OMADA_DEVICES` to those ports alone, and the Pi to
 framed by its own origin for its report export (the gateway's
 docs/decisions.md, The Omada controller is framed by its own origin), its
 application bound to `gateway-admins`. `backup.sh` leaves its live MongoDB
-out and archives the controller's own backups, and refuses while there are
-none.
+out and archives the controller's own backups. While there are none it
+archives the rest, then fails. Setup's first run of it passes with a note.
 
 **Why.** The gateway decided the controller (its docs/decisions.md, An
 Omada controller for the access point and the switch). This VM holds the
@@ -1179,13 +1179,18 @@ seconds of every stop in the tests, and the controller's own scheduler then
 held some until Podman killed it at the grace period, which the closed
 database survived (docs/records.md). MongoDB's files are written while it
 runs, and a copy taken then may not open, so the controller's own backups,
-made by MongoDB itself, are what is archived.
+made by MongoDB itself, are what is archived. It makes none until someone has
+finished its wizard and turned them on, a day after the install at best, so
+that failure comes once the other apps' archive is written, and never from
+the install itself.
 
 **What a naive change would break.** `chain-household` would hand every
 member the house's Wi-Fi and VLANs. A device port open to the LAN lets any
 host speak TP-Link's adoption protocol to it. Host networking would put the
 controller's every port, its database's included, on the LAN. Its database
-in the archive gives a restore that may not open. Without
+in the archive gives a restore that may not open. Failing before the archive
+is written leaves the pastes, the watches and ConvertX's accounts in none
+until the controller has backed itself up. Without
 `SHOW_SERVER_LOGS` false a `tail` holds each stop until it is killed. A
 grace period of seconds could kill MongoDB before a larger database closes.
 

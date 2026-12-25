@@ -22,12 +22,14 @@ set -euo pipefail
 # first, as --nightly. Where TZ keeps daylight saving, the first time does
 # not exist on the night the clocks go forward, and systemd skips it, so the
 # second run is that night's backup. Any other night it finds tonight's
-# archive and does nothing. A person's run takes no option.
-nightly=0
+# archive and does nothing. A person's run takes no option. Setup's, --first,
+# comes before the Omada controller can have made a backup of its own.
+nightly=0 first=0
 case "${1:-}" in
   --nightly) nightly=1 ;;
+  --first) first=1 ;;
   "") ;;
-  *) echo "usage: $0 [--nightly]" >&2; exit 2 ;;
+  *) echo "usage: $0 [--nightly | --first]" >&2; exit 2 ;;
 esac
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -84,7 +86,7 @@ EXCLUDES=(convertx/uploads convertx/output)
 # can copy whole, and its logs. What stands for it is the controller's own
 # backups beside it in omada/data/autobackup, each written whole, which its
 # wizard restores from (docs/03-services.md). None there while the profile is
-# on is a failed backup, below, not a quiet one.
+# on is a failed backup, at the end, not a quiet one.
 EXCLUDES+=(omada/data/db omada/logs)
 
 python3 - "${CONFIG_ROOT}" "${stage}/sqlite" "${stage}/live.list" "${EXCLUDES[@]}" <<'SNAP'
@@ -197,12 +199,6 @@ for row in "${APPS_DATABASES[@]}"; do
   fi
 done
 
-if profile_on omada && ! compgen -G "${CONFIG_ROOT}/omada/data/autobackup/*" >/dev/null; then
-  echo "FAIL the omada profile is on, and ${CONFIG_ROOT}/omada/data/autobackup holds no backup of the controller." >&2
-  echo "     Turn on its Backup Schedule (docs/03-services.md), then run this again." >&2
-  exit 1
-fi
-
 tar_excludes=()
 for e in "${EXCLUDES[@]}"; do
   if [[ "${e}" == */* ]]; then
@@ -271,3 +267,15 @@ done
 while IFS= read -r -d '' marker; do
   [[ -e "${marker%.pushed}" ]] || rm -f "${marker}"
 done < <(find "${BACKUP_DEST}" -maxdepth 1 -name "${APPS_ARCHIVE}.pushed" -print0)
+
+# Last, so that a controller with no backup of its own, for as long as nobody
+# has finished its wizard, costs no other app its archive.
+if profile_on omada && ! compgen -G "${CONFIG_ROOT}/omada/data/autobackup/*" >/dev/null; then
+  if (( first )); then
+    echo "note: the archive holds nothing of the Omada controller yet. It makes backups of its own once its wizard is finished and its Backup Schedule is on (docs/03-services.md)."
+    exit 0
+  fi
+  echo "FAIL the omada profile is on, and ${CONFIG_ROOT}/omada/data/autobackup holds no backup of the controller, which the archive lacks." >&2
+  echo "     Turn on its Backup Schedule (docs/03-services.md), then run this again." >&2
+  exit 1
+fi

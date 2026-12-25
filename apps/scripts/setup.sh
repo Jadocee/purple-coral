@@ -255,7 +255,7 @@ step_schedule() { as_root ./scripts/schedule.sh; }
 # smoke.sh fails while BACKUP_DEST holds no archive from the last 26 hours,
 # and the timer's first is tonight's. Not a reload step: a running stack has
 # one.
-step_backup() { as_root ./scripts/backup.sh; }
+step_backup() { as_root ./scripts/backup.sh --first; }
 
 # --- run --------------------------------------------------------------------
 setup_run "$@"

@@ -230,7 +230,7 @@ section "a stack step that does not get all up"
 # The scripts each VM's run takes after the units are up, or were tried.
 declare -A after=(
   [media]="autobrr-account --key ${whole}"
-  [apps]="convertx-account schedule backup"
+  [apps]="convertx-account schedule backup --first"
   [personal]="wallos wealth nutrition --seed schedule backup"
 )
 for VM in media apps personal; do
@@ -262,7 +262,7 @@ for VM in media apps personal; do
   expect "${VM}: Ctrl-C in a script of the stack step's stops the run" bash -c '[[ $1 == 130 && "$2" == *"stopped at stack"* ]]' _ "${rc}" "$(bar)"
   expect "... nothing after it run" test "$(tail -n 1 "${RAN}")" = "images ${E}/${VM}"
   mend
-  fails backup 1
+  fails "${after[${VM}]#*schedule }" 1
   setup --from "${from}"
   expect "${VM}: no archive made: the run exits 3, and says what makes one" bash -c '[[ $1 == 3 && "$2" == "  backup      make backup" ]]' _ "${rc}" "$(last)"
 done

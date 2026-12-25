@@ -151,8 +151,9 @@ goes on to the timers, exits 3, and its last lines name each step it went on
 without and what tries it again. `sudo make smoke` fails until that passes.
 
 Setup does not run the smoke test. On a first install `sudo make smoke`
-fails on one thing that only you can settle, and says so: **Proxmox's
-firewall**, not yet in force (docs/01-proxmox.md, section 6).
+fails on what only you can settle, and says so: **Proxmox's firewall**, not
+yet in force (docs/01-proxmox.md, section 6), and with `omada` on the
+controller's wizard and its **Backup Schedule** (docs/03-services.md).
 
 ## 4. First run, app by app
 
