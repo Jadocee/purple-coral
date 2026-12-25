@@ -206,6 +206,7 @@ table inet gateway {
     # address cannot be named here, so the router must refuse by source.
     iifname { "gw-edge", "gw-dns", "gw-identity", "gw-socket", "gw-security", "gw-ddns", "gw-logs", "gw-dozzle" } ip daddr ${ROUTER_IP} drop comment "containers must not reach the router"
     iifname { "gw-edge", "gw-dns", "gw-identity", "gw-socket", "gw-security", "gw-ddns", "gw-logs", "gw-dozzle" } ip daddr 100.64.0.0/10 drop comment "nor its WAN side under CGNAT"
+    iifname "podman0" ip daddr { ${ROUTER_IP}, 100.64.0.0/10 } drop comment "nor may an ad hoc podman run, at either"
 
     # gw_ddns holds the DDNS updater alone, and it needs two things: Cloudflare
     # over HTTPS, and DNS, which it asks of the public resolvers host-prep.sh
@@ -338,11 +339,12 @@ table inet gateway {
     # from its own database, and gw-logs Traefik off from Dozzle. gw-ddns and
     # gw-dozzle meet their own drops above first, so here they gain nothing.
     iifname { "gw-edge", "gw-dns", "gw-identity", "gw-socket", "gw-security", "gw-ddns", "gw-logs", "gw-dozzle" } accept comment "container egress and same-bridge traffic"
-    # podman0 stays: an ad-hoc `podman run` for troubleshooting lands there,
-    # and it is one named interface rather than a pattern. Nothing in this
-    # deployment uses it: backup.sh and restore.sh mount volumes and need no
-    # network, so it can be removed if that trade is ever worth making. Into
-    # it, as into the eight, only a published port, above.
+    # podman0 stays: an ad hoc `podman run` for troubleshooting lands there,
+    # and so does each step of an image this Pi builds itself, which fetches
+    # packages (tools/images.sh). It is one named interface rather than a
+    # pattern, and no script here puts a container on it: those that copy a
+    # volume run with no network. Into it, as into the eight, only a published
+    # port, above.
     iifname "podman0" accept
 
     limit rate 5/minute log prefix "nft-forward-drop " level info

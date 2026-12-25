@@ -117,7 +117,7 @@ declare -A VOL_EXCLUDE=(
 for vol in "${VOLUMES[@]}"; do
   exclude=()
   [[ -n "${VOL_EXCLUDE[${vol}]:-}" ]] && exclude=( --exclude="${VOL_EXCLUDE[${vol}]}" )
-  pm run --rm \
+  pm run --rm --network none \
     -v "${vol}:/data:ro" \
     --mount "${OUT_MOUNT}" \
     "${HELPER_IMAGE}" \

@@ -647,7 +647,8 @@ step "Setting the Authentik database aside"
 [[ ${DB_EXISTS} -eq 1 ]] || pm volume create gw_authentik_db >/dev/null
 if [[ ${MOVE_ASIDE} -eq 1 ]]; then
   pm volume create "${PRERESTORE}" >/dev/null
-  if ! pm run --rm -v gw_authentik_db:/from:ro -v "${PRERESTORE}:/to" "${HELPER_IMAGE}" cp -a /from/. /to/; then
+  if ! pm run --rm --network none -v gw_authentik_db:/from:ro -v "${PRERESTORE}:/to" \
+         "${HELPER_IMAGE}" cp -a /from/. /to/; then
     echo "Could not copy gw_authentik_db aside, so nothing has been changed: make up brings the" >&2
     echo "gateway back. Remove the partial copy before trying again: sudo podman volume rm ${PRERESTORE}" >&2
     exit 1
@@ -658,7 +659,7 @@ elif [[ -f "${RESTORE_STATE}" ]]; then
 fi
 install -d -m 0700 "${RESTORE_STATE%/*}"
 printf 'from=%s\nstarted=%s\n' "${FROM}" "$(date -Is)" > "${RESTORE_STATE}"
-pm run --rm -v gw_authentik_db:/data "${HELPER_IMAGE}" \
+pm run --rm --network none -v gw_authentik_db:/data "${HELPER_IMAGE}" \
   sh -c 'rm -rf /data/..?* /data/.[!.]* /data/* && [ -z "$(ls -A /data)" ]'
 ok "gw_authentik_db emptied for the image to initialise"
 
@@ -666,7 +667,7 @@ step "Restoring volumes"
 for vol in "${RESTORE_VOLUMES[@]}"; do
   pm volume inspect "${vol}" >/dev/null 2>&1 || pm volume create "${vol}" >/dev/null
 
-  pm run --rm \
+  pm run --rm --network none \
     -v "${vol}:/data" \
     --mount "${FROM_MOUNT}" \
     "${HELPER_IMAGE}" \
@@ -677,14 +678,14 @@ for vol in "${RESTORE_VOLUMES[@]}"; do
   # tar restores the volume root's mode from the archive, and a backup taken
   # before host-prep.sh set 0700 carries 0755, which AdGuard warns about.
   if [[ "${vol}" == gw_adguard_work ]]; then
-    pm run --rm -v "${vol}:/data" "${HELPER_IMAGE}" chmod 0700 /data
+    pm run --rm --network none -v "${vol}:/data" "${HELPER_IMAGE}" chmod 0700 /data
   fi
 
   # Likewise Authentik's. A backup taken before stacks/identity.yaml mounted it
   # nocopy holds the media link copied in from the image, which would put
   # uploads back in the container's own layer. The repair is host-prep.sh's.
   if [[ "${vol}" == gw_authentik_media ]]; then
-    pm run --rm -v "${vol}:/data" "${HELPER_IMAGE}" \
+    pm run --rm --network none -v "${vol}:/data" "${HELPER_IMAGE}" \
       sh -c 'if [ -L /data/media ]; then rm -f /data/media; fi && chown 1000:1000 /data'
   fi
 
@@ -694,7 +695,7 @@ for vol in "${RESTORE_VOLUMES[@]}"; do
   # bouncer, the Traefik plugin and the host firewall bouncer both, has to be
   # re-registered by hand before anything is enforced again.
   if [[ "${vol}" == gw_crowdsec_data && -f "${FROM}/crowdsec.db" ]]; then
-    pm run --rm \
+    pm run --rm --network none \
       -v "${vol}:/data" \
       --mount "${FROM_MOUNT}" \
       "${HELPER_IMAGE}" \
@@ -706,7 +707,7 @@ for vol in "${RESTORE_VOLUMES[@]}"; do
   # from its database on every start, so without the snapshot it is rewritten
   # from nothing.
   if [[ "${vol}" == gw_wg_easy && -f "${FROM}/wg-easy.db" ]]; then
-    pm run --rm \
+    pm run --rm --network none \
       -v "${vol}:/data" \
       --mount "${FROM_MOUNT}" \
       "${HELPER_IMAGE}" \

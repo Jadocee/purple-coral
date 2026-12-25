@@ -4065,6 +4065,9 @@ if not bridges:
 host = lambda a: [ipaddress.ip_network(a + "/32")]
 # With failover off the standby has no address yet. Any LAN host stands in, so
 # a jump that would sit below what it must precede fails now, not on the day.
+# And podman0, where an ad hoc `podman run` lands, whose subnet nothing here
+# sets.
+lanes = bridges + [("podman0", [ipaddress.ip_network("0.0.0.0/0")])]
 sb = host(standby) if standby else [lan]
 outside = list(ipaddress.ip_network("0.0.0.0/0").address_exclude(lan))
 
@@ -4266,10 +4269,12 @@ must_drop(order, "input", inp, forged, lambda p: "VRRP from " + forger(p))
 fwd = chain("forward")
 must_drop(order, "forward", fwd, packets(peers + bridges, [lan], "vrrp", []), lambda p: "VRRP from %s" % who(p))
 # Every container reaches the router as PI_LAN_IP, which the router cannot
-# tell from the host. None has business with the router itself.
-must_drop(order, "forward", fwd, packets(bridges, host(router), "tcp", ["1-65535"]) +
-          packets(bridges, host(router), "udp", ["1-65535"]) + packets(bridges, host(router), "icmp", []),
-          lambda p: "%s to the router, %s" % (who(p), to(p)))
+# tell from the host. None has business with the router itself, at its LAN
+# address or, under CGNAT, at its WAN one.
+for at_router in (host(router), [ipaddress.ip_network("100.64.0.0/10")]):
+    must_drop(order, "forward", fwd, packets(lanes, at_router, "tcp", ["1-65535"]) +
+              packets(lanes, at_router, "udp", ["1-65535"]) + packets(lanes, at_router, "icmp", []),
+              lambda p: "%s to the router, %s" % (who(p), to(p)))
 if failover:
     # The standby takes PI_LAN_IP for the Pi, and everything forwarded here
     # leaves as PI_LAN_IP: peers and containers alike.
@@ -4547,7 +4552,6 @@ def by_any(senders, daddr, oif):
 # which a loaded br_netfilter sends through this chain, is accepted: on every
 # bridge but the DDNS updater's and Dozzle's, which hold one container each
 # and meet their own drops first.
-lanes = bridges + [("podman0", [anyone])]
 for a in lanes:
     for b in lanes:
         if a[0] != b[0]:
@@ -4988,9 +4992,9 @@ ORDERPY
   # Sources the Pi can vouch for. Nothing checks a source on its way in, so a
   # DMZ host can wear a LAN address unless the first rule of each chain refuses
   # it, and the LAN cannot administer the DMZ without an accept from LAN_IF.
-  # Containers and the DMZ stay off the router's WAN side under CGNAT too, as
-  # far as an address can say (AGENTS.md §5). Who reaches the DMZ and the host's
-  # services from where is walked above.
+  # The DMZ stays off the router's WAN side under CGNAT too, as far as an
+  # address can say (AGENTS.md §5). Who reaches the DMZ, the router and the
+  # host's services from where is walked above.
   if ! sources="$(DMZ_IF="${DMZ_IF}" DMZ_SUBNET="${DMZ_SUBNET}" LAN_IF="${LAN_IF}" \
                   python3 - "${NFT_LOADED}" <<'SOURCEPY'
 import os, re, sys
@@ -5023,13 +5027,6 @@ for r in to_dmz:
     if "ip saddr @lan_nets" not in r:
         out.append("FAIL '%s' admits any source, so a router port forward publishes the DMZ" % r)
 
-bridges = next((i for i, r in enumerate(fwd) if re.match(r"(iif|oif)name \{[^}]*\} accept$", r)), None)
-cgnat = next((i for i, r in enumerate(fwd) if r.startswith("iifname {")
-              and re.search(r"ip daddr (\{[^}]*\b)?100\.64\.0\.0/10\b", r) and r.endswith("drop")), None)
-if cgnat is None:
-    out.append("FAIL forward drops nothing from the container bridges to 100.64.0.0/10, the router's WAN side under CGNAT")
-elif bridges is not None and cgnat > bridges:
-    out.append("FAIL the containers' drop to 100.64.0.0/10 comes after the bridge accept, which admits them first")
 if not any(r.startswith('iifname "%s" ip daddr {' % dmz) and "100.64.0.0/10" in r and r.endswith("drop") for r in fwd):
     out.append("FAIL the DMZ's private-range drop leaves out 100.64.0.0/10")
 
@@ -5041,7 +5038,7 @@ SOURCEPY
     sources="${sources%DONE}"
   fi
   if [[ -z "${sources//[[:space:]]/}" ]]; then
-    pass "the DMZ speaks only from DMZ_SUBNET, the LAN may administer it, and nothing reaches 100.64.0.0/10"
+    pass "the DMZ speaks only from DMZ_SUBNET, the LAN may administer it, and it never reaches 100.64.0.0/10"
   else
     while IFS= read -r line; do
       [[ -n "${line}" ]] && bad "${line#FAIL }"

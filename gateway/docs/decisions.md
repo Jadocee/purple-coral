@@ -903,7 +903,9 @@ with this ruleset. `host-prep.sh` detects that and prints the recreate, rather
 than leave a ruleset that looks applied. A wildcard back reopens the hole
 silently, and the validate check is what makes that visible. `podman0`
 deliberately stays, since it is one named interface rather than a pattern, and
-an ad hoc `podman run` for troubleshooting lands there.
+an ad hoc `podman run` for troubleshooting lands there, as does each step of an
+image this Pi builds itself. No script puts a container on it: `backup.sh`,
+`restore.sh` and the rest that copy a volume run theirs with no network.
 
 ### AdGuard's 53 refuses every source outside the private ranges (2026-12-02)
 
@@ -1014,8 +1016,8 @@ whose masquerade makes them the Pi.
 
 ### Containers never reach the router itself (2026-10-03)
 
-`forward` drops the `gw-*` bridges' traffic to `${ROUTER_IP}` and to
-`100.64.0.0/10`, beside the DMZ's.
+`forward` drops what the `gw-*` bridges and `podman0` send to `${ROUTER_IP}` and
+to `100.64.0.0/10`, beside the DMZ's.
 
 **Why.** No container has a reason to reach the router: their DNS goes to public
 resolvers, and their traffic only passes through it. The router's own
@@ -1040,11 +1042,12 @@ and notes a `*.ts.net` name, which it does not resolve. `HEARTBEAT_URL` is not
 refused, since only `heartbeat.sh` sends to it, from the host, which the drop
 does not cover.
 
-A container still reaches every other LAN host, arriving as `${PI_LAN_IP}`, and
-the Pi's own connection to the router, which `make smoke` makes, is untouched.
-`validate.sh` walks `forward` with every TCP and UDP port and ICMP from each
-bridge to `${ROUTER_IP}`, so it fails the rule's absence, its placement below
-the accepts and a rule narrowed to the ports someone thought of.
+A container still reaches every other LAN host, arriving as
+`${PI_LAN_IP}`, and the Pi's own connection to the router, which `make smoke`
+makes, is untouched. `validate.sh` walks `forward` with every TCP and UDP port
+and ICMP from each bridge and `podman0` to both, so it fails the rule's absence,
+its placement below the accepts and a rule narrowed to the ports someone thought
+of.
 
 **What a naive change would break.** Removing it leaves the router's web UI, and
 whatever its next advisory fixes, to any container on the Pi.
