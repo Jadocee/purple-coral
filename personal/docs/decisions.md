@@ -995,12 +995,17 @@ two rows. The stored side is not given the payee before the import instead:
 Actual would make its other side at once, beside one typed or imported by
 hand in the account fed since.
 
-Split lines are stamped before each import (pitfall P5). A fetch that fails
-fails the run, and the import and the mirror go on with what earlier fetches
-brought. Up out of reach is a note for two hours. Up calls its API beta, so
-every field the feed uses is checked, and a change fails the run naming the
-field's path. Mapped to budget categories, Up's would choose `Shared` ones
-too, and with them the splits.
+Split lines are stamped before each import (pitfall P5). So are the rows a
+CSV statement imported by hand leaves in the week before the cut-over, by
+the imported payee a typed row lacks: nothing of Up's is imported from
+before it, so a purchase matched to one would vanish into another. A typed
+row is still matched.
+
+A fetch that fails fails the run, and the import and the mirror go on with
+what earlier fetches brought. Up out of reach is a note for two hours. Up
+calls its API beta, so every field the feed uses is checked, and a change
+fails the run naming the field's path. Mapped to budget categories, Up's
+would choose `Shared` ones too, and with them the splits.
 
 **What a naive change would break.** Importing held transactions leaves a
 hold's amount after it settles and breaks a shared purchase's split.
@@ -1010,7 +1015,7 @@ split purchase every 15 minutes and refills what the household emptied.
 Looking for an ID only in the account it is imported into doubles a renamed
 account's rows, and a row someone moved. Giving a side the other account's
 payee while its other side is stored doubles that side. Dropping the stamps
-lets a new purchase vanish into a split's line.
+lets a new purchase vanish into a split's line, or into the last statement.
 
 ### Up's fetch is Rust, alone in its image, on a client of its own (2026-12-21)
 

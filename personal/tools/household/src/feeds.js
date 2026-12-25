@@ -9,15 +9,19 @@
 // it after settling at another, and a shared purchase's lines would no
 // longer add up (P3), and it would fill in what the row lacks, as a split
 // purchase's category, which Actual shows on its lines and never on the
-// purchase, written again on every run. Each side of a transfer between two
-// of the partner's fed accounts carries the other account's transfer payee:
-// the first side imported makes the other, and the second is matched to it
-// by Actual's own import, which gives it its ID. A side whose other came in
-// before its own account was fed comes in as a row of its own, and the two
-// are joined, as the interface's Make transfer joins them. A row typed by
-// hand is matched the same way, by amount within a week, and so would a
-// split's line be: each line an import could meet is given an import ID
-// first, as the mirror gives the lines of shares (ledger.js).
+// purchase, written again on every run.
+//
+// Each side of a transfer between two of the partner's fed accounts carries
+// the other account's transfer payee: the first side imported makes the
+// other, and the second is matched to it by Actual's own import, which
+// gives it its ID. A side whose other came in before its own account was
+// fed comes in as a row of its own, and the two are joined, as the
+// interface's Make transfer joins them.
+//
+// A row typed by hand is matched by that import too, by amount within a
+// week. So would be a split's line, and a row that a CSV statement imported
+// by hand left without an ID. Each of those it could meet is given an
+// import ID first, as the mirror gives the lines of shares (ledger.js).
 //
 // The joint accounts, such as 2Up, come in once, into the joint budget, from
 // FEEDS/J (tools/up-fetch). There, money a partner moved in from an account of
@@ -300,6 +304,23 @@ async function looseLines(accountId, first) {
 }
 
 /**
+ * The rows of a statement imported by hand that an import of rows dated from
+ * `first` on could match, each with an import ID of its own. They are from
+ * before the cut-over, where nothing of Up's is imported, so none is a
+ * purchase the feed brings. One typed by hand has no imported payee, and is
+ * left for the import to match.
+ * @param {string} accountId
+ * @param {string} first the earliest row's date
+ * @param {string} since the cut-over
+ */
+async function statementRows(accountId, first, since) {
+  const from = addDays(first, -MATCH_DAYS);
+  if (from >= since) return [];
+  const rows = await query({ account: accountId, imported_id: null, imported_payee: { $ne: null }, date: [{ $gte: from }, { $lt: since }] }, ['id'], 'none');
+  return rows.map((r) => ({ id: r.id, imported_id: `statement:${r.id}` }));
+}
+
+/**
  * Imports every fed partner's waiting files. One partner's failure is
  * reported and the other's import goes on.
  * @param {{feedsDir: string, upTags: boolean, partners: import('./config.js').Partner[]}} config
@@ -437,9 +458,8 @@ async function importPartner(config, p, { dryRun }) {
   }
 
   // In the order HOUSEHOLD_<X>_UP_ACCOUNTS lists them, so that a transfer's
-  // two sides always meet the same way round. A dry run stamps no line and
-  // makes no transfer, so it may count as a match what the run adds, and
-  // the reverse.
+  // two sides always meet the same way round. A dry run makes no transfer, so
+  // it counts as added a second side the run would match.
   for (const account of fed.values()) {
     const list = rows.get(account.id).filter((row) => !rowOf.has(row.imported_id));
     const opening = openings.get(account.id);
@@ -452,14 +472,17 @@ async function importPartner(config, p, { dryRun }) {
       log.ok(`${p.name}'s ${account.name}: nothing new from Up`);
       continue;
     }
-    const stamps = await looseLines(account.id, list.reduce((min, row) => (row.date < min ? row.date : min), list[0].date));
+    const first = list.reduce((min, row) => (row.date < min ? row.date : min), list[0].date);
+    const loose = { 'split line': await looseLines(account.id, first), 'statement row': await statementRows(account.id, first, p.up.since) };
+    const stamps = Object.values(loose).flat();
     if (stamps.length) {
-      const lines = `${plural(stamps.length, 'split line')} an import ID, so that no row of Up's merges into ${stamps.length === 1 ? 'it' : 'them'}`;
+      const what = Object.entries(loose).filter(([, some]) => some.length).map(([word, some]) => plural(some.length, word)).join(' and ');
+      const given = `${what} an import ID, so that no row of Up's merges into ${stamps.length === 1 ? 'it' : 'them'}`;
       if (dryRun) {
-        log.note(`${p.name}'s ${account.name}: would give ${lines}`);
+        log.note(`${p.name}'s ${account.name}: would give ${given}`);
       } else {
         await writeTransactions({ updated: stamps });
-        log.set(`${p.name}'s ${account.name}: gave ${lines}`);
+        log.set(`${p.name}'s ${account.name}: gave ${given}`);
       }
     }
     const r = await api.importTransactions(account.id, list, {
@@ -470,9 +493,12 @@ async function importPartner(config, p, { dryRun }) {
     });
     if (r.errors?.length) throw new Error(`Actual refused ${plural(r.errors.length, 'transaction')} for ${account.name}`);
     // By Up's rows: r.added counts a split's lines as rows of their own.
-    // Matched to a reconciled row, one is left out, and tried again.
-    const matched = r.updatedPreview.filter((x) => x.existing).length;
-    const added = list.length - r.updatedPreview.length;
+    // Matched to a reconciled row, one is left out, and tried again. One a
+    // dry run matches to a row the run stamps first is one the run adds.
+    const stamped = new Set(dryRun ? stamps.map((s) => s.id) : []);
+    const met = r.updatedPreview.filter((x) => !stamped.has(x.existing?.id));
+    const matched = met.filter((x) => x.existing).length;
+    const added = list.length - met.length;
     if (dryRun) log.note(`${p.name}'s ${account.name}: would add ${added}, and match ${matched} to rows already there`);
     else if (added + matched) log.set(`${p.name}'s ${account.name}: ${plural(added, 'transaction')} added from Up, ${matched} matched to rows already there`);
     else log.ok(`${p.name}'s ${account.name}: nothing new from Up`);

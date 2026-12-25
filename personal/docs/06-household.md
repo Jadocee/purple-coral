@@ -421,7 +421,7 @@ elsewhere stays right. The gaps are deliberate.
 | P2 | `transfer is false` as a condition | never matches a new or imported transaction, whose transfer is unset until it is saved, so the rule never fires | rule S tests the account instead |
 | P3 | A split re-applied, or the amount changed after the split appeared | in the interface, the lines go wrong: -100.00 corrected to -120.00 left -10.00 and -60.00. *Apply actions* on a split transaction adds a 0.00 line and a 0.00 transfer | fix the lines with **Distribute**, or delete and re-enter. Leave split transactions out of *Apply actions* and **Run Rules**. The job never splits a split purchase again |
 | P4 | A split's lines edited through the API's `updateTransaction` or `deleteTransaction` | at 26.9.0 the transfer to the IOU account was lost and the wrong line edited, and neither call waited for its own work (actualbudget/actual#9104). 26.11.0 keeps a line's other fields on an edit and waits for it, and 26.12.0 waits for a deletion. Against 26.12.0 an edit changed the line it named and that field alone, its transfer kept, and each call had written when it answered | nothing from 26.12.0. The job still writes only through the awaited batch the interface uses, which runs no rule |
-| P5 | A later import of the same amount as a split's line | merged into that line and gone: Actual matches an import to a row of the same account and amount, a week either side, with no import ID, which a split's lines never have (actualbudget/actual#4805, open) | the mirror stamps the lines of every shared purchase, and Up's feed every split line in a fed account before it imports. Import OFX or QFX, and for CSV, untick **Merge** in the import preview for a matched row that is not the same transaction |
+| P5 | A later import of the same amount as a split's line | merged into that line and gone: Actual matches an import to a row of the same account and amount, a week either side, with no import ID, which a split's lines never have (actualbudget/actual#4805, open) | the mirror stamps the lines of every shared purchase, and Up's feed every split line in a fed account before it imports, and the last statement's rows before the cut-over (section 11). Import OFX or QFX, and for CSV, untick **Merge** in the import preview for a matched row that is not the same transaction |
 | P11 | Category learning | once three of a merchant's last five purchases are in one category, Actual makes a rule that puts every purchase there in that category, the personal ones too, and they are then split (read in the 26.10.0 source, not run, from 26.11.0 it makes none where a rule naming the payee already sets that category) | disable learning for a merchant you shop at both ways (**Payees**, the merchant, *Disable learning*), and fix a wrong split's lines |
 | P12 | Tags in another case | rules and the job match tags in any case, Actual's Tags page lists them apart | write `#theirs` in lower case |
 | P14 | Actual's owner sees every budget | an administrator can open any budget on the server (read in the 26.12.0 source) | section 3, Privacy |
@@ -608,6 +608,10 @@ a statement's would be, so your own rules and rules S, G and T run on it:
 - **Typed first.** A purchase you typed by hand before Up settled it, at the
   same amount within a week, is taken as Up's: it gains Up's ID and is
   cleared, keeps what you typed, and is not doubled.
+- **Your last statement's rows stay as they are.** A CSV file gives a row no
+  import ID, and Actual takes a new purchase for such a row of the same
+  amount up to a week before it. Each one dated before the cut-over that a
+  purchase could be taken for is given an ID of its own first.
 - **Transfers between your fed accounts**, Round Ups included, are one
   transfer each in Actual, both sides carrying Up's IDs. A side that came in
   before the other account was fed is joined to its other side, and loses

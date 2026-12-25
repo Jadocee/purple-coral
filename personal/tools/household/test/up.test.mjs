@@ -636,8 +636,10 @@ test("a split made by hand is stamped before an import could merge a purchase in
   r = await job(['feeds', '--dry-run']);
   assert.equal(r.code, 0, r.out);
   assert.match(r.out, /^note  Alice's Up Spending: would give 2 split lines an import ID, so that no row of Up's merges into them$/m);
-  assert.match(r.out, /^note  Alice's Up Spending: would add 0, and match 1 to rows already there$/m,
-    'unstamped, a line would swallow the purchase: the hazard is real on this version');
+  assert.match(r.out, /^note  Alice's Up Spending: would add 1, and match 0 to rows already there$/m);
+  b = await open(A);
+  const unstamped = await api.importTransactions(b.id('Up Spending'), [{ date: day(18), amount: -3000, payee_name: 'IKEA Tempe', imported_id: 'up:a-ikea2' }], { dryRun: true });
+  assert.equal(unstamped.updatedPreview.length, 1, 'unstamped, a line would swallow the purchase: the hazard is real on this version');
   r = await job(['feeds']);
   assert.equal(r.code, 0, r.out);
   assert.match(r.out, /^SET {3}Alice's Up Spending: gave 2 split lines an import ID/m);
@@ -1054,4 +1056,55 @@ test('an account fed later joins the transfers the first already holds, and doub
   r = await job(['feeds'], fed);
   assert.equal(r.code, 0, r.out);
   assert.doesNotMatch(r.out, /^SET/m, 'a second run changes nothing');
+});
+
+test("a statement's rows from before the cut-over take none of Up's purchases after it, and a typed one still does", async () => {
+  await headroom(200);
+  up.accounts.A.push({ id: 'a-trip', name: 'Holiday', opening: 90000 });
+  const trip = (id, n, amount, description) => add(id, 'a-trip', { day: n, amount, description, rawText: description.toUpperCase() });
+  // Two purchases before the cut-over, ten days ago, and one of each amount after.
+  trip('a-t1', 12, -500, 'Corner Cafe');
+  trip('a-t2', 11, -2500, 'Chemist');
+  trip('a-t3', 10, -500, 'Corner Cafe');
+  trip('a-t4', 9, -2500, 'Bookshop');
+  trip('a-t5', 10, -1700, 'Lunch Bar');
+  const fed = { HOUSEHOLD_A_UP_ACCOUNTS: 'Holiday=Up Holiday', HOUSEHOLD_A_UP_SINCE: day(10) };
+  let r = await fetchUp(fed);
+  assert.equal(r.code, 0, r.out);
+  // The statement as the interface imports a CSV file, which gives its rows
+  // no import ID, and one purchase typed by hand, dated the day before Up's.
+  let b = await open(A);
+  const account = await api.createAccount({ name: 'Up Holiday', offbudget: false }, 0);
+  await api.importTransactions(account, [[30, 90000, 'Opening'], [12, -500, 'CORNER CAFE'], [11, -2500, 'CHEMIST']]
+    .map(([n, amount, payee]) => ({ date: day(n), amount, payee_name: payee })));
+  const typed = crypto.randomUUID();
+  await b.batch({ added: [{ id: typed, account, date: day(11), amount: -1700, notes: 'lunch', cleared: false }] });
+  await api.sync();
+  const before = (await snapshot(A, ['Up Holiday']))['Up Holiday'];
+  assert.deepEqual(before.map((t) => t.imported_id), [null, null, null, null]);
+
+  r = await job(['feeds', '--dry-run'], fed);
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /^note {2}Alice's Up Holiday: would give 2 statement rows an import ID, so that no row of Up's merges into them$/m);
+  assert.match(r.out, /^note {2}Alice's Up Holiday: would add 2, and match 1 to rows already there$/m);
+  assert.deepEqual((await snapshot(A, ['Up Holiday']))['Up Holiday'], before);
+  r = await job(['feeds'], fed);
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /^SET {3}Alice's Up Holiday: gave 2 statement rows an import ID, so that no row of Up's merges into them$/m);
+  assert.match(r.out, /^SET {3}Alice's Up Holiday: 2 transactions added from Up, 1 matched to rows already there$/m);
+  assert.match(r.out, /^OK {4}Alice's fed accounts hold Up's balances/m);
+
+  b = await open(A);
+  const rows = await b.rows('Up Holiday');
+  assert.deepEqual(rows.map((t) => [t.date, t.amount, b.payeeName(t.payee)]).sort(), [
+    [day(30), 90000, 'Opening'], [day(12), -500, 'Corner Cafe'], [day(11), -2500, 'Chemist'], [day(11), -1700, 'Lunch Bar'],
+    [day(10), -500, 'Corner Cafe'], [day(9), -2500, 'Bookshop'],
+  ].sort());
+  const after = (await snapshot(A, ['Up Holiday']))['Up Holiday'];
+  for (const was of before) {
+    const now = after.find((t) => t.id === was.id);
+    const id = was.id === typed ? 'up:a-t5' : was.date === day(30) ? null : `statement:${was.id}`;
+    assert.deepEqual([now.date, now.amount, now.payee, now.notes, now.imported_id], [was.date, was.amount, was.payee ?? now.payee, was.notes, id]);
+  }
+  assert.equal(await b.balance('Up Holiday'), settled('a-trip'));
 });
