@@ -32,6 +32,9 @@
 #
 #   ./scripts/adguard-setup.sh           idempotent
 #   RENEW=1 ./scripts/adguard-setup.sh   also replace the certificate
+#
+# It exits 3 where all is as it should be but a blocklist AdGuard could not
+# fetch, and 1 for anything else.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -106,7 +109,7 @@ TLS = {"enabled": True, "server_name": "", "force_https": False, "port_https": 3
 # because the gateway's sync stops at expiry until it holds the new one.
 DAYS, RENEW_WITHIN = 730, 30 * 86400
 
-failures = []
+failures, unfetched = [], []
 
 
 def ok(msg):
@@ -294,7 +297,9 @@ dns = call("GET", "/control/dns_info")
 if first_run or not ours:
     change = {k: v for k, v in MIRRORED.items() if dns.get(k) != v}
     if change:
-        call("POST", "/control/dns_config", change)
+        # AdGuard answers once the download of its own default list lets go of
+        # the server. With no way out, that is half a minute after the wizard.
+        call("POST", "/control/dns_config", change, timeout=120)
         dns = call("GET", "/control/dns_info")
     for key, want in MIRRORED.items():
         if dns.get(key) == want:
@@ -369,8 +374,13 @@ for f in filtering.get("filters") or []:
               "data": {"name": f.get("name") or "AdGuard DNS filter", "url": FILTER_1, "enabled": False}},
              timeout=180)
 
-present = {f.get("url", "") for key in ("filters", "whitelist_filters")
-           for f in filtering.get(key) or []}
+
+def urls(filtering):
+    return {f.get("url", "") for key in ("filters", "whitelist_filters")
+            for f in filtering.get(key) or []}
+
+
+present = urls(filtering)
 added = kept_lists = 0
 with open(os.environ["LISTS"], encoding="utf-8") as fh:
     for line in fh:
@@ -386,17 +396,21 @@ with open(os.environ["LISTS"], encoding="utf-8") as fh:
             print("  present  %s" % name)
             kept_lists += 1
             continue
-        # AdGuard downloads the list before it answers, so this can take a while.
+        # AdGuard downloads the list before it answers, and gives up after five
+        # minutes, with a 400 (the gateway's adguard-filters.sh). A request cut
+        # off before its answer is judged by what AdGuard then holds.
         try:
             status, raw = request("POST", "/control/filtering/add_url",
-                                  {"name": name, "url": url, "whitelist": False}, timeout=180)
+                                  {"name": name, "url": url, "whitelist": False}, timeout=320)
         except (urllib.error.URLError, OSError) as exc:
             status, raw = 0, str(getattr(exc, "reason", exc)).encode()
-        if status == 200:
+        if status == 200 or (not 400 <= status < 500
+                             and url in urls(call("GET", "/control/filtering/status"))):
             print("  added    %s" % name)
             added += 1
         else:
-            fail("could not add %s: HTTP %d %s" % (name, status, text(raw)))
+            print("FAIL  could not add %s: HTTP %d %s" % (name, status, text(raw)))
+            unfetched.append(name)
 
 filtering = call("GET", "/control/filtering/status")
 if any(f.get("url") == FILTER_1 and f.get("enabled") for f in filtering.get("filters") or []):
@@ -592,4 +606,8 @@ if changed:
           "    ssh <pi> 'cat > <STANDBY_ADGUARD_CERT> && chmod 644 <STANDBY_ADGUARD_CERT>'\n"
           "then, on the Pi, make validate (it prints the same fingerprint) and make standby-sync."
           % CERT)
+if unfetched:
+    print("\nReady but for %d blocklist(s) AdGuard could not fetch, named above. make adguard\n"
+          "tries them again, and make smoke fails until it holds them." % len(unfetched))
+    sys.exit(3)
 SETUPPY

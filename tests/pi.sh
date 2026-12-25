@@ -145,17 +145,24 @@ if [[ "${HOST}" == standby ]]; then
     skip "a purge and the next install: root's Podman does not hold the standby's two images"
     finish
   fi
-  # No list, as none can be fetched here, and Unbound left out of the wait, as
-  # it cannot recurse.
-  sed -i '/^HaGeZi/d' config/static/adguard/filters.tsv
-  adguard_up() { step host && ../tools/stack.sh . install && systemctl start sb-adguardhome && step adguard; } >/dev/null
+  # AdGuard can fetch no list here, and Unbound cannot recurse, so nothing waits
+  # for it to turn healthy.
+  adguard_up() { step host && ../tools/stack.sh . install && systemctl start sb-adguardhome; } >/dev/null
   certificate() { openssl x509 -in tls/adguard.crt -noout -fingerprint; }
-  expect "the adguard step makes one" adguard_up
+  went_on() {
+    ! out="$(runuser -u pi -- ./scripts/setup.sh --from adguard 2>&1 </dev/null)" || return 1
+    systemctl is-active --quiet standby-watch.timer standby-smoke.timer && has "${out}" "FAIL  could not add HaGeZi's Pro mini" &&
+      test "$(tail -n 2 <<<"${out}")" = "  make adguard"$'\n'"      each blocklist the adguard step could not add"
+  }
+  expect "the stack starts" adguard_up
+  sed -i '/tif\.mini\|doh-vpn/d' config/static/adguard/filters.tsv
+  expect "a blocklist nobody can fetch stops no step after it, and is named last" went_on
   was="$(certificate)"
   out="$(runuser -u pi -- make purge YES=1 FORCE=1 2>&1 </dev/null)"
   expect "FORCE=1 purges, holding DNS_VIP or not" has "${out}" "2 volumes and 1 network removed"
   expect "its key is then the checkout owner's alone" test "$(stat -c '%U %a' tls/adguard.key)" = "pi 600"
-  expect "the next install takes the same pair" adguard_up
+  sed -i '/^HaGeZi/d' config/static/adguard/filters.tsv
+  expect "the next install takes the same pair" eval 'adguard_up && step adguard'
   expect "... for the Pi's sync to go on trusting" test "$(certificate)" = "${was}"
   expect "... and keeps the key in AdGuard alone" test ! -e tls/adguard.key
 fi

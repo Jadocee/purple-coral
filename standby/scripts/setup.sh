@@ -21,6 +21,10 @@
 #
 # Steps needing root call sudo themselves, so run this as the user who owns
 # the checkout rather than as root.
+#
+# A step that fails stops the run, which exits 1. What a server outside the
+# house did not give, a blocklist or the heartbeat's check, stops nothing: the
+# run takes the rest, exits 3 and ends with what tries each again.
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -230,7 +234,18 @@ step_stack() {
     run as_root "${ROOT}/../tools/stack.sh" "${ROOT}" up
 }
 
-step_adguard()  { run ./scripts/adguard-setup.sh; }
+# What the run goes on without: what tries it again, and what it is.
+missed=()
+miss() { missed+=("$(printf '%s\n      %s' "$1" "$2")"); progress_miss; }
+
+step_adguard() {
+  run ./scripts/adguard-setup.sh
+  case $? in
+    0) ;;
+    3) miss "make adguard" "each blocklist the adguard step could not add" ;;
+    *) return 1 ;;
+  esac
+}
 step_failover() { run as_root ./scripts/failover-setup.sh; }
 step_schedule() { run as_root ./scripts/schedule.sh; }
 
@@ -244,8 +259,8 @@ step_heartbeat() {
   fi
   python3 -I ../tools/healthchecks.py .env standby
   case $? in
-    0) return 0 ;;
-    2) echo "    ./scripts/setup.sh --from heartbeat asks again, and installs the timer." >&2; return 0 ;;
+    0) ;;
+    2) miss "./scripts/setup.sh --from heartbeat" "the heartbeat's check, and its timer" ;;
     *) return 1 ;;
   esac
 }
@@ -287,12 +302,15 @@ for entry in "${SELECTED[@]}"; do
     break
   fi
 done
-[[ ${status} -eq 0 ]] && progress_end "done"
-
 if [[ ${status} -eq 0 ]]; then
+  if (( ${#missed[@]} )); then
+    progress_end "done, but for ${#missed[@]} of its steps"
+  else
+    progress_end "done"
+  fi
   cat <<'DONE'
 
-Setup complete. What is left happens on the gateway and the router:
+What is left happens on the gateway and the router:
 
   1. Gateway   in gateway/.env, set STANDBY_ADGUARD_USER and
                STANDBY_ADGUARD_PASSWORD to this standby's ADGUARD_USER and
@@ -320,5 +338,14 @@ DONE
     echo
     echo "REBOOT NEEDED: the memory cgroup controller is not active yet (sudo reboot)."
   fi
+fi
+if (( ${#missed[@]} )); then
+  (( status )) || status=3
+  {
+    echo
+    echo "The run went on without these, for want of an answer from outside the house. What"
+    echo "tries each again:"
+    printf '  %s\n' "${missed[@]}"
+  } >&2
 fi
 exit "${status}"

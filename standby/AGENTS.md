@@ -214,9 +214,10 @@ push records their URLs and enabled flags, `filter_1` included, and the next
 sync refuses once they change, here or through `filters.tsv`. The push never
 touches them, so `FORCE=1` on the Pi does not revert the change: it records
 the new set. Adding a list therefore takes one `make standby-sync FORCE=1`
-there. `smoke.sh` here fails any enabled list `filters.tsv` does not name. No
-sync compares the query-log and statistics settings. `smoke.sh` checks the
-query log's retention, and that both ignore the probe names.
+there. `smoke.sh` here fails any enabled list `filters.tsv` does not name, and
+any it names that AdGuard does not hold. No sync compares the query-log and
+statistics settings. `smoke.sh` checks the query log's retention, and that both
+ignore the probe names.
 
 ## 5. Decisions already made: do not silently revert
 

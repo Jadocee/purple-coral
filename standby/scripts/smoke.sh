@@ -349,6 +349,11 @@ else:
           "enabled blocklist(s) that config/static/adguard/filters.tsv does not name: %s. Added on this "
           "AdGuard, not by adguard-setup.sh: remove it in the UI (ssh -L), or name it in filters.tsv"
           % ", ".join(stray))
+    absent = sorted(named - {str(f.get("url", "")) for f in filtering.get("filters") or []})
+    check(not absent,
+          "AdGuard holds every blocklist config/static/adguard/filters.tsv names",
+          "AdGuard does not hold %s, which config/static/adguard/filters.tsv names: make adguard adds it"
+          % ", ".join(absent))
 
 # The settings this standby owns: a short query log on an SD card, and neither
 # log nor statistics filled with keepalived's probe every two seconds.

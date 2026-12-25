@@ -121,6 +121,23 @@ recorded, and the next goes on from there.
 and SSH could go with the firewall. Nor keep the stack's units or the schedule:
 a reinstall would install onto what it meant to replace.
 
+### The setup goes on past what the outside does not give (2026-12-25)
+
+`setup.sh` goes on past a blocklist AdGuard could not fetch, for which
+`adguard-setup.sh` exits 3, and past a healthchecks.io that does not answer. It
+takes every other step, exits 3 and ends with what tries each again. Any other
+fault stops it, and it exits 1. `make smoke` fails until AdGuard holds each list
+`filters.tsv` names.
+
+**Why.** `failover` and `schedule` rest on the rewrite and the upstream, never
+on a list. The run stopped at the `adguard` step for one list, so a timeout at
+raw.githubusercontent.com left the LAN with no standby, no alert when the Pi
+died and no heartbeat. A resolver that blocks a little less is worth far more
+than none.
+
+**Do not** let it go on past a 1 from `adguard-setup.sh`. The wizard may be
+open, or the rewrite wrong, and keepalived would bid for `DNS_VIP` with that.
+
 ## AdGuard
 
 ### The healthcheck fetches `/login.html` (2026-09-26)

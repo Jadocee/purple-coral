@@ -787,9 +787,9 @@ comment it out in that file and delete or disable it in the standby's UI (§9.5)
 because the script only ever adds. Either way, then run
 `make standby-sync FORCE=1` on this Pi: the sync compares the standby's
 blocklists with the last push, and refuses every run until `FORCE=1` records the
-new set. The standby's `make smoke` fails on an enabled list its `filters.tsv`
-does not name, on AdGuard's default filter switched back on and on more than
-380,000 rules.
+new set. The standby's `make smoke` fails on a list its `filters.tsv` names and
+AdGuard does not hold, on an enabled one it does not name, on AdGuard's default
+filter switched back on and on more than 380,000 rules.
 
 If an AdGuard account's password ever changes, change the `.env` that names it
 too. Until then the sync fails at its first login, loudly and on purpose.
