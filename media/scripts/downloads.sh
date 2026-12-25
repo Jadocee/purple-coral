@@ -437,9 +437,10 @@ def declaration():
             problems.append("%s in .env is a speed in KiB/s, a whole number up to 2097151, or empty for no limit"
                             % name)
     excluded = decl.get("excluded_files")
-    if excluded is not None and (not isinstance(excluded, list) or not all(
+    if excluded is not None and (not isinstance(excluded, list) or not excluded or not all(
             isinstance(x, str) and x.strip() == x and x and "\n" not in x for x in excluded)):
-        problems.append("excluded_files is a list of file name patterns, none empty, padded or on two lines")
+        problems.append("excluded_files is a list of at least one file name pattern, none empty, padded or on two"
+                        " lines. Left out, qBittorrent keeps its own")
     categories = decl.get("categories") or {}
     for name, path in categories.items():
         if not re.fullmatch(r"[a-z0-9-]+", str(name)) or path != "/data/torrents/%s" % name or path not in dirs:

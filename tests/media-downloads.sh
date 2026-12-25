@@ -712,6 +712,11 @@ dotenv()
 section("the declaration")
 run("--expected")
 check("the shipped declaration passes", last["status"] == 0 and "5 indexers" in last["text"])
+declare(lambda d: d.update(excluded_files=[]))
+run("--expected")
+check("a list of excluded files with nothing in it is refused, and no app is asked",
+      last["status"] == 1 and said("FAIL", "excluded_files", "at least one") and not calls)
+declare()
 
 section("a first converge with nothing outside there")
 # But for Soulseek's server, which a converge waits a minute for. It has cases
