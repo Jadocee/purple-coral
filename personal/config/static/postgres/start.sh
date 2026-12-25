@@ -1,6 +1,6 @@
 #!/bin/sh
 # The entrypoint of every Postgres in the estate, run ahead of the image's own
-# (docker-entrypoint.sh), for two things it does not do.
+# (docker-entrypoint.sh), for three things it does not do.
 #
 # It refuses a start that would make an empty cluster beside a full one. From
 # 18 the image keeps its cluster in PGDATA, /var/lib/postgresql/<major>/docker,
@@ -12,6 +12,15 @@
 # volume, whatever PGDATA says, so an image older than 18, whose PGDATA is
 # .../data, is refused there as well. A directory that is not a major's number
 # is not looked at, so a cluster set aside is renamed out of the way.
+#
+# It serves a cluster only once it is finished. The image runs initdb in
+# PGDATA, then makes POSTGRES_DB in a temporary server, and takes any
+# PG_VERSION it finds there for a finished cluster, so a first start cut short
+# leaves a server with no database, or one that never starts, for good. Here
+# the image's own docker-ensure-initdb.sh makes the cluster beside PGDATA, and
+# only a finished one takes that name. One in PGDATA that was never finished,
+# as the image alone leaves it, is renamed out of the way, and never where
+# anything was made in it after initdb.
 #
 # It sizes the server to its host. PG_MEMORY_PERCENT, set in the stack, is the
 # share of the host's memory, or of the container's limit where that is
@@ -30,6 +39,44 @@ shift
 case "${1:-}" in
   -V | --version | '-?' | --help | --describe-config) exec docker-entrypoint.sh postgres "$@" ;;
 esac
+
+# What the cluster in PGDATA lacks where it was never finished. It fails where
+# there is none, where it was finished and where it cannot be read whole.
+# Postgres numbers what is made after initdb from 16384 (FirstNormalObjectId),
+# so a database, a tablespace or a table of such a number is somebody's data,
+# whatever else is missing, and so is a shared catalog written anew. The file
+# initdb gave pg_database (1262) names each database that was made, so one it
+# names was there, wherever a damaged filesystem has put it. The control file's
+# next number says nothing: autovacuum's statistics of the catalogs take it
+# past 16384 in the first minute of a server left without its database.
+unfinished() (
+  cd "${PGDATA}" 2>/dev/null && [ -n "$(ls -A)" ] || exit 1
+  own="${POSTGRES_DB:-${POSTGRES_USER:-postgres}}"
+  numbered="$(find -L . -maxdepth 3 \( -path './base/*' -o -path './global/*' -o -path './pg_tblspc/*' \) ! -name '*[!0-9]*')" || exit 1
+  for path in ${numbered}; do
+    [ "${path##*/}" -lt 16384 ] || exit 1
+  done
+  if [ "${own}" != postgres ] && [ -e global/1262 ]; then
+    named=0
+    grep -aqF -- "${own}" global/1262 || named=$?
+    [ "${named}" -eq 1 ] || exit 1
+  fi
+  if [ ! -s PG_VERSION ]; then
+    echo "no PG_VERSION"
+  elif [ ! -s global/pg_control ]; then
+    echo "no global/pg_control"
+  elif [ "${own}" != postgres ]; then
+    echo "no database of its own"
+  else
+    exit 1
+  fi
+)
+
+if lacks="$(unfinished)"; then
+  rm -rf -- "${PGDATA:?}.unfinished"
+  mv -T -- "${PGDATA}" "${PGDATA}.unfinished"
+  say "${PGDATA} held a cluster that was never finished, with ${lacks}. It is now ${PGDATA}.unfinished, in place of any before it."
+fi
 
 major="${PG_MAJOR:?the image sets PG_MAJOR}"
 for version in /var/lib/postgresql/*/docker/PG_VERSION; do
@@ -91,4 +138,18 @@ set -- \
   "$@"
 
 say "$(mib "${host}") MiB, ${percent}% planned for: shared_buffers ${shared}MB, effective_cache_size ${cache}MB, maintenance_work_mem ${maintenance}MB, work_mem ${work}MB"
+
+if [ ! -e "${PGDATA}" ] || rmdir -- "${PGDATA}" 2>/dev/null; then
+  # The image looks for a cluster where it kept one before 18 only while
+  # PGDATA is its own, so it is asked before PGDATA is another folder.
+  bash -c '. docker-entrypoint.sh; docker_setup_env; docker_error_old_databases'
+  rm -rf -- "${PGDATA:?}.making"
+  PGDATA="${PGDATA}.making" docker-ensure-initdb.sh postgres "$@"
+  # The one file the image writes after initdb and never syncs, then the new
+  # name, so a power cut leaves neither a cluster that refuses its app nor
+  # one that took data as .making, which the next start removes.
+  sync "${PGDATA}.making/pg_hba.conf"
+  mv -T -- "${PGDATA}.making" "${PGDATA}"
+  sync "${PGDATA%/*}"
+fi
 exec docker-entrypoint.sh postgres "$@"

@@ -166,7 +166,7 @@ then do nothing, unnoticed.
 
 The seven Postgres servers, Authentik's on the Pi and six on the VMs,
 start through `config/static/postgres/start.sh`, the same file on each host,
-mounted read-only and run ahead of the image's own entrypoint. It does two
+mounted read-only and run ahead of the image's own entrypoint. It does three
 things the image does not.
 
 It refuses a start that would make an empty cluster beside a full one. From
@@ -178,6 +178,32 @@ it would serve the data as it stood before the upgrade, and so is an image
 older than 18, whose `PGDATA` is elsewhere. A directory below
 `/var/lib/postgresql` that is not a major's number is not looked at, so a
 cluster set aside is renamed out of the way.
+
+It serves a cluster only once it is finished. The image runs initdb in
+`PGDATA`, then makes the app's database in a temporary server, and at every
+later start takes any `PG_VERSION` it finds there for a finished cluster. A
+first start cut short between the two leaves a server without its app's
+database, and one cut short sooner a server that never starts. So the script
+has the image's own `docker-ensure-initdb.sh` make the cluster beside
+`PGDATA`, in `docker.making`, and gives it the name `docker` once it is
+finished. Whenever a start is killed, the next one finds a finished cluster or
+none.
+
+A cluster in `PGDATA` that was never finished, as the image alone leaves one,
+is renamed `docker.unfinished`, in place of any before it, and a new one is
+made. It has no `PG_VERSION`, no `global/pg_control` or, unless `POSTGRES_DB`
+is `postgres`, no database of its own. Postgres numbers what is made after
+initdb from 16384. A cluster that holds a database, a tablespace, a table or a
+shared catalog's file of such a number, or whose `pg_database` names the app's
+database, is never set aside, whatever it lacks, nor is one the server's
+account cannot read whole. So where a damaged filesystem has lost the app's
+database, the app fails in plain sight rather than start on an empty one. The
+control file's next number is no such sign: a server left without its app's
+database takes numbers past 16384 within a minute, for autovacuum's statistics
+of the catalogs. What is set aside holds nothing an app wrote and can be
+removed. A cluster that an earlier copy of the script left part way through
+`CREATE DATABASE` holds `base/16384` and no database, and is taken for a full
+one: its log says the database does not exist, and it is renamed by hand.
 
 Each server's health check asks `pg_isready` over TCP. The image's temporary
 server listens on its socket alone, and over the socket it would pass before
@@ -205,6 +231,13 @@ has, and `tools/estate.py postgres` fails a server that does not start
 through the script, names no share or has its health asked otherwise, and a
 host whose shares pass half its memory.
 
+A name that only a finished cluster takes cannot be out of date. A marker
+written before initdb and removed after it can: a start by the image alone, or
+by a copy of the script from before the marker, finishes the cluster and leaves
+the marker, and the next would set aside a cluster in use.
+`tests/postgres.sh` kills a first start at five moments and tries each case
+above on the pinned image (personal/docs/records.md, Postgres's start script).
+
 A major moves with its data carried across: on the Pi by `pg-upgrade.sh`
 (gateway/docs/decisions.md, Postgres 19, carried between majors by
 `pg-upgrade.sh`), on a VM by a dump with the old major and a replay into the
@@ -213,7 +246,9 @@ new before its tag moves.
 **Do not** mount a server's volume anywhere but `/var/lib/postgresql`, or
 set `PGDATA`: the guard looks only there. Do not take the script out to get
 past a refusal. The refusal is all that stands between a new tag and an
-empty database that looks like a working one.
+empty database that looks like a working one. Do not count more as unfinished
+to repair more: a cluster in use that is set aside gives its app an empty
+database just as quietly.
 
 ## Hosts
 

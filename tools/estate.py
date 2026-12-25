@@ -810,11 +810,11 @@ def cmd_parity():
                                                "it" if len(FUNCTIONS) == 1 else "them"))
 
 # Every Postgres starts through its directory's copy of start.sh, which
-# refuses an empty cluster beside an older major's and sizes the server to its
-# host (config/static/postgres/start.sh). Each names its share of the host's
-# memory, and a host's shares together leave the most of it to the rest. Its
-# health check asks over TCP, which the image's temporary server never listens
-# on.
+# refuses an empty cluster beside an older major's, serves one only once it is
+# finished and sizes the server to its host (config/static/postgres/start.sh).
+# Each names its share of the host's memory, and a host's shares together leave
+# the most of it to the rest. Its health check asks over TCP, which the image's
+# temporary server never listens on.
 POSTGRES_IMAGE = "docker.io/library/postgres:"
 POSTGRES_START = "config/static/postgres/start.sh"
 POSTGRES_ENTRY = ["/bin/sh", "/estate/start.sh"]

@@ -37,7 +37,7 @@ so it is never stale.
 | media | config-render | `docker.io/library/alpine` | `3.25.1` | `sha256:deacde40308b` | unpack, declutter, janitorr, soulseek | media/stacks/automation.yaml:50 |
 | media | decluttarr | `ghcr.io/manimatter/decluttarr` | `v2.2.0` | `sha256:fd3dc206c17d` | declutter | media/stacks/automation.yaml:120 |
 | media | dispatcharr | `ghcr.io/dispatcharr/dispatcharr` | `0.35.1` | `sha256:0885574e929b` | iptv | media/stacks/vpn.yaml:521 |
-| media | dispatcharr-cache | `docker.io/valkey/valkey` | `9.2.2-alpine` | `sha256:63acba13b60a` | iptv | media/stacks/vpn.yaml:652 |
+| media | dispatcharr-cache | `docker.io/valkey/valkey` | `9.2.2-alpine` | `sha256:63acba13b60a` | iptv | media/stacks/vpn.yaml:653 |
 | media | dispatcharr-celery | `ghcr.io/dispatcharr/dispatcharr` | `0.35.1` | `sha256:0885574e929b` | iptv | media/stacks/vpn.yaml:568 |
 | media | dispatcharr-db | `docker.io/library/postgres` | `19.0-alpine` | `sha256:6b82e2d3451f` | iptv | media/stacks/vpn.yaml:600 |
 | media | dozzle-agent | `docker.io/amir20/dozzle` | `v11.6.6` | `sha256:c3760318c983` | logs | media/stacks/logs.yaml:22 |
@@ -66,9 +66,9 @@ so it is never stale.
 | apps | privatebin | `docker.io/privatebin/nginx-fpm-alpine` | `2.1.1` | `sha256:a5be065b001c` | paste | apps/stacks/extras.yaml:16 |
 | personal | actual | `docker.io/actualbudget/actual-server` | `26.12.0` | `sha256:8d54b6672b0f` | always | personal/stacks/budget.yaml:10 |
 | personal | ghostfolio | `docker.io/ghostfolio/ghostfolio` | `3.108.0` | `sha256:00693f77fe54` | always | personal/stacks/wealth.yaml:10 |
-| personal | ghostfolio-cache | `docker.io/valkey/valkey` | `9.2.2-alpine` | `sha256:63acba13b60a` | always | personal/stacks/wealth.yaml:170 |
+| personal | ghostfolio-cache | `docker.io/valkey/valkey` | `9.2.2-alpine` | `sha256:63acba13b60a` | always | personal/stacks/wealth.yaml:171 |
 | personal | ghostfolio-db | `docker.io/library/postgres` | `19.0-alpine` | `sha256:6b82e2d3451f` | always | personal/stacks/wealth.yaml:123 |
-| personal | inbox-zero-cache | `docker.io/valkey/valkey` | `9.2.2-alpine` | `sha256:63acba13b60a` | inbox | personal/stacks/inbox.yaml:212 |
+| personal | inbox-zero-cache | `docker.io/valkey/valkey` | `9.2.2-alpine` | `sha256:63acba13b60a` | inbox | personal/stacks/inbox.yaml:213 |
 | personal | inbox-zero-db | `docker.io/library/postgres` | `19.0-alpine` | `sha256:6b82e2d3451f` | inbox | personal/stacks/inbox.yaml:167 |
 | personal | linkding | `docker.io/sissbruecker/linkding` | `1.47.0` | `sha256:e35cb50e0581` | always | personal/stacks/bookmarks.yaml:10 |
 | personal | nametag | `ghcr.io/mattogodoy/nametag` | `0.70.0` | `sha256:59e05df23686` | circle | personal/stacks/circle.yaml:14 |

@@ -605,9 +605,10 @@ services:
       gluetun:
         condition: service_healthy
         restart: true
-    # start.sh first: it refuses an empty cluster beside an older major's
-    # and sizes the server to the VM, then runs the image's entrypoint
-    # (config/static/postgres/start.sh, ../tools/estate.py postgres).
+    # start.sh first: it refuses an empty cluster beside an older major's,
+    # sets aside one that was never finished and sizes the server to the VM,
+    # then runs the image's entrypoint (config/static/postgres/start.sh,
+    # ../tools/estate.py postgres).
     entrypoint: ["/bin/sh", "/estate/start.sh"]
     command: ["postgres"]
     user: ${PUID}:${PGID}

@@ -586,23 +586,43 @@ image against it under Podman 4.9.3.
 
 Not run: on the VM, or a dump from 18 restored into 19.
 
-### Postgres's start script (2026-12-09)
+### Postgres's start script (2026-12-25)
 
-`config/static/postgres/start.sh`, the entrypoint of every Postgres here,
-under 19.0 as the stacks run it: as uid 1000 with no capability, a
-read-only root, tmpfs at `/tmp` and `/var/run/postgresql`, its volume on
-`/var/lib/postgresql` and `PG_MEMORY_PERCENT` 4, under Podman 4.9.3 on a
-16 GB machine.
+`config/static/postgres/start.sh`, the entrypoint of every Postgres here, on
+19.0 (`sha256:6b82e2d3451f`) under Podman 4.9.3 on a 16 GB machine.
+`../tests/postgres.sh` repeats what the script does with a cluster that was
+never finished, a finished one and one it refuses, in each stack's own
+arguments.
 
-- It logged `16087 MiB, 4% planned for: shared_buffers 160MB,
-  effective_cache_size 482MB, maintenance_work_mem 64MB, work_mem 4MB`.
-  Postgres reported each, with `wal_compression` lz4, `checkpoint_timeout`
-  15 minutes, `random_page_cost` 1.1 and `jit` off.
-- It made its cluster in `19/docker`, owned by 1000, and stopped cleanly.
-- The script's refusals and its measurements ran on the gateway's copy,
-  the same file (gateway/docs/records.md, PostgreSQL 19 on the Pi).
+- On the script and the stacks as they were before, 18 of that test's 43
+  checks failed. A first start was killed at five moments, and the next one
+  ended at `could not find the database system` where initdb had written no
+  control file, and refused every connection for want of
+  `global/pg_filenode.map` where it had written little more. Where initdb had
+  ended, and where the image was part way through `CREATE DATABASE`, the
+  server said it was ready and that the app's database does not exist. Six of
+  the seven health checks passed on the image's temporary server, all but
+  Dispatcharr's, which asked over TCP already.
+- Under strace, initdb synced `pg_hba.conf`, and the image then added its last
+  line to it and synced nothing. The script synced that file, renamed
+  `docker.making` and synced the folder above, in that order, before the
+  server started.
+- `pg_controldata` gave 13739 as the next OID of a cluster whose first start
+  was killed in the temporary server, and still did after three more starts
+  and kills and after 15 seconds of an eager autovacuum. It gave 16385 once a
+  database was made. `vacuumdb --all --analyze` run by hand in the unfinished
+  one took it to 16408, so the script leaves such a one where it is.
+- On 2026-12-09, as uid 1000 with no capability, a read-only root, tmpfs at
+  `/tmp` and `/var/run/postgresql`, its volume on `/var/lib/postgresql` and
+  `PG_MEMORY_PERCENT` 4, it logged `16087 MiB, 4% planned for: shared_buffers
+  160MB, effective_cache_size 482MB, maintenance_work_mem 64MB, work_mem
+  4MB`. Postgres reported each, with `wal_compression` lz4,
+  `checkpoint_timeout` 15 minutes, `random_page_cost` 1.1 and `jit` off.
+- Its measurements under load ran on the gateway's copy, the same file
+  (gateway/docs/records.md, PostgreSQL 19 on the Pi).
 
-Not run: on the VM, or under a memory limit.
+Not run: on the VM, under a memory limit or through a power cut, for which a
+kill and the trace stand in.
 
 ### openGym (2026-12-24)
 

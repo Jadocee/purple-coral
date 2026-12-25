@@ -9,9 +9,9 @@ services:
     container_name: gw-authentik-postgres
     restart: unless-stopped
     # start.sh runs first: it refuses to make an empty cluster beside an older
-    # major's, and sizes the server to the Pi, then runs the image's own
-    # entrypoint (config/static/postgres/start.sh). validate.sh holds the
-    # three together.
+    # major's, sets aside one that was never finished and sizes the server to
+    # the Pi, then runs the image's own entrypoint
+    # (config/static/postgres/start.sh). validate.sh holds the three together.
     entrypoint: ["/bin/sh", "/estate/start.sh"]
     command: ["postgres"]
     environment:
