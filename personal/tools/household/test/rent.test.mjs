@@ -349,13 +349,14 @@ test('a rent configuration that cannot work is refused before anything connects'
     'HOUSEHOLD_RENT_BUDGET=C is not A, B or JOINT',
     'HOUSEHOLD_RENT_REFERENCE is shorter than 4 characters, which would match ordinary payments',
     'HOUSEHOLD_RENT_STATEMENT=2026-02-30 is not a date as YYYY-MM-DD',
-    'HOUSEHOLD_RENT_OWING=12,50 is not an amount, such as 1234.50 or -80.00 in credit',
-    'HOUSEHOLD_RENT_WEEKLY=0 is not an amount, such as 455.00',
+    'HOUSEHOLD_RENT_OWING is not an amount, such as 1234.50 or -80.00 in credit',
+    'HOUSEHOLD_RENT_WEEKLY is not an amount, such as 455.00',
     'HOUSEHOLD_RENT_CHARGE_DAY=Mon day is not a weekday, such as Monday',
     'HOUSEHOLD_RENT_EVERY=10 is not 7, 14, 21 or 28 days',
     'HOUSEHOLD_RENT_FUNDS has an empty name between commas',
     'HOUSEHOLD_RENT_FUNDS names an account twice',
   ]) assert.ok(r.out.split('\n').includes(`FAIL  ${line}`), line);
+  assert.doesNotMatch(r.out, /12,50/, 'a mistyped amount is kept out of the journal');
 
   r = await job(['rent'], { HOUSEHOLD_RENT_BUDGET: 'JOINT', HOUSEHOLD_RENT_REMIND: '14', HOUSEHOLD_RENT_OTHER_REFERENCE: 'rent4711',
     HOUSEHOLD_RENT_WEEKLY: '', HOUSEHOLD_RENT_STATEMENT: day(-3) });

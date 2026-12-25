@@ -243,8 +243,10 @@ function readRent(get, need, problems, budgets) {
   };
   const amount = (name, value, { signed = false, positive = false } = {}) => {
     const cents = value ? centsOf(value, { signed }) : null;
+    // Without the value: the timer's journal keeps this line, and a mistyped
+    // amount is an amount all the same.
     if (value && (cents === null || (positive && cents === 0))) {
-      problems.push(`${name}=${value} is not ${signed ? 'an amount, such as 1234.50 or -80.00 in credit' : 'an amount, such as 455.00'}`);
+      problems.push(`${name} is not ${signed ? 'an amount, such as 1234.50 or -80.00 in credit' : 'an amount, such as 455.00'}`);
     }
     return cents ?? 0;
   };
