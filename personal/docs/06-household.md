@@ -235,7 +235,8 @@ neither of you (Privacy, below).
      job, as your **User Access Management** would.
    - **The accounts** `HOUSEHOLD_<X>_ACCOUNTS` and the Up maps name, made on
      budget and empty where missing. Up's feed gives each its starting
-     balance (section 11). Give any other its own in Actual.
+     balance (section 11). Give any other its own in Actual. A closed one is
+     a failure, to reopen in Actual or take out of `.env`.
    - **The model**: the IOU account, the `Shared` group and the three rules.
 
    Run it again whenever you change one of the values above or the
@@ -452,7 +453,8 @@ make settle
 | `... holds a settlement from <date> that ... has not matched in 14 days` | one of you has not imported the statement with the other side of a transfer, or the two amounts differ, by a fee say | import it, or correct one side's amount |
 | `... holds a settlement ... has not imported yet` (note) | the same, inside the 14 days | nothing yet |
 | `... split 2 shared purchases the rules left whole` | purchases categorised or tagged after their import, split as S or G would have | nothing |
-| `... has no account named ..., which HOUSEHOLD_<X>_ACCOUNTS lists` | an account was renamed or closed, so the job looked for missing splits on the others only | correct `HOUSEHOLD_<X>_ACCOUNTS`, then `make household` |
+| `... has no account named ..., which HOUSEHOLD_<X>_ACCOUNTS lists` | an account was renamed or deleted, so the job looked for missing splits on the others only | correct `HOUSEHOLD_<X>_ACCOUNTS`, then `make household` |
+| `... has the account ... closed` | an account `.env` names was closed in Actual | reopen it there, or take it out of `.env` |
 | `Actual refused HOUSEHOLD_TOKEN` | the job's session is gone: `actual-bot` was disabled in Actual, or `account.sqlite` came back from an older backup | `make household` makes it again. Disabled, enable it in Actual's **User Directory** first (section 3, The job's access) |
 | `no budget named "..." is open to the bot` | the budget was renamed, or its owner took the job's access away | correct `HOUSEHOLD_<X>_BUDGET`, then `make household`, which gives the access back |
 | `Actual has no owner yet` | nobody has signed in to Actual | the owner signs in first, at the address it names (section 3, Privacy), then `make household` |

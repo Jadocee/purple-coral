@@ -959,6 +959,32 @@ test('an IOU account closed or taken off budget is refused by name, and nothing 
   }
 });
 
+test('an account of the household\'s own that is closed fails converge by name, and its purchases are still shared', async () => {
+  await headroom(150);
+  let b = await open(A);
+  await b.import('A Credit', [{ date: day(2), amount: -2000, payee_name: 'BUNNINGS 0200', imported_id: 'a60' }]);
+  b = await open(A);
+  await b.batch({ updated: [{ id: parentOf(await b.rows('A Credit'), 'a60').id, category: b.category('Household') }] });
+  const credit = b.id('A Credit');
+  await api.updateAccount(credit, { closed: true });
+  await api.sync();
+  for (const args of [['converge', '--check'], ['converge']]) {
+    const r = await job(args);
+    assert.equal(r.code, 1, r.out);
+    assert.match(r.out, /^FAIL {2}Alice's budget has the account A Credit closed: reopen it in Actual, or correct \.env$/m);
+    assert.doesNotMatch(r.out, /^SET/m);
+  }
+  let r = await job(['mirror']);
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /Alice's budget: split 1 shared purchase the rules left whole/);
+  assert.match(r.out, /Alice's shares in Bob's IOU Alice: 1 added, 0 changed, 0 deleted/);
+  await open(A);
+  await api.updateAccount(credit, { closed: false });
+  await api.sync();
+  r = await job(['converge', '--check']);
+  assert.equal(r.code, 0, r.out);
+});
+
 // The shares stay in the account they were sent to, whatever it is called.
 // An empty one in its place held none, and the mirror then deleted every
 // copy of them from the other budget and called the two agreed.

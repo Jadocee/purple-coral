@@ -106,7 +106,7 @@ async function ensureBudgets(config, check) {
 
 /**
  * The accounts a budget's configuration names, made on budget with nothing in
- * them where missing.
+ * them where missing. A closed one is not made again beside itself.
  * @returns {Promise<object[]>} the budget's accounts afterwards
  */
 async function ensureAccounts(where, names, check, made) {
@@ -114,7 +114,9 @@ async function ensureAccounts(where, names, check, made) {
   let created = 0;
   for (const name of new Set(names)) {
     const account = accountNamed(accounts, name);
-    if (!account && check) {
+    if (account?.closed) {
+      log.fail(`${where} has the account ${name} closed: reopen it in Actual, or correct .env`);
+    } else if (!account && check) {
       log.fail(`${where} has no account named ${name}: make household makes it`);
     } else if (!account) {
       await api.createAccount({ name, offbudget: false }, 0);
