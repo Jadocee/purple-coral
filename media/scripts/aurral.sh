@@ -52,7 +52,10 @@ case "${1:-}" in
   *) echo "usage: scripts/aurral.sh [--onboard|--check]" >&2; exit 2 ;;
 esac
 
-profile_on aurral || exit 0
+if ! profile_on aurral; then
+  [[ "${mode}" != converge ]] || echo "skip  Aurral is not configured (the aurral profile is off)"
+  exit 0
+fi
 
 if [[ "${mode}" == onboard ]]; then
   if [[ -z "${AURRAL_ADMIN_USER:-}" || -z "${AURRAL_ADMIN_PASSWORD:-}" ]]; then

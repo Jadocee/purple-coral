@@ -909,7 +909,7 @@ if sab_on:
                          for k, v in spec.items()}
                 if not given["host"]:
                     say("note", "SABnzbd's news server %s waits for its host in .env, %s: until then SABnzbd"
-                        " downloads nothing" % (name, spec["host"]))
+                        " downloads nothing" % (name, spec["host"].strip("${}")))
                     continue
                 lacking_fields = [k for k in ("port", "username", "password", "connections") if not given[k]]
                 if lacking_fields:

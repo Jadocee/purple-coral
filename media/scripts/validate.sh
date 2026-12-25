@@ -2931,7 +2931,7 @@ if h:
      python3 -c 'import json, sys; d = json.load(open(sys.argv[1])); print("\n".join((d.get("notes") or []) + (d.get("waiting") or [])))' \
        "${work}/homarr.json" 2>/dev/null |
        while IFS= read -r line; do
-         [[ -z "${line}" ]] || note "${line}"
+         [[ -z "${line}" ]] || ! profile_on homarr || note "${line}"
        done ;;
   2) if profile_on homarr; then
        bad "config/static/homarr/dashboard.yaml was NOT read: $(head -n1 "${work}/homarr.json")"
