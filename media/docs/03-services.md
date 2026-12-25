@@ -148,13 +148,16 @@ but a series', and what a search of it finds by category.
 
 **An indexer whose site does not answer** stays in place, in Prowlarr and in
 every \*arr, as does one whose site shows Prowlarr Cloudflare's page or
-refuses the tunnel's address. Prowlarr leaves such a site alone, for a
-minute after the first failure and a day at most after many, then asks it
-again by itself at an \*arr's next search or RSS sync. So the indexer works
-once its site does, with nothing to run. `make downloads` names it last and
-`make smoke` notes it, and neither fails for it. What fails is what can be
-mended here: an indexer that Prowlarr or an \*arr lacks or holds otherwise
-than declared, and an account or a setting its site refuses.
+refuses the tunnel's address. Prowlarr leaves such a site alone, for a minute
+after the first failure and a day at most after many, then asks it again by
+itself at an \*arr's next search or RSS sync. So the indexer works once its
+site does, with nothing to run. While Prowlarr leaves it alone,
+`make downloads` names it last and `make smoke` notes it, and neither fails
+for it. Between that and the next search neither knows of it, so the Test
+button of Prowlarr's own page tells whether a site is back. What fails is what
+can be mended here: an indexer that Prowlarr or an \*arr lacks or holds
+otherwise than declared, one whose definition Prowlarr cannot read, and an
+account or a setting its site refuses.
 
 **What qBittorrent never downloads** is a file whose name matches
 `excluded_files` in `downloads.yaml`: programs, scripts and shortcuts,

@@ -159,6 +159,12 @@ class Refused(Exception):
         self.code, self.settings = code, settings
 
 
+def bare(text):
+    """What an app says of a request that failed, without the address it asked, which can hold an account's key or its
+    password."""
+    return re.sub(r" \[[A-Z]+\] at \[.*", "", text)
+
+
 def refusal(error):
     text, settings = None, ()
     try:
@@ -171,7 +177,7 @@ def refusal(error):
         settings = [x["propertyName"] for x in found if x.get("propertyName")]
     elif isinstance(body, dict):
         text = body.get("message") or body.get("error")
-    return Refused(str(text or "HTTP %d" % error.code), error.code, settings)
+    return Refused(bare(str(text or "HTTP %d" % error.code)), error.code, settings)
 
 
 def call(app, path, method="GET", body=None, timeout=None):
@@ -1206,11 +1212,6 @@ def listed(names):
     return " and ".join([", ".join(names[:-1]), names[-1]] if len(names) > 1 else names)
 
 
-def bare(text):
-    """What an app says of a request that failed, without the address it asked, which can hold an account's key."""
-    return re.sub(r" \[[A-Z]+\] at \[.*", "", text).rstrip(".")
-
-
 def fetch_definitions(limit):
     """Has Prowlarr fetch its definitions and read the estate's own again, and gives why it could not, or None.
     Its command ends as completed either way, and only its log says that the fetch failed, half a second later
@@ -1229,15 +1230,22 @@ def fetch_definitions(limit):
         log = call(p, "/log?page=1&pageSize=20&sortKey=time&sortDirection=descending&level=error") or {}
         for row in log.get("records") or []:
             if row["time"] >= command["queued"] and row["message"].startswith("Definition update failed"):
-                return bare(row["message"].partition(": ")[2]) or "no reason given"
+                return bare(row["message"].partition(": ")[2]).rstrip(".") or "no reason given"
     return None
 
 
-def no_answer(refused):
+def no_answer(refused, account):
     """Why an indexer's site gave Prowlarr nothing, or None where Prowlarr refused the indexer for its account or a
-    setting, which it names (HttpIndexerBase.cs, TestConnection, at v3.2.1)."""
+    setting (HttpIndexerBase.cs, TestConnection, at v3.2.1). It names a setting. Of an account it says what the site
+    did: a 401 or a 403, its login page again, or what the site's own page said at the login, which Prowlarr gives as
+    it gives any error with no request that failed."""
     text = str(refused)
-    if refused.settings or "[401:" in text or not re.match(
+    refusing = r"\[401:|\bUnauthorized\b"
+    if account:
+        refusing += (r"|\[403:|\bForbidden\b|login page|"
+                     r"^Unable to connect to indexer, check the log above the ValidationFailure for more details"
+                     r"(?!\. HTTP request failed)")
+    if refused.settings or re.search(refusing, text) or not re.match(
             r"Unable to connect to indexer|Unable to access .* CloudFlare|Query successful, but no results|"
             r"Indexer feed is not supported", text):
         return None
@@ -1248,7 +1256,7 @@ def no_answer(refused):
         text, found = re.subn("^" + advice, "", text)
         if found:
             break
-    return bare(re.sub(r"\. This may be .*", "", text))
+    return re.sub(r"\. This may be .*", "", text).rstrip(".")
 
 
 def by_clock(utc):
@@ -1404,6 +1412,8 @@ try:
         say("note", "Prowlarr fetches its definitions, up to %s where their site does not answer" % (
             "seven minutes" if moved else "a minute"))
         unfetched = fetch_definitions(330 if moved else 60)
+        # One read again just now can have been left unreadable by a change to it.
+        held = {x["name"]: x for x in call(p, "/indexer")}
         if moved:
             defs = {d.get("definitionName"): d for d in call(p, "/indexer/schema", timeout=180)}
         if unfetched and not moved - set(defs):
@@ -1415,6 +1425,8 @@ try:
         settled()
     resting = {x["indexerId"]: x for x in call(p, "/indexerstatus") or []}
     asking, new = [], set()
+    # Whether a site takes its account is known by asking it alone.
+    accounts = {spec["name"] for spec in specs if "${" in str(spec.get("settings"))}
     for spec in specs:
         label = spec["name"]
         what = ("Prowlarr searches %s" if spec.get("enable", True) else "Prowlarr holds %s switched off") % label
@@ -1432,6 +1444,12 @@ try:
             have = held.get(label)
             wrong = ["missing"] if have is None else differs(have, top, values) + (
                 [] if sorted(have.get("tags") or []) == tags else ["tags"])
+            # Prowlarr gives an indexer whose definition it cannot read none of what it carries, and never asks its site.
+            if have and have.get("implementation") == "Cardigann" and spec["definition"] not in moved and not (
+                    have.get("capabilities") or {}).get("categories"):
+                say("FAIL", "Prowlarr cannot read the definition %s of %s: sudo ../tools/stack.sh . logs prowlarr" % (
+                    spec["definition"], label))
+                continue
             if not wrong:
                 say("OK", what)
                 rest = resting.get(have["id"])
@@ -1439,7 +1457,7 @@ try:
                     say("note", "%s gave Prowlarr nothing at %s, and Prowlarr asks it again by itself from %s%s" % (
                         label, by_clock(rest["mostRecentFailure"]), by_clock(rest["disabledTill"]),
                         ". make downloads tells whether it refuses its account" if "${" in str(spec.get("settings")) else ""))
-                elif rest:
+                elif rest or label in accounts and not check:
                     asking.append((label, have, None))
                 continue
             if check:
@@ -1454,6 +1472,12 @@ try:
                     waiting if unfetched else failed)
                 continue
             item = dict(with_fields(base, values), name=label, tags=tags, **top)
+            # Prowlarr takes a choice its definition has not got, and then fails at each search.
+            for f in item["fields"]:
+                choices = [x["value"] for x in f.get("selectOptions") or []]
+                if f["name"] in values and choices and f["value"] not in choices:
+                    raise Refused("%s is %s, and the definition has only %s" % (
+                        f["name"], f["value"], ", ".join("%s (%s)" % (x["value"], x["name"]) for x in f["selectOptions"])))
             # The template's sync profile is 0, which Prowlarr refuses.
             if not item.get("appProfileId"):
                 item["appProfileId"] = min(sync_profiles)
@@ -1477,7 +1501,7 @@ try:
                 try:
                     call(p, "/indexer/test", "POST", item)
                 except Refused as error:
-                    why = no_answer(error)
+                    why = no_answer(error, label in accounts)
                     if why is None:
                         raise
                     dumb.append(label)
@@ -1486,7 +1510,7 @@ try:
                 say("SET", what)
                 settled(new)
             elif not why:
-                say("OK", "%s answers Prowlarr again" % label)
+                say("OK", "%s answers Prowlarr%s" % (label, " again" if item["id"] in resting else ""))
             if why:
                 say("note", "%s gave Prowlarr nothing, and Prowlarr asks it again by itself: %s" % (label, why), silent)
         except Refused as error:

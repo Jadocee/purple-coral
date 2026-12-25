@@ -113,13 +113,16 @@ account page.
 declares, and `make downloads CHECK=1` compares it, as `make smoke` does
 daily. To add an indexer, declare it under `indexers:` with any account in
 `.env`, then `make downloads`: Prowlarr tests it against its site, and every
-\*arr that can search it gets a copy. A private tracker is refused while
+\*arr that can search it gets a copy. To keep one switched off, give it
+`enable: false` there, as the next `make downloads` switches on one that was
+switched off in Prowlarr's page alone. A private tracker is refused while
 `seeding` is false (docs/03-services.md, seeding). One whose site refuses its
-account fails, and stays switched off until `.env` is right. One whose site
-does not answer is kept, switched on, since Prowlarr asks it again by itself.
-A Usenet one alone waits switched off, for the next `make downloads`. After a
-failure Prowlarr holds an indexer back for a while, and each \*arr its copy,
-longer after each failure, so a search can come back empty until then.
+account fails, and a new one stays switched off until `.env` is right. Each
+`make downloads` asks such a site again, as only its answer tells. One whose
+site does not answer is kept, switched on, since Prowlarr asks it again by
+itself. A Usenet one alone waits switched off, for the next `make downloads`.
+After a failure Prowlarr holds an indexer back for a while, and each \*arr its
+copy, longer after each failure, so a search can come back empty until then.
 
 What went by is named again at the end of `make downloads`, under up to
 three headings: what a fault on this VM keeps from being in place, what

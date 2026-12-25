@@ -79,7 +79,15 @@ SAYS = {
     "away": "Unable to connect to indexer, indexer's server is unavailable. Try again later. HTTP request failed:"
             " [503:ServiceUnavailable] [GET] at [https://site.example/api?t=caps&apikey=%s]" % KEYS["NEWS"],
     "refused": "Indexer returned result for RSS URL, Credentials appears to be invalid. Response: Incorrect user"
-               " credentials"}
+               " credentials",
+    # What a site that refuses an account makes Prowlarr say otherwise: a 401 as it is asked what it carries and as it
+    # is searched, a 403, and its own page's words at a login.
+    "denied": "Unable to connect to indexer, check the log above the ValidationFailure for more details. HTTP request"
+              " failed: [401:Unauthorized] [GET] at [https://site.example/api?t=caps&apikey=%s]" % KEYS["NEWS"],
+    "expired": "Unable to connect to indexer. Indexer API call resulted in an unexpected StatusCode [Unauthorized]",
+    "barred": "Unable to connect to indexer. Unexpected response status Forbidden code from indexer request",
+    "login": "Unable to connect to indexer, check the log above the ValidationFailure for more details. Error: Username"
+             " or password is incorrect"}
 
 
 def fields(item):
@@ -251,6 +259,7 @@ DEFINITIONS = {"Knaben": {}, "internetarchive-quality": {"titleOnly": False}, "N
                "nyaasi": {"filter-id": 0, "sonarr_compatibility": False, "radarr_compatibility": False}, "thepiratebay": {},
                "limetorrents": {}}
 HELD = ("Knaben", "internetarchive-quality", "Newznab")
+CHOICES = {"filter-id": ("No filter", "No remakes", "Trusted only")}
 
 
 class Prowlarr(Servarr):
@@ -275,12 +284,20 @@ class Prowlarr(Servarr):
                              syncLevel="addOnly") for a in arrs]
         if name == "downloadclient":
             return client_schema(["category"])
-        return [template("Newznab" if d == "Newznab" else "Cardigann", dict(own, **{
+        found = [template("Newznab" if d == "Newznab" else "Cardigann", dict(own, **{
             "torrentBaseSettings.appMinimumSeeders": None, "torrentBaseSettings.seedRatio": None,
             "torrentBaseSettings.seedTime": None}), definitionName=d, appProfileId=0, priority=25, enable=False,
             protocol="usenet" if d == "Newznab" else "torrent", capabilities={"categories": [
                 {"id": c, "subCategories": []} for c in CATEGORIES.values()], "searchParams": ["q"]})
             for d, own in DEFINITIONS.items() if self.fetched or d in HELD]
+        for f in (f for item in found for f in item["fields"] if f["name"] in CHOICES):
+            f["selectOptions"] = [{"value": n, "name": c} for n, c in enumerate(CHOICES[f["name"]])]
+        return found
+
+    def shown(self, item):
+        # One whose definition it cannot read carries nothing.
+        return dict(super().shown(item), **({"capabilities": {"categories": []}} if outside.get("unreadable") and
+                                            item.get("definitionName") == outside["unreadable"] else {}))
 
     def spared(self, name, item, new, forced):
         return forced and not new or name == "indexer" and not item["enable"] or name == "indexerproxy" and not item["tags"]
@@ -819,6 +836,22 @@ run()
 check("one the site does not have is a fault of the declaration", last["status"] == 1 and
       said("FAIL", "no definition renamed for Nyaa, among those it fetched just now"))
 
+declare(lambda d: d["indexers"]["nyaa"]["settings"].update({"filter-id": 9}))
+run()
+check("a choice the definition has not got is a fault, with those it has, and is not saved", last["status"] == 1 and
+      said("FAIL", "Nyaa: filter-id is 9", "0 (No filter), 1 (No remakes), 2 (Trusted only)") and
+      not any(fields(i).get("filter-id") == 9 for i in prowlarr.held["indexer"]))
+declare()
+run()
+outside["unreadable"] = "internetarchive-quality"
+for args in ((), ("--check",)):
+    run(*args)
+    check("a definition Prowlarr cannot read is a fault, %s" % (" ".join(args) or "in a converge"), last["status"] == 1 and
+          said("FAIL", "cannot read the definition internetarchive-quality of Internet Archive"))
+outside.pop("unreadable")
+run()
+check("... and all is in place once it can", last["status"] == 0 and everywhere(NAMES))
+
 section("an indexer with an account")
 def newznab(d):
     d["indexers"]["news"] = {"definition": "Newznab", "name": "News Index", "usenet": True, "settings": {
@@ -833,9 +866,24 @@ sites("refused", "News Index")
 run()
 check("an account its site refuses is a fault", last["status"] == 1 and named(FAULTS, "News Index: ") and
       said("FAIL", "Incorrect user credentials"))
+for how in ("denied", "expired", "barred", "login"):
+    sites(how, "News Index")
+    run()
+    check("so is one it refuses otherwise, %s, and its key is not printed" % how, last["status"] == 1 and
+          named(FAULTS, "News Index: ") and KEYS["NEWS"] not in last["text"])
 sites(None, "News Index")
 run()
 check("once its site takes the account it is in every *arr", last["status"] == 0 and copies("News Index") == ALL)
+sites("expired", "News Index")
+run()
+check("an account refused once it is in place is a fault", last["status"] == 1 and named(FAULTS, "News Index: "))
+sites(None, "News Index")
+sites("barred", "Nyaa")
+prowlarr.failed["Nyaa"] = stamp(-60)
+run()
+check("a site with no account that answers 403 is noted alone", last["status"] == 0 and
+      named(SILENT, "Nyaa gave Prowlarr nothing", "Forbidden"))
+sites(None)
 declare()
 run()
 check("one the file no longer names is removed, with its copies", last["status"] == 0 and held("News Index") is None and

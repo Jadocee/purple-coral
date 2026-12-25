@@ -1206,12 +1206,12 @@ that cannot start costs itself alone). A reload does the same, but takes no
 archive.
 
 **Why.** Most of these steps rest on something outside the VM: Authentik,
-GitHub, an indexer, a registry. Stopped at the first that failed, a VM the
-household could already use had no heal, backup, smoke or alert timer, and
+GitHub, a Usenet indexer, a registry. Stopped at the first that failed, a VM
+the household could already use had no heal, backup, smoke or alert timer, and
 lacked every feature after it as well. The archive ends the setup because
-`make smoke` fails without one from the last 27 hours, and the timer's first is
-that night's. The Pi's `make proxmox-vm` takes 3 as an installed VM and repeats
-what is left at its own end.
+`make smoke` fails without one from the last 27 hours, and the timer's first
+is that night's. The Pi's `make proxmox-vm` takes 3 as an installed VM and
+repeats what is left at its own end.
 
 **What a naive change would break.** Stopping at `jellyfin`, for the wizard it
 completes, which would hand Jellyfin to whoever opened it first, and for the key
@@ -3746,11 +3746,20 @@ named last and leaves the status 0. `--check` asks no site. It notes each
 indexer Prowlarr holds back, since when and until when, and fails one that is
 missing, or not as declared, in Prowlarr or in an \*arr.
 
-An account or a setting the site refuses fails the converge. So does a
-definition Prowlarr does not have, with the status 3 where Prowlarr could not
-fetch its definitions. A Usenet indexer whose site does not answer is 3 as
-well: Prowlarr asks such a site what it carries as it switches the indexer
-on, whatever it is told, and leaves it switched off.
+An account or a setting the site refuses fails the converge. Prowlarr's words
+for a refused account are a 401, a 403, the site's login page again or what
+that page says, and the last three count as one only for an indexer that has
+an account, since a public site that is down gets the same words. Each
+converge asks the site of an indexer with an account, as nothing else tells
+that it stopped working. A list's choice the definition has not got fails too,
+as Prowlarr saves it with `forceSave` and then fails at each search. So does a
+definition Prowlarr cannot read, and one it does not have, with the status 3
+where Prowlarr could not fetch its definitions. What Prowlarr says of a failed
+request ends with the address it asked, which can hold an account's key or
+password, so the converge cuts that off wherever it reads a refusal. A Usenet
+indexer whose site does not answer is 3 as well: Prowlarr asks such a site
+what it carries as it switches the indexer on, whatever it is told, and leaves
+it switched off.
 
 **Why.** Nobody here can mend a public site that is down or that Cloudflare
 keeps Prowlarr from, and each is asked from Mullvad's addresses, which a site

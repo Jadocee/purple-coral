@@ -189,7 +189,7 @@ resumes from it, or the Pi's `make proxmox-vm` where that ran it. There are two
 exceptions. The `stack` step fails for a service that does not come up or an
 image that cannot be had, and the rest of the stack serves without it. It serves
 without the steps from `jellyfin` to `ollama` as well, and most of those rest on
-something outside the VM, such as Authentik, GitHub or an indexer. So each says
+something outside the VM, such as Authentik, GitHub or a registry. So each says
 why it failed, and the run goes on without it to the timers and the first
 archive. Such a run exits 3, its bar short of full, and its last lines name each
 step it went on without and what tries it again, such as `make sso`. `sudo make
