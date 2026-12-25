@@ -131,11 +131,10 @@ Debian 13's Podman under systemd.
   host's (`stack_route_metric` in [tools/podman.sh](../tools/podman.sh)).
 - **Every network has its gateway**, the subnet's first address, internal
   networks included. Without one, Podman's Docker API reports the gateway as
-  `<nil>`, which Traefik's and Dozzle's Docker client cannot parse: Traefik
-  then built no route from a label, and Dozzle stopped at start. An internal
-  network still gives its containers no default route. The Pi's firewall
-  drops what a container on an internal network sends to its bridge's address
-  for a published port (gateway/docs/decisions.md).
+  `<nil>`, which Dozzle's Docker client cannot parse, so Dozzle stopped at
+  start. An internal network still gives its containers no default route. The
+  Pi's firewall drops what a container on an internal network sends to its
+  bridge's address for a published port (gateway/docs/decisions.md).
 - **Ports below 1024 are open to any account** inside a container's own
   network namespace, as Docker set them. Podman leaves the limit at 1024.
   [tools/podman.sh](../tools/podman.sh) sets it in every host's Podman
