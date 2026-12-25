@@ -368,7 +368,7 @@ sees 'delete it, as it opens nothing.'
 terminal 80 24
 enter './scripts/setup.sh --only agekey'
 sees 'Which? [0]' && tm send-keys -t t C-c
-expect "Ctrl-C in the setup's step stops the setup there, saying what resumes it" kept 1 "./scripts/setup.sh --only agekey"
+expect "Ctrl-C in the setup's step stops the setup there, saying what resumes it" kept 130 "./scripts/setup.sh --only agekey"
 terminal 80 24
 enter 'TERM=dumb ./scripts/age-key.sh'
 sees 'Which? [0]' && enter 1
