@@ -325,7 +325,7 @@ for vm in "${chosen[@]}"; do
   addr["${vm}"]="${a}"
 done
 
-card="" card_maker="" handover=0 library="" library_wipe=0 mullvad="" mullvad_asked=0 searxng="" omada="" token=""
+card="" card_maker="" handover=0 library="" library_wipe=0 mullvad="" mullvad_asked=0 mullvad_new=0 searxng="" omada="" token="" keep=""
 apps_profiles="$(env_value APPS_PROFILES)"
 if [[ " ${chosen[*]} " == *" media "* && -z "${on_host[media]:-}" ]]; then
   held=() all=() spare=()
@@ -385,15 +385,30 @@ if (( ${#pool_for[@]} )) && [[ "${hdd}" != yes ]]; then
     pool="${picked}" pool_wipe="${wiped}"
   fi
 fi
+# A media VM made before keeps the WireGuard key Mullvad registered for it,
+# so the account's number is asked for again only once the operator says the
+# account has changed. Its mullvad.sh --replace then registers a new key on
+# that account in place of the old.
 if [[ " ${chosen[*]} " == *" media "* ]] && grep -qx 'VPN_SERVICE_PROVIDER=mullvad' ../media/.env.example 2>/dev/null; then
-  mullvad_asked=1
-  while :; do
-    read -r -s -p "Mullvad's account number, 16 digits, kept nowhere, or Enter to type it when the VM asks: " mullvad || mullvad=""
+  question="Mullvad's account number, 16 digits, kept nowhere, or Enter to type it when the VM asks: "
+  if [[ -n "${on_host[media]:-}" ]] &&
+    agent_run "${on_host[media]}" grep -Eq '^WIREGUARD_PRIVATE_KEY=[A-Za-z0-9+/]{43}=$' "${CHECKOUT}/media/.env"; then
+    read -r -p "The media VM holds the WireGuard key Mullvad registered for it. Has the Mullvad account changed? [y/N] " a || a=n
+    if [[ "${a,,}" == y* ]]; then
+      mullvad_new=1
+      question="The new account's number, 16 digits, kept nowhere, or Enter to keep the key it has: "
+    fi
+  else
+    mullvad_asked=1
+  fi
+  while (( mullvad_asked || mullvad_new )); do
+    read -r -s -p "${question}" mullvad || mullvad=""
     echo
     mullvad="${mullvad//[[:space:]]/}"
     [[ -z "${mullvad}" || "${mullvad}" =~ ^[0-9]{16}$ ]] && break
     echo "  That is not 16 digits."
   done
+  [[ -n "${mullvad}" ]] || mullvad_new=0
 fi
 if [[ " ${chosen[*]} " == *" apps "* ]]; then
   while :; do
@@ -426,16 +441,18 @@ if [[ " ${chosen[*]} " == *" apps "* ]]; then
   fi
 fi
 if [[ " ${chosen[*]} " == *" renovate "* ]]; then
-  # Enter keeps the VM's own token only where its .env holds one in the form
-  # renovate/scripts/lib.sh accepts. An install that stopped before its .env
-  # step left none to keep.
+  # A Renovate VM made before keeps its own token, where its .env holds one in
+  # the form renovate/scripts/lib.sh accepts, unless the operator says it has
+  # changed. An install that stopped before its .env step left none to keep.
   token_form='(github_pat_|ghp_)[A-Za-z0-9_-]{8,}'
-  keep=""
+  keep="" token_new=1
   if [[ -n "${on_host[renovate]:-}" ]] &&
     agent_run "${on_host[renovate]}" grep -Eq "^RENOVATE_TOKEN=${token_form}\$" "${CHECKOUT}/renovate/.env"; then
+    read -r -p "The Renovate VM holds a GitHub token from an earlier run. Has it changed? [y/N] " a || a=n
+    [[ "${a,,}" == y* ]] || token_new=0
     keep=", or Enter to keep the VM's own"
   fi
-  while :; do
+  while (( token_new )); do
     read -r -s -p "The Renovate VM's GitHub token, github_pat_ and the rest${keep}: " token || token=""
     echo
     [[ -z "${token}" && -n "${keep}" ]] && break
@@ -460,6 +477,8 @@ for vm in "${chosen[@]}"; do
   line="${WHAT[${vm}]^} at ${addr[${vm}]}"
   if [[ -n "${on_host[${vm}]:-}" ]]; then
     line+=", VM ${on_host[${vm}]} on the host already: its steps taken again"
+    [[ "${vm}" != media ]] || (( ! mullvad_new )) || line+=", with a new key on the Mullvad account given"
+    [[ "${vm}" != renovate || -z "${token}" || -z "${keep}" ]] || line+=", with its new GitHub token"
   else
     [[ " ${remove[*]} " != *" ${vm} "* ]] || line+=", in place of VM ${left[${vm}]}"
     case "${vm}" in
@@ -781,6 +800,11 @@ install() {
     apps) SEARXNG_CONTACT_URL="${searxng}" OMADA_DEVICES="${omada}" vm_put apps SEARXNG_CONTACT_URL OMADA_DEVICES ;;
     renovate) RENOVATE_TOKEN="${token}" vm_put renovate RENOVATE_TOKEN ;;
   esac || { fail "${vm}" "the operator's values in its .env"; return 1; }
+
+  if [[ "${vm}" == media ]] && (( mullvad_new )); then
+    step media "a new WireGuard key on the Mullvad account given, in place of its own"
+    drive media ./scripts/mullvad.sh --replace || { fail media "its new Mullvad key, which mullvad.sh explains above"; return 1; }
+  fi
 
   step "${vm}" "make setup, its questions answered from here"
   drive "${vm}" make setup || { fail "${vm}" "make setup, which says above how to resume"; return 1; }

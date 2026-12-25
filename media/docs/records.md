@@ -498,7 +498,22 @@ that is none.
 
 Not run: a tunnel up on either key, which needs the provider's account.
 
-### Mullvad's device (2026-12-23)
+### Mullvad's device (2026-12-25)
+
+On 2026-12-25 `scripts/mullvad.sh --replace` ran against a stand-in for
+Mullvad's API on the loopback, over plain HTTP, through a copy of the script
+pointed at it, on Python 3.13.18 and OpenSSL 3.0.13. It held two accounts,
+one listing a device with the public half of the key `.env` held.
+
+- Given that account's number, it registered a new key, wrote it over the old
+  with the device's address, and removed the old key's device, which the
+  account then no longer listed.
+- Given the other account's, it registered the new key there and said the old
+  key's device stays on the account it was registered on, for that account's
+  page to remove.
+- Given no number, it kept the key `.env` held, saying so. Without
+  `--replace`, the key held registered nothing. An unknown argument printed
+  the usage and exited 2.
 
 On 2026-12-23 the relay and port checks ran in a container whose resolver
 was AdGuard Home v1.0.3 with the default set's lists, which refuse

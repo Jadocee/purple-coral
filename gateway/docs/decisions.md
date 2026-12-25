@@ -8018,7 +8018,9 @@ SSH (docs/08-proxmox.md §10).
 - **The Pi holds nearly every value.** `make vm-env` carries the shared ones,
   and the operator's own, Mullvad's number, SearXNG's contact, the Omada
   devices and Renovate's token, are asked once before anything changes. A
-  build of an hour then needs nobody watching.
+  build of an hour then needs nobody watching. A VM made before keeps the key
+  or token it holds unless the operator says it has changed, so a run taken
+  again asks for neither secret.
 - **An answer is given only when it is true.** sudo is answered on a prompt
   the run makes up for the purpose, so no other question gets the password.
   `keep` and the question after a fresh login are answered only once a fresh

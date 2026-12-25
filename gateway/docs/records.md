@@ -2003,9 +2003,11 @@ there.
 ### The LAN VMs made and installed from the Pi (2026-12-25)
 
 `tests/vm-install.sh` ran `make proxmox-vm` and the gateway setup's `vms` step
-as an account of the Pi's in a Debian 13 container: 107 of 107. Earlier that
-day, before installs that did not finish were offered again, the dashboard's
-summary and the order of the driver's lines, 103 of 103. On 2026-12-24,
+as an account of the Pi's in a Debian 13 container: 116 of 116. Earlier that
+day, before a VM made before was asked whether Mullvad's account or Renovate's
+token had changed, 107 of 107, and before installs that did not finish were
+offered again, the dashboard's summary and the order of the driver's lines,
+103 of 103. On 2026-12-24,
 without the sentence naming the operator's values, 102 of 102. Earlier that
 day, before the checkouts' fast-forward, the restart that did not come back and
 the missing token, 92 of 92, before and after setup gained its `accounts` step.
@@ -2055,8 +2057,9 @@ personal VM.
   the file away again. The media VM, outside the run, was given the apps VM
   to link. No Pi smoke followed the failures, and `make` exited 2.
 - Run again over the Renovate and apps VMs, once a pull on the Pi had taken a
-  new commit: nothing was made, the Renovate VM's host key came from the guest
-  agent and Enter kept its token. Each VM's checkout was fast-forwarded to the
+  new commit: nothing was made and the Renovate VM's host key came from the
+  guest agent. Asked whether its token had changed, Enter said no, and no
+  token was asked for or shown. Each VM's checkout was fast-forwarded to the
   Pi's revision, saying so. A rule admitting every source, appended to the
   Renovate VM's own `proxmox-firewall.sh`, stayed in its checkout and never
   reached the host, as the Pi printed the file from its own checkout. The apps
@@ -2095,6 +2098,13 @@ personal VM.
   stopped before its `.env` step leaves it: the guest agent read the file, and
   the question offered no Enter to keep a token, refusing Enter. The token typed
   was written to its `.env`.
+- The media VM made before, its `.env` holding Mullvad's key: asked whether
+  the account had changed, `y`, then the new number, a short one refused
+  first. The plan named a new key on the account given.
+  `mullvad.sh --replace` took the number without its spaces before the VM's
+  `make setup`, which asked for none, as the key was held. The number was
+  shown nowhere. Run again with the account unchanged, Enter at the question:
+  no number was asked for, and `mullvad.sh` did not run.
 - `vm-drive.py` against a closed port showed ssh's own error and its 255.
 - The `vms` step: a dry run said what it would offer, off a terminal and with
   no host it left the VMs, and a host taking no key of the account's was left
