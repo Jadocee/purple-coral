@@ -332,21 +332,22 @@ directories.
     whose application admits anything but the group `personal` alone, an unbound
     one included. It fails any router that forwards to `${VM_PERSONAL_HOST}` on
     a chain other than `chain-personal` or `chain-admin`, which invariant 12
-    already holds to `gateway-admins`, but `opennutrition-integration` on
-    `chain-internal`, which it holds to openNutrition's pairing redeem and
-    summary, the two calls openGym's web app makes across origins with no
-    cookie, each taking openNutrition's own credential. For every OpenID client
-    that returns to a `chain-personal` route or to the personal VM, or admits
-    `personal` at all, it also fails an application bound to anything but
-    `personal` alone, a grant other than `authorization_code`, a redirect URI
-    matched by anything but `strict`, or one that no `chain-personal` router
-    takes. `personal` itself is declared in `access.yaml`, is never the
-    invitation's group and sits under no group. No group sits under it either: a
-    binding admits the members of the bound group's descendants too, so either
-    way round some group would pass the other's bindings. A parent can be set in
-    the UI, so `make smoke` names a parent `personal` has there and `personal`
-    among the ancestors of `gateway-admins` or of any group a household binding
-    or the invitation names.
+    already holds to `gateway-admins`, but two on `chain-internal`, each held to
+    what it is for. `opennutrition-integration` takes openNutrition's pairing
+    redeem and summary, the two calls openGym's web app makes across origins
+    with no cookie, each with openNutrition's own credential. `bills` takes the
+    calendar's one secret address. For every OpenID client that returns to a
+    `chain-personal` route or to the personal VM, or admits `personal` at all,
+    it also fails an application bound to anything but `personal` alone, a grant
+    other than `authorization_code`, a redirect URI matched by anything but
+    `strict`, or one that no `chain-personal` router takes. `personal` itself is
+    declared in `access.yaml`, is never the invitation's group and sits under no
+    group. No group sits under it either: a binding admits the members of the
+    bound group's descendants too, so either way round some group would pass the
+    other's bindings. A parent can be set in the UI, so `make smoke` names a
+    parent `personal` has there and `personal` among the ancestors of
+    `gateway-admins` or of any group a household binding or the invitation
+    names.
 15. **Every VM is in every list of VMs.** `validate.sh`'s `vms` array feeds
     every check that judges a VM (the address checks, the firewall walks, the
     recovery refusal, the CGNAT and `admin-only` checks), so a VM missing from

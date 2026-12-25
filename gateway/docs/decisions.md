@@ -3972,13 +3972,13 @@ rather than `chain-household` with bindings.
 **Why.** The two chains admit the same range in the same way, and only the
 binding to `personal` sets the couple's apps apart (§4). A distinct name is what
 lets `validate.sh` hold every route on it to that binding, and every route to
-`${VM_PERSONAL_HOST}` to it or `chain-admin` (invariant 14), as invariant 12
-does for `chain-admin`. On `chain-household`, a personal app that had lost its
-binding would read exactly like Homarr's, unbound by design. `validate.sh` holds
-the two compositions equal, so a fix to one cannot leave the other judged under
-a range or a limit it was never meant to have. Each was planted, a rate limit
-added, forward auth removed, an application unbound or bound to another group
-and a router moved, and each failed it.
+`${VM_PERSONAL_HOST}` but two to it or `chain-admin` (invariant 14), as
+invariant 12 does for `chain-admin`. On `chain-household`, a personal app that
+had lost its binding would read exactly like Homarr's, unbound by design.
+`validate.sh` holds the two compositions equal, so a fix to one cannot leave the
+other judged under a range or a limit it was never meant to have. Each was
+planted, a rate limit added, forward auth removed, an application unbound or
+bound to another group and a router moved, and each failed it.
 
 **What a naive change would break.** On `chain-household`, the couple's routes
 stay safe only while every binding survives every edit, with nothing to fail the
