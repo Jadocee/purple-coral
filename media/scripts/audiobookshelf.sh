@@ -90,14 +90,9 @@ if [[ "${mode}" == init ]]; then
        exit 1 ;;
   esac
 
-  init_undo() {
-    pm rm -f media-audiobookshelf-init >/dev/null 2>&1 || true
-    if [[ "$1" == true ]]; then stack_up audiobookshelf >/dev/null 2>&1 || true; fi
-  }
-  was=false
-  [[ "$(pm inspect -f '{{.State.Running}}' media-audiobookshelf 2>/dev/null)" == true ]] && was=true
-  # shellcheck disable=SC2064  # whether it ran before this stopped it
-  trap "init_undo ${was}" EXIT
+  # Not started again after a failure: it has no account yet, so its first
+  # visitor could claim it. The up that follows takes its unit out instead.
+  trap 'pm rm -f media-audiobookshelf-init >/dev/null 2>&1 || true' EXIT
   echo "      making Audiobookshelf's account on a one-off that publishes nothing"
   if [[ -e "$(stack_unit_dir)/media-audiobookshelf.container" ]]; then
     out="$(stack_down audiobookshelf 2>&1)" || { printf '%s\n' "${out}" >&2; exit 1; }

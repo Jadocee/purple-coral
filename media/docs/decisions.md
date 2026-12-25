@@ -2253,9 +2253,10 @@ Who finished the onboarding is not read: a database finished on Homarr's own
 page is left to the converge, which fails on it, naming the remedy. The
 password is generated, used once and never stored. A lost key is replaced
 through Homarr's CLI, `reset-password`, on the same one-off. The stack step,
-`make up`, `make restart`, `make update`, `make dashboard` and
-`make restore` bootstrap before the stack step starts Homarr, and stop
-there, starting no service, when the bootstrap fails.
+which `make up` and `make update` run, bootstraps before it starts Homarr.
+Where that fails it leaves Homarr out, or as it is where it runs, and starts
+the rest. `make restart`, `make dashboard` and `make restore` bootstrap first
+too, and stop there when it fails.
 
 **What a naive change would break.** `credentials` in `AUTH_PROVIDERS` is a
 way in around Authentik. `../tools/stack.sh up` run by hand with the profile

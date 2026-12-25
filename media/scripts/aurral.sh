@@ -92,14 +92,9 @@ if [[ "${mode}" == onboard ]]; then
        exit 1 ;;
   esac
 
-  onboard_undo() {
-    pm rm -f media-aurral-onboard >/dev/null 2>&1 || true
-    if [[ "$1" == true ]]; then stack_up aurral >/dev/null 2>&1 || true; fi
-  }
-  was=false
-  [[ "$(pm inspect -f '{{.State.Running}}' media-aurral 2>/dev/null)" == true ]] && was=true
-  # shellcheck disable=SC2064  # whether it ran before this stopped it
-  trap "onboard_undo ${was}" EXIT
+  # Not started again after a failure: it has no account yet, so its first
+  # visitor could claim it. The up that follows takes its unit out instead.
+  trap 'pm rm -f media-aurral-onboard >/dev/null 2>&1 || true' EXIT
   echo "      onboarding Aurral on a one-off that publishes nothing"
   if [[ -e "$(stack_unit_dir)/media-aurral.container" ]]; then
     out="$(stack_down aurral 2>&1)" || { printf '%s\n' "${out}" >&2; exit 1; }
