@@ -17,11 +17,13 @@
 # behind, and what it had not restarted yet the next one does. An up of one
 # service leaves another's change alone. A registry that refuses for its
 # limit, or answers nothing, is asked for no other image, and none is asked
-# twice for the same one. Each case states what it expects, and the run exits
-# 1 if any does not hold. Run it when tools/stack.sh's up, the units' install
-# or the wait in tools/podman.sh, health_cmd in tools/quadlet.py,
-# tools/stack-why.py or tools/images.sh changes (the estate's AGENTS.md,
-# section 1).
+# twice for the same one. The files of an image that a rootless service runs
+# under a user of its own are copied for it once, before its unit starts, and
+# by the unit's start where that fails. Each case states what it expects, and
+# the run exits 1 if any does not hold. Run it when tools/stack.sh's up, the
+# units' install or the wait in tools/podman.sh, health_cmd in
+# tools/quadlet.py, tools/stack-why.py or tools/images.sh changes (the
+# estate's AGENTS.md, section 1).
 #
 #   sudo tests/stack.sh   needs root's Podman and the image tests/sandbox.sh
 #                         build makes, and no network
@@ -42,7 +44,8 @@ if [[ "${1:-}" != --inside ]]; then
   # With it, tests/sandbox/boot.sh lifts the limits the box's Podman cannot set.
   echo 'BOX_NETWORK=none' >"${work}/box.env"
   podman run -d --rm --name "${BOX}" --hostname plant --privileged --systemd=always --network none \
-    -v /var/lib/containers -v /var/lib/plant -v /var/lib/plant2 -v "${work}/box.env:/etc/estate-sandbox/box.env:ro" -v "${work}:/run/plant" \
+    -v /var/lib/containers -v /var/lib/plant -v /var/lib/plant2 -v /var/lib/plant3 \
+    -v "${work}/box.env:/etc/estate-sandbox/box.env:ro" -v "${work}:/run/plant" \
     -v "${ROOT}:/tree:ro" "${IMAGE}" >/dev/null || exit 2
   # Only now, as a box of that name before was another run's.
   trap 'podman stop -t 10 "${BOX}" >/dev/null 2>&1; rm -rf -- "${work:?}"' EXIT
@@ -287,7 +290,8 @@ prepare() (
   [[ "$1" == pl ]] ||
     DNS_SERVERS=192.0.2.53 stack_account_prepare "${STACK_ACCOUNT}" "/var/lib/${STACK_ACCOUNT}" "${STACK_UID}" "${STACK_UID}"
   tar -C "${image}" -cf - . | pm import -q - sb.test/plant
-  [[ "$1" == rh ]] || "${PLANT}/tools/stack.sh" "${ROOT}" install
+  [[ "$1" != rk ]] || pm tag sb.test/plant "sb.test/$1:1"
+  [[ "$1" == r[hk] ]] || "${PLANT}/tools/stack.sh" "${ROOT}" install
 )
 # One stack each way with images that are not here: one made here, one pulled,
 # and one that a service in place moves to. Its profile broken adds one that
@@ -331,7 +335,31 @@ services:
     healthcheck: {test: ["CMD", "/bin/sh", "-c", "[ -e /ready ]"], interval: 1s, timeout: 3s, start_period: 2m}
 YAML
 done
-for p in pl rl rh; do
+# Two rootless services that share an image and a user of their own, for whom
+# Podman copies the image's files. Each start notes how many copies the store
+# holds by then.
+mkdir -p "${PLANT}/rk/scripts" "${PLANT}/full"
+sed 's/STACK_PROJECT=rh/STACK_PROJECT=rk/; s/selfhost-rh/selfhost-rk/; s/plant2/plant3/; s/2346/2347/' "${PLANT}/rh/scripts/lib.sh" \
+  >"${PLANT}/rk/scripts/lib.sh"
+: >"${PLANT}/rk/.env"
+owned() {
+  local p=rk one
+  printf 'name: %s\nservices:\n' "${p}" >"${PLANT}/${p}/compose.yaml"
+  for one in owns beside; do
+    echo "  ${one}: {image: 'sb.test/${p}:1', user: '$1:$1', container_name: ${p}-${one}, network_mode: none, command: [/bin/sleep, '$2']}"
+  done >>"${PLANT}/${p}/compose.yaml"
+}
+cat >"${PLANT}/copies.py" <<'PY'
+import json, os
+with open(os.path.expanduser("~plant3/.local/share/containers/storage/overlay-images/images.json"), encoding="utf-8") as f:
+    print(sum(len(i.get("mapped-layers") or []) for i in json.load(f)))
+PY
+for one in owns beside; do
+  mkdir -p "/etc/systemd/user/rk-${one}.service.d"
+  printf '[Service]\nExecStartPre=/bin/sh -c "python3 -I %s/copies.py >>/var/lib/plant3/%s.copies"\n' "${PLANT}" "${one}" \
+    >"/etc/systemd/user/rk-${one}.service.d/planted.conf"
+done
+for p in pl rl rh rk; do
   out="$(prepare "${p}" 2>&1)" || { printf '%s\n' "The box could not be planted:" "${out}"; exit 2; }
 done
 out=""
@@ -504,6 +532,25 @@ except subprocess.TimeoutExpired:
     os.killpg(run.pid, signal.SIGKILL)
     sys.exit("twenty seconds after the signal it still ran")
 PY
+# A Podman that has no room for a copy made ahead, and is itself in all else.
+cat >"${PLANT}/full/podman" <<'SH'
+#!/bin/bash
+[[ "$1" != --storage-opt ]] || { echo "Error: creating container storage: no space left on device" >&2; exit 125; }
+exec /usr/bin/podman "$@"
+SH
+chmod 755 "${PLANT}/full/podman"
+stack_rk() {
+  timeout 1500 "${PLANT}/tools/stack.sh" "${PLANT}/rk" up >"${PLANT}/rk-$1.log" 2>&1
+  echo "$? $(python3 -I "${PLANT}/copies.py")" >"${PLANT}/rk-$1.rc"
+}
+{
+  owned 1234 3600
+  stack_rk first
+  owned 1234 3601
+  stack_rk second
+  owned 1235 3601
+  PATH="${PLANT}/full:${PATH}" stack_rk full
+} &
 python3 -I "${PLANT}/server.py" >"${PLANT}/server.log" 2>&1 &
 server=$!
 # No wait below waits for it.
@@ -804,6 +851,19 @@ expect "... which the next up takes" like '^Restarting what changed: pt-web$'
 expect "... with nothing else left behind" is "${rc} $(cat "${PLANT}/pt-rest.turns")" "0 pt-app: sixth pt-base: sixth pt-web: sixth"
 told pe
 expect "a stack of which nothing could be put in place fails with 1" is "${rc}" 1
+
+section "8. an image's files, copied for the user a rootless service runs as"
+copying() { grep -c "copying its image's files" "${PLANT}/rk-$1.log"; }
+starts() { sed -sn "$1p" /var/lib/plant3/{beside,owns}.copies | sort -n | xargs; }
+told rk-first
+expect "a first up says that it copies them, once for two services with one image and user" is "${rc} $(copying first)" "0 1 1"
+expect "... and has them copied before either's unit starts" is "$(starts 1)" "1 1"
+told rk-second
+expect "a second, which starts both again, copies nothing and says nothing of it" is \
+  "$(copying first) $(copying second) ${rc} $(starts 2)" "1 0 0 1 1 1"
+told rk-full
+expect "one that fails to copy them says so once, and passes as a unit's own start does it" is \
+  "$(grep -c '^rk-beside: that failed, so its own start tries it: .*no space left on device$' <<<"${out}") ${rc} $(starts 3 | cut -d ' ' -f 1)" "1 0 2 1"
 
 printf '\n%d passed, %d failed\n' "${passed}" "${failed}"
 : >/run/plant/ended

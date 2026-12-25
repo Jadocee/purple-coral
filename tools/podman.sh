@@ -171,6 +171,7 @@ stack_install() {
   install -d -m 0755 "${units}" "${target}"
   install -d -m 0700 -o "${owner}" "${env_dir}"
   stack_hold "${rendered}" "${units}"
+  stack_copy "${rendered}"
   local f name
   for f in "${units}"/*.container; do
     [[ -e "${f}" && ${#STACK_ASKED[@]} -eq 0 ]] || continue
@@ -231,6 +232,72 @@ stack_narrow() {
     s="$(basename "${f}" .container)"
     [[ " ${keep[*]} " == *" ${s} "* ]] || rm -f -- "${f}" "${rendered}/env/${s}.env"
   done
+}
+
+# Rootless Podman cannot shift the owners of an image's files. So the first
+# container it makes of one under a keep-id copies every file, holding the
+# store's lock, and each other start waits for that with its own limit running.
+# With the store on a disk as slow as the host's HDD three of the apps VM's
+# four passed their 300 seconds, and a copy cut off there began again. So each
+# copy is made here, before any unit starts: for every container in the render
+# $1 whose image has none yet, by the store's own records.
+#
+# overlayfs flushes each file it copies, which is most of that time, and does
+# not on a mount told volatile, as Podman mounts every --rm container's. The
+# option reaches this one command and no container. Podman records the copy as
+# whole before its files are on the disk, and would trust it after a power cut,
+# so each is flushed at once. Its next command removes a copy that was cut
+# short (containers/storage 1.57). One that fails is left to its unit's start.
+stack_copy() {
+  local store name image keep why scratch="${STACK_PROJECT}-copy"
+  [[ "${STACK_ROOTLESS:-0}" == 1 ]] || return 0
+  store="$(getent passwd "$(stack_uid)" | cut -d: -f6)/.local/share/containers/storage"
+  while IFS=$'\t' read -r name image keep; do
+    echo "${name}: copying its image's files for the user it runs as, once for each image. A hard disk can take minutes over it."
+    if why="$(PM_LIMIT="${STACK_PULL_LIMIT}" pm --storage-opt overlay.mountopt=nodev,volatile create --replace --name "${scratch}" \
+        --pull=never --network=none --image-volume=ignore --userns="${keep}" "${image}" /none 2>&1 >/dev/null </dev/null)"; then
+      sync -f "${store}" || true
+      pm rm "${scratch}" >/dev/null 2>&1 </dev/null || true
+    else
+      (( $? != 124 )) || why="it had not ended in $(( STACK_PULL_LIMIT / 60 )) minutes"
+      why="${why##*$'\n'}"
+      echo "${name}: that failed, so its own start tries it: ${why#Error: }" >&2
+    fi
+  done < <(python3 -I - "${store}" "$1"/*.container <<'PY_UNCOPIED'
+import json, os, re, sys
+
+
+def records(kind):
+    try:
+        with open("%s/overlay-%s/%s.json" % (sys.argv[1], kind, kind), encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return []
+
+
+def own(ids):
+    """The container's ID that is the account itself outside it."""
+    return next((i["container_id"] for i in ids or () if i["host_id"] == 0), None)
+
+
+layers = {l["id"]: [own(l.get("uidmap")), own(l.get("gidmap"))] for l in records("layers")
+          if not (l.get("flags") or {}).get("incomplete")}
+images = {name: i for i in records("images") for name in i.get("names") or ()}
+told = []
+for path in filter(os.path.exists, sys.argv[2:]):
+    with open(path, encoding="utf-8") as f:
+        unit = dict(line.rstrip("\n").split("=", 1) for line in f if line.startswith(("Image=", "UserNS=keep-id:uid=")))
+    # Podman names an image pulled by its digest without the pin's tag.
+    image = images.get(re.sub(r":[^:/@]+@", "@", unit.get("Image", "")))
+    if not image or "UserNS" not in unit:
+        continue
+    user = [int(n) for n in re.findall(r"=(\d+)", unit["UserNS"])]
+    if (image["id"], user) in told or user in [layers.get(l) for l in image.get("mapped-layers") or ()]:
+        continue
+    told.append((image["id"], user))
+    print(os.path.basename(path)[:-len(".container")], unit["Image"], unit["UserNS"], sep="\t")
+PY_UNCOPIED
+  )
 }
 
 # The unit $2 out of those in $1, so that neither the target nor the next boot
@@ -507,7 +574,7 @@ stack_note_health() {
   local s health
   while read -r s health; do
     [[ ! "${health}" =~ \"ExitCode\":-?[1-9] ]] || STACK_HEALTH["${s}"]="${health}"
-  done < <(pm container inspect -f '{{.Name}} {{json .State.Health}}' "$@" 2>/dev/null)
+  done < <(PM_LIMIT=20 pm container inspect -f '{{.Name}} {{json .State.Health}}' "$@" 2>/dev/null)
 }
 
 # What became of a unit, $2 after its name, with the commands that show its
@@ -577,8 +644,11 @@ stack_poll() {
   done < <(pm_ctl show --timestamp=unix -p Id -p ActiveState -p SubState -p LoadState -p NRestarts -p Job \
              -p ControlGroup -p InactiveExitTimestamp -p ActiveEnterTimestamp "${@/%/.service}" 2>/dev/null; echo)
   for s in "$@"; do [[ "${active[${s}]:-}" != active ]] || up+=("${s}"); done
+  # Podman answers nothing while it holds its store for a long copy, and
+  # stack_progress still has its line to say.
   (( ${#up[@]} == 0 )) || while read -r s state; do health[${s}]="${state}"; done < <(
-    pm container inspect -f '{{.Name}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "${up[@]}" 2>/dev/null)
+    PM_LIMIT=20 pm container inspect -f '{{.Name}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "${up[@]}" 2>/dev/null ||
+      (( $? != 124 )) || printf '%s Podman is busy\n' "${up[@]}")
   for s in "$@"; do
     r="${restarts[${s}]:-0}"
     [[ "${r}" =~ ^[0-9]+$ ]] || r=0
@@ -773,6 +843,7 @@ stack_fetch() {
     echo "could not pull ${image}: ${registry} refuses or does not answer, as above" >&2
     return 1
   fi
+  echo "Pulling ${image%%@*}"
   why="$(PM_LIMIT="${STACK_PULL_LIMIT}" pm pull -q "${image}" 2>&1 >/dev/null </dev/null)" && { unset "STACK_MISSED[${image}]"; return 0; }
   (( $? != 124 )) || why="nothing came of it in $(( STACK_PULL_LIMIT / 60 )) minutes"
   why="${why##*$'\n'}"

@@ -221,7 +221,7 @@ while IFS=$'\t' read -r name local ref context dockerfile args; do
         else why="the registry refused it without a token, as it does a private package and one never published"; fi ;;
       *) why="the registry did not answer (${why##*: })" ;;
     esac
-    echo "${name}: building ${local} here, ${why}"
+    echo "${name}: building ${local} here, ${why}. That takes some minutes, and nothing is said until it ends"
     if build_again "${local}" "${context}" "${dockerfile}" "${args}"; then
       pm tag "localhost/${local}" "${ref}"
     else

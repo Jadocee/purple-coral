@@ -192,6 +192,12 @@ Debian 13's Podman under systemd.
 - A service the stacks run as a numeric user runs under `keep-id`, so that
   user is the account outside the container. Any other service runs with root
   as the account, and every other ID in the account's subordinate ranges.
+- Rootless Podman cannot shift the owners of an image's files. So for each
+  user a service runs an image as, it copies all of them once, as the first
+  container starts, and the store holds the image twice. It flushes each file
+  and keeps the store locked meanwhile, which on a hard disk outlasts the 300
+  seconds a unit has to start. So `tools/stack.sh up` makes the copy before it
+  starts any unit, and says so (`stack_copy` in `tools/podman.sh`).
 - The host's table holds the account's egress by its UID.
 - Each unit waits for `network-online.target`. Debian reaches it only when
   some unit asks, so the host step has the system ask at every boot.
