@@ -10,7 +10,9 @@
 // the day 455.00 a week is charged, is 17 days unpaid before Monday 16 March,
 // and rent is paid to Thursday 26 February, 11 days behind.
 
-const DAY_MS = 86_400_000;
+import { dateOf, dayOf } from './day.js';
+import { money, plural } from './words.js';
+
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -25,18 +27,6 @@ export const RECENT_DAYS = 7;
 /** How many days behind raise an alert's priority, then raise it again. */
 export const BEHIND_HIGH = 7;
 export const BEHIND_URGENT = 14;
-
-/**
- * @param {string} date YYYY-MM-DD
- * @returns {number} days since 1970-01-01
- */
-export const dayOf = (date) => Math.round(Date.parse(`${date}T00:00:00Z`) / DAY_MS);
-
-/**
- * @param {number} day days since 1970-01-01
- * @returns {string} YYYY-MM-DD
- */
-export const dateOf = (day) => new Date(day * DAY_MS).toISOString().slice(0, 10);
 
 /**
  * @param {number} day days since 1970-01-01, which was a Thursday
@@ -232,16 +222,6 @@ export function paidOver(payments, today, days = 365) {
 }
 
 /**
- * @param {number} cents
- * @returns {string} such as $1,365.00, with a minus sign before a negative
- */
-export function money(cents) {
-  const abs = Math.abs(cents);
-  const whole = String(Math.floor(abs / 100)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-  return `${cents < 0 ? '-' : ''}$${whole}.${String(abs % 100).padStart(2, '0')}`;
-}
-
-/**
  * @param {string} date YYYY-MM-DD
  * @returns {string} such as Thu 26 Feb 2026
  */
@@ -252,13 +232,6 @@ export function longDate(date) {
 
 /** @param {string} date @returns {string} such as Thu 26 Feb */
 export const shortDate = (date) => longDate(date).replace(/ \d+$/, '');
-
-/**
- * @param {number} n
- * @param {string} word
- * @returns {string} such as 1 day or 3 days
- */
-export const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 /**
  * @typedef {object} Notice

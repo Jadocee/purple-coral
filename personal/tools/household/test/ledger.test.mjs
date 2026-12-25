@@ -4,11 +4,11 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { addDays } from '../src/day.js';
 import { closest, compare } from '../src/ledger.js';
-import { dateOf, dayOf } from '../src/rentbook.js';
 
 const TODAY = '2026-03-20';
-const ago = (n) => dateOf(dayOf(TODAY) - n);
+const ago = (n) => addDays(TODAY, -n);
 
 /** Alice's side of each settlement, days ago, and Bob's, 50.00 each unless said, both accounts at 0 otherwise. */
 function settled(alice, bob, amount = 5000) {

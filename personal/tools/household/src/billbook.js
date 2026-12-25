@@ -6,7 +6,9 @@
 // count toward an account's balance on the days ahead. Nothing here reads
 // Actual or the clock.
 
-import { dateOf, dayOf, longDate, money, plural, shortDate } from './rentbook.js';
+import { addDays, dateOf, dayOf } from './day.js';
+import { longDate, shortDate } from './rentbook.js';
+import { money, plural } from './words.js';
 
 /**
  * A bill this many days past its date with no payment linked to it is told
@@ -259,7 +261,7 @@ export function calendar(schedules, { today }) {
   for (const { d, s } of events(schedules, today)) {
     const where = s.account ? `From ${s.account.name}, in the budget ${s.budget}.` : `In the budget ${s.budget}.`;
     lines.push('BEGIN:VEVENT', `UID:${s.id}-${compact(d)}@${UID_DOMAIN}`, `DTSTAMP:${compact(today)}T000000Z`,
-      `DTSTART;VALUE=DATE:${compact(d)}`, `DTEND;VALUE=DATE:${compact(dateOf(dayOf(d) + 1))}`,
+      `DTSTART;VALUE=DATE:${compact(d)}`, `DTEND;VALUE=DATE:${compact(addDays(d, 1))}`,
       `SUMMARY:${text(`${s.label} ${amountText(s)}`)}`, `DESCRIPTION:${text(where)}`, 'TRANSP:TRANSPARENT', 'END:VEVENT');
   }
   lines.push('END:VCALENDAR');
@@ -274,7 +276,7 @@ export function calendar(schedules, { today }) {
  * @returns {{bills: number, due: number, late: number, short: number, events: number, last: string}}
  */
 export function counts(schedules, accounts, { today, remind }) {
-  const last = dateOf(dayOf(today) + remind);
+  const last = addDays(today, remind);
   const bills = schedules.filter(isBill);
   return {
     bills: bills.length,

@@ -14,11 +14,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import * as log from './log.js';
 import { api, openBudget, query } from './actual.js';
-import { today as todayHere } from './config.js';
 import { writeWhole } from './files.js';
 import { SCHEDULE as RENT_SCHEDULE } from './rent.js';
 import { AHEAD_DAYS, LATE_DAYS, PAST_DAYS, bothBodies, calendar, counts, table } from './billbook.js';
-import { dateOf, dayOf, longDate, plural } from './rentbook.js';
+import { addDays, today as todayHere } from './day.js';
+import { longDate } from './rentbook.js';
+import { plural } from './words.js';
 
 /** The file the job leaves in its data directory for scripts/bills.sh. */
 export const FILE = 'bills.json';
@@ -35,7 +36,7 @@ export const CALENDAR = path.join('calendar', 'bills.ics');
  */
 function matchFrom(s) {
   const exact = (s._conditions ?? []).find((c) => c.field === 'date')?.op === 'is';
-  return exact || s.posts_transaction ? s.next_date : dateOf(dayOf(s.next_date) - 2);
+  return exact || s.posts_transaction ? s.next_date : addDays(s.next_date, -2);
 }
 
 /**
@@ -74,8 +75,8 @@ async function readBudget(budget, today, credit) {
   const paid = new Set(linked.map((t) => t.schedule));
   const payees = new Map((await api.getPayees()).map((p) => [p.id, p]));
   const open = new Map((await api.getAccounts()).filter((a) => !a.closed).map((a) => [a.id, a]));
-  const end = dateOf(dayOf(today) + AHEAD_DAYS);
-  const from = dateOf(dayOf(today) - PAST_DAYS);
+  const end = addDays(today, AHEAD_DAYS);
+  const from = addDays(today, -PAST_DAYS);
 
   const schedules = [];
   let odd = 0;

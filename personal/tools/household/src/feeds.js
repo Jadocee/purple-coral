@@ -42,8 +42,9 @@ import path from 'node:path';
 import * as log from './log.js';
 import { CONTRIBUTIONS, JOINT_GROUP, upAccountsVariable } from './config.js';
 import { accountNamed, api, openBudget, query, sync, writeTransactions } from './actual.js';
-import { localDay } from './day.js';
+import { addDays, localDay } from './day.js';
 import { lineStamps } from './ledger.js';
+import { plural } from './words.js';
 
 /**
  * One transaction as up-fetch writes it to a feed (tools/up-fetch/src/feed.rs).
@@ -159,8 +160,6 @@ export function rowsOf(t, { date, payee, tags, payeeName = null, category = null
   return rows;
 }
 
-const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
-
 /**
  * The rows that hold an ID of Up's, the deleted ones too, and split
  * purchases, which the query leaves out unless asked for all. Not those of a
@@ -223,7 +222,7 @@ function fedAccounts(p, accounts, stored, settled) {
       const { upId, transactions } = settled.get(upName);
       const opening = rowOf.get(`up:opening:${upId}`);
       const row = [...transactions.keys()].map((id) => rowOf.get(`up:${id}`)).find(Boolean)
-        ?? (opening?.date === dayBefore(p.up.since) ? opening : undefined);
+        ?? (opening?.date === addDays(p.up.since, -1) ? opening : undefined);
       const holder = accounts.find((x) => x.id === row?.account);
       if (holder) throw new Error(`Up's ${upName} is already in the account ${holder.name}, not ${actualName}: correct ${variable}, or the account's name in Actual (docs/06-household.md, section 11)`);
     }
@@ -243,8 +242,7 @@ function fedAccounts(p, accounts, stored, settled) {
  * @param {string} first the earliest row's date
  */
 async function looseLines(accountId, first) {
-  const from = new Date(Date.parse(`${first}T00:00:00Z`) - MATCH_DAYS * 86_400_000).toISOString().slice(0, 10);
-  const loose = await query({ account: accountId, parent_id: { $ne: null }, imported_id: null, date: { $gte: from } }, ['parent_id']);
+  const loose = await query({ account: accountId, parent_id: { $ne: null }, imported_id: null, date: { $gte: addDays(first, -MATCH_DAYS) } }, ['parent_id']);
   const ids = [...new Set(loose.map((l) => l.parent_id))];
   if (!ids.length) return [];
   const parents = await query({ id: { $oneof: ids } }, ['id', 'imported_id']);
@@ -274,13 +272,6 @@ export async function importFeeds(config, { dryRun }) {
       log.fail(`The joint accounts' Up feed: ${e?.message || e}`);
     }
   }
-}
-
-/** The day before a YYYY-MM-DD date. */
-function dayBefore(date) {
-  const d = new Date(`${date}T00:00:00Z`);
-  d.setUTCDate(d.getUTCDate() - 1);
-  return d.toISOString().slice(0, 10);
 }
 
 /**
@@ -381,7 +372,7 @@ async function importPartner(config, p, { dryRun }) {
     const brought = rows.get(account.id).reduce((sum, row) => sum + row.amount, 0);
     const amount = newest.get(upName).settledBalance - brought;
     if (!amount) continue;
-    const row = { date: dayBefore(p.up.since), amount, imported_id: `up:opening:${newest.get(upName).upId}`,
+    const row = { date: addDays(p.up.since, -1), amount, imported_id: `up:opening:${newest.get(upName).upId}`,
       payee_name: 'Starting Balance', cleared: true };
     if (startingCategory) row.category = startingCategory.id;
     openings.set(account.id, row);

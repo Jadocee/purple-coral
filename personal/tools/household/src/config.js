@@ -4,6 +4,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { today } from './day.js';
 import { centsOf, weekdayNamed } from './rentbook.js';
 
 /** The category group whose purchases are split between the two. */
@@ -25,15 +26,6 @@ export class ConfigError extends Error {}
 
 // A real day as YYYY-MM-DD: Date.parse takes 2026-02-30 as 2 March.
 const isDate = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(s)) && new Date(s).toISOString().startsWith(s);
-
-/**
- * Today in the job's time zone (TZ, from .env), as Actual writes dates.
- * @returns {string} YYYY-MM-DD
- */
-export function today() {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-}
 
 // What each command needs. Every command opens both budgets by name with the
 // bot's token. Converge also builds the rules, which name the accounts, the

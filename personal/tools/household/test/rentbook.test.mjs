@@ -6,9 +6,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  HISTORY, HISTORY_ROWS, OVERVIEW, bothBodies, catchUp, centsOf, dateOf, dayOf, historyCard, longDate,
-  money, notices, overview, paidOver, rentBook, weekdayNamed, weekdayOf, weeksOf,
+  HISTORY, HISTORY_ROWS, OVERVIEW, bothBodies, catchUp, centsOf, historyCard, longDate,
+  notices, overview, paidOver, rentBook, weekdayNamed, weekdayOf, weeksOf,
 } from '../src/rentbook.js';
+import { dateOf, dayOf } from '../src/day.js';
+import { money } from '../src/words.js';
 
 const terms = (extra = {}) => ({ statement: '2026-03-09', owing: 110500, weekly: 45500, chargeDay: 1, every: 14, ...extra });
 const paid = (date, amount, id = date, account = 'Everyday') => ({ id, date, amount, account });

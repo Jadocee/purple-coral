@@ -9,7 +9,7 @@ import {
   AHEAD_DAYS, LATE_DAYS, PAST_DAYS, amountText, bothBodies, calendar, counts, fold, notices, projected, shortfalls,
   table, titled, unpaid,
 } from '../src/billbook.js';
-import { dateOf, dayOf } from '../src/rentbook.js';
+import { dateOf, dayOf } from '../src/day.js';
 
 const TODAY = '2026-03-10';
 const EVERYDAY = { id: 'acct-everyday', name: 'Everyday' };

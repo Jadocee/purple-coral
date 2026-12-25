@@ -19,6 +19,7 @@
 import { randomUUID } from 'node:crypto';
 import { SHARED_GROUP, iouName } from './config.js';
 import { api, query, writeTransactions } from './actual.js';
+import { dayOf } from './day.js';
 import { classify, transferAccounts } from './model.js';
 
 export const PREFIX = 'mirror:';
@@ -238,21 +239,17 @@ export function closest(xs, ys, apart) {
 export function compare(a, b, { today, graceDays, matchDays }) {
   const [ofA, ofB] = [a, b].map((x) => x.settlements.filter((s) => s.date <= today));
   const matched = new Set(closest(ofA, ofB, (s, t) => {
-    const apart = Math.abs(days(s.date, t.date));
+    const apart = Math.abs(dayOf(s.date) - dayOf(t.date));
     return s.amount === -t.amount && apart <= matchDays ? apart : null;
   }).flat());
   const unmatched = [['a', ofA], ['b', ofB]].flatMap(([side, list]) => list.filter((s) => !matched.has(s)).map((s) => ({ side, ...s })));
-  const judged = unmatched.filter((u) => days(u.date, today) <= graceDays + matchDays);
-  const pending = judged.filter((u) => days(u.date, today) <= graceDays);
-  const stale = judged.filter((u) => days(u.date, today) > graceDays);
+  const age = (u) => dayOf(today) - dayOf(u.date);
+  const judged = unmatched.filter((u) => age(u) <= graceDays + matchDays);
+  const pending = judged.filter((u) => age(u) <= graceDays);
+  const stale = judged.filter((u) => age(u) > graceDays);
   const drift = a.balance + b.balance;
   const explained = pending.reduce((sum, u) => sum + u.amount, 0);
   return { agree: drift === explained, drift, pending, stale };
-}
-
-/** Days from one YYYY-MM-DD to another. */
-export function days(from, to) {
-  return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
 }
 
 /**

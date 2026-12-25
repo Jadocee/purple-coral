@@ -17,9 +17,10 @@ import path from 'node:path';
 import * as log from './log.js';
 import { api, openBudget, query, saveSchedule, sync } from './actual.js';
 import { PREFIX } from './ledger.js';
-import { today as todayHere } from './config.js';
 import { writeWhole } from './files.js';
-import { HISTORY, OVERVIEW, bothBodies, dateOf, dayOf, historyCard, overview, plural, rentBook } from './rentbook.js';
+import { addDays, dayOf, today as todayHere } from './day.js';
+import { HISTORY, OVERVIEW, bothBodies, historyCard, overview, rentBook } from './rentbook.js';
+import { plural } from './words.js';
 
 /** The schedule the job keeps, by its name. */
 export const SCHEDULE = 'Rent due';
@@ -171,7 +172,7 @@ export async function rent(config, { show, dryRun }) {
 
   // The year's payments for the overview's summary, and all since the
   // statement, however old.
-  const yearAgo = dateOf(dayOf(today) - 365);
+  const yearAgo = addDays(today, -365);
   const from = r.terms.statement < yearAgo ? r.terms.statement : yearAgo;
   const found = await findPayments([r.reference, ...(r.other ? [r.other.reference] : [])], from, today);
   const payments = found.get(r.reference);

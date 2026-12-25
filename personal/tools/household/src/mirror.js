@@ -12,8 +12,9 @@
 // to ALERT_URL. Every line printed is a count or a date.
 
 import * as log from './log.js';
-import { iouName, today } from './config.js';
+import { iouName } from './config.js';
 import { api, openBudget, sync, writeTransactions } from './actual.js';
+import { addDays, today } from './day.js';
 import { besideLedger, compare, ledgerElsewhere, readIou, reconcile } from './ledger.js';
 import { splitLeftovers } from './split.js';
 
@@ -30,7 +31,7 @@ export const MATCH_DAYS = 7;
  * apart by the two banks lost its older side first and failed as unmatched.
  */
 export function recentFrom(day) {
-  return new Date(Date.parse(`${day}T00:00:00Z`) - (GRACE_DAYS + 2 * MATCH_DAYS) * 86_400_000).toISOString().slice(0, 10);
+  return addDays(day, -(GRACE_DAYS + 2 * MATCH_DAYS));
 }
 
 /**
