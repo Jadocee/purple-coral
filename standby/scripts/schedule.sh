@@ -23,6 +23,11 @@ source "${ROOT}/scripts/lib.sh"
 # (../tools/unit-sandbox.conf), its directives alone.
 SANDBOX="$(sed '/^#/d;/^$/d' "${STACK_TOOLS}/unit-sandbox.conf")"
 
+# What the blocks below write, enabled together at the end: each reload of
+# systemd's units, and each enable, has systemd read every unit on the host,
+# which one reload does for all of them.
+ENABLE=()
+
 require_root
 load_env "${ROOT}/.env"
 
@@ -87,8 +92,7 @@ Persistent=false
 WantedBy=timers.target
 WATCHTIMER
 
-systemctl daemon-reload
-systemctl enable --now standby-watch.timer
+ENABLE+=(standby-watch.timer)
 
 # Daily, and --strict, so a check that could not run fails rather than passing
 # quietly while nobody is looking. Persistent=false: a catch-up run at boot would
@@ -127,8 +131,7 @@ RandomizedDelaySec=10m
 WantedBy=timers.target
 SMOKETIMER
 
-systemctl daemon-reload
-systemctl enable --now standby-smoke.timer
+ENABLE+=(standby-smoke.timer)
 
 # Resources every five minutes, by the estate's tools/host-health.sh: each
 # filesystem's space and inodes, the memory available, the SoC's temperature
@@ -160,8 +163,7 @@ AccuracySec=30s
 WantedBy=timers.target
 HEALTHTIMER
 
-systemctl daemon-reload
-systemctl enable --now standby-health.timer
+ENABLE+=(standby-health.timer)
 
 # The off-site heartbeat, guarded on HEARTBEAT_URL: a ping every five minutes
 # that says this standby could take DNS over, or what is wrong, so that silence
@@ -199,15 +201,13 @@ Persistent=false
 WantedBy=timers.target
 HEARTBEATTIMER
 
-  systemctl daemon-reload
-  systemctl enable --now standby-heartbeat.timer
+  ENABLE+=(standby-heartbeat.timer)
   HEARTBEAT="standby-heartbeat.timer               every 5 minutes to HEARTBEAT_URL: healthy, or what is wrong"
 else
   # Removed rather than left behind: a timer pinging a check the operator has
   # since deleted fails every five minutes for a reason nowhere in .env.
   systemctl disable --now standby-heartbeat.timer >/dev/null 2>&1 || true
   rm -f /etc/systemd/system/standby-heartbeat.{service,timer}
-  systemctl daemon-reload
   HEARTBEAT="heartbeat not configured              set HEARTBEAT_URL, this host's own check: until then a dead standby tells nobody"
 fi
 
@@ -242,6 +242,7 @@ else
 fi
 chmod 0644 /etc/systemd/system/standby-*.service /etc/systemd/system/standby-*.timer
 systemctl daemon-reload
+systemctl enable --now "${ENABLE[@]}"
 
 cat <<SUMMARY
 
