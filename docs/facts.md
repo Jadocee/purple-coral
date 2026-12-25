@@ -11,7 +11,7 @@ so it is never stale.
 |---|---|---|---|---|---|---|
 | gateway | adguard-theme | `docker.io/library/busybox` | `1.38.0-musl` | `sha256:d08c8fa1bd2f` | always | gateway/stacks/dns.yaml:114 |
 | gateway | adguardhome | `docker.io/adguard/adguardhome` | `v1.0.3` | `sha256:3b4649c9b148` | always | gateway/stacks/dns.yaml:45 |
-| gateway | adguardhome-sync | `ghcr.io/bakito/adguardhome-sync` | `v0.10.3` | `sha256:7a4c1d65b513` | standby-sync | gateway/stacks/dns.yaml:165 |
+| gateway | adguardhome-sync | `ghcr.io/bakito/adguardhome-sync` | `v0.10.4` | `sha256:9d75a47a977f` | standby-sync | gateway/stacks/dns.yaml:175 |
 | gateway | authentik-postgres | `docker.io/library/postgres` | `19.0-alpine` | `sha256:6b82e2d3451f` | always | gateway/stacks/identity.yaml:8 |
 | gateway | authentik-server | `ghcr.io/goauthentik/server` | `2026.11.1` | `sha256:14657b22a2a4` | always | gateway/stacks/identity.yaml:77 |
 | gateway | authentik-worker | `ghcr.io/goauthentik/server` | `2026.11.1` | `sha256:14657b22a2a4` | always | gateway/stacks/identity.yaml:170 |

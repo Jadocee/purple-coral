@@ -2284,8 +2284,8 @@ standby, `resolv.conf` would also end up pointing wherever the last lease said.
 
 ### The standby's AdGuard is pushed from the Pi (2026-10-03)
 
-adguardhome-sync v0.10.2 pushes it, run as a profiled oneshot behind a wrapper
-that decides success, with `API_PORT "0"` and global feature switches.
+adguardhome-sync pushes it, run as a profiled oneshot behind a wrapper that
+decides success, with `API_PORT "0"` and global feature switches.
 
 **Why.** A push needs the standby's account on the Pi. A pull would need the
 Pi's admin account on the Zero, a lesser box running the same parsers that face

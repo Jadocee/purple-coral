@@ -3388,18 +3388,25 @@ and the names AdGuard's query log held a second later.
 - Not run: on the Pi, with a browser's own page loads or over TCP, which AdGuard
   never limits.
 
-### adguardhome-sync (2026-12-14)
+### adguardhome-sync (2026-12-25)
 
-- On 2026-12-14, v0.10.3, read against v0.10.2 and taken before the three days
-  the estate waits for a release. It updates DHCP static leases before adding
-  new ones and reads `--api-dark-mode` as a switch. Its Dockerfile is
-  v0.10.2's. Under Podman 4.9.3, read-only with no capability, it ran its sync
-  at start against an origin that refused it and logged the refusal.
-- On 2026-12-02, between two AdGuard Home v1.0.0s, each push judged by
-  `standby-sync.sh`'s own check: v0.10.1 sent the blocked services' schedule on
-  every pass over a standby already matching, and v0.10.2 sent nothing. To a
-  standby rebuilt from nothing it sent all five settings, then nothing again. A
-  wrong password failed the check.
+v0.10.4, read against v0.10.3 and taken before the three days the estate waits
+for a release. No setting, flag or default changed. `standby-sync.sh` ran it as
+its service does, read-only with no capability, under Podman 4.9.3 on amd64,
+between two AdGuard Home v1.0.3s set up by each host's `adguard-setup.sh`, and
+judged every push by its own check.
+
+- To a standby fresh from its setup it sent the DNS settings, a rewrite, two
+  allowlists, the rules, the blocked services and two clients. The next push
+  sent nothing.
+- An allowlist switched off on the Pi arrived switched off. v0.10.3 left it on
+  until its next pass, so the first push failed the check.
+- A rule moved out of a comment line reached the standby. v0.10.3 compared the
+  rules as one line, never sent it and failed the check at every push after.
+- With either AdGuard's password wrong, or another certificate at the standby's
+  address, the tool logged the refusal, exited 0 and failed the check.
+
+Not run: arm64, or the Pi.
 
 ### Unbound 1.26.3 (2026-12-22)
 
