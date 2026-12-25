@@ -2948,8 +2948,8 @@ else
 fi
 
 # --- scripts ----------------------------------------------------------------
-for f in scripts/*.sh config/static/gluetun/qbittorrent-port.sh; do
-  if [[ "${f}" == */render.sh || "${f}" == */qbittorrent-port.sh ]]; then
+for f in scripts/*.sh config/static/*/*.sh; do
+  if [[ "$(head -n 1 "${f}")" == '#!/bin/sh' ]]; then
     sh -n "${f}" || bad "${f} does not parse as POSIX sh"
   else
     bash -n "${f}" || bad "${f} does not parse"
@@ -2958,7 +2958,7 @@ done
 if command -v shellcheck >/dev/null; then
   # One process a script, as many at once as there are processors: run as one,
   # ShellCheck was this check's slowest part, and so takes half the time or less.
-  if sc="$(printf '%s\0' scripts/*.sh config/static/gluetun/qbittorrent-port.sh |
+  if sc="$(printf '%s\0' scripts/*.sh config/static/*/*.sh |
              xargs -0 -P "$(nproc)" -n 1 shellcheck -x -S warning 2>&1)"; then
     pass "shellcheck finds nothing at warning level"
   else

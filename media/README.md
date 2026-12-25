@@ -213,6 +213,7 @@ config/
   static/downloads/       the download side's wiring, which scripts/downloads.sh converges
   static/gluetun/         control-server roles, post-rules and the port-forward hook
   static/homarr/          the dashboard scripts/homarr.sh converges Homarr on
+  static/ollama/          the pull scripts/ollama.sh runs, and Ollama's way to NVIDIA's driver
   static/prowlarr/        the Internet Archive definition with quality words
   static/qui/             qui's configuration file, read-only
   static/socket-proxy/    what Dozzle's agent may ask of Podman

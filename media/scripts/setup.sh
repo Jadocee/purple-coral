@@ -50,7 +50,7 @@ declare -A WHAT=(
   [plugins]="Jellyfin's pinned plugins: Intro Skipper, and no other in its plugins directory (root)"
   [dashboard]="Homarr's groups, permissions, boards and integrations from config/static/homarr/dashboard.yaml, with the homarr profile on (root)"
   [transcode]="prove the NVIDIA card inside Jellyfin, then set Jellyfin to transcode on it (root)"
-  [ollama]="with the ollama profile on, pull the pinned model for Inbox Zero, make inbox-zero of it and prove it answers on the card (root)"
+  [ollama]="with the ollama profile on, pull the pinned model for Inbox Zero, 2.5 GB, make inbox-zero of it and prove it answers on the card (root)"
   [schedule]="the heal, backup, drill and smoke timers, and the off-box push once configured (root)"
   [backup]="the first archive, which make smoke and its daily timer look for (root)"
 )

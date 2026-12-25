@@ -1169,6 +1169,37 @@ Not run: the card, so neither Vulkan finding it nor the model in its memory
 was seen (docs/gaps.md, item 5). The box's kernel has no AppArmor, which the
 VM's has.
 
+### Ollama's pull over a registry that stalls (2026-12-25)
+
+`scripts/ollama.sh`'s pull on Ollama's pinned image under Podman 4.9.3, from
+a stand-in registry with one model of 52 MB, the two in a network namespace
+with no way out, driven on a terminal of its own.
+
+- As it was, a registry that sent 1 MiB of the model and then nothing left
+  the terminal at the pull's first line. Ollama asked for the same bytes
+  again every 31 seconds. Ctrl-C at 100 and 110 seconds ended nothing, and
+  the container, killed, had kept nothing.
+- Now the same registry was asked again each 20 seconds, from the MiB that
+  came before, with a line for each half minute. Whole, slow at 4 MB/s or
+  with every connection frozen for 70 seconds in the middle, the pull ended
+  with 0. Frozen, it went on from the 17 MB that had come, where the pull as
+  it was asked for all of it again.
+- With the registry gone for 40 seconds it waited and went on. Gone for
+  good, it ended with 1, the last failure and how much was there, and the
+  next pull went on from there. A refusal ended it after 30 seconds, Ollama's
+  own limit, with "403: no" from the server's log, and a killed server at
+  once.
+- Ctrl-C at five moments, `podman stop` and the terminal's loss each ended
+  it with 130 within three seconds, the part file saying how much came.
+- A part file cut short, left by a container killed as Ollama wrote it,
+  failed each pull with "EOF" as it was. Now the model's parts were cleared
+  and it was pulled afresh.
+
+The limits of five minutes and two hours were cut to seconds here.
+`../tests/media-ollama.sh` repeats the rest against a stand-in for the server.
+
+Not run: ollama.com's registry or the pinned model, and nothing on the VM.
+
 ### Jellyfin moved across a release (2026-10-08)
 
 10.11.11 moved to 12.2 on its own tree of six accounts, the provider's links

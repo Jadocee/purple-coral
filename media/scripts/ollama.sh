@@ -104,24 +104,22 @@ digest_now() {
 
 # The pull, by a second server on media_direct over the same directory, gone
 # once it ends. media-ollama reads each model from disk as it is asked for
-# one, so it lists the pulled model at once.
+# one, so it lists the pulled model at once. OLLAMA_NOPRUNE keeps what a pull
+# that failed brought, which a server otherwise clears as it starts an hour on.
 pull() {
-  local image
+  local image rc=0
   image="$(pm inspect -f '{{.ImageName}}' media-ollama)"
   pm container rm -f media-ollama-pull >/dev/null 2>&1 || true
   say pull "${OLLAMA_MODEL} from ollama.com, through a server on media_direct"
-  # shellcheck disable=SC2016  # expanded by the container's shell
   pm run --rm --quiet --pull never --name media-ollama-pull --network media_direct \
     --user "${PUID}:${PGID}" --read-only --tmpfs /tmp --cap-drop ALL \
     --security-opt no-new-privileges:true --pids-limit 2048 \
     -e HOME=/ollama -e OLLAMA_MODELS=/ollama/models -e OLLAMA_HOST=127.0.0.1:11434 -e OLLAMA_NO_CLOUD=1 \
-    -e MODEL="${OLLAMA_MODEL}" -v "${CONFIG_ROOT}/ollama:/ollama" --entrypoint /bin/bash "${image}" -c '
-      ollama serve >/tmp/serve.log 2>&1 &
-      for _ in $(seq 1 30); do ollama list >/dev/null 2>&1 && break; sleep 1; done
-      if ! ollama pull "${MODEL}" >/tmp/pull.log 2>&1; then
-        tr "\r" "\n" </tmp/pull.log | grep -v "^ *$" | tail -n 3 >&2
-        exit 1
-      fi' || die "the pull of ${OLLAMA_MODEL} failed, as above: ollama.com and its registry are reached from media_direct"
+    -e OLLAMA_NOPRUNE=1 -e MODEL="${OLLAMA_MODEL}" -v "${CONFIG_ROOT}/ollama:/ollama" \
+    -v "${ROOT}/config/static/ollama/pull.sh:/pull.sh:ro" --entrypoint /bin/bash "${image}" /pull.sh || rc=$?
+  # Ctrl-C ends the run this is a step of, where a failure would not.
+  (( rc != 130 )) || exit 130
+  (( rc == 0 )) || die "the pull of ${OLLAMA_MODEL} failed, as above: ollama.com and its registry are reached from media_direct. make ollama tries again, from what came"
 }
 
 digest="$(digest_now)"

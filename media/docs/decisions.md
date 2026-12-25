@@ -4966,3 +4966,36 @@ server holding each mail reaches the internet. `chain-internal` or another
 model's answers and spend the card. The port opened to the personal VM
 itself: this VM answers a second host, and the forward chain's one way in,
 from the Pi, no longer holds.
+
+### Ollama's pull is asked for again as it stalls, and ends (2026-12-25)
+
+`media-ollama-pull` runs `config/static/ollama/pull.sh`, which asks its
+server for the model through the API and says each half minute how many MB
+have come. Once something came and then nothing for 20 seconds, it closes the
+request and makes it again. So it does where a request fails after some of the
+model came. Five minutes with nothing new end the pull with the reason, as do
+two hours in all, which is 2.5 GB at 3 Mbit/s. Ctrl-C ends it within
+seconds. What came is kept and the next pull goes on from there, unless
+`media-ollama` started in between, which clears parts an hour old.
+
+**Why.** The setup's timers and first archive wait for this step, and most
+runs are followed from the Pi, a line at a time. `ollama pull` draws a bar for
+a terminal, and Ollama 0.40.25 never gives up on a part that stalls
+(`downloadChunk` in `server/download.go`). After 30 seconds it drops all that
+part brought since it was asked for and asks for it again. So a registry that
+stalls each time held the setup for ever, and a connection lost for half a
+minute cost the pull all it had. A request for the pull that is closed is the
+one end at which the server keeps what came, and closing it is what its log
+advises for a part that goes on stalling.
+
+A container's first process is sent each signal, and a shell there takes
+none while it waits for a command, so the shell itself reads the answer.
+
+**What a naive change would break.** `ollama pull` in the script's place:
+Ctrl-C ends nothing, and a stall loses the pull. The wait of 20 seconds
+raised past Ollama's 30: each stall costs what came, as Ollama acts first.
+`OLLAMA_NOPRUNE` dropped from the pull: a server clears parts an hour old as
+it starts, so a pull tried again the next day starts over. The look at the
+part files dropped: a kill or a power cut as Ollama writes one leaves it
+empty, and each pull of the model then fails with "EOF" while that file is
+there.
