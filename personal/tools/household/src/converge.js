@@ -1,11 +1,11 @@
 // converge [--check]: holds both budgets to the model. It creates what a budget
 // lacks: the IOU account, on budget, the Shared group and the categories
 // config/static/household/categories.txt lists, and rules S, G and T. It puts
-// back a rule of its own that someone changed. It deletes nothing, and never
-// touches a rule, account or category it did not make: anything in the way is
-// reported for a person to settle, a rule of its own changed past recognising
-// among it (model.js). --check reports the same and changes nothing, exiting
-// non-zero on any difference.
+// back a rule of its own that someone changed, and the IOU account's name. It
+// deletes nothing, and never touches a rule, account or category it did not
+// make: anything in the way is reported for a person to settle, a rule of its
+// own changed past recognising among it (model.js). --check reports the same
+// and changes nothing, exiting non-zero on any difference.
 //
 // Before that, what a household starts with: a budget a partner has none of
 // yet is made, as Actual's own interface makes a new file, once
@@ -23,8 +23,9 @@
 
 import * as log from './log.js';
 import { CONTRIBUTIONS, JOINT_GROUP, SHARED_GROUP, iouName } from './config.js';
-import { api, createBudget, openBudget, serverCall, sync } from './actual.js';
-import { KINDS, classify, desiredRules, differences } from './model.js';
+import { accountNamed, api, createBudget, openBudget, serverCall, sync } from './actual.js';
+import { besideLedger, ledgerElsewhere } from './ledger.js';
+import { IOU_ACCOUNT, KINDS, classify, desiredRules, differences, transferAccounts } from './model.js';
 
 /**
  * @param {{partners: import('./config.js').Partner[]}} config
@@ -110,16 +111,66 @@ async function ensureBudgets(config, check) {
  */
 async function ensureAccounts(where, names, check, made) {
   const accounts = await api.getAccounts();
-  const missing = [...new Set(names)].filter((n) => !accounts.some((x) => x.name === n));
-  for (const name of missing) {
-    if (check) {
+  let created = 0;
+  for (const name of new Set(names)) {
+    const account = accountNamed(accounts, name);
+    if (!account && check) {
       log.fail(`${where} has no account named ${name}: make household makes it`);
-    } else {
+    } else if (!account) {
       await api.createAccount({ name, offbudget: false }, 0);
       made(`created the account ${name}, on budget, empty`);
+      created += 1;
     }
   }
-  return missing.length && !check ? api.getAccounts() : accounts;
+  return created ? api.getAccounts() : accounts;
+}
+
+/**
+ * The IOU account: on budget, so a transfer to it from a real account needs
+ * no category and moves no money out of the budget, and a share the other
+ * paid can carry one (docs/06-household.md, section 1). Where it goes by
+ * another name it is given its own, and never replaced (ledger.js,
+ * ledgerElsewhere).
+ * @returns {Promise<object|null>} the account, or null while it cannot be used
+ */
+async function ensureIou(me, where, accounts, { check, made }) {
+  const name = iouName(me);
+  const named = accountNamed(accounts, name);
+  const elsewhere = await ledgerElsewhere(accounts, named);
+  if (named && elsewhere.length) {
+    log.fail(besideLedger(me, elsewhere));
+    return null;
+  }
+  if (elsewhere.length > 1) {
+    log.fail(`${where} has no account ${name}, and ${elsewhere.map((x) => x.name).join(' and ')} each hold shares: give the one in use that name in Actual`);
+    return null;
+  }
+  const iou = named ?? elsewhere[0];
+  if (!iou && check) {
+    log.fail(`${where} has no account ${name}: make household`);
+    return null;
+  }
+  if (iou?.offbudget) {
+    log.fail(`${where}: ${iou.name} is off budget, which the model cannot use: if it holds no share yet, rename it in Actual, close it, and make household makes a new one`);
+    return null;
+  }
+  if (iou?.closed) {
+    log.fail(`${where}: ${iou.name} is closed: reopen it in Actual`);
+    return null;
+  }
+  if (iou?.name === name) return iou;
+  if (check) {
+    log.fail(`${where}: the IOU account is named ${iou.name}, not ${name}: make household renames it`);
+    return iou;
+  }
+  if (iou) {
+    await api.updateAccount(iou.id, { name });
+    made(`renamed the account ${iou.name} to ${name}`);
+  } else {
+    await api.createAccount({ name, offbudget: false }, 0);
+    made(`created the account ${name}, on budget`);
+  }
+  return accountNamed(await api.getAccounts(), name);
 }
 
 /** A category in a group, both made where missing. */
@@ -171,32 +222,10 @@ async function convergeBudget(me, categories, check, joint) {
     log.set(`${where}: ${what}`);
   };
 
-  // The IOU account: on budget, so a transfer to it from a real account
-  // needs no category and moves no money out of the budget, and a share the
-  // other paid can carry one (docs/06-household.md, section 1).
   const accounts = await ensureAccounts(where, [...me.accounts, ...me.upMap.values()], check, made);
   if (joint) await ensureCategory(where, JOINT_GROUP, joint.category, { income: false, check, made });
-  let iou = accounts.find((x) => x.name === iouName(me));
-  if (!iou && check) {
-    log.fail(`${where} has no account ${iouName(me)}: make household`);
-  } else if (!iou) {
-    await api.createAccount({ name: iouName(me), offbudget: false }, 0);
-    iou = (await api.getAccounts()).find((x) => x.name === iouName(me));
-    made(`created the account ${iouName(me)}, on budget`);
-  } else if (iou.offbudget) {
-    log.fail(`${where}: ${iouName(me)} is off budget, which the model cannot use: close it in Actual, rename it, and run make household for a new one`);
-    iou = null;
-  } else if (iou.closed) {
-    log.fail(`${where}: ${iouName(me)} is closed: reopen it in Actual`);
-    iou = null;
-  }
-
-  const accountIds = [];
-  for (const name of me.accounts) {
-    const real = accounts.find((x) => x.name === name);
-    if (real) accountIds.push(real.id);
-    else if (!check) log.fail(`${where} has no account named ${name}, which HOUSEHOLD_${me.key}_ACCOUNTS lists`);
-  }
+  const iou = await ensureIou(me, where, accounts, { check, made });
+  const accountIds = me.accounts.flatMap((name) => accountNamed(accounts, name)?.id ?? []);
 
   // The group and its categories. A listed category that lives in another
   // group is the household's choice to keep it personal, and stays there.
@@ -236,7 +265,6 @@ async function convergeBudget(me, categories, check, joint) {
 async function convergeRules(me, where, { iou, group, accountIds }, check) {
   let changed = 0;
   const payees = await api.getPayees();
-  const transferAccount = new Map(payees.filter((p) => p.transfer_acct).map((p) => [p.id, p.transfer_acct]));
   const iouPayee = payees.find((p) => p.transfer_acct === iou.id);
   const want = desiredRules({
     groupId: group.id,
@@ -246,7 +274,16 @@ async function convergeRules(me, where, { iou, group, accountIds }, check) {
     otherName: me.other.name,
     settleMatch: me.settleMatch,
   });
-  const found = classify(await api.getRules(), transferAccount, iou.id);
+  const rules = await api.getRules();
+  const found = classify(rules, transferAccounts(payees), iou.id);
+  // A rule of its own that names an IOU account since deleted names a payee
+  // gone with it, and still splits what it matches. Made again beside it, two
+  // split rules would meet on one purchase.
+  const live = new Set(payees.map((p) => p.id));
+  for (const rule of rules.filter((r) => r.actions.some((a) => a.field === 'payee' && !live.has(a.value)))) {
+    const kind = Object.keys(want).find((k) => differences(rule, want[k]).join() === IOU_ACCOUNT);
+    if (kind) found[kind].push(rule);
+  }
 
   // Another rule that splits into a transfer would fight S or G over the
   // same purchase, and two split rules on one transaction corrupt its lines.

@@ -20,7 +20,7 @@
 import { randomUUID } from 'node:crypto';
 import * as log from './log.js';
 import { SHARED_GROUP, THEIRS_TAG } from './config.js';
-import { api, query, sync, writeTransactions } from './actual.js';
+import { accountNamed, api, query, sync, writeTransactions } from './actual.js';
 
 /**
  * Whether notes carry a tag, as rule G's hasTags matches one: in any case,
@@ -64,7 +64,7 @@ export async function splitLeftovers(p, iouId, { since, dryRun }) {
   const accounts = await api.getAccounts();
   const accountIds = [];
   for (const name of p.accounts) {
-    const real = accounts.find((x) => x.name === name);
+    const real = accountNamed(accounts, name);
     if (real) accountIds.push(real.id);
     else log.fail(`${where} has no account named ${name}, which HOUSEHOLD_${p.key}_ACCOUNTS lists: its purchases were not checked for a missing split (make household-check)`);
   }

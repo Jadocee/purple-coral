@@ -839,6 +839,28 @@ the judged one fails a settlement the two banks dated apart. Matching rules
 by ID loses them at the next restore of either budget. A second T beside a
 changed one hides it.
 
+### An IOU account is given its name, never made again beside itself (2026-12-25)
+
+An IOU account under another name, renamed in Actual or left behind by a
+partner renamed in `.env`, is found by rule G, which sends shares to it, or
+in a budget with no rule G by its rows whose import ID starts `mirror:`.
+`make household` renames it. While an account made in its name stands beside
+it, `make household`, the mirror and `make settle` refuse that budget and
+name both. Rules S, G and T left by a deleted IOU account are pointed at the
+one made in its place.
+
+**Why.** A share stays in the account it was sent to, whatever that account
+is called. Looked for by name alone, a renamed one was missing, and `make
+household`, the remedy every page gives, made an empty one. The mirror read
+no share there and deleted every copy from the other budget, so both agreed
+on a wrong figure. A deleted account leaves its rules, each naming a payee
+that is gone and still splitting what it matches: with S and G made again
+beside them, a purchase of 85.00 came out as lines of 0.00 and 51.00. The
+harness reproduced both.
+
+**What a naive change would break.** Making an account wherever the name is
+missing brings both back.
+
 ### Each mirror run first splits the shared purchases the rules never saw (2026-10-10)
 
 Before it reads the shares, each run splits, as rule S or G would, every

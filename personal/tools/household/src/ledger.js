@@ -17,10 +17,40 @@
 // their IDs.
 
 import { randomUUID } from 'node:crypto';
-import { SHARED_GROUP } from './config.js';
+import { SHARED_GROUP, iouName } from './config.js';
 import { api, query, writeTransactions } from './actual.js';
+import { classify, transferAccounts } from './model.js';
 
 export const PREFIX = 'mirror:';
+
+/**
+ * The accounts that hold the open budget's ledger while the IOU account does
+ * not: the IOU account under another name, renamed in Actual or left behind
+ * by a partner renamed in .env. Another in its place holds no share, so the
+ * mirror would delete every copy of them, and both budgets would agree on
+ * what is left. Rule G names the account it sends what is the other's to.
+ * With no G to ask, only the mirror writes rows whose import ID starts
+ * mirror:.
+ * @param {object[]} accounts the open budget's
+ * @param {object|undefined} iou the account with the IOU account's name, if there is one
+ * @returns {Promise<object[]>} open, on-budget ones where any is
+ */
+export async function ledgerElsewhere(accounts, iou) {
+  const rules = await api.getRules();
+  const transferAccount = transferAccounts(await api.getPayees());
+  let held = accounts.filter((x) => classify(rules, transferAccount, x.id).G.length);
+  if (!held.length) {
+    const rows = new Set((await query({ imported_id: { $like: `${PREFIX}%` } }, ['account'])).map((r) => r.account));
+    held = accounts.filter((x) => rows.has(x.id));
+  }
+  if (held.some((x) => x.id === iou?.id)) return [];
+  const usable = held.filter((x) => !x.closed && !x.offbudget);
+  return usable.length ? usable : held;
+}
+
+/** What to say of an account with the IOU account's name while another holds the ledger. */
+export const besideLedger = (p, elsewhere) => `${p.name}'s budget holds its shares in the account ${elsewhere.map((x) => x.name).join(' and ')},`
+  + ` and ${iouName(p)} is another beside it: close ${iouName(p)} in Actual, and make household gives the other its name`;
 
 /**
  * Reads an IOU account in the open budget.

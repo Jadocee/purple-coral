@@ -81,6 +81,9 @@ export function desiredRules({ groupId, accountIds, iouPayeeId, share, otherName
   };
 }
 
+/** The account each transfer payee among a budget's payees transfers to, by the payee's ID. */
+export const transferAccounts = (payees) => new Map(payees.filter((p) => p.transfer_acct).map((p) => [p.id, p.transfer_acct]));
+
 /**
  * Sorts the budget's rules into the household's own and the ones that would
  * fight them.
@@ -133,6 +136,9 @@ function parts(rule) {
   return m;
 }
 
+/** What differs, in words, where a rule names another IOU account. */
+export const IOU_ACCOUNT = 'the IOU account';
+
 const LABELS = {
   stage: 'its stage',
   conditionsOp: 'all-or-any',
@@ -143,8 +149,8 @@ const LABELS = {
   'if imported_payee contains': 'the settlement text',
   'split line 1': 'the percentage',
   'split line 2': 'the remainder',
-  'set payee on line 2': 'the IOU account',
-  'set payee': 'the IOU account',
+  'set payee on line 2': IOU_ACCOUNT,
+  'set payee': IOU_ACCOUNT,
   'set notes on line 2': "the share's note",
 };
 

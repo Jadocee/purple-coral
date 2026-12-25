@@ -239,7 +239,9 @@ neither of you (Privacy, below).
    - **The model**: the IOU account, the `Shared` group and the three rules.
 
    Run it again whenever you change one of the values above or the
-   categories list. `make household-check` says whether everything above
+   categories list. An `IOU <partner>` account someone renamed in Actual, or
+   whose partner has a new name in `.env`, is given its name and keeps what
+   it holds. `make household-check` says whether everything above
    still holds, and changes nothing. With `HOUSEHOLD_MIRROR=true`,
    `make smoke` runs it daily and fails on what it reports. A rule the job
    made and someone changed is put back, keeping its ID, as long as it is
@@ -458,7 +460,8 @@ make settle
 | `the job still owns ...` | a budget the job made was never handed over: a run stopped first | `make household` |
 | `actual-bot is disabled in Actual's User Directory` | someone took the job's access away | enable it there, if that was not meant |
 | `cannot open the budget "...": ... encrypted` | its owner turned on end-to-end encryption | set `HOUSEHOLD_<X>_E2E_PASSWORD`, or turn it off (section 3, Privacy) |
-| `... has no open, on-budget account IOU ...` or `... has no category group Shared` | the account or group was renamed, closed or deleted | `make household`, which reports what is in its way |
+| `... has no open, on-budget account IOU ...` or `... has no category group Shared` | the account or group was renamed, closed or deleted, or a partner was renamed in `.env` | `make household`, which gives a renamed IOU account its name and reports what is in its way |
+| `... holds its shares in the account ..., and IOU ... is another beside it` | the IOU account was renamed, and another made in its name. Nothing is split or copied: read from the new one, every share would seem gone, and its copy be deleted | close the new one in Actual, which deletes it while it is empty, then `make household` |
 | `another run has held ... household.lock` | a run by hand outlasted the five-minute wait, or one is stuck | `../tools/stack.sh . podman ps` for a `personal-household-run-*` container |
 | `personal-actual is exited` (or `starting`, `unhealthy`) | Actual is down. The job never starts it | `make up` |
 | `... shares changed during this run` (note) | someone edited the payer's budget mid-run | nothing: the next run copies it |

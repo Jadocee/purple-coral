@@ -67,6 +67,16 @@ export async function openBudget(name, password) {
   return { syncId: ids[0], name };
 }
 
+/**
+ * The account of a name, the open one where a closed one has the name too.
+ * @param {object[]} accounts the open budget's, closed ones among them
+ * @param {string} name
+ */
+export function accountNamed(accounts, name) {
+  const named = accounts.filter((x) => x.name === name);
+  return named.find((x) => !x.closed) ?? named[0];
+}
+
 /** Uploads what this process changed in the open budget. */
 export async function sync() {
   await api.sync();

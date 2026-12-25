@@ -14,7 +14,7 @@
 import * as log from './log.js';
 import { iouName, today } from './config.js';
 import { api, openBudget, sync, writeTransactions } from './actual.js';
-import { compare, readIou, reconcile } from './ledger.js';
+import { besideLedger, compare, ledgerElsewhere, readIou, reconcile } from './ledger.js';
 import { splitLeftovers } from './split.js';
 
 /** A settlement one partner has imported waits this long for the other's. */
@@ -36,13 +36,16 @@ export function recentFrom(day) {
 /**
  * Opens a partner's budget and finds its IOU account: open and on budget, as
  * converge holds it, so nothing is read from or written to one the household
- * closed or took off budget.
+ * closed or took off budget, or to one made beside it in its name.
  * @returns {Promise<{syncId: string, iouId: string}>}
  */
 export async function openIou(p) {
   const { syncId } = await openBudget(p.budget, p.e2ePassword);
-  const iou = (await api.getAccounts()).find((x) => x.name === iouName(p) && !x.offbudget && !x.closed);
+  const accounts = await api.getAccounts();
+  const iou = accounts.find((x) => x.name === iouName(p) && !x.offbudget && !x.closed);
   if (!iou) throw new Error(`${p.name}'s budget has no open, on-budget account ${iouName(p)}: make household`);
+  const elsewhere = await ledgerElsewhere(accounts, iou);
+  if (elsewhere.length) throw new Error(besideLedger(p, elsewhere));
   return { syncId, iouId: iou.id };
 }
 
