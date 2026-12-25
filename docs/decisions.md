@@ -1458,6 +1458,29 @@ straight from their branches, a run for every push. `main` is the branch
 
 ## Testing
 
+### Each host's `validate.sh` also runs on the `.env` its install leaves it (2026-12-25)
+
+After the fixtures, `tests/validate.sh` runs each host's `validate.sh --install`
+in the checkout that host has, on the `.env` its install has written by its
+validate step. `tests/install-env.sh` makes each with the programs that write
+it on a host: the Pi's and the standby's `setup.sh`, the Pi's `make vm-env`
+into each VM's `make env-import` and each VM's `setup.sh`. It answers what an
+install requires from the fixtures and presses Enter at every other question.
+One run turns on every profile the media VM has, since later steps make the
+keys some of them read.
+
+**Why.** A fixture sets nearly every value, so that each rule has something to
+read, and an install leaves many of them empty. The apps VM's fixture turns the
+`omada` profile on. With it off, as shipped, that VM's install stopped at
+validate over an empty `OMADA_DEVICES`, and would have stopped again at its
+firewall step, while every fixture's run passed.
+
+**Do not:**
+
+- Give an install's `.env` here a value that no program and no operator gives
+  it on a host. The next rule to want one would pass here and stop a host.
+- Take a pass here as proof of the steps after validate.
+
 ### The sandbox: each host a box of root's Podman (2026-12-02)
 
 `tests/sandbox.sh` makes each host a box: Debian 13 with systemd as PID 1,

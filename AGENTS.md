@@ -21,7 +21,7 @@ holds for all of them.
 
 | Script | What it runs | When |
 |---|---|---|
-| `tests/validate.sh` | every directory's `validate.sh` against `tests/fixtures/`, on a scratch copy. `--env` and `--patch` plant a fault in the copy, and `--since` runs only what a change reaches | before every push |
+| `tests/validate.sh` | every directory's `validate.sh` against `tests/fixtures/`, on a scratch copy, then on the `.env` each host's install leaves it, which `tests/install-env.sh` makes. `--env` and `--patch` plant a fault in the copy, and `--since` runs only what a change reaches | before every push |
 | `tests/sandbox.sh` | each host as a box of Debian 13 under systemd, with Podman inside ([docs/sandbox.md](docs/sandbox.md)) | to run a change on a host's stacks before a host does |
 | `tests/sandbox.sh check` | `tests/validate.sh --strict` in a box | where this machine's Podman is older than the hosts' |
 | `tests/sandbox.sh fresh` | each host's install from nothing in a new box, a line for each step | when a setup step, a purge or the baseline changes |
@@ -177,7 +177,10 @@ checkout reinstalls its units from the new one.
    same way here. The first runs each directory's `validate.sh` against
    `tests/fixtures/`, never a real `.env`. It runs the gateway three times: with
    failover off and no `standby/` beside it, with failover on, and with no
-   Proxmox host. A fixture gains a variable when `.env.example` gains one.
+   Proxmox host. It then runs each host's as its install does, on the `.env`
+   that install leaves, where a value nobody has set is empty
+   (docs/decisions.md, Testing). A fixture gains a variable when
+   `.env.example` gains one.
    Where this machine's Podman is older than the hosts',
    `sudo tests/sandbox.sh check` runs the same on theirs. On a host,
    `make validate` checks the host's own `.env`.
