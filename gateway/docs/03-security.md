@@ -603,8 +603,8 @@ device, and are added from each user's own settings.
 It reaches everything that signs in through Authentik. That is forward auth on
 `chain-admin`, `chain-authenticated`, `chain-household` and `chain-personal`,
 then the OpenID clients (Jellyfin's SSO plugin, Homarr, qui, Aurral,
-Audiobookshelf and the personal VM's four). It also reaches the invitation flow, which runs the same
-stage before a new account's first session begins.
+Audiobookshelf and the personal VM's apps). It also reaches the invitation flow,
+which runs the same stage before a new account's first session begins.
 
 The stage only asks where it runs, so the check reads that too: the brand
 answering for `auth.${DOMAIN}` must sign people in through
@@ -1100,7 +1100,7 @@ who gets a board) and the apps VM's `search`, `pdf`, `tools`, `chef`, `paste`,
 `convert` and `watch`. `personal` is the couple, given by hand under Directory,
 Groups, never by an invitation. It holds no administrator unless one is added
 the same way: administering the network is no reason to read the budget. The
-personal VM's five OpenID clients admit `personal` alone as well, so either gate
+personal VM's OpenID clients admit `personal` alone as well, so either gate
 holds should the other be loosened.
 
 `make validate` fails a `chain-admin` router whose application admits anyone
@@ -1879,11 +1879,11 @@ browser for nothing more. A page at any other slug is left alone.
 Kuma's own `admin`. Kuma's own two-factor stays off, because the monitors step
 signs in as that account and cannot answer one. The image is the rootless slim
 build: uid 1000, no Chromium and so no browser monitors, a read-only root with a
-tmpfs at `/tmp`, every capability dropped, `no-new-privileges` and `gw_edge`
-alone with no published port. Its update check is off. One fetch cannot be
-turned off: weekly, Kuma downloads IANA's RDAP bootstrap list from
-`data.iana.org`, whether or not a monitor watches a registration. It sends
-nothing about this network.
+tmpfs at `/tmp`, every capability dropped, `no-new-privileges` and no published
+port. It is on `gw_edge` and, for Dozzle's monitor, `gw_logs`. Its update check
+is off. One fetch cannot be turned off: weekly, Kuma downloads IANA's RDAP
+bootstrap list from `data.iana.org`, whether or not a monitor watches a
+registration. It sends nothing about this network.
 
 **Not backed up.** `gw_uptime_kuma` holds history, which is expendable, and
 monitors, which are declared. On an empty volume the monitors step makes the
@@ -2169,7 +2169,7 @@ name some site rebinds to the Pi from reaching it from a browser at home
 skips middleware for a request carrying the preview key that every copy of the
 image ships, so Homepage also checks `Host` in each page and API handler
 (GHSA-qxcr-4rv3-v23r). Under a foreign `Host`, such a request gets 404 and 400
-there, and only the public files, the banner and the two summaries among them,
+there, and only the public files, the banner and the summaries among them,
 still answer it. Traefik takes `X-Prerender-Revalidate` off every request as
 well (`security-headers`), so such a request reaches no Next.js application
 behind it, Homarr's and Seerr's included (docs/decisions.md, `security-headers`
