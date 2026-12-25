@@ -955,7 +955,8 @@ passed over. The third is the operator's account, any name but `root` and
   so `make proxmox-vm` runs it only once the operator types `wipe`.
 - `--remove <vmid>`, alone, removes a VM whose build did not finish, with its
   snippets. Such a VM's cloud-init settings still name the script's snippets,
-  which the build clears once the first boot passes. It refuses any other VM.
+  which the build clears once the first boot has passed and the VM's passwords
+  are shown. It refuses any other VM.
   It also refuses one holding a volume on storage `hdd`, which `qm destroy`
   would free with it
   ([decisions.md](decisions.md#only-a-vm-whose-build-did-not-finish-is-removed-2026-12-24)).
@@ -993,6 +994,13 @@ It:
    not start at all is removed with its snippets, as nothing is on it yet.
 6. Checks the guest through the agent: the operator in `sudo`, each package
    installed, OpenSSH at 10.6 or later, and the address and route on `ens18`.
+   Then prints the VM's host keys as `known_hosts` takes them and two
+   passwords: the operator's, which sudo asks for, and root's, which opens the
+   VM's Console alone, the way back in should sudo or SSH ever fail. They are
+   shown this once, though `make proxmox-vm` shows them again as it ends, so
+   keep both in the password manager. Up to here the VM is a build that did not
+   finish, so one whose run was cut off sooner is made afresh, never left with
+   passwords nobody saw.
 7. Turns cloud-init off for good, shuts the VM down, removes the cloud-init
    drive, the serial port, the snippets and the console's copy, sets
    **Start at boot**, attaches the media VM's
@@ -1005,13 +1013,9 @@ It:
    since the Pi logs in next. A VM that is not back by then is made all the
    same, and the script says whether its agent answered or it stopped.
 
-It ends by printing the VM's host keys as `known_hosts` takes them, then two
-passwords, shown this once, though `make proxmox-vm` shows them again as it
-ends: the operator's, which sudo asks for, and root's, which opens the VM's
-Console alone, the way back in should sudo or SSH ever fail. A VM whose restart
-fails at step 7 or 8 still shows them, and the script exits 1. Keep both in the
-password manager. Then `make proxmox-vm VM=<vm>` installs it, as above. By hand
-instead, log in as the operator, clone the repository and follow the VM's
+A VM whose restart fails at step 7 or 8 is made all the same, and the script
+exits 1. `make proxmox-vm VM=<vm>` then installs it, as above. By hand instead,
+log in as the operator, clone the repository and follow the VM's
 docs/02-install.md. Once it runs, its `make proxmox-firewall` prints Proxmox's
 firewall around it, for `/etc/pve/firewall/<vmid>.fw`, which needs §8 here. What
 the gateway expects of each VM is in docs/04-services.md.

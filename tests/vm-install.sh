@@ -350,23 +350,19 @@ fi
 } >"/etc/pve/qemu-server/${id}.conf"
 pw=op-sudo-pw
 [[ "${vm}" != personal ]] || pw=not-the-password
-keys() {
-  echo "${user} logs in over SSH with its key. Its host keys, for known_hosts:"
-  for k in mldsa44_ed25519 ed25519; do printf '  %s %s\n' "${ip}" "$(cut -d' ' -f1,2 "/etc/ssh/ssh_host_${k}_key.pub")"; done
-  echo
-  echo "Keep these in the password manager. They are shown once more, as this run ends:"
-  echo "  ${user}'s password, for sudo:          ${pw}"
-  echo "  root's password, for the console alone: root-${vm}-pw"
-}
+echo "VM ${id}'s first boot passed, and it starts afresh next. ${user} logs in over SSH with the key given. Its host keys, for known_hosts:"
+for k in mldsa44_ed25519 ed25519; do printf '  %s %s\n' "${ip}" "$(cut -d' ' -f1,2 "/etc/ssh/ssh_host_${k}_key.pub")"; done
+echo
+echo "Keep these in the password manager. They are shown once more, as this run ends:"
+echo "  ${user}'s password, for sudo:          ${pw}"
+echo "  root's password, for the console alone: root-${vm}-pw"
 if [[ -e "/var/lib/fakeqm/restart-${vm}" ]]; then
   echo "VM ${id} started again, but its guest agent did not answer within 5 minutes. Debian is made all the same." >&2
-  echo "Its Console in the web UI shows how far its boot got, and root's password below opens it." >&2
-  keys
+  echo "Its Console in the web UI shows how far its boot got, and root's password above opens it." >&2
   exit 1
 fi
 echo
 echo "VM ${id}, ${vm}, runs Debian 13 at ${ip}, with cloud-init off and its drive gone."
-keys
 echo
 [[ "${FROM_PI:-}" != 1 ]] || echo "make proxmox-vm installs it from the Pi next."
 FAKE

@@ -58,15 +58,16 @@
 # The disk is Debian 13's cloud image, pinned and checked by its SHA-512.
 # Its first boot takes cloud-init's files from a drive Proxmox builds: the
 # address, the operator in group sudo with the keys, a password for the
-# operator and one for root, both shown once at the end, OpenSSH from
-# trixie-backports as tools/host-packages.sh pins it, and what make setup
-# needs to start. The host then checks the guest through its agent, turns
-# cloud-init off for good, takes the drive away and starts the VM afresh,
-# waiting until its sshd listens. A first boot that cannot start the agent,
-# most often one that never reached Debian's mirror, powers itself off for
-# the host to see. A VM that cannot start at all is removed with its
-# snippets, as nothing is on it yet. One made that then does not come back
-# still shows its host keys and passwords.
+# operator and one for root, OpenSSH from trixie-backports as
+# tools/host-packages.sh pins it, and what make setup needs to start. The host
+# then checks the guest through its agent and shows its host keys and the two
+# passwords, which are nowhere else. Up to there the VM is a build that did
+# not finish, so one whose run was cut off is made afresh and never left with
+# passwords that nobody saw. The host then turns cloud-init off for good,
+# takes the drive away and starts the VM afresh, waiting until its sshd
+# listens. A first boot that cannot start the agent, most often one that never
+# reached Debian's mirror, powers itself off for the host to see. A VM that
+# cannot start at all is removed with its snippets, as nothing is on it yet.
 set -euo pipefail
 
 IMAGE_URL="https://cloud.debian.org/images/cloud/trixie/20261217-2695/debian-13-generic-amd64-20261217-2695.qcow2"
@@ -983,7 +984,11 @@ if [[ "${code}" != 0 ]]; then
   grep -v '^ssh-' <<<"${report}" | sed 's/^/  /' >&2
   left_behind; exit 1
 fi
-host_keys="$(grep '^ssh-' <<<"${report}" | awk -v a="${ip}" '{print "  " a, $1, $2}')"
+# A run that lost its reader ends at these words, having changed nothing since
+# the first boot, even where another build has its VM ID by now.
+echo "VM ${vmid}'s first boot passed, and it starts afresh next. ${user} logs in over SSH with ${given}. Its host keys, for known_hosts:"
+grep '^ssh-' <<<"${report}" | awk -v a="${ip}" '{print "  " a, $1, $2}'
+show_passwords
 guest touch /etc/cloud/cloud-init.disabled >/dev/null
 kill "${reader}" 2>/dev/null || true
 wait "${reader}" 2>/dev/null || true
@@ -1001,13 +1006,6 @@ rm -f -- "${user_file:?}" "${network_file:?}"
 [[ -z "${hdd_kept}" ]] || qm set "${vmid}" --scsi1 "${hdd_kept},backup=0,iothread=1,discard=on" >/dev/null
 [[ -z "${slot}" ]] || qm set "${vmid}" --hostpci0 "${slot},pcie=1" >/dev/null
 
-# Debian is made once the first boot passes, and the passwords are nowhere
-# else, so they are shown however the restart goes.
-keys_and_passwords() {
-  echo "${user} logs in over SSH with ${given}. Its host keys, for known_hosts:"
-  printf '%s\n' "${host_keys}"
-  show_passwords
-}
 start_rc=0
 said="$(qm start "${vmid}" 2>&1)" || start_rc=$?
 [[ -z "${said}" ]] || printf '%s\n' "${said}" >&2
@@ -1020,7 +1018,6 @@ if (( start_rc )); then
     echo "The host's kernel log says why: journalctl -k -b | grep -i vfio. Without the card, it starts by" >&2
     echo "  qm set ${vmid} --delete hostpci0 && qm start ${vmid}" >&2
   fi
-  keys_and_passwords
   exit 1
 fi
 # qemu-server asks the kernel to reset the card before each start, goes on
@@ -1049,18 +1046,16 @@ if (( ! sshd_up )); then
     echo "qm start ${vmid} starts it, and its Console in the web UI then shows how far its boot gets." >&2
   elif (( agent_up )); then
     echo "VM ${vmid} started again, but its sshd did not listen within ${SECOND_BOOT_MINUTES} minutes. Debian is made all the same." >&2
-    echo "Its Console in the web UI shows why, and root's password below opens it." >&2
+    echo "Its Console in the web UI shows why, and root's password above opens it." >&2
   else
     echo "VM ${vmid} started again, but its guest agent did not answer within ${SECOND_BOOT_MINUTES} minutes. Debian is made all the same." >&2
-    echo "Its Console in the web UI shows how far its boot got, and root's password below opens it." >&2
+    echo "Its Console in the web UI shows how far its boot got, and root's password above opens it." >&2
   fi
-  keys_and_passwords
   exit 1
 fi
 
 echo
 echo "VM ${vmid}, ${vm}, runs Debian 13 at ${ip}, with cloud-init off and its drive gone."
-keys_and_passwords
 echo
 # The Pi's make proxmox-vm takes the steps after this itself.
 if [[ "${FROM_PI:-}" == 1 ]]; then

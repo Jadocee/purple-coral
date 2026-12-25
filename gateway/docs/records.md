@@ -1919,13 +1919,14 @@ on 2026-12-14, before the quiet hours' new holds and the refusal below,
   The files follow Proxmox's own writer (proxmox-section-config), which
   writes each property as a tab, its name and its value, in order of name.
 
-### The LAN VMs' script (2026-12-24)
+### The LAN VMs' script (2026-12-25)
 
 `tests/proxmox-vm.sh` ran `scripts/proxmox-vm.sh` against stand-ins for `qm`,
 `pvesh` and `pvesm` that booted the pinned cloud image,
 debian-13-generic-amd64-20261217-2695, under QEMU on q35 with OVMF and Secure
-Boot's keys enrolled, but for the media VM with its card: 287 of 287. Earlier
-the same day, before the restart's wait and the card's warning, 280 of 280, and
+Boot's keys enrolled, but for the media VM with its card: 293 of 293. On
+2026-12-24, before the passwords came ahead of the restart, 287 of 287. Earlier
+that day, before the restart's wait and the card's warning, 280 of 280, and
 `--quick` alone, 136 of 136. Before the bridge's check, the disks' contents and
 the first boot's console, 237 of 237, and `--quick` alone, 110 of 110. Before
 builds that did not finish and hosts without KVM, `--quick` alone, 86 of 86,
@@ -2077,8 +2078,16 @@ there.
   host is on, as `vmbr0` is VLAN-aware. `--remove` then removed it.
 - A restart whose guest agent never answered, given one minute: the script
   exited 1, saying the agent did not answer and that Debian is made all the
-  same. It showed the host keys and both passwords, and did not call the VM
-  running. The VM ran on, made, with no `cicustom` left and Start at boot on.
+  same. It had shown the host keys and both passwords by then, and did not call
+  the VM running. The VM ran on, made, with no `cicustom` left and Start at boot
+  on.
+- A build whose reader left as the first boot began, as sshd leaves with a
+  session that drops: the script ended at its first words after that boot had
+  passed, and nobody saw the passwords. It had changed nothing since. The VM ran
+  on with cloud-init still on, the console's reader had stopped, `--survey`
+  marked it as a build that did not finish, and `--remove` removed it. The
+  script as it was went on past that boot: it turned cloud-init off, cleared the
+  mark and started the VM afresh, so the next run took it for one made before.
 - A first boot given one minute: the script exited 1 soon after, with the
   console's last lines, and named its copy. The reader had stopped with the
   script, the VM ran on, and `--remove` stopped and removed it.

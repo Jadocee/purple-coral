@@ -8119,8 +8119,14 @@ its snippets. `--remove <vmid>` removes one whose build did not finish, and
 
 - **The mark is the build's own.** Such a VM's `cicustom` names the script's
   snippets, `estate-<vm>-user.yaml` and `estate-<vm>-network.yaml`, which the
-  build clears once the first boot passes. A VM made by hand, or one made
-  whole, never carries it.
+  build clears once the first boot has passed and its passwords are shown. A VM
+  made by hand, or one made whole, never carries it.
+- **A build is whole once its passwords were shown.** They are nowhere else. The
+  host goes on with a build whose session has gone, up to the next line it
+  prints, so the passwords come straight after the first boot's checks and
+  before anything more is done to the VM. Shown last, a session lost in the
+  first boot left a VM made whole with two passwords nobody had seen, and the
+  next run took it for one made before.
 - **Nothing is on it yet.** Its data disk, library disk and card are attached
   only after the first boot, so `qm destroy` frees the OS, EFI and cloud-init
   disks of a VM nobody used.

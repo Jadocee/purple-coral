@@ -1370,11 +1370,34 @@ id="$(sed -n 's/^Creating VM \([0-9]*\), renovate:.*/\1/p' <<<"${out}")"
 expect "exit 1, the VM made but not back" test "${rc}" -eq 1
 expect "... saying so" has "${out}" "VM ${id} started again, but its guest agent did not answer within 1 minutes. Debian is made all the same."
 expect "... not called running" lacks "${out}" "runs Debian 13"
-expect "... its host keys and both passwords shown all the same" bash -c '[[ "$1" == *"Its host keys, for known_hosts:"*" ssh-mldsa44-ed25519 "* &&
-  "$1" =~ "password, for sudo:"\ +[^[:space:]]+ && "$1" =~ "password, for the console alone: "[^[:space:]]+ ]]' _ "${out}"
+expect "... its host keys and both passwords shown before it" bash -c '[[ "$1" == *"Its host keys, for known_hosts:"*" ssh-mldsa44-ed25519 "* &&
+  "$1" =~ "password, for sudo:"\ +[^[:space:]]+ && "$1" =~ "password, for the console alone: "[^[:space:]]+.*"started again, but" ]]' _ "${out}"
 expect "... the VM running, made, with Start at boot" bash -c '[[ "$(qm status "$1")" == "status: running" ]] &&
   ! qm config "$1" | grep -q "^cicustom:" && qm config "$1" | grep -qx "onboot: 1"' _ "${id}"
 qm stop "${id}"
 qm destroy "${id}"
+
+section "16. a build whose session is lost on the first boot"
+# Its reader leaves as the first boot begins, as sshd does with a connection
+# closed. The note after five minutes, which would end the build there, waits.
+sed 's/^note=\$(( started + 300 ))$/note=${deadline}/' "${S}" >/tmp/proxmox-vm-quiet.sh
+grep -qx 'note=${deadline}' /tmp/proxmox-vm-quiet.sh ||
+  { echo "proxmox-vm.sh sets its first note on no line this test can move."; exit 2; }
+start=${SECONDS}
+bash -s -- renovate "${NET[@]}" alex </tmp/proxmox-vm-quiet.sh 2>&1 | sed '/ is on its first boot: /q' >/tmp/lost.out
+rc="${PIPESTATUS[0]}"
+echo "the script took $(( (SECONDS - start) / 60 )) minutes"
+out="$(cat /tmp/lost.out)"
+id="$(sed -n 's/^Creating VM \([0-9]*\), renovate:.*/\1/p' <<<"${out}")"
+expect "it ends without its reader, not 0" test "${rc}" -ne 0
+expect "... once the first boot has passed" has "$(qm guest exec "${id}" -- cloud-init status)" "status: done"
+expect "... the VM as that boot left it, neither turned off nor its cloud-init" bash -c '[[ "$(qm status "$1")" == "status: running" ]] &&
+  qm guest exec "$1" -- test ! -e /etc/cloud/cloud-init.disabled | grep -qE "\"exitcode\" : 0"' _ "${id}"
+expect "... its console's reader stopped with it" bash -c '! grep -qs "IO::Socket::UNI[X]" /proc/[0-9]*/cmdline'
+mac="$(qm config "${id}" | sed -n 's/^net0: virtio=\([0-9A-F:]*\),.*/\1/p')"
+expect "... and still a build that did not finish, as nobody saw its passwords" has "$(bash -s -- --survey <"${S}" 2>&1)" \
+  "$(printf 'vm\t%s\trenovate\trunning\t%s\tunfinished' "${id}" "${mac}")"
+out="$(bash -s -- --remove "${id}" <"${S}" 2>&1)"; rc=$?
+expect "... so --remove takes it for the next build" bash -c '[[ $1 -eq 0 && "$2" == *"Removed VM $3, renovate"* ]]' _ "${rc}" "${out}" "${id}"
 
 finish
