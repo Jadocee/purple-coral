@@ -36,8 +36,9 @@
 #  3. this account's ssh is held to each VM's post-quantum host key, from the
 #     build or, for a VM made before, the guest agent (scripts/ssh-hold.sh)
 #  4. VM_<VM>_HOST goes in .env, with the Renovate VM's RENOVATE_HOST_KEY and
-#     each VM with logs on in DOZZLE_REMOTE_AGENTS, then make reload, so the
-#     Pi routes and answers the VMs before they install
+#     each VM with logs on in DOZZLE_REMOTE_AGENTS, and ollama out of
+#     MEDIA_PROFILES for a media VM made without an NVIDIA card. Then make
+#     reload, so the Pi routes and answers the VMs before they install
 #  5. in each VM, the guest agent makes /opt/selfhost the operator's, and the
 #     repository is cloned there, the VM's directory and tools alone. The
 #     checkout is then fast-forwarded to the Pi's revision where it is behind
@@ -547,6 +548,9 @@ done
 
 card="" card_maker="" handover=0 library="" library_wipe=0 mullvad="" mullvad_asked=0 mullvad_new=0 searxng="" omada="" token="" keep=""
 apps_profiles="$(env_value APPS_PROFILES)"
+# Whether MEDIA_PROFILES names ollama, which serves on an NVIDIA card alone,
+# with no such card for the media VM this run makes.
+ollama_idle() { [[ "${card:+${card_maker}}" != NVIDIA ]] && in_list ollama "$(env_value MEDIA_PROFILES)"; }
 if [[ " ${chosen[*]} " == *" media "* && -z "${on_host[media]:-}" ]]; then
   held=() all=() spare=()
   for c in "${cards[@]}"; do
@@ -572,6 +576,7 @@ if [[ " ${chosen[*]} " == *" media "* && -z "${on_host[media]:-}" ]]; then
     if [[ "${a,,}" != n* ]]; then card="${slot}" card_maker="${maker}" handover=1; fi
   fi
   [[ -n "${card}" ]] || echo "The media VM has no card, so Jellyfin transcodes on the CPU (media/docs/01-proxmox.md §3)."
+  ! ollama_idle || echo "Ollama needs an NVIDIA card, so ollama is taken out of MEDIA_PROFILES, for this Pi and the VM."
 
   free=()
   for d in "${disks[@]}"; do [[ "${disk_use[${d}]}" != free ]] || free+=("${d}"); done
@@ -811,6 +816,7 @@ if (( handover )) && pending media; then
     echo "The card at ${card} is on ${driver:-no driver}, not vfio-pci, after the restart, so the media VM is made without it." >&2
     after+=("The card at ${card} is not the media VM's yet. make proxmox-host CHECK=1 says why, and once it passes media/docs/01-proxmox.md §3 attaches it.")
     card=""
+    ! ollama_idle || after+=("ollama is out of MEDIA_PROFILES until then. The same section puts it back.")
   fi
 fi
 
@@ -890,6 +896,12 @@ put_pi() {
 for vm in "${chosen[@]}"; do
   pending "${vm}" || continue
   put_pi "VM_${vm^^}_HOST" "${addr[${vm}]}"
+  # A VM made before keeps its own, whose ollama step says what is missing.
+  if [[ "${vm}" == media && -z "${on_host[media]:-}" ]] && ollama_idle; then
+    profiles=",$(env_value MEDIA_PROFILES),"
+    profiles="${profiles/,ollama,/,}" profiles="${profiles#,}"
+    put_pi MEDIA_PROFILES "${profiles%,}"
+  fi
   if [[ "${vm}" == renovate ]]; then
     ./scripts/renovate-key.sh >/dev/null || { fail renovate "the Pi's key for it, which renovate-key.sh explains above"; continue; }
     put_pi RENOVATE_HOST_KEY "${hostkey[renovate]}"

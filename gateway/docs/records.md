@@ -2405,6 +2405,15 @@ mount namespace of its own offering ML-DSA-44 and Ed25519 host keys. The host's
   was left to the trap on `EXIT` alone, 6 of 25 had.
 - Ctrl-C in the `vms` step of the gateway's own `setup.sh` ended with the same
   words, then with this Pi's own steps done and `make proxmox-vm` to go on.
+- The media VM made afresh with its card kept back: `ollama` left
+  `MEDIA_PROFILES` on the Pi before the reload, and so never reached the VM's
+  profiles, the rest as they were. The run said so before the go-ahead, named
+  nothing as left and exited 0.
+- The same VM with its card given and still on the host's driver after the
+  restart: it was made without the card and without `ollama`. The end named
+  both, with what attaches the card, and the exit was 3.
+- The installer as it was before those two failed four of their cases: both VMs
+  were given `ollama`, and the second run named the card and exited 0.
 - The host lost once the go-ahead was given: the run ended with a line for the
   VM it had not finished, and the command that goes on.
 - The first runs found five faults, each fixed. `tee /dev/stderr` could not open

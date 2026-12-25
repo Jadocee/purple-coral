@@ -70,6 +70,10 @@
 #      its passwords, while a firewall is on trial, at the Pi's smoke test and
 #      at a hidden question, and a session lost with a firewall on trial: the
 #      run ends there, says how far each VM came and leaves nothing half done
+#   22. the media VM made afresh, its card kept back, so without the ollama
+#      profile, there and on the Pi
+#   23. and again, its card given but still on the host's driver after the
+#      restart
 #
 # Each case states what it expects, and the run exits 1 if any does not
 # hold. Run it when vm-install.sh, vm-drive.py, ssh-hold.sh or setup.sh's
@@ -401,12 +405,12 @@ FAKE
 cat >/tmp/src/gateway/scripts/proxmox-ssh.sh <<'FAKE'
 #!/usr/bin/env bash
 # The test's stand-in for proxmox-ssh.sh: the card handed over, as a restart
-# leaves it, or else vmbr0 made VLAN-aware, unless bridge-stays says it is
-# not, and storage hdd made, unless hdd-fails says it is not. With host-goes
-# the host answers no survey after it.
+# leaves it, unless card-stays says it is not, or else vmbr0 made VLAN-aware,
+# unless bridge-stays says it is not, and storage hdd made, unless hdd-fails
+# says it is not. With host-goes the host answers no survey after it.
 printf 'PROXMOX_RESTART=%s %s\n' "${PROXMOX_RESTART:-}" "$*" >>/tmp/log/proxmox-ssh
 case " $* " in
-  *" --gpu "*) ssh -n root@192.0.2.9 'echo vfio-pci >/var/lib/fakeqm/nvidia' ;;
+  *" --gpu "*) ssh -n root@192.0.2.9 '[ -e /var/lib/fakeqm/card-stays ] || echo vfio-pci >/var/lib/fakeqm/nvidia' ;;
   *)
     ssh -n root@192.0.2.9 '[ -e /var/lib/fakeqm/bridge-stays ] || rm -f /var/lib/fakeqm/bridge
       [ ! -e /var/lib/fakeqm/host-goes ] || touch /var/lib/fakeqm/host-gone'
@@ -525,7 +529,7 @@ text = open(src, encoding="utf-8").read()
 media = re.search(r"(?m)^MEDIA_PROFILES=(.*)$", text).group(1)
 values = {"PROXMOX_HOST": "192.0.2.9", "PI_LAN_IP": "192.0.2.2", "LAN_SUBNET": "192.0.2.0/24",
           "ADMIN_SUBNET": "192.0.2.224/28", "DNS_VIP": "192.0.2.53", "STANDBY_LAN_IP": "192.0.2.3",
-          "SECURITY_CONTACT": "mailto:security@example.com", "MEDIA_PROFILES": media + ",logs",
+          "SECURITY_CONTACT": "mailto:security@example.com", "MEDIA_PROFILES": media + ",ollama,logs",
           "APPS_PROFILES": "convert,omada", "VM_MEDIA_HOST": "", "VM_APPS_HOST": "", "VM_PERSONAL_HOST": "",
           "VM_RENOVATE_HOST": "", "RENOVATE_HOST_KEY": "", "RENOVATE_STATUS_KEY": "", "DOZZLE_REMOTE_AGENTS": ""}
 for k, v in values.items():
@@ -650,6 +654,7 @@ rm -f /var/lib/fakeqm/bridge
 # --- 1. the media VM, offered ----------------------------------------------------
 section "1. make proxmox-vm, the media VM offered and made with its card and library disk"
 printf 'media\tsdb1 (ext4, labelled media)' >/var/lib/fakeqm/holds-LIBRARY
+profiles="$(sed -n 's/^MEDIA_PROFILES=//p' "${PC}/gateway/.env")"
 pi_run <<'STEPS'
 Make and install the media VM\? \[Y/n\] $
 y
@@ -691,6 +696,8 @@ expect "... the VM made with its card, its disk and the Pi's resolver, from the 
   "FROM_PI=1 media 192.0.2.22/24 op --dns 192.0.2.53 --gpu 0000:01:00 --data-disk /dev/disk/by-id/ata-LIBRARY"
 expect "... its address in the Pi's .env" line_is "${PC}/gateway/.env" VM_MEDIA_HOST 192.0.2.22
 expect "... its Dozzle agent too, with logs among its profiles" line_is "${PC}/gateway/.env" DOZZLE_REMOTE_AGENTS "192.0.2.22:7007|media"
+expect "... its profiles the Pi's, ollama among them for NVIDIA's card" bash -c '[[ "$1" == *,ollama,* ]] &&
+  grep -qx "MEDIA_PROFILES=$1" "$2" && grep -qx "COMPOSE_PROFILES=$1" /vm/media/media/.env' _ "${profiles}" "${PC}/gateway/.env"
 expect "... the Pi reloaded once, before the VM installs, told the VM install runs it" times "$(log pi)" "setup --reload VM_INSTALL=1" 1
 expect "... this Pi's sudo asked once, before anything changes" python3 -I -c 'import sys
 t = sys.argv[1]
@@ -1909,6 +1916,63 @@ op's password on the Renovate VM, which its build showed, or Enter to type it at
 ^C
 STEPS
 expect "at a hidden question, no VM is changed" bash -c '[[ "$1" == *"No VM was changed, as the run ended before the go-ahead."*"Error 130" ]]' _ "${out}"
+
+# --- 22. a media VM without its card --------------------------------------------------------
+section "22. the media VM made afresh, its card kept back"
+# The VM deleted from the host, its card back on the host's own driver.
+media_anew() {
+  rm -f "${conf}" /etc/pve/firewall/108.fw
+  find /vm/media -mindepth 1 -delete
+  echo nouveau >/var/lib/fakeqm/nvidia
+  sed -i "s/^MEDIA_PROFILES=.*/MEDIA_PROFILES=${profiles}/" "${PC}/gateway/.env"
+  pi_run "VM=media" <<STEPS
+account on the VMs \\[op\\]: \$
+
+The media VM's address \\[192\\.0\\.2\\.22\\]: \$
+
+Hand the NVIDIA card at 0000:01:00, on nouveau now, to the media VM\\?.*\\[Y/n\\] \$
+$1
+Which\\? \\[0\\] \$
+
+Mullvad's account number, 16 digits, .*: \$
+1234567890123456
+Go ahead\\?.*\\[Y/n\\] \$
+y
+STEPS
+}
+no_ollama() {
+  bash -c 'for f in "MEDIA_PROFILES $2" "COMPOSE_PROFILES /vm/media/media/.env"; do grep -qx "${f%% *}=$1" "${f#* }" || exit 1; done' \
+    _ "${profiles/,ollama,/,}" "${PC}/gateway/.env"
+}
+built_media="
+Each VM's passwords, as its build showed them. Keep them in the password manager:
+  the media VM, VM 108: op's, for sudo: op-sudo-pw
+    root's, for its Console alone: root-media-pw"
+media_anew n
+expect "the run passes, the VM made with no card" bash -c '[[ "$1" == 0 && "$2" == "FROM_PI=1 media 192.0.2.22/24 op --dns 192.0.2.53" ]]' \
+  _ "${rc}" "$(tail -n 1 "${L}/builds")"
+expect "... what goes with that said before the go-ahead, and done before the Pi's reload and the VM's setup" in_order "${out}" \
+  "The media VM has no card, so Jellyfin transcodes on the CPU (media/docs/01-proxmox.md §3)." \
+  "Ollama needs an NVIDIA card, so ollama is taken out of MEDIA_PROFILES, for this Pi and the VM." "Go ahead?" \
+  "set MEDIA_PROFILES in .env" "== the Pi: make reload" "== the media VM: make setup"
+expect "... ollama out of the Pi's profiles and the VM's, the rest as they were" no_ollama
+expect "... and nothing is named as left" test "$(ending)" = "== the VMs, and what is next for each"$'\n'"${installed_media}"$'\n'"${built_media}"
+
+# --- 23. a card that does not come over -----------------------------------------------------
+section "23. the media VM made afresh, its card still on the host's driver after the restart"
+touch /var/lib/fakeqm/card-stays
+media_anew y
+rm -f /var/lib/fakeqm/card-stays
+expect "the VM made without the card, and without ollama" bash -c '[[ "$1" == "FROM_PI=1 media 192.0.2.22/24 op --dns 192.0.2.53" ]]' \
+  _ "$(tail -n 1 "${L}/builds")"
+expect "... ollama out of the Pi's profiles and the VM's, the rest as they were" no_ollama
+expect "... and the run exits 3, naming the card and ollama as left" test "$(ending)" = "== the VMs, and what is next for each
+${installed_media}
+The card at 0000:01:00 is not the media VM's yet. make proxmox-host CHECK=1 says why, and once it passes media/docs/01-proxmox.md §3 attaches it.
+ollama is out of MEDIA_PROFILES until then. The same section puts it back.
+${built_media}
+$(errs 3)"
+
 out=""
 expect "none of these runs left its terminal changed" bash -c '! grep -q "the terminal is not as it was" /tmp/transcripts'
 expect "... nor its work folder" bash -c '[[ -z "$(find /tmp -maxdepth 1 -name "tmp.*" -user op)" ]]'

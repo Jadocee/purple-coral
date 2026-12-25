@@ -146,7 +146,8 @@ fails. Leave the secrets empty: the `env` step generates each one. With
 Mullvad, leave `WIREGUARD_PRIVATE_KEY` and `WIREGUARD_ADDRESSES` empty too:
 the `vpn` step asks for the account number and registers this VM as one of
 the account's devices. With another provider, take both from its WireGuard
-configuration generator.
+configuration generator. With no NVIDIA card passed through, take `ollama`
+out of `COMPOSE_PROFILES` (docs/01-proxmox.md, section 3).
 
 ```bash
 make setup

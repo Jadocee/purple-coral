@@ -82,7 +82,8 @@ ssh root@<the Proxmox host> bash -s -- media 192.168.0.22 <you> --dns 192.168.0.
   --gpu auto --data-disk /dev/disk/by-id/ata-<model>_<serial> < scripts/proxmox-vm.sh
 ```
 
-Without `--gpu` the VM has no card, and Jellyfin transcodes on the CPU.
+Without `--gpu` the VM has no card, Jellyfin transcodes on the CPU, and
+`ollama` leaves its profiles (section 3).
 Without `--data-disk` the library and the archives stay on the VM's own
 disk. Either is added later by hand (sections 2 and 3). The script attaches
 both once Debian's first boot is done, then starts the VM. Should it not
@@ -362,6 +363,10 @@ has passed with the card (section 1). The same in the host's Shell:
 qm set <vmid> --hostpci0 0000:01:00,pcie=1 --balloon 0 --onboot 0
 ```
 
+With an NVIDIA card, put `ollama` back into `COMPOSE_PROFILES` in the VM's
+`.env` and into the gateway's `MEDIA_PROFILES`, then `make reload` in the VM
+and on the Pi. The VM's runs its `gpu` step, below, and pulls the model.
+
 **4. In the VM, setup's `gpu` step**, or `make gpu` on its own. `GPU` in
 `.env` names the card's maker: `nvidia`, `intel`, `amd` or `none`. Left
 empty, as `.env.example` leaves it, the step takes the maker of the card it
@@ -371,6 +376,13 @@ the maker's file in `COMPOSE_FILE`, `compose.gpu-nvidia.yaml` or
 absent device stops the container starting at all. With no card it says that
 Jellyfin transcodes on the CPU, and takes any GPU file out. `GPU=none` leaves
 a card unused. `make smoke` runs the step's own check daily.
+
+Ollama serves on an NVIDIA card alone. Where the VM has none, or one of
+Intel's or AMD's, take `ollama` out of `COMPOSE_PROFILES` here and of the
+gateway's `MEDIA_PROFILES`, or its step and `make smoke` fail. The gateway's
+`make proxmox-vm` does so for a VM it makes without one. Inbox Zero on the
+personal VM then needs another `INBOX_ZERO_LLM_PROVIDER` than `ollama` (its
+docs/02-install.md, section 7).
 
 ### Intel iGPU (Quick Sync)
 

@@ -8089,6 +8089,11 @@ again, and the run exits 3 (docs/08-proxmox.md §10).
   was, and the end gives the command that sets it.
 - **A media VM with no card starts at boot at once.** The card is all there is
   to prove.
+- **A media VM made without an NVIDIA card has no `ollama` profile.** Ollama
+  serves on that card alone, so its step would be left at the end of every run.
+  The run takes it out of `MEDIA_PROFILES`, which the VM is given, and says so
+  before the go-ahead. A VM made before keeps its own profiles, as its card may
+  yet be attached, and its `ollama` step says what it lacks.
 
 **What a naive change would break.** Running the smoke test before **Start at
 boot**, and stopping at it, leaves a media VM that serves off after the host's

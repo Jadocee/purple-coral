@@ -847,8 +847,10 @@ The gateway's setup offers the first as its `vms` step, after the host's own
    build, or from the guest agent for a VM made before.
 6. Sets each VM's address in `.env`, with the Renovate VM's keys
    (renovate/docs/02-install.md §5) and the media VM's Dozzle agent where
-   `MEDIA_PROFILES` has `logs`. Then `make reload`, so the Pi routes and answers
-   the VMs before they install.
+   `MEDIA_PROFILES` has `logs`. For a media VM it made without an NVIDIA card,
+   it takes `ollama` out of `MEDIA_PROFILES`, which that VM is then given
+   (media/docs/01-proxmox.md §3). Then `make reload`, so the Pi routes and
+   answers the VMs before they install.
 7. Clones the repository into each VM's `/opt/selfhost`, its directory and
    `tools/` alone, on the Pi's branch. A checkout behind the Pi's is
    fast-forwarded to its revision, so a fix pulled on the Pi reaches a VM made
