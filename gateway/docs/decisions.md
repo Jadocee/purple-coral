@@ -5071,7 +5071,8 @@ AdGuard is unhealthy.
 
 **What a naive change would break.** A `providers.docker` put back takes routes
 that no check here reads, so `make validate` fails any provider but the files,
-and any service but Vector on `gw_socket`. A `traefik.` label does nothing.
+any service but Vector on `gw_socket` and any `traefik.` label, which would do
+nothing.
 
 ### Traefik waits for CrowdSec to start, not to be healthy (2026-10-03)
 
