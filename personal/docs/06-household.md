@@ -902,6 +902,12 @@ and those after it are counted. The next run reads `.env`, so no
 `make reload` is needed. Once the statement is 120 days old, each run
 notes it.
 
+A payment made just before the statement may have reached the landlord just
+after it, and the statement then does not list it. Take its amount off
+`HOUSEHOLD_RENT_OWING`, or the book counts it nowhere. `make rent DRY_RUN=1`
+names each payment dated in the 4 days up to the statement, so that you can
+look for it there.
+
 **When it fails.** A failed run alerts as in section 8, every time, as the
 timer runs daily. The reason is in
 `journalctl -u personal-rent -n 30 --no-pager` and in `make rent DRY_RUN=1`.
@@ -914,6 +920,7 @@ timer runs daily. The reason is in
 | `the schedule Rent due repeats, so it is the household's own and not the job's: ...` | a repeating schedule of yours has the job's name | rename yours. The next run makes the job's |
 | `the rent budget has no open account named ..., which HOUSEHOLD_RENT_FUNDS lists` | an account was renamed or closed. The page is written all the same | correct `HOUSEHOLD_RENT_FUNDS` |
 | `the statement is ... days old: ...` (note) | 120 days or more since the statement | set both values from the next one |
+| `the payment of ... is taken as in the statement's balance: ...` (note) | it is dated on the statement's day or in the 4 days before it, and may have reached the landlord later | nothing if the statement lists it. Otherwise take its amount off `HOUSEHOLD_RENT_OWING`, or `HOUSEHOLD_RENT_OTHER_OWING` for the second account |
 | `rent.json is not today's, so no rent notice is sent: ...` (note) | the job failed before writing it | the journal says why |
 | `the URL did not take a rent notice: curl ended ..., with the answer ...` | ntfy refused it or was out of reach. An answer of 401 or 403 is a password changed on the Pi and not yet carried here | check the URL. Carry the gateway's values again with `make env-import` (docs/02-install.md, section 3). The next run sends that day's notices |
 | `rent.json holds a notice this script does not send: ...` | the job's image and `scripts/notices.py` are from different commits | `make household`, which builds the job from this checkout |

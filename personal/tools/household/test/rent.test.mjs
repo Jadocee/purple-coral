@@ -466,6 +466,21 @@ test('the accounts HOUSEHOLD_RENT_FUNDS names are what rent is paid from, and am
   await holds(await expected());
 });
 
+test('a payment made just before the statement is named, as the landlord may not have had it by then', async () => {
+  await headroom(150);
+  const named = async (statement) => {
+    const r = await job(['rent', '--dry-run'], { HOUSEHOLD_RENT_STATEMENT: statement });
+    assert.equal(r.code, 0, r.out);
+    quiet(r.out);
+    return [...r.out.matchAll(/^note  the payment of (\S+) is taken as in the statement's balance: if the statement does not list it, take its amount off (\w+) /gm)]
+      .map(([, date, owing]) => [date, owing]);
+  };
+  assert.deepEqual(await named(day(27)), [[day(27), 'HOUSEHOLD_RENT_OWING']], 'made on the statement\'s own day');
+  assert.deepEqual(await named(day(23)), [[day(27), 'HOUSEHOLD_RENT_OWING']], 'four days before it');
+  assert.deepEqual(await named(day(22)), [], 'five days before it');
+  assert.deepEqual(await named(day(6)), [[day(6), 'HOUSEHOLD_RENT_OTHER_OWING']], 'to the non-rent account');
+});
+
 test('an edit to the job\'s card is put back, and a card of the household\'s is left alone', async () => {
   await headroom(150);
   let b = await openA();

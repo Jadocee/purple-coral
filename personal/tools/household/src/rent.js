@@ -30,6 +30,9 @@ export const PAGE = 'Rent';
 export const FILE = 'rent.json';
 /** A statement older than this many days is worth replacing with the next. */
 export const STALE_DAYS = 120;
+// The days a payment may take to reach the landlord, over a weekend and a
+// public holiday, so that a statement dated within them may not hold it.
+const IN_TRANSIT = 4;
 // Each card's place on the page's grid, which is 12 columns wide.
 const LAYOUT = {
   [OVERVIEW]: { x: 0, y: 0, width: 6, height: 7 },
@@ -185,6 +188,13 @@ export async function rent(config, { show, dryRun }) {
   (book.ahead >= 0 ? log.ok : log.note)(`rent is paid to ${book.paidTo}, ${standing}, with ${plural(book.payments.length, 'payment')} found since the statement of ${r.terms.statement}`);
   if (dayOf(today) - dayOf(r.terms.statement) > STALE_DAYS) {
     log.note(`the statement is ${dayOf(today) - dayOf(r.terms.statement)} days old: set HOUSEHOLD_RENT_STATEMENT and HOUSEHOLD_RENT_OWING from the next one (docs/06-household.md, section 13)`);
+  }
+  for (const [reference, owing] of [[r.reference, 'HOUSEHOLD_RENT_OWING'], [r.other?.reference, 'HOUSEHOLD_RENT_OTHER_OWING']]) {
+    for (const p of found.get(reference) ?? []) {
+      const before = dayOf(r.terms.statement) - dayOf(p.date);
+      if (before < 0 || before > IN_TRANSIT) continue;
+      log.note(`the payment of ${p.date} is taken as in the statement's balance: if the statement does not list it, take its amount off ${owing} (docs/06-household.md, section 13)`);
+    }
   }
   if (!latest) log.note(`no payment in the budget "${r.budget.budget}" carries HOUSEHOLD_RENT_REFERENCE since ${from}`);
 
