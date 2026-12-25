@@ -465,6 +465,7 @@ make settle
 | `... has no open, on-budget account IOU ...` or `... has no category group Shared` | the account or group was renamed, closed or deleted, or a partner was renamed in `.env` | `make household`, which gives a renamed IOU account its name and reports what is in its way |
 | `... holds its shares in the account ..., and IOU ... is another beside it` | the IOU account was renamed, and another made in its name. Nothing is split or copied: read from the new one, every share would seem gone, and its copy be deleted | close the new one in Actual, which deletes it while it is empty, then `make household` |
 | `another run has held ... household.lock` | a run by hand outlasted the five-minute wait, or one is stuck | `../tools/stack.sh . podman ps` for a `personal-household-run-*` container |
+| `this run was held up, and another has taken its lock: ...` | the run stood still for over two minutes, as when the VM is paused, and the next one took over | nothing: the other run does its work |
 | `personal-actual is exited` (or `starting`, `unhealthy`) | Actual is down. The job never starts it | `make up` |
 | `... shares changed during this run` (note) | someone edited the payer's budget mid-run | nothing: the next run copies it |
 

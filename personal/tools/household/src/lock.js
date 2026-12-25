@@ -9,7 +9,8 @@
 // by a run killed outright (by systemd's time limit, say) and is taken
 // over. A takeover writes a token of its own and reads it back after a pause,
 // so of two runs that find the same stale lock, only the last to write
-// proceeds.
+// proceeds. A holder that was only held up, as in a paused VM, finds another
+// token there at its next touch, and has to end.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -26,11 +27,12 @@ export class LockBusy extends Error {}
  * Takes DIR/household.lock, waiting up to waitMs for a live holder, and keeps
  * it until the process exits.
  * @param {string} dir the data directory
- * @param {{waitMs?: number, staleMs?: number, onWait?: (since: Date) => void}} [options]
+ * @param {{waitMs?: number, staleMs?: number, onWait?: (since: Date) => void, onLost?: () => void}} [options]
+ *   onLost: what to do once another run has taken the lock from this one
  * @returns {Promise<() => void>} releases the lock, and is also run at exit
  * @throws {LockBusy}
  */
-export async function acquireLock(dir, { waitMs = 300_000, staleMs = STALE, onWait } = {}) {
+export async function acquireLock(dir, { waitMs = 300_000, staleMs = STALE, onWait, onLost } = {}) {
   const file = path.join(dir, 'household.lock');
   const token = randomUUID();
   const deadline = Date.now() + waitMs;
@@ -67,11 +69,17 @@ export async function acquireLock(dir, { waitMs = 300_000, staleMs = STALE, onWa
 
   const beat = setInterval(() => {
     const now = new Date();
+    let lost;
     try {
-      if (read(file) === token) fs.utimesSync(file, now, now);
-    } catch {
-      // A failed touch costs nothing until STALE has passed.
+      lost = fs.readFileSync(file, 'utf8') !== token;
+      if (!lost) fs.utimesSync(file, now, now);
+    } catch (e) {
+      // Any other failed touch costs nothing until STALE has passed.
+      lost = e.code === 'ENOENT';
     }
+    if (!lost) return;
+    clearInterval(beat);
+    onLost?.();
   }, Math.min(HEARTBEAT, staleMs / 4));
   beat.unref();
   const release = () => {
