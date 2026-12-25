@@ -1747,7 +1747,9 @@ another password is refused before its settings change (docs/records.md).
 (`StartupController.cs`, `Policies.FirstTimeSetupOrElevated`, at v12.4), so
 the first visitor to `media.${DOMAIN}` would choose the administrator.
 Completing it from the step that starts Jellyfin narrows that to seconds and
-takes a person out of the install. It puts the administrator's password in
+takes a person out of the install. The gateway answers that API with 418 as
+well (`jellyfin-refused`), for a Jellyfin that loses its configuration later
+and starts at its wizard again. The step puts the administrator's password in
 `.env`, which was the reason to leave the wizard to a person. But `.env` is
 root's, mode 600, and already holds `JELLYFIN_API_KEY`, which acts as an
 administrator too. The `downloads`, `sso`, `plugins` and `transcode` steps and

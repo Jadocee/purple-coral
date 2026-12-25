@@ -235,7 +235,10 @@ The contract, all of it:
   there, the one value copied (docs/02-install.md, section 2). People join
   those groups by its
   `make invite`, never by an account made here. The gateway's `validate.sh`
-  compares the ID, the secret and the group names with this `.env`.
+  compares the ID, the secret and the group names with this `.env`. Its
+  `jellyfin-refused` answers `/Startup` and all below it with 418 in any case,
+  which its `validate.sh` and `smoke.sh` hold, so `make jellyfin` here is the
+  way through Jellyfin's wizard.
 - Jellyfin knows a single-sign-on account as `sso-<username>`: the gateway's
   Jellyfin profile scope prefixes `preferred_username`, which the plugin
   reads (`defaultUsernameClaim`), so no username an invitee chooses lands on

@@ -61,8 +61,7 @@ there:
 - **Seven routes**, one per service, in its
   `config/templates/traefik/dynamic/apps.yaml.tmpl`: `search`, `pdf`,
   `tools`, `chef`, `paste`, `convert` and `watch` under `${DOMAIN}`, each on
-  `chain-household`. A route whose service is not running answers 502, then
-  503.
+  `chain-household`. A route whose service is not running answers 502 or 503.
 - **Seven forward-auth applications**, one per route, in its
   `config/static/authentik/blueprints/access.yaml`, each bound to no group:
   anyone who can sign in passes, with a second factor. Nothing is created in
