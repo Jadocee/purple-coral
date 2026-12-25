@@ -55,36 +55,35 @@ In a Debian 13 test host with systemd 257 as PID 1, `schedule.sh` ran with
 Not run: a calendar timer at its time (docs/gaps.md, item 7). This VM's own
 `backup.sh --nightly`.
 
-### Setup from nothing, and after a purge (2026-12-24)
+### Setup from nothing, and after a purge (2026-12-25)
 
-On 2026-12-24, `fresh` ran preflight, validate, host and firewall again,
-each step as `estate` under the `PATH` OpenSSH's server gives an account
-but root on Debian, without `/usr/sbin`. Each passed, as did the login, the
-baseline's check, the purge and the host step and its check again. Before
-`scripts/lib.sh` added `/usr/sbin` to that `PATH`, preflight on the real VM
-named `nft runuser` as missing. `host-packages.sh --check` failed one line: the
-image's sudo, built before sudo's floor last moved, which the packages
-step, not taken, upgrades. The run of 2026-12-14 follows.
-
-By `tests/sandbox.sh fresh` (`../docs/sandbox.md`), in a new isolated box,
-Debian 13 with OpenSSH 10.6p2 from the backports and Podman 5.4.2, rootless,
-with the fixture's `.env` and the run's own Ed25519 key set over it as
-`ADMIN_SSH_KEYS`.
+By `tests/sandbox.sh fresh --install` (`../docs/sandbox.md`), in a new
+isolated box, Debian 13 with OpenSSH 10.6p2 from the backports and Podman
+5.4.2, rootless. Its `.env` was the one an install from the Pi leaves this
+VM, 66 of its values empty, with the run's own Ed25519 key set over it as
+`ADMIN_SSH_KEYS`. Each step ran as `estate` under the `PATH` OpenSSH's
+server gives an account but root on Debian, without `/usr/sbin`. The box's
+image was older than sudo's floor, so sudo was brought to it beforehand.
 
 - `make purge YES=1` on a box no install had touched found nothing and
   exited 0.
-- `setup.sh` ran packages, preflight, validate, host and firewall from
-  nothing. Preflight found `ens18`, the fixture's `LAN_IF`, holding the VM's
-  address. The host step made the account, the trees and the 7 networks, put
-  sudo-rs in place and applied the SSH policy. The firewall step applied
-  `table inet personal` and kept it.
+- `setup.sh` ran packages, preflight, env, validate, storage, host and
+  firewall from nothing. Preflight found `ens18`, the `.env`'s `LAN_IF`,
+  holding the VM's address. The storage step found no data disk and left
+  the account's images and `BACKUP_DEST` on the VM's own. The host step made
+  the account, the trees and the 8 networks, put sudo-rs in place and
+  applied the SSH policy. The firewall step applied `table inet personal`
+  and kept it.
 - `estate` then logged in over SSH by the key from the admin's address on
   the box's stand-in LAN, through that table, and `host-baseline.sh --check`
   and `host-packages.sh --check` passed with no FAIL line.
-- `make purge YES=1` then removed the 7 networks and `CONFIG_ROOT`, and
+- `make purge YES=1` then removed the 8 networks and `CONFIG_ROOT`, and
   exited 0. The host step ran again from there, and the baseline's check
   passed again.
-- Not run: the stack and the steps after it, which the next entry ran.
+- In an earlier box, given only what the Pi sends, the env step filled the
+  nine secrets its profiles need and validate passed.
+- Not run: a data disk, which its own entry below covers. The stack and the
+  steps after it, which the next entry ran.
 
 ### The whole install in a box (2026-12-14)
 

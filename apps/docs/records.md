@@ -50,30 +50,41 @@ In a Debian 13 test host with systemd 257 as PID 1, `schedule.sh` ran with
 
 Not run: a calendar timer at its time. On the VM.
 
-### Setup from nothing, as far as the test kernel allows (2026-12-24)
+### Setup from nothing, and after a purge (2026-12-25)
 
-On 2026-12-24, each step ran as `estate` under the `PATH` OpenSSH's
-server gives an account but root on Debian, without `/usr/sbin`. With
-`scripts/lib.sh` as it was, preflight failed, "Missing: nft runuser", as
-it had on the real VM. With `/usr/sbin` added to that `PATH` there,
-preflight, validate and firewall passed from nothing, and `fresh` skipped
-the host step as below. The run of 2026-12-14 follows.
-
-By `tests/sandbox.sh fresh` (`../docs/sandbox.md`), in a new isolated box,
-Debian 13 with OpenSSH 10.6p2 from the backports and Podman 5.4.2, rootless,
-with the fixture's `.env` and the run's own Ed25519 key set over it as
-`ADMIN_SSH_KEYS`.
+By `tests/sandbox.sh fresh --install` (`../docs/sandbox.md`), in new
+isolated boxes, Debian 13 with OpenSSH 10.6p2 from the backports and Podman
+5.4.2, rootless. The `.env` was the one an install from the Pi leaves this
+VM, with `omada` off and `OMADA_DEVICES` empty, and the run's own Ed25519
+key set over it as `ADMIN_SSH_KEYS`. Each step ran as `estate` under the
+`PATH` OpenSSH's server gives an account but root on Debian, without
+`/usr/sbin`. The boxes' image was older than sudo's floor, so sudo was
+brought to it beforehand.
 
 - `make purge YES=1` on a box no install had touched found nothing and
   exited 0.
-- `setup.sh` ran packages, preflight, validate and firewall from nothing.
-  Preflight found `ens18`, the fixture's `LAN_IF`, holding the VM's address.
-  The firewall step applied `table inet apps` and kept it. A purge after
-  them exited 0.
+- `setup.sh` ran packages, preflight, env, validate, storage and firewall
+  from nothing. Preflight found `ens18`, the `.env`'s `LAN_IF`, holding the
+  VM's address. The storage step found no data disk and left the account's
+  images and `BACKUP_DEST` on the VM's own. The firewall step applied
+  `table inet apps` and kept it.
 - `fresh` skipped the host step, which stops at its first check on a kernel
   without IPv6 (docs/gaps.md, item 8), and with it the login and the checks
   that judge it, and said why.
-- Not run: the host step and the steps after it, which the next entry ran.
+- A second box ran every step again, its copy of the host step going on past
+  that check. The step made the account, the trees and the 2 networks, put
+  sudo-rs in place and applied the SSH policy. `estate` then logged in over
+  SSH by the key from the admin's address on the box's stand-in LAN, through
+  `table inet apps`, and `host-baseline.sh --check` and
+  `host-packages.sh --check` passed with no FAIL line. After
+  `make purge YES=1` the host step and the baseline's check passed again.
+- In an earlier box, given only what the Pi sends, the env step filled the
+  six values it makes and validate passed.
+- Found and fixed: with `omada` off, the firewall step stopped without a
+  word, since `scripts/lib.sh` lost the controller's empty port lists.
+- Not run: the host step whole, which needs a kernel with IPv6. A data disk,
+  which its own entry below covers. The stack and the steps after it, which
+  the next entry ran.
 
 ### The whole install in a box (2026-12-14)
 

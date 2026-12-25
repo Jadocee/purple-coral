@@ -82,13 +82,23 @@ given, and runs these, each a step with a line of its own:
    `tools/host-packages.sh --check`, then `make purge YES=1`, the host step
    again and the baseline's check again.
 
+Each box starts with its fixture's `.env`, which sets nearly every value. With
+`--install` it has the one its install leaves it before the validate step, made
+by `tests/install-env.sh`, so a step that stops over a value an install leaves
+empty stops here first. A change to a setup step is run both ways:
+
+```sh
+sudo tests/sandbox.sh fresh apps personal
+sudo tests/sandbox.sh fresh apps personal --install
+```
+
 A step run as `estate` gets the `PATH` the `run` row above gives it, so one
 that finds a tool on root's `PATH` alone fails here as it would on a host.
 
 The host step applies SSH's policy only once an account that can sudo holds a
 key, and leaves passwords on otherwise. So `fresh` makes a key for the run and
-sets it as `ADMIN_SSH_KEYS` over each fixture, under any `--env`, and the login
-uses it. The two checks exit 0 whatever they find, so a FAIL line from either
+sets it as `ADMIN_SSH_KEYS` in each box, under any `--env`, and the login uses
+it. The two checks exit 0 whatever they find, so a FAIL line from either
 fails its step, unless it names a setup step the run did not take, such as the
 gateway's bouncer step.
 

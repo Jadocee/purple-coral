@@ -48,6 +48,10 @@
 #     --steps LIST                          these setup steps, comma separated,
 #                                           in place of packages, preflight,
 #                                           validate, host and firewall
+#     --install                             each box's .env as its install
+#                                           leaves it before validate, from
+#                                           tests/install-env.sh, over the
+#                                           fixture's
 #     --lan, --images, --env FILE           a box made as up makes it, isolated
 #                                           without --lan
 #     --keep                                keep every box
@@ -773,10 +777,11 @@ fresh_run() {
 
 cmd_fresh() {
   local hosts=() steps=(packages preflight validate host firewall) up=(--isolated) keep=0 logs="" host s noipv6
-  local passed=0 failed=0 count before keys
+  local passed=0 failed=0 count before keys install=0 own
   while (($#)); do
     case "$1" in
       --steps) [[ -n "${2:-}" ]] || die "--steps needs a list."; IFS=, read -r -a steps <<<"$2"; shift ;;
+      --install) install=1 ;;
       --lan) up=("${up[@]/--isolated/}") ;;
       --images) up+=(--images) ;;
       --env) [[ -f "${2:-}" ]] || die "--env needs a file."; up+=(--env "$(realpath "$2")"); shift ;;
@@ -801,21 +806,27 @@ cmd_fresh() {
     mkdir -p "${logs}" || die "Could not make ${logs}."
   fi
   echo "Each step's output is in ${logs}."
-  # A key for the box's account, set over each fixture's ADMIN_SSH_KEYS and
-  # under any --env, so the host step applies SSH's policy, as it does only
-  # once an account that can sudo holds a key.
+  # A key for the box's account, set over the ADMIN_SSH_KEYS each box starts
+  # with and under any --env, so the host step applies SSH's policy, as it does
+  # only once an account that can sudo holds a key.
   keys="$(mktemp -d "${TMPDIR:-/tmp}/estate-sb-key.XXXXXX")" || die "Could not make a directory for the box's key."
   # shellcheck disable=SC2064  # the path is known now, and the local is gone at exit
   trap "rm -rf -- '${keys:?}'" EXIT
   ssh-keygen -q -t ed25519 -N '' -C estate-sandbox -f "${keys}/id" || die "ssh-keygen could not make the box's key."
   printf 'ADMIN_SSH_KEYS=%s\n' "$(cat "${keys}/id.pub")" >"${keys}/admin.env"
   up=(--env "${keys}/admin.env" "${up[@]}")
+  if ((install)); then
+    "${ROOT}/tests/install-env.sh" "${keys}/installs" >"${logs}/install-env.log" 2>&1 ||
+      die "tests/install-env.sh did not make the installs: ${logs}/install-env.log says why."
+  fi
   for host in "${hosts[@]}"; do
     echo "== ${host}"
     count=0
     before=${failed}
     "${SELF}" rm "${host}" >/dev/null
-    fresh_step "${host}" up "${SELF}" up "${host}" "${up[@]}" || continue
+    own=()
+    ((install)) && own=(--env "${keys}/installs/${host}/${host}/.env")
+    fresh_step "${host}" up "${SELF}" up "${host}" "${own[@]}" "${up[@]}" || continue
     fresh_step "${host}" purge fresh_run "${host}" - make purge YES=1
     noipv6=0
     if [[ "${host}" == apps && ! -d /proc/sys/net/ipv6 ]]; then

@@ -1467,7 +1467,8 @@ it on a host: the Pi's and the standby's `setup.sh`, the Pi's `make vm-env`
 into each VM's `make env-import` and each VM's `setup.sh`. It answers what an
 install requires from the fixtures and presses Enter at every other question.
 One run turns on every profile the media VM has, since later steps make the
-keys some of them read.
+keys some of them read. `tests/sandbox.sh fresh --install` gives a box the same
+`.env` for the steps after validate ([sandbox.md](sandbox.md)).
 
 **Why.** A fixture sets nearly every value, so that each rule has something to
 read, and an install leaves many of them empty. The apps VM's fixture turns the
@@ -1479,7 +1480,8 @@ firewall step, while every fixture's run passed.
 
 - Give an install's `.env` here a value that no program and no operator gives
   it on a host. The next rule to want one would pass here and stop a host.
-- Take a pass here as proof of the steps after validate.
+- Take a pass here as proof of the steps after validate. `fresh --install`
+  runs those.
 
 ### The sandbox: each host a box of root's Podman (2026-12-02)
 
