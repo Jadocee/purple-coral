@@ -176,9 +176,10 @@ and the parity check in its `validate.sh`.
     gateway's sync sends every 15 minutes inside TLS, and `ALERT_URL` and
     `HEARTBEAT_URL`, whose ntfy topic and check UUID are credentials too.
     `tls/`, where `adguard-setup.sh` writes the certificate the Pi pins, is
-    kept out as well, though it holds no key. Both are in `.gitignore`.
-    `.env` is mode 600, and `make validate` fails a wider mode, which lets
-    every local account read it, `keepalived_script` included.
+    kept out as well. From a purge to the next install it holds that
+    certificate's key too. Both are in `.gitignore`. `.env` is mode 600, and
+    `make validate` fails a wider mode, which lets every local account read
+    it, `keepalived_script` included.
 
 ## 4. Who owns each AdGuard setting
 
