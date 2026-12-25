@@ -355,6 +355,12 @@ offline_parts() {
 # (cmd/crowdsec-cli/core/consolestatus at v1.8.3).
 enrolled() { holds 'enrolled in the console' "$(cs capi status 2>&1)"; }
 
+# Whether NAME will do for this instance in a console, said where it will not.
+name_ok() {
+  [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] ||
+    { echo "NAME=$1 will not do: letters, digits, dots, dashes and underscores, up to 64." >&2; return 1; }
+}
+
 # Whether the LAPI said at its last start or reload that it is not enrolled
 # in a console (NewServer, pkg/apiserver/apiserver.go at v1.8.3). A line the
 # journal no longer holds counts as no: the Pi's journal is capped, and a
@@ -389,8 +395,7 @@ console_sync() {
 #   enrol_key NAME WAIT
 enrol_key() {
   local name="$1" wait="$2" creds hub ua out rc deadline
-  [[ "${name}" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] ||
-    { echo "NAME=${name} will not do: letters, digits, dots, dashes and underscores, up to 64." >&2; return 1; }
+  name_ok "${name}" || return 1
   if enrolled; then
     echo "This instance is enrolled in a CrowdSec console already."
     return 0
@@ -475,9 +480,8 @@ ENROL
 # Upstream asks for a restart once the console accepts, which the reload is.
 enrol() {
   local name="${1:-$(hostname)}" out url deadline on
-  [[ "${name}" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] ||
-    { echo "NAME=${name} will not do: letters, digits, dots, dashes and underscores, up to 64." >&2; return 1; }
-  if holds 'enrolled in the console' "$(cs capi status 2>&1)"; then
+  name_ok "${name}" || return 1
+  if enrolled; then
     echo "This instance is enrolled in a CrowdSec console already."
     return 0
   fi
@@ -497,7 +501,7 @@ Give the console's account a second factor first: on a paid plan the console
 may add and delete this Pi's bans. Waiting for the console to accept it.
 OPEN
   deadline=$(( $(date +%s) + 960 ))
-  until holds 'enrolled in the console' "$(cs capi status 2>&1)"; do
+  until enrolled; do
     if (( $(date +%s) >= deadline )); then
       echo "The console did not accept ${name} within the link's fifteen minutes: make crowdsec-enrol gives a new link." >&2
       return 1
