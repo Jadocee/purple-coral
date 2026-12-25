@@ -2241,12 +2241,12 @@ shows as an update. `--json` prints one document and nothing else on stdout:
 its order, with `name`, `ref`, `pin`, `status` (`update`, `waiting`,
 `current`, `held`, `rebuilt` or `unverified`), `candidate`, `published`,
 `major` and `note`. The household lockstep is an entry of its own, `current`
-or `unverified`, and the job's own image, built here, takes its status. It
-exits 0 whatever it found, and non-zero only for a usage error (2) or a
-crash. A hold still reports a newer release inside its line as `update` or
-`waiting`, and a `held` entry names the newest release beyond the line in
-its note, not as a candidate. With neither option the report and its exit
-status are as before.
+or `unverified`. An image built here has none, since each image its
+Dockerfile builds from has its own. It exits 0 whatever it found, and
+non-zero only for a usage error (2) or a crash. A hold still reports a newer
+release inside its line as `update` or `waiting`, and a `held` entry names
+the newest release beyond the line in its note, not as a candidate. With
+neither option the report and its exit status are as before.
 
 **What a naive change would break.** A release published an hour ago would
 show as one to take. A second document or a line of text on stdout breaks

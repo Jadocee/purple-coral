@@ -1418,8 +1418,8 @@ else the image config's `created`. The newer releases are dated newest
 first, ten lookups at most for a pin, and the first old enough is the
 update. A pin whose newer releases are all younger is waiting, marked `~`
 and not counted, and one whose release cannot be dated is unverified, never
-an update. A hold is `held` while it covers the newest release, and a
-release past it is an update or waiting.
+an update. A hold keeps a pin within a release line: a newer release in it is
+an update or waiting, and the pin is `held` while only one beyond it is newer.
 
 `--json` prints one document, `repo`, `checked`, `min_age_days` and a `pins`
 entry for each line the text prints, in its order, each with `status`

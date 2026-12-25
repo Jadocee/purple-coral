@@ -18,12 +18,13 @@ make update        # validate, pull, restart what changed
 make smoke
 ```
 
-Nothing is held on purpose today (`HELD` in `scripts/check-tags.sh` is
-empty). A hold there names the newest tag it covers, so it never hides a
-release made after it. One pin is not in a stack file: the smoke test's probe,
-`docker.io/library/alpine:3.25.1`, on the `PROBE=` line of
-`scripts/smoke.sh`, which `make check-tags` reads and reports with the
-rest. Move it there.
+Nothing is held on purpose today. A hold would go in
+`scripts/check-tags.sh`, as the media VM's do there, and name the release
+line its pin stays in: a newer release in the line is reported as any other,
+and one beyond it is shown and not counted. One pin is not in a stack file:
+the smoke test's probe, `docker.io/library/alpine:3.25.1`, on the `PROBE=`
+line of `scripts/smoke.sh`, which `make check-tags` reads and reports with
+the rest. Move it there.
 
 `scripts/check-tags.sh` takes two options. With `--min-age DAYS` a newer
 release counts only once it was published that many days ago, by its

@@ -323,10 +323,10 @@ same commit.
   tag by its date (section 5), the smoke test's probe included, which it
   reads from `scripts/smoke.sh`'s `PROBE=` line. A tag that names only a
   line counts once that line has a release: the personal VM's Valkey
-  `9.2-alpine` was a release candidate's alias. Holds live in `HELD` in <!-- not a pin -->
-  `check-tags.sh`, beside the pin and in section 5. There are none today.
-  A hold names the newest tag it covers, a dated one by its day, so a
-  release after it is reported again. `check-tags.sh --min-age DAYS` counts
+  `9.2-alpine` was a release candidate's alias. Nothing is held today. A <!-- not a pin -->
+  hold would live in `check-tags.sh`, as the media VM's do, beside the pin
+  and in section 5, and name the release line the pin stays in, so a newer
+  release in it is still reported. `check-tags.sh --min-age DAYS` counts
   a release only once it is that old, and `--json` prints one document for
   the Pi's dashboard, which runs both (section 5).
   `validate.sh` refuses a tag that names less than a whole release, three
