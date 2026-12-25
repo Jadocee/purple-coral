@@ -358,12 +358,11 @@ before saving.
 
 **The Pi still needs rules even when the router routes the segment.** Traffic
 from a router-routed VLAN arrives on `${LAN_IF}` and matches none of the
-`iifname "${DMZ_IF}"` rules. The container-bridge `oifname` accept takes it, so
-it reaches *every* published container port. Squid's TCP handshake completes and
-`http_access allow lan` refuses at layer 7, which `nc -vz` never sees. Mirror
-the DMZ's shape, above the container-bridge accept. Put it above the drop of
-callers from outside the LAN too, which would otherwise take a subnet it does
-not know for the internet and refuse it Traefik:
+`iifname "${DMZ_IF}"` rules. The drops of 80, 443 and 3128 take what comes from
+outside `lan_nets`, a subnet they do not know among it, and the container-bridge
+`oifname` accept takes the rest: AdGuard's 53 today, and any port published
+later. Mirror the DMZ's shape above those drops, which would otherwise refuse a
+TV Traefik:
 
 ```
 iifname "${LAN_IF}" ip saddr <TV_SUBNET> ip daddr @docker_nets ct status dnat udp dport 53 accept

@@ -132,7 +132,7 @@ What the segment can reach, and how many layers stand in the way:
 | AdGuard, 53 on `${DNS_VIP}` or `${PI_LAN_IP}` | permitted, rule 1 | answered, unlogged: the accept for published ports admits it (§8) | none, by design: the devices need DNS |
 | the Pi's 22 and 51821 | denied | dropped: `trusted_admin` holds `${LAN_SUBNET}` at most | two |
 | the Pi's 80 and 443 | denied | dropped: callers outside `lan_nets` never reach Traefik | two |
-| the Pi's 3128 | denied | the handshake completes, and Squid's `allow lan` refuses at layer 7 | one, and a refusal |
+| the Pi's 3128 | denied | dropped: callers outside `lan_nets` never reach Squid | two |
 | `${PROXMOX_HOST}` | denied | its firewall admits `${ADMIN_SUBNET}` and `${PI_LAN_IP}` alone (08-proxmox.md §8) | two |
 | the standby | denied | its firewall answers nothing outside `${LAN_SUBNET}` but the IoT and work networks' DNS, each once its own `.env` names it (§7) | two, and one for DNS at `${STANDBY_LAN_IP}` |
 | the DMZ | denied | only `lan_nets` is let into `${DMZ_IF}` | two |
@@ -378,12 +378,11 @@ segment resolves nothing while AdGuard is down, as the LAN does.
 **Its firewall needs no change.** The segment uses AdGuard alone on the Pi,
 which the accept of published ports already admits, and `WORK_SUBNET` names it
 to AdGuard rather than to nftables. If the router's rules are missing, the Pi
-still stops sshd and wg-easy's API, Traefik, the DMZ and the peers on its own
-(§2's table). It does not stop Squid completing a handshake, which passes the
-accept of what netavark translated for a published port, as AdGuard's queries
-do (AGENTS.md invariant 11). The IoT network's traffic does the same while
-`IOT_SUBNET` is unset (docs/decisions.md, `IOT_SUBNET` names the IoT network and
-confines it on the Pi).
+still stops sshd and wg-easy's API, Traefik, Squid, the DMZ and the peers on its
+own (§2's table). What is left is AdGuard, whose queries pass the accept of what
+netavark translated for a published port (AGENTS.md invariant 11), as the IoT
+network's do while `IOT_SUBNET` is unset (docs/decisions.md, `IOT_SUBNET` names
+the IoT network and confines it on the Pi).
 
 **Proposed, as a decision of its own** (§11, decision 7): one rule in
 `gateway.nft`'s `forward` chain, straight after `jump iot_forward`:

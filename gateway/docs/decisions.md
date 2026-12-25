@@ -8744,13 +8744,14 @@ the Pi routes is defensible, but costs DHCP (nothing here serves it), throughput
 and availability. One the router routes costs auditability.
 
 **What a naive change would break.** A segment the router routes still needs Pi
-rules. Its traffic arrives on `${LAN_IF}`, matches no `iifname "${DMZ_IF}"` rule
-and is accepted by the container-bridge `oifname` accept, so it reaches every
-published container port. It does not reach the DMZ, since
-`iifname "${LAN_IF}" oifname "${DMZ_IF}"` accepts `@lan_nets` alone. Adding its
-subnet to `lan_nets` to let it in widens the anti-publish drop's notion of the
-LAN as well, so give it an accept of its own, and keep the router-side deny for
-`${DMZ_SUBNET}` regardless.
+rules. Its traffic arrives on `${LAN_IF}` and matches no `iifname "${DMZ_IF}"`
+rule, and the container-bridge `oifname` accept takes what no drop above it
+does. Traefik's 80 and 443 and Squid's 3128 have one for every source outside
+`lan_nets`, so it reaches AdGuard's 53 today, and any port published later. It
+does not reach the DMZ, since `iifname "${LAN_IF}" oifname "${DMZ_IF}"` accepts
+`@lan_nets` alone. Adding its subnet to `lan_nets` to let it in widens the
+anti-publish drop's notion of the LAN as well, so give it an accept of its own,
+and keep the router-side deny for `${DMZ_SUBNET}` regardless.
 
 ### No mDNS or SSDP reflector at any routed boundary (2026-10-03)
 
