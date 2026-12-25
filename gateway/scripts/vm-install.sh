@@ -356,7 +356,8 @@ if ! ./scripts/age-key.sh --check >/dev/null &&
   if ! ./scripts/age-key.sh --check >/dev/null; then
     [[ -z "$(env_value BACKUP_AGE_RECIPIENT)" ]] ||
       die "make validate refuses that BACKUP_AGE_RECIPIENT here and on each VM, so nothing was done."
-    echo "The personal VM is left out, as its validate step requires BACKUP_AGE_RECIPIENT: make age-key, then make proxmox-vm VM=personal."
+    after+=("The personal VM is left out, as its validate step requires BACKUP_AGE_RECIPIENT: make age-key, then make proxmox-vm VM=personal.")
+    echo "${after[0]}"
     mapfile -t chosen < <(printf '%s\n' "${chosen[@]}" | grep -vx personal)
     mapfile -t remove < <(printf '%s\n' "${remove[@]}" | grep -vxE 'personal|')
     (( ${#chosen[@]} )) || { echo "No VM is left to make, so nothing was done."; exit 0; }

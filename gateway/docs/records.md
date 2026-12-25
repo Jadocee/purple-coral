@@ -2096,9 +2096,10 @@ personal VM.
   the passwords again.
 - The personal VM named while the Pi's `.env` held no `BACKUP_AGE_RECIPIENT`:
   it was asked for before anything else, and Enter left that VM out, the apps VM
-  named with it going on. Ctrl-C at the question ended the run, and an X25519
-  recipient stopped it for any VM. None of these made anything or touched
-  `.env`. One in the personal VM's own `.env` was enough for a VM made before.
+  named with it going on and the run's last lines saying so again. Ctrl-C at the
+  question ended the run, and an X25519 recipient stopped it for any VM. None of
+  these made anything or touched `.env`. One in the personal VM's own `.env` was
+  enough for a VM made before.
 - The apps, Renovate and personal VMs in one run, the recipient given at that
   question and then in both VMs' `.env` that take one: each build took its own
   options, `--convert --omada` for the apps VM. The apps VM's `.env` took

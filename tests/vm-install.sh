@@ -1184,8 +1184,8 @@ The Omada devices' addresses, comma-separated: $
 Go ahead\?.*\[Y/n\] $
 y
 STEPS
-expect "left out for want of a recipient, the personal VM keeps its build that did not finish" bash -c '[[
-  "$1" == *"The personal VM is left out"* && "$1" == *"The apps VM stopped at its build"* && "$1" != *"The personal VM stopped"* ]] &&
+expect "left out for want of a recipient, and said again at the end, the personal VM keeps its build that did not finish" bash -c '[[
+  "$1" == *"The personal VM is left out"*"The apps VM stopped at its build"*"The personal VM is left out"* && "$1" != *"The personal VM stopped"* ]] &&
   test -f /etc/pve/qemu-server/110.conf && ! grep -qx -- "--remove 110" "$2"' _ "${out}" "${L}/removed"
 sed -i "s/^BACKUP_AGE_RECIPIENT=.*/BACKUP_AGE_RECIPIENT=${AGE}/" "${PC}/gateway/.env"
 pi_run "VM=apps personal" <<'STEPS'
