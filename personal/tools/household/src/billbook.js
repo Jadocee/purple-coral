@@ -129,7 +129,8 @@ export function shortfalls(schedules, accounts, today, last) {
   const out = [];
   for (const [id, account] of accounts) {
     if (account.credit) continue;
-    const debits = schedules.filter((s) => s.account?.id === id && s.high < 0);
+    // A transfer is paid by the account at its other end where it is scheduled as money in.
+    const debits = schedules.filter((s) => (s.account?.id === id && s.high < 0) || (s.transfer === id && s.low > 0));
     const days = [...new Set(debits.flatMap((s) => unpaid(s).filter((d) => d >= today && d <= last)))].sort();
     for (const day of days) {
       const left = projected(id, day, schedules, account.balance, today);

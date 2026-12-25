@@ -85,6 +85,18 @@ test('an account is short on the first day it cannot cover what leaves it, and o
   assert.deepEqual(shortfalls([WATER], held([EVERYDAY, 11999]), TODAY, '2026-03-11'), [], 'past the last day looked at');
 });
 
+test('a transfer scheduled on the account that receives it leaves the one that pays short', () => {
+  const into = bill('s-into', 'Bills money', '2026-03-12', { account: SAVER, low: 40000, high: 40000, transfer: EVERYDAY.id });
+  const accounts = held([SAVER, 0], [EVERYDAY, 39900]);
+  const found = shortfalls([into], accounts, TODAY, '2026-03-12');
+  assert.deepEqual(found.map((s) => [s.id, s.day, s.left]), [[EVERYDAY.id, '2026-03-12', -100]]);
+  assert.deepEqual(found[0].due.map((s) => s.label), ['Bills money']);
+  const out = { ...into, account: EVERYDAY, low: -40000, high: -40000, transfer: SAVER.id };
+  assert.deepEqual(shortfalls([out], accounts, TODAY, '2026-03-12').map((s) => [s.id, s.left]), [[EVERYDAY.id, -100]], 'as from the other side');
+  const told = notices([into], accounts, { today: TODAY, remind: 2, amounts: true });
+  assert.deepEqual(told.map((n) => [n.key, n.title]), [['short:acct-everyday-20260312', 'Funds low for Bills money']], 'a transfer is no bill, and its account is told of');
+});
+
 test('an account a credit limit covers is never short', () => {
   const streaming = bill('s-stream', 'Streaming', '2026-03-11', { account: CARD, low: -1500, high: -1500 });
   assert.equal(shortfalls([streaming], held([CARD, 0]), TODAY, '2026-03-12').length, 1);
