@@ -539,6 +539,8 @@ def qm(args):
     if cmd == "disk" and rest and rest[0] == "resize":
         cmd, rest = "disk resize", rest[1:]
     if cmd == "list" and not rest:
+        if os.path.exists(os.path.join(STATE, "list-fails")):
+            die("ipcc_send_rec[1] failed: Connection refused\nUnable to load access control list: Connection refused")
         print("      VMID NAME                 STATUS     MEM(MB)    BOOTDISK(GB) PID       ")
         for v in vmids():
             conf, p = load(v), pid(v)
@@ -894,6 +896,11 @@ out="$(bash -s -- --survey <"${FS}" 2>&1)"; rc=$?
 expect "--survey: a VM whose disk is gone from the host, its path resolving to nothing" bash -c '[[ $1 -eq 0 && "$2" == *"$3"* ]]' _ "${rc}" "${out}" \
   "$(printf 'vm\t108\told\t')"
 rm -f "${FAKE}/107.json" "${FAKE}/108.json"
+: >"${FAKE}/list-fails"
+out="$(bash -s -- --survey <"${FS}" 2>/tmp/survey.err)"; rc=$?
+expect "--survey: a host that cannot list its VMs yet, said so rather than surveyed as having none" bash -c '[[ $1 -eq 1 && -z "$2" &&
+  "$3" == *"ipcc_send_rec[1] failed: Connection refused"*"qm list fails on this host, so which VMs it holds, and which disks are theirs, is not known."* ]]' _ "${rc}" "${out}" "$(cat /tmp/survey.err)"
+rm -f "${FAKE}/list-fails"
 printf '%s\n' "" /srv/old >/fake/lsblk/MOUNTPOINT
 out="$(bash -s -- --survey <"${FS}" 2>&1)"; rc=$?
 expect "--survey: a disk the host has mounted, the host's" bash -c 'grep -q "^disk	[^	]*	/dev/sdx	.*	host	-	-\$" <<<"$1"' _ "${out}"
@@ -935,6 +942,10 @@ disk_is
 printf '{"name": "media", "scsi1": "%s,backup=0,iothread=1,size=20G", "net0": "virtio=BC:24:11:00:00:02,bridge=vmbr0,firewall=1"}\n' "/dev/disk/by-id/wwn-0xDATA" >"${FAKE}/107.json"
 wipe "${DISK}"
 expect "... one a VM has, by another of its names: refused" bash -c '[[ $1 -eq 1 && "$2" == *"$3 is VM 107'"'"'s, so it is not wiped."* ]]' _ "${rc}" "${out}" "${DISK}"
+: >"${FAKE}/list-fails"
+wipe "${DISK}"
+expect "... that one while the host cannot list its VMs: refused" bash -c '[[ $1 -eq 1 && "$2" == *"qm list fails on this host"* ]]' _ "${rc}" "${out}"
+rm -f "${FAKE}/list-fails"
 rm -f "${FAKE}/107.json"
 mkdir -p /fake/sys/class/block/sdx1/holders/dm-0
 wipe "${DISK}"

@@ -231,11 +231,18 @@ disk_holds() {
   printf '%s\t%s\n' "${class}" "$(tr -cd '[:print:]' <<<"${text}")"
 }
 
+# The host's VMs, as qm lists them. It fails while /etc/pve is not up yet, soon
+# after the host starts, and no list would read as a host with no VM: each
+# would be offered to be made again, and its disks as free.
+vm_list() {
+  qm list || die "qm list fails on this host, so which VMs it holds, and which disks are theirs, is not known. Run this again once qm list answers."
+}
+
 # A whole disk neither the host nor any VM holds, wiped of every signature,
 # its partitions' first and then its own, so that storage hdd or the media
 # VM's setup takes it as blank. Refused, with nothing changed, for any other.
 wipe_disk() {
-  local name="$1" real l r about use="" id dev d h i held="" class holds parts=()
+  local name="$1" real l r about use="" vms id dev d h i held="" class holds parts=()
   [[ "${name}" == /dev/disk/by-id/* && "${name#/dev/disk/by-id/}" =~ ^[A-Za-z0-9._:-]+$ && "${name}" != *-part[0-9]* ]] ||
     die "'${name}' is not a whole disk by its name under /dev/disk/by-id."
   real="$(readlink -f "${name}")"
@@ -245,12 +252,13 @@ wipe_disk() {
   done < <(host_disks)
   [[ -n "${use}" ]] || die "${name} is no whole disk here."
   [[ "${use}" == free ]] || die "${name} is the host's own, mounted or in use by it, so it is not wiped."
+  vms="$(vm_list)" || exit 1
   while read -r id _; do
     [[ "${id}" =~ ^[0-9]+$ ]] || continue
     while read -r dev; do
       [[ "$(readlink -f "${dev}" 2>/dev/null)" != "${real}" ]] || die "${name} is VM ${id}'s, so it is not wiped."
     done < <(qm config "${id}" 2>/dev/null | sed -nE 's#^(scsi|sata|virtio|ide)[0-9]+: (/dev/[^,]+).*#\2#p')
-  done < <(qm list 2>/dev/null)
+  done <<<"${vms}"
   mapfile -t parts < <(lsblk -nrpo NAME "${real}" 2>/dev/null)
   for d in "${parts[@]}"; do
     for h in "${SYS}/class/block/${d##*/}/holders"/*; do [[ ! -e "${h}" ]] || held+=" ${h##*/}"; done
@@ -277,8 +285,9 @@ wipe_disk() {
 #         two a lone hyphen each for a disk that is not free
 #   hdd   <yes or no>
 survey() {
-  local id name status conf mac left dev d drv maker l real about use why holds
+  local vms id name status conf mac left dev d drv maker l real about use why holds
   local -A attached=()
+  vms="$(vm_list)" || exit 1
   why="$(no_kvm)"
   if [[ -z "${why}" ]]; then printf 'kvm\tyes\n'; else printf 'kvm\tno\t%s\n' "${why}"; fi
   printf 'bridge\t%s\n' "$(bridge_state)"
@@ -294,7 +303,7 @@ survey() {
       real="$(readlink -f "${dev}" 2>/dev/null)" || real=""
       [[ -z "${real}" ]] || attached["${real}"]="${id}"
     done < <(sed -nE 's#^(scsi|sata|virtio|ide)[0-9]+: (/dev/[^,]+).*#\2#p' <<<"${conf}")
-  done < <(qm list 2>/dev/null)
+  done <<<"${vms}"
   for d in "${SYS}"/bus/pci/devices/*.0; do
     [[ "$(cat "${d}/class" 2>/dev/null)" == 0x03* ]] || continue
     case "$(cat "${d}/vendor" 2>/dev/null)" in
