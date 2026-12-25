@@ -166,7 +166,10 @@ grep -q 'ip saddr @pi ip daddr .* tcp dport .* accept' <<<"${input}" || {
 }
 
 echo "Applied. From ANOTHER session, confirm that you can still log in over SSH:"
-echo "  ssh <you>@${VM_PERSONAL_HOST}         (from the admin range or the Pi)"
+# sudo names the account that asked, and root logs in over SSH nowhere.
+operator="${SUDO_USER:-root}"
+[[ "${operator}" != root ]] || operator="<you>"
+echo "  ssh ${operator}@${VM_PERSONAL_HOST}   (from the admin range or the Pi)"
 # On a first install the stack step comes after this one: with nothing
 # published, the Pi's route answers 502 or 503 whatever this table does.
 if [[ "$(pm inspect -f '{{.State.Running}}' personal-actual 2>/dev/null)" == true ]]; then
