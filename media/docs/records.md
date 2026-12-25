@@ -1110,22 +1110,30 @@ with no card and no library.
 Not run: trickplay's task on a card, so neither the time saved nor the
 pictures themselves were seen (docs/gaps.md, item 5).
 
-### Ollama's step, on the CPU (2026-12-22)
+### Ollama's step, on the CPU (2026-12-25)
 
-On 2026-12-22, 0.40.25, read at its tag, commit 8a71c43b, against 0.40.24.
-It reads a message's text that spells a control token as text, adds two
-models and moves llama.cpp to b13494. `discover/cuda_compat.go` and
-`envconfig/config.go` are as they were, and so is the default context by the
-card's memory in `server/routes.go`. Under Podman 4.9.3 as the stack runs
-it, `/api/version` answered 0.40.25 within a second. It logged Ollama's
-cloud as disabled, listened on `0.0.0.0:11434` and found the CPU alone, and
-`ollama list` answered, as `PUID` with no capability.
+On 2026-12-25, 0.40.26, read at its tag, commit e26e8ad7, against 0.40.25,
+and taken before the three days the estate waits. The server's routes,
+`envconfig/config.go`, `discover/cuda_compat.go` and the default context by
+the card's memory in `server/routes.go` are as they were. What changed in
+its chat handler concerns hosted models and parsers the pinned model does not
+use, and its new agent runs from the command line alone.
 
-On 2026-12-18, 0.40.24, taken before the three days the estate waits, from
-empty on Podman 4.9.3 as the stack runs it: `PUID`, read-only, no
-capability, 2 GB and `OLLAMA_NO_CLOUD` set. `/api/version` answered 0.40.24
-within 4 seconds, it listened on `0.0.0.0:11434` and found the CPU alone,
-and `ollama list`, the health check, answered. The step was not run again.
+It moves llama.cpp to b13665, and 28 of the 171 commits between change the
+Vulkan backend the card runs on. On NVIDIA's driver it no longer optimises
+the shaders it compiles (`GGML_VK_SPIRV_OPT=1` has it do so), and on every
+card it replays the commands it recorded for a graph it has met before
+(`GGML_VK_DISABLE_GRAPH_REPLAY=1` stops it).
+
+Under Podman 4.9.3 as the stack runs it, as `PUID` with no capability, it
+gave 0.40.26 at `/api/version`, logged the same 30 settings as 0.40.25 with
+Ollama's cloud disabled, listened on `0.0.0.0:11434` and found the CPU
+alone. `ollama list`, the health check, answered. `scripts/ollama.sh` ran
+against it with a model of 92 MB in place of the pinned one. `--check` named
+the model as missing. The converge pulled it through the second server, held
+it to its digest, made `inbox-zero` with the context asked for and had an
+answer from it, then failed for want of a card, as it must. A chat, a reply
+held to a JSON schema and a `keep_alive` of 0 went as on 0.40.25.
 
 On 2026-12-15, Ollama 0.40.22's image under rootful Podman on a test host
 with no card, run as `PUID` on a read-only root with no capability and
@@ -1148,8 +1156,9 @@ with no card, run as `PUID` on a read-only root with no capability and
   Ollama's count, which reads the CPU's share wrongly. A second `--check`
   passed the model and the alias. Each run left the model unloaded.
 
-Not run: the card, so neither Vulkan nor the answer's speed was seen, the
-gateway's route, and Inbox Zero against it (docs/gaps.md, items 5 and 59).
+Not run: the card, so neither Vulkan, its changes in 0.40.26 among it, nor
+the answer's speed was seen, the gateway's route, and Inbox Zero against it
+(docs/gaps.md, items 5 and 59).
 
 ### Ollama's unit on the card's spec (2026-12-25)
 

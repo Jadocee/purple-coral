@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The pull of media/scripts/ollama.sh, config/static/ollama/pull.sh, against a
 # stand-in for Ollama's server that downloads as server/download.go does at
-# v0.40.25: it drops what a part brought once that part stalls, keeps it when
+# v0.40.26: it drops what a part brought once that part stalls, keeps it when
 # the request is closed, and cannot read a part file a kill cut short. A pull
 # that ends, one that stalls and one that fails after some of the model came,
 # each going on from there. Then a disk that fills, nothing coming, a refusal,

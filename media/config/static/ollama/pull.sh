@@ -5,7 +5,7 @@
 # whole, 130 on Ctrl-C, or 1 with the reason.
 #
 # Ollama drops what a part brought once the part stalls for 30 s, and starts
-# it again for ever (server/download.go at v0.40.25). It keeps what came when
+# it again for ever (server/download.go at v0.40.26). It keeps what came when
 # the request for the pull is closed. So a request that brought something and
 # then nothing for 20 s is closed and made again, and so is one that failed
 # after some of the model came. Five minutes with nothing new end the pull, as

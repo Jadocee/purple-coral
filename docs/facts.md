@@ -48,7 +48,7 @@ so it is never stale.
 | media | jellystat | `ghcr.io/cyfershepard/jellystat` | `1.1.12` | `sha256:e61c759ec706` | stats | media/stacks/stats.yaml:10 |
 | media | jellystat-db | `docker.io/library/postgres` | `19.0-alpine` | `sha256:6b82e2d3451f` | stats | media/stacks/stats.yaml:70 |
 | media | lidarr | `ghcr.io/linuxserver/lidarr` | `3.1.6` | `sha256:a41dc107e2ef` | music | media/stacks/vpn.yaml:406 |
-| media | ollama | `docker.io/ollama/ollama` | `0.40.25` | `sha256:d77166071334` | ollama | media/stacks/llm.yaml:15 |
+| media | ollama | `docker.io/ollama/ollama` | `0.40.26` | `sha256:668c3d617fb5` | ollama | media/stacks/llm.yaml:15 |
 | media | profilarr | `docker.io/santiagosayshey/profilarr` | `v1.1.5` | `sha256:8033e9c6d699` | profilarr | media/stacks/automation.yaml:206 |
 | media | prowlarr | `ghcr.io/linuxserver/prowlarr` | `3.2.1` | `sha256:e89b1e7cabe9` | always | media/stacks/vpn.yaml:305 |
 | media | qbittorrent | `ghcr.io/linuxserver/qbittorrent` | `5.3.2` | `sha256:9bcd82a33cb0` | always | media/stacks/vpn.yaml:216 |

@@ -4899,7 +4899,7 @@ that driver by its EGL library, which
 
 **Why.** Ollama's CUDA build for Linux is CUDA 12.8, and it sets aside a
 card below compute capability 7.0 while the driver is older than 570
-(`discover/cuda_compat.go` at v0.40.25), with no setting to keep it. Its own
+(`discover/cuda_compat.go` at v0.40.26), with no setting to keep it. Its own
 docs say cards of compute capability 5.0 to 6.2 need driver 570 or newer.
 The 1070 Ti is 6.1, and trixie, its backports and sid carry 550.163.01
 alone. NVIDIA's own repository for Debian 13 starts at 590, which drives no
@@ -4924,7 +4924,7 @@ with tools, and this build calls them without the thinking the hybrid Qwen3
 builds spend before each answer. Qwen3.5 4B adds vision and thinking Inbox
 Zero does not use, in 3.3 GB, and Gemma 4's small models take 4.6 to 6.6 GB
 before any context. The context is four times Ollama's own on a card under
-23 GiB (`server/routes.go` at v0.40.25), which a long mail with Inbox Zero's
+23 GiB (`server/routes.go` at v0.40.26), which a long mail with Inbox Zero's
 rules and tools outgrows.
 
 **What a naive change would break.** CUDA asked for by a setting or a newer
@@ -4981,7 +4981,7 @@ forward authentication.
 **Why.** Every mail Inbox Zero reads passes through the model. On
 `media_ingress` the server that holds it has no route out of the VM, and
 with `OLLAMA_NO_CLOUD` it sends nothing to ollama.com's hosted models, its
-search or its recommendations (`envconfig/config.go` at v0.40.25). Only a
+search or its recommendations (`envconfig/config.go` at v0.40.26). Only a
 pull needs the internet, and the second server is up for that pull alone.
 Inbox Zero's client sends no session, so forward authentication would refuse
 it, and Ollama has no login of its own: the personal VM's address is the
@@ -5008,7 +5008,7 @@ seconds. What came is kept and the next pull goes on from there, unless
 
 **Why.** The setup's timers and first archive wait for this step, and most
 runs are followed from the Pi, a line at a time. `ollama pull` draws a bar for
-a terminal, and Ollama 0.40.25 never gives up on a part that stalls
+a terminal, and Ollama 0.40.26 never gives up on a part that stalls
 (`downloadChunk` in `server/download.go`). After 30 seconds it drops all that
 part brought since it was asked for and asks for it again. So a registry that
 stalls each time held the setup for ever, and a connection lost for half a
