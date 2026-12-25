@@ -1,5 +1,9 @@
 # Installing
 
+From the Pi, `make proxmox-vm VM=personal` does sections 1 to 3 and Proxmox's
+firewall, and runs again from wherever it stopped. Then take section 4. By
+hand, take them in turn.
+
 ## Before you start
 
 These are yours to decide or supply. Nothing here chooses them for you. The

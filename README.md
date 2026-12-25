@@ -56,9 +56,11 @@ each with `tools/`, the scripts the hosts share.
 sudo mkdir -p /opt/selfhost && sudo chown "$USER": /opt/selfhost
 
 # the Pi
+sudo apt update && sudo apt install -y git tmux
 git clone https://github.com/Jadocee/purple-coral.git /opt/selfhost
 
 # the Zero, if there is one
+sudo apt update && sudo apt install -y git
 git clone --filter=blob:none --sparse https://github.com/Jadocee/purple-coral.git /opt/selfhost
 git -C /opt/selfhost sparse-checkout set standby tools
 

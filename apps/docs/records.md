@@ -108,9 +108,17 @@ at its validate step.
 - The box has no IPv6. Its copy of the host step went on past that check,
   and BentoPDF and IT-Tools ran without their IPv6 listens (docs/gaps.md,
   item 8).
-- Not run: ConvertX, PrivateBin, changedetection.io, the Omada controller,
-  a sign-in through Authentik, AppArmor and PID limits, which a box also
-  lacks, or the VM.
+- A later run from nothing with `tests/rehearse.sh apps`, on an SSD, passed
+  too. `make reinstall RESTORE=1` backed the VM up, removed it, installed it
+  and put the data back in 61 seconds, and `make smoke` passed after it.
+- With the `omada` profile on, `make reload` brought the controller up. In
+  the 2 GiB of a VM made without `--omada` it left so little that a
+  `make validate` took nine minutes and the controller restarted. In the 4 GiB
+  section 2 of docs/01-proxmox.md gives, it was healthy. The smoke test then
+  failed on the two steps left to its owner, the wizard and the Backup
+  Schedule, and `make reinstall` refused to go on without a backup of it.
+- Not run: ConvertX, PrivateBin, changedetection.io, a sign-in through
+  Authentik, AppArmor and PID limits, which a box also lacks, or the VM.
 
 ### A clean install (2026-12-01)
 

@@ -310,7 +310,7 @@
       // PostGIS's tag, 19-3.7-alpine, reads as release 19 of the flavour
       // 3.7-alpine, so its own next version is no update of it either.
       description: "Held, as each check-tags.sh holds it: a Postgres major moves once its data is carried to a new cluster, not with a tag.",
-      matchPackageNames: ["postgres", "docker.io/library/postgres", "docker.io/postgis/postgis"],
+      matchPackageNames: ["docker.io/library/postgres", "docker.io/postgis/postgis"],
       matchUpdateTypes: ["major"],
       enabled: false,
     },

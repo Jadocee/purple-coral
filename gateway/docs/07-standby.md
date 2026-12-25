@@ -813,11 +813,13 @@ the same sitting**:
 
 1. On this Pi, `make failover-status`: the Pi is healthy and holds
    `${DNS_VIP}`.
-2. In `standby/`, change the tag in `compose.yaml`. On the Zero, run
-   `make update`. Only the standby's availability as a fallback is spent.
-3. In this directory, change the same tag in `stacks/dns.yaml`, then run
-   `make validate` with the sibling directory, so the pins agree. Then
-   `make update` on the Pi hands `${DNS_VIP}` to the already-updated standby,
+2. One commit moves the tag and the digest in `standby/compose.yaml` and
+   `stacks/dns.yaml` together, as Renovate's pull request does. Podman goes by
+   the digest, so a changed tag alone moves nothing. Once it is merged, run
+   `git pull` and `make update` on the Zero. Only the standby's availability
+   as a fallback is spent.
+3. On the Pi, `git pull`, then `make validate`, which holds the two pins to
+   each other. Then `make update` hands `${DNS_VIP}` to the already-updated standby,
    recreates AdGuard and Unbound and reclaims.
 4. `make standby-sync`. The versions now match.
 

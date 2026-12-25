@@ -119,16 +119,15 @@ flowchart LR
 Three properties carry the design, each enforced twice:
 
 - **Only the Pi reaches the stack.** Every port binds to `VM_PERSONAL_HOST`,
-  and the forward chain accepts a DNAT'd connection from the LAN only from
-  `PI_LAN_IP`. There is no port list to maintain, and `make validate` reads
+  where the stack's account relays it into its container, and the input chain
+  admits the Pi alone to it. There is no port list to maintain, and `make validate` reads
   the rendered firewall's shape, so an edit that would let another LAN host,
   or SSH from the whole LAN, in fails before it loads. Proxmox's firewall
   around the VM admits the Pi alone as well, with `ADMIN_SUBNET`'s SSH and
   ping, at the VM's network device, where root on the VM cannot rewrite it. A
-  container on the VM that opens a port at the VM's own address would reach
-  the app round the gateway's sign-in, and Proxmox never sees it, since it
-  never leaves the VM: the forward chain drops every DNAT'd connection that
-  is not the Pi's, and `make smoke` probes it from each network.
+  container on the VM that opens a port at the VM's own address meets its
+  namespace's copy of that address, where nothing listens, so it goes round no
+  sign-in, and `make smoke` probes it from each network.
   Everything else on the Pi arrives as `PI_LAN_IP` too (every WireGuard
   peer and every container there), so each app keeps a sign-in of its own
   behind the gateway's.
@@ -234,7 +233,7 @@ one, and docs/06-household.md for the ledger.
 
 ```bash
 make validate         # the gate: .env, rendering, both firewalls, the stacks, invariants
-make up               # start what COMPOSE_PROFILES enables
+make up               # start what stopped. A changed COMPOSE_PROFILES takes make reload, which opens its ports
 make reload           # apply a changed .env: secrets, host, firewall, containers, timers
 make update           # pull the pinned images, archive the data and recreate what changed
 make smoke            # prove it works and does not leak

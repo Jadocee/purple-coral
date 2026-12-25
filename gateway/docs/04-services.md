@@ -589,10 +589,10 @@ of its repository beside this one (`../media`, `../apps` and `../personal`, or
   healthcheck that names no such URL leaves the path uncompared, with a note.
 - **Its own address.** Every `https://<label>.${DOMAIN}` a routed service's
   environment names, Authentik's apart, is a host its router serves.
-- **Sign-in**, on the apps and personal VMs. Each OpenID client that returns to
+- **Sign-in.** Each OpenID client that returns to
   one of the VM's routes is the one its service names as
-  `${<APP>_SSO_CLIENT_ID}` and `${<APP>_SSO_CLIENT_SECRET}`. Every
-  `https://auth.${DOMAIN}/application/o/<slug>/` it names is the client's own
+  `${<APP>_SSO_CLIENT_ID}` and `${<APP>_SSO_CLIENT_SECRET}`. It names a
+  `https://auth.${DOMAIN}/application/o/<slug>/`, and each is the client's own
   application. A variable ending in `ISSUER` is exactly that issuer, trailing
   slash included. One ending in `REDIRECT_URI`, `REDIRECT_URL`, `CALLBACK_URI`
   or `CALLBACK_URL`, a logout's apart, is a redirect the client allows. One
@@ -601,8 +601,8 @@ of its repository beside this one (`../media`, `../apps` and `../personal`, or
   is no `.env`. `<APP>_SSO_CLIENT_SECRET` is this `.env`'s secret, an empty one
   a note saying that sign-in is not configured there yet. A service that signs
   in with an `<APP>_SSO_CLIENT_ID` while no declared client returns to its route
-  fails. The media VM's two clients are compared by a block of their own, since
-  Jellyfin's is configured in its SSO plugin rather than its environment.
+  fails. Jellyfin's and Audiobookshelf's are compared by a block of their own,
+  since a plugin and a script hold them rather than an environment.
 - **Dozzle's agents.** A service there on Dozzle's image whose command is
   `agent` publishes no route but a port Dozzle dials. So each such port is held
   to `DOZZLE_REMOTE_AGENTS` instead: named there, at the VM's address, exactly
@@ -631,19 +631,19 @@ VM's whole `.env` holds its database passwords, app keys and any end-to-end test
 passwords. The media VM's holds its VPN key, and the personal VM's holds its
 household job's `HOUSEHOLD_TOKEN`, which never expires. Copied whole, all of it
 would sit on the one host that faces the internet, for a check that reads none
-of it. The comparison reads the four shared values, `COMPOSE_PROFILES` and the
-`*_SSO_*` lines. Each client secret among those is one this `.env` already
-holds. So each VM's directory sits in the Pi's full clone beside
+of it. The comparison reads the four shared values, `COMPOSE_PROFILES`, the
+`*_SSO_*` lines and Dozzle's agent pair. Each secret among those is one this
+`.env` already holds. So each VM's directory sits in the Pi's full clone beside
 `/opt/selfhost/gateway` (`/opt/selfhost/apps` and the rest), and its `.env`
 there is cut from the VM's, at mode 600, from the admin machine, which reaches
 both:
 
 ```bash
-ssh ${VM_APPS_HOST} "grep -E '^(DOMAIN|PI_LAN_IP|VM_APPS_HOST|ADMIN_SUBNET|COMPOSE_PROFILES)=' /opt/selfhost/apps/.env" |
+ssh ${VM_APPS_HOST} "grep -E '^(DOMAIN|PI_LAN_IP|VM_APPS_HOST|ADMIN_SUBNET|COMPOSE_PROFILES|DOZZLE_AGENT_(CERT|KEY)|[A-Z0-9_]+_SSO_[A-Z_]+)=' /opt/selfhost/apps/.env" |
   ssh pi 'umask 077 && cat > /opt/selfhost/apps/.env && chmod 600 /opt/selfhost/apps/.env'
-ssh ${VM_PERSONAL_HOST} "grep -E '^(DOMAIN|PI_LAN_IP|VM_PERSONAL_HOST|ADMIN_SUBNET|COMPOSE_PROFILES|[A-Z0-9_]+_SSO_CLIENT_(ID|SECRET))=' /opt/selfhost/personal/.env" |
+ssh ${VM_PERSONAL_HOST} "grep -E '^(DOMAIN|PI_LAN_IP|VM_PERSONAL_HOST|ADMIN_SUBNET|COMPOSE_PROFILES|DOZZLE_AGENT_(CERT|KEY)|[A-Z0-9_]+_SSO_[A-Z_]+)=' /opt/selfhost/personal/.env" |
   ssh pi 'umask 077 && cat > /opt/selfhost/personal/.env && chmod 600 /opt/selfhost/personal/.env'
-ssh ${VM_MEDIA_HOST} "grep -E '^(DOMAIN|PI_LAN_IP|VM_MEDIA_HOST|ADMIN_SUBNET|COMPOSE_PROFILES|JELLYFIN_SSO_[A-Z_]+|(HOMARR|QUI)_SSO_CLIENT_(ID|SECRET))=' /opt/selfhost/media/.env" |
+ssh ${VM_MEDIA_HOST} "grep -E '^(DOMAIN|PI_LAN_IP|VM_MEDIA_HOST|ADMIN_SUBNET|COMPOSE_PROFILES|DOZZLE_AGENT_(CERT|KEY)|[A-Z0-9_]+_SSO_[A-Z_]+)=' /opt/selfhost/media/.env" |
   ssh pi 'umask 077 && cat > /opt/selfhost/media/.env && chmod 600 /opt/selfhost/media/.env'
 ```
 

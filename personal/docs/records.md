@@ -87,23 +87,34 @@ image was older than sudo's floor, so sudo was brought to it beforehand.
 
 ### The whole install in a box (2026-12-25)
 
-In a sandbox box of the VM's size, with 2.9 GB of memory, on Debian 13 with
-Podman 5.4.2 and `crun` 1.21. Its data disk was made as slow as a hard
-disk, and it reached the internet through a relay to its machine's proxy.
-The install went over SSH as the Pi's `make setup` does it, from where a run
-of the release before had stopped, at its validate step.
+`tests/rehearse.sh personal`, in a sandbox box of the VM's size, with 2.9 GB
+of memory, on Debian 13 with Podman 5.4.2 and `crun` 1.21, with Dawarich's
+profile `places` on as `.env.example` ships it. The install went over SSH as
+the Pi's `make setup` does it.
 
-- All eleven steps passed in 22:41, 21:28 of it the stack step. The copies
-  of the images' files for their accounts and the food data's load took
-  most of it, and each is announced.
-- `make smoke` failed once, on `/home` 86% full, which is the test disk's
-  size. `make validate` passed.
-- A second setup took 45 seconds and set two of Wallos's folders to 750,
-  which its image opens to 755 as it starts. A third changed nothing.
-- After a cold start all 12 units were up and healthy within 258 seconds,
-  none started twice.
-- Not run: a sign-in through Authentik, what a box lacks, which is IPv6,
-  AppArmor and PID limits, or the VM (docs/gaps.md, item 41).
+- **The install** stopped twice in its stack step, when the test machine's
+  disk was full. Run again, setup went on from there and passed in 75
+  seconds. `make validate` passed.
+- **A second setup** took 34 seconds and changed nothing.
+- **Dawarich:** two people signed in through a stand-in for Authentik, and
+  each had an account of their own, neither an administrator. `make smoke`
+  passed its 14 lines on it. A sign-up, a password and an API call without a
+  key were refused, and its network reached neither the internet, DNS nor the
+  Pi. `make places OFF=1` and `make places` took 79 and 58 seconds.
+- **Actual, Ghostfolio, Wallos, linkding and openGym** each signed the same
+  person in.
+- **A cold start:** all 15 units were up and healthy within 37 seconds, none
+  started twice, on an SSD.
+- **`make drill`** passed. `make reinstall RESTORE=1` backed the VM up, removed
+  it, installed it, put the data back and ran the reload after it, in 263
+  seconds. The two Dawarich accounts were there, and one signed in again.
+- **The nightly jobs** started by systemd passed, each past its
+  `stack.sh settled`.
+- **An earlier run on a data disk as slow as a hard disk,** before Dawarich,
+  passed in 22:41, 21:28 of it the stack step, and all 12 units were up within
+  258 seconds of a cold start.
+- Not run: Authentik itself, what a box lacks, which is IPv6, AppArmor, memory
+  and PID limits, or the VM (docs/gaps.md, item 41).
 
 ### The data disk (2026-12-15)
 
@@ -767,6 +778,10 @@ domain, as uid 2000 on read-only roots with no capability.
 - Idle, the app took 491 MiB, its Postgres 55 MiB and Valkey 4 MiB. The
   bridge and the relay took 20 MiB each, and no container ran more than 12
   processes.
+- On 2026-12-25, in the image under root's Podman 4.9.3, the bridge answered
+  `GET //` with a 405 and stayed up, where that request had ended it, and
+  the relay ended 0.87 s after `podman stop`, where it had been killed after
+  10.57 s.
 
 Not run: these units under the account's own Podman. Google itself
 (docs/gaps.md, item 45). The gateway's refusal through a running Traefik,
@@ -965,10 +980,17 @@ item 50).
 
 ## The household ledger
 
-### The harness and its lock on Node 26.15.1 (2026-12-22)
+### The harness and its lock on Node 26.15.1 (2026-12-25)
 
 Under root's Podman 4.9.3, the engine the harness runs unless told another.
 
+- On 2026-12-25, with the suites' helpers and the stand-in for Up shared
+  (`test/harness.mjs`, `test/up-api.mjs`), the tree passed 148 of 148 from
+  source on this host's Node 22, in 384 s on a busy machine, with that day's
+  build of `tools/up-fetch` (Up's feed, below). The suites `household`,
+  `up`, `rent` and `bills` passed 83 of 83 more with the job in an image of
+  node:26.15.1-alpine, this host's packages and the tree's `src/`, and with
+  Up's fetch in the image of 2026-12-21.
 - On 2026-12-22, `npm update` in node:26.15.1-alpine, as
   docs/06-household.md, section 9, says, moved lru-cache from 11.6.3 to
   11.6.4 and nothing else, from registry.npmjs.org with a sha512 integrity.
@@ -1014,7 +1036,7 @@ The runs below were made on Node 26.14.0.
   there shares the server's network namespace, so its requests count
   against that namespace's loopback, which the harness's wait for Actual's
   limit of 500 requests a minute did not watch. The wait now asks the
-  server's own container too (`headroom()` in `test/household.test.mjs`).
+  server's own container too (`headroom()` in `test/harness.mjs`).
 - On 2026-12-02, P4 (docs/06-household.md, section 7) became a step of the
   harness: the API's edit of a split's line changed that line and that field
   alone and kept its transfer. Its edit and its deletion had each written
@@ -1077,7 +1099,13 @@ The closed account's first run found the mirror would write into it:
 `openIou` now refuses a closed account as converge does. All 56 of the job's
 tests then passed.
 
-### Up's feed (2026-12-22)
+### Up's feed (2026-12-25)
+
+On 2026-12-25, with the days read reaching back past a silence and each
+partner's accounts kept (docs/06-household.md, sections 11 and 12),
+`tools/up-fetch` passed its 10 unit tests, rustfmt and Clippy with warnings
+denied on this host's Rust 1.97.0. The build before it failed the two cases
+of `setup.test.mjs` that hold them.
 
 On 2026-12-22, `up-banking` moved to commit 7cdc7d29, whose two commits
 change the crate's CI alone. `cargo build --release --locked` took 27 s, its
@@ -1269,12 +1297,17 @@ systemd, as an account of UID 2000 on Podman 5.4.2 with actual-server
 
 Not run: the steps in the built image. On this VM.
 
-### The harness's cancellation (2026-10-30)
+### The harness's cancellation (2026-12-25)
 
-On Node 26.13.0, SIGINT to the run's process group after six and after
-twenty tests, npm exiting 130, and SIGTERM after twelve, 143, each left
-neither server nor work directory. Where the handler sits, and why, is in
-docs/decisions.md. Why one run was cancelled whole is docs/gaps.md, item 37.
+On 2026-12-25, with the handler in `test/harness.mjs`, on Node 22 under
+root's Podman 4.9.3, SIGINT to the process group of a run of `rent.test.mjs`
+and SIGTERM to the runner of `bills.test.mjs` alone, each with its server
+up, left neither server nor work directory.
+
+On 2026-10-30, on Node 26.13.0, SIGINT to the run's process group after six
+and after twenty tests, npm exiting 130, and SIGTERM after twelve, 143, had
+done the same. Where the handler sits, and why, is in docs/decisions.md. Why
+one run was cancelled whole is docs/gaps.md, item 37.
 
 ### The guards broken on purpose (2026-10-09)
 
@@ -1293,6 +1326,8 @@ docs/decisions.md. Why one run was cancelled whole is docs/gaps.md, item 37.
   both budgets, "IOU Bob and IOU Alice agree" and the category totals that
   section states. Of two runs at once, the second waited for the lock and
   both exited 0, leaving no lock.
+- On 2026-12-25, a run whose lock another took over ended with 75 after 15
+  seconds. Before that day's change it was still running after 40.
 - No line of the mirror's output carried an amount or a payee.
 
 ## Backups and checks

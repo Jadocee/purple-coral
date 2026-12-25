@@ -184,6 +184,10 @@ At the `firewall` step, open a second SSH session before typing `keep`: if the
 new session cannot connect, let the 120 seconds run out and the previous table
 comes back.
 
+Then write Proxmox's firewall round the VM, as docs/01-proxmox.md section 6
+says: `make proxmox-firewall` here prints the file. `make smoke` fails until it
+is in force. The Pi's `make proxmox-vm` has done it already.
+
 A step that fails stops the run, which exits 1 and names the command that
 resumes from it, or the Pi's `make proxmox-vm` where that ran it. There are two
 exceptions. The `stack` step fails for a service that does not come up or an

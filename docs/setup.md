@@ -23,27 +23,34 @@ flowchart LR
 
 | What | For | Where |
 |---|---|---|
-| A machine to administer from, with an SSH key, at an address inside `ADMIN_SUBNET` | every host admits SSH from that range alone | [gateway/docs/05-router.md](../gateway/docs/05-router.md) §1 |
-| A checkout of this repository on that machine | the scripts that travel over SSH to the Proxmox host | [README.md](../README.md), Checkouts |
+| A machine to administer from, with an SSH key, at an address inside `ADMIN_SUBNET` | the VMs and the standby admit SSH from that range and the Pi alone, and the admin pages open to it. The Pi admits the LAN until `TRUSTED_ADMIN_NARROW=1` | [gateway/docs/05-router.md](../gateway/docs/05-router.md) §1 |
+| A checkout of this repository on that machine | making a VM by hand alone, as the Pi's setup makes them otherwise | [README.md](../README.md), Checkouts |
 | A Raspberry Pi 4, and Raspberry Pi OS Lite (64-bit) on its disk | the gateway | [gateway/docs/01-install.md](../gateway/docs/01-install.md), Bring-up |
 | A zone on Cloudflare for `DOMAIN`, private, and another for `WG_HOST` | the certificate by DNS-01, and the one public record | [gateway/docs/01-install.md](../gateway/docs/01-install.md), Post-install, steps 5 and 6 |
 | A connection whose router holds a public IPv4 address | WireGuard from away. `make wan` on the Pi says whether it does | [gateway/docs/02-networking.md](../gateway/docs/02-networking.md#the-endpoint-from-away) |
-| Values only you choose: an alert topic, an off-box bucket | alerts and copies out of the house | [operator-checklist.md](operator-checklist.md) |
+| A Cloudflare token with Zone:DNS:Edit and Zone:Zone:Read on `DOMAIN`'s zone alone | the certificate, which the `env` step asks for | [gateway/docs/01-install.md](../gateway/docs/01-install.md), Post-install, step 5 |
+| The Proxmox host's address and root's password | the Pi's setup puts its key there once, then sets the host up | [gateway/docs/08-proxmox.md](../gateway/docs/08-proxmox.md) §6 |
+| For the media VM, Mullvad's 16-digit account number. For apps, a contact address for SearXNG, and the Omada devices' addresses with its profile. For Renovate, a fine-grained GitHub token | the Pi's setup asks for each before it makes that VM | each VM's `docs/02-install.md`, and [renovate/docs/02-install.md](../renovate/docs/02-install.md), section 2 |
+| An off-box bucket, if copies are to leave the house | a copy that outlives the host | [operator-checklist.md](operator-checklist.md) |
 | A password manager, and paper or a USB stick kept out of the house | the private key that opens the backups, which the Pi's setup makes and shows once | [backups.md](backups.md) §6 |
 
 ## 1. The router's addresses
 
-Reserve the Pi's address, and those the Proxmox host and its VMs will take,
-outside the DHCP pool, and keep `ADMIN_SUBNET` out of it as well. The router
-goes on advertising its own resolver until step 3.
+Leave the addresses the Pi, the Proxmox host and its VMs will take out of the
+DHCP pool, and `ADMIN_SUBNET` as well. A reservation goes by MAC, so each waits
+for its machine's first boot. The router goes on advertising its own resolver
+until step 3.
 [gateway/docs/05-router.md](../gateway/docs/05-router.md) §1, with
 [gateway/docs/08-proxmox.md](../gateway/docs/08-proxmox.md) §1 for the plan's
 addresses.
 
 ## 2. The Pi
 
-Flash it, clone the estate to `/opt/selfhost` and run `make setup` in
-`gateway/`. Its `env` step asks for `DOMAIN`, `ACME_EMAIL`,
+Flash it and boot it. Read its MAC with `ip -br link show eth0`, reserve the
+plan's address to it on the router and reboot, so it holds that address before
+setup reads it. Then clone the estate to `/opt/selfhost` and run `make setup` in
+`gateway/`, inside `tmux new -s setup`: with the VMs it takes hours, and a
+dropped SSH session would end it. Its `env` step asks for `DOMAIN`, `ACME_EMAIL`,
 `CF_DNS_API_TOKEN`, `WG_HOST` and `SECURITY_CONTACT`. Its `agekey` step makes
 the key pair every host's backups are encrypted to, or takes the public half of
 yours. `make wan` runs before setup as well, and finds the WAN address
@@ -89,7 +96,10 @@ up, and `make proxmox-vm VM=<the VM>` on the Pi does so later, or takes a
 stopped one's steps again
 ([gateway/docs/08-proxmox.md](../gateway/docs/08-proxmox.md) §10). That leaves
 the reservation of its address on the router and its first run, app by app (its
-`docs/02-install.md`, section 4).
+`docs/02-install.md`, section 4). For the personal VM take that page's section 2
+first, since nobody is admitted until both partners are in the group `personal`,
+and settle who signs in to Actual and Ghostfolio first, as that account
+administers each for good.
 
 By hand instead, one at a time and in any order. The apps VM is the smallest,
 and the quickest proof of the path from the Pi to a guest. For Renovate's, run
@@ -107,8 +117,10 @@ sets if setup's `agekey` step was passed over. For each:
    ([decisions.md](decisions.md), A VM's shared values come from the Pi,
    through a pipe).
 5. Fill in what is the VM's own, then `make setup` on it, and its first run
-   app by app (its `docs/02-install.md`, sections 3 and 4).
-6. Where its `COMPOSE_PROFILES` differs from the Pi's copy, set that copy and
+   app by app (its `docs/02-install.md`, sections 2 to 4).
+6. Write Proxmox's firewall round it, as its `make proxmox-firewall` prints it
+   (its `docs/01-proxmox.md`), then `sudo make smoke` on it.
+7. Where its `COMPOSE_PROFILES` differs from the Pi's copy, set that copy and
    `make reload` on the Pi.
 
 | VM | Its install |
@@ -120,8 +132,10 @@ sets if setup's `agekey` step was passed over. For each:
 
 ## 8. The standby
 
-Optional. Build `standby/` on a Pi Zero 2 W, then set `DNS_VIP` and
-`STANDBY_LAN_IP` on the Pi and `make reload`.
+Optional. On the Pi set `DNS_VIP` and `STANDBY_LAN_IP` and run `make reload`, so
+it holds the address first. Then build `standby/` on a Pi Zero 2 W, copy its
+AdGuard account and certificate back to the Pi and run `make reload` again.
+Last, have the router advertise `DNS_VIP` alone.
 [gateway/docs/07-standby.md](../gateway/docs/07-standby.md) §8.
 
 ## 9. Backups and drills

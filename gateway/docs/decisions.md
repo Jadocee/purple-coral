@@ -5245,9 +5245,12 @@ The provider also gave Traefik, which reads every client's request, the
 engine's API: each container's environment and logs.
 
 The provider left a container out of its route while it was starting or
-unhealthy, and its name answered 404. The file passes what the service itself
-answers, or a 502 while nothing does, so AdGuard's page can be opened while
-AdGuard is unhealthy.
+unhealthy, and its name answered 404. It listed the containers again only when
+one started, died or sent a health event, which Podman here never does (the
+estate's docs/decisions.md, Health checks write nothing to the journal), so a
+service that turned healthy last had no route until some container next started.
+The file passes what the service itself answers, or a 502 while nothing does, so
+AdGuard's page can be opened while AdGuard is unhealthy.
 
 **What a naive change would break.** A `providers.docker` put back takes routes
 that no check here reads, so `make validate` fails any provider but the files,
@@ -8024,6 +8027,11 @@ volume the image initialises, readiness asked over TCP, the dump replayed with
 
 A real restore also runs the drill's replay first, into a throwaway of its own,
 before it stops anything, so a dump that fails there leaves the gateway running.
+The drill also fails when the archive lacks CrowdSec's or wg-easy's database,
+AdGuard's settings or the certificates, while a real restore warns and goes on
+(2026-12-25). A backup without them passed before, and only the restore that
+needed one would have shown it.
+
 Readiness is asked over TCP because on an empty volume the entrypoint's
 temporary init server listens on the socket alone. `pg_isready` on the socket
 says ready before the database exists, and a query straight after it can fail.
@@ -8248,10 +8256,10 @@ The apps VM and the personal VM are directories of their own, `apps/` and
 **Why.** Each has an install order, validator, firewall, backups and pins of its
 own, kept in its directory for the media VM's reason (The media VM is a
 directory of its own). A contract split across two trees drifts silently, so
-`validate.sh` runs one `sibling_parity` for each VM (§3, invariant 16). The
-media VM's Jellyfin and Homarr comparison stays a block of its own, since
-Jellyfin's client is configured in its SSO plugin, not in its environment, where
-the generic comparison reads.
+`validate.sh` runs one `sibling_parity` for each VM (§3, invariant 16). What
+Jellyfin and Audiobookshelf sign in with stays a block of its own, since a
+plugin and a script hold it, not an environment, where the generic comparison
+reads.
 
 What the parity reads is what the two sides keep: ports published in short
 syntax on the VM's own variable, monitor keys that are the VM's service names

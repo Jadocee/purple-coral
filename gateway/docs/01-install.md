@@ -338,6 +338,21 @@ while every other check passes, which is invariant 4's reason for existing.
 prove the templates are coherent, and once with only what `config-render`
 actually passes, to prove the container can do it too.
 
+## Taking a new revision
+
+```bash
+git pull
+make backup     # first, where Authentik, CrowdSec or wg-easy moves
+make reload
+make smoke
+```
+
+`make reload` applies the whole of a revision: packages, units, containers,
+settings and timers. `make update` moves the images alone, and with failover on
+hands DNS to the standby meanwhile. Where AdGuard or Unbound moves, the standby
+goes first ([07-standby.md](07-standby.md) §9.4). Each VM takes the same
+revision by its own `git pull` and `make reload`.
+
 ## Changing `.env` after the install
 
 ```bash

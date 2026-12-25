@@ -477,7 +477,8 @@ which reaches both over SSH (`tools/vm-env.py`).
 **Why.** Each VM's install had a dozen values copied by hand from the Pi's
 `.env`, three of them secrets, and a seed mistyped by a character showed only
 as `invalid_client` at the first sign-in. The admin machine already reaches
-both hosts, and the Pi admits SSH from `ADMIN_SUBNET` alone, so the pipe opens
+both hosts, and the Pi's sshd answers the LAN, or `ADMIN_SUBNET` alone once
+  `TRUSTED_ADMIN_NARROW=1`, so the pipe opens
 nothing new. No value lands on a disk on the way, in an argument or in a
 terminal's scrollback: the export refuses a terminal, and the import reads
 standard input. The import refuses input meant for another VM, cut short or
@@ -932,8 +933,9 @@ works, and is put back otherwise or at a hang-up
 
 **Why.**
 
-- The firewalls admit SSH from the admin range alone. The policy guards what
-  they cannot: a key copied off a laptop, a session recorded now and
+- Each VM's and the standby's firewall admits SSH from the admin range and the
+  Pi alone. The Pi's own admits the LAN until `TRUSTED_ADMIN_NARROW=1` (the
+  gateway's docs/gaps.md, item 10). The policy guards what they cannot: a key copied off a laptop, a session recorded now and
   decrypted later, and a LAN device's guesses.
 - Post-quantum key exchange protects a recorded session from a later quantum
   computer. Every client the household uses speaks it: OpenSSH from 9.0 and
@@ -955,8 +957,8 @@ works, and is put back otherwise or at a hang-up
 - curve25519-sha256 as a fallback. A recorded session would not survive it.
 - An SSH certificate authority. It is a signing key to guard, for six hosts
   and one operator.
-- A second factor through PAM. It is a second lock on a door the firewall
-  already keeps to the admin range.
+- A second factor through PAM. It is a second lock on a door that
+  already takes a key alone.
 - CrowdSec on `auth.log`. Every source that reaches sshd is whitelisted.
 - Another port. It hides nothing on the LAN.
 
@@ -1467,6 +1469,27 @@ The media, apps and personal VMs' fail one that reads starting at all.
 - Drop `start_interval`. The service then reads starting for two minutes after
   each start, and what waits on it waits too.
 
+### A VM's nightly jobs wait for its stack after a boot (2026-12-25)
+
+`tools/schedule-vm.sh` has each VM's backup and smoke test run
+`tools/stack.sh settled` first. In a boot's first half hour it waits until
+every service is up or has had its time, 15 minutes at most, and past that it
+returns at once. Its status is always 0, so what is still down is named by the
+job's own check.
+
+**Why.** The host sleeps some nights, and `Persistent=true` starts a missed job
+with the boot, ahead of the stack it dumps or judges. Each then failed and
+alerted, on a VM with nothing wrong.
+
+### A reinstall with its backup put back ends with a reload (2026-12-25)
+
+`make reinstall RESTORE=1` runs `setup.sh --reload` after the restore, on the
+VMs that keep one.
+
+**Why.** The install before the restore gives `.env` the empty apps' keys, and
+the restored apps hold their own. Every step then meets the restored apps and
+adopts or makes each key again.
+
 ### A health check ends by itself (2026-12-25)
 
 Every health check has something of its own that ends it when its server takes
@@ -1479,7 +1502,12 @@ CrowdSec's asks its LAPI's `/health` through wget. `tools/estate.py check` fails
 a check with a program not known to end, a script whose request names no limit
 and `timeout` ahead of a program not tried with it.
 
-Dozzle's alone has none. Its `healthcheck` command waits for its answer for
+A service whose stack declares no check has none, whatever its image declares:
+Podman reads an image's own from Docker's format alone, and these are OCI's.
+`HEALTH_NONE` in `tools/estate.py` names each with its reason, and a service
+missing from it fails.
+
+Dozzle's alone has nothing to end it. Its `healthcheck` command waits for its answer for
 good, and its image holds nothing else that could end it.
 
 **Why.**
@@ -2036,6 +2064,21 @@ firewall step, while every fixture's run passed.
   it on a host. The next rule to want one would pass here and stop a host.
 - Take a pass here as proof of the steps after validate. `fresh --install`
   runs those.
+
+### Each check of a `validate.sh` is proved by a fault it fails (2026-12-25)
+
+`tests/faults.sh` plants a fault in a scratch copy for each of its rows and
+holds that the host's `validate.sh` fails. A new check brings its row.
+
+**Why.** A check that has stopped reading what it guards passes every good
+tree. The gateway's recovery flow read as having no stages while its mail was
+off, and passed so. Only a bad tree shows it. Seventeen faults take about a
+minute and a half, four at a time.
+
+**Do not:**
+
+- Keep a fault as a diff. Its context lines go stale with each edit beside it.
+  A row names one text, and says so when that text has gone.
 
 ### The sandbox: each host a box of root's Podman (2026-12-02)
 

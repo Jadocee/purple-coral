@@ -22,8 +22,11 @@ Some pins are held within a release line on purpose, each with its reason in
 `HELD` in `scripts/check-tags.sh`: a newer release in the line is reported
 as any other, and one beyond it is shown and not counted.
 
-- **Postgres at 19**: a major is a `pg_upgrade` once there is data, not a
-  tag. Dawarich's, which is PostGIS's image of it, is held at that major and
+- **Postgres at 19**: a major moves by a dump with the old and a replay
+  into the new, by hand and not by a tag: `pg_dump` through
+  `sudo ../tools/stack.sh . exec`, `stack.sh . down`, the database's folder
+  moved aside, the pin moved in every stack file that names it, the database up
+  alone, `pg_restore`, then the app up. Dawarich's, which is PostGIS's image of it, is held at that major and
   at PostGIS 3.7 <!-- not a pin --> both. A newer build within them moves as
   any pin does, and `scripts/places.sh --settle`, in the `stack` step, then
   updates PostGIS's functions in the database.
@@ -131,8 +134,12 @@ A database server that is not running fails the backup: Ghostfolio's always,
 Inbox Zero's, Nametag's, openNutrition's and Dawarich's while their profiles
 are on. Its data directory is never copied as files, so the archive would
 hold nothing of it. Until a backup passes again, what changed since the
-newest archive is in none. With its profile off, a stopped database that
-holds data is noted, and its data is in no archive from then on.
+newest archive is in none but the incomplete one. That night's run writes
+the rest as `personal-<date>-<time>.incomplete.tar.gz`, whose `LACKS` names
+what is missing. It counts as no backup, prunes no whole one, is not copied
+off the VM and is restored only by name. With its profile off, a stopped
+database that holds data is noted, and its data is in no archive from then
+on.
 
 `BACKUP_AGE_RECIPIENT` is required, and `make validate` fails it empty or
 mistyped. On a night `backup.sh` cannot encrypt `.env`, it writes the

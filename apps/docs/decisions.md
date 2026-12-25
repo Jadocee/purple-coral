@@ -309,6 +309,11 @@ types the input chain may take are fixed in the walk, not read from the
 table, so a range taken out of `@private` fails, and so does a type added to
 the table until it is added to the walk.
 
+An accept that no walked flow met fails by name, loopback's and an open
+connection's aside. Nothing else had judged it, and one keyed on a source
+and a destination port together matched no flow and passed unread until
+2026-12-25.
+
 Each file is held to its own table: loaded in a scratch namespace beside a
 stand-in for netavark's, it fails if the ruleset then holds another table,
 or the stand-in is not as it was, as `flush ruleset` would leave it. A
@@ -1478,6 +1483,12 @@ silently covers every service.
 **Why.** `compose.yaml` is made of `include:` entries, each with its
 `env_file`, and `tools/quadlet.py` reads them as Compose did, refusing a key
 it does not render.
+
+It refuses as well what stands below a service's own keys and no unit
+carries: an unknown key of a health check, a network, a dependency, a port
+or a mount, an unknown mount flag, a key given twice and two services of one
+name (`tests/quadlet.sh`). Each was dropped without a word before, so that
+`intervall:` gave a check Podman's own interval.
 
 **What a naive change would break.** A reader that skips `include:` sees a
 stack with no services, and one that passes over a key it does not know runs

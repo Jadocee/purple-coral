@@ -1,5 +1,9 @@
 # Installing
 
+From the Pi, `make proxmox-vm VM=apps` does sections 1 to 3 and Proxmox's
+firewall, and runs again from wherever it stopped. Then take section 4. By
+hand, take them in turn.
+
 ## Before you start
 
 These are yours to decide or supply. Nothing here chooses them for you. The
@@ -7,8 +11,10 @@ rest of `.env` has working defaults, or is generated.
 
 | Decide or supply | Why | Where it goes |
 |---|---|---|
-| Which optional services run: `paste`, `convert`, `watch`, any or none | the core (SearXNG, BentoPDF, IT-Tools and CyberChef) always runs. Each profile adds a service and its state, and `watch` a second one that fetches from the web | `COMPOSE_PROFILES`, and the same list in the gateway's `APPS_PROFILES` (section 2) |
+| Which optional services run: `paste`, `convert`, `watch`, `omada`, any or none | the core (SearXNG, BentoPDF, IT-Tools and CyberChef) always runs. Each profile adds a service and its state, and `watch` a second one that fetches from the web | `COMPOSE_PROFILES`, and the same list in the gateway's `APPS_PROFILES` (section 2) |
 | With `convert`, 3 GiB of memory for the VM rather than 2, and a ballooning minimum of 2 GiB rather than 1 | ConvertX's converters, and its 512 MiB `/tmp` held in memory, which the balloon cannot take back | the VM's **Hardware > Memory**, before `convert` is added (docs/01-proxmox.md, section 2) |
+| With `omada`, 2 GiB more memory and a 2 GiB higher minimum | the controller's Java and MongoDB | `--omada` at the VM's creation (docs/01-proxmox.md, section 2) |
+| With `omada`, the access points' and switches' addresses, reserved in the router | the firewall admits those alone to the controller's ports | `OMADA_DEVICES` |
 | The backups' age key pair, which the gateway's setup makes or takes from you, its private half in your password manager and on no host, or the decision to go without | with it, `.env` goes into each archive encrypted. Without it, only its variable names go in, and nothing is copied off the VM | `BACKUP_AGE_RECIPIENT`, the Pi's own, brought by `make env-import` (section 3, and docs/01-proxmox.md, section 4) |
 | An rclone remote whose key can write and list but not delete, or the decision to keep every archive on the host | the off-box copy is the only one that outlives the host. `make validate` notes while there is none | `BACKUP_OFFBOX_REMOTE`, named in root's `rclone.conf` (docs/01-proxmox.md, section 4) |
 | An ntfy topic, or another alert URL, that someone is subscribed to | a failed backup, off-box push, drill or smoke test is reported there. While it is empty, only the VM's journal records one | `ALERT_URL` |
@@ -58,16 +64,15 @@ routes nothing here and watches none of it (the gateway's
 docs/08-proxmox.md, section 13). With the address set, the apps VM's side is
 there:
 
-- **Seven routes**, one per service, in its
+- **Eight routes**, one per service, in its
   `config/templates/traefik/dynamic/apps.yaml.tmpl`: `search`, `pdf`,
   `tools`, `chef`, `paste`, `convert` and `watch` under `${DOMAIN}`, each on
-  `chain-household`. A route whose service is not running answers 502 or 503.
-- **Seven forward-auth applications**, one per route, in its
-  `config/static/authentik/blueprints/access.yaml`, each bound to no group:
-  anyone who can sign in passes, with a second factor. Nothing is created in
-  Authentik by hand. A gateway that once routed the placeholder,
-  `apps.${DOMAIN}`, still lists its provider, `Apps VM`, serving nothing:
-  delete it under Applications, Providers.
+  `chain-household`, and `omada`'s. A route whose service is not running answers 502 or 503.
+- **Eight forward-auth applications**, one per route, in its
+  `config/static/authentik/blueprints/access.yaml`, Omada's for
+  `gateway-admins` alone and the rest bound to no group: anyone who can sign
+  in passes, with a second factor. Nothing is created in
+  Authentik by hand.
 - **Uptime Kuma's monitors**, one per service, and a SearXNG tile on its
   Homepage. The optional services' monitors wait for their profiles in the
   gateway's `APPS_PROFILES`.
@@ -221,6 +226,10 @@ the VM cannot make of itself (docs/04-security.md):
 ```bash
 nc -vz -w3 192.168.0.21 8080     # must time out: only the Pi reaches the stack
 ```
+
+7. **The Omada controller** (`omada`): fill `OMADA_DEVICES`, add `omada` the
+   same way, then docs/03-services.md for its wizard, its hostname and its
+   backup schedule.
 
 ## 5. Changing things later
 

@@ -386,7 +386,8 @@ directories.
     `https://<label>.${DOMAIN}` in a routed service's environment, Authentik's
     apart, is a host its router serves. `DOMAIN`, `PI_LAN_IP`, the VM's address
     and `ADMIN_SUBNET` hold the same values in both `.env` files, and its
-    `COMPOSE_PROFILES` equals the copy here. For the apps and personal VMs, each
+    `COMPOSE_PROFILES` equals the copy here. But for Jellyfin's
+    and Audiobookshelf's, whose sign-ins a plugin and a script hold, each
     OpenID client that returns to one of its routes is the one the service there
     names by `<APP>_SSO_CLIENT_ID` and `_SECRET`, with the client's ID and this
     `.env`'s secret, endpoints and issuer under the client's own application,
@@ -598,7 +599,7 @@ judge.
 
 [docs/decisions.md](docs/decisions.md) holds each decision in force, one section
 each, so a reference to §5 reads there. Before changing a component, search that
-page for its name and read every section that names it. A change to behaviour a
+page's titles for its name or its route and read each section found. A change to behaviour a
 section describes updates that section in the same commit.
 
 ---

@@ -1551,17 +1551,16 @@ upstream's worker.
 The rule action that posts mail to a webhook is off at build. Each new
 mailbox masks what looks like a credential or a card number before the model
 reads it (`SENSITIVE_DATA_POLICY_DEFAULT=REDACT`), which either partner may
-change. Digests are off. The model is a provider on the internet, one of
-five the stack wires. No telemetry service is set, and `make validate` fails
+change. Digests are off. The model is `.env`'s, one of those the stack wires. No
+telemetry service is set, and `make validate` fails
 one.
 
 **Why.** A rule, or the assistant persuaded by a mail it read, could
 otherwise send mail to any address on the internet. Only Resend's service
-sends digests. A model on the LAN is out of the firewall's reach.
+sends digests.
 
 **What a naive change would break.** A webhook action on hands the assistant
-a way out for the mail it reads. A model on the LAN needs a firewall
-exception this VM does not make.
+a way out for the mail it reads.
 
 ### The Inbox Zero features the household does not use are off (2026-12-02)
 
@@ -2379,8 +2378,9 @@ second time, the night the clocks go forward has no backup.
 household lockstep.
 
 **Why.** A hold keeps a pin within its line rather than at its tag, so a
-patch within the line is still reported. Postgres's major is a `pg_upgrade`
-once there is data. The household job is built and tested on Node 26, an LTS
+patch within the line is still reported. Postgres's major moves
+by a dump and a replay into a new cluster, as `tools/postgres-start.sh` takes no
+other. The household job is built and tested on Node 26, an LTS
 line.
 
 **What a naive change would break.** Holding whole images hides security

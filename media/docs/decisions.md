@@ -630,6 +630,20 @@ applied and kept like any other change, prompt and all.
 the check unable to see live drift. Leaving the unit and the drop-in out of
 it passes a VM whose next boot opens every published port to the LAN.
 
+### Networks, accounts, devices and mounts live in `validate.sh`'s tables (2026-12-25)
+
+`NETWORKS`, `AS_ROOT`, `WRITABLE`, `DEVICES`, `GPU`, `MOUNTS` and `NAMED` hold
+what each service has today, and `validate.sh` fails a service that has more.
+A service's own folder in `CONFIG_ROOT`, the data tree and `config/static`
+read-only need no row.
+
+**Why.** The apps VM's checks refused each of these and this VM's did not, so a
+service moved onto `media_direct`, run as root or given another app's folder
+passed. An exception is a row, made here alone.
+
+**What a naive change would break.** An exception made by loosening the check
+covers every service.
+
 ### `validate.sh` reads the firewall's shape, and holds the rendered file to its one table (2026-10-10)
 
 **Why.** Judging only that the template parses, and reading only the

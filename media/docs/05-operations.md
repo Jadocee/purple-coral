@@ -28,8 +28,8 @@ and exits 0. The Pi's admin dashboard runs it that way, as
 pins have an update at least three days old.
 
 linuxserver rebuilds a release tag weekly with its base image's security
-fixes, so `make update` also brings those in without a version change. Two
-pins are held on purpose, each with its reason in `scripts/check-tags.sh`:
+fixes. Renovate proposes the new digests once a week, so they arrive with a
+`git pull`, then `make update`. Two pins are held on purpose, each with its reason in `scripts/check-tags.sh`:
 Postgres (a major is a migration once there is data) and Profilarr (V2 is a
 closed beta).
 
@@ -457,7 +457,7 @@ their start.
 | Audiobookshelf's sign-in through Authentik fails as it comes back to Audiobookshelf | `AUDIOBOOKSHELF_SSO_CLIENT_SECRET` is not the gateway's `AUDIOBOOKSHELF_OIDC_CLIENT_SECRET`: `SSO_SEED` here is not the gateway's `MEDIA_SSO_SEED`, or one secret was set by hand. The gateway's `make validate` compares them |
 | Authentik refuses someone who asks for Audiobookshelf | Intended for anyone in none of `jellyfin-users`, `jellyfin-admins` and `gateway-admins`, the groups Audiobookshelf's client admits. The gateway's `make invite` adds a person to one |
 | `make up`, `make restart`, `make update`, `make reload`, `make restore` or `make dashboard` says where onboarding stands in Homarr's database could not be read | The image's `node` could not read `CONFIG_ROOT/homarr/db/db.sqlite` as `PUID`: the reason is above the line. `make restart` and `make restore` stop there and start no service, and the others go on without Homarr. `database is locked` is Homarr writing for longer than the five seconds the read waits: run the command again. Otherwise `sudo ls -ln ${CONFIG_ROOT}/homarr/db` shows the owner |
-| `make dashboard` says Homarr's onboarding is at its group step, or that the database has no `homarr-converge` | Homarr started before its bootstrap, and someone onboarded it on its own page. Nothing in it is kept outside the declaration: `sudo rm -r ${CONFIG_ROOT}/homarr`, then `make dashboard` |
+| `make dashboard` says Homarr's onboarding is at its group step, or that the database has no `homarr-converge` | Homarr started before its bootstrap, and someone onboarded it on its own page. Nothing in it is kept outside the declaration: `sudo rm -r ${CONFIG_ROOT}/homarr/db`, then `make dashboard` |
 | `make dashboard` says Homarr cannot read Authentik's discovery document | As for Jellyfin's single sign-on above, after the same wait, with Homarr's `172.30.2.75` as the address the firewall must admit to the Pi's 443, and a name that does not resolve meaning the `extra_hosts` pin is missing. The line names which |
 | Homarr's check says its test of an integration failed and the service is down or not answering | That service is stopped or restarting, or, for one in gluetun's namespace, the namespace is being rebuilt after gluetun restarted (`make heal`). Nothing in Homarr differs. The check passes once it answers. A key it refuses is named as a difference instead, which `make dashboard` repairs: Jellyfin's too, which Homarr's own test cannot see, so the check also asks Jellyfin's `/System/Info` with it |
 | `make dashboard`, `make validate` or `make smoke` says an integration waits for its key | Its key, which only the app itself makes, is empty in `.env`: the line names the variable and where the app shows it. Put it in `.env` and run `make dashboard`. Until then that integration and the widgets on it are left out, and nothing fails |
