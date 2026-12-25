@@ -51,8 +51,10 @@
 # Then this Pi's make smoke, once every VM taken is installed, and what
 # Uptime Kuma finds on the VMs. However the run went, it ends with one line
 # for each VM and the passwords each build showed. A VM's line gives its
-# address and MAC for the router's reservation, the one step left by hand, or
-# where it stopped and how to go on.
+# address and MAC for the router's reservation, the one step of its install
+# left by hand, and where its first run is described, or where it stopped and
+# how to go on. It exits 3 where every VM taken is installed and this Pi's own
+# smoke test failed, which it does until what only the operator can settle is.
 #
 # A step that fails stops its VM alone, but for three. vmbr0 that is still not
 # VLAN-aware stops every build, and storage hdd chosen but not made stops the
@@ -148,6 +150,13 @@ except ValueError:
     sys.exit(1)
 sys.exit(0 if a in n and a not in (n.network_address, n.broadcast_address) else 1)' "$1" "${lan}"
 }
+# Whether an address is in ADMIN_SUBNET, whose hosts administer the estate. A
+# VM there would pass for one of them, which make validate refuses.
+admin="$(env_value ADMIN_SUBNET)"
+is_admin() {
+  python3 -I -c 'import ipaddress, sys
+sys.exit(0 if ipaddress.IPv4Address(sys.argv[1]) in ipaddress.IPv4Network(sys.argv[2]) else 1)' "$1" "${admin}" 2>/dev/null
+}
 plan_address() { python3 -I -c 'import ipaddress, sys; print(ipaddress.IPv4Network(sys.argv[1]).network_address + int(sys.argv[2]))' "${lan}" "$1"; }
 
 if ! said="$(host_ssh true 2>&1)"; then
@@ -159,20 +168,26 @@ fi
 
 work="$(mktemp -d)"
 declare -A addr=() vmid=() mac=() pass=() rootpw=() hostkey=() result=()
-chosen=() built=() after=()
+chosen=() built=() after=() inside=()
 begun=0
 # The run's last words, however it ends: a line for each VM taken, with what
 # is next for it, whatever else is left, and each build's passwords.
 finish() {
-  local vm
+  local vm first
   rm -rf "${work:?}"
   if (( begun )); then
     printf '\n== the VMs, and what is next for each\n'
     for vm in "${chosen[@]}"; do
       case "${result[${vm}]:-}" in
-        ok) echo "${WHAT[${vm}]^}, VM ${vmid[${vm}]}, is installed at ${addr[${vm}]}. Reserve that address for ${mac[${vm}]:-its MAC} on the router (docs/05-router.md §1)." ;;
+        ok)
+          first="section 4"
+          [[ "${vm}" != personal ]] || first="sections 2 and 4. The first account to sign in to Actual, Ghostfolio or openNutrition administers it"
+          echo "${WHAT[${vm}]^}, VM ${vmid[${vm}]}, is installed at ${addr[${vm}]}. Reserve that address for ${mac[${vm}]:-its MAC} on the router (docs/05-router.md §1). Then its first run: ../${vm}/docs/02-install.md, ${first}." ;;
         "") echo "${WHAT[${vm}]^} was not finished, as the run ended before it. make proxmox-vm VM=${vm} on this Pi takes its steps again." ;;
-        *) echo "${WHAT[${vm}]^} stopped at ${result[${vm}]}. Once that is put right, make proxmox-vm VM=${vm} on this Pi takes its steps again." ;;
+        *) echo "${WHAT[${vm}]^} stopped at ${result[${vm}]}. Once that is put right, make proxmox-vm VM=${vm} on this Pi takes its steps again."
+          # A command its own scripts named above is one of the VM's.
+          [[ " ${inside[*]} " != *" ${vm} "* ]] ||
+            echo "  To run a command it names there: ssh ${account}@${addr[${vm}]}, then cd ${CHECKOUT}/${vm}." ;;
       esac
     done
     (( ! ${#after[@]} )) || printf '%s\n' "${after[@]}"
@@ -378,6 +393,7 @@ for vm in "${chosen[@]}"; do
     read -r -p "${WHAT[${vm}]^}'s address [${default}]: " a || exit 1
     a="${a:-${default}}"
     if ! lan_host "${a}"; then echo "  ${a} is no address in LAN_SUBNET, ${lan}."; continue; fi
+    if is_admin "${a}"; then echo "  ${a} is in ADMIN_SUBNET, ${admin}, the addresses that administer the estate."; continue; fi
     taken=""
     for k in PI_LAN_IP PROXMOX_HOST DNS_VIP STANDBY_LAN_IP; do [[ "$(env_value "${k}")" != "${a}" ]] || taken="${k}"; done
     if [[ -n "${taken}" ]]; then echo "  ${a} is .env's ${taken}."; continue; fi
@@ -486,8 +502,9 @@ if [[ " ${chosen[*]} " == *" apps "* ]]; then
     read -r -p "SearXNG's contact for Wikimedia, mailto:<address> or an https:// address${contact:+ [${contact}]}: " searxng || exit 1
     searxng="${searxng:-${contact}}"
     [[ -z "${searxng}" && -n "${on_host[apps]:-}" ]] && break
-    [[ "${searxng}" =~ ^(mailto:[^[:space:]@]+@[^[:space:]@]+|https://[^[:space:]]+)$ ]] && break
-    echo "  mailto:<address> or https://<address>, as apps/.env.example says."
+    [[ "${searxng}" =~ ^(mailto:[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+|https://[^[:space:]]+)$ &&
+      "${searxng}" != *example.com* ]] && break
+    echo "  mailto:<address> or https://<address>, one of yours, as apps/.env.example says."
   done
   if in_list omada "${apps_profiles}"; then
     # The devices the host's firewall admits already, as the default.
@@ -504,9 +521,11 @@ if [[ " ${chosen[*]} " == *" apps "* ]]; then
       ok=1
       IFS=',' read -ra list <<<"${omada}"
       (( ${#list[@]} )) || ok=0
-      for d in "${list[@]}"; do lan_host "${d}" || ok=0; done
+      for d in "${list[@]}"; do
+        lan_host "${d}" && [[ "${d}" != "${pi_ip}" && "${d}" != "${addr[apps]}" ]] || ok=0
+      done
       (( ok )) && break
-      echo "  Addresses in LAN_SUBNET, ${lan}, comma-separated."
+      echo "  Addresses in LAN_SUBNET, ${lan}, comma-separated, and neither this Pi's nor the apps VM's."
     done
     omada="${omada//,/, }"
   fi
@@ -711,12 +730,14 @@ for vm in "${chosen[@]}"; do
     fail "${vm}" "this account's ssh held to its host key"
 done
 
-changed=0
+# There while .env names a VM the Pi has not been reloaded for, so that the
+# next run repeats a reload that failed. setup.sh removes it as one passes.
+RELOAD_DUE=.reload-due
 put_pi() {
   [[ "$(env_value "$1")" != "$2" ]] || return 0
+  : >"${RELOAD_DUE}"
   env_put .env "$1" "$2"
   echo "set $1 in .env"
-  changed=1
 }
 for vm in "${chosen[@]}"; do
   pending "${vm}" || continue
@@ -730,7 +751,7 @@ for vm in "${chosen[@]}"; do
     in_list "${addr[${vm}]}:7007|${vm}" "${agents}" || put_pi DOZZLE_REMOTE_AGENTS "${agents:+${agents},}${addr[${vm}]}:7007|${vm}"
   fi
 done
-if (( changed )); then
+if [[ -e "${RELOAD_DUE}" ]]; then
   printf '\n== the Pi: make reload, so it routes and answers the VMs before they install\n'
   if ! VM_INSTALL=1 ./scripts/setup.sh --reload; then
     for vm in "${chosen[@]}"; do pending "${vm}" && result["${vm}"]="the Pi's make reload, which says above what failed and how to finish it"; done
@@ -779,11 +800,13 @@ GEN
 }
 
 drive() {
-  local vm="$1"
+  local vm="$1" rc=0
   shift
   VM_NAME="${WHAT[${vm}]}" VM_SUDO_PASSWORD="${pass[${vm}]:-}" \
     VM_MULLVAD_ACCOUNT="$([[ "${vm}" != media ]] || printf '%s' "${mullvad}")" \
-    python3 -I scripts/vm-drive.py "${account}@${addr[${vm}]}" "${CHECKOUT}/${vm}" env FROM_PI=1 "$@"
+    python3 -I scripts/vm-drive.py "${account}@${addr[${vm}]}" "${CHECKOUT}/${vm}" env FROM_PI=1 "$@" || rc=$?
+  (( ! rc )) || inside+=("${vm}")
+  return "${rc}"
 }
 
 # Proxmox's firewall around the VM, printed by the VM directory's own
@@ -942,7 +965,10 @@ else
       echo "gateway-updates-summary.service failed: journalctl -u gateway-updates-summary.service says why." >&2
   fi
   printf '\n== the Pi: make smoke, which now checks the VMs as well\n'
-  sudo ./scripts/smoke.sh || { status=1; after+=("This Pi's make smoke failed, as it says above."); }
+  if ! sudo ./scripts/smoke.sh; then
+    (( status )) || status=3
+    after+=("This Pi's make smoke failed, as it says above. What only you can settle, the router's DNS and WG_HOST's record among it, fails it until it is done (docs/01-install.md, Post-install). Then sudo make smoke here.")
+  fi
 fi
 
 # What the VMs' monitors find was last said before the VMs were up.

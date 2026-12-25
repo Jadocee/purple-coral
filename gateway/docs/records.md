@@ -2092,24 +2092,12 @@ there.
 ### The LAN VMs made and installed from the Pi (2026-12-25)
 
 `tests/vm-install.sh` ran `make proxmox-vm` and the gateway setup's `vms` and
-`monitors` steps as an account of the Pi's in a Debian 13 container: 155 of 155.
-Earlier that day, before it asked for the backups' recipient, 145 of 145. Before
-the terminal showed a line in place of sudo's prompt
-and each run ended with a line for each VM, 116 of 116. Before a VM made before
-was asked whether Mullvad's account or Renovate's token had changed, 107 of 107,
-and before installs that did not finish were offered again, the dashboard's
-summary and the order of the driver's lines, 103 of 103. On 2026-12-24,
-without the sentence naming the operator's values, 102 of 102. Earlier that
-day, before the checkouts' fast-forward, the restart that did not come back and
-the missing token, 92 of 92, before and after setup gained its `accounts` step.
-Before the bridge, the disks' contents and the first boot's diagnosis, 68 of 68,
-and before builds that did not finish and hosts without KVM, 55 of 55.
-A stand-in Proxmox host answered root's SSH with stand-ins for `qm`, `pvesm`
-and `pve-firewall`. Four stand-in VMs answered the operator's, each an sshd in
-a mount namespace of its own offering ML-DSA-44 and Ed25519 host keys. The
-host's `proxmox-vm.sh` printed what the real script prints and made nothing.
-Each VM's `make setup` asked its questions through sudo, or sudo-rs on the
-personal VM.
+`monitors` steps as an account of the Pi's in a Debian 13 container: 163 of 163.
+A stand-in Proxmox host answered root's SSH with stand-ins for `qm`, `pvesm` and
+`pve-firewall`. Four stand-in VMs answered the operator's, each an sshd in a
+mount namespace of its own offering ML-DSA-44 and Ed25519 host keys. The host's
+`proxmox-vm.sh` printed what the real script prints and made nothing. Each VM's
+`make setup` asked its questions through sudo, or sudo-rs on the personal VM.
 
 - A host that could start no VM stopped the run before any question. It said
   why and that `make proxmox-host CHECK=1` passes once it can, and made
@@ -2211,15 +2199,20 @@ personal VM.
   and sent a byte at a time, showed one line in their place and were answered
   once whole. Quoted in other text, neither was answered, and the ordinary
   prompt showed instead. With no password given, and with the one given refused,
-  the prompt named the account and the VM and took what the operator typed.
-  Every other byte passed on as it came, a bracket at the end of the output
-  within a second. Against a closed port it showed ssh's own error and its 255.
-- The `vms` step: a dry run said what it would offer, off a terminal and with
-  no host it left the VMs, and a host taking no key of the account's was left
-  alone. With one that did, it ran the installer, and the real survey found
-  each VM made. A VM whose smoke timer was not yet enabled, as an install that
-  did not finish leaves it, was offered again and its steps taken again once
-  taken up. One whose guest agent was silent was named and left alone.
+  the prompt named the account and the VM and took what the operator typed. A
+  database's refused password, quoted by the command just after sudo took its
+  own, was not read as sudo's. Every other byte passed on as it came, a bracket
+  at the end of the output within a second. Against a closed port it showed
+  ssh's own error and its 255.
+- The `vms` step: a dry run said what it would offer, off a terminal and with no
+  host it left the VMs, and a host taking no key of the account's was left
+  alone. With one that did, it ran the installer, and the real survey found each
+  VM made. A VM whose smoke timer was not yet enabled, as an install that did
+  not finish leaves it, was offered again and its steps taken again once taken
+  up. One whose guest agent was silent was named and left alone. An installer
+  that ended with 3, every VM installed and the Pi's own smoke test failing,
+  passed the step and brought the setup to its closing list. One that ended with
+  1 failed it, naming `make proxmox-vm` alone.
 - The `monitors` step gave `uptime-kuma.sh` no VM while each was installed. With
   the media VM a build that did not finish, the apps VM not on the host and the
   personal VM's own setup not finished, it gave those three, and left out the
@@ -2227,6 +2220,11 @@ personal VM.
   gave none, and went on.
 - Each VM's own setup, stopped at preflight, named the Pi's `make proxmox-vm`
   where the Pi ran it, and its own command where it did not.
+- The Pi's reload failing before the Renovate VM's install stopped that VM with
+  nothing run on it. The next run repeated the reload, though `.env` no longer
+  changed, and the one after it did not. One run by hand settled it as well.
+- The media VM's last run, the Pi's `make smoke` failing: the VM was installed,
+  its first run named, and the script's exit was 3.
 - The host lost once the go-ahead was given: the run ended with a line for the
   VM it had not finished, and the command that goes on.
 - The first runs found five faults, each fixed. `tee /dev/stderr` could not open
@@ -2264,8 +2262,15 @@ personal VM.
   preflight. The Pi's smoke read the Renovate VM's tiles from the summary the
   reload had run, before the VM held the Pi's key. The driver's line came
   before the answer the VM echoed. Each is fixed as above.
-- Not run: a VM installed whole on the host (docs/gaps.md, item 56), or
-  Mullvad's own account.
+- The operator's next run took up the three VMs not installed, and each
+  `make setup` stopped again: the media VM's at its stack, for Jellystat's
+  Postgres and Ollama (media/docs/records.md), the apps VM's at `validate`,
+  which wanted the Omada devices of a profile that was off, and the personal
+  VM's there too, for a `BACKUP_AGE_RECIPIENT` nothing had asked for. The Pi's
+  `monitors` step, run before them, counted three of the media VM's as down.
+  Each is fixed, and `tests/install-env.sh` makes each VM's `.env` as an install
+  from the Pi leaves it and holds it to that VM's own checks.
+- Not run: a VM installed whole on the host (docs/gaps.md, item 56).
 
 ### The Proxmox pages (2026-11-07)
 

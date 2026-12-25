@@ -40,7 +40,9 @@ import tty
 KEEP = b"Type 'keep' within 120s to persist: "
 AFRESH = b"Logged in afresh over SSH? [y/N] "
 MULLVAD = b"Mullvad account number: "
-WRONG = re.compile(rb"Sorry, try again|incorrect password|[Aa]uthentication failed")
+# sudo's words for a wrong password, and sudo-rs's. Each begins with its name
+# but the first, as what follows an answer may quote a database's refusal.
+WRONG = re.compile(rb"Sorry, try again|sudo: .*(?:incorrect password|[Aa]uthentication failed)")
 QUIET = 0.15
 TAIL = 4096
 WINDOW = 400

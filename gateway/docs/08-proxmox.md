@@ -874,13 +874,18 @@ Uptime Kuma asks again each of the VMs' monitors that is not up, within a
 minute, and the run says how many are up and which are not.
 
 However the run went, it ends with a line for each VM taken. One installed has
-its address and MAC, for the router's reservation, the one step left by hand
-(docs/05-router.md §1). One that stopped has the step it stopped at and the
-command that goes on. The passwords each build showed come after. A step that
-fails stops its VM alone, but for those step 3 and step 4 name.
-`make proxmox-vm VM=<vm>` takes each step again, every one safe to repeat, and
-asks for the operator's password on a VM made before. `tests/vm-install.sh`
-runs it against a stand-in host and four stand-in VMs (records.md).
+its address and MAC, for the router's reservation, the one step of its install
+left by hand (docs/05-router.md §1), and where its first run is described. One
+that stopped has the step it stopped at, the command that goes on and, where its
+own scripts name one, how to reach it to run that. The passwords each build
+showed come after. The run exits 3 where every VM taken is installed and the
+Pi's own `make smoke` failed, as it does until what 01-install.md's Post-install
+leaves to you is done, and the setup's `vms` step then passes. A step that fails
+stops its VM alone, but for those step 3 and step 4 name. A reload of this Pi's
+that failed stops each, and the next run repeats it. `make proxmox-vm VM=<vm>`
+takes each step again, every one safe to repeat, and asks for the operator's
+password on a VM made before. `tests/vm-install.sh` runs it against a stand-in
+host and four stand-in VMs (records.md).
 
 **Making a LAN VM.** `scripts/proxmox-vm.sh` makes each of the four LAN VMs
 from nothing, and `make proxmox-vm` runs it for each VM it makes. Like

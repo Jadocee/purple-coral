@@ -28,9 +28,11 @@
 #      then offered, removed and made afresh, storage hdd made for it first
 #
 #   4. vm-drive.py alone, sudo's prompt cut at every byte, quoted in other
-#      text, refused and left to the operator
-#   5. setup.sh's vms step, its monitors step, which names the VMs not
-#      installed yet, and what each VM's own setup says once it stops
+#      text, refused and left to the operator, or taken where the command
+#      then quotes a refusal of its own
+#   5. setup.sh's vms step, with what it makes of how the installer ends, its
+#      monitors step, which names the VMs not installed yet, and what each
+#      VM's own setup says once it stops
 #   6. the apps VM made afresh on a host whose vmbr0 is not VLAN-aware, with
 #      storage hdd's disk holding ext4: wiped once wipe is typed, then the
 #      bridge and the pool made in one run of the host's script
@@ -42,9 +44,12 @@
 #   9. vmbr0 still not VLAN-aware after the host's run, so no VM is made
 #   10. the personal VM made, its restart not back, its passwords kept
 #   11. the Renovate VM made before, its .env holding no token
+#   11b. the Pi's reload failing before the Renovate VM's install, then
+#      repeated by the next run, though .env no longer changes
 #   12. the media VM made before, holding Mullvad's key, the account changed:
 #      a new key by its mullvad.sh --replace, the new number answered
-#   13. the media VM again, the account not changed: nothing asked of it
+#   13. the media VM again, the account not changed: nothing asked of it. The
+#      Pi's own smoke test fails, which leaves the VM installed
 #   14. the host lost part-way, so the run ends before its VM is finished
 #
 # Each case states what it expects, and the run exits 1 if any does not
@@ -367,8 +372,8 @@ case " $* " in
     esac ;;
 esac
 FAKE
-printf '#!/usr/bin/env bash\necho "setup $* VM_INSTALL=${VM_INSTALL:-}" >>/tmp/log/pi\n' >/tmp/src/gateway/scripts/setup.sh
-printf '#!/usr/bin/env bash\necho "smoke uid=$(id -u)" >>/tmp/log/pi\n' >/tmp/src/gateway/scripts/smoke.sh
+printf '#!/usr/bin/env bash\necho "setup $* VM_INSTALL=${VM_INSTALL:-}" >>/tmp/log/pi\n[[ ! -e /tmp/log/pi-reload-fails ]] || exit 1\nrm -f .reload-due\n' >/tmp/src/gateway/scripts/setup.sh
+printf '#!/usr/bin/env bash\necho "smoke uid=$(id -u)" >>/tmp/log/pi\n[[ ! -e /tmp/log/smoke-fails ]]\n' >/tmp/src/gateway/scripts/smoke.sh
 cat >/tmp/src/gateway/scripts/uptime-kuma.sh <<'FAKE'
 #!/usr/bin/env bash
 echo "monitors uid=$(id -u)$(printf ' [%s]' "$@")" >>/tmp/log/pi
@@ -626,7 +631,7 @@ expect "... and what its monitors find, every VM they watch installed" bash -c '
   "$2" == *"== the Pi: what Uptime Kuma finds on the VMs now, within a minute"$'"'"'\n'"'"'"Media: 17 of 17 monitors up"* ]]' _ "$(log pi)" "${out}"
 expect "the run ends with the reservation it leaves, with the VM's MAC, and the build's passwords" test "$(ending)" = \
 "== the VMs, and what is next for each
-The media VM, VM 108, is installed at 192.0.2.22. Reserve that address for BC:24:11:00:01:6C on the router (docs/05-router.md §1).
+The media VM, VM 108, is installed at 192.0.2.22. Reserve that address for BC:24:11:00:01:6C on the router (docs/05-router.md §1). Then its first run: ../media/docs/02-install.md, section 4.
 
 Each VM's passwords, as its build showed them. Keep them in the password manager:
   the media VM, VM 108: op's, for sudo: op-sudo-pw
@@ -693,16 +698,22 @@ The Renovate VM's address \[192\.0\.2\.24\]: $
 is the media VM's already\..*address \[192\.0\.2\.24\]: $
 192.0.2.300
 is no address in LAN_SUBNET, 192\.0\.2\.0/24\..*address \[192\.0\.2\.24\]: $
+192.0.2.230
+is in ADMIN_SUBNET, 192\.0\.2\.224/28,.*address \[192\.0\.2\.24\]: $
 
 The personal VM's address \[192\.0\.2\.23\]: $
 
 SearXNG's contact for Wikimedia, mailto:<address> or an https:// address: $
 mailto:
 as apps/\.env\.example says\..*SearXNG's contact.*: $
+mailto:ops@localhost
+as apps/\.env\.example says\..*SearXNG's contact.*: $
 mailto:ops@home.fixture.test
 The Omada devices' addresses, comma-separated: $
 198.51.100.7
-Addresses in LAN_SUBNET, 192\.0\.2\.0/24, comma-separated\..*comma-separated: $
+Addresses in LAN_SUBNET, 192\.0\.2\.0/24, comma-separated, and neither.*comma-separated: $
+192.0.2.4,192.0.2.21
+Addresses in LAN_SUBNET, 192\.0\.2\.0/24, comma-separated, and neither.*comma-separated: $
 192.0.2.4,192.0.2.5
 GitHub token, github_pat_ and the rest: $
 nope
@@ -753,8 +764,9 @@ expect "... its monitors asked all the same, told the Renovate VM is not install
   "monitors uid=0 [--look] [--not-installed] [renovate]"
 expect "the run ends with a line for each VM, saying what is next for it" bash -c '[[ "$1" == "$2"* ]]' _ "$(ending)" \
 "== the VMs, and what is next for each
-The apps VM, VM 109, is installed at 192.0.2.21. Reserve that address for BC:24:11:00:01:6D on the router (docs/05-router.md §1).
+The apps VM, VM 109, is installed at 192.0.2.21. Reserve that address for BC:24:11:00:01:6D on the router (docs/05-router.md §1). Then its first run: ../apps/docs/02-install.md, section 4.
 The Renovate VM stopped at make setup, which says above what failed. Once that is put right, make proxmox-vm VM=renovate on this Pi takes its steps again.
+  To run a command it names there: ssh op@192.0.2.24, then cd /opt/selfhost/renovate.
 The personal VM stopped at Proxmox's firewall around it. Once that is put right, make proxmox-vm VM=personal on this Pi takes its steps again.
 This Pi's make smoke was left out. It runs once every VM taken is installed.
 "
@@ -904,6 +916,9 @@ def case(name, marker):
         said = b"[vm-drive] sudo refused the password given, so it is yours to type.\r\n"
         return ([asks, None, wrong + b"\n", asks, None, asks, None],
                 ANSWERED + b"got pw\r\n" + wrong + b"\r\n" + said + ORDINARY + b"\r\ngot typed 1\r\n" + ORDINARY + b"\r\ngot typed 2\r\n")
+    if kind == "report":
+        said = b"FATAL:  password authentication failed for user app\n"
+        return [asks, None, said, asks, None], ANSWERED + b"got pw\r\n" + said.replace(b"\n", b"\r\n") + ANSWERED + b"got pw\r\n"
     if kind == "other":
         return ["raw"] + [x for text in ODD for x in (text, GAP)] + [b"end"], b"".join(ODD) + b"end"
     return [b"wait [", 2.0, b"==>]\n"], b"wait [==>]\r\n"
@@ -971,7 +986,7 @@ install -d -m 0755 /usr/local/lib/relay
 printf '#!/bin/sh\nfor last; do :; done\nexec sh -c "$last"\n' >/usr/local/lib/relay/ssh
 chmod 0755 /usr/local/lib/relay/ssh
 declare -A relay=()
-for case in cut:sudo cut:sudo-rs bytes:sudo bytes:sudo-rs quoted:sudo quoted:sudo-rs typed:sudo typed:sudo-rs refused:sudo refused:sudo-rs other lone; do
+for case in cut:sudo cut:sudo-rs bytes:sudo bytes:sudo-rs quoted:sudo quoted:sudo-rs typed:sudo typed:sudo-rs refused:sudo refused:sudo-rs report:sudo report:sudo-rs other lone; do
   as_op python3 -I /usr/local/lib/relay.py "${case}" >"/tmp/relay-${case}" 2>&1 &
   relay["${case}"]=$!
 done
@@ -986,6 +1001,7 @@ expect "... and byte by byte" relayed bytes:sudo bytes:sudo-rs
 expect "quoted in other text, or another prompt altogether: never answered, and the nonce never shown" relayed quoted:sudo quoted:sudo-rs
 expect "no password given: an ordinary prompt with the account and the VM, and what the operator types passed on" relayed typed:sudo typed:sudo-rs
 expect "the one given refused: said, then the same, each time sudo asks" relayed refused:sudo refused:sudo-rs
+expect "... but not by a command that quotes a database's refusal just after it" relayed report:sudo report:sudo-rs
 expect "every other byte passed on as it came" relayed other
 expect "... a bracket at the end of the output too, within a second" relayed lone
 out="$(as_op python3 -I "${PC}/gateway/scripts/vm-drive.py" op@192.0.2.98 /opt/selfhost/media true 2>&1)"; rc=$?
@@ -1039,6 +1055,28 @@ expect "... an install that did not finish offered again, its steps taken again 
 expect "... the personal VM's own BACKUP_AGE_RECIPIENT enough where the Pi has none" lacks "${out}" "Which? [0]"
 expect "... a VM whose guest agent is silent named, and left alone" has "${out}" \
   "The Renovate VM is on the host, as VM 111, and its guest agent did not answer, so whether it was installed is not known: make proxmox-vm VM=renovate takes its steps again."
+# What the step makes of how the installer ends, by a stand-in for it.
+mv /tmp/real/gateway/scripts/vm-install.sh /tmp/vm-install.sh
+ends() {
+  printf '#!/usr/bin/env bash\necho "what the installer said"\nexit %s\n' "$1" >/tmp/real/gateway/scripts/vm-install.sh
+  chmod 0755 /tmp/real/gateway/scripts/vm-install.sh
+  : >/tmp/steps
+  python3 -I /usr/local/lib/answer.py /tmp/steps /tmp/transcript op bash -c 'cd /tmp/real/gateway && ./scripts/setup.sh --from vms'
+  rc=$?
+  out="$(tr -d '\r' </tmp/transcript)"
+}
+ends 3
+expect "every VM taken installed and the Pi's smoke alone failing passes the step, with what is left listed" bash -c '[[ "$1" == 0 &&
+  "$2" == *"what the installer said"*"Setup complete."*"What is not automated"* ]]' _ "${rc}" "${out}"
+ends 1
+expect "... and a VM that stopped fails it, with the one command that goes on" bash -c '[[ "$1" == 1 &&
+  "$2" == *"what the installer said"*"make proxmox-vm goes on with them."* && "$2" != *"--from vms"* && "$2" != *"Setup complete."* ]]' _ "${rc}" "${out}"
+mv /tmp/vm-install.sh /tmp/real/gateway/scripts/vm-install.sh
+# From the reload's last step, which does nothing with no aliases to keep.
+as_op touch /tmp/real/gateway/.reload-due
+out="$(cd /tmp/real/gateway && as_op ./scripts/setup.sh --reload --from email 2>&1)"; rc=$?
+expect "a reload run by hand takes away the one the installer owes" bash -c '[[ "$1" == 0 && "$2" == *"Reload complete."* ]] &&
+  test ! -e /tmp/real/gateway/.reload-due' _ "${rc}" "${out}"
 # The monitors step, which asks the host which VMs are not installed yet: the
 # media VM its build unfinished, the apps VM not on the host, the personal
 # VM's own setup not finished and the Renovate VM's guest agent silent.
@@ -1311,6 +1349,38 @@ expect "... its checkout, ahead of the Pi's, left there and said" bash -c '[[ "$
 expect "... the token typed written to its .env" line_is /vm/renovate/renovate/.env RENOVATE_TOKEN github_pat_NEWTOKEN456
 expect "... the VM's .env read through the guest agent" grep -qxF 'guest exec 111 --timeout 60 -- grep -Eq ^RENOVATE_TOKEN=(github_pat_|ghp_)[A-Za-z0-9_-]{8,}$ /opt/selfhost/renovate/.env' "${L}/qm"
 
+# --- 11b. a reload that failed ------------------------------------------------------
+section "11b. the Pi's reload failing, then repeated by the next run"
+as_op sed -i 's/^RENOVATE_HOST_KEY=.*$/RENOVATE_HOST_KEY=/' "${PC}/gateway/.env"
+renovate_again() {
+  pi_run "VM=renovate" <<'STEPS'
+account on the VMs \[op\]: $
+
+The Renovate VM's address \[192\.0\.2\.24\]: $
+
+Has it changed\? \[y/N\] $
+
+op's password on the Renovate VM, which its build showed, or Enter to type it at each sudo: $
+op-sudo-pw
+Go ahead\?.*\[Y/n\] $
+y
+STEPS
+}
+reloads() { log pi | grep -c '^setup --reload'; }
+before="$(reloads)" setups="$(grep -c '^prompt=' "${L}/vm-renovate")"
+touch "${L}/pi-reload-fails"
+renovate_again
+expect "the run fails" test "${rc}" = 2
+expect "... the Renovate VM stopped at the reload, nothing run on it" bash -c '[[
+  "$1" == *"The Renovate VM stopped at the Pi'"'"'s make reload, which says above what failed and how to finish it."* &&
+  "$1" != *"To run a command it names there"* && "$2" == "$3" ]]' _ "$(ending)" "$(grep -c '^prompt=' "${L}/vm-renovate")" "${setups}"
+rm -f "${L}/pi-reload-fails"
+renovate_again
+expect "the next run passes, the Pi reloaded though .env no longer changed" bash -c '[[ "$1" == 0 && "$2" != *"set RENOVATE_HOST_KEY in .env"* && "$3" == "$4" ]]' \
+  _ "${rc}" "${out}" "$(reloads)" "$(( before + 2 ))"
+renovate_again
+expect "... and the one after it owes none" test "$(reloads)" = "$(( before + 2 ))"
+
 # --- 12. Mullvad's account changed --------------------------------------------------
 section "12. the media VM made before, holding Mullvad's key, the account changed"
 # Its checkout holds a commit of its own, which the Pi's lacks.
@@ -1348,7 +1418,8 @@ expect "... before its setup, which asked no number, the key held" bash -c 'r="$
 expect "... and the number shown nowhere" bash -c '[[ "$1" != *9876543210987654* && "$1" != *"9876 5432"* ]]' _ "${out}"
 
 # --- 13. Mullvad's account as it was ------------------------------------------------
-section "13. the media VM again, the account not changed"
+section "13. the media VM again, the account not changed, and the Pi's own smoke failing"
+touch /tmp/log/smoke-fails
 pi_run "VM=media" <<'STEPS'
 account on the VMs \[op\]: $
 
@@ -1361,8 +1432,10 @@ op-sudo-pw
 Go ahead\? Each VM takes 20 minutes to an hour, and nothing more is asked\. \[Y/n\] $
 y
 STEPS
+rm /tmp/log/smoke-fails
 v="$(log vm-media)"
-expect "the run passes" test "${rc}" = 0
+expect "the run exits 3, its VM installed and the Pi's smoke said to fail until what is left is done" bash -c '[[ "$1" == 2 &&
+  "$2" == *"The media VM, VM 108, is installed at 192.0.2.22."*"This Pi'"'"'s make smoke failed, as it says above. What only you can settle"*"proxmox-vm] Error 3" ]]' _ "${rc}" "${out}"
 expect "... no number asked, no new key" bash -c '[[ "$1" != *"account number"* && "$1" != *"account'"'"'s number"* && "$1" != *"with a new key"* &&
   "$(grep -c "^mullvad.sh" <<<"$2")" == 1 && "$(grep -c "^mullvad=" <<<"$2")" == 1 ]]' _ "${out}" "${v}"
 

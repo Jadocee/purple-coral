@@ -4,5 +4,6 @@ vms/*/.env
 *.tmp
 acme.json
 /standby-adguard.crt
+/.reload-due
 config/rendered/**
 !config/rendered/**/.gitkeep

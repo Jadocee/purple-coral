@@ -1360,7 +1360,7 @@ step_proxmox() {
 # what only the operator knows, and which VMs it wants. make proxmox-vm runs
 # the same later (docs/08-proxmox.md §10).
 step_vms() {
-  local host
+  local host rc=0
   host="$(env_value PROXMOX_HOST)"
   if [[ -z "${host}" ]]; then
     skip "PROXMOX_HOST is empty, so the VMs wait for the host. make proxmox-vm makes them once it is set up (docs/08-proxmox.md §10)"
@@ -1378,7 +1378,11 @@ step_vms() {
     skip "root@${host} takes no key of this account's yet. make proxmox-host, then make proxmox-vm (docs/08-proxmox.md §10)"
     return 0
   fi
-  ./scripts/vm-install.sh
+  # Exit 3 says that each VM taken is installed and that this Pi's own smoke
+  # test failed, as it does until what is listed at the end here is done.
+  ./scripts/vm-install.sh || rc=$?
+  [[ ${rc} -ne 3 ]] || rc=0
+  return "${rc}"
 }
 
 # --- driver -----------------------------------------------------------------
@@ -1419,13 +1423,21 @@ for entry in "${SELECTED[@]}"; do
   fi
   if [[ ${rc} -ne 0 ]]; then
     progress_fail "stopped at ${name}"
-    echo "Step '${name}' failed (exit ${rc}). Fix it, then resume with:" >&2
-    echo "  $(resume_at "${name}")" >&2
+    if [[ "${name}" == vms ]]; then
+      echo "This Pi's own steps are done. The lines above say what each VM still needs, and make proxmox-vm goes on with them." >&2
+      echo "What is left to do by hand for this Pi is in docs/01-install.md, Post-install." >&2
+    else
+      echo "Step '${name}' failed (exit ${rc}). Fix it, then resume with:" >&2
+      echo "  $(resume_at "${name}")" >&2
+    fi
     status=1
     break
   fi
 done
 [[ ${status} -eq 0 ]] && progress_end "done"
+
+# The reload scripts/vm-install.sh owes the VMs, where one of its own failed.
+[[ ${status} -ne 0 || ${RELOAD} -eq 0 || ${DRY_RUN} -eq 1 ]] || rm -f .reload-due
 
 # With VM_INSTALL=1 scripts/vm-install.sh runs this. It gives the VMs their
 # values itself, and says as it ends what is left by hand.
