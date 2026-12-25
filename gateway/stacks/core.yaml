@@ -218,6 +218,9 @@ services:
       config-render:
         condition: service_completed_successfully
     user: "65534:65534"
+    # httpd takes no signal as a container's first process, so without an init
+    # each stop waits out its ten seconds and kills it.
+    init: true
     command: ["sh", "-c", "echo '.txt:text/plain; charset=utf-8' > /tmp/httpd.conf && exec httpd -f -v -p 8080 -h /www -c /tmp/httpd.conf"]
     volumes:
       - ../config/rendered/security-txt:/www/.well-known:ro
@@ -248,12 +251,14 @@ services:
   # the host its magic packet from there: nothing here reaches the LAN. It
   # reads Traefik's request counts, never its access log, for when a guest
   # last had a request. busybox's httpd as nobody, on a read-only root with
-  # no capabilities, as security.txt's. Its environment holds the hours alone.
+  # no capabilities, under an init, as security.txt's. Its environment holds the
+  # hours alone.
   waker:
     image: docker.io/library/busybox:1.38.0-musl@sha256:d08c8fa1bd2ff48a2e28bab531d5076edf66eed42730a526557206210ebe529c
     container_name: gw-waker
     restart: unless-stopped
     user: "65534:65534"
+    init: true
     command: ["httpd", "-f", "-p", "8080", "-h", "/www"]
     environment:
       TZ: ${TZ}

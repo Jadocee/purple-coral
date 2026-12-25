@@ -108,13 +108,14 @@ services:
   # here, and to AdGuard whenever this lacks one or does not answer
   # (config/templates/traefik/dynamic/adguard.yaml.tmpl). busybox's httpd as
   # nobody, on a read-only root with no capability, from the mounted
-  # directory alone, as security-txt. Its one write, to its tmpfs at each
-  # start, maps .css to text/css.
+  # directory alone, under an init, as security-txt. Its one write, to its
+  # tmpfs at each start, maps .css to text/css.
   adguard-theme:
     image: docker.io/library/busybox:1.38.0-musl@sha256:d08c8fa1bd2ff48a2e28bab531d5076edf66eed42730a526557206210ebe529c
     container_name: gw-adguard-theme
     restart: unless-stopped
     user: "65534:65534"
+    init: true
     command: ["sh", "-c", "echo '.css:text/css; charset=utf-8' > /tmp/httpd.conf && exec httpd -f -v -p 8080 -h /www -c /tmp/httpd.conf"]
     volumes:
       - type: bind
