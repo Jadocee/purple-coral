@@ -2585,6 +2585,10 @@ exited 1 in 42 seconds and changed nothing.
 - **Tokens.** One of a member's that never expired, and two of `akadmin`'s, one
   of which did. A member's with an expiry was not named, nor were the
   outpost's own.
+- **The converge after it** put the second factor's stage back as well, left the
+  permission check, the redirect stage and the policy for a person, named them
+  again and exited 1. The command it prints removed the permission check. With
+  the rest put right by hand, `--check` named `akadmin` alone and exited 3.
 
 ### Each failed sign-in counted (2026-12-25)
 
