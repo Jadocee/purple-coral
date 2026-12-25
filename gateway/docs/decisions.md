@@ -3391,11 +3391,13 @@ configuration warnings and expressions that raised.
 Upstream's own rules for the rest name their group by `group`, which Authentik
 renamed `destination_group`, so they tell no one. The transport is its own,
 since the blueprint that makes upstream's applies Authentik's bootstrap
-blueprint first. Nothing is mailed: there is no mail server here, and
-`ALERT_URL`'s service should not hold members' names and addresses.
+blueprint first. Nothing is mailed: Cloudflare's relay is there for password
+resets alone, and neither it nor `ALERT_URL`'s service should hold members'
+names and addresses.
 
-**What a naive change would break.** Upstream's rules alone tell nobody. Mail
-would need a server and an account the household has not chosen.
+**What a naive change would break.** Upstream's rules alone tell nobody. Mailed,
+each would hand a member's name and address to the relay and to every
+administrator's mailbox.
 
 ### Impersonation is off (2026-12-03)
 

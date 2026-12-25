@@ -6,8 +6,9 @@
 # field Authentik renamed destination_group (events migration 0010), so on an
 # install made since they tell nobody (observed at 2026.11.0). These are the
 # gateway's own, which an upgrade's apply of upstream's leaves alone. Shown
-# in Authentik alone: it has no mail server here, and ALERT_URL's service is
-# no place for the names and addresses these carry (scripts/alert.sh).
+# in Authentik alone: Cloudflare's relay is for password resets, and neither
+# it nor ALERT_URL's service is a place for the names and addresses these
+# carry (scripts/alert.sh).
 #
 # The group is access.yaml's, found rather than declared, as that file owns
 # its attributes. Where the worker's own first pass applies this file first,

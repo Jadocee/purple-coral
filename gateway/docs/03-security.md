@@ -840,8 +840,10 @@ styles they had.
 **The name beyond the pages.** The brand's title is also the issuer an
 authenticator app shows beside a code and the name a passkey is saved under.
 Each set up before the brand was named PurpleCoral keeps the name it was saved
-with, and still works. Authentik's mail would carry its own logo, which its
-template names by path (`stages/email/utils.py`), but no flow here sends mail.
+with, and still works. A password reset, the one mail Authentik sends here, says
+authentik where the pages say PurpleCoral, with Authentik's logo above it: both
+are in its templates (`stages/email/templates/email/`), which no brand setting
+reaches.
 
 A browser asking for less transparency gets opaque cards. One asking for more
 contrast gets firmer edges and plain titles and icons, and one asking for less
@@ -937,8 +939,9 @@ suspicious request such as a revoked token used again, a configuration error or
 warning and an expression that raised in a policy or a property mapping.
 Upstream's own rules for errors name their group by `group`, a field Authentik
 has since renamed `destination_group`, so they tell no one (observed at
-2026.11.0). Nothing is mailed: the gateway has no mail server, and the names and
-addresses these carry are no business of `ALERT_URL`'s service.
+2026.11.0). Nothing is mailed: Cloudflare's relay is for password resets alone,
+and the names and addresses these carry are no business of its, nor of
+`ALERT_URL`'s service.
 
 **No administrator acts as another member.** Impersonation is off, and would ask
 a reason were it turned back on. These are Authentik's own settings, under
