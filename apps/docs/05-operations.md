@@ -227,9 +227,9 @@ backup, never a log line, as the logs hold addresses, the pages watched and
 the names of files converted. A unit that never started is reported as one,
 with how its start job ended and each unit it needs that is not active, as
 media/docs/05-operations.md, Alerts, describes. An answer from
-`ALERT_URL` other than 2xx counts as not delivered. One failed push alerts at
-once: the gateway's alert waits for a second night, this one does not. The
-next night's push sends what the failed one left.
+`ALERT_URL` other than 2xx counts as not delivered. A failed push is reported
+from its second night in a row: one night is most often a blip in the home's
+upstream, and the next night's push sends what it left.
 
 `apps-health.timer` runs `../tools/host-health.sh` every five minutes. It
 checks each filesystem's space and inodes against `HEALTH_DISK_PCT`, which

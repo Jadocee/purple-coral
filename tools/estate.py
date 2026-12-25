@@ -21,10 +21,11 @@
                                       semicolon or a spaced dash in a
                                       comment, a docstring or a message
     tools/estate.py parity            fail a file kept in several directories
-                                      whose copies no longer match, a host's
-                                      input chain that does not end as every
-                                      other's, or a .env.example whose DOMAIN
-                                      is not example.com
+                                      whose copies no longer match, a link to
+                                      a script in tools/ that is not one, a
+                                      host's input chain that does not end as
+                                      every other's, or a .env.example whose
+                                      DOMAIN is not example.com
     tools/estate.py postgres          fail a Postgres that does not start
                                       through start.sh with its share of the
                                       host's memory, or whose health is not
@@ -791,10 +792,13 @@ def code_typography():
 
 
 # Each VM keeps its own copy, so a VM's directory stands alone, and the copies
-# are one file: a change to one is a change to all three. Likewise the start
-# script of every Postgres, in each directory that runs one.
-PARITY = [("scripts/proxmox-firewall.sh", ("apps", "media", "personal")),
-          ("config/static/postgres/start.sh", ("gateway", "media", "personal"))]
+# are one file: a change to one is a change to all three.
+PARITY = [("scripts/proxmox-firewall.sh", ("apps", "media", "personal"))]
+# A script a container mounts alone cannot source one in tools/, which it does
+# not see, so each directory's is a link to it, and a unit's mount follows it.
+LINKS = {"tools/render-pi.sh": ("scripts/render.sh", ("gateway", "standby")),
+         "tools/render-vm.sh": ("scripts/render.sh", ("media", "apps", "personal", "renovate")),
+         "tools/postgres-start.sh": ("config/static/postgres/start.sh", ("gateway", "media", "personal"))}
 # The kernel's settings: every host but the Proxmox host installs the file
 # from its checkout, and the Proxmox host's script, which travels over SSH
 # alone, carries it in its kernel_text.
@@ -833,6 +837,12 @@ def cmd_parity():
             found += 1
             report("error", "%s/%s" % (apart[0], rel), 1, "differs from %s/%s, and the copies are one file: "
                    "make the same change in each" % (dirs[0], rel))
+    for target, (rel, dirs) in LINKS.items():
+        for d in dirs:
+            link = ROOT / d / rel
+            if not link.is_symlink() or link.resolve() != (ROOT / target).resolve():
+                found += 1
+                report("error", "%s/%s" % (d, rel), 1, "is not a link to %s, the one file every host's is" % target)
     want = (ROOT / KERNEL_FILE).read_text(encoding="utf-8")
     script = (ROOT / KERNEL_COPY).read_text(encoding="utf-8")
     m = re.search(r"^kernel_text\(\) \{\n  cat <<'KERNEL'\n(.*?)^KERNEL\n\}$", script, re.M | re.S)
@@ -886,19 +896,19 @@ def cmd_parity():
                 report("error", rel, n, "DOMAIN is not example.com, so validate.sh passes a copy nobody has filled in, "
                        "and a household's own name would be public here")
     if not found:
-        print("OK    %d files kept in several directories, every copy alike, %s's copy of %s, %s alike in "
-              "each script that carries %s, the %d hosts' input chains ending alike and each example's DOMAIN "
-              "example.com"
-              % (len(PARITY), KERNEL_COPY, KERNEL_FILE,
-                 "1 function" if len(FUNCTIONS) == 1 else "%d functions" % len(FUNCTIONS),
+        print("OK    %d %s kept in several directories, every copy alike, %d links to a script in tools/, %s's copy "
+              "of %s, %s alike in each script that carries %s, the %d hosts' input chains ending alike and each "
+              "example's DOMAIN example.com"
+              % (len(PARITY), "file" if len(PARITY) == 1 else "files", sum(len(dirs) for _, dirs in LINKS.values()),
+                 KERNEL_COPY, KERNEL_FILE, "1 function" if len(FUNCTIONS) == 1 else "%d functions" % len(FUNCTIONS),
                  "it" if len(FUNCTIONS) == 1 else "them", len(DIRS)))
 
-# Every Postgres starts through its directory's copy of start.sh, which
-# refuses an empty cluster beside an older major's, serves one only once it is
-# finished and sizes the server to its host (config/static/postgres/start.sh).
-# Each names its share of the host's memory, and a host's shares together leave
-# the most of it to the rest. Its health check asks over TCP, which the image's
-# temporary server never listens on.
+# Every Postgres starts through its directory's config/static/postgres/start.sh,
+# a link to tools/postgres-start.sh, which refuses an empty cluster beside an
+# older major's, serves one only once it is finished and sizes the server to its
+# host. Each names its share of the host's memory, and a host's shares together
+# leave the most of it to the rest. Its health check asks over TCP, which the
+# image's temporary server never listens on.
 POSTGRES_IMAGE = "docker.io/library/postgres:"
 POSTGRES_START = "config/static/postgres/start.sh"
 POSTGRES_ENTRY = ["/bin/sh", "/estate/start.sh"]
@@ -1305,6 +1315,9 @@ OWN_ZONE = {"renovate": ("${RENOVATE_RUN_AT}", "${RENOVATE_SCAN_AT}")}
 # Each script a unit runs is started by systemd itself, which needs it
 # executable: one committed without the bit fails every run as 203/EXEC.
 STARTED = re.compile(r'\$\{ROOT\}/(scripts/[\w.-]+\.sh)\b|\$\(cd "\$\{ROOT\}/\.\." && pwd\)/(tools/[\w.-]+\.sh)\b')
+# What the VMs' schedule.sh write their units with, which names the scripts of
+# tools/ their units run.
+SCHEDULE_LIB = "tools/schedule-vm.sh"
 
 
 def cmd_schedules():
@@ -1331,6 +1344,12 @@ def cmd_schedules():
                 if not value.endswith(" ${TZ}") and value not in OWN_ZONE.get(d, ()):
                     report("error", rel, n, "OnCalendar=%s names no zone, so it runs in the host's own, which "
                            "nothing here sets: end it with ${TZ}" % value)
+    for m in re.finditer(r"^[^#\n]*\$\{STACK_TOOLS\}/([\w.-]+\.sh) \$\{ROOT\}", (ROOT / SCHEDULE_LIB).read_text(
+            encoding="utf-8"), re.M):
+        scripts.add("tools/" + m.group(1))
+        if not os.access(ROOT / "tools" / m.group(1), os.X_OK):
+            report("error", SCHEDULE_LIB, 1, "a unit runs tools/%s, which is missing or not executable, so systemd "
+                   "cannot start it" % m.group(1))
     if not count:
         report("error", "gateway/scripts/schedule.sh", 1, "no OnCalendar= in any schedule.sh: the pattern this "
                "check reads has changed")
@@ -1344,10 +1363,29 @@ def cmd_schedules():
 # needs the namespaces, devices and new privileges it takes away. Each unit a
 # schedule.sh writes with ${SANDBOX} is read for its Exec lines, and each
 # script one runs for a call to Podman. A script reached only through a
-# library it sources is not read.
+# library it sources is not read. A VM's writes them by calling SCHEDULE_LIB:
+# a service handed ${SANDBOX} runs its third argument, and SANDBOX_CALLS says
+# what the units the library gives the sandbox itself run, an argument's
+# place or the script.
 SANDBOX_CONF = "tools/unit-sandbox.conf"
 HEREDOC = re.compile(r"<<\s*'?(\w+)'?\n(.*?)\n\1\n", re.S)
 RUNS_PODMAN = re.compile(r"\bpodman\b|\bpm\b|stack\.sh|\$\{KUMAPUSH\}")
+SANDBOX_CALLS = {"schedule_begin": (1,), "offbox_timers": (1, "${STACK_TOOLS}/offbox-verify.sh")}
+SCHEDULE_CALL = re.compile(r"^ *(service|%s) (?:.*\\\n)*.*$" % "|".join(SANDBOX_CALLS), re.M)
+
+
+def sandbox_units(text):
+    """Each unit with the sandbox a schedule.sh writes: where, whether the
+    script has read SANDBOX_CONF by then, and what the unit runs."""
+    for m in HEREDOC.finditer(text):
+        if "${SANDBOX}" in m.group(2):
+            yield m.start(), "SANDBOX=" in text[:m.start()], [
+                x for x in m.group(2).split("\n") if x.startswith("Exec") or x == "${KUMAPUSH}"]
+    for m in SCHEDULE_CALL.finditer(text):
+        words = shlex.split(m.group(0).replace("\\\n", " "))
+        runs = SANDBOX_CALLS.get(words[0], (3,) if "${SANDBOX}" in words else ())
+        for script in runs:
+            yield m.start(), True, ["ExecStart=" + (words[script] if isinstance(script, int) else script)]
 
 
 def sandboxed():
@@ -1360,26 +1398,28 @@ def sandboxed():
         if line and not line.startswith("#") and not re.fullmatch(r"[A-Z][A-Za-z]+=\S.*", line):
             report("error", SANDBOX_CONF, n, "%r is not a directive: schedule.sh writes every line but comments "
                    "and blank ones into a unit" % line)
+    given = re.findall(r"^[^#\n]*\$\{SANDBOX\}", (ROOT / SCHEDULE_LIB).read_text(encoding="utf-8"), re.M)
+    if len(given) != sum(len(runs) for runs in SANDBOX_CALLS.values()):
+        report("error", SCHEDULE_LIB, 1, "it writes ${SANDBOX} into %d units, not the ones SANDBOX_CALLS in "
+               "tools/estate.py lists: name there what each runs" % len(given))
     for d in DIRS:
         rel = "%s/scripts/schedule.sh" % d
         path = ROOT / rel
         if not path.is_file():
             continue
         text = path.read_text(encoding="utf-8")
-        for m in HEREDOC.finditer(text):
-            if "${SANDBOX}" not in m.group(2):
-                continue
+        for start, read, execs in sandbox_units(text):
             units += 1
-            line = text.count("\n", 0, m.start()) + 1
-            if "SANDBOX=" not in text[:m.start()]:
+            line = text.count("\n", 0, start) + 1
+            if not read:
                 report("error", rel, line, "a unit names ${SANDBOX} before the script reads %s" % SANDBOX_CONF)
-            for exec_line in (x for x in m.group(2).split("\n") if x.startswith("Exec") or x == "${KUMAPUSH}"):
+            for exec_line in execs:
                 if RUNS_PODMAN.search(exec_line):
                     report("error", rel, line, "a unit with the sandbox runs Podman in %s, which the sandbox "
                            "stops: take ${SANDBOX} out of it" % exec_line)
                     continue
                 cmd = exec_line.split("=", 1)[-1].lstrip("-").split()[0] if "=" in exec_line else ""
-                script = re.sub(r'^(\$\{tools\}|\$\(cd "\$\{ROOT\}/\.\." && pwd\)/tools)/', "tools/", cmd)
+                script = re.sub(r'^(\$\{(?:STACK_TOOLS|tools)\}|\$\(cd "\$\{ROOT\}/\.\." && pwd\)/tools)/', "tools/", cmd)
                 script = re.sub(r"^\$\{ROOT\}/", d + "/", script)
                 if script.startswith(("tools/", d + "/")) and (ROOT / script).is_file():
                     code = [x for x in (ROOT / script).read_text(encoding="utf-8").split("\n")

@@ -123,14 +123,15 @@ body="$(printf '%s failed on standby %s\nresult: %s (exit %s)\nfailures in a row
   "${meaning}" "${since}" "${UNIT}")"
 
 # The URL goes in on stdin rather than argv: a topic or token in a URL is
-# readable from /proc/<pid>/cmdline by any local user while curl runs.
-if printf 'url = "%s"\n' "${ALERT_URL}" |
-   curl -K - --silent --show-error --fail \
-        --max-time 20 --retry 3 --retry-connrefused \
-        -H "Title: standby: ${UNIT} failed" \
-        -H "Priority: ${priority}" \
-        -H "Tags: warning" \
-        -d "${body}" >/dev/null; then
+# readable from /proc/<pid>/cmdline by any local user while curl runs. Only a
+# 2xx is a delivery: --fail lets a redirect pass, which nothing here follows.
+if code="$(printf 'url = "%s"\n' "${ALERT_URL}" |
+  curl -K - --silent --show-error --fail -o /dev/null -w '%{http_code}' \
+       --max-time 20 --retry 3 --retry-connrefused \
+       -H "Title: standby: ${UNIT} failed" \
+       -H "Priority: ${priority}" \
+       -H "Tags: warning" \
+       -d "${body}")" && [[ "${code}" == 2?? ]]; then
   echo "${now}" > "${sent}" 2>/dev/null || true
   # Only once it is delivered: a failed send leaves it for the next run.
   [[ -n "${restart_marker}" ]] && rm -f "${restart_marker}"
@@ -141,6 +142,6 @@ else
   # state, so `systemctl list-units --failed 'standby-*'` shows the alert path
   # broke rather than showing nothing at all.
   logger -t standby-alert "FAILED to report ${UNIT} failure: check ALERT_URL"
-  echo "could not reach ALERT_URL, so the alert that ${UNIT} failed was not sent." >&2
+  echo "ALERT_URL answered ${code:-000}, so the alert that ${UNIT} failed was not delivered." >&2
   exit 1
 fi

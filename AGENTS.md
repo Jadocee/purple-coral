@@ -65,6 +65,7 @@ holds for all of them.
 | `tools/postgres-start.sh` | starts a Postgres sized to its host, and refuses an empty cluster beside a full one | each `config/static/postgres/start.sh` is a link to it |
 | `tools/host-prep-lib.sh`, `tools/secretfile.py` | a rootless VM's account, the declared networks, and a secret written out as a file only when it changed | each `scripts/host-prep.sh` but the standby's, which reads neither, and the gateway's `scripts/secret-files.sh` |
 | `tools/vmfirewall.py`, `tools/vm-firewall.sh` | the values and rules every VM's two firewalls share, and a VM's own ruleset applied with a way back | each VM's `scripts/lib.sh` and `scripts/firewall.sh` |
+| `tools/schedule-vm.sh`, `tools/alert-vm.sh` | write a VM's timers and services, and report one that failed to `ALERT_URL` | each VM's `scripts/schedule.sh` and `scripts/alert.sh` |
 | `tools/archive-vm.sh`, `tools/sqlite-archive.py` | make, prove and unpack a VM's backup | the media, apps and personal VMs' `scripts/backup.sh` and `scripts/restore.sh` |
 | `tools/offbox-push.sh` | encrypts each new backup, copies it off the host and fails if the key could delete it | each `scripts/backup-push.sh` |
 | `tools/tagcheck.py` | asks each registry which pinned images have moved on | each `scripts/check-tags.sh` |
@@ -98,8 +99,8 @@ holds for all of them.
 - every relative link, and the typography of pages, comments and messages
 - no page, comment or message that has sudo run `setup.sh`, or a make target
   that does, as `.env` must stay the operator's
-- the copies kept in several directories, how each host's input chain ends, and
-  the diagrams
+- the copies kept in several directories, the links to a script in `tools/`,
+  how each host's input chain ends, and the diagrams
 - the host packages' list and keys, every timer's zone, and no unit with
   `tools/unit-sandbox.conf` running Podman
 - each Postgres's start and its health asked over TCP, and every health check's

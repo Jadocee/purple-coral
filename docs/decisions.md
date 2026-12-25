@@ -34,6 +34,43 @@ another's configuration, and none should hold it.
 **Do not** give a VM a full clone to save a step. It would carry the Pi's and
 the other VMs' configuration for nothing.
 
+### What the hosts do alike is one file in tools/ (2026-12-25)
+
+A script that several directories need keeps its path in each, since units,
+Makefiles and pages name it there, and holds what is that host's own: its lists,
+its paths, its reasons. The rest is in `tools/`, which every checkout holds. A
+shell script sources it, by the `STACK_TOOLS` its `lib.sh` sets. Python imports
+it, with `python3 -I -B` and `tools/` put first on its path, so root writes no
+bytecode into the checkout. A script a container mounts by itself,
+`scripts/render.sh` and Postgres's `start.sh`, is a link to the file in
+`tools/`, as a container sees nothing beside what is mounted.
+
+**Why.** Each directory held its own copy of the same thirteen scripts, about
+6,000 lines alike. A fix made in one did not reach the others: by 2026-12-25
+more than forty faults were differences between copies.
+
+These stay copies, for a reason each:
+
+- `gateway/scripts/proxmox-host.sh` and `proxmox-vm.sh` travel over SSH to a
+  host with no checkout.
+- The two Pis' `lib.sh`, `dns-health.sh` and Unbound's configuration, which is
+  `unbound.conf` on the gateway and `gateway.conf` on the standby. The gateway's
+  `validate.sh` compares each pair byte for byte, and keepalived and Unbound read
+  the last two where they stand.
+- The two Pis' `setup.sh`, `schedule.sh`, `alert.sh`, `heartbeat.sh` and
+  `failover-setup.sh`, and the gateway's backup and restore, share a shape with
+  the VMs' and little text.
+- Each VM's model of its own firewall is the rule its ruleset is held to.
+
+**Do not:**
+
+- Add an argument to a shared function for one host's sake. A host that differs
+  does its part in its own file.
+- Name an image in a `.py` file. Renovate and `tools/estate.py` read pins in
+  shell scripts, stacks, Dockerfiles and workflows.
+- Give a unit a path in `tools/` that a directory's own script stood at. An
+  installed unit keeps its path between a pull and the next reload.
+
 ## Images
 
 ### Every image pinned by tag and digest (2026-11-06)

@@ -1,99 +1,31 @@
 #!/usr/bin/env bash
-# Reports a failed unit to ALERT_URL. Called by renovate-alert@.service, which
-# is every scheduled unit's OnFailure= handler. The apps VM's, with the age of
-# Renovate's last good run in place of the newest backup's, or the scan's
-# for the scan's unit: this VM keeps no backup.
-#
-# The message names the unit, its result and when Renovate, or the scan, last
-# ran to the end, and never carries log output: Renovate's log names every
-# dependency and branch of the repository, which a notification service is a
-# weaker place to keep than this VM. A unit that never started is named so,
-# with how its start job ended and the state of each unit it needed that is
-# not active.
+# Reports a failed unit to ALERT_URL (../tools/alert-vm.sh). Called by
+# renovate-alert@.service, which is every scheduled unit's OnFailure= handler.
+# It never carries log output: Renovate's log names every dependency and
+# branch of the repository.
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 # shellcheck source=scripts/lib.sh
 source "${ROOT}/scripts/lib.sh"
-load_env "${ROOT}/.env"
-
-unit="${1:?usage: alert.sh UNIT}"
-[[ -n "${ALERT_URL:-}" ]] || exit 0
 
 # The resources check runs every five minutes, and a run of Renovate can
-# cross a threshold for a moment: so its first failure is held, the second
-# reported, and then a reminder hourly. Its unit's ExecStartPost= clears both
-# files on a success (schedule.sh). Every other unit reports every failure.
-if [[ "${unit}" == renovate-health.service ]]; then
-  held=/var/lib/renovate-alert
-  install -d -m 0700 "${held}" 2>/dev/null || true
-  count="$(cat "${held}/${unit}.failures" 2>/dev/null || echo 0)"
-  [[ "${count}" =~ ^[0-9]+$ ]] || count=0
-  count=$(( count + 1 ))
-  echo "${count}" > "${held}/${unit}.failures" 2>/dev/null || true
-  (( count >= 2 )) || exit 0
-  last="$(cat "${held}/${unit}.sent" 2>/dev/null || echo 0)"
-  [[ "${last}" =~ ^[0-9]+$ ]] || last=0
-  (( $(date +%s) - last >= 3600 )) || exit 0
-fi
+# cross a threshold for a moment. Every other unit reports every failure.
+# shellcheck disable=SC2034  # read by ../tools/alert-vm.sh
+HELD=(renovate-health) VM_TITLE="Renovate VM"
 
-# A unit's state as systemctl status puts it: "failed (Result: exit-code)".
-state_of() {
-  local key value active="" sub="" result=""
-  while IFS='=' read -r key value; do
-    case "${key}" in
-      ActiveState) active="${value}" ;;
-      SubState) sub="${value}" ;;
-      Result) result="${value}" ;;
-    esac
-  done < <(systemctl show -p ActiveState,SubState,Result -- "$1" 2>/dev/null)
-  printf '%s' "${active:-unknown}"
-  [[ -z "${sub}" || "${sub}" == "${active}" ]] || printf ' (%s)' "${sub}"
-  [[ -z "${result}" || "${result}" == success ]] || printf ' (Result: %s)' "${result}"
+# This VM keeps no backup. In its age's place, when Renovate last ran to the
+# end, or the scan for the scan's own unit, from the stamp each unit leaves
+# after a run that ended well (schedule.sh).
+# shellcheck disable=SC2329  # called by ../tools/alert-vm.sh
+last_good() {
+  local stamp=/var/lib/selfhost-renovate/last-success ran="Renovate last ran to the end" when="never on this VM"
+  if [[ "$1" == renovate-scan.service ]]; then
+    stamp=/var/lib/selfhost-renovate/scan/last-success ran="The image scan last ran to the end"
+  fi
+  [[ ! -f "${stamp}" ]] || when="$(( ($(date +%s) - $(stat -c %Y "${stamp}")) / 86400 )) days ago"
+  echo "${ran}: ${when}."
 }
 
-result="$(systemctl show -p Result --value "${unit}" 2>/dev/null || echo unknown)"
-what="ended with result '${result}'"
-# A start job that ends 'dependency' or 'timeout' triggers OnFailure= without
-# the unit changing state (systemd 257, job.c, job_finish_and_invalidate), and
-# only a start resets Result (service.c, service_start): it is then the
-# previous run's. The manager journals how each job ended, and one that ended
-# after the unit last changed state is what failed. --sync writes out what
-# journald has queued. _PID=1, as any local account can journal a JOB_RESULT=.
-journalctl --sync 2>/dev/null
-record="$(journalctl -b -q -n 1 -o export --output-fields=JOB_RESULT _PID=1 UNIT="${unit}" JOB_TYPE=start 2>/dev/null)"
-job="$(sed -n 's/^JOB_RESULT=//p' <<<"${record}")"
-ended="$(sed -n 's/^__MONOTONIC_TIMESTAMP=//p' <<<"${record}")"
-changed="$(systemctl show -p StateChangeTimestampMonotonic --value "${unit}" 2>/dev/null)"
-if [[ "${job}" == dependency || "${job}" == timeout ]] && (( ${ended:-0} > ${changed:-0} )); then
-  case "$(systemctl show -p ActiveState --value "${unit}" 2>/dev/null)" in
-    inactive|failed) what="did not start" ;;
-    *) what="is still starting" ;;
-  esac
-  what+=": its start job ended '${job}'"
-  [[ "${job}" == dependency ]] || what+=" after $(systemctl show -p JobTimeoutUSec --value "${unit}" 2>/dev/null)"
-  for dep in $(systemctl show -p Requires,Requisite,BindsTo,Wants --value "${unit}" 2>/dev/null | tr ' ' '\n' | sort -u); do
-    state="$(state_of "${dep}")"
-    [[ "${state}" == active* ]] || what+=". ${dep} is ${state}"
-  done
-fi
-# What it crossed, from the list host-health.sh leaves: sizes and per cents.
-if [[ "${unit}" == renovate-health.service && -s /run/selfhost-health/renovate.breaches ]]; then
-  what="crossed a threshold: $(paste -sd '|' /run/selfhost-health/renovate.breaches | sed 's/|/. /g')"
-fi
-# The stamp renovate-run.service leaves after a run that ended well, or
-# renovate-scan.service after a scan.
-stamp=/var/lib/selfhost-renovate/last-success ran="Renovate last ran to the end"
-if [[ "${unit}" == renovate-scan.service ]]; then
-  stamp=/var/lib/selfhost-renovate/scan/last-success ran="The image scan last ran to the end"
-fi
-if [[ -f "${stamp}" ]]; then
-  last_run="$(( ($(date +%s) - $(stat -c %Y "${stamp}")) / 86400 )) days ago"
-else
-  last_run="never on this VM"
-fi
-
-send_alert "Renovate VM: ${unit} failed" "$(hostname): ${unit} ${what}. ${ran}: ${last_run}." || exit 1
-# Recorded only once delivered, so a send that failed is tried again at the
-# next failure rather than an hour later.
-[[ -z "${count:-}" ]] || date +%s > "${held}/${unit}.sent" 2>/dev/null || true
+# shellcheck source=../tools/alert-vm.sh
+source "${STACK_TOOLS}/alert-vm.sh"
