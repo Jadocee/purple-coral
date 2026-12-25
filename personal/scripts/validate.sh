@@ -675,7 +675,10 @@ if not out:
     v6 = [ip("fe80::1"), ip("fd00::1"), ip("2606:4700:4700::1111"), *sorted(a for a in named if a.version == 6)]
     for src in sources + list(dict.fromkeys(v6)):
         for proto, sport, dport in flows + others[src.version]:
+            to = vm if src.version == 4 else ip("fe80::2")
             if (proto, sport, dport) == DHCP or (proto, dport) in LISTED:
+                w.expect(host, "pass", "input", "DHCP's answer and the ICMP listed", lan_if, src, None, to, proto, sport,
+                         dport)
                 continue
             ssh = proto == "tcp" and dport == 22 and src.version == 4 and (src == pi or src in admin)
             port = proto == "tcp" and dport in published and src == pi
@@ -750,7 +753,9 @@ if not out:
                 w.expect(ns, want, "forward", label, b, src, OUT, dst, proto, sport, dport)
         for o in cls:
             if o == b and icc[b]:
-                for src, to in ((s, t) for s in on_bridge[b] for t in on_bridge[o] if s != t):
+                # A bridge whose table names no address holds one here, and it takes two to talk.
+                two = list(dict.fromkeys(on_bridge[b] + [member[b] + 1]))
+                for src, to in ((s, t) for s in two for t in two if s != t):
                     for proto, sport, dport in (flows + others[4] if src in peer or to in peer else flows[:4]):
                         if src in peer:
                             want = "pass" if (to, proto, dport) == (peer[src][0], "tcp", peer[src][1]) else "drop"
@@ -769,6 +774,9 @@ if not out:
                 for proto, sport, dport in flows + others[4]:
                     w.expect(ns, "drop", "forward", label, b, src, o, to, proto, sport, dport)
 
+    for t in (host, ns):
+        for line in t.untried():
+            fail(line)
     if w.wrong():
         fail(f"the two tables decide {w.wrong()} of {w.total} walked flows against their model:")
         out.extend(w.report())

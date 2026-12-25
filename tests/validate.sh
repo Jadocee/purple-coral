@@ -38,6 +38,10 @@
 # with PROXMOX_HOST, every VM_*_HOST and both DMZ hosts emptied, a Pi
 # installed before its Proxmox host: it must need none of the host's guests,
 # though media/, apps/ and personal/ sit beside it in a full clone.
+# gateway-features is the gateway with every optional feature on that
+# tests/fixtures/gateway-features.env can hold, the sign-ins by Google, Apple
+# and GitHub aside, whose keys a public repository's scan would report.
+# personal-household is the personal VM with the ledger and all it can do.
 #
 # The rest are each host as its install reaches the validate step, in the
 # checkout that host has, on the .env tests/install-env.sh has the host's own
@@ -52,7 +56,7 @@ set -euo pipefail
 source "$(dirname "$0")/lib.sh"
 DIRS=(gateway standby media apps personal renovate)
 INSTALLS=(gateway-install gateway-vms standby-install media-install media-profiles apps-install personal-install renovate-install)
-ALL=(standby media apps personal renovate gateway gateway-failover gateway-pi "${INSTALLS[@]}")
+ALL=(standby media apps personal personal-household renovate gateway gateway-failover gateway-features gateway-pi "${INSTALLS[@]}")
 
 strict=0
 pull=0
@@ -104,10 +108,11 @@ reached_since() {
         tools/* | tests/lib.sh | tests/validate.sh | tests/fixtures/* | .github/workflows/ci.yml) printf '%s\n' "${ALL[@]}" ;;
         tests/install-env.sh) printf '%s\n' "${INSTALLS[@]}" ;;
         standby/*) printf '%s\n' standby standby-install gateway-failover ;;
-        gateway/*) printf '%s\n' gateway gateway-failover gateway-pi "${INSTALLS[@]}" ;;
+        gateway/*) printf '%s\n' gateway gateway-failover gateway-features gateway-pi "${INSTALLS[@]}" ;;
         media/* | apps/* | personal/* | renovate/*)
           [[ "${path}" != media/* ]] || echo media-profiles
-          printf '%s\n' "${path%%/*}" "${path%%/*}-install" gateway gateway-failover gateway-pi ;;
+          [[ "${path}" != personal/* ]] || echo personal-household
+          printf '%s\n' "${path%%/*}" "${path%%/*}-install" gateway gateway-failover gateway-features gateway-pi ;;
         renovate.json5 | .github/workflows/renovate.yml) echo renovate ;;
       esac
     done
@@ -201,9 +206,14 @@ for run in "${runs[@]}"; do
     skipped="${SKIPPED/'absent[:.,] |'/}"
   elif [[ "${run}" == gateway-failover ]]; then
     failover_env
-  elif [[ "${run}" == gateway || "${run}" == gateway-pi ]]; then
+  elif [[ "${run}" == personal || "${run}" == personal-household ]]; then
+    install -m 600 "${work}/tests/fixtures/personal.env" "${work}/personal/.env"
+    [[ "${run}" == personal ]] || overlay_env "${work}/personal/.env" "${work}/tests/fixtures/personal-household.env"
+  elif [[ "${run}" == gateway || "${run}" == gateway-pi || "${run}" == gateway-features ]]; then
     install -m 600 "${work}/tests/fixtures/gateway.env" "${work}/gateway/.env"
-    if [[ "${run}" == gateway-pi ]]; then
+    if [[ "${run}" == gateway-features ]]; then
+      overlay_env "${work}/gateway/.env" "${work}/tests/fixtures/gateway-features.env"
+    elif [[ "${run}" == gateway-pi ]]; then
       sed -i -E 's/^(PROXMOX_HOST|VM_[A-Z0-9_]+_HOST|DMZ_(WEB|API)_HOST)=.*/\1=/' "${work}/gateway/.env"
     fi
     if [[ -d "${work}/standby" ]]; then

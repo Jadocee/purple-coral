@@ -1526,8 +1526,81 @@ HELD.update({
     "profilarr": {"CHOWN", "DAC_OVERRIDE", "SETGID", "SETUID"},
     "tdarr": {"CHOWN", "DAC_OVERRIDE", "KILL", "SETGID", "SETUID"},
 })
+# Who joins which network, runs as root, writes to its root or takes a
+# device, each table as the stacks have it. An exception is made here alone,
+# with its reason in docs/decisions.md. A service off by its profile is not
+# asked for.
+NETWORKS = {
+    "media_direct": {"audiobookshelf", "aurral", "jellyfin", "profilarr", "seerr", "tdarr"},
+    "media_vpn": {"gluetun"},
+    "media_db": {"jellystat", "jellystat-db"},
+    "media_ingress": {"dozzle-agent", "homarr", "jellystat", "ollama", "qui"},
+    "media_apps": {"aurral", "decluttarr", "gluetun", "homarr", "janitorr", "jellyfin", "jellystat", "profilarr",
+                   "qui", "seerr", "soularr", "unpackerr"},
+}
+# Images that start as root and drop it themselves, or serve what root holds.
+AS_ROOT = {"bazarr", "bookshelf", "dispatcharr", "dozzle-agent", "dozzle-socket-proxy", "flaresolverr", "gluetun",
+           "homarr", "jellyfin", "jellystat", "lidarr", "profilarr", "prowlarr", "qbittorrent", "radarr", "sabnzbd",
+           "sonarr", "tdarr"}
+WRITABLE = {"autobrr", "bazarr", "bookshelf", "dispatcharr", "dispatcharr-celery", "flaresolverr", "gluetun", "homarr",
+            "janitorr", "jellyfin", "jellystat", "jellystat-db", "lidarr", "profilarr", "prowlarr", "qbittorrent",
+            "radarr", "sabnzbd", "seerr", "sonarr", "tdarr"}
+DEVICES = {"gluetun": {"/dev/net/tun"}, "jellyfin": {"/dev/dri"}, "tdarr": {"/dev/dri"}, "dispatcharr": {"/dev/dri"}}
+GPU = {"dispatcharr", "jellyfin", "ollama", "tdarr"}
+# What a service mounts past its own folder in CONFIG_ROOT, the data tree and
+# the checkout's config/static read-only: its source, and whether it writes.
+KEYS = "/etc/selfhost-media"
+MOUNTS = {
+    "config-render": {("{conf}/rendered", True), ("{root}/config/templates", False), ("{root}/scripts/render.sh", False)},
+    "dispatcharr-celery": {("{conf}/dispatcharr", True)},
+    "dozzle-agent": {(KEYS + "/dozzle-pair/cert.pem", False), (KEYS + "/dozzle-pair/key.pem", False)},
+    "dozzle-socket-proxy": {("/run/podman/podman.sock", False)},
+    "gluetun": {(KEYS + "/wireguard_private_key", False), (KEYS + "/wireguard_preshared_key", False),
+                ("/var/lib/selfhost-media/gluetun", True)},
+    "qui": {(KEYS + "/qui_session_secret", False)},
+}
+MOUNTS.update({n: {("{conf}/rendered/" + n, False)} for n in ("decluttarr", "janitorr", "slskd", "soularr", "unpackerr")})
+NAMED = {"dozzle-socket": {"dozzle-agent", "dozzle-socket-proxy"}}
+conf, tree = (os.path.normpath(os.environ[k]) for k in ("CONFIG_ROOT", "DATA_ROOT"))
+here = os.getcwd()
+def below(path, top):
+    return path == top or path.startswith(top + "/")
+def bounded(name, s, where):
+    joined = {model["networks"][n].get("name", n) for n in s.get("networks") or {}}
+    for net in sorted(joined - {n for n, who in NETWORKS.items() if name in who}):
+        fail(f"{where} joins {net}, which its row in NETWORKS does not give it")
+    for net in sorted({n for n, who in NETWORKS.items() if name in who} - joined):
+        fail(f"{where} is not on {net}, which its row in NETWORKS gives it")
+    ids = re.fullmatch(r"(\d+):(\d+)", str(s.get("user") or ""))
+    if name not in AS_ROOT and (not ids or 0 in (int(ids.group(1)), int(ids.group(2)))):
+        fail(f"{where} runs as {s.get('user') or 'its image has it'}, not as PUID:PGID, and AS_ROOT does not name it")
+    if name not in WRITABLE and s.get("read_only") is not True:
+        fail(f"{where} can write to its root filesystem, and WRITABLE does not name it: read_only: true")
+    for d in sorted({d.get("source") for d in s.get("devices") or []} - DEVICES.get(name, set())):
+        fail(f"{where} takes the device {d}, which DEVICES does not give it")
+    if name not in GPU and ((s.get("deploy") or {}).get("resources") or {}).get("reservations"):
+        fail(f"{where} reserves the card, which GPU does not give it")
+    given = {(src.format(conf=conf, root=here), rw) for src, rw in MOUNTS.get(name, set())}
+    for v in s.get("volumes") or []:
+        src, rw = v.get("source") or "", not v.get("read_only")
+        if v["type"] == "volume":
+            if name not in NAMED.get(src, set()):
+                fail(f"{where} mounts the volume {src or 'without a name'}, which NAMED does not give it")
+        elif v["type"] == "bind":
+            at = os.path.normpath(src)
+            if below(at, tree) or below(at, f"{conf}/{name}") or (at, rw) in given or (at, True) in given:
+                continue
+            if not rw and (at == f"{conf}/.empty" or at.startswith(f"{here}/config/static/")):
+                continue
+            fail(f"{where} mounts {src}{' to write' if rw else ''}, which is neither its own folder, the data tree nor in"
+                 " MOUNTS")
+    if s.get("restart") != ("no" if name == "config-render" else "unless-stopped"):
+        fail(f"{where} has restart {s.get('restart')!r}")
+    if s.get("container_name") != f"media-{name}":
+        fail(f"{where} is named {s.get('container_name')!r}, not media-{name}")
 for name, s in sorted(services.items()):
     where = f"service {name}"
+    bounded(name, s, where)
     mode = s.get("network_mode")
     if not mode and (not s.get("networks") or "default" in s.get("networks", {})):
         fail(f"{where} declares no networks, so it joins the project's default network, as Compose put it: an undeclared bridge the firewall drops")

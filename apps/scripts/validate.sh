@@ -441,7 +441,10 @@ if not out:
     v6 = [ip("fe80::1"), ip("fd00::1"), ip("2606:4700:4700::1111"), *sorted(a for a in named if a.version == 6)]
     for src in sources + list(dict.fromkeys(v6)):
         for proto, sport, dport in flows + others[src.version]:
+            to = vm if src.version == 4 else ip("fe80::2")
             if (proto, sport, dport) == DHCP or (proto, dport) in LISTED:
+                w.expect(host, "pass", "input", "DHCP's answer and the ICMP listed", lan_if, src, None, to, proto, sport,
+                         dport)
                 continue
             ssh = proto == "tcp" and dport == 22 and src.version == 4 and (src == pi or src in admin)
             port = proto == "tcp" and dport in published and src == pi
@@ -516,6 +519,9 @@ if not out:
                 for proto, sport, dport in flows + others[4]:
                     w.expect(ns, "drop", "forward", label, b, src, o, to, proto, sport, dport)
 
+    for t in (host, ns):
+        for line in t.untried():
+            fail(line)
     if w.wrong():
         fail(f"the two tables decide {w.wrong()} of {w.total} walked flows against their model:")
         out.extend(w.report())
