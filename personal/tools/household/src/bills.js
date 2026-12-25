@@ -16,7 +16,7 @@ import * as log from './log.js';
 import { api, openBudget, query } from './actual.js';
 import { writeWhole } from './files.js';
 import { SCHEDULE as RENT_SCHEDULE } from './rent.js';
-import { AHEAD_DAYS, LATE_DAYS, PAST_DAYS, bothBodies, calendar, counts, table } from './billbook.js';
+import { AHEAD_DAYS, LATE_DAYS, PAST_DAYS, bothBodies, calendar, counts, skipsMonths, table } from './billbook.js';
 import { addDays, today as todayHere } from './day.js';
 import { longDate } from './rentbook.js';
 import { plural } from './words.js';
@@ -108,6 +108,7 @@ async function readBudget(budget, today, credit) {
       next: s.next_date,
       paid: paid.has(s.id),
       dates,
+      skips: skipsMonths(s._date),
     });
   }
   if (odd) log.note(`${plural(odd, 'schedule')} in the budget "${budget}" ${odd === 1 ? 'has' : 'have'} an amount or a date the job cannot read whole: make bills shows what it made of each`);
@@ -145,6 +146,7 @@ export async function bills(config, { show, dryRun }) {
   const n = counts(schedules, accounts, { today, remind });
   log.ok(`${plural(n.bills, 'bill')} scheduled in ${plural(budgets.length, 'budget')}, ${plural(n.due, 'payment')} of them due by ${longDate(n.last)}`);
   if (n.late) log.note(`${plural(n.late, 'bill')} ${LATE_DAYS} or more days past ${n.late === 1 ? 'its' : 'their'} date with no payment linked: make bills shows which`);
+  if (n.skips) log.note(`${plural(n.skips, 'schedule')} ${n.skips === 1 ? 'repeats on a day some months lack and has' : 'repeat on a day some months lack and have'} no date in those: make bills shows which`);
   if (n.short) log.note(`${plural(n.short, 'account')} may not cover what is due out of ${n.short === 1 ? 'it' : 'them'} by ${longDate(n.last)}: make bills shows which`);
 
   const said = bothBodies(schedules, accounts, { today, remind });

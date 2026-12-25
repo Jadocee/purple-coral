@@ -39,6 +39,7 @@ const UID_DOMAIN = 'household-bills';
  * @property {boolean} paid whether a payment is linked to next
  * @property {string[]} dates each date it falls on from PAST_DAYS before today, or next if earlier,
  *   to AHEAD_DAYS after
+ * @property {boolean} skips whether it repeats on a day some months lack
  */
 
 /**
@@ -64,6 +65,22 @@ export function titled(label) {
   const plain = label.normalize('NFKD').replace(/\p{M}/gu, '').replace(/\s+/g, ' ').trim();
   if (!/^[ -~]+$/.test(plain)) return 'A bill';
   return plain.length > 60 ? `${plain.slice(0, 57).trimEnd()}...` : plain;
+}
+
+/**
+ * Whether a schedule repeats on a day some months lack, such as the 31st.
+ * Actual gives it no date in one of those, so no notice, event or funds
+ * check comes for it there. The interface's Last Day, -1, is in every month.
+ * @param {unknown} date the schedule's date as Actual holds it: a day, or how it repeats
+ * @returns {boolean}
+ */
+export function skipsMonths(date) {
+  const { start, frequency, patterns } = Object(date);
+  if (frequency === 'yearly') return start.endsWith('-02-29');
+  if (frequency !== 'monthly') return false;
+  if (!patterns?.length) return Number(start.slice(8, 10)) > 28;
+  const days = patterns.filter((p) => p.type === 'day').map((p) => p.value);
+  return days.some((n) => n > 28) && !days.includes(-1);
 }
 
 /**
@@ -277,7 +294,7 @@ export function calendar(schedules, { today }) {
  * @param {Schedule[]} schedules
  * @param {Map<string, Account>} accounts
  * @param {{today: string, remind: number}} options
- * @returns {{bills: number, due: number, late: number, short: number, events: number, last: string}}
+ * @returns {{bills: number, due: number, late: number, skips: number, short: number, events: number, last: string}}
  */
 export function counts(schedules, accounts, { today, remind }) {
   const last = addDays(today, remind);
@@ -286,6 +303,7 @@ export function counts(schedules, accounts, { today, remind }) {
     bills: bills.length,
     due: bills.reduce((n, s) => n + unpaid(s).filter((d) => d >= today && d <= last).length, 0),
     late: bills.filter((s) => !s.rent && !s.paid && dayOf(today) - dayOf(s.next) >= LATE_DAYS).length,
+    skips: schedules.filter((s) => s.skips).length,
     short: shortfalls(schedules, accounts, today, last).length,
     events: events(schedules, today).length,
     last,
@@ -294,8 +312,8 @@ export function counts(schedules, accounts, { today, remind }) {
 
 /**
  * What --show prints, amounts and accounts included: each bill due within
- * SHOW_DAYS, each past its date with no payment linked, and each account
- * that may be short within remind days.
+ * SHOW_DAYS, each past its date with no payment linked, each schedule on a
+ * day some months lack, and each account that may be short within remind days.
  * @param {Schedule[]} schedules
  * @param {Map<string, Account>} accounts
  * @param {{today: string, remind: number}} options
@@ -318,6 +336,8 @@ export function table(schedules, accounts, { today, remind }) {
     lines.push('', 'Past their date, with no payment linked:');
     lines.push(...late.map((s) => `${row(s.next, s)}, ${plural(now - dayOf(s.next), 'day')} ago`));
   }
+  const skips = schedules.filter((s) => s.skips);
+  if (skips.length) lines.push('', 'On a day some months lack, with no date in those:', ...skips.map((s) => `  ${s.label}`));
   const short = shortfalls(schedules, accounts, today, dateOf(now + remind));
   if (short.length) {
     lines.push('', 'May be short:');

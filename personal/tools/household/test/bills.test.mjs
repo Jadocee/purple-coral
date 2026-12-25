@@ -305,6 +305,24 @@ test('a payment linked to a bill ends its notice, and a missing credit account f
   assert.match(written().notices.find((n) => n.key.startsWith('short:')).full, /holds \$20\.00 and may be \$90\.00 short on .+, when Council and Saver top up are due,/);
 });
 
+test('a bill on a day some months lack is named, as Actual gives it no date there, and one on the last day is not', async () => {
+  await api.downloadBudget(id[J]);
+  const monthly = (patterns) => ({ start: `${Number(day(0).slice(0, 4)) - 1}-01-31`, frequency: 'monthly', interval: 1, patterns, endMode: 'never' });
+  const from = { payee: await payeeNamed('Lender'), account: id['Joint Everyday'], amount: -100, amountOp: 'is' };
+  await schedule('loan', { ...from, name: 'Home loan', date: monthly([]) });
+  await schedule('lease', { ...from, name: 'Car lease', date: monthly([{ type: 'day', value: -1 }]) });
+  await schedule('leap', { ...from, name: 'Leap levy', date: { start: '2028-02-29', frequency: 'yearly', interval: 1, endMode: 'never' } });
+  await api.sync();
+  const r = await job(['bills', '--show']);
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /^note  2 schedules repeat on a day some months lack and have no date in those: make bills shows which$/m);
+  assert.doesNotMatch(ownLines(r.out), /loan|lease|levy/i);
+  assert.match(r.out, /\n\nOn a day some months lack, with no date in those:\n {2}(Home loan\n {2}Leap levy|Leap levy\n {2}Home loan)\n/);
+  const months = (key) => uids(read(path.join('calendar', NAME))).filter((u) => u.startsWith(`${id[key]}-`)).map((u) => u.split('@')[0].slice(-8));
+  assert.ok(months('loan').length <= 8 && months('loan').every((d) => d.endsWith('31')), 'Actual skips each month without a 31st');
+  assert.ok(months('lease').length >= 12, 'and has the last day of every one');
+});
+
 test('settings the job cannot work with stop it before it connects', async () => {
   const cases = [
     [{ HOUSEHOLD_JOINT_BUDGET: '', HOUSEHOLD_BILLS_BUDGETS: 'JOINT' }, 'HOUSEHOLD_BILLS_BUDGETS names JOINT, and HOUSEHOLD_JOINT_BUDGET is empty'],

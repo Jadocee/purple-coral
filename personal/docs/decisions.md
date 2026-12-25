@@ -1195,6 +1195,9 @@ nothing).
 - A bill is told of `HOUSEHOLD_BILLS_REMIND` days ahead, the day before and
   on the day, each under a key of its own, as rent's reminders are: told of
   days ahead alone, it is forgotten by its day.
+- A schedule that repeats on a day some months lack is told of, not given a
+  date there: its dates stay the ones Actual shows, and Actual's own last
+  day of the month falls in every one.
 - A late bill is told of once, and only within a month of its date: a first
   run would otherwise tell of every schedule long forgotten.
 - A phone's calendar subscribes by address. iOS's subscribed calendars and

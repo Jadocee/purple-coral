@@ -958,7 +958,9 @@ and its notices are the rent book's (section 13).
    paid from and its amount: `is approximately` for a bill that varies a
    little, or `is between` for one that varies more. A schedule's own name
    is what the notices and the calendar call it, or its payee's name where
-   it has none.
+   it has none. For a bill taken at the month's end, **Add specific days**,
+   then **Last** and **Day**: one that repeats on the 29th, 30th or 31st
+   has no date in a month without that day.
 2. `.env`. `make validate` checks each value.
 
 | Variable | Example | What it is |
@@ -1028,6 +1030,7 @@ timer runs daily. The reason is in
 | The run says | Meaning | What to do |
 |---|---|---|
 | `... schedules in the budget "..." have an amount or a date the job cannot read whole` (note) | a schedule's amount or date is of a kind the job does not read | `make bills` shows what it made of each. Edit the schedule in Actual |
+| `... schedules repeat on a day some months lack and have no date in those` (note) | a bill on the 29th, 30th or 31st, or yearly on 29 February, has no notice, event or funds check where there is no such day | `make bills` names each. In Actual, repeat it on the **Last** **Day** of the month, or a yearly one on another day |
 | `no budget the bills are read from has an open account named ..., which HOUSEHOLD_BILLS_CREDIT lists` | an account was renamed or closed | correct `HOUSEHOLD_BILLS_CREDIT` |
 | `bills.json is not today's, so no bill notice is sent: ...` (note) | the job failed before writing it | the journal says why |
 | `the URL did not take a bill notice: curl ended ..., with the answer ...` | as for rent (section 13) | as for rent |
