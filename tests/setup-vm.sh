@@ -171,6 +171,11 @@ expect "all twelve at once: 3, with every step run, the timers' among them" bash
 expect "... each named at the end, in the order to try them" test "$(tail -n 12 <<<"${out}" | awk '{print $1}' | paste -sd ' ')" = \
   "jellyfin firstrun downloads seeding aurral audiobooks sso plugins dashboard transcode ollama backup"
 mend
+# vpn has two commands, and called as a condition would pass on the second's.
+fails mullvad 1
+setup --from vpn
+expect "a step that stops the run stops it at its first command that fails" bash -c '[[ $1 == 1 && "$2" == mullvad ]]' _ "${rc}" "$(tail -n 1 "${RAN}")"
+mend
 
 section "a stop after a late step failed"
 fails jellyfin-sso 1
@@ -193,6 +198,10 @@ fails jellyfin-sso 1
 setup --reload --from vpn
 expect "a late step failing: 3, with the timers written again" bash -c '[[ $1 == 3 && "$2 backup" == "$3" ]]' _ "${rc}" "$(order)" "${whole}"
 mend
+fails schedule 1
+setup --reload --from vpn
+expect "one that stops it: what goes on from there is a reload too" test "$(last)" = "Step 'schedule' failed. Fix it, then: ./scripts/setup.sh --from schedule --reload"
+mend
 
 section "one step alone, or from one"
 fails jellyfin-sso 1
@@ -204,10 +213,20 @@ fails downloads 3
 setup --only downloads
 expect "--only downloads exiting 3: 1, as nothing else was in place by it" test "${rc}" = 1
 mend
+fails "stack ${M} up" 3
+setup --only stack
+expect "--only stack with a service not up: 1 as well" test "${rc}" = 1
+mend
 fails ollama 1
 setup --from sso
 expect "--from sso: the steps from it alone, and 3 for one that failed" bash -c '[[ $1 == 3 && "$2" == "jellyfin-sso ${3#*jellyfin-sso }" ]]' _ "${rc}" "$(paste -sd ' ' "${RAN}")" "${whole}"
 mend
+expect "... with nothing left for a Pi that did not run it" test ! -e "${M}/.setup-left"
+for wrong in "--onyl sso" "--only ssso" "--from ssso" "--reload --only backup" "sso"; do
+  # shellcheck disable=SC2086  # each its own words
+  setup ${wrong}
+  expect "${wrong}: 2, with no step run" test "${rc}" = 2 -a ! -e "${RAN}"
+done
 
 section "run by the Pi's make proxmox-vm"
 PI=1
@@ -219,6 +238,8 @@ expect "... and leaves the Pi what to try again" test "$(cat "${M}/.setup-left" 
 "  firstrun    make firstrun downloads dashboard   # the last two read the keys it makes
   sso         make sso"
 mend
+setup --dry-run
+expect "... which a dry run leaves there" test -s "${M}/.setup-left"
 setup --from vpn
 expect "a run whose steps all pass leaves nothing" test "${rc}" = 0 -a ! -e "${M}/.setup-left"
 fails storage 1
