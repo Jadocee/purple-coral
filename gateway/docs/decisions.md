@@ -8069,6 +8069,13 @@ again, and the run exits 3 (docs/08-proxmox.md §10).
   firewall were in place. So nothing more was done for it, and nothing said so.
 - **What is left is read last.** A step that failed early in an hour's output is
   far above the prompt, so each is said again under its VM's line.
+- **What is left is offered again.** Nothing on the host or the VM tells a VM
+  whose smoke test failed, or whose run was cut short, from one with all of it
+  in place. So the run marks each VM it takes, in `.vm-left-<vm>` on the Pi with
+  a line for each thing left, and takes the mark away once nothing is. A run
+  with no VM named, the setup's `vms` step among them, offers each VM marked.
+  The VM's own `.setup-left` is no such mark: each setup or reload there writes
+  it afresh, and neither a smoke test nor a run cut short does.
 - **The VM's own script gives the status.** `make` turns any failure of its
   recipe into 2, so the run calls the `scripts/setup.sh` that `make setup` and
   `make reload` call. The media VM's writes each late step it went on without
@@ -8087,6 +8094,8 @@ again, and the run exits 3 (docs/08-proxmox.md §10).
 boot**, and stopping at it, leaves a media VM that serves off after the host's
 next restart. Reading `make setup`'s own status takes a setup that went on for
 one that stopped. Ending with 0 hides what is left from the setup's `vms` step.
+Asking the host and the VM alone whether a VM is installed makes the command a
+failed run ended with do nothing and read as complete.
 
 ### Ctrl-C ends the whole run over the LAN VMs, and so does a lost session (2026-12-25)
 
@@ -8110,10 +8119,10 @@ any other run does, with a line for each VM and the passwords each build showed
   of its VM, and the next run would have found the file in place. The clone runs
   on a terminal in the VM, whose end git takes as a signal and removes what it
   has made. Without one it went on there, under the next run.
-- **What must be done comes before a word is said.** A session that drops takes
-  its terminal first, so a line printed then fails, and its signal comes more
-  than once. The firewall is put back first, and the end runs once, with the
-  signals no longer heard.
+- **What must be kept is written before a word is said.** A session that drops
+  takes its terminal first, so a line printed then fails, and its signal comes
+  more than once. The VMs' marks and the firewall come first, and the end runs
+  once, with the signals no longer heard.
 
 **What a naive change would break.** Leaving the end to a trap on `EXIT` alone
 lets a second signal cut it short. Taking the VM's own status for a step stopped

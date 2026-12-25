@@ -10,20 +10,22 @@
 # The last asks nothing and changes nothing. It prints each VM .env has an
 # address for whose own setup has not finished, for setup.sh's monitors step.
 #
-# With no VM named, it offers each the host and .env do not both hold. It
-# surveys the host first, proxmox-vm.sh --survey, and stops there if the host
-# can start no VM or has no vmbr0. Then it asks at once all it needs, so the
-# long work runs unattended: the recipient the backups are encrypted to, where
-# the personal VM needs one and .env holds none (scripts/age-key.sh, after the
-# packages step where this Pi has no age-keygen yet), the account, each VM's
-# address, the media VM's card and library disk, storage hdd's disk where the
-# host has none, the values only the operator has, the account's password on
-# each VM made before, and on the media VM where its dashboard is to link one
-# taken, and this Pi's own sudo password where sudo asks for one. Those values
-# are Mullvad's account number for the media VM, SearXNG's contact for the apps
-# VM and the token for the Renovate VM. Each disk offered shows what it holds,
-# and one that holds what its use refuses is taken only once the operator types
-# wipe. A VM whose build did not finish is offered afresh, removed first. Then:
+# With no VM named, it offers each that is not installed, and each whose last
+# run from here left something or was cut short: a VM taken has a mark here,
+# .vm-left-<vm>, until all of it is in place. It surveys the host first,
+# proxmox-vm.sh --survey, and stops there if the host can start no VM or has no
+# vmbr0. Then it asks at once all it needs, so the long work runs unattended:
+# the recipient the backups are encrypted to, where the personal VM needs one
+# and .env holds none (scripts/age-key.sh, after the packages step where this
+# Pi has no age-keygen yet), the account, each VM's address, the media VM's
+# card and library disk, storage hdd's disk where the host has none, the values
+# only the operator has, the account's password on each VM made before, and on
+# the media VM where its dashboard is to link one taken, and this Pi's own sudo
+# password where sudo asks for one. Those values are Mullvad's account number
+# for the media VM, SearXNG's contact for the apps VM and the token for the
+# Renovate VM. Each disk offered shows what it holds, and one that holds what
+# its use refuses is taken only once the operator types wipe. A VM whose build
+# did not finish is offered afresh, removed first. Then:
 #
 #  1. a VM whose build did not finish is removed, each disk chosen for wiping
 #     wiped, vmbr0 made VLAN-aware where it is not, storage hdd made on the
@@ -60,8 +62,9 @@
 # test.
 #
 # It exits 1 where a VM taken is not installed, and 3 where each one is and
-# something is left all the same, for a VM or this Pi's own smoke test, which
-# fails until what only the operator can settle is.
+# something is left all the same: for a VM, for this Pi's own smoke test, which
+# fails until what only the operator can settle is, or the personal VM left out
+# for want of a recipient.
 #
 # Ctrl-C ends the whole run, wherever the command it reaches is running, and so
 # does a session that drops. The same last lines then say how far each VM got.
@@ -200,6 +203,15 @@ on_it() { echo "ssh ${account}@${addr[$1]}, then cd ${CHECKOUT}/$1"; }
 # leave VM WHAT HOW: what failed without stopping the VM, and what tries it
 # again, on a line as the VM's own setup writes its own.
 leave() { todo["$1"]+="$(printf '  %-10s  %s' "$2" "$3")"$'\n'; }
+# A mark here for each VM taken, until a run ends with all of it in place. It
+# holds a line for each thing left, so that a run with no VM named offers the
+# VM again, though it is installed.
+VM_LEFT=.vm-left
+keep_left() {
+  local lines="${todo[$1]:-}"
+  [[ "$1" != "${at}" || -z "${rest}" ]] || lines+="$(printf '  %-10s  %s' "to come" "${rest}")"$'\n'
+  if [[ "${result[$1]:-}" == ok && -z "${lines}" ]]; then rm -f "${VM_LEFT}-$1"; else printf '%s' "${lines}" >"${VM_LEFT}-$1"; fi
+}
 print_todo() {
   echo "  Not all of it is in place. Each of these says above why it failed, and what is beside it tries it again:"
   printf '%s' "${todo[$1]}"
@@ -233,7 +245,8 @@ finish() {
   ended=1
   trap '' HUP INT QUIT TERM
   rm -rf "${work:?}"
-  # Before a word is said, as the terminal may be gone.
+  # Both before a word is said, as the terminal may be gone.
+  (( ! begun )) || for vm in "${chosen[@]}"; do keep_left "${vm}" || true; done
   if [[ -n "${trial}" ]]; then
     first="${trial}"
     ! firewall_back || echo "${first} is as it was, as the run ended before a fresh login had passed through the new one." >&2
@@ -440,7 +453,19 @@ if (( ! ${#chosen[@]} )); then
       rc=0
       installed "${vm}" || rc=$?
       case "${rc}" in
-        0) echo "${WHAT[${vm}]^} is on the host, as VM ${on_host[${vm}]}, and installed: make proxmox-vm VM=${vm} takes its steps again." ;;
+        0)
+          if [[ ! -e "${VM_LEFT}-${vm}" ]]; then
+            echo "${WHAT[${vm}]^} is on the host, as VM ${on_host[${vm}]}, and installed: make proxmox-vm VM=${vm} takes its steps again."
+            continue
+          fi
+          if [[ -s "${VM_LEFT}-${vm}" ]]; then
+            echo "${WHAT[${vm}]^} is on the host, as VM ${on_host[${vm}]}, and installed, but its last run from here left this:"
+            awk '!seen[$0]++' "${VM_LEFT}-${vm}"
+          else
+            echo "${WHAT[${vm}]^} is on the host, as VM ${on_host[${vm}]}, and installed, but its last run from here did not get to its end."
+          fi
+          read -r -p "Take its steps again? [Y/n] " answer || answer=n
+          [[ "${answer,,}" == n* ]] || chosen+=("${vm}") ;;
         2) echo "${WHAT[${vm}]^} is on the host, as VM ${on_host[${vm}]}, and its guest agent did not answer, so whether it was installed is not known: make proxmox-vm VM=${vm} takes its steps again." ;;
         *)
           read -r -p "${WHAT[${vm}]^} is on the host, as VM ${on_host[${vm}]}, and its install did not finish. Take its steps again? [Y/n] " answer || answer=n
@@ -483,7 +508,7 @@ if ! ./scripts/age-key.sh --check >/dev/null &&
     echo "${after[0]}"
     mapfile -t chosen < <(printf '%s\n' "${chosen[@]}" | grep -vx personal)
     mapfile -t remove < <(printf '%s\n' "${remove[@]}" | grep -vxE 'personal|')
-    (( ${#chosen[@]} )) || { echo "No VM is left to make, so nothing was done."; exit 0; }
+    (( ${#chosen[@]} )) || { echo "No VM is left to make, so nothing was done."; exit 3; }
   fi
 fi
 
@@ -724,6 +749,7 @@ read -r -p "Go ahead? Each VM takes 20 minutes to an hour, and ${later}. [Y/n] "
 
 # --- the work ---------------------------------------------------------------------
 begun=1
+for vm in "${chosen[@]}"; do : >"${VM_LEFT}-${vm}"; done
 progress_keep_sudo
 fail() { result["$1"]="$2"; printf '%s\n' "${WHAT[$1]^} stopped at ${2}." >&2; }
 pending() { [[ -z "${result[$1]:-}" ]]; }
@@ -1111,7 +1137,7 @@ GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND='ssh -oBatchMode=yes' git clone -q --filte
   [[ "${vm}" != media ]] || start_at_boot
   rest="make smoke"
   step "${vm}" "make smoke"
-  drive "${vm}" make smoke || leave "${vm}" smoke "make smoke, once what it names above is put right"
+  drive "${vm}" make smoke || leave "${vm}" smoke "make smoke, once what it names is put right"
   rest=""
 }
 
@@ -1120,28 +1146,29 @@ for vm in "${chosen[@]}"; do
   install "${vm}" || true
 done
 
-status=0
-# The media VM's dashboard, which has the apps or personal VM to link.
+# The media VM's dashboard, which has the apps or personal VM to link. It is
+# marked as a VM taken is, and keeps what its own last run left.
 if (( links )) && [[ "${result[apps]:-}" == ok || "${result[personal]:-}" == ok ]]; then
   addr[media]="$(env_value VM_MEDIA_HOST)"
   step media "its dashboard given the VMs it links" "make proxmox-vm VM=media on this Pi takes its steps again."
+  if [[ -e "${VM_LEFT}-media" ]]; then marked=1; else marked=0; : >"${VM_LEFT}-media"; fi
   if ! python3 -I ../tools/vm-env.py export media | vm_ssh media "cd ${CHECKOUT}/media && make -s env-import" ||
     ! vm_setup media --reload; then
-    status=3
     after+=("The media VM's dashboard does not link the new VMs yet, for the reason given above. Once that is put right, make proxmox-vm VM=media on this Pi takes its steps again.")
   elif [[ -n "${todo[media]:-}" ]]; then
-    status=3
+    printf '%s' "${todo[media]}" >>"${VM_LEFT}-media"
     after+=("The media VM's dashboard links the new VMs now." "$(print_todo media)")
+  elif (( ! marked )); then
+    rm -f "${VM_LEFT}-media"
   fi
 fi
 
-stopped=0
+status=0 stopped=0
 for vm in "${chosen[@]}"; do
   [[ "${result[${vm}]:-}" == ok ]] || stopped=1
   [[ -z "${todo[${vm}]:-}" ]] || status=3
 done
 if (( stopped )); then
-  status=1
   after+=("This Pi's make smoke was left out. It runs once every VM taken is installed.")
 else
   # The dashboard's Renovate tiles show what the summary of the pins last read
@@ -1157,10 +1184,11 @@ else
   fi
   step "the Pi" "make smoke, which now checks the VMs as well" "sudo make smoke here takes it again."
   if ! stoppable sudo ./scripts/smoke.sh; then
-    status=3
-    after+=("This Pi's make smoke failed, as it says above. What only you can settle, the router's DNS and WG_HOST's record among it, fails it until it is done (docs/01-install.md, Post-install). Then sudo make smoke here.")
+    after+=("This Pi's make smoke failed, as it says above. What only you can settle, the router's DNS and WG_HOST's record among it, fails it until it is done (docs/01-install.md, Post-install). Then sudo make smoke here, which make proxmox-vm runs again only after a VM it takes.")
   fi
 fi
+(( ! ${#after[@]} )) || status=3
+(( ! stopped )) || status=1
 
 # What the VMs' monitors find was last said before the VMs were up.
 step "the Pi" "what Uptime Kuma finds on the VMs now, within a minute"

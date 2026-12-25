@@ -803,8 +803,11 @@ The gateway's setup offers the first as its `vms` step, after the host's own
    did not finish is offered afresh, removed first. A VM on the host and in
    `.env` is offered again while its install has not finished: the host holds no
    firewall file the Pi wrote for it, or its guest agent tells that its smoke
-   test's timer is not yet enabled. One whose agent does not answer is named and
-   left to `make proxmox-vm`. With the personal VM chosen, and no
+   test's timer is not yet enabled. So is one installed whose last run from here
+   left something or was cut short, with a line for each thing left: the run
+   marks each VM it takes, `.vm-left-<vm>` beside `.env`, until all of it is in
+   place. One whose agent does not answer is named and left to
+   `make proxmox-vm`. With the personal VM chosen, and no
    `BACKUP_AGE_RECIPIENT` in this `.env` or that VM's, `make age-key`'s question
    comes first ([01-install.md](01-install.md#the-backups-key-pair)), after the
    `packages` step on a Pi with no `age-keygen` yet, and without an answer that
@@ -891,20 +894,24 @@ that failed without stopping the VM, a line each with what tries it again: a
 late step of its setup, `make transcode` and **Start at boot**, or its smoke
 test. The passwords each build showed come after. The run exits 1 where a VM
 taken is not installed. It exits 3 where each one is, and something is left for
-one of them or the Pi's own `make smoke` failed, as it does until what
-01-install.md's Post-install leaves to you is done. The setup's `vms` step then
-passes, and the setup ends pointing back at those lines. A step that fails
-stops its VM alone, but for those step 3 and step 4 name. A reload of this Pi's
-that failed stops each, and the next run repeats it. `make proxmox-vm VM=<vm>`
-takes each step again, every one safe to repeat, and asks for the operator's
-password on a VM made before. `tests/vm-install.sh` runs it against a stand-in
-host and four stand-in VMs (records.md).
+one of them, the personal VM was left out for want of a recipient, or the Pi's
+own `make smoke` failed, as it does until what 01-install.md's Post-install
+leaves to you is done. The setup's `vms` step then passes, and the setup ends
+pointing back at those lines. A later `make proxmox-vm` runs the Pi's smoke test
+again only after a VM it takes, so once what failed it is put right,
+`sudo make smoke` on the Pi is what proves it. A step that fails stops its VM
+alone, but for those step 3 and step 4 name. A reload of this Pi's that failed
+stops each, and the next run repeats it. `make proxmox-vm VM=<vm>` takes each
+step again, every one safe to repeat, and asks for the operator's password on a
+VM made before. `tests/vm-install.sh` runs it against a stand-in host and four
+stand-in VMs (records.md).
 
 Ctrl-C ends the whole run, whatever it is at, and so does a session that drops,
 such as the SSH login `make proxmox-vm` was typed in. The same lines then say
-where each VM stands, the passwords of each build after them. A clone cut off
-leaves nothing on the VM. Inside a VM's own setup it reaches that setup as well,
-which its `make proxmox-vm VM=<vm>` takes again from the start.
+where each VM stands, the passwords of each build after them, and the next
+`make proxmox-vm` offers each VM taken again. A clone cut off leaves nothing on
+the VM. Inside a VM's own setup it reaches that setup as well, which its
+`make proxmox-vm VM=<vm>` takes again from the start.
 
 **Making a LAN VM.** `scripts/proxmox-vm.sh` makes each of the four LAN VMs
 from nothing, and `make proxmox-vm` runs it for each VM it makes. Like

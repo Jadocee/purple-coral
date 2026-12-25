@@ -2107,7 +2107,7 @@ there.
 ### The LAN VMs made and installed from the Pi (2026-12-25)
 
 `tests/vm-install.sh` ran `make proxmox-vm` and the gateway setup's `vms` and
-`monitors` steps as an account of the Pi's in a Debian 13 container: 202 of 202.
+`monitors` steps as an account of the Pi's in a Debian 13 container: 209 of 209.
 A stand-in Proxmox host answered root's SSH with stand-ins for `qm`, `pvesm` and
 `pve-firewall`. Four stand-in VMs answered the operator's, each an sshd in a
 mount namespace of its own offering ML-DSA-44 and Ed25519 host keys. The host's
@@ -2140,12 +2140,13 @@ mount namespace of its own offering ML-DSA-44 and Ed25519 host keys. The host's
 - The personal VM named while the Pi's `.env` held no `BACKUP_AGE_RECIPIENT`, on
   a Pi with no `age-keygen`: its packages step ran, then the recipient was asked
   for before anything else. Where that step failed, Enter left the VM out, and
-  the line that says so named `make packages` before `make age-key`. Where it
-  passed, the question made a pair, up to a terminal that could not take a key
-  off its screen. The apps VM named with it went on, the run's last lines saying
-  again what was left out. Ctrl-C at the question ended the run, and an X25519
-  recipient stopped it for any VM. None of these made anything or touched
-  `.env`. One in the personal VM's own `.env` was enough for a VM made before.
+  the line that says so named `make packages` before `make age-key`. No VM was
+  left to make, and the run exited 3. Where it passed, the question made a pair,
+  up to a terminal that could not take a key off its screen. The apps VM named
+  with it went on, the run's last lines saying again what was left out. Ctrl-C
+  at the question ended the run, and an X25519 recipient stopped it for any VM.
+  None of these made anything or touched `.env`. One in the personal VM's own
+  `.env` was enough for a VM made before.
 - The apps, Renovate and personal VMs in one run, the recipient given at that
   question and then in both VMs' `.env` that take one: each build took its own
   options, `--convert --omada` for the apps VM. The apps VM's `.env` took
@@ -2272,6 +2273,19 @@ mount namespace of its own offering ML-DSA-44 and Ed25519 host keys. The host's
 - The scripts as they were before this failed 13 of the same cases: a VM that
   served and failed its smoke test, or whose setup had gone on past a step, was
   said to have stopped, and the media VM was left with Start at boot off.
+- With no VM named after those runs, the media VM was offered again under the
+  lines its own last run and its reload had left. The apps VM, with all of it in
+  place, was not. Taken again, the media VM passed, and the next run asked
+  nothing about it.
+- Before the runs marked what they left, five faults were each followed by
+  `./scripts/setup.sh --from vms`, then a plain `make proxmox-vm`: a smoke test
+  that failed, `make transcode` failing, a late step, the Pi's own smoke test
+  failing and a session lost in `make transcode`. Both commands said the VM was
+  installed and did nothing, the first ending with "Setup complete.", and
+  **Start at boot** stayed off where the card had not been proven. With the
+  marks, the VM was offered each time, taken and passed, and **Start at boot**
+  came on. The Pi's own smoke test alone leaves no VM to offer, and the run it
+  failed names `sudo make smoke`.
 - Ctrl-C ended the run in the media VM's setup, in the Renovate VM's clone, once
   the personal VM's build had shown its passwords, with a firewall on trial, at
   the Pi's smoke test and at a hidden question. Its last words said where each
@@ -2279,8 +2293,9 @@ mount namespace of its own offering ML-DSA-44 and Ed25519 host keys. The host's
   smoke test run. The setup in the VM ended too, and the clone left nothing, so
   a run at once after it installed the VM. The build's passwords were shown
   again. The firewall on trial was taken away where there had been none. Where a
-  session dropped instead, the one before was put back. No terminal was left
-  changed, no work folder and no command at work.
+  session dropped instead, the one before was put back. The next run offered the
+  VMs taken. No terminal was left changed, no work folder and no command at
+  work.
 - Before that, Ctrl-C in a VM's `make env-import`, clone, setup or smoke test
   ended that step alone, and the next VM's began. A clone went on in the VM, and
   a run at once after it stopped there. A firewall on trial that shut the Pi out

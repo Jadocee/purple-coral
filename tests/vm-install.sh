@@ -64,7 +64,9 @@
 #   17. the media VM with no card, so nothing to prove before Start at boot
 #   18. its card failing make transcode with Start at boot on already
 #   19. the media VM's own reload, for the apps VM, going on without a step
-#   20. Ctrl-C in the first VM's setup, in the clone, once a build has shown
+#   20. no VM named: what the last runs left on the media VM offered again,
+#      with each line of it, and nothing asked once all of it is in place
+#   21. Ctrl-C in the first VM's setup, in the clone, once a build has shown
 #      its passwords, while a firewall is on trial, at the Pi's smoke test and
 #      at a hidden question, and a session lost with a firewall on trial: the
 #      run ends there, says how far each VM came and leaves nothing half done
@@ -743,11 +745,12 @@ Which\? \[0\] $
 
 STEPS
 rm -f "${L}/packages-fails"
-expect "asked before anything else, once the Pi's packages step was tried for age-keygen, and Enter leaves the personal VM out" bash -c '[[ "$1" == 0 &&
-  "$2" == *"== the Pi: its packages step, which builds age-keygen for the question after it, in a few minutes"*"Which? [0] "*"$3"*"No VM is left to make, so nothing was done."* &&
-  "$2" != *"account on the VMs"* && "$4" == "setup --only packages VM_INSTALL=" ]]' _ "${rc}" "${out}" \
+expect "asked before anything else, once the Pi's packages step was tried for age-keygen, and Enter leaves the personal VM out" bash -c '[[
+  "$1" == *"== the Pi: its packages step, which builds age-keygen for the question after it, in a few minutes"*"Which? [0] "*"$2"*"No VM is left to make, so nothing was done."* &&
+  "$1" != *"account on the VMs"* && "$3" == "setup --only packages VM_INSTALL=" ]]' _ "${out}" \
   "The personal VM is left out, as its validate step requires BACKUP_AGE_RECIPIENT: make packages, make age-key, then make proxmox-vm VM=personal." \
   "$(log pi | tail -n 1)"
+expect "... the run exiting 3, as it names what is left" bash -c '[[ "$1" == 2 && "$2" == *"proxmox-vm] Error 3" ]]' _ "${rc}" "${out}"
 pi_run "VM=personal apps" <<'STEPS'
 Which\? \[0\] $
 1
@@ -1686,11 +1689,11 @@ ${not_all}
   sso         make sso[2J
   transcode   make transcode
   at boot     ssh root@192.0.2.9 qm set 108 --onboot 1, on this Pi, once make transcode passes. It is off until then
-  smoke       make smoke, once what it names above is put right
+  smoke       make smoke, once what it names is put right
 ${on_media}
 ${installed_apps}
 ${not_all}
-  smoke       make smoke, once what it names above is put right
+  smoke       make smoke, once what it names is put right
 ${on_apps}
 $(errs 3)"
 rm -f "${L}/transcode-fails" "${L}/smoke-fails-media" "${L}/smoke-fails-apps"
@@ -1770,8 +1773,41 @@ ${not_all}
 ${on_media}
 $(errs 3)"
 
-# --- 20. Ctrl-C and a lost session --------------------------------------------------------------
-section "20. Ctrl-C and a session that drops: the run ends there, and says how far each VM came"
+# --- 20. what the last runs left --------------------------------------------------------------
+section "20. no VM named: the media VM offered again for what its last runs left, then no more"
+pi_run <<'STEPS'
+The media VM is on the host, as VM 108, and installed, but its last run from here left this:.*Take its steps again\? \[Y/n\] $
+y
+Make and install the personal VM\? \[Y/n\] $
+n
+account on the VMs \[op\]: $
+
+The media VM's address \[192\.0\.2\.22\]: $
+
+Has the Mullvad account changed\? \[y/N\] $
+
+op's password on the media VM, which its build showed, or Enter to type it at each sudo: $
+op-sudo-pw
+Go ahead\?.*\[Y/n\] $
+y
+STEPS
+expect "the run passes" test "${rc}" = 0
+expect "... what its own run left and what its reload did shown with the offer" bash -c '[[ "$1" == *"$2"* ]]' _ "${out}" \
+"but its last run from here left this:
+  transcode   make transcode
+  plugins     make plugins
+Take its steps again?"
+expect "... the apps VM, all of it in place, not offered" has "${out}" \
+  "The apps VM is on the host, as VM 109, and installed: make proxmox-vm VM=apps takes its steps again."
+pi_run <<'STEPS'
+Make and install the personal VM\? \[Y/n\] $
+n
+STEPS
+expect "... nor is the media VM by the next run, as nothing is left" bash -c '[[ "$1" == 0 && "$2" == *"$3"*"No VM chosen, so nothing was done."* ]]' \
+  _ "${rc}" "${out}" "The media VM is on the host, as VM 108, and installed: make proxmox-vm VM=media takes its steps again."
+
+# --- 21. Ctrl-C and a lost session --------------------------------------------------------------
+section "21. Ctrl-C and a session that drops: the run ends there, and says how far each VM came"
 setups="$(grep -c '^prompt=' "${L}/vm-apps")" smokes="$(pi_smokes)"
 touch "${L}/hold-setup-media"
 media_apps_again 'At setup-media\.\s*$' ^C
@@ -1783,6 +1819,15 @@ The apps VM was not finished, as the run ended before it. make proxmox-vm VM=app
 $(errs 130)"
 expect "... the setup on that VM ended with it" let_go
 expect "... the next VM's setup and the Pi's smoke test not run" test "$(grep -c '^prompt=' "${L}/vm-apps") $(pi_smokes)" = "${setups} ${smokes}"
+pi_run <<'STEPS'
+The media VM is on the host, as VM 108, and installed, but its last run from here did not get to its end\..*Take its steps again\? \[Y/n\] $
+n
+The apps VM is on the host, as VM 109, and installed, but its last run from here did not get to its end\..*Take its steps again\? \[Y/n\] $
+n
+Make and install the personal VM\? \[Y/n\] $
+n
+STEPS
+expect "... and both offered by the next run, though installed before" test "${rc}" = 0
 
 renovate_afresh() {
   pi_run "VM=renovate" < <(cat <<'STEPS'
@@ -1844,6 +1889,7 @@ printf '[OPTIONS]\nenable: 1\n' >/etc/pve/firewall/111.fw
 renovate_again 'A fresh login checks it in 20 seconds\.\s*$' ^HUP
 expect "... and where a session drops then, the one before is put back" test "$(cat /etc/pve/firewall/111.fw)" = $'[OPTIONS]\nenable: 1'
 as_op sed -i 's/^FIREWALL_WAIT=20$/FIREWALL_WAIT=1/' "${PC}/gateway/scripts/vm-install.sh"
+expect "... its VM marked for the next run to offer" test -e "${PC}/gateway/.vm-left-renovate"
 
 touch "${L}/hold-smoke"
 renovate_again 'At smoke\.\s*$' ^C
