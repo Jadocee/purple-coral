@@ -11,12 +11,12 @@ there it reaches its consumer in one of two ways.
   does everything that starts a consumer: `make up`, `render`, `restart` and
   `update`, the stack step, a restore, a reinstall's backup and each standby
   sync.
-- **In the environment**, where the application reads the secret nowhere else.
-  `podman inspect` shows it to root, to the stack's account on a rootless VM and
-  to anything that reads Podman's socket through a proxy allowing container
-  inspect. On the Pi, that is Vector and Dozzle. On
-  the media VM, it is its Dozzle agent. It is also in `/proc/<pid>/environ`,
-  readable by root and the container's own user.
+- **In the environment**, where the application reads the secret nowhere else,
+  or where its row below says why a file is not used. `podman inspect` shows it
+  to root, to the stack's account on a rootless VM and to anything that reads
+  Podman's socket through a proxy allowing container inspect. On the Pi, that is
+  Vector and Dozzle. On the media VM, it is its Dozzle agent. It is also in
+  `/proc/<pid>/environ`, readable by root and the container's own user.
 
 A secret below marked *file* is checked. The gateway's `make validate` fails
 a service whose environment carries its value, and `make smoke` fails a

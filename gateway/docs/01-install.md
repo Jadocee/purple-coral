@@ -426,7 +426,9 @@ bound to them:
   `sudo make smoke` and the daily run fail until it is done.
 - `PG_PASS`: Postgres takes it at initdb only, so a new value locks Authentik
   out of its own database ([Reinstalling](#reinstalling)).
-- `AUTHENTIK_SECRET_KEY`: never change it once Authentik has run.
+- `AUTHENTIK_SECRET_KEY` is applied, and ends every session and every token
+  signed with the old one, so the household signs in again. Change it when it
+  may have been read (docs/secrets.md, procedure A).
 - `AUTHENTIK_BOOTSTRAP_PASSWORD`: while an account named `akadmin` exists,
   Authentik never reads it again. `make authentik-password`, Post-install
   step 4, gives `akadmin` a new password, shown once, and this line a random

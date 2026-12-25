@@ -927,7 +927,7 @@ def unsecured(have):
                           else "a member of " + " and ".join(a["groups"])))
     for role, holders in have["roles"]:
         out.append("the role %s gives permissions in Authentik to %s, and nothing here gives anyone one: a role can "
-                   "let a member reset another's password. Take it from them, or delete it, under Directory, Roles"
+                   "let a member reset another's password. Take it from them, or from the group that gives it to them, under Directory"
                    % (json.dumps(role), ", ".join(holders)))
     for t in have["tokens"]:
         wrong = ["gives a superuser's rights over Authentik"] * t["superuser"] + ["never expires"] * t["lasts"]

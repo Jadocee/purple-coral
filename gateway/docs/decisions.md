@@ -3537,11 +3537,11 @@ Django to decode, so a pattern of plain slashes would let
 lists.
 
 The guide names neither permission checks, new in 2026.11, nor redirect stages.
-A permission check is Python the server runs, with its secret key and database
-password in reach, once the flag is on, for each request to the part of the API
-it is bound to (`authentik/rbac/evaluator.py`). A redirect stage hands the
-browser its target unchecked, `javascript:` included, so one first in the
-sign-in flow runs a script for everyone who opens the page
+A permission check is Python the server runs, with its secret key, database
+password and mail token in reach, once the flag is on, for each request to the
+part of the API it is bound to (`authentik/rbac/evaluator.py`). A redirect stage
+hands the browser its target unchecked, `javascript:` included, so one first in
+the sign-in flow runs a script for everyone who opens the page
 (`authentik/stages/redirect/models.py`). A footer link does it for whoever
 follows it. The flag and the links are settings, whose one form holds others an
 administrator may want, so its writes pass, and the script and `make smoke` hold
