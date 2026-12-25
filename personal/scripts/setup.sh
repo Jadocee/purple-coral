@@ -207,6 +207,12 @@ GEN
     unbound NAMETAG_AUTH_SECRET 48
     unbound NAMETAG_CRON_SECRET hex32
   fi
+  # openGym's client ID, which access.yaml fixes too, and which a .env from
+  # before its sign-in lacks.
+  if profile_on gym && [[ -z "${OPENGYM_SSO_CLIENT_ID:-}" ]]; then
+    put OPENGYM_SSO_CLIENT_ID opengym
+    echo "set OPENGYM_SSO_CLIENT_ID to opengym, the gateway's client"
+  fi
   # openNutrition's, only while its profile is on (make nutrition): its
   # database's account, bound to its database.
   if profile_on nutrition; then

@@ -383,6 +383,8 @@ print(m.group(1) if m else "")' "${app}")" || return 1
   [[ -n "${AUDIOBOOKSHELF_ADMIN_USER:-}" ]] || { put AUDIOBOOKSHELF_ADMIN_USER admin; echo "set AUDIOBOOKSHELF_ADMIN_USER to admin"; }
   [[ -n "${AUDIOBOOKSHELF_ADMIN_PASSWORD:-}" ]] || { put AUDIOBOOKSHELF_ADMIN_PASSWORD "$(gen 24)"; echo "generated AUDIOBOOKSHELF_ADMIN_PASSWORD"; }
   [[ -n "${AUDIOBOOKSHELF_SSO_CLIENT_ID:-}" ]] || { put AUDIOBOOKSHELF_SSO_CLIENT_ID audiobookshelf; echo "set AUDIOBOOKSHELF_SSO_CLIENT_ID to audiobookshelf"; }
+  # qui's client ID, for the same reason.
+  [[ -n "${QUI_SSO_CLIENT_ID:-}" ]] || { put QUI_SSO_CLIENT_ID qui; echo "set QUI_SSO_CLIENT_ID to qui"; }
   # Soulseek makes an account at its first login, with whatever password
   # that login gives, and slskd sends it to Soulseek's server unencrypted,
   # so it is one used nowhere else. A new pair is simply a new account.
