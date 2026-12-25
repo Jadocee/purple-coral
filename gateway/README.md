@@ -388,6 +388,8 @@ matches the resolved address.
 │   ├── wan.sh                the WAN address, whether a forward can reach the Pi through it, and WG_HOST's record
 │   ├── adguard-setup.sh      AdGuard's wizard completed from the host, its settings and look held
 │   ├── adguard-filters.sh    apply the default blocklists, ADGUARD_BLOCK's topics and the vacuum's, television's and work network's rules, idempotently
+│   ├── adguard-filters.py    what adguard-filters.sh runs: each write made once, then judged by what AdGuard answers
+│   ├── adguard.py            AdGuard's API, signed in to once, over one connection
 │   ├── backup.sh             volumes, Postgres dump, SQLite snapshots and manifest
 │   ├── backup-push.sh        encrypted off-box copy of each new backup
 │   └── restore.sh            restore, and --drill to prove one works

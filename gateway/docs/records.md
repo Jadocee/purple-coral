@@ -3524,6 +3524,36 @@ container's resolvers, `1.1.1.1` and `9.9.9.9`, writing down what it was asked.
   and that of a public address went to Unbound.
 - Not run: on the Pi.
 
+### AdGuard's filters in one process (2026-12-25)
+
+AdGuard Home v1.0.3 past its wizard, with every block's address set, the names
+files as they stand and stand-ins for the 24 lists: 113 rules of its own and
+1,333,796 of the lists. On four cores that other work was using too, a run of
+`adguard-filters.sh` took, with a curl and a python3 for each question before,
+and in one python3 since:
+
+| Run | Before | Since |
+|---|---|---|
+| All of it, on a fresh AdGuard | 482 s, 377 processes, 14.0 s of CPU and 31.7 s of AdGuard's | 26 s, 0.2 s of CPU and 6.6 s of AdGuard's |
+| All of it again | 118 s, 377 processes, 9.8 s of CPU | 0.3 s, 0.1 s of CPU |
+| `--rules`, nothing to change | 294 s, 373 processes, 10.2 s of CPU | 0.3 s, 0.2 s of CPU |
+| `--check` | 97 s, 365 processes, 9.3 s of CPU | 3.9 s, 0.2 s of CPU |
+
+- The time is mostly the machine's: before, a run waited for hundreds of
+  processes to be given a turn. The CPU is the run's own.
+- It asks AdGuard as much as it did, 171 requests on a run with nothing to
+  change where it made 176. A fresh AdGuard is spared five of its six
+  `set_rules`, each of which loads every list again.
+- Over one AdGuard in 26 states, the two said the same line for line in every
+  mode, but for one name of the work network's, which is now singular. Among
+  the states were a block without its END mark, an exception that lifted a
+  topic, a schedule that paused the services, a list disabled, the client
+  edited, its range held by another, a filterless client over the vacuum's
+  address, a word nobody knows, everything emptied and a wrong password.
+- Over 40 values of `.env` and names files, most of them faulty, `--print-rules`
+  and `--print-topics` printed the same and exited alike.
+- Not run: on the Pi.
+
 ### adguardhome-sync (2026-12-25)
 
 v0.10.4, read against v0.10.3 and taken before the three days the estate waits

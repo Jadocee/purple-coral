@@ -1694,6 +1694,11 @@ AdGuard answers a login four ways, and the scripts name each: 302 before its
 wizard, 403 for a wrong name or password, 200 for the right ones and 429 once an
 address has failed five times, for `block_auth_min` (15 minutes by default).
 
+A script that asks more than a question or two signs in once, sends the session's
+cookie with each question and signs out, over one connection
+(`scripts/adguard.py`). AdGuard checks a password sent with a request against
+its bcrypt hash each time, and keeps a session nobody ends for 30 days.
+
 **What a naive change would break.** Going back to the public name ties every
 run on the Pi to Traefik and its certificate, and `make validate` fails a script
 that does. Widening `lan-only` to a bridge's address to make it work hands every
