@@ -64,11 +64,13 @@
 # disabled stops the worker applying it on its own, not Authentik's events
 # blueprint applying it on an upgrade that changes that file, and then it makes
 # a missing akadmin again. So every account that can sign in as a superuser must
-# be in gateway-admins and have a second factor too: an apply notes one that has
-# none, and make smoke fails it. akadmin is deactivated, never deleted or
-# renamed. Membership of the groups is Authentik's
-# to keep, and is not compared. Their parents are, so one added in the UI is
-# named until it is removed there or declared.
+# be in gateway-admins, and with everyone in a group no invitation may name must
+# have a second factor too. No role made in Authentik is anyone's either, since
+# one can let a member reset another's password. An apply notes each that is
+# not so, and make smoke fails it. akadmin is deactivated, never deleted or
+# renamed. Membership of the groups is Authentik's to keep, and is not compared.
+# Their parents are, so one added in the UI is named until it is removed there
+# or declared.
 #
 # Upstream, every save of a provider an outpost serves rebuilds that outpost's
 # permissions for all of its providers, and queues the worker a task that
@@ -88,7 +90,7 @@
 #   --force     apply all of them whether or not it differs
 #   --check     compare only, and change nothing. What make smoke runs.
 #               Exits 1 when Authentik differs, 2 when it could not be read,
-#               3 when only a superuser with no second factor is named
+#               3 when only an account is named, by what it lacks or holds
 #   --expected  print what the blueprints declare, as JSON, without Podman.
 #               What validate.sh reads
 #
@@ -904,14 +906,23 @@ def gate_drift(where, want, have, out, label):
             out.append((label, "the code of %s, which decides whether %s runs, is not what is declared" % (name, what)))
 
 
+# A superuser outside gateway-admins, once access.yaml has made that group,
+# which compare() names whatever else it lacks.
+def outside(account, have):
+    return account["superuser"] and "gateway-admins" not in account["groups"] and "gateway-admins" in have["groups"]
+
+
 def unsecured(have):
-    """What an install leaves until its first sign-in: a superuser that has
-    no second factor enrolled, akadmin as the bootstrap makes it. Only a
-    person puts it right, and no blueprint declares it."""
-    return ["%s can sign in as a superuser and has no second factor enrolled, so whoever signs in first with its "
-            "password enrols one: sign in as it and enrol, or deactivate it" % su["username"]
-            for su in have["superusers"]
-            if (su["gateway_admin"] or "gateway-admins" not in have["groups"]) and not su["device"]]
+    """What only a person puts right, and no blueprint declares: an account
+    that reaches past a member's own with no second factor enrolled, akadmin as
+    an install leaves it until its first sign-in, and one that holds a role."""
+    return ["%s can sign in as %s and has no second factor enrolled, so whoever signs in first with its password "
+            "enrols one: sign in as it and enrol, or deactivate it"
+            % (a["username"], "a superuser" if a["superuser"] else "a member of " + " and ".join(a["groups"]))
+            for a in have["accounts"] if a["signs_in"] and not a["device"] and not outside(a, have)] + [
+        "the role %s gives permissions in Authentik to %s, and nothing here gives anyone one: a role can let a member "
+        "reset another's password. Take it from them, or delete it, under Directory, Roles"
+        % (json.dumps(role), ", ".join(holders)) for role, holders in sorted(have.get("roles") or [])]
 
 
 def compare(want, have, check=False):
@@ -966,12 +977,12 @@ def compare(want, have, check=False):
     # holds the password enrols the first. That is a superuser outside
     # gateway-admins, which nothing here makes, whatever its name. Until
     # access.yaml has made that group, with akadmin in it, nobody is in it.
-    for su in have["superusers"]:
-        if not su["gateway_admin"] and "gateway-admins" in have["groups"]:
+    for a in have["accounts"]:
+        if outside(a, have):
             out.append(("-", "%s can sign in as a superuser and is not in gateway-admins, as an akadmin Authentik's "
                              "bootstrap blueprint made again would be: if it is not meant, deactivate it under "
                              "Directory, Users, never delete or rename it. If it is, add it to gateway-admins"
-                        % su["username"]))
+                        % a["username"]))
     if check:
         out.extend(("account", line) for line in unsecured(have))
     for names in have.get("same_name") or []:
@@ -1447,7 +1458,7 @@ from authentik.admin.models import SystemSettings
 from authentik.blueprints.models import BlueprintInstance
 from authentik.brands.utils import get_brand_for_request
 from authentik.core.apps import Setup
-from authentik.core.models import Application, Group, User
+from authentik.core.models import Application, Group, User, UserSourceConnection
 from authentik.stages.authenticator import devices_for_user
 from authentik.crypto.models import CertificateKeyPair
 from authentik.events.models import NotificationRule
@@ -1462,7 +1473,7 @@ from authentik.policies.reputation.models import ReputationPolicy
 from authentik.providers.oauth2.models import OAuth2Provider, ScopeMapping
 from authentik.providers.proxy.models import ProxyProvider
 from authentik.rbac.apps import EnableCustomPermissions
-from authentik.rbac.models import PermissionCheck
+from authentik.rbac.models import PermissionCheck, Role
 from authentik.sources.oauth.models import OAuthSource
 from authentik.stages.authenticator_validate.models import AuthenticatorValidateStage
 from authentik.stages.authenticator_totp.models import AuthenticatorTOTPStage
@@ -1567,14 +1578,33 @@ state["inactive"] = sorted(User.objects.filter(is_active=False).values_list("use
 state["setup"] = bool(Setup.get())
 state["akadmin"] = "usable" if akadmin and akadmin.has_usable_password() else ("unusable" if akadmin else None)
 state["bootstrap"] = {"enabled": BlueprintInstance.objects.filter(path="system/bootstrap.yaml", enabled=True).exists()}
-# Every account that can sign in as a superuser, through any group it inherits,
-# and whether it has a second factor. A password is a device since 2026.11.0,
-# but not one devices_for_user yields (stages/authenticator/__init__.py
-# device_classes at 2026.11.1).
-state["superusers"] = sorted(
-    ({"username": u.username, "gateway_admin": u.all_groups().filter(name="gateway-admins").exists(),
+# The groups no invitation may name, each with every group beneath it, whose
+# members hold what it gives.
+ABOVE = ["gateway-admins", "jellyfin-admins", "personal"]
+above = set(Group.objects.filter(Q(is_superuser=True) | Q(name__in=ABOVE)).with_descendants()
+            .values_list("pk", flat=True))
+# Every account in one of them, whether it can sign in, by a password or a
+# provider linked to it, and whether it has a second factor. A password is a
+# device since 2026.11.0, but not one devices_for_user yields
+# (stages/authenticator/__init__.py device_classes at 2026.11.1).
+state["accounts"] = sorted(
+    ({"username": u.username, "superuser": u.is_superuser,
+      "groups": sorted(u.all_groups().filter(name__in=ABOVE).values_list("name", flat=True)),
+      "signs_in": u.has_usable_password() or UserSourceConnection.objects.filter(user=u).exists(),
       "device": next(devices_for_user(u), None) is not None}
-     for u in User.objects.filter(is_active=True) if u.is_superuser), key=lambda su: su["username"])
+     for u in User.objects.filter(is_active=True, groups__in=above).distinct()), key=lambda a: a["username"])
+# Each role with a permission, and who holds it, by themselves or through a
+# group. A superuser gains nothing by one. Authentik makes a role for one
+# account or group alone, an outpost's among them, and marks it so
+# (core/models.py at 2026.11.1).
+state["roles"] = []
+for role in Role.objects.exclude(managed__startswith="ak-managed-role--").filter(
+        Q(rolemodelpermission__isnull=False) | Q(roleobjectpermission__isnull=False)).distinct():
+    holders = sorted(u.username for u in User.objects.filter(is_active=True).filter(
+        Q(roles=role) | Q(groups__in=Group.objects.filter(roles=role).with_descendants())).distinct()
+        if not u.is_superuser)
+    if holders:
+        state["roles"].append((role.name, holders))
 # Usernames Jellyfin would take for one account: it compares them upper-cased.
 same = {}
 for name in User.objects.values_list("username", flat=True):
@@ -1624,12 +1654,9 @@ if flow:
                                 for p in PromptStage.objects.filter(pk__in=pks)},
         "gates": gates(flow)}
 # Each group marked for invitations, and whether the invitation policy
-# refuses it all the same: it, or a group above it, is personal,
-# gateway-admins, jellyfin-admins or a superuser group.
-refused = set(Group.objects.filter(Q(is_superuser=True) | Q(name__in=["gateway-admins", "jellyfin-admins",
-                                                                      "personal"]))
-              .with_descendants().values_list("pk", flat=True))
-state["invitable"] = {g.name: g.pk in refused for g in Group.objects.filter(attributes__gateway_invitable=True)}
+# refuses it all the same: it, or a group above it, is one no invitation may
+# name.
+state["invitable"] = {g.name: g.pk in above for g in Group.objects.filter(attributes__gateway_invitable=True)}
 # Every provider that admits a token another source or provider signed.
 state["federated"] = sorted(p.name for p in OAuth2Provider.objects.all()
                             if p.jwt_federation_sources.exists() or p.jwt_federation_providers.exists())

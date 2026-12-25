@@ -2578,6 +2578,10 @@ exited 1 in 42 seconds and changed nothing.
 - **The providers' sign-in.** With no provider on, the second factor's stage
   taken from `household-source-authentication` and a policy bound to its login,
   neither of which the check before had named.
+- **Accounts and roles.** Beside `akadmin`, an account made by hand in
+  `gateway-admins` with a password and no device, and a role with the right to
+  reset a password, held by two members. An account in `personal` with no way to
+  sign in was not named, nor a role no one held.
 
 ### Each failed sign-in counted (2026-12-25)
 

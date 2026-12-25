@@ -1924,7 +1924,8 @@ make pg-upgrade DROP_OLD=1
    of it. That makes every member of the group an administrator, and
    `make smoke` names it for a household group. An administrator of Authentik
    itself, in `authentik Admins`, belongs in `gateway-admins` too: `make smoke`
-   names any account outside it that can sign in as a superuser, and any account
+   names any account outside it that can sign in as a superuser, and any
+   superuser or member of `gateway-admins`, `jellyfin-admins` or `personal`
    with no second factor. Once you have one of your own, deactivate `akadmin`
    under Directory, Users. Never delete or rename it. Authentik's bootstrap
    blueprint makes `akadmin` again whenever no account has the name: a superuser

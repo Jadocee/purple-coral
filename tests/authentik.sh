@@ -56,7 +56,10 @@ mfa = {"40 " + want["mfa"]["name"]: ["asks-for-mfa sha256:upstream"]}
 have = {
     "ready": True, "unapplied": 0, "applying": 0, "applied": {name: "successful" for name in want["blueprints"]},
     "setup": True, "akadmin": "usable", "bootstrap": {"enabled": False}, "same_name": [],
-    "superusers": [{"username": "akadmin", "gateway_admin": True, "device": True}],
+    "accounts": [{"username": "akadmin", "superuser": True, "groups": ["gateway-admins"], "signs_in": True,
+                  "device": True},
+                 {"username": "sam", "superuser": False, "groups": ["personal"], "signs_in": True, "device": True}],
+    "roles": [],
     "groups": want["groups"], "parents": {name: sorted(above) for name, above in want["parents"].items()},
     "inactive": want["kept"], "forward_auth": want["forward_auth"], "outpost": want["outpost"],
     "oidc": want["oidc"], "upstream_profile": profile.replace('"sso-" + ', ""), "federated": want["federated"],
@@ -133,11 +136,23 @@ check 's["permission_checks"] = ["planted"]'
 differs "a permission check stored" 'Authentik holds the permission check "planted"'
 check 's["redirects"] = [["default-authentication-flow", "0 planted"]]'
 differs "a redirect stage on the sign-in flow" 'default-authentication-flow runs the redirect stage "0 planted"'
-check 's["superusers"][0]["device"] = False'
-expect "a superuser with no second factor is named" has "${out}" "account: akadmin can sign in as a superuser"
-expect "  exit 3" test "${rc}" -eq 3
-expect "  and nothing asked of the worker after it" only_read
-check 's["superusers"][0]["device"] = False' 's["mfa"] = None'
+check 's["accounts"][0]["groups"] = []'
+differs "a superuser outside gateway-admins" "akadmin can sign in as a superuser and is not in gateway-admins"
+# An account named alone: 3, and led by what smoke.sh tells it by.
+named() {
+  expect "$1" has "${out}" "account: $2"
+  expect "  exit 3" test "${rc}" -eq 3
+  expect "  and nothing asked of the worker after it" only_read
+}
+check 's["accounts"][0]["device"] = False'
+named "a superuser with no second factor" "akadmin can sign in as a superuser and has no second factor"
+check 's["accounts"][1]["device"] = False'
+named "one of personal with none" "sam can sign in as a member of personal and has no second factor"
+check 's["accounts"][1].update(device=False, signs_in=False)'
+expect "but not one with no way to sign in" test -z "${out}"
+check 's["roles"] = [["Helpers", ["sam"]]]'
+named "a role someone holds" 'the role "Helpers" gives permissions in Authentik to sam'
+check 's["accounts"][0]["device"] = False' 's["mfa"] = None'
 expect "beside a difference, both are named" has "${out}" "account: akadmin can sign in as a superuser"
 differs "the difference" "there is no default-authentication-mfa-validation stage"
 

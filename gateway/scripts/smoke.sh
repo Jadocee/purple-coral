@@ -2438,7 +2438,9 @@ esac
 # Homarr's clients, the invitation flow, and the second factor. Every account
 # that can sign in as a superuser must be in gateway-admins and have a device
 # enrolled: Authentik makes akadmin again, with neither, whenever its bootstrap
-# blueprint runs and no account has that name.
+# blueprint runs and no account has that name. So must everyone in a group no
+# invitation may name, as whoever has their password would enrol the first. No
+# role made in Authentik may be anyone's.
 # ---------------------------------------------------------------------------
 akcheck="$("${ROOT}/scripts/authentik-blueprints.sh" --check 2>&1)"
 akrc=$?

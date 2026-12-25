@@ -1033,7 +1033,7 @@ guide and PurpleCoral's look).
   its log (`stages/user_login/stage.py`).
 - Roles in place of superuser membership: each administrator runs the whole
   gateway. `make smoke` names any account that can sign in as a superuser
-  outside `gateway-admins` (docs/01-install.md).
+  outside `gateway-admins` (docs/01-install.md), and any role someone holds.
 - Rules on `model_created`, `model_updated` and `model_deleted`: every apply of
   the blueprints writes models, and their alerts would bury the rest.
 - Event retention and GDPR deletion keep Authentik's defaults: events are kept a

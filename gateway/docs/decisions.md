@@ -2692,11 +2692,15 @@ Its user entry is `state: created`, so an account still named `akadmin` is left
 alone whatever it holds. Deactivated, it signs nobody in and keeps the name
 taken. The converge and `--check` name any active account that can sign in as a
 superuser and is not in `gateway-admins`, which is what a remade `akadmin` is
-and nothing here makes. `--check` also names one with no device, which an
-install leaves until its first sign-in. `validate.sh` fails a blueprint here
-that applies the bootstrap or the events blueprint, by name or by path, or an
-instance it names any other way. The password and the Jellyfin secret are in the
-worker's environment alone, since the server applies no blueprint.
+and nothing here makes. Both also name one with no device, which an install
+leaves until its first sign-in, and anyone with none in `gateway-admins`,
+`jellyfin-admins` or `personal`: whoever has that account's password would enrol
+the first. A role made in Authentik is named with whoever holds it, since one
+that may reset a password or read every token makes a member an administrator no
+group shows. `validate.sh` fails a blueprint here that applies the bootstrap or
+the events blueprint, by name or by path, or an instance it names any other way.
+The password and the Jellyfin secret are in the worker's environment alone,
+since the server applies no blueprint.
 
 **What a naive change would break.** Generating the value into an existing
 install's `.env` records a password `akadmin` never had, which is harmless while
