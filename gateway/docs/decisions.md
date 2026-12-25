@@ -2832,11 +2832,11 @@ and runs in the live worker.
 **Why.** Each save of a provider an outpost serves rebuilds that outpost's
 permissions for every provider, and queues the worker another rebuild. Applying
 `access.yaml` with `ak apply_blueprint` took 9½ minutes and then died of a
-deadlock against those queued rebuilds. Detached, the file applies in about a
-minute and the three together in under two. The outpost is never seen empty,
-because `access.yaml` reattaches the providers before the commit. Stopping the
-worker instead avoided the deadlock but lost applies it had queued on a first
-start.
+deadlock against those queued rebuilds. Detached, the file applied in about a
+minute, and the three blueprints there then were in under two together. The
+outpost is never seen empty, because `access.yaml` reattaches the providers
+before the commit. Stopping the worker instead avoided the deadlock but lost
+applies it had queued on a first start.
 
 A deadlock still comes when the worker is busy with the same sections, after its
 file watcher acts on an edit or right after a first start. It is an
@@ -2844,7 +2844,8 @@ file watcher acts on an edit or right after a first start. It is an
 is tried twice more, a minute apart. Each apply is bounded at `APPLY_TIMEOUT`,
 an hour, inside the worker and out, and a paused Postgres ended one in seconds
 past its bound. An `access.yaml` apply took about two and a half minutes on an
-x86 host, and the three 27 minutes on a Pi's first install.
+x86 host, and the three blueprints there then were 27 minutes on a Pi's first
+install.
 
 **What a naive change would break.** Replacing the script's apply with
 `ak apply_blueprint` brings back both the minutes and the deadlock. An unbounded
@@ -2852,7 +2853,7 @@ apply holds the authentik step for ever against a database that stops answering.
 
 ### The `authentik` step waits on progress, not a clock (2026-10-03)
 
-**Why.** A first start runs some 780 migrations, which take minutes on an x86
+**Why.** A first start runs some 800 migrations, which take minutes on an x86
 host and around ten on a Pi 4, so a fixed timeout is too short there and far too
 long for a crash. The step reads the migration count and Authentik's own state
 every ten seconds and reports each minute. It stops, with the log lines that say

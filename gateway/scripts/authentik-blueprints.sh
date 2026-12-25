@@ -83,9 +83,9 @@
 # provider (outposts/models.py build_user_permissions). So the embedded
 # outpost's providers are detached inside that transaction first and
 # reattached by access.yaml itself: nothing outside it ever sees the outpost
-# empty, and thirty-two rebuilds become one. On a first start this waits for the worker
-# to finish its own pass over the blueprints before comparing, rather than
-# racing it.
+# empty, and a rebuild for each provider becomes one. On a first start this
+# waits for the worker to finish its own pass over the blueprints before
+# comparing, rather than racing it.
 #
 #   (none)      apply the blueprints Authentik differs from
 #   --force     apply all of them whether or not it differs
@@ -116,9 +116,9 @@ BLUEPRINT_DIR="${ROOT}/config/static/authentik/blueprints"
 READY_TIMEOUT="${READY_TIMEOUT:-3600}"
 STALL_TIMEOUT="${STALL_TIMEOUT:-600}"
 SETTLE_TIMEOUT="${SETTLE_TIMEOUT:-300}"
-# A Pi applied the three in 27 minutes on its first install, with the worker's
-# own first pass still running (docs/records.md, under the Pi's first install),
-# so an hour.
+# A Pi applied the three blueprints there then were in 27 minutes on its first
+# install, with the worker's own first pass still running (docs/records.md,
+# under the Pi's first install), so an hour.
 APPLY_TIMEOUT="${APPLY_TIMEOUT:-3600}"
 
 MODE=converge
@@ -1966,7 +1966,7 @@ fi
 
 # The embedded outpost and the signing key are created as Authentik starts,
 # after its migrations, and access.yaml names both. How long that takes is the
-# hardware's business: a first start runs some 780 migrations, about two
+# hardware's business: a first start runs some 800 migrations, about two
 # minutes on a desktop and several times that on a Pi 4. So this waits while
 # Authentik's containers run and it makes progress, says how far it has got,
 # and stops at the first sign it will not arrive: a container gone, exited or
