@@ -14,6 +14,8 @@
 # only when all of these hold, each bounded and none needing the WAN:
 #   - AdGuard answers the *.DOMAIN rewrite on PI_LAN_IP:53, and Unbound its
 #     TTL-0 alive.gw-health behind it, asked with keepalived's probe script,
+#   - NTP has set the clock since the Pi booted, asked with the same script, as
+#     Unbound refuses signed names against a clock that is wrong,
 #   - Traefik answers HTTPS on PI_LAN_IP:443,
 #   - Traefik's CrowdSec plugin and the host bouncer pulled decisions within
 #     the last two minutes,
@@ -67,6 +69,9 @@ elif ! timeout 10 sh "${HEALTH}" adguard "${PI_LAN_IP}" "vrrp-probe.${DOMAIN}" "
 elif ! timeout 10 sh "${HEALTH}" unbound "${PI_LAN_IP}"; then
   reasons+=("Unbound does not answer alive.gw-health behind AdGuard on PI_LAN_IP:53")
 fi
+
+timeout 10 sh "${HEALTH}" clock ||
+  reasons+=("NTP has not set the Pi's clock since it booted, so Unbound may refuse signed names")
 
 # Any status will do: what answers is Traefik, whatever its middlewares make
 # of this host's own address. curl writes 000 when nothing answered, so there
@@ -172,7 +177,7 @@ send() {  # send ENDPOINT BODY
 if [[ ${#reasons[@]} -eq 0 ]]; then
   rm -f "${counter}"
   if send "" ""; then
-    echo "OK: AdGuard, Unbound, Traefik, both bouncers and Uptime Kuma answered. HEARTBEAT_URL told"
+    echo "OK: AdGuard, Unbound, Traefik, both bouncers and Uptime Kuma answered, and the clock is set. HEARTBEAT_URL told"
     exit 0
   fi
   echo "healthy, but HEARTBEAT_URL could not be told" >&2

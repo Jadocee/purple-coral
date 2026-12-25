@@ -722,17 +722,17 @@ so its filtering rules stay off.
 
 A ping means healthy, not merely powered. `scripts/heartbeat.sh` sends it only
 while AdGuard answers the `*.${DOMAIN}` rewrite on `${PI_LAN_IP}:53`, Unbound
-answers behind it, Traefik answers HTTPS on `${PI_LAN_IP}:443`, both CrowdSec
-bouncers pulled decisions in the last two minutes and Uptime Kuma recorded a
-check in the last five. Otherwise it sends the reasons, one line each, to the
-check's `/fail`, which alerts at once and shows them in the check's events. It
-holds the first failed run, which it records at `/log` without changing the
-check's state, so a `make restart` pages nobody. Nothing else is sent: no
-addresses, names or log lines, though healthchecks keeps the house's WAN address
-and curl's version with every ping. The ping leaves from the host through the
-router, as `ALERT_URL`'s alerts do. It resolves through the host's own resolver
-list, whose last line is public, so a Pi whose AdGuard has died can still say
-so.
+answers behind it, NTP has set the clock since the boot, Traefik answers HTTPS
+on `${PI_LAN_IP}:443`, both CrowdSec bouncers pulled decisions in the last two
+minutes and Uptime Kuma recorded a check in the last five. Otherwise it sends
+the reasons, one line each, to the check's `/fail`, which alerts at once and
+shows them in the check's events. It holds the first failed run, which it
+records at `/log` without changing the check's state, so a `make restart` pages
+nobody. Nothing else is sent: no addresses, names or log lines, though
+healthchecks keeps the house's WAN address and curl's version with every ping.
+The ping leaves from the host through the router, as `ALERT_URL`'s alerts do. It
+resolves through the host's own resolver list, whose last line is public, so a
+Pi whose AdGuard has died can still say so.
 
 It needs `dig`, from `bind9-dnsutils`, which the packages step installs and
 `schedule.sh` asks for. It asks

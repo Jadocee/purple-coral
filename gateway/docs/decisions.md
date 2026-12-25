@@ -6353,13 +6353,14 @@ hosted elsewhere takes the same URL.
 
 The ping means healthy, not powered. `heartbeat.sh` sends it only while AdGuard
 answers keepalived's rewrite probe and Unbound its TTL-0 record on
-`${PI_LAN_IP}:53`, Traefik answers HTTPS on `:443`, both bouncers pulled within
-two minutes and Kuma stored a check within five, and, while `ALERT_URL` is the
-Pi's own ntfy, ntfy answers its health check at its address on `gw_edge`
-(Alerts go to the Pi's own ntfy). Kuma publishes no port, so the
-last is read from its SQLite database, whose newest `heartbeat` row every check
-writes (`server/model/monitor.js`), through no link Kuma could put in its
-volume (Root opens the containers' volumes without following a link).
+`${PI_LAN_IP}:53`, NTP has set the clock since the boot, Traefik answers HTTPS
+on `:443`, both bouncers pulled within two minutes and Kuma stored a check
+within five, and, while `ALERT_URL` is the Pi's own ntfy, ntfy answers its
+health check at its address on `gw_edge` (Alerts go to the Pi's own ntfy). Kuma
+publishes no port, so its check is read from its SQLite database, whose newest
+`heartbeat` row every check writes (`server/model/monitor.js`), through no link
+Kuma could put in its volume (Root opens the containers' volumes without
+following a link).
 Otherwise the reasons go to `/fail`, which alerts at once.
 
 The first failed run goes to `/log`, which changes no state
