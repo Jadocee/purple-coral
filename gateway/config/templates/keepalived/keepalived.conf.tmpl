@@ -2,9 +2,9 @@
 #
 # Rendered by scripts/failover-setup.sh into /etc/keepalived/, and only while
 # failover is configured. Options checked against keepalived v2.3.3, the Debian
-# trixie package, and run under v2.2.7, bookworm's. docs/07-standby.md has the
-# reasoning. The standby's template must agree on vrrp_version, VRID,
-# advert_int, the scripts and the VIP, which make validate compares.
+# trixie package. docs/07-standby.md has the reasoning. The standby's template
+# must agree on vrrp_version, VRID, advert_int, the scripts and the VIP, which
+# make validate compares.
 
 global_defs {
     vrrp_version 2

@@ -3411,8 +3411,7 @@ fi
 # installed probe script it would fail for reasons that say nothing about the
 # file. failover-setup.sh runs it again on the staged copy before installing.
 # It never writes the handover file in test mode, so a handover in progress is
-# safe from a `make up`. It runs in a PID namespace of its own for the reason
-# failover-setup.sh gives: before 2.2.8 the test kills itself otherwise.
+# safe from a `make up`.
 KA_CONF="${RENDERED}/keepalived/keepalived.conf"
 if [[ ${FAILOVER} -eq 0 || ! -f "${KA_CONF}" ]]; then
   :  # nothing to test; the render check above has said which
@@ -3423,9 +3422,9 @@ elif [[ ! -e "/sys/class/net/${LAN_IF}" || ! -f /etc/keepalived/dns-health.sh ]]
 else
   ka_out=""
   if [[ $EUID -eq 0 ]]; then
-    ka_out="$(unshare --pid --fork keepalived --config-test -f "${KA_CONF}" 2>&1)"; ka_rc=$?
+    ka_out="$(keepalived --config-test -f "${KA_CONF}" 2>&1)"; ka_rc=$?
   elif sudo -n true 2>/dev/null; then
-    ka_out="$(sudo -n unshare --pid --fork keepalived --config-test -f "${KA_CONF}" 2>&1)"; ka_rc=$?
+    ka_out="$(sudo -n keepalived --config-test -f "${KA_CONF}" 2>&1)"; ka_rc=$?
   else
     ka_rc=200
   fi

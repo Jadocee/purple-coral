@@ -2261,25 +2261,6 @@ leave the Pi demoted indefinitely after one interrupted piece of work. Splitting
 the wrappers into one shell per step loses the reclaim when the work is
 interrupted.
 
-### keepalived's config test runs in a PID namespace of its own (2026-10-03)
-
-`failover-setup.sh` runs `keepalived -t` under `unshare --pid --fork`.
-
-**Why.** keepalived before 2.2.8 kills its own `--config-test` with SIGTERM
-whenever a script runs as a `script_user` other than root, because
-`check_script_secure` compares `getppid` with `main_pid`, which the test never
-sets. It exits 143 having printed nothing, and the install would report
-"keepalived rejected the rendered configuration" with no detail. With its parent
-outside the namespace, `getppid` is 0, which matches, and the whole test runs.
-The floor is 2.3.3, which is fixed, so the namespace guards a host held below it
-and costs nothing at the floor. Under both, the template passes, and an unknown
-keyword, an unknown `unicast_peer` option and a missing script each still fail
-with exit 5.
-
-**What a naive change would break.** Calling `keepalived -t` directly fails
-every install on a keepalived older than 2.2.8. Treating exit 143 as a pass
-would pass a configuration the test never finished reading.
-
 ### Rejected: the standby on the Proxmox host (2026-10-03)
 
 The standby is a Pi Zero 2 W, wired through a USB Ethernet adapter, running

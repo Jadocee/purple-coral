@@ -37,11 +37,7 @@ if ! pm exec "${CONTAINER}" tail -n "${LINES}" /var/log/squid/access-report.log 
 fi
 
 # Squid's native format: time elapsed client code/status bytes method url ...
-# No {3}: bookworm ships mawk 1.3.4.20200120, and mawk enabled interval
-# expressions only at 20200724 (its CHANGES). Before that {3} matches itself, so
-# this kept no line of a busy log and advised configuring clients that already
-# worked: observed with Ubuntu's build of the same 20200120 release.
-awk '$4 ~ /^[A-Z_]+\/[0-9][0-9][0-9]$/ && NF >= 7' "${raw}" > "${log}"
+awk '$4 ~ /^[A-Z_]+\/[0-9]{3}$/ && NF >= 7' "${raw}" > "${log}"
 
 total="$(wc -l < "${log}")"
 if [[ "${total}" -eq 0 ]]; then

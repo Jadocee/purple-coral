@@ -89,13 +89,11 @@ DANGER='Disabling track script|track script .* not found|SECURITY VIOLATION|Unsa
 # What the parent logs when a reload would change one of seven settings only a
 # restart can. It then signals no child, and the VRRP process runs on with the
 # configuration it had (keepalived 2.3.3 keepalived/core/main.c:784-827 and
-# :937-938, 2.2.7 :792-835 and :945-946).
+# :937-938).
 REFUSED='Cannot change .* at a reload'
 
 command -v nft >/dev/null ||
   { echo "Install nftables first: apt install nftables" >&2; exit 1; }
-command -v unshare >/dev/null ||
-  { echo "unshare is missing: apt install util-linux" >&2; exit 1; }
 
 # Without the VRRP accept the standby's adverts get in only as replies to this
 # Pi's own, so each node would take the other for dead and both would claim
@@ -190,17 +188,10 @@ install -m 0755 -o root -g root "${ROOT}/config/static/keepalived/dns-health.sh"
 # Tested where it will live, beside the scripts and user it names, and moved
 # into place only once it passes, so a bad render never replaces a good file.
 # The test needs both: it resolves the interface and runs the script checks.
-#
-# In a PID namespace of its own, because keepalived before 2.2.8 (bookworm
-# ships 2.2.7) kills its own config test whenever a script runs as
-# script_user: it compares getppid() with a main_pid the test never sets
-# (upstream aae8e910), and exits 143 having printed nothing. With its parent
-# outside the namespace getppid() is 0 and matches, so the whole test runs, on
-# 2.2.7 and 2.3.3 alike.
 install -m 0644 -o root -g root "${STAGE}/keepalived/keepalived.conf" "${CANDIDATE}"
 ka_version="$(keepalived -v 2>&1 | head -n 1)" || true
 test_rc=0
-test_out="$(unshare --pid --fork keepalived -t -f "${CANDIDATE}" 2>&1)" || test_rc=$?
+test_out="$(keepalived -t -f "${CANDIDATE}" 2>&1)" || test_rc=$?
 if [[ ${test_rc} -ne 0 ]] || grep -qE "${DANGER}" <<<"${test_out}"; then
   echo "${ka_version:-keepalived} rejected the rendered configuration (exit ${test_rc}), so ${CONF} is unchanged:" >&2
   printf '%s\n' "${test_out:-(no output)}" | sed 's/^/  /' >&2
