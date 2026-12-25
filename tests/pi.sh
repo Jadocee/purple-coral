@@ -50,7 +50,7 @@ fi
 # --- inside a box, as root ----------------------------------------------------
 HOST="$2"
 mkdir -p /opt/selfhost
-cp -r "/tree/${HOST}" /tree/tools /opt/selfhost/
+cp -R "/tree/${HOST}" /tree/tools /opt/selfhost/
 cp "/tree/tests/fixtures/${HOST}.env" "/opt/selfhost/${HOST}/.env"
 chmod 0600 "/opt/selfhost/${HOST}/.env"
 useradd -m -G sudo pi

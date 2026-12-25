@@ -791,7 +791,7 @@ else
     pass "password recovery mails from ${send_from} through Cloudflare, with a token of its own, which make email keeps Email Sending to"
 fi
 # smtplib verifies no certificate unless it is given a context.
-if grep -hE 'SMTP_SSL\(|\.starttls\(' "${ROOT}"/scripts/*.sh | grep -qv 'context=ssl.create_default_context()'; then
+if [[ -n "$(grep -hE 'SMTP_SSL\(|\.starttls\(' "${ROOT}"/scripts/*.sh | grep -v 'context=ssl.create_default_context()')" ]]; then
   bad "a script reaches a mail server without ssl.create_default_context(), so it would send CF_EMAIL_SEND_TOKEN to whatever answers for Cloudflare's relay"
 fi
 

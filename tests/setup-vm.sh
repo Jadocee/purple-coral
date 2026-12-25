@@ -43,7 +43,7 @@ LATE=(jellyfin:jellyfin-setup firstrun:firstrun downloads:downloads seeding:qbit
 
 useradd -m -s /bin/bash op
 mkdir -p "${E}"
-cp -r /tree/tools "${E}/"
+cp -R /tree/tools "${E}/"
 cat >/usr/local/bin/stand-in <<'STANDIN'
 #!/usr/bin/env bash
 ran="$(basename "$0" .sh)${*:+ $*}"

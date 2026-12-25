@@ -49,7 +49,7 @@ FAILOVER
 mkdir -p "${G}/scripts" /work/proc
 cp /tree/gateway/scripts/weekly-reboot.sh /tree/gateway/scripts/lib.sh "${G}/scripts/"
 cp /tree/gateway/compose.yaml "${G}/"
-cp -r /tree/tools /work/
+cp -R /tree/tools /work/
 install -m 600 /tree/tests/fixtures/gateway.env "${G}/.env"
 sed -i -e 's|^PROC=/proc$|PROC=/work/proc|' -e 's|^WAIT=30$|WAIT=3|' -e 's|^MINUTE=60$|MINUTE=1|' "${S}"
 for want in 'PROC=/work/proc' 'WAIT=3' 'MINUTE=1'; do
