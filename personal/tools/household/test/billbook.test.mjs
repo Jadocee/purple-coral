@@ -95,7 +95,7 @@ test('the notices: due, late and short, with and without amounts', () => {
   const accounts = held([EVERYDAY, 100000], [SAVER, 0]);
   const plain = notices(ALL, accounts, { today: TODAY, remind: 2, amounts: false });
   assert.deepEqual(plain.map((n) => n.key), [
-    'due:s-power-20260311', 'due:s-water-20260312', 'late:s-internet-20260305', 'short:acct-everyday-20260311',
+    'last:s-power-20260311', 'due:s-water-20260312', 'late:s-internet-20260305', 'short:acct-everyday-20260311',
   ]);
   const [power, water, late, short] = plain;
   assert.equal(power.title, 'Power due tomorrow');
@@ -131,10 +131,26 @@ test('no notice for money in, a transfer, the rent book, a bill paid or one not 
   assert.deepEqual(old, [], 'a bill long forgotten');
 });
 
+test('a bill is told of days ahead, the day before and on the day, and each once', () => {
+  // What scripts/notices.py sends, over the mornings from four days before
+  // Power's date to the day after it: each key it has not sent.
+  const told = (remind) => {
+    const sent = new Set();
+    return ['2026-03-07', '2026-03-08', '2026-03-09', TODAY, '2026-03-11', '2026-03-12'].map((today) => {
+      const fresh = notices([POWER], new Map(), { today, remind, amounts: false }).filter((n) => !sent.has(n.key));
+      for (const n of fresh) sent.add(n.key);
+      return fresh.map((n) => n.title).join();
+    });
+  };
+  assert.deepEqual(told(3), ['', 'Power due Wed 11 Mar', '', 'Power due tomorrow', 'Power due today', '']);
+  assert.deepEqual(told(1), ['', '', '', 'Power due tomorrow', 'Power due today', '']);
+  assert.deepEqual(told(0), ['', '', '', '', 'Power due today', '']);
+});
+
 test('a reminder of 0 days tells of today alone', () => {
   const today = bill('s-today', 'Rates', TODAY);
   const keys = notices([today, POWER], new Map(), { today: TODAY, remind: 0, amounts: false }).map((n) => n.key);
-  assert.deepEqual(keys, ['due:s-today-20260310']);
+  assert.deepEqual(keys, ['today:s-today-20260310']);
   const [n] = notices([today], new Map(), { today: TODAY, remind: 0, amounts: false });
   assert.equal(n.title, 'Rates due today');
   assert.equal(n.body, 'Rates is due today, Tue 10 Mar 2026.');

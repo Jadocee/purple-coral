@@ -934,7 +934,8 @@ between a budget's own accounts is not a bill, nor is money in, though both
 count toward what an account will hold on the days ahead.
 
 - **Due.** A notice `HOUSEHOLD_BILLS_REMIND` days before each payment, one
-  the day before and one on the day. None comes for a day already paid.
+  the day before and one on the day, each once. None comes for a day already
+  paid.
 - **Not paid.** Once a bill is 3 days past its date with no payment linked
   to it, a notice says so, once. Actual links an imported payment that
   matches the schedule's payee, account, amount and date, and the
@@ -964,7 +965,7 @@ and its notices are the rent book's (section 13).
 |---|---|---|
 | `HOUSEHOLD_BILLS` | `true` | install `personal-bills.timer`. `make bills` runs whatever this says |
 | `HOUSEHOLD_BILLS_BUDGETS` | `JOINT` | the budgets whose schedules are the bills, comma-separated: `A`, `B` or `JOINT`. Empty, `JOINT` while the joint budget is set, else `A` |
-| `HOUSEHOLD_BILLS_REMIND` | `2` | how many days before a bill is due its first notice comes, from 0 to 14 |
+| `HOUSEHOLD_BILLS_REMIND` | `2` | how many days before a bill is due its first notice comes, from 0, the day's own notice alone, to 14 |
 | `HOUSEHOLD_BILLS_CREDIT` | `Card` | the accounts a credit limit covers, by name, comma-separated, never told of as short |
 | `HOUSEHOLD_BILLS_ALERT_AMOUNTS` | `false` | whether a notice may carry an amount and an account's name |
 | `HOUSEHOLD_BILLS_CALENDAR_TOKEN` | | the calendar's secret address, which `make reload` generates while the profile `bills` is on |

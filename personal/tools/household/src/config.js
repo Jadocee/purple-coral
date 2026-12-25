@@ -389,6 +389,6 @@ export function readCategories(configDir) {
 /**
  * @typedef {object} Bills
  * @property {Array<Partner|object>} budgets the partners' or the joint budget, whose schedules are read
- * @property {number} remind days ahead to tell of a bill, 0 for the day itself
+ * @property {number} remind days ahead to first tell of a bill, 0 for the day itself alone
  * @property {string[]} credit the accounts, by name, whose bills a credit limit covers, never told of as short
  */

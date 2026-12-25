@@ -212,12 +212,12 @@ test('the first run tells of each bill due, the late one and the account short, 
   assert.equal(book.today, day(0));
   const keys = book.notices.map((n) => n.key).sort();
   assert.deepEqual(keys, [
-    `due:${id.council}-${compact(day(-1))}`, `due:${id.phone}-${compact(day(-1))}`, `due:${id.power}-${compact(day(-1))}`,
-    `due:${id.streaming}-${compact(day(-1))}`, `due:${id.water}-${compact(day(-2))}`, `late:${id.internet}-${compact(day(5))}`,
+    `last:${id.council}-${compact(day(-1))}`, `last:${id.phone}-${compact(day(-1))}`, `last:${id.power}-${compact(day(-1))}`,
+    `last:${id.streaming}-${compact(day(-1))}`, `due:${id.water}-${compact(day(-2))}`, `late:${id.internet}-${compact(day(5))}`,
     `short:${id['Joint Everyday']}-${compact(day(-1))}`,
   ].sort());
   const by = Object.fromEntries(book.notices.map((n) => [n.key, n]));
-  const council = by[`due:${id.council}-${compact(day(-1))}`];
+  const council = by[`last:${id.council}-${compact(day(-1))}`];
   assert.equal(council.title, 'Council due tomorrow', 'a schedule with no name is its payee\'s');
   assert.match(council.full, /It is \$60\.00, from Joint Everyday\.$/);
   assert.match(by[`due:${id.water}-${compact(day(-2))}`].full, /It is \$90\.00 to \$120\.00, from Joint Everyday\.$/);
@@ -299,7 +299,7 @@ test('a payment linked to a bill ends its notice, and a missing credit account f
   assert.equal(r.code, 1, r.out);
   assert.match(r.out, /^FAIL  no budget the bills are read from has an open account named Nope, which HOUSEHOLD_BILLS_CREDIT lists$/m);
   const keys = written().notices.map((n) => n.key);
-  assert.ok(!keys.includes(`due:${id.power}-${compact(day(-1))}`), 'Power is paid');
+  assert.ok(!keys.some((k) => k.includes(id.power)), 'Power is paid');
   // Its payment left 20.00, and Council and the top up are still due: 90.00 short as before.
   assert.ok(keys.includes(`short:${id['Joint Everyday']}-${compact(day(-1))}`));
   assert.match(written().notices.find((n) => n.key.startsWith('short:')).full, /holds \$20\.00 and may be \$90\.00 short on .+, when Council and Saver top up are due,/);

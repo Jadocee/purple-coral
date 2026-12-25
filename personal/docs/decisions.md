@@ -1192,6 +1192,9 @@ nothing).
 - Only what Actual knows is counted. Money due in on the day a debit is
   taken may land after it, so it counts only from the day before. A credit
   card's limit is not in Actual, so its bills cannot be held against it.
+- A bill is told of `HOUSEHOLD_BILLS_REMIND` days ahead, the day before and
+  on the day, each under a key of its own, as rent's reminders are: told of
+  days ahead alone, it is forgotten by its day.
 - A late bill is told of once, and only within a month of its date: a first
   run would otherwise tell of every schedule long forgotten.
 - A phone's calendar subscribes by address. iOS's subscribed calendars and

@@ -142,17 +142,19 @@ export function shortfalls(schedules, accounts, today, last) {
 }
 
 /**
- * Today's notices for the household's phones: a bill coming due, once, the
- * first day it is within remind days. One with no payment linked LATE_DAYS
- * after its date, once, unless more than PAST_DAYS have gone. And an account that may not cover what is due out of
- * it within those days, once for the first day it may be short. Without
- * amounts, none names an amount or an account. The rent book's own schedule
- * is left to scripts/rent.sh, but its payment counts toward its account.
+ * Today's notices for the household's phones. The sender sends each key
+ * once (scripts/notices.py), so a bill coming due has three: from remind days
+ * ahead, the day before and the day itself. One with no payment linked
+ * LATE_DAYS after its date is told of once, unless more than PAST_DAYS have
+ * gone. So is an account that may not cover what is due out of it within
+ * remind days, for the first day it may be short. Without amounts, none names
+ * an amount or an account. The rent book's own schedule is left to
+ * scripts/rent.sh, but its payment counts toward its account.
  * @param {Schedule[]} schedules
  * @param {Map<string, Account>} accounts
  * @param {object} options
  * @param {string} options.today
- * @param {number} options.remind days ahead to tell of a bill, 0 for the day itself
+ * @param {number} options.remind days ahead to first tell of a bill, 0 for the day itself alone
  * @param {boolean} options.amounts whether a notice may carry an amount and an account's name
  * @returns {import('./rentbook.js').Notice[]}
  */
@@ -172,7 +174,8 @@ export function notices(schedules, accounts, { today, remind, amounts }) {
       const days = dayOf(d) - now;
       const when = days === 0 ? 'today' : days === 1 ? 'tomorrow' : shortDate(d);
       const within = days === 0 ? 'today' : days === 1 ? 'tomorrow' : `in ${plural(days, 'day')}`;
-      out.push({ key: `due:${s.id}-${compact(d)}`, title: `${titled(s.label)} due ${when}`, priority: 3, tags: 'date',
+      const which = days === 0 ? 'today' : days === 1 ? 'last' : 'due';
+      out.push({ key: `${which}:${s.id}-${compact(d)}`, title: `${titled(s.label)} due ${when}`, priority: 3, tags: 'date',
         body: `${s.label} is due ${within}, ${longDate(d)}.${what}` });
     }
   }
