@@ -47,6 +47,14 @@ at v1.0.1 matched without `FORCE`.
 
 Not run: on the Zero, or on arm64. A sync between two v1.0.3s.
 
+### AdGuard's rate limit (2026-12-25)
+
+`adguard-setup.sh` from the wizard on AdGuard v1.0.3 under Podman 4.9.3 seeded
+`ratelimit` 1000 and `ratelimit_subnet_len_ipv4` 32. Only its three blocklists
+failed, for want of the internet. `make smoke`'s AdGuard checks, run over that
+AdGuard's answers, passed at 1000 and failed at 20. The gateway's
+docs/records.md holds what each limit answered. Not run: on the Zero.
+
 ### openssl 3.5.10 (2026-12-04)
 
 In the gateway's box, on Debian 13's openssl 3.5.9-1~deb13u1 and then

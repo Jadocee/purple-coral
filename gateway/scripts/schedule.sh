@@ -766,6 +766,11 @@ else
   [[ -n "${PROXMOX_HOST:-}" ]] || unset_vars+=(PROXMOX_HOST)
   [[ -n "${PROXMOX_MAC:-}" ]] || unset_vars+=(PROXMOX_MAC)
   WAKE="wake on request not configured        set ${unset_vars[0]}${unset_vars[1]:+ and ${unset_vars[1]}} (docs/08-proxmox.md §14)"
+  # Only the quiet hours put the host to sleep, and only their setup on the
+  # host arms its Wake-on-LAN, so without them there is nothing to wake.
+  if [[ -n "${PROXMOX_HOST:-}" && -z "${PROXMOX_QUIET_HOURS:-}" ]]; then
+    WAKE="wake on request not needed            the Proxmox host never sleeps: PROXMOX_QUIET_HOURS is empty (docs/08-proxmox.md §14)"
+  fi
 fi
 
 # The WireGuard geoblock's list, guarded on GEO_ALLOW (docs/03-security.md).

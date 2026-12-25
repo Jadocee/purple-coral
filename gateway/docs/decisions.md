@@ -1410,6 +1410,34 @@ asks the same address.
 **What a naive change would break.** `unbound:53` breaks every public lookup on
 the Pi, and the sync carries it to the standby within 15 minutes.
 
+### AdGuard answers 1000 queries a second from each device (2026-12-25)
+
+`adguard-setup.sh` holds `ratelimit` at 1000 and `ratelimit_subnet_len_ipv4`
+at 32. The standby's seeds both, the sync mirrors them and `make smoke` fails
+anything else on either host.
+
+**Why.** AdGuard drops a UDP query over the limit with no answer, before its
+query log sees it, so nothing records the loss (`internal/dnsforward/config.go`
+at v1.0.3 and `ratelimit/ratelimit.go` in the dnsproxy it builds on). Its
+default of 20 a second suits a public resolver, which cannot tell a household
+from a stranger. One browser's page load passes it: 30 names asked as A and
+AAAA in half a second had 40 of 60 queries dropped (docs/records.md, AdGuard's
+rate limit). The client waits and asks again, and one with a second resolver
+turns to it and keeps it, which is how a public "backup" in the router can seem
+to fix a browser. A VM is also one address for every container on it. At 1000,
+900 queries in one second were all answered.
+
+**Why not 0, which turns the limit off.** The DMZ resolves through the same
+AdGuard, and the limit acts before filtering. At 1000, 5100 queries sent at
+once from one address had 1000 answered, so one flooding host cannot take
+Unbound from the LAN. Only UDP is limited, so the cap bounds a flood and is no
+security boundary.
+
+**What a naive change would break.** AdGuard's default makes lookups fail now
+and then on every busy device, with a clean query log, and sends devices with a
+second resolver past the split horizon. `ratelimit_subnet_len_ipv4` back at 24
+makes the whole LAN share one budget of 1000.
+
 ### Unbound is `klutchell/unbound` (2026-10-03)
 
 Unbound is `klutchell/unbound` at 1.26.2, not `mvance/unbound`.
@@ -7106,9 +7134,11 @@ content or mode differs. Rewritten each time, the same file would carry an mtime
 later than the start of a CrowdSec that a reboot or `make restart` began, and
 the first reload after each would recreate CrowdSec for nothing.
 
-In a reload the firewall step runs only when what it would install differs from
-`/etc/nftables.conf` and the network units, or `table inet gateway` is not
-loaded. It prints the difference before asking for `keep`. `bouncer-setup.sh`
+Once a `keep` has installed the gateway's ruleset, the firewall step runs only
+when what it would install differs from `/etc/nftables.conf` and the network
+units, or `table inet gateway` is not loaded: in a reload and in an install
+taken again to finish what an earlier one left. It prints the difference before
+asking for `keep`. `bouncer-setup.sh`
 restarts the bouncer only for a changed configuration, a key registered again or
 a bouncer not running, because a restart empties its table.
 

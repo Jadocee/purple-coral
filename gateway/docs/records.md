@@ -271,6 +271,31 @@ fixture's `.env` and the run's own Ed25519 key set over it as `ADMIN_SSH_KEYS`.
 - Not run: the stack and the steps after it, which the next entry's whole
   install ran.
 
+### The setup taken again over an install (2026-12-25)
+
+On 2026-12-25 the operator's `make setup`, taken again over an install whose
+ruleset a `keep` had installed, asked again whether a new login gets in. It
+printed 28 notes for the monitors of VMs not installed yet and said nothing
+in the `crowdsec` step. Each fix was tested with the step's code extracted
+and its commands stubbed.
+
+- The firewall step, with `/etc/nftables.conf` holding `table inet gateway`.
+  An install taken again skipped it while the ruleset and units matched. On a
+  change it ran. A first install ran it as before. A dry run said it would run
+  if what it installs differs, and asked root nothing. A reload compared as
+  before, and so did a run whose stack step had run it.
+- Uptime Kuma's notes. A result with 17 media, 5 apps VM and 6 personal VM
+  monitors down, each group for one reason, printed one line for each group,
+  with the count and the names. A push monitor's note kept its job's reasons
+  below it. A reason holding `$(id)` and `[x]` was printed as it was, and not
+  run. `node --check` passed the client's script.
+- The `crowdsec` step's closing line, in each of the Central API's states:
+  registered, off for now and off by `DISABLE_ONLINE_API`.
+- The schedule's line for wake on request, with `PROXMOX_HOST` set and
+  `PROXMOX_QUIET_HOURS` empty, says it is not needed, as the host never
+  sleeps. Its column lines up with the other lines'.
+- Not run: the whole setup on the Pi, which the operator's next run takes.
+
 ### The whole install in an isolated box (2026-12-14)
 
 In the sandbox's gateway box, `--isolated --images`, on the machine of the
@@ -2927,6 +2952,34 @@ by 900.
   it and exited 0.
 - The sign-in page drew as before.
 - Not run: in Safari or Firefox, on a phone or on the Pi.
+
+### AdGuard's rate limit (2026-12-25)
+
+AdGuard Home v1.0.3 at its pinned digest in scratch containers under Podman
+4.9.3, each set up by `adguard-setup.sh` from its wizard. A script sent UDP
+queries from one socket for new names under the rewrite, each asked once for
+each type. It counted the answers that came within 3 seconds of the last send,
+and the names AdGuard's query log held a second later.
+
+- At AdGuard's own 20 a second, with `ratelimit_subnet_len_ipv4` 32: 8 names as
+  A and AAAA in half a second were all answered. 30 names as A and AAAA in half
+  a second, 120 a second, had 40 of 60 unanswered. 60 names as A, AAAA and
+  HTTPS in one second had 160 of 180 unanswered. The query log held only the 20
+  answered each time.
+- `adguard-setup.sh` over that AdGuard set `ratelimit` to 1000, and `--check`
+  passed. From the wizard on a second AdGuard, it set both settings.
+- At 1000, the same bursts were answered in full, and so were 300 names as A,
+  AAAA and HTTPS in one second, 900 a second. 5100 sent from one socket as fast
+  as it could, in 18 milliseconds, had 1000 answered. The query log held every
+  answered query and no other.
+- Both hosts' smoke checks, run over these AdGuards' own answers, passed at
+  1000 and failed at 20, each naming its fix.
+- systemd v263's resolved, read from its source: a query left unanswered is
+  retried on the link's next server, which stays the current one
+  (`dns_transaction_retry` in `src/resolve/resolved-dns-transaction.c`). Each
+  loss also counts against the server, logged as `Using degraded feature set`.
+- Not run: on the Pi, with a browser's own page loads or over TCP, which AdGuard
+  never limits.
 
 ### adguardhome-sync (2026-12-14)
 

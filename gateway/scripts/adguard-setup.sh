@@ -17,7 +17,9 @@
 # (standby/scripts/adguard-setup.sh) and make smoke checks them:
 #   Unbound by its fixed address as the only upstream, never by name: AdGuard
 #     resolves an upstream name through its public bootstrap servers.
-#   a rate limit per device, ratelimit_subnet_len_ipv4 32, not AdGuard's /24.
+#   1000 queries a second for each device: ratelimit 1000 and
+#     ratelimit_subnet_len_ipv4 32, not AdGuard's 20 for each /24, which one
+#     browser's page load passes. AdGuard drops a query over it unanswered.
 #   no minimum TTL and no optimistic cache, so keepalived's TTL-0 probe is
 #     never answered for an Unbound that has died.
 #   the *.DOMAIN rewrite to PI_LAN_IP, enabled, with rewrites and filtering on.
@@ -86,7 +88,7 @@ user, password = os.environ["ADGUARD_USER"], os.environ["ADGUARD_PASSWORD"]
 domain = os.environ["DOMAIN"].rstrip(".").lower()
 pi = os.environ["PI_LAN_IP"]
 rewrite = "*." + domain
-HELD = {"upstream_dns": ["172.28.1.53:53"], "ratelimit_subnet_len_ipv4": 32,
+HELD = {"upstream_dns": ["172.28.1.53:53"], "ratelimit": 1000, "ratelimit_subnet_len_ipv4": 32,
         "cache_ttl_min": 0, "cache_optimistic": False}
 failures = []
 

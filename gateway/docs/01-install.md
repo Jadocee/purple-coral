@@ -39,7 +39,7 @@ root, and every later command as you could not read it.
 | `authentik` | yes | waits for Authentik's first start for as long as it makes progress, saying each minute how many migrations have run. It stops, with the log lines that say why, if a container stops, restarts twice or nothing moves for ten minutes (`STALL_TIMEOUT`, and `READY_TIMEOUT` bounds the whole at an hour). Then compares it with the blueprints and applies those it differs from: the groups, every forward-auth route's provider and bindings, Jellyfin's and Homarr's clients, the invitation flow and the sign-in pages' look (`authentik-blueprints.sh`) |
 | `monitors` | yes | makes Uptime Kuma's admin account on its first start, then gives it exactly the monitors in `config/templates/uptime-kuma` and the `ALERT_URL` channel (`uptime-kuma.sh`). It notes each monitor down at the time. For a push monitor, systemd says why its job went quiet: its timer stopped, or its last run failed, overran or passed without the report arriving. A failed health check adds the first breach it found |
 | `vpn` | yes | keeps wg-easy to `.env`: the endpoint, port and DNS it gives peers, its device and the peer keepalive. It empties its hooks and sets its routing table to `off` (`wg-easy-config.sh`) |
-| `firewall` | yes | VLAN and default-drop policy, auto-reverting unless you type `keep` within 120 seconds. On a first run, and whenever `trusted_admin` changes, it first asks you to confirm a fresh SSH login from a second terminal, inside the same 120 seconds. It refuses a `PI_LAN_IP` another host answers on, and outside tmux or screen a terminal that reached the Pi at an address the switch removes ("Applying it safely" in [02-networking.md](02-networking.md)). Skipped when the stack step applied it earlier in the same run and nothing has changed since |
+| `firewall` | yes | VLAN and default-drop policy, auto-reverting unless you type `keep` within 120 seconds. On a first run, and whenever `trusted_admin` changes, it first asks you to confirm a fresh SSH login from a second terminal, inside the same 120 seconds. It refuses a `PI_LAN_IP` another host answers on, and outside tmux or screen a terminal that reached the Pi at an address the switch removes ("Applying it safely" in [02-networking.md](02-networking.md)). Once a `keep` has installed the gateway's ruleset, a later run skips it while the ruleset and network units it would install are installed and loaded, as a reload does |
 | `bouncer` | yes | CrowdSec decisions enforced in nftables. It registers either bouncer key again if the LAPI refuses it |
 | `crowdsec` | yes | CrowdSec's own state, which its environment cannot declare (`crowdsec-setup.sh`): registered with the Central API, which a first start without egress leaves undone, sending a console neither alert context nor bans by hand, the LAPI allowlist `gateway` holding the whitelist's ranges and `CROWDSEC_ALLOWLIST`'s, and enrolled in the household's console where `CROWDSEC_ENROL_KEY` is set ([03-security.md](03-security.md#operating-it)) |
 | `failover` | yes | with `DNS_VIP` and `STANDBY_LAN_IP` set, keepalived: this Pi holds the floating DNS address while healthy and hands it to the standby otherwise. With both empty, failover is off and the step removes what an earlier run installed |
@@ -1588,9 +1588,11 @@ make pg-upgrade DROP_OLD=1
      resolvers. No network here has a name service either (docs/decisions.md,
      AdGuard's upstream is Unbound by fixed address). The standby's Unbound has
      the same address, so the value is right there too when the sync copies it.
-   - **`ratelimit_subnet_len_ipv4` 32**, the IPv4 prefix length AdGuard's rate
-     limit counts by. At the default of 24, every device on the LAN shares one
-     budget of 20 queries a second.
+   - **`ratelimit` 1000 with `ratelimit_subnet_len_ipv4` 32**, so each device
+     may ask 1000 queries a second. AdGuard's defaults give every device in a
+     `/24` one shared budget of 20, which one browser's page load passes, and a
+     query over it gets no answer (docs/decisions.md, AdGuard answers 1000
+     queries a second from each device).
    - **`cache_ttl_min` 0**, the minimum-TTL override, with optimistic caching
      off. keepalived's Unbound probe is a TTL-0 record, and either setting
      would let AdGuard answer it from cache after Unbound had died.

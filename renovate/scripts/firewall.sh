@@ -133,7 +133,10 @@ grep -q 'ip saddr @ssh_from tcp dport 22 accept' <<<"${input}" || {
 }
 
 echo "Applied. From ANOTHER session, confirm that you can still log in over SSH:"
-echo "  ssh <you>@${VM_RENOVATE_HOST}         (from the admin range or the Pi)"
+# sudo names the account that asked, and root logs in over SSH nowhere.
+operator="${SUDO_USER:-root}"
+[[ "${operator}" != root ]] || operator="<you>"
+echo "  ssh ${operator}@${VM_RENOVATE_HOST}   (from the admin range or the Pi)"
 answer=""
 read -r -t 120 -p "Type 'keep' within 120s to persist: " answer || true
 if [[ "${answer}" != "keep" ]]; then

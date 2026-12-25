@@ -71,11 +71,11 @@ rewrite = "*." + domain
 probes = ["vrrp-probe." + domain, "alive.gw-health"]
 # The gateway's values for what its sync mirrors: Unbound by address, because
 # AdGuard resolves an upstream hostname through its bootstrap servers, and
-# sb_dns has no name service of its own. Rate limiting per client, where
-# AdGuard's default /24 puts the whole LAN in one bucket. No minimum TTL and no
-# optimistic cache, so nothing answers for an Unbound that has died.
-# alive.gw-health's TTL of 0 stays 0.
-MIRRORED = {"upstream_dns": ["172.28.1.53:53"], "ratelimit_subnet_len_ipv4": 32,
+# sb_dns has no name service of its own. 1000 queries a second for each client,
+# where AdGuard's default gives the whole LAN, one /24, 20 between them. No
+# minimum TTL and no optimistic cache, so nothing answers for an Unbound that
+# has died. alive.gw-health's TTL of 0 stays 0.
+MIRRORED = {"upstream_dns": ["172.28.1.53:53"], "ratelimit": 1000, "ratelimit_subnet_len_ipv4": 32,
             "cache_ttl_min": 0, "cache_optimistic": False}
 # The default list the wizard enables: about 183,000 rules the budget has no
 # room for beside filters.tsv.

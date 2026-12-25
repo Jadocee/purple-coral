@@ -140,6 +140,11 @@ if [[ "${mode}" == check ]]; then
     else
       bad "nvidia-smi cannot reach the card: make gpu says why"
     fi
+    if systemctl is-active --quiet nvidia-persistenced.service 2>/dev/null; then
+      ok "nvidia-persistenced keeps the card set up between transcodes"
+    else
+      bad "nvidia-persistenced is not running, so the driver sets the card up again for each transcode: make gpu"
+    fi
     if [[ -s "${CDI_SPEC}" ]] && grep -qx 'nvidia.com/gpu=all' < <(nvidia-ctk cdi list 2>/dev/null); then
       ok "${CDI_SPEC} gives Podman the card, nvidia.com/gpu=all"
     else
@@ -340,6 +345,13 @@ MOK
   card="$(nvidia-smi --query-gpu=name,driver_version --format=csv,noheader 2>/dev/null)" ||
     die "nvidia-smi cannot reach the card, with the module loaded: dmesg | grep -i nvrm says why."
   echo "nvidia-smi names the card: ${card}"
+  # Its package starts it before DKMS has built the module, when it cannot
+  # reach the card, so a first install leaves it stopped until a reboot.
+  if ! systemctl is-active --quiet nvidia-persistenced.service; then
+    systemctl restart nvidia-persistenced.service ||
+      die "nvidia-persistenced could not start, with the card answering: journalctl -u nvidia-persistenced says why."
+    echo "nvidia-persistenced keeps the card set up between transcodes."
+  fi
 
   "${TOOLS}/host-packages.sh" "${ROOT}" --sources
   pin="$("${TOOLS}/host-packages.sh" "${ROOT}" --pin "${TOOLKIT}")"

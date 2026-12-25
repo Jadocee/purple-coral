@@ -326,7 +326,13 @@ shift
 case "${cmd}" in
   enable) for u; do touch "/stub/enabled.${u}"; done ;;
   is-enabled) [[ -e "/stub/enabled.$1" ]] ;;
+  is-active) [[ -e "/stub/active.$1" ]] ;;
   restart)
+    if [[ "$1" == nvidia-persistenced.service ]]; then
+      [[ -e /stub/persistenced-fails ]] && exit 1
+      touch "/stub/active.$1"
+      exit 0
+    fi
     [[ -e /stub/cdi-fails ]] && exit 1
     mkdir -p /var/run/cdi
     printf 'cdiVersion: 0.5.0\nkind: nvidia.com/gpu\ndevices:\n- name: all\n  containerEdits:\n    deviceNodes:\n    - path: /dev/nvidia0\n' >/var/run/cdi/nvidia.yaml
@@ -430,6 +436,8 @@ rm -f /stub/modprobe-fails
 run "${G}"
 pin="$(/work/tools/host-packages.sh "${W}" --pin nvidia-container-toolkit-base 2>/dev/null)"
 expect "the module loads and nvidia-smi names the card" has "${out}" "nvidia-smi names the card: NVIDIA GeForce GTX 1070 Ti"
+expect "nvidia-persistenced, which its package started before the module, is started" \
+  eval 'grep -qx "systemctl restart nvidia-persistenced.service" /stub/log && has "${out}" "nvidia-persistenced keeps the card set up"'
 expect "NVIDIA's repository is written with the key kept here" \
   eval '[[ -s /etc/apt/sources.list.d/nvidia-container-toolkit.sources ]] && cmp -s /work/tools/apt-keys/nvidia.asc /etc/apt/keyrings/nvidia-container-toolkit-keyring.asc'
 expect "the toolkit is installed at its pin, ${pin:-none}, and held" \
@@ -445,11 +453,14 @@ run "${G}" --check
 expect "--check passes nvidia-smi" clean "OK    nvidia-smi names the card"
 expect "--check passes the spec" has "${out}" "OK    /var/run/cdi/nvidia.yaml gives Podman the card"
 expect "--check passes the Vulkan driver in it" has "${out}" "OK    /var/run/cdi/nvidia.yaml gives containers NVIDIA's Vulkan driver"
+expect "--check passes nvidia-persistenced" has "${out}" "OK    nvidia-persistenced keeps the card set up between transcodes"
 sum="$(sha256sum "${W}/.env" /etc/apt/sources.list.d/*)"
 run "${G}"
 expect "a second run finishes" done_with "nvidia-cdi-refresh writes it again at each boot"
 expect "and installs and changes nothing" \
   eval 'lacks "${out}" Installing && lacks "${out}" Added && unchanged "${W}/.env" /etc/apt/sources.list.d/*'
+expect "and leaves nvidia-persistenced running" \
+  eval '(( $(grep -cx "systemctl restart nvidia-persistenced.service" /stub/log) == 1 ))'
 rm -f /var/run/cdi/nvidia.yaml
 run "${G}" --check
 expect "--check fails a missing spec" has "${out}" "FAIL  /var/run/cdi/nvidia.yaml gives Podman no nvidia.com/gpu=all"
@@ -461,6 +472,13 @@ touch /stub/cdi-fails
 run "${G}"
 expect "a refresh that fails is refused" refused "nvidia-cdi-refresh could not write"
 rm -f /stub/cdi-fails
+rm -f /stub/active.nvidia-persistenced.service
+run "${G}" --check
+expect "--check fails nvidia-persistenced stopped" has "${out}" "FAIL  nvidia-persistenced is not running"
+touch /stub/persistenced-fails
+run "${G}"
+expect "a daemon that cannot start is refused" refused "nvidia-persistenced could not start"
+rm -f /stub/persistenced-fails
 
 printf '\n%s passed, %s failed, %s skipped\n' "${passed}" "${failed}" "${skipped}"
 (( failed == 0 ))
