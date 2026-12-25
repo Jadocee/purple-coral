@@ -2,11 +2,11 @@
 // Sydney, and by hand from .github/workflows/renovate.yml when that VM
 // cannot, each from renovate/compose.yaml's image, pinned by digest: a pull
 // request to dev for each pin with a release at least three days old, the
-// rule the dashboard's Updates group keeps. CI runs on a pull request into
-// main alone, so each is proved by the checks run locally until it reaches
-// one (AGENTS.md §4 and §6). It merges nothing. The holds here are those each
-// check-tags.sh keeps, and docs/decisions.md says why it runs there rather
-// than as GitHub's app or on GitHub's runners.
+// rule the dashboard's Updates group keeps. CI runs on a release candidate
+// alone, a pull request from dev into main, so each is proved by the checks
+// run locally until dev is released (AGENTS.md §4 and §6). It merges nothing.
+// The holds here are those each check-tags.sh keeps, and docs/decisions.md
+// says why it runs there rather than as GitHub's app or on GitHub's runners.
 {
   $schema: "https://docs.renovatebot.com/renovate-schema.json",
   extends: ["config:recommended", "docker:pinDigests", "helpers:pinGitHubActionDigests"],

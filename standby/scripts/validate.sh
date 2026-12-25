@@ -17,8 +17,8 @@ fail=0
 
 # make setup and make reload pass --install: this host's .env and what it
 # makes are checked, and a check that passes is not printed. The tests of
-# the repository itself that need no .env, which CI runs at every commit,
-# are left out. make validate runs everything.
+# the repository itself that need no .env, which CI runs on a release
+# candidate, are left out. make validate runs everything.
 INSTALL=0
 [[ "${1:-}" == --install ]] && INSTALL=1
 

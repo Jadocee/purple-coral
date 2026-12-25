@@ -15,13 +15,13 @@ holds for all of them.
 | `renovate/` | Renovate's VM: the estate's pins, proposed weekly | renovate/AGENTS.md |
 | `docs/` | the estate's own pages, listed in README.md | as needed |
 | `tests/`, `tools/` | the test runners and the scripts every host shares, below | before changing one |
-| `.github/workflows/` | CI and the image build on a pull request into `main`, publishing on a push to `main`, and Renovate by hand | when one fails |
+| `.github/workflows/` | CI and the image build on a release candidate, a pull request from `dev` into `main`, publishing on a push to `main`, and Renovate by hand | when one fails |
 
 **Tests.**
 
 | Script | What it runs | When |
 |---|---|---|
-| `tests/validate.sh` | every directory's `validate.sh` against `tests/fixtures/`, on a scratch copy. `--env` and `--patch` plant a fault in the copy | before every push |
+| `tests/validate.sh` | every directory's `validate.sh` against `tests/fixtures/`, on a scratch copy. `--env` and `--patch` plant a fault in the copy, and `--since` runs only what a change reaches | before every push |
 | `tests/sandbox.sh` | each host as a box of Debian 13 under systemd, with Podman inside ([docs/sandbox.md](docs/sandbox.md)) | to run a change on a host's stacks before a host does |
 | `tests/sandbox.sh check` | `tests/validate.sh --strict` in a box | where this machine's Podman is older than the hosts' |
 | `tests/sandbox.sh fresh` | each host's install from nothing in a new box, a line for each step | when a setup step, a purge or the baseline changes |
@@ -159,17 +159,19 @@ checkout reinstalls its units from the new one.
 
 ## 4. Workflow
 
-1. Branch from `dev`. Make one pull request per change, however many
-   directories it touches.
+1. Branch from `dev`. Make one pull request into `dev` per change, however
+   many directories it touches. `dev` reaches `main` by a release candidate, a
+   pull request from `dev` into `main`, opened when `dev` is to be released.
 2. Read the briefing of each directory touched, and the gateway's when a VM's
    routes, sign-in, monitors or profiles change. Search each one's
    `docs/decisions.md` for what the change touches, and read every section
    that names it. A change to behaviour a section describes updates that
    section in the same commit.
 3. Run `tests/validate.sh --strict` and `python3 tools/estate.py check` before
-   pushing. CI runs them on a pull request into `main` alone
-   (`.github/workflows/ci.yml`), so for a pull request into `dev` they are the
-   proof. The first runs each directory's `validate.sh` against
+   pushing. CI runs them on a release candidate alone, `validate.sh` for each
+   run its changes reach (`.github/workflows/ci.yml`), so for a pull request
+   into `dev` they are the proof. `--since origin/dev` chooses the runs the
+   same way here. The first runs each directory's `validate.sh` against
    `tests/fixtures/`, never a real `.env`. It runs the gateway three times: with
    failover off and no `standby/` beside it, with failover on, and with no
    Proxmox host. A fixture gains a variable when `.env.example` gains one.

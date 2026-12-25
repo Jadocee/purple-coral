@@ -79,11 +79,12 @@ https://github.com/Jadocee/purple-coral.git` names it directly.
 
 1. Read [AGENTS.md](AGENTS.md), then the briefing of each directory the change
    touches.
-2. Make one branch and one pull request per change, however many directories
-   it touches.
+2. Make one branch from `dev` and one pull request into `dev` per change,
+   however many directories it touches. `dev` is released to `main` by a pull
+   request of its own, the release candidate.
 3. Run `tests/validate.sh --strict` and `python3 tools/estate.py check` before
-   pushing. Neither touches a real `.env`. CI runs the same on a pull request
-   into `main`.
+   pushing. Neither touches a real `.env`. CI runs the same on a release
+   candidate alone, for what its changes reach.
 4. Run a change on a host's own stacks in the sandbox before a host does
    ([docs/sandbox.md](docs/sandbox.md)).
 

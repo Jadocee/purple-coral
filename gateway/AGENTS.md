@@ -634,10 +634,10 @@ section describes updates that section in the same commit.
   `stacks/dns.yaml` live in `standby/`'s `compose.yaml` too, and move there
   first, then here, in the same sitting (docs/07-standby.md §9.4). Every sync in
   between fails on the version difference. `make validate` compares the two pins
-  whenever failover is on and the sibling checkout is present, and CI on every
-  pull request into `main`. The same holds for everything else the parity check
-  reads: `unbound.conf`, `dns-health.sh`, `lib.sh`, `render.sh`, keepalived's
-  VRRP parameters and the port the sync pushes to.
+  whenever failover is on and the sibling checkout is present, and CI on each
+  release candidate that changes either. The same holds for everything else
+  the parity check reads: `unbound.conf`, `dns-health.sh`, `lib.sh`,
+  `render.sh`, keepalived's VRRP parameters and the port the sync pushes to.
 - **Comments**: configuration files carry only comments that convey operator
   intent. No narration of what a line obviously does.
 - **Australian English** in all prose.

@@ -260,9 +260,10 @@ passes is not printed, so what is left is each failure, each note and the last
 line. The checks that test the repository rather than this host are left out:
 the CrowdSec entrypoint and the socket proxy's template against their images,
 Vector's redaction run over samples, `standby-sync.sh`'s self-test and the
-diagrams. CI runs those at every pull request, and `make validate` runs
-everything. Neither install nor reload ends in `make smoke`: run it once the
-post-install steps are done, and the daily timer runs it after that.
+diagrams. CI runs those on each release candidate that reaches the gateway,
+and `make validate` runs everything. Neither install nor reload ends in
+`make smoke`: run it once the post-install steps are done, and the daily timer
+runs it after that.
 
 ### Where a value in `.env` ends up
 

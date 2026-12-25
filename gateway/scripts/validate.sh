@@ -16,8 +16,8 @@ fail=0
 
 # make setup and make reload pass --install: this host's .env and what it
 # makes are checked, and a check that passes is not printed. The tests of
-# the repository itself that need no .env, which CI runs at every commit,
-# are left out. make validate runs everything.
+# the repository itself that need no .env, which CI runs on a release
+# candidate, are left out. make validate runs everything.
 INSTALL=0
 [[ "${1:-}" == --install ]] && INSTALL=1
 
@@ -10024,7 +10024,7 @@ fi
 # With failover off there is no keepalived, no sync and no standby to drift
 # from, so this Pi is not held to the Zero's files: turning failover on runs
 # the comparison before anything takes the address, and CI runs it with the
-# failover fixture on every pull request.
+# failover fixture on each release candidate that changes either side.
 # ---------------------------------------------------------------------------
 STANDBY_REPO="${STANDBY_REPO:-${ROOT}/../standby}"
 if [[ -z "${DNS_VIP:-}${STANDBY_LAN_IP:-}" ]]; then

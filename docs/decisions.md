@@ -62,8 +62,8 @@ otherwise ([registry.md](registry.md)).
 - The images are not neutral. Homarr's and BentoPDF's carry the household's
   domain, and the set of them says what the household runs.
 - GHCR's packages take the repository's access. CI publishes on a push to
-  `main` alone, with the workflow's own token and no stored secret. A pull
-  request into `main` builds the same images and publishes nothing.
+  `main` alone, with the workflow's own token and no stored secret. A release
+  candidate builds the same images and publishes nothing.
 - A host reads with a token that can read packages and nothing else, or has
   no token and builds.
 - An image's reference is a hash of its inputs: its files, its build
@@ -94,8 +94,8 @@ token ([registry.md](registry.md)).
 
 - **Checked once, before any host.** Each patch's build asserts what it
   changes and fails when upstream moves it. The Images workflow runs that on
-  every pull request into `main`, so a release that breaks a patch fails there,
-  not on a host halfway through `make update`.
+  each release candidate, so a release that breaks a patch fails there, not on
+  a host halfway through `make update`.
 - **The same bytes on every host.** A reference names its inputs, and CI
   writes each once. Every host with the same files runs the same image, and an
   image a host ran before can be pulled again by its reference.
@@ -1347,18 +1347,31 @@ fallback. Placement is argued in renovate/docs/decisions.md.
 - Merge without reading. A security release's notes and a patched image's
   assumptions still need a person.
 
-### CI and publishing on `main` alone (2026-11-17)
+### CI on a release candidate alone (2026-12-25)
 
-CI runs on a pull request into `main`, and the images are built there. They
-are published on a push to `main`. Each workflow can also be started by hand.
+CI runs on a release candidate, a pull request from `dev` into `main` that is
+not a draft, and the images are built there. They are published on a push to
+`main`. Any other pull request runs nothing. Each workflow can also be started
+by hand.
 
-**Why.** Every push to every branch ran CI's jobs, and the month's Actions
-minutes were spent by 15 November, after which no job started at all. `main`
-is the branch `dev` is released to, so every check is kept there.
+**Why.** Every push to every branch once ran CI's jobs, and the month's
+Actions minutes were spent by 15 November, after which no job started at all.
+CI then ran on each pull request into `main` (2026-11-17), where changes went
+straight from their branches, a run for every push. `main` is the branch
+`dev` is released to, so every check is kept for the release.
 
 - A pull request into `dev`, Renovate's included, is proved by
   `tests/validate.sh --strict` and `python3 tools/estate.py check`, run
   locally (AGENTS.md §4).
+- A release runs only what its changes reach. `tests/validate.sh --since`
+  gives each path the runs that read it, and a page outside the hosts'
+  directories reaches none. ShellCheck and the estate's own checks always run.
+- One job runs every check. GitHub rounds each job's time up to a whole
+  minute, so the nine jobs a pull request once started, each under a minute,
+  cost nine minutes for five minutes' work.
+- Standard runners cost nothing while the repository is public, and count
+  against the account's minutes while it is private. The rule holds either
+  way, since visibility can change and a release is what needs proving.
 - The hosts deploy `dev`, so a merge reaches them before CI has run. A
   release that breaks an image's patch shows when a host builds it, and
   `make update` stops before anything is replaced.
@@ -1368,8 +1381,10 @@ is the branch `dev` is released to, so every check is kept there.
 **Do not:**
 
 - Start CI on a push again. The minutes would go on every branch.
-- Keep a pull request from `dev` into `main` open. Each push to `dev` would
-  run CI on it again. Open it when `dev` is to be released.
+- Split the job into a matrix again. Each run would cost a minute of its own.
+- Merge into `main` from any branch but `dev`. Nothing would check it.
+- Keep a release candidate open. Each push to `dev` would run CI on it again.
+  Open it when `dev` is to be released, or keep it a draft until then.
 
 ## Testing
 
