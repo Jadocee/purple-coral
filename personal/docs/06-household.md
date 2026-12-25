@@ -740,9 +740,11 @@ both of you, and each partner's own budget sees only what they moved in.
   refused or does not list it, so one revoked token holds nothing up. A
   partner whose own accounts are not fed can give their token alone.
 - **Who moved money in** is told by the account it came from, which only
-  that partner's own token lists. With one partner's token alone, the
+  that partner's own token lists. The feed remembers what each token last
+  listed, for the days one is refused. With one partner's token alone, the
   other's contributions arrive without a category, under Up's description:
-  give them `Contributions` by hand.
+  give them `Contributions` by hand. A new token's first run waits for Up to
+  answer it before 2Up is read at all, as a contribution is imported once.
 
 **Setting it up.**
 
@@ -772,10 +774,11 @@ both of you, and each partner's own budget sees only what they moved in.
 Tested end to end against a stand-in for Up's API and actual-server 26.12.0
 (`tools/household/test/setup.test.mjs`): both of you moving money in, a
 purchase by each, a hold, the starting balances, a second run that changes
-nothing, one token revoked and the other reading 2Up, and an account of one
-partner's own named as the joint one. How Up names the other partner's own
-account on a 2Up transfer, read with one partner's token, is the stand-in's
-assumption, not read from Up (docs/gaps.md).
+nothing, one token revoked and the other reading 2Up, whose owner's money
+still goes in under their name, and an account of one partner's own named as
+the joint one. How Up names the other partner's own account on a 2Up
+transfer, read with one partner's token, is the stand-in's assumption, not
+read from Up (docs/gaps.md).
 
 ## 13. Rent
 

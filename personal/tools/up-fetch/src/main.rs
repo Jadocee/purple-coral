@@ -15,7 +15,8 @@
 //!
 //! The joint accounts HOUSEHOLD_JOINT_UP_ACCOUNTS names are read once, with
 //! the first partner's token that sees them, into FEEDS/J, for the joint
-//! budget, with each partner's own account IDs.
+//! budget, with each partner's own account IDs as their token last listed
+//! them.
 //!
 //! Exit 0 when every feed was read, or when Up has been out of reach for
 //! less than two hours since the last read, 1 on any other failure, 2 when

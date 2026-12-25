@@ -1074,10 +1074,16 @@ a joint account kept by hand. It takes no part in the IOU ledger. It is read
 with either partner's token, A's first, so one revoked holds it up for
 nobody.
 
+Whose money came in is told by the account it left, which only its owner's
+token lists, and the job imports a transaction once. So the feed keeps what
+each token last listed, and one that has listed nothing yet holds 2Up back
+while Up does not answer it.
+
 **What a naive change would break.** Split into both budgets, each joint
 purchase would carry a ratio imposed on spending the two already share by
 what each puts in. Fed into one partner's budget, the joint account becomes
-theirs.
+theirs. Told by the tokens that answered in one run alone, what the other
+partner moved in stays without a name or a category for good.
 
 ### An account the feed fills starts where Up's balance did (2026-12-01)
 

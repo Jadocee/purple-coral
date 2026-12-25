@@ -449,17 +449,24 @@ test('feeds puts each contribution in Contributions under its partner, each join
 
 test("one partner's token refused, 2Up comes in with the other's, and that partner alone fails", async () => {
   add('j-later', 'j-2up', { day: 0, amount: -1200, description: 'Bakery', by: 'Bob Example' });
+  // Alice moves money in meanwhile, from an account Bob's token does not list.
+  add('a-in-later', 'a-spend', { day: 0, amount: -2500, description: 'Transfer to 2Up Spending', transfer: 'j-2up' });
+  add('j-from-a-later', 'j-2up', { day: 0, amount: 2500, description: 'Transfer from Spending', transfer: 'a-spend', by: 'Alice Example' });
   up.tokens.A = 'up:yeah:revoked';
   try {
     let r = await fetchUp();
     assert.equal(r.code, 1, r.out);
     assert.match(r.out, /^FAIL  Up refused HOUSEHOLD_A_UP_TOKEN, Alice's/m);
     assert.match(r.out, /^OK    The joint accounts, read with Bob's token: 1 account, /m);
-    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(feeds, 'J', feedFiles('J').at(-1)), 'utf8')).partners, { B: ['b-spend'] });
+    // Alice's account as her token last listed it.
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(feeds, 'J', feedFiles('J').at(-1)), 'utf8')).partners, { A: ['a-spend'], B: ['b-spend'] });
     r = await job(['feeds']);
     assert.equal(r.code, 0, r.out);
     const j = await open(J);
-    assert.ok((await j.rows('2Up')).some((t) => t.imported_id === 'up:j-later'));
+    const rows = await j.rows('2Up');
+    assert.ok(rows.some((t) => t.imported_id === 'up:j-later'));
+    const hers = rows.find((t) => t.imported_id === 'up:j-from-a-later');
+    assert.deepEqual([j.payeeName(hers.payee), hers.category], ['Alice', j.category('Contributions').id]);
     assert.equal(await j.balance('2Up'), settled('j-2up'));
 
     // Neither token sees 2Up, by name: the joint feed fails, naming both.
@@ -478,5 +485,32 @@ test("one partner's token refused, 2Up comes in with the other's, and that partn
     assert.match(r.out, /Alice's Up has 2Up Spending, but not as a joint account/);
   } finally {
     up.accounts['j-2up'].joint = true;
+  }
+});
+
+test("a token that has yet to list its accounts holds 2Up's feed back while Up does not answer it, and not once refused", async () => {
+  // The job imports a contribution once, so one that came in before the feed
+  // knew whose it was would stay without a category.
+  const fresh = path.join(work, 'fresh');
+  fs.mkdirSync(fresh);
+  const joint = () => fs.readdirSync(path.join(fresh, 'J')).filter((f) => f.startsWith('up-'));
+  up.mode.A = 'down';
+  try {
+    const r = await fetchUp({ HOUSEHOLD_FEEDS_DIR: fresh });
+    assert.equal(r.code, 1, r.out);
+    assert.match(r.out, /^OK    Bob's Up: /m);
+    assert.match(r.out, /^FAIL  Up has not answered for the joint accounts since this feed began/m);
+    assert.deepEqual(joint(), []);
+  } finally {
+    delete up.mode.A;
+  }
+  up.tokens.A = 'up:yeah:revoked';
+  try {
+    const r = await fetchUp({ HOUSEHOLD_FEEDS_DIR: fresh });
+    assert.equal(r.code, 1, r.out);
+    assert.match(r.out, /^OK    The joint accounts, read with Bob's token: 1 account, /m);
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(fresh, 'J', joint()[0]), 'utf8')).partners, { B: ['b-spend'] });
+  } finally {
+    up.tokens = { ...UP };
   }
 });
