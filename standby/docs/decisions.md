@@ -16,10 +16,13 @@ records is in docs/records.md.
 ### Firewall before the stack, the reverse of the gateway's order (2026-09-26)
 
 `table inet standby` is loaded before AdGuard first listens, and the `adguard`
-step completes AdGuard's setup wizard straight after the stack starts. Every way
-of starting the stack checks the table first. `setup.sh`'s `stack` step checks
-it through `sudo`, and the Makefile's `FIREWALL_GUARD` checks it on `up`,
-`restart` and `update`. `FORCE=1` overrides the Makefile's guard.
+step completes AdGuard's setup wizard straight after the stack starts. Every
+command that starts the stack checks the table first. `setup.sh`'s `stack` step
+checks it through `sudo`, and the Makefile's `FIREWALL_GUARD` checks it on `up`,
+`restart` and `update`. `FORCE=1` overrides the Makefile's guard. A boot asks
+nothing: `nftables.service` loads the table before the network is up, systemd
+then starts the units whether it did or not, and `make smoke` fails where the
+table is missing.
 
 **Why.** AdGuard registers its install handlers only on its first run, and
 `/control/install/configure` carries no authentication (`internal/home/web.go`

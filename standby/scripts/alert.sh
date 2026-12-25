@@ -2,7 +2,7 @@
 # Reports a failed standby unit to ALERT_URL. Invoked by systemd, never by hand:
 # scripts/schedule.sh writes standby-alert@.service and puts
 # OnFailure=standby-alert@%n.service on standby-watch.service,
-# standby-smoke.service and, when HEARTBEAT_URL is set,
+# standby-smoke.service, standby-health.service and, when HEARTBEAT_URL is set,
 # standby-heartbeat.service. Adapted from the gateway's alert.sh.
 #
 # Guarded, as on the gateway: with ALERT_URL unset, schedule.sh installs neither

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Installs the standby's scheduled checks: the five-minute takeover watch, the
-# daily smoke test, the alert handler both report through, and the off-site
-# heartbeat when HEARTBEAT_URL is set.
+# Installs the standby's scheduled checks: the takeover watch and the resource
+# check, each every five minutes, the daily smoke test, the alert handler they
+# report through, and the off-site heartbeat when HEARTBEAT_URL is set.
 #
 # The watch is the reason this exists. A Pi 4 that is off cannot say so, and
 # the standby quietly answering the LAN in its place looks, from any client,

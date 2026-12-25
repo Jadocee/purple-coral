@@ -47,7 +47,7 @@ STEPS=(
   "adguard|no|Close AdGuard's setup wizard and apply the standby's settings and certificate (scripts/adguard-setup.sh)"
   "failover|yes|keepalived: take DNS_VIP whenever the Pi 4 cannot hold it (scripts/failover-setup.sh)"
   "heartbeat|no|The heartbeat's check on healthchecks.io, made from HEALTHCHECKS_API_KEY while HEARTBEAT_URL is empty (../tools/healthchecks.py)"
-  "schedule|yes|Five-minute takeover watch, daily smoke test, alerts, heartbeat (scripts/schedule.sh)"
+  "schedule|yes|Five-minute takeover watch and resource check, daily smoke test, alerts, heartbeat (scripts/schedule.sh)"
 )
 
 DRY_RUN=0

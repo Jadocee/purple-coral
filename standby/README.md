@@ -79,7 +79,7 @@ flowchart TB
   KAPI -.->|"holds it while the Pi 4 is healthy"| VIP
   KASB -.->|"holds it only when the Pi 4 cannot"| VIP
   VIP -->|"on the Pi 4"| PIDNS
-  VIP -->|"on this node: netavark's DNAT, then<br/>ct status dnat, port 53 from ${LAN_SUBNET}<br/>and the gateway's IoT network, if any"| FWD
+  VIP -->|"on this node: netavark's DNAT, then<br/>ct status dnat, port 53 from ${LAN_SUBNET}<br/>and the gateway's IoT and work networks, if any"| FWD
   KAPI -->|"VRRP adverts, unicast, TTL 255"| INP
   INP -->|"from ${PI_LAN_IP} only"| KASB
   SYNC -->|"HTTPS to port 3443, pinning this host's certificate,<br/>admitted from ${PI_LAN_IP} alone"| FWD
@@ -149,7 +149,7 @@ Leave the advertised DNS server alone until the end.
    out:
 
    ```bash
-   sudo apt install git                         # if it is not there
+   sudo apt update && sudo apt install git      # if it is not there
    sudo install -d -o "$USER" -g "$USER" /opt/selfhost
    git clone --filter=blob:none --sparse https://github.com/Jadocee/purple-coral.git /opt/selfhost
    git -C /opt/selfhost sparse-checkout set standby tools   # standby/ and the shared tools/
@@ -276,7 +276,7 @@ make logs       # follow both containers
 make ps         # container status and health
 make firewall   # static address and table inet standby, auto-reverting after 120 s
 make failover   # install or update keepalived
-make schedule   # the takeover watch, the daily smoke test, alerts and the heartbeat
+make schedule   # the watch, the resource check, the smoke test, alerts and the heartbeat
 make adguard    # re-run adguard-setup.sh (idempotent)
 make pull       # fetch the pinned images without applying them
 make update     # pull and apply the pinned images, then prune
@@ -342,7 +342,7 @@ compares the two with the gateway's test values.
 │   ├── firewall-setup.sh     static address and table inet standby, with 120 s auto-revert
 │   ├── adguard-setup.sh      AdGuard's wizard, first-sync seed, blocklists, query log, statistics and the HTTPS certificate
 │   ├── failover-setup.sh     keepalived, its probes and proof that it kept them
-│   ├── schedule.sh           the watch, smoke and heartbeat timers and the alert handler
+│   ├── schedule.sh           the watch, health, smoke and heartbeat timers and the alert handler
 │   ├── standby-watch.sh      fails while this host holds DNS_VIP, or could not take it
 │   ├── alert.sh              reports a failed unit to ALERT_URL, via OnFailure=
 │   ├── heartbeat.sh          tells HEARTBEAT_URL, off-site, every 5 minutes that this host could take over, or why not

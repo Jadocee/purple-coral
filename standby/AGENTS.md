@@ -296,8 +296,8 @@ fails that this page does not explain.
   who runs `setup.sh`. The stacks are root's Podman's, so the steps that
   touch them ask sudo for root, as each script says.
 - The units `schedule.sh` writes (`standby-watch.*`, `standby-smoke.*`,
-  `standby-heartbeat.*`, `standby-alert@.service`) name the checkout by
-  absolute path. keepalived runs copies under `/etc/keepalived`, and
+  `standby-health.*`, `standby-heartbeat.*`, `standby-alert@.service`) name
+  the checkout by absolute path. keepalived runs copies under `/etc/keepalived`, and
   `/etc/nftables.conf` is a copy of the rendered table. Moving the checkout
   means running `schedule.sh` again, not editing units. A change to a template,
   a probe or a pin means `make setup`, and `make smoke` fails until it has run.

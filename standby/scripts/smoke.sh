@@ -334,10 +334,10 @@ check(not default,
       "AdGuard's default filter_1 is not enabled",
       "AdGuard's default filter_1 is enabled (%d rules): it is outside the memory budget, "
       "and adguard-setup.sh disables it" % sum(int(f.get("rules_count") or 0) for f in default))
-# Nothing else compares this standby's blocklists: the gateway's sync never
-# pushes them and its divergence guard never reads them. A list added with this
-# AdGuard's password, which the gateway's .env holds too: can answer any name
-# with any address, hosts-style, for the whole LAN during a takeover.
+# The gateway's sync never pushes blocklists, and its guard compares only their
+# addresses and flags. A list added with this AdGuard's password, which the
+# gateway's .env holds too, can answer any name with any address, hosts-style,
+# for the whole LAN during a takeover.
 try:
     with open(lists, encoding="utf-8") as fh:
         named = {line.partition("\t")[2].strip() for line in fh
@@ -556,7 +556,7 @@ fi
 # quietly answers in its place. conmon holds the published addresses for
 # Podman, which never answers on them: netavark's DNAT carries the queries.
 if ! need ss; then
-  skip "listeners on :53. Ss is not installed"
+  skip "listeners on :53: ss is not installed"
 else
   if [[ ${EUID} -eq 0 ]]; then ssq=(ss); elif sudo -n true 2>/dev/null; then ssq=(sudo -n ss); else ssq=(); fi
   if [[ ${#ssq[@]} -eq 0 ]]; then
