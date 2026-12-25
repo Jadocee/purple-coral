@@ -102,9 +102,7 @@ services:
   # Keeps WG_HOST's A record at this connection's WAN address, where that
   # address is not static (AGENTS.md §5). Optional: it runs while
   # CF_DDNS_API_TOKEN is set and COMPOSE_PROFILES names ddns, which make
-  # validate requires together. The token is read as ${CF_DDNS_API_TOKEN:-},
-  # so a Pi without one parses as before, without a warning. It is its own,
-  # never CF_DNS_API_TOKEN.
+  # validate requires together. The token is its own, never CF_DNS_API_TOKEN.
   #
   # 1.18.0 exactly: the address detection, the record handling and the
   # settings below were read and run against this tag. It reads its address
@@ -121,11 +119,11 @@ services:
     profiles: ["ddns"]
     restart: unless-stopped
     # nobody, not the image's 1000:1000, which on Raspberry Pi OS is the first
-    # login account.
-    user: "65534:65534"
+    # login account, with a group of its own for the token's file.
+    user: "65534:2587"
     environment:
       TZ: ${TZ}
-      CLOUDFLARE_API_TOKEN: ${CF_DDNS_API_TOKEN:-}
+      CLOUDFLARE_API_TOKEN_FILE: /run/secrets/api_token
       IP4_DOMAINS: ${WG_HOST:-}
       IP4_PROVIDER: cloudflare.trace
       # IPv6 stays off end to end (AGENTS.md §5).
@@ -133,6 +131,14 @@ services:
       PROXIED: "false"
       DELETE_ON_STOP: "false"
       EMOJI: "false"
+    volumes:
+      # Its token, as a file secret-files.sh writes from .env (docs/secrets.md).
+      - type: bind
+        source: /etc/selfhost-gateway/secrets/ddns
+        target: /run/secrets
+        read_only: true
+        bind:
+          create_host_path: false
     networks:
       # Its own bridge, whose rules in gateway.nft admit HTTPS and DNS to
       # public addresses and nothing else.

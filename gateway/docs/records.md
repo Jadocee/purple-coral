@@ -3674,6 +3674,27 @@ counted on its way:
 - Not run: on the Pi or a Pi Zero 2 W, and in the tool's own container, whose
   start a run with nothing to push is spared too.
 
+### The DDNS updater's and the sync's secrets as files (2026-12-25)
+
+Under Podman 4.9.3, read-only with every capability dropped, on the files
+`scripts/secret-files.sh` wrote on Debian trixie: `sync` alone made its
+directory where none was, a run without a name wrote the rest, and one more
+wrote nothing.
+
+- adguardhome-sync v0.10.3, with the arguments the stack gives it, ran as
+  1001:2588 between two AdGuard Home v1.0.3s, the standby's over HTTPS on a
+  certificate of its own. It carried a rewrite over, and `standby-sync.sh`'s
+  check of its log passed. Neither its environment nor its log held a password.
+  As another group it could not read them, said so and exited 1.
+- cloudflare-ddns 1.18.0, with no network, took its token as 65534:2587. As
+  65534:65534 it could not read the file, and on an empty one it found no token.
+  Both times it said so and stopped.
+- `validate.sh` failed each by name: a password or the token in the environment,
+  a group the script does not give the directory to, a directory of another
+  service's, root as the user, one more mount and a `*_FILE` variable that
+  switches verification off.
+- Not run: on a Pi, or the updater against Cloudflare.
+
 ### Unbound 1.26.3 (2026-12-22)
 
 On 2026-12-22 the tag was built again. Of its 41 files only `root.key` changed,

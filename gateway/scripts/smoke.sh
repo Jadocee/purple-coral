@@ -3033,20 +3033,23 @@ fi
 leaked=()
 for c in $(pm ps --format '{{.Names}}' --filter name='^gw-' 2>/dev/null); do
   env_dump="$(pm inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "${c}" 2>/dev/null)"
-  for key in AUTHENTIK_SECRET_KEY PG_PASS CF_DNS_API_TOKEN CF_EMAIL_SEND_TOKEN; do
+  for key in AUTHENTIK_SECRET_KEY PG_PASS CF_DNS_API_TOKEN CF_EMAIL_SEND_TOKEN NTFY_PASSWORD NTFY_READER_PASSWORD \
+             CF_DDNS_API_TOKEN ADGUARD_PASSWORD STANDBY_ADGUARD_PASSWORD; do
     [[ -n "${!key:-}" ]] && grep -qF -- "${!key}" <<<"${env_dump}" && leaked+=("${c} holds ${key}")
   done
 done
 if (( ${#leaked[@]} )); then
   bad "a secret is in a running container's environment, which inspect shows: ${leaked[*]}. make reload, which writes the files and recreates them"
 else
-  pass "no running container's environment holds AUTHENTIK_SECRET_KEY, PG_PASS, CF_DNS_API_TOKEN or CF_EMAIL_SEND_TOKEN"
+  pass "no running container's environment holds a secret that has a file"
 fi
 {
   wrong=()
   for spec in "authentik/secret_key root 1000 440" "authentik/pg_pass root 1000 440" \
               "authentik/email_token root 1000 440" \
-              "postgres/pg_pass root 70 440" "traefik/cf_dns_api_token root 0 400"; do
+              "postgres/pg_pass root 70 440" "traefik/cf_dns_api_token root 0 400" \
+              "ntfy/estate root 2586 440" "ntfy/reader root 2586 440" "ddns/api_token root 2587 440" \
+              "sync/origin_password root 2588 440" "sync/replica1_password root 2588 440"; do
     read -r rel user gid mode <<<"${spec}"
     got="$(stat -c '%U %g %a' "/etc/selfhost-gateway/secrets/${rel}" 2>/dev/null)"
     [[ "${got}" == "${user} ${gid} ${mode}" ]] || wrong+=("${rel} (${got:-missing})")

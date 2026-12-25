@@ -203,13 +203,13 @@ Individual steps, when something needs redoing:
 - `DNS_VIP` and `STANDBY_LAN_IP` are both set or both empty, and when set are
   two distinct addresses inside a /24 `LAN_SUBNET`, clear of every declared host
   and outside `ADMIN_SUBNET` and the DMZ. The standby's AdGuard account needs
-  `STANDBY_LAN_IP` and a password that is not the Pi's. No AdGuard credential
-  contains a `$`.
+  `STANDBY_LAN_IP` and a password that is not the Pi's. Neither AdGuard user
+  name contains a `$`.
 - `COMPOSE_PROFILES` names no profile but `ddns`, and names it exactly when
   `CF_DDNS_API_TOKEN` is set, a token that is not `CF_DNS_API_TOKEN`. Whether or
   not the DDNS updater is on, its service, read from the stacks' model with its
   profile on, keeps `WG_HOST`'s A record and no other, with `PROXIED` exactly
-  `"false"`, IPv4 alone, its own token, `DELETE_ON_STOP` off, as `65534:65534`
+  `"false"`, IPv4 alone, its own token, `DELETE_ON_STOP` off, as `65534:2587`
   with no capability on a read-only root, on `gw_ddns` alone. `gw-ddns` reaches
   public addresses on 443 and 53 and nothing else, by any protocol and through
   any interface, walked as the chain walks. While the updater runs, an Uptime
@@ -812,22 +812,21 @@ the profile decides only whether Uptime Kuma watches it. Both run
 Every client's secret and each seed is held to `[A-Za-z0-9._~-]{32,}`, since a
 secret crosses the stacks, the blueprint and a form-encoded token request, and a
 seed reaches its VM by hand. `openssl rand -hex 32` always satisfies it. The
-secrets sit in the worker's environment, with `PG_PASS` and the bootstrap
-password, and the seeds in no container's. The server is given none of them.
+secrets sit in the worker's environment, with the bootstrap password, and the
+seeds in no container's. The server is given none of them.
 
 `WG_ADMIN_PASSWORD` is wg-easy's login as `admin`, in plain text. wg-easy takes
 it once, on its first start, hashes it into its own database and never reads it
 again, so changing it in `.env` later changes nothing. Reset it with
 `sudo podman exec -it gw-wg-easy cli db:admin:reset`. It sits in the container's
-environment, which container inspect exposes to Traefik, Dozzle and Vector
-through their socket proxies: the same class as `PG_PASS`. Changing the
-account's password, as `make wg-easy-totp` does in Post-install step 3, leaves
-that copy inert, as long as `.env` keeps the old value. A new one there
-reaches the container's environment at the next reload. Under `/containers`,
-the proxies serve them the list, inspect, logs and stats alone. They refuse
-`archive`, `export` and `attach/ws`, which would hand out wg-easy's database,
-keys and all (docs/decisions.md, docker-socket-proxy's pin, IPv4 alone,
-confined by a template).
+environment, which container inspect exposes to Dozzle and Vector through their
+socket proxies. Changing the account's password, as `make wg-easy-totp` does in
+Post-install step 3, leaves that copy inert, as long as `.env` keeps the old
+value. A new one there reaches the container's environment at the next reload.
+Under `/containers`, the proxies serve them the list, inspect, logs and stats
+alone. They refuse `archive`, `export` and `attach/ws`, which would hand out
+wg-easy's database, keys and all (docs/decisions.md, docker-socket-proxy's pin,
+IPv4 alone, confined by a template).
 
 The two CrowdSec keys are deliberately separate: the Traefik plugin and the
 host firewall bouncer register as different bouncers, so either can be revoked

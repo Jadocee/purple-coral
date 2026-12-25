@@ -166,13 +166,15 @@ services:
     image: ghcr.io/bakito/adguardhome-sync:v0.10.4@sha256:9d75a47a977f45f19602ceb6a0c739541100d4c9d33b2663f8b0609a84b21d73
     container_name: gw-adguardhome-sync
     profiles: ["standby-sync"]
+    # The image's 1001, with a group of its own for the passwords' files.
+    user: "1001:2588"
     environment:
       ORIGIN_URL: http://adguardhome:3000
       ORIGIN_USERNAME: ${ADGUARD_USER:-}
-      ORIGIN_PASSWORD: ${ADGUARD_PASSWORD:-}
+      ORIGIN_PASSWORD_FILE: /run/secrets/origin_password
       REPLICA1_URL: https://${STANDBY_LAN_IP:-}:3443
       REPLICA1_USERNAME: ${STANDBY_ADGUARD_USER:-}
-      REPLICA1_PASSWORD: ${STANDBY_ADGUARD_PASSWORD:-}
+      REPLICA1_PASSWORD_FILE: /run/secrets/replica1_password
       SSL_CERT_FILE: /etc/standby-adguard/adguard.crt
       SSL_CERT_DIR: /etc/standby-adguard
       API_PORT: "0"
@@ -189,6 +191,14 @@ services:
       - type: bind
         source: ${STANDBY_ADGUARD_CERT:-/dev/null}
         target: /etc/standby-adguard/adguard.crt
+        read_only: true
+        bind:
+          create_host_path: false
+      # Both passwords, as files secret-files.sh writes from .env before each
+      # run (docs/secrets.md).
+      - type: bind
+        source: /etc/selfhost-gateway/secrets/sync
+        target: /run/secrets
         read_only: true
         bind:
           create_host_path: false

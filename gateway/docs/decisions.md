@@ -154,13 +154,11 @@ asks `1.1.1.1` for `${WG_HOST}` instead, and `validate.sh` requires that monitor
 while the updater runs. `make smoke` reads the updater's log for the address it
 last set and whether its newest cycle finished.
 
-It runs as `65534:65534` exactly, not as the image's 1000:1000, which on
-Raspberry Pi OS is the first login account. `validate.sh` compares the whole
-string, since a uid read as text passes `00` or `0000`, which the engine runs as
-root. It has no capability, and `DELETE_ON_STOP "false"`. The token is in its
-environment, readable through container inspect like `CF_DNS_API_TOKEN` in
-Traefik's, because Compose refused a secret sourced from the environment in a
-read-only service.
+It runs as `65534:2587` exactly: nobody, not the image's 1000:1000, which on
+Raspberry Pi OS is the first login account, with a group of its own for the file
+its token is in (Secrets reach their containers as files, below). `validate.sh`
+compares the whole string, since a uid read as text passes `00` or `0000`, which
+the engine runs as root. It has no capability, and `DELETE_ON_STOP "false"`.
 
 **What a naive change would break.** Reusing `CF_DNS_API_TOKEN` hands the
 updater the private zone's `_acme-challenge` and Traefik the public zone. A
@@ -2433,8 +2431,8 @@ only CA, and refuse an `http://` URL. An unset `STANDBY_ADGUARD_CERT` mounts
 `command` or `entrypoint`, because the image's CMD reads
 `/config/adguardhome-sync.yaml` when it exists, and that file or
 `--replica-insecure-skip-verify` switches verification off. It fails any mount
-but the certificate's, whether another volume, `volumes_from`, `configs` or
-`secrets`.
+but the certificate's and the passwords', whether another volume,
+`volumes_from`, `configs` or `secrets`.
 
 With the sync configured, it fails a `STANDBY_ADGUARD_CERT` that is unset,
 relative, unreadable or not readable by all, since the tool reads it as the
@@ -2457,12 +2455,10 @@ places, `make validate`, this Pi's `standby_forward` and the standby's
 
 The password opens only the standby's AdGuard. `make validate` and every sync
 refuse it if it equals `ADGUARD_PASSWORD`, because the standby holds it and the
-Pi's own password never leaves the Pi. On the Pi, both passwords are exposed
-while each sync runs. They sit in `gw-adguardhome-sync`'s environment as plain
-text, readable through container inspect, which the socket proxies serve
-Traefik, Dozzle and Vector, the class `PG_PASS` and `WG_ADMIN_PASSWORD` are in.
-Reading them from files instead would put both on the Pi's disk behind mounts
-`make validate` refuses, a decision of its own.
+Pi's own password never leaves the Pi. Both reach the sync's container as files
+(Secrets reach their containers as files, below). `standby-sync.sh` writes them
+from `.env` at each run, so a password changed there is the one the next push
+sends, reloaded or not.
 
 The password's blast radius is the resolver the LAN uses during a takeover. A
 change made with it to a section the divergence guard compares, or to the
@@ -2703,23 +2699,28 @@ so" restores a dependency the identity provider cannot see.
 
 ### Secrets reach their containers as files (2026-11-06)
 
-Authentik's secret key, database password and mail token, and the ACME token,
-reach their containers as files, never through their environment.
-`scripts/secret-files.sh`
-writes each from `.env` under `/etc/selfhost-gateway/secrets/<consumer>/`, owned
-by root and readable by that container's group alone: 1000 for Authentik, 70 for
-its Postgres and root for Traefik. The host step runs it, and so does everything
-else that starts one of the four, `make up` among them. Each consumer binds its
+Authentik's secret key, database password and mail token, the ACME token, ntfy's
+two passwords, the DDNS updater's token and the standby sync's two AdGuard
+passwords reach their containers as files, never through their environment.
+`scripts/secret-files.sh` writes each from `.env` under
+`/etc/selfhost-gateway/secrets/<consumer>/`, owned by root and readable by that
+container's group alone: 1000 for Authentik, 70 for its Postgres, root for
+Traefik, and for ntfy, the updater and the sync 2586, 2587 and 2588, which
+nothing else uses. The host step runs it, and so does everything else that
+starts one of them, `make up` and each sync among them. Each consumer binds its
 directory read-only at `/run/secrets` and reads it through its own setting:
-Authentik's `file://`, `POSTGRES_PASSWORD_FILE` and lego's
-`CF_DNS_API_TOKEN_FILE`. Authentik reads its mail token again for each message
-it sends (stages/email/models.py at 2026.11.1), so a new one needs no restart.
+Authentik's `file://`, `POSTGRES_PASSWORD_FILE`, lego's `CF_DNS_API_TOKEN_FILE`,
+ntfy's start script, the updater's `CLOUDFLARE_API_TOKEN_FILE` and the sync's
+`ORIGIN_PASSWORD_FILE` and `REPLICA1_PASSWORD_FILE`. Authentik reads its mail
+token again for each message it sends (stages/email/models.py at 2026.11.1), so
+a new one needs no restart.
 
 **Why.** Container inspect returns a container's environment to whatever reads
 Podman's socket through a proxy that allows it, Vector and Dozzle here. Either
-could otherwise read the key every Authentik session is signed with. A
-directory, not a file, is bound, since a rename leaves a file bind on the old
-inode.
+could otherwise read the key every Authentik session is signed with, the token
+that edits `${WG_HOST}`'s zone and the password of the AdGuard that answers
+every name in the house. A directory, not a file, is bound, since a rename
+leaves a file bind on the old inode.
 
 `make validate` fails an environment that carries any of them, and
 `make smoke` a running container that does. The stacks expand a `$` in `.env`,
@@ -2733,16 +2734,19 @@ Postgres keeps the password its role was made with.
 reaches every socket reader through inspect. A bound file rather than its
 directory leaves the container the old value after a rotation. Leaving the
 writing to the host step alone means `make up` after a pull creates none of the
-four, and starts Authentik and Traefik on a value `.env` no longer holds. The
-other secrets stay in environments because their applications read them nowhere
-else (docs/secrets.md), but for each client's secret and each provider's, which
-Authentik's blueprints could read from files. An empty file would leave a client
-with an empty secret, and Authentik then takes a token request that carries
-none, where an empty variable stops the stack and the apply. The server, which
-every browser reaches, shares the worker's directory and is never given them, so
-they would need one of the worker's own. None opens anything alone: a client
-trades only a code Authentik sent to its own address, and a provider's secret
-only a code sent to Authentik.
+directories, and starts Authentik and Traefik on a value `.env` no longer holds.
+A group shared with another service, or `nogroup`, which apt's downloads run as,
+lets that read the files too.
+
+The other secrets stay in environments because their applications read them
+nowhere else (docs/secrets.md), but for each client's secret and each
+provider's, which Authentik's blueprints could read from files. An empty file
+would leave a client with an empty secret, and Authentik then takes a token
+request that carries none, where an empty variable stops the stack and the
+apply. The server, which every browser reaches, shares the worker's directory
+and is never given them, so they would need one of the worker's own. None opens
+anything alone: a client trades only a code Authentik sent to its own address,
+and a provider's secret only a code sent to Authentik.
 
 ### `akadmin` comes from the bootstrap password, and is deactivated, never deleted (2026-10-03)
 
@@ -2803,16 +2807,16 @@ the terminal that ran it, and puts a random value that opens nothing in
 **Why.** The bootstrap password is `akadmin`'s first, and Authentik never reads
 it again while the account exists. Until it changes, a superuser's password sits
 in `.env`, in every copy of `.env` and in the worker's environment, which
-container inspect shows through the socket proxies, the class `PG_PASS` is in.
-Changed in the interface, it left that copy working until someone also edited
-`.env`, which nothing checked. The command does both at once, through
-`ak shell` in the worker. 2026.11.1 keeps each password in a `PasswordDevice`
-and `User.set_password` raises, so it calls `PasswordDevice.set_password`. The
-password reaches the worker through `podman exec`'s environment, never an
-argument, and is printed only to a terminal, so no redirect or log keeps it.
-`.env` is written only after Authentik has taken the password and confirmed
-that it opens `akadmin`, so a failure leaves `.env` as it was. The old value in
-the worker's environment opens nothing either, until a reload replaces it.
+container inspect shows through the socket proxies. Changed in the interface, it
+left that copy working until someone also edited `.env`, which nothing checked.
+The command does both at once, through `ak shell` in the worker. 2026.11.1 keeps
+each password in a `PasswordDevice` and `User.set_password` raises, so it calls
+`PasswordDevice.set_password`. The password reaches the worker through
+`podman exec`'s environment, never an argument, and is printed only to a
+terminal, so no redirect or log keeps it. `.env` is written only after Authentik
+has taken the password and confirmed that it opens `akadmin`, so a failure
+leaves `.env` as it was. The old value in the worker's environment opens nothing
+either, until a reload replaces it.
 
 A lock Authentik put on the password after failed sign-ins is lifted in the
 same transaction, and the same event is recorded as the API's unlock records.
@@ -6616,10 +6620,9 @@ changes and removes only monitors tagged `declared`. One made by hand is left
 alone, and one paused in the UI stays paused. AutoKuma's files provider could
 hold these monitors, but it is a second long-running container keeping Kuma's
 admin password in its environment. Container inspect, served by the socket
-proxy, shows that environment to Traefik, Dozzle and Vector. AutoKuma's Docker
-provider would widen that proxy further. A script run at install, reload and
-smoke keeps the password in `.env`, and its `--check` puts drift in
-`make smoke`.
+proxy, shows that environment to Dozzle and Vector. AutoKuma's Docker provider
+would widen that proxy further. A script run at install, reload and smoke keeps
+the password in `.env`, and its `--check` puts drift in `make smoke`.
 
 **What a naive change would break.** Managing monitors in the UI loses them on a
 rebuild, and every check that ties them to the routes. AutoKuma puts the admin
@@ -7006,8 +7009,8 @@ container's `json` and `logs`. That is all its one reader calls: Vector's
 therefore 0. `PING` and `VERSION` stay on, since neither tells anything of a
 container and `make smoke` tells a proxy that takes a `POST` by its ping. What
 `CONTAINERS=1` still exposes is every container's logs and inspect, which
-carries every container's environment: the class `PG_PASS` and
-`WG_ADMIN_PASSWORD` are in.
+carries every container's environment, and each secret that has no file
+(docs/secrets.md).
 
 The entrypoint renders the template into `/tmp/haproxy.cfg` at every start, and
 a restart mounts the file afresh, so a change reaches the proxy at its next

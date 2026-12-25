@@ -286,12 +286,10 @@ touches the network, when `STANDBY_ADGUARD_PASSWORD` equals `ADGUARD_PASSWORD`.
 (docs/decisions.md, The standby's AdGuard is pushed from the Pi). A push needs
 the standby's account on the Pi. A pull would need the Pi's admin account on the
 Zero, a lesser box that runs the same internet-facing parsers. The Pi's AdGuard
-password never leaves the Pi, but on the Pi it is exposed while each sync runs.
-`ADGUARD_PASSWORD` and `STANDBY_ADGUARD_PASSWORD` then sit in
-`gw-adguardhome-sync`'s environment as plain text, readable by Traefik, Dozzle
-and Vector through container inspect, which their socket proxies serve them.
-That is the class `PG_PASS` and `WG_ADMIN_PASSWORD` are already in
-(docs/decisions.md, The standby's AdGuard API is HTTPS on 3443).
+password never leaves the Pi. `standby-sync.sh` writes both passwords from
+`.env` to files the sync's container alone reads, never into its environment,
+which container inspect would show Dozzle and Vector (docs/decisions.md, Secrets
+reach their containers as files).
 
 **The tool cannot report its own failure.** adguardhome-sync exits 0 when it
 could not log in to the origin, when the standby was off and when it abandoned
@@ -306,15 +304,15 @@ never starts, with these settings:
   `SSL_CERT_DIR` both on `/etc/standby-adguard`. The file `STANDBY_ADGUARD_CERT`
   names is mounted there read-only, so the tool trusts the standby's own
   certificate and nothing else (§7).
-- no other mount, and the image's own command. A file at
-  `/config/adguardhome-sync.yaml` or a `--replica-insecure-skip-verify` flag
-  would switch verification off, so `make validate` fails a `command`, an
+- no other mount but the passwords' directory, and the image's own command. A
+  file at `/config/adguardhome-sync.yaml` or a `--replica-insecure-skip-verify`
+  flag would switch verification off, so `make validate` fails a `command`, an
   `entrypoint` and any other volume, config or secret.
-- no `*_FILE` variable but `SSL_CERT_FILE`, which is Go's. The tool reads
-  `NAME_FILE`, the content of the file it names, as any setting `NAME` it knows.
-  A file holding `1` in `/proc` turned verification off that way, so
-  `make validate` fails every other `*_FILE` variable (docs/decisions.md, The
-  standby's AdGuard is pushed from the Pi).
+- no `*_FILE` variable but `SSL_CERT_FILE`, which is Go's, and the two
+  passwords'. The tool reads `NAME_FILE`, the content of the file it names, as
+  any setting `NAME` it knows. A file holding `1` in `/proc` turned verification
+  off that way, so `make validate` fails every other `*_FILE` variable
+  (docs/decisions.md, The standby's AdGuard is pushed from the Pi).
 - every feature switch set globally, as a literal `"false"`. Any
   `REPLICA1_FEATURES_*` variable, even an empty one, turns every feature back on
   for that replica, the Pi's full blocklists included. The doubled names in the

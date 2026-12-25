@@ -355,7 +355,7 @@ matches the resolved address.
 │   ├── render.sh             the one substitution list, host and container
 │   ├── trusted-admin.sh      trusted_admin's LAN half, for every script that renders the firewall
 │   ├── host-prep.sh          networks, volumes, sysctls and Podman's settings
-│   ├── secret-files.sh       the secrets Authentik, its Postgres, Traefik and ntfy read from files, not their environment
+│   ├── secret-files.sh       the secrets containers read from files, not their environment
 │   ├── dmz-setup.sh          VLAN and firewall, with 120 s auto-revert
 │   ├── geo-allow.sh          GEO_ALLOW's countries into the WireGuard geoblock, from DB-IP's monthly list
 │   ├── bouncer-setup.sh      host CrowdSec firewall bouncer

@@ -439,10 +439,11 @@ elif [[ ${given} -eq 2 ]]; then
     pass "Sign in with GitHub is configured: its client ID and secret are both set and well formed"
   fi
 fi
-# The same split for AdGuard: the standby sync receives these through the stacks,
-# while adguard-filters.sh, standby-sync.sh and smoke.sh read them literally.
-# The sync tool exits 0 on a refused login, so the mismatch would be silent.
-for var in ADGUARD_USER ADGUARD_PASSWORD STANDBY_ADGUARD_USER STANDBY_ADGUARD_PASSWORD; do
+# The same split for AdGuard's user names: the standby sync receives these
+# through the stacks, while adguard-filters.sh, standby-sync.sh and smoke.sh
+# read them literally. The sync tool exits 0 on a refused login, so the
+# mismatch would be silent. Its passwords are files, which hold them as .env does.
+for var in ADGUARD_USER STANDBY_ADGUARD_USER; do
   if [[ "${!var:-}" == *'$'* ]]; then
     bad "${var} contains '\$': the stacks interpolate it into the standby sync and load_env does not, so the sync and the scripts would log in with different values"
   fi
@@ -2810,11 +2811,14 @@ fi
 # The secrets that left the environment for files (docs/secrets.md): no
 # service's environment carries their values, each consumer names its file,
 # and binds the directory secret-files.sh writes it in, read-only and never
-# made by Podman. Container inspect shows an environment to whatever reads the
-# socket through a proxy, Vector and Dozzle here.
+# made by Podman, as the group the script gives that directory to. Container
+# inspect shows an environment to whatever reads the socket through a proxy,
+# Vector and Dozzle here. The DDNS updater and the standby sync are read with
+# their profiles on, whether or not .env turns them on.
 if command -v python3 >/dev/null; then
-  secretfiles="$(python3 - "${RENDERED}/.compose.json" 2>&1 <<'SECRETSPY'
-import json, os, sys
+  compose --profile ddns --profile standby-sync config --format json >"${RENDERED}/.compose-profiled.json" 2>/dev/null
+  secretfiles="$(python3 - "${RENDERED}/.compose-profiled.json" 2>&1 <<'SECRETSPY'
+import json, os, re, sys
 
 try:
     services = json.load(open(sys.argv[1]))["services"]
@@ -2823,7 +2827,9 @@ except (OSError, ValueError, KeyError):
     sys.exit(0)
 problems = []
 values = {key: os.environ.get(key, "") for key in ("AUTHENTIK_SECRET_KEY", "PG_PASS", "CF_DNS_API_TOKEN",
-                                                    "CF_EMAIL_SEND_TOKEN")}
+                                                    "CF_EMAIL_SEND_TOKEN", "NTFY_PASSWORD", "NTFY_READER_PASSWORD",
+                                                    "CF_DDNS_API_TOKEN", "ADGUARD_PASSWORD", "STANDBY_ADGUARD_PASSWORD")}
+groups = dict(re.findall(r'\("(\w+)", (\d+), \[', open("scripts/secret-files.sh").read()))
 for name, svc in sorted(services.items()):
     for key, value in sorted((svc.get("environment") or {}).items()):
         for secret, have in values.items():
@@ -2835,16 +2841,24 @@ authentik = {"AUTHENTIK_SECRET_KEY": "file:///run/secrets/secret_key",
 want = {"authentik-server": ("authentik", authentik),
         "authentik-worker": ("authentik", dict(authentik, AUTHENTIK_EMAIL__PASSWORD="file:///run/secrets/email_token")),
         "authentik-postgres": ("postgres", {"POSTGRES_PASSWORD_FILE": "/run/secrets/pg_pass"}),
-        "traefik": ("traefik", {"CF_DNS_API_TOKEN_FILE": "/run/secrets/cf_dns_api_token"})}
+        "traefik": ("traefik", {"CF_DNS_API_TOKEN_FILE": "/run/secrets/cf_dns_api_token"}),
+        "ntfy": ("ntfy", {}),
+        "cloudflare-ddns": ("ddns", {"CLOUDFLARE_API_TOKEN_FILE": "/run/secrets/api_token"}),
+        "adguardhome-sync": ("sync", {"ORIGIN_PASSWORD_FILE": "/run/secrets/origin_password",
+                                      "REPLICA1_PASSWORD_FILE": "/run/secrets/replica1_password"})}
 for name, (folder, keys) in sorted(want.items()):
     svc = services.get(name) or {}
     env = svc.get("environment") or {}
     for key, value in sorted(keys.items()):
         if env.get(key) != value:
             problems.append("%s's %s is %r, not %r" % (name, key, env.get(key), value))
-    for key in ("POSTGRES_PASSWORD", "CF_DNS_API_TOKEN"):
+    for key in ("POSTGRES_PASSWORD", "CF_DNS_API_TOKEN", "CLOUDFLARE_API_TOKEN", "ORIGIN_PASSWORD", "REPLICA1_PASSWORD"):
         if key in env:
             problems.append("%s is given %s as well" % (name, key))
+    uid, _, gid = str(svc.get("user") or "").partition(":")
+    if uid and gid != groups.get(folder):
+        problems.append("%s runs as %s, and secret-files.sh gives secrets/%s to group %s: it could not read its files"
+                        % (name, svc["user"], folder, groups.get(folder)))
     binds = [v for v in svc.get("volumes") or [] if v.get("target") == "/run/secrets"]
     if len(binds) != 1 or binds[0].get("type") != "bind" or \
             binds[0].get("source") != "/etc/selfhost-gateway/secrets/" + folder or \
@@ -2855,7 +2869,7 @@ print("\n".join(problems) if problems else "CLEAN")
 SECRETSPY
 )"
   if [[ "${secretfiles}" == CLEAN ]]; then
-    pass "Authentik's key, database password and mail token, and the ACME token, reach their containers as files under /run/secrets, in no environment"
+    pass "Authentik's key, database password and mail token, the ACME and DDNS tokens, ntfy's passwords and the standby sync's reach their containers as files under /run/secrets, in no environment"
   elif [[ "${secretfiles}" == UNREADABLE ]]; then
     bad "could not read the services from the stacks' model, where the secrets reach their containers is unverified"
   else
@@ -3016,9 +3030,8 @@ fi
 # invisible to a plain `compose config`, so it is read with its profile. Each
 # rule below is a way the sync goes wrong quietly.
 if command -v python3 >/dev/null; then
-  compose --profile standby-sync config --format json >"${RENDERED}/.compose-sync.json" 2>/dev/null
   syncsvc="$(STANDBY_LAN_IP="${STANDBY_LAN_IP:-}" STANDBY_ADGUARD_CERT="${STANDBY_ADGUARD_CERT:-}" \
-             python3 - "${RENDERED}/.compose-sync.json" 2>&1 <<'SYNCPY'
+             python3 - "${RENDERED}/.compose-profiled.json" 2>&1 <<'SYNCPY'
 import json, os, re, sys
 
 try:
@@ -3080,20 +3093,21 @@ if env.get("SSL_CERT_FILE") != pin_dir + "/adguard.crt" or env.get("SSL_CERT_DIR
 # file or a flag (--replica-insecure-skip-verify) switches verification off
 # where nothing above would see it (v0.10.4 Dockerfile L56-L57,
 # internal/config/file.go L12-L25, flags.go L78-L83). Go reads every file in
-# SSL_CERT_DIR. So the service runs the image's CMD and mounts the pin alone.
+# SSL_CERT_DIR. So the service runs the image's CMD and mounts the pin and its
+# passwords' directory alone, which the check of the secret files above holds.
 for key in ("command", "entrypoint"):
     if svc.get(key):
         problems.append("%s is %s: the image's own CMD is the one verified, and a flag such as "
                         "--replica-insecure-skip-verify would switch the pin off unseen" % (key, svc[key]))
 for key in ("volumes_from", "configs", "secrets"):
     if svc.get(key):
-        problems.append("%s is set: the tool needs no file but the pin: one at "
+        problems.append("%s is set: the tool needs no file but the pin and its passwords: one at "
                         "/config/adguardhome-sync.yaml is its configuration, and one in %s is trusted"
                         % (key, pin_dir))
-pins = svc.get("volumes") or []
+pins = [v for v in svc.get("volumes") or [] if v.get("target") != "/run/secrets"]
 want_src = os.environ.get("STANDBY_ADGUARD_CERT") or "/dev/null"
 if [v.get("target") for v in pins] != [pin_dir + "/adguard.crt"]:
-    problems.append("the service mounts %s, not %s/adguard.crt alone: a file at "
+    problems.append("the service mounts %s, not %s/adguard.crt alone beside /run/secrets: a file at "
                     "/config/adguardhome-sync.yaml is the tool's configuration, and whatever else is in "
                     "%s is trusted too" % ([v.get("target") for v in pins], pin_dir, pin_dir))
 elif pins[0].get("type") != "bind" or not pins[0].get("read_only") or \
@@ -3110,7 +3124,7 @@ for key in sorted(env):
 # files that hold 1 switched verification off on v0.9.4, past the rule above
 # (run). SSL_CERT_FILE is Go's, and names no setting of the tool's.
 for key in sorted(env):
-    if key.endswith("_FILE") and key != "SSL_CERT_FILE":
+    if key.endswith("_FILE") and key not in ("SSL_CERT_FILE", "ORIGIN_PASSWORD_FILE", "REPLICA1_PASSWORD_FILE"):
         problems.append("%s is set: adguardhome-sync reads the file it names as %s, past every rule "
                         "here on that name" % (key, key[:-len("_FILE")]))
 if "REDIRECT_POLICY_NO_OF_REDIRECTS" in env:
@@ -3125,6 +3139,9 @@ if "ALL" not in [str(c).upper() for c in svc.get("cap_drop") or []] or svc.get("
     problems.append("it keeps a capability: it needs none")
 if "no-new-privileges:true" not in (svc.get("security_opt") or []):
     problems.append("security_opt lacks no-new-privileges:true")
+if svc.get("user") != "1001:2588":
+    problems.append("user is %r, not \"1001:2588\": the image's own, with the group its passwords' files are given to"
+                    % svc.get("user"))
 if svc.get("depends_on"):
     problems.append("depends_on is set: compose run would start, and could recreate, gw-adguardhome")
 if svc.get("ports"):
@@ -3157,9 +3174,7 @@ fi
 # does not carry. The rest keep it to WG_HOST's A record, IPv4 alone, its own
 # token and its own bridge, unprivileged on a read-only root.
 if command -v python3 >/dev/null; then
-  compose --profile ddns config --format json >"${RENDERED}/.compose-ddns.json" 2>/dev/null
-  ddnssvc="$(ACME="${CF_DNS_API_TOKEN:-}" OWN="${CF_DDNS_API_TOKEN:-}" HOST="${WG_HOST:-}" \
-               python3 - "${RENDERED}/.compose-ddns.json" 2>&1 <<'DDNSPY'
+  ddnssvc="$(HOST="${WG_HOST:-}" python3 - "${RENDERED}/.compose-profiled.json" 2>&1 <<'DDNSPY'
 import json, os, re, sys
 
 try:
@@ -3178,14 +3193,9 @@ if not re.fullmatch(r"docker\.io/favonia/cloudflare-ddns:\d+\.\d+\.\d+@sha256:[0
 if svc.get("profiles") != ["ddns"]:
     problems.append("profiles is %r, not ['ddns'] - every Pi would start it, with a token or not"
                     % svc.get("profiles"))
-token = env.get("CLOUDFLARE_API_TOKEN")
-if token != os.environ["OWN"]:
-    problems.append("CLOUDFLARE_API_TOKEN is not CF_DDNS_API_TOKEN from .env")
-if token and token == os.environ["ACME"]:
-    problems.append("CLOUDFLARE_API_TOKEN is CF_DNS_API_TOKEN, the ACME token, which edits the private zone")
-for key in ("CF_API_TOKEN", "CLOUDFLARE_API_TOKEN_FILE", "CF_API_TOKEN_FILE"):
+for key in ("CLOUDFLARE_API_TOKEN", "CF_API_TOKEN", "CF_API_TOKEN_FILE"):
     if key in env:
-        problems.append("%s is set: the token is CF_DDNS_API_TOKEN, passed as CLOUDFLARE_API_TOKEN alone" % key)
+        problems.append("%s is set: the token is CF_DDNS_API_TOKEN, in the file CLOUDFLARE_API_TOKEN_FILE names alone" % key)
 if env.get("PROXIED") != "false":
     problems.append("PROXIED is %r, not \"false\": a record it creates would be proxied, which WireGuard "
                     "cannot cross, and it keeps an existing record's proxy status, so nothing puts it back"
@@ -3219,11 +3229,11 @@ if "ALL" not in [str(c).upper() for c in svc.get("cap_drop") or []] or svc.get("
     problems.append("it keeps a capability: it needs none")
 if "no-new-privileges:true" not in (svc.get("security_opt") or []):
     problems.append("security_opt lacks no-new-privileges:true")
-if svc.get("user") != "65534:65534":
-    problems.append("user is %r, not \"65534:65534\". Nobody: not root, and not the image's 1000, which is "
-                    "the first login account on Raspberry Pi OS" % svc.get("user"))
-if svc.get("ports") or svc.get("volumes") or svc.get("network_mode"):
-    problems.append("it publishes a port, mounts a volume or sets network_mode: it needs none of them")
+if svc.get("user") != "65534:2587":
+    problems.append("user is %r, not \"65534:2587\". Nobody, with the group its token's file is given to: not root, "
+                    "and not the image's 1000, which is the first login account on Raspberry Pi OS" % svc.get("user"))
+if svc.get("ports") or [v.get("target") for v in svc.get("volumes") or []] != ["/run/secrets"] or svc.get("network_mode"):
+    problems.append("it publishes a port, mounts more than its token's directory or sets network_mode: it needs none of them")
 nets = sorted((svc.get("networks") or {}).keys())
 named = [((model.get("networks") or {}).get(n) or {}).get("name") for n in nets]
 if named != ["gw_ddns"]:

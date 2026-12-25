@@ -429,10 +429,13 @@ fi
 rm -f "${PUSHED}"
 
 # --- the push ------------------------------------------------------------------
-# A clean environment, like validate.sh's model: the credentials reach the
+# A clean environment, like validate.sh's model: the user names reach the
 # container from .env through the stacks' own interpolation, never from here.
 # Under systemd there is no HOME, and podman wants one. Named, so the unit's
 # ExecStopPost finds a run it outlived.
+# The two passwords reach it as files instead, written from .env at each run,
+# so one changed there is the one it sends, with no make reload between.
+"${ROOT}/scripts/secret-files.sh" sync || die "the sync's passwords could not be written where its container reads them"
 echo "==> adguardhome-sync"
 rc=0
 env -i PATH="${PATH}" HOME="${HOME:-/root}" STACK_RUN_AS=gw-adguardhome-sync \
