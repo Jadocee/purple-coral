@@ -7134,9 +7134,11 @@ content or mode differs. Rewritten each time, the same file would carry an mtime
 later than the start of a CrowdSec that a reboot or `make restart` began, and
 the first reload after each would recreate CrowdSec for nothing.
 
-In a reload the firewall step runs only when what it would install differs from
-`/etc/nftables.conf` and the network units, or `table inet gateway` is not
-loaded. It prints the difference before asking for `keep`. `bouncer-setup.sh`
+Once a `keep` has installed the gateway's ruleset, the firewall step runs only
+when what it would install differs from `/etc/nftables.conf` and the network
+units, or `table inet gateway` is not loaded: in a reload and in an install
+taken again to finish what an earlier one left. It prints the difference before
+asking for `keep`. `bouncer-setup.sh`
 restarts the bouncer only for a changed configuration, a key registered again or
 a bouncer not running, because a restart empties its table.
 

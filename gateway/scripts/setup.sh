@@ -962,12 +962,13 @@ step_stack() {
   fi
 }
 
-# In a reload, and in an install once the stack step has run it already, the
-# firewall step runs only when what it would install differs from what is
-# installed, or the ruleset is not loaded. Applying it asks for 'keep' within
-# 120 seconds and reloads every rule, a cost worth paying for a change and not
-# for a re-run. 'make dmz' applies it regardless. A subshell, so .env never
-# reaches the environment later steps inherit.
+# Once /etc/nftables.conf holds the gateway's ruleset, which only a 'keep'
+# installs, the firewall step runs only when what it would install differs from
+# what is installed, or the ruleset is not loaded: in a reload, in an install
+# taken again and in one whose stack step ran it already. Applying it asks for
+# 'keep' within 120 seconds and reloads every rule, a cost worth paying for a
+# change and not for a re-run. 'make dmz' applies it regardless. A subshell, so
+# .env never reaches the environment later steps inherit.
 firewall_current() {
   (
     load_env "${ROOT}/.env"
@@ -1026,11 +1027,15 @@ firewall_current() {
 FIREWALL_RAN=0
 
 step_firewall() {
-  if [[ ${RELOAD} -eq 1 && ${DRY_RUN} -eq 1 ]]; then
+  local compare=0
+  if [[ ${RELOAD} -eq 1 || ${FIREWALL_RAN} -eq 1 ]] || grep -qs '^table inet gateway ' /etc/nftables.conf; then
+    compare=1
+  fi
+  if [[ ${compare} -eq 1 && ${DRY_RUN} -eq 1 ]]; then
     printf '    would run, if what it installs differs from what is loaded: as_root ./scripts/dmz-setup.sh\n'
     return 0
   fi
-  if [[ ${RELOAD} -eq 1 || ${FIREWALL_RAN} -eq 1 ]] && firewall_current; then
+  if [[ ${compare} -eq 1 ]] && firewall_current; then
     skip "the ruleset and the network units already match .env, and the ruleset is loaded"
     return 0
   fi
