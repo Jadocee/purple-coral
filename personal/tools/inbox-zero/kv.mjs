@@ -148,7 +148,8 @@ function message(e) {
 }
 
 /**
- * Reads a request's body, up to the limit.
+ * Reads a request's body, or null past the limit. What follows is read and
+ * dropped, so that the sender hears the answer.
  * @param {import("node:http").IncomingMessage} req
  * @returns {Promise<Buffer | null>}
  */
@@ -158,16 +159,44 @@ function readBody(req) {
     let size = 0;
     req.on("data", (chunk) => {
       size += chunk.length;
-      if (size > LIMIT) {
-        resolve(null);
-        req.destroy();
-        return;
-      }
-      chunks.push(chunk);
+      if (size <= LIMIT) chunks.push(chunk);
+      else resolve(null);
     });
     req.on("end", () => resolve(Buffer.concat(chunks)));
     req.on("error", reject);
   });
+}
+
+/**
+ * What the server does with each request. An error that escaped would end
+ * the process, and with it the app's cache, so any is answered 500.
+ * @param {{ token: string, redis: any }} ctx
+ * @returns {import("node:http").RequestListener}
+ */
+export function listener(ctx) {
+  return async (req, res) => {
+    let reply;
+    try {
+      const body = req.method === "POST" ? await readBody(req) : Buffer.alloc(0);
+      reply = body === null
+        ? { status: 413, body: { error: "ERR the body is too large" } }
+        : await answer({
+          method: req.method ?? "",
+          path: (req.url ?? "/").split("?")[0],
+          authorization: req.headers.authorization,
+          encoding: req.headers["upstash-encoding"],
+          body,
+        }, ctx);
+    } catch (e) {
+      reply = { status: 500, body: { error: `ERR ${message(e)}` } };
+    }
+    if (reply.status >= 500 || reply.status === 401) {
+      process.stderr.write(`[kv] ${req.method} ${req.url} answered ${reply.status}\n`);
+    }
+    const out = JSON.stringify(reply.body);
+    res.writeHead(reply.status, { "content-type": "application/json", "content-length": Buffer.byteLength(out) });
+    res.end(out);
+  };
 }
 
 async function main() {
@@ -183,24 +212,7 @@ async function main() {
   const redis = new Redis({ host, port: 6379, password, maxRetriesPerRequest: 2, connectTimeout: 5000 });
   redis.on("error", (e) => process.stderr.write(`[kv] valkey: ${message(e)}\n`));
 
-  const server = createServer(async (req, res) => {
-    const body = req.method === "POST" ? await readBody(req).catch(() => null) : Buffer.alloc(0);
-    const reply = body === null
-      ? { status: 413, body: { error: "ERR the body is too large" } }
-      : await answer({
-        method: req.method ?? "",
-        path: new URL(req.url ?? "/", "http://kv").pathname,
-        authorization: req.headers.authorization,
-        encoding: req.headers["upstash-encoding"],
-        body,
-      }, { token, redis });
-    if (reply.status >= 500 || reply.status === 401) {
-      process.stderr.write(`[kv] ${req.method} ${req.url} answered ${reply.status}\n`);
-    }
-    const out = JSON.stringify(reply.body);
-    res.writeHead(reply.status, { "content-type": "application/json", "content-length": Buffer.byteLength(out) });
-    res.end(out);
-  });
+  const server = createServer(listener({ token, redis }));
   server.keepAliveTimeout = 65_000;
   server.listen(port, "0.0.0.0", () => process.stdout.write(`[kv] listening on ${port}, Valkey at ${host}\n`));
 

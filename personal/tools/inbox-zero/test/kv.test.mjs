@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
+import { createServer, request } from "node:http";
 import { test } from "node:test";
-import { answer, authorised, command, encode, REFUSED } from "../kv.mjs";
+import { answer, authorised, command, encode, listener, REFUSED } from "../kv.mjs";
 
 const TOKEN = "t".repeat(40);
 const b64 = (s) => Buffer.from(s).toString("base64");
@@ -133,4 +134,35 @@ test("health asks Valkey, without the token", async () => {
   const down = fakeRedis();
   down.ping = async () => { throw new Error("connection refused"); };
   assert.equal((await answer({ method: "GET", path: "/health", body: Buffer.alloc(0) }, { token: TOKEN, redis: down })).status, 503);
+});
+
+test("no request ends the server: a path that is no address, a body cut short or too large, or a fault of its own", async () => {
+  const redis = fakeRedis({ get: Buffer.from("v") });
+  const server = createServer(listener({ token: TOKEN, redis }));
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const ask = (path, { method = "POST", token = TOKEN, body = JSON.stringify(["GET", "k"]), length, cut = false } = {}) => new Promise((resolve, reject) => {
+    const req = request({ host: "127.0.0.1", port: server.address().port, path, method, agent: false,
+      headers: { authorization: `Bearer ${token}`, ...(length ? { "content-length": length } : {}) } }, (res) => {
+      let out = "";
+      res.on("data", (d) => { out += d; });
+      res.on("end", () => resolve({ status: res.statusCode, body: JSON.parse(out) }));
+    });
+    req.on("error", cut ? () => resolve("cut") : reject);
+    req.write(method === "GET" ? "" : body);
+    if (cut) setTimeout(() => req.destroy(), 50);
+    else req.end();
+  });
+  try {
+    assert.equal((await ask("//", { method: "GET" })).status, 405);
+    assert.equal((await ask("//", { token: "nope" })).status, 401);
+    assert.equal((await ask("http://[", {})).status, 404);
+    assert.equal(await ask("/", { length: 1000, cut: true }), "cut");
+    assert.deepEqual(await ask("/", { body: Buffer.alloc(16 * 1024 * 1024 + 1, 32) }), { status: 413, body: { error: "ERR the body is too large" } });
+    redis.pipeline = () => { throw new Error("no pipeline"); };
+    assert.deepEqual(await ask("/pipeline", { body: JSON.stringify([["GET", "k"]]) }), { status: 500, body: { error: "ERR no pipeline" } });
+    assert.deepEqual(await ask("/?x=1"), { status: 200, body: { result: "v" } }, "it still serves");
+  } finally {
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+  }
 });
