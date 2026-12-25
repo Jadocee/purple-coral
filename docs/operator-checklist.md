@@ -46,8 +46,10 @@ re-adoption.
 
 ## On GitHub
 
-- Set the repository variable `ESTATE_DOMAIN`. The Images workflow builds
-  Homarr's and BentoPDF's images with it.
+- Leave `ESTATE_DOMAIN` unset while the repository is public. The hosts build
+  the three images that carry the domain themselves ([registry.md](registry.md)).
+  If it was ever set as a repository variable, delete it, then delete each
+  Images run made since, whose log shows it to anyone.
 - Name CI's job as a check that `main` requires. Its ruleset, `protect-main`,
   holds *Require status checks to pass* with no check named, so a release
   candidate can merge with CI failing. Add the check it reports,

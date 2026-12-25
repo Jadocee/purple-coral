@@ -150,7 +150,7 @@ if [[ "${mode}" == --push || "${mode}" == --build ]]; then
   status=0
   while IFS=$'\t' read -r name local ref context dockerfile args; do
     if [[ "${args}" == *fixture.test* ]]; then
-      echo "skip ${name}: its build arguments name the fixtures' domain. Set ESTATE_DOMAIN to $([[ "${mode}" == --push ]] && echo publish || echo build) it"
+      echo "skip ${name}: its build arguments name the fixtures' domain, so each host builds it with its own"
       continue
     fi
     if skopeo inspect --raw "docker://${ref}" >/dev/null 2>&1; then

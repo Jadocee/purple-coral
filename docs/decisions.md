@@ -70,9 +70,9 @@ token. They were private while the repository was.
   classic token with `read:packages` alone, as the gateway setup's `registry`
   step holds it.
 - Homarr's, BentoPDF's and Inbox Zero's images carry the household's domain,
-  so the workflow builds them for `ESTATE_DOMAIN` only while the repository is
-  private. Otherwise the hosts build those three, and the domain is never
-  published.
+  so the workflow builds them for the secret `ESTATE_DOMAIN` only while the
+  repository is private. Otherwise the hosts build those three, and the domain
+  is never published.
 - CI publishes on a push to `main` alone, with the workflow's own token and no
   stored secret. A release candidate builds the same images and publishes
   nothing.
@@ -86,6 +86,8 @@ token. They were private while the repository was.
 
 - Publish an image built for the household's domain while the packages are
   public. Anyone could read the domain from it.
+- Give a workflow a repository variable. A run's log prints it, and the logs are
+  public with the repository.
 - Pull by tag alone. A host could run an image built from other files.
 - Drop the local build. A host with the registry down, or meeting an image it
   has not published, could not deploy.

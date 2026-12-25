@@ -55,11 +55,11 @@ out, they build as before.
   The hosts deploy `dev`, so between releases a host builds any image whose
   inputs `main` has not published.
 - **The household's domain.** Homarr's, BentoPDF's and Inbox Zero's images
-  carry the household's origin. CI builds them for the repository variable
+  carry the household's origin. CI builds them for the repository secret
   `ESTATE_DOMAIN`, which must hold `DOMAIN` as the hosts' `.env` files have
   it, and only while the repository is private, as a public package would
-  publish the domain. Until both hold, the hosts build those images
-  themselves.
+  publish the domain. It is a secret and not a variable, which every run's log
+  prints. Until both hold, the hosts build those images themselves.
 - **Each host** pulls the packages with no token while they are public.
   `GHCR_USER` and `GHCR_TOKEN` in its `.env` are for packages made private: a
   classic personal access token with `read:packages` and no other scope, as

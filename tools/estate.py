@@ -48,9 +48,10 @@
                                       an image short of a commit or a
                                       digest, grants more than reading at
                                       its top, runs on a fork's trigger with
-                                      this repository's secrets, puts ${{ }}
-                                      in a script or checks out leaving its
-                                      token behind
+                                      this repository's secrets, reads a
+                                      repository variable, puts ${{ }} in a
+                                      script or checks out leaving its token
+                                      behind
     tools/estate.py sync-local-tags   give each image built here the tag of
                                       the release it builds from, as every
                                       validate.sh requires. Renovate runs it
@@ -1320,8 +1321,9 @@ def cmd_workflows():
     by its commit's full SHA and an image by its digest, since a tag can be
     moved under the pin. The top grants reading at most, a job asking for
     more itself. No trigger runs a fork's code beside this repository's
-    secrets. No ${{ }} stands in a script, where a value becomes shell code,
-    and a checkout leaves no token in .git/config for the steps after it."""
+    secrets. No repository variable is read, as a run's log prints it. No
+    ${{ }} stands in a script, where a value becomes shell code, and a
+    checkout leaves no token in .git/config for the steps after it."""
     files = tracked(".github/workflows/*.yml") + tracked(".github/workflows/*.yaml")
     before = len(problems)
     for rel in files:
@@ -1348,6 +1350,10 @@ def cmd_workflows():
             if m:
                 report("error", rel, n + 1, "%s runs with this repository's secrets for an event a fork can "
                        "start: use pull_request, which gives a fork's change a token that reads alone" % m.group(1))
+            m = re.search(r"\$\{\{[^}]*\bvars(?:\.|\[\s*['\"])(\w+)", line)
+            if m:
+                report("error", rel, n + 1, "%s is a repository variable, which each run's log prints for anyone "
+                       "to read: make it a secret" % m.group(1))
             m = re.match(r"^\s*(?:-\s+)?uses:\s*['\"]?([^\s'\"]+)", line)
             if m:
                 ref = m.group(1)
@@ -1407,7 +1413,7 @@ def cmd_workflows():
         report("error", ".github/workflows", 1, "no workflow found: the pattern this check reads has changed")
     elif len(problems) == before:
         print("OK    %d workflows: actions pinned by commit and images by digest, reading at the top, no fork's "
-              "trigger, no ${{ }} in a script and no token left by a checkout" % len(files))
+              "trigger, no repository variable, no ${{ }} in a script and no token left by a checkout" % len(files))
 
 
 def _order(c):
