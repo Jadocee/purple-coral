@@ -8159,6 +8159,11 @@ for net, want, why in (
     if have != want:
         problems.append("%s holds %s, not %s alone: %s" % (net, ", ".join(sorted(have)) or "nothing",
                                                            ", ".join(sorted(want)), why))
+for name, svc in sorted(services.items()):
+    dead = sorted(k for k in svc.get("labels") or {} if k.startswith("traefik."))
+    if dead:
+        problems.append("%s carries %s: Traefik takes its routes from files alone, so the label makes none"
+                        % (name, ", ".join(dead)))
 prep = open(os.path.join(root, "scripts/host-prep.sh")).read()
 block = re.search(r"^NETWORKS=\((.*?)^\)", prep, re.S | re.M)
 rows = {r[0]: r for r in (l.strip().strip('"').split("|") for l in (block.group(1).splitlines() if block else []))

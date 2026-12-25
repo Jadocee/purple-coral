@@ -1037,11 +1037,10 @@ stack_route_metric() {
 #
 # Its gateway is the subnet's first address, always. Podman picks that for a
 # network that is not internal and gives an internal one none unless told,
-# and its Docker API then reports that gateway as the string <nil>. Traefik
-# v3.8.3 and Dozzle v11.6.6, its agent too, read that API with Docker's Go
-# client, which parses every gateway as an address: one <nil> and each lists
-# no container at all, so Traefik builds no route from a label and Dozzle
-# stops at start (observed at v11.5.0, and both releases' moby client, v0.6.4,
+# and its Docker API then reports that gateway as the string <nil>. Dozzle
+# v11.6.6, its agent too, reads that API with Docker's Go client, which parses
+# every gateway as an address: one <nil> and it lists no container at all and
+# stops at start (observed at v11.5.0, and this release's moby client, v0.6.4,
 # still takes the gateway as netip.Addr). Docker gave every network a gateway.
 stack_network_drift() {
   local name="$1" subnet="$2" range="$3" internal="$4" bridge="$5" dns="$6" metric="${7:-}"
@@ -1065,7 +1064,7 @@ if (tuple(lease[k] for k in ("start_ip", "end_ip")) if lease else ()) != want:
 gateway = str(next(ipaddress.ip_network(w["SUBNET"]).hosts()))
 if subs[0].get("gateway") != gateway:
     out.append(("its gateway is %s, not %s" % (subs[0]["gateway"], gateway)) if subs[0].get("gateway") else
-               "it has no gateway, so Podman reports its gateway as <nil> and Traefik and Dozzle list no container")
+               "it has no gateway, so Podman reports its gateway as <nil> and Dozzle lists no container")
 if bool(n.get("internal")) != (w["INTERNAL"] == "true"):
     out.append("internal is %s, not %s" % (str(bool(n.get("internal"))).lower(), w["INTERNAL"]))
 if bool(n.get("dns_enabled")) != (w["DNS"] == "true"):

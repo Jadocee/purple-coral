@@ -77,9 +77,8 @@ VOLUMES=(
 # stack gives it. netavark writes its rules as nftables, beside table inet
 # gateway, and the containers log to the journal, capped below.
 STACK_DNS_SERVERS=1.1.1.1,9.9.9.9 STACK_DNS_OPTIONS=edns0,timeout:5,attempts:2 stack_host_prepare
-# Its API, which speaks Docker's, and which the socket proxies serve:
-# Traefik's provider and Vector through docker-socket-proxy, Homepage and
-# Dozzle through their own.
+# Its API, which speaks Docker's, and which the socket proxies serve: Vector
+# through docker-socket-proxy, Homepage and Dozzle through their own.
 systemctl enable --now --quiet podman.socket
 
 # What every container writes, in the journal, which Vector reads through the
@@ -189,10 +188,10 @@ REQUEST
 # (scripts/dozzle-pair.sh), from .env's DOZZLE_AGENT_CERT and DOZZLE_AGENT_KEY,
 # each the base64 of its DER, written out as PEM where stacks/observability.yaml
 # binds it: root's, the key 0600 in a directory 0700, never Dozzle's
-# environment, which Traefik and Vector read through container inspect. Each
-# file is replaced by a rename, and only when it differs. With no pair in .env
-# both go, and Dozzle presents its image's own pair, which no agent accepts.
-# The directory is made either way: Dozzle binds it with create_host_path off.
+# environment, which Vector reads through container inspect. Each file is
+# replaced by a rename, and only when it differs. With no pair in .env both go,
+# and Dozzle presents its image's own pair, which no agent accepts. The
+# directory is made either way: Dozzle binds it with create_host_path off.
 pair_dir=/etc/selfhost-gateway/dozzle-pair
 install -d -o root -g root -m 0755 "$(dirname "${pair_dir}")"
 install -d -o root -g root -m 0700 "${pair_dir}"
