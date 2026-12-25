@@ -99,6 +99,6 @@ cat <<DONE
 Copy the two lines, DOZZLE_AGENT_CERT and DOZZLE_AGENT_KEY, into the .env of
 each VM that runs an agent, the media VM's for its logs profile. Then run
 make reload here and on each of them: host-prep.sh writes the pair out for
-Dozzle, and Compose recreates each Dozzle on the new one. Every make smoke
+Dozzle, and the reload recreates each Dozzle on the new one. Every make smoke
 here asks each agent in DOZZLE_REMOTE_AGENTS whether it accepts this pair.
 DONE
