@@ -21,9 +21,8 @@ has no path to the internet but a commercial VPN. Both are enforced here,
 each twice: the first by the VM's firewall and Proxmox's, the second by
 gluetun's kill switch and the VM's firewall.
 
-Still open: nothing has run on the VM itself, on its GPU or through its
-tunnel, and the stack has not run whole under Podman (section 7, items 5, 48
-and 49).
+What has not been proven is in docs/gaps.md, first how far the install has
+gone on the VM itself (section 7, item 48).
 
 ---
 

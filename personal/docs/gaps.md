@@ -120,6 +120,11 @@ passkey, the link of a profile made before 2026-12-04, `recover.js` and
 
 ### 41. The stack has not run on the VM
 
+On 2026-12-25 the gateway's `make setup` took the install on the VM, which
+it had made on the Proxmox host, through packages, preflight and env.
+Validate then stopped it for want of the backups' recipient, which the Pi's
+setup now settles first.
+
 On 2026-11-28 the whole install ran in a Debian 13 test host under systemd
 257, rootless as on the VM, `setup.sh` step by step on the VM's addressing
 with the Pi on its LAN (docs/records.md):

@@ -29,8 +29,8 @@ namespace of the account the stack runs as, where its bridges are. Proxmox's
 firewall around the VM enforces the first again, and the third where it keeps
 the LAN out.
 
-Still open: nothing has run on a Proxmox host or on the VM itself, and the
-stack has not run whole under Podman (section 7, items 17 and 30).
+What has not been proven is in docs/gaps.md, first how far the install has
+gone on the VM itself (section 7, item 17).
 
 ---
 

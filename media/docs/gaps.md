@@ -130,18 +130,21 @@ Forms sign-in until then.
 
 ### 48. The stack has not run whole, on Podman or on the VM
 
+On 2026-12-25 the gateway's `make setup` took the install on the VM as far
+as its stack step. The `vpn` step passed against Mullvad's own API, the
+`storage` step on the library HDD and the `gpu` step on the card. All but
+three of the stack's 24 units then came up healthy, gluetun and the services
+in its namespace among them. Jellystat, its database and Ollama did not,
+which has been mended since and not yet seen there.
+
 Each piece the move to Podman rests on ran in a Debian 13 test host, and
 five of the stack's services ran there with the stack's own capability flags
 (docs/records.md). On 2026-12-14 the whole install ran in a sandbox box,
 every unit outside gluetun's namespace healthy. Not run:
 
-- the services in gluetun's namespace on their units
+- the steps after `stack`, on the VM
 - heal's repair of a member stranded otherwise
-- gluetun's tunnel and its health check, and the `vpn` step against
-  Mullvad's own API with a real account
-- the GPU (item 5)
-- the `storage` step on the library HDD itself, which ran on a stand-in
-  disk in a VM under QEMU and on loop devices (docs/records.md).
+- the GPU's part (item 5).
 
 `make setup` then `make smoke` on the VM is the proof of each.
 

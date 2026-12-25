@@ -4,8 +4,8 @@ The latest run of each part of the apps VM that no automated check repeats:
 when it ran, what ran, what it showed and what it did not run. A new run
 replaces its part's entry. Earlier runs, the stand-in house of 2026-10-09
 among them, are in this page's history up to commit 6e0eafe. `make validate`
-and `../tests/validate.sh` repeat the rest on every change. Nothing here has
-run on the VM itself (docs/gaps.md, item 17).
+and `../tests/validate.sh` repeat the rest on every change. How far the
+install has gone on the VM itself is in docs/gaps.md, item 17.
 
 ## The install
 

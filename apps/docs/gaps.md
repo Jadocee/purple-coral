@@ -22,7 +22,12 @@ test-only copies of their nginx configurations without `listen [::]:8080`,
 never committed. Their own configurations first run on the VM, which keeps
 IPv6 (section 3, item 14).
 
-### 17. Nothing has run on a Proxmox host
+### 17. The install has not finished on the VM
+
+On 2026-12-25 the gateway's `make setup` took the install on the VM, which
+it had made on the Proxmox host, through packages, preflight and env.
+Validate then stopped it for want of the Omada devices' addresses, which it
+now asks for only with the controller on.
 
 The whole install ran in a Debian 13 test host under systemd 257 (item 30).
 The health timer fired there on its own, and a failed drill reached
@@ -30,10 +35,10 @@ The health timer fired there on its own, and a failed drill reached
 (docs/records.md). `validate.sh` walks Proxmox's firewall file, whose
 renderer prints the media VM's file but for one comment. Still not run:
 
+- the steps from host on, on the VM
 - a calendar timer firing at its time
 - `nftables.service` loading the file at a boot
 - Proxmox's firewall file through pve-firewall's own parser and simulator
-- the VM on a Proxmox host
 
 ### 19. The off-box push has not run against B2
 

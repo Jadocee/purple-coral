@@ -4,8 +4,8 @@ The latest run of each part of the media VM that no automated check repeats:
 when it ran, what ran, what it showed and what it did not run. A new run
 replaces its part's entry. Earlier runs, each pin's earlier releases among
 them, are in this page's history up to commit 6e0eafe. `make validate` and
-`../tests/validate.sh` repeat the rest on every change. Nothing here has run
-on the VM itself (docs/gaps.md, item 48).
+`../tests/validate.sh` repeat the rest on every change. How far the install
+has gone on the VM itself is in docs/gaps.md, item 48.
 
 Runs dated before 2026-11-27 used Docker, before the estate moved to Podman
 (the estate's docs/podman.md). Later runs name their engine.
