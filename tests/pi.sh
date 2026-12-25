@@ -7,8 +7,8 @@
 # the standby holds DNS_VIP, whatever would stop its AdGuard must refuse.
 #
 # Each case states what it expects, and the run exits 1 if any does not hold.
-# Run it when a script of either Pi's that it runs, or tools/in-force.sh,
-# changes.
+# Run it when a script of either Pi's that it runs, tools/in-force.sh or
+# tools/keepalived-log.sh changes.
 #
 #   sudo tests/pi.sh [gateway|standby]
 #                         needs root's Podman and the image tests/sandbox.sh
@@ -132,6 +132,13 @@ if [[ "${HOST}" == standby ]]; then
   echo ': another probe' >>config/static/keepalived/dns-health.sh
   expect "a template and a probe that a pull changed are each named" \
     differs "/etc/keepalived/keepalived.conf is not as" "/etc/keepalived/dns-health.sh is not as"
+  # A setting that only a restart can change.
+  sed -i 's/^    max_auto_priority$/&\n    disable_local_igmp/' config/templates/keepalived/keepalived.conf.tmpl
+  watch() { out="$(./scripts/standby-watch.sh 2>&1)"; has "${out}" "keepalived refused a reload"; }
+  expect "a reload that keepalived refuses fails the step" eval '! step failover && has "${out}" "keepalived refused the reload"'
+  expect "... and is among what the watch reports" watch
+  systemctl restart keepalived
+  expect "once it is restarted, the step passes and the watch reports no such thing" eval 'step failover && ! watch'
 
   section "standby: what stops AdGuard while DNS_VIP is here"
   # No gateway answers on this LAN, so keepalived takes the address.

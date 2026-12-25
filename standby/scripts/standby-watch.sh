@@ -10,8 +10,9 @@
 #     While the Pi still answers the rewrite probe at PI_LAN_IP, the line says
 #     which: a split-brain confirmed by a second ARP reply for DNS_VIP, the
 #     Pi's Unbound failing, or else its clock, a handover or VRRP not arriving.
-#   - keepalived is not active, is in FAULT, or has dropped a track script,
-#     so this standby could not take DNS_VIP when it had to.
+#   - keepalived is not active, is in FAULT, has dropped a track script or has
+#     refused a reload, so this standby could not take DNS_VIP when it had to,
+#     or not by the rules the Pi 4 goes by.
 # It exits 0, and forgets when the takeover began, otherwise.
 #
 # Hysteresis lives in alert.sh, not here: a first failure is held and only a
@@ -28,6 +29,8 @@ set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 # shellcheck source=scripts/lib.sh
 source "${ROOT}/scripts/lib.sh"
+# shellcheck source=../tools/keepalived-log.sh
+source "${STACK_TOOLS}/keepalived-log.sh"
 
 require_root
 load_env "${ROOT}/.env"
@@ -52,37 +55,14 @@ chmod 0700 "${STATE_DIR}"
 HEALTH=/etc/keepalived/dns-health.sh
 [[ -x "${HEALTH}" ]] || HEALTH="${ROOT}/config/static/keepalived/dns-health.sh"
 
-# The lines keepalived writes when it drops part of its configuration and runs
-# on without it, the same list the gateway's smoke.sh reads.
-KA_DROPPED='Disabling track script|track script .* not found|SECURITY VIOLATION|Unsafe permissions'
-KA_DROPPED+='|Unable to set default user|Unable to set uid|not executable for uid|Cannot find script'
-KA_DROPPED+='|Permissions failure for script|Unable to access script| - removing'
-
 reasons=()
 journal="its journal clean"
 
 if ! systemctl is-active --quiet keepalived 2>/dev/null; then
   reasons+=("keepalived is not active on this standby: it cannot take DNS_VIP if the Pi 4 fails (make failover)")
 else
-  # Only the running process counts: a line from before the last restart
-  # describes a configuration that is no longer loaded.
-  inv="$(systemctl show -p InvocationID --value keepalived 2>/dev/null)"
-  ka_log=""
-  [[ -n "${inv}" ]] &&
-    ka_log="$(journalctl -q -o cat --no-pager "_SYSTEMD_INVOCATION_ID=${inv}" 2>/dev/null)"
-  # Nor does a line from before the last reload, which keeps the invocation:
-  # make failover reloads, so a complaint it has since fixed would otherwise
-  # page every hour until a restart. The VRRP child logs a bare "Reloading" and
-  # then reads the whole configuration again (keepalived 2.3.3
-  # keepalived/vrrp/vrrp_daemon.c:824). The parent's own "Reloading ..." is no
-  # boundary, since a change it refuses reaches no child. The state is kept
-  # across a reload, so it is read from the whole run. The lines are kept by
-  # index: appending each to one string is quadratic under mawk, Debian's awk.
-  ka_loaded="${ka_log}"
-  if grep -qx 'Reloading' <<<"${ka_log}"; then
-    journal+=" since its last reload"
-    ka_loaded="$(awk '$0 == "Reloading" { n = 0 } { kept[++n] = $0 } END { for (i = 1; i <= n; i++) print kept[i] }' <<<"${ka_log}")"
-  fi
+  keepalived_log
+  (( ! ka_reloaded )) || journal+=" since its last reload"
   if [[ -z "${ka_log}" ]]; then
     # journald's size cap can rotate the start-up lines away on a long run. That
     # leaves nothing to judge, which is said rather than counted as clean.
@@ -92,6 +72,9 @@ else
     dropped="$(grep -E "${KA_DROPPED}" <<<"${ka_loaded}" | sort -u | head -n 1)"
     [[ -n "${dropped}" ]] &&
       reasons+=("keepalived is active but dropped part of its configuration and runs on without it: ${dropped}")
+    refused="$(grep -E "${KA_REFUSED}" <<<"${ka_loaded}" | sort -u | head -n 1)"
+    [[ -n "${refused}" ]] &&
+      reasons+=("keepalived refused a reload and runs on with the configuration it had before (systemctl restart keepalived applies it): ${refused}")
     state="$(grep -oE 'Entering (MASTER|BACKUP|FAULT) STATE' <<<"${ka_log}" | tail -n1 | awk '{print $2}')"
     [[ "${state}" == FAULT ]] &&
       reasons+=("keepalived is in FAULT: ${LAN_IF} is down or the instance cannot run, so this standby cannot hold DNS_VIP")

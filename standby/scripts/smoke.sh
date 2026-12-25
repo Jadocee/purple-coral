@@ -38,6 +38,8 @@ source "${ROOT}/scripts/lib.sh"
 source "${STACK_TOOLS}/smoke-lib.sh"
 # shellcheck source=scripts/dns-clients.sh
 source "${ROOT}/scripts/dns-clients.sh"
+# shellcheck source=../tools/keepalived-log.sh
+source "${STACK_TOOLS}/keepalived-log.sh"
 load_env "${ROOT}/.env"
 
 need() { command -v "$1" >/dev/null 2>&1; }
@@ -638,9 +640,6 @@ fi
 # dropped a script it thinks insecure it runs on, active and healthy-looking,
 # with no health check at all. So its journal is read, and its probes are run.
 # ---------------------------------------------------------------------------
-KA_DROPPED='Disabling track script|track script .* not found|SECURITY VIOLATION|Unsafe permissions'
-KA_DROPPED+='|Unable to set default user|Unable to set uid|not executable for uid|Cannot find script'
-KA_DROPPED+='|Permissions failure for script|Unable to access script| - removing'
 if ! need systemctl; then
   skip "keepalived: systemctl is not available"
 elif ! systemctl cat keepalived.service >/dev/null 2>&1; then
@@ -648,12 +647,7 @@ elif ! systemctl cat keepalived.service >/dev/null 2>&1; then
 elif ! systemctl is-active --quiet keepalived; then
   bad "keepalived is installed but not active: this standby cannot take DNS_VIP. make failover"
 else
-  # Only the running process counts: a line from before the last restart
-  # describes a configuration that is no longer loaded.
-  inv="$(systemctl show -p InvocationID --value keepalived 2>/dev/null)"
-  ka_log=""
-  [[ -n "${inv}" ]] &&
-    ka_log="$(journalctl -q -o cat --no-pager "_SYSTEMD_INVOCATION_ID=${inv}" 2>/dev/null)"
+  keepalived_log
   # A BACKUP keepalived logs almost nothing once started, and the 32M journal
   # rotates its start-up lines away on a long run. That is noted rather than
   # passed or skipped as unreadable: it is established only when the system
@@ -668,19 +662,6 @@ else
      [[ -z "$(journalctl -q --no-pager --system -o short-unix -r --until "@${ka_start}" -n 1 2>/dev/null)" ]]; then
     rotated=1
   fi
-  # Nor does a line from before the last reload, which keeps the invocation:
-  # make failover reloads, so a complaint it has since fixed would otherwise
-  # fail every run until a restart. The VRRP child logs a bare "Reloading" and
-  # then reads the whole configuration again (keepalived 2.3.3
-  # keepalived/vrrp/vrrp_daemon.c:824). The parent's own "Reloading ..." is no
-  # boundary, since a change it refuses reaches no child. The state is kept
-  # across a reload, so it is read from the whole run. The lines are kept by
-  # index: appending each to one string is quadratic under mawk, Debian's awk.
-  ka_loaded="${ka_log}"; rechecked=0
-  if grep -qx 'Reloading' <<<"${ka_log}"; then
-    rechecked=1
-    ka_loaded="$(awk '$0 == "Reloading" { n = 0 } { kept[++n] = $0 } END { for (i = 1; i <= n; i++) print kept[i] }' <<<"${ka_log}")"
-  fi
   if [[ -z "${ka_log}" && ${rotated} -eq 0 ]]; then
     skip "keepalived's journal: nothing readable for its current run (needs root or the systemd-journal group)"
   else
@@ -688,11 +669,18 @@ else
     if [[ -n "${dropped}" ]]; then
       bad "keepalived is active but dropped part of its configuration, and runs on without it:"
       printf '%s\n' "${dropped}" | sed 's/^/      /'
-    elif [[ ${rotated} -eq 1 && ${rechecked} -eq 0 ]]; then
+    elif [[ ${rotated} -eq 1 && ${ka_reloaded} -eq 0 ]]; then
       note "keepalived's start-up lines have rotated out of the 32M journal, so its dropped-script check was"
       printf '      not re-read (make failover reloads it and checks them again)\n'
     else
-      pass "keepalived is active and its journal shows no dropped script or VIP$( ((rechecked)) && printf ' since its last reload')"
+      pass "keepalived is active and its journal shows no dropped script or VIP$( ((ka_reloaded)) && printf ' since its last reload')"
+    fi
+    refused="$(grep -E "${KA_REFUSED}" <<<"${ka_loaded}" | sort -u)"
+    if [[ -n "${refused}" ]]; then
+      bad "keepalived refused a reload, and runs on with the configuration it read before the change:"
+      printf '%s\n' "${refused}" | sed 's/^/      /'
+      printf '      sudo systemctl restart keepalived applies it, releasing DNS_VIP for a few seconds if this\n'
+      printf '      host holds it\n'
     fi
     # The last transition still in the journal is the current state. With none
     # left, the address says which side of VRRP this host is on.
