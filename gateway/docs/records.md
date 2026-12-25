@@ -271,6 +271,31 @@ fixture's `.env` and the run's own Ed25519 key set over it as `ADMIN_SSH_KEYS`.
 - Not run: the stack and the steps after it, which the next entry's whole
   install ran.
 
+### The setup taken again over an install (2026-12-25)
+
+On 2026-12-25 the operator's `make setup`, taken again over an install whose
+ruleset a `keep` had installed, asked again whether a new login gets in. It
+printed 28 notes for the monitors of VMs not installed yet and said nothing
+in the `crowdsec` step. Each fix was tested with the step's code extracted
+and its commands stubbed.
+
+- The firewall step, with `/etc/nftables.conf` holding `table inet gateway`.
+  An install taken again skipped it while the ruleset and units matched. On a
+  change it ran. A first install ran it as before. A dry run said it would run
+  if what it installs differs, and asked root nothing. A reload compared as
+  before, and so did a run whose stack step had run it.
+- Uptime Kuma's notes. A result with 17 media, 5 apps VM and 6 personal VM
+  monitors down, each group for one reason, printed one line for each group,
+  with the count and the names. A push monitor's note kept its job's reasons
+  below it. A reason holding `$(id)` and `[x]` was printed as it was, and not
+  run. `node --check` passed the client's script.
+- The `crowdsec` step's closing line, in each of the Central API's states:
+  registered, off for now and off by `DISABLE_ONLINE_API`.
+- The schedule's line for wake on request, with `PROXMOX_HOST` set and
+  `PROXMOX_QUIET_HOURS` empty, says it is not needed, as the host never
+  sleeps. Its column lines up with the other lines'.
+- Not run: the whole setup on the Pi, which the operator's next run takes.
+
 ### The whole install in an isolated box (2026-12-14)
 
 In the sandbox's gateway box, `--isolated --images`, on the machine of the
