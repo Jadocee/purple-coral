@@ -1499,7 +1499,7 @@ makes the whole LAN share one budget of 1000.
 
 ### Unbound is `klutchell/unbound` (2026-10-03)
 
-Unbound is `klutchell/unbound` at 1.26.2, not `mvance/unbound`.
+Unbound is `klutchell/unbound`, not `mvance/unbound`.
 
 **Why.** `mvance/unbound` published `linux/amd64` alone and its `-rpi` sibling
 only `arm/v7`. It has not been committed to since 2024. It could never have run
@@ -5919,8 +5919,9 @@ track publishes and the cost of choosing it.
 Every directive in `gateway.conf.tmpl` is checked against `cf.data.pre`, `aufs`
 is in the binary's configure string, and the image's `squid.conf`, `debian.conf`
 and `rock.conf` leave the directory-level `conf.d` mount load-bearing. The rock
-is chiselled, with no `du`, `sh`, `tail`, `grep` or `awk`. Its entrypoint is
-Pebble, it runs as `_daemon_` (584792) and its binary is `squid-gnutls`.
+is chiselled: it has `sh`, `tail`, `grep` and `awk`, and no `bash`, `du`, `sed`
+or `find`. Its entrypoint is Pebble, it runs as `_daemon_` (584792) and its
+binary is `squid-gnutls`.
 `pinger_enable off` is set because the unprivileged pinger logs
 `FATAL: Unable to open any ICMP sockets` at every start, for a netdb that only
 ranks `cache_peer` candidates, of which there are none.
