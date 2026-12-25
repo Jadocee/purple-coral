@@ -3844,10 +3844,10 @@ down is the house.
 
 ### The VMs are refused the recovery tools (2026-10-06)
 
-`recovery-refused` answers every request `${VM_MEDIA_HOST}`, `${VM_APPS_HOST}`
-or `${VM_PERSONAL_HOST}` sends to `traefik.`, `dns.` or `vpn.${DOMAIN}` with
-Traefik's own 418, on `noop@internal` at priority 500, above the tools' routers
-and below the outpost's 1000.
+`recovery-refused` answers every request a VM that `.env` names in a `VM_*_HOST`
+sends to `traefik.`, `dns.` or `vpn.${DOMAIN}` with Traefik's own 418, on
+`noop@internal` at priority 500, above the tools' routers and below the
+outpost's 1000.
 
 **Why.** `home-only` admits the VMs, which are on the LAN, and they run what
 answers the internet, the media VM's download clients above all. None needs a
@@ -6059,13 +6059,13 @@ linking. On `gw_logs`, Traefik's route reaches it, and so does Kuma's monitor.
 `gw_logs` is internal, so it is nobody's way out or default route, since
 netavark gives an internal network no gateway for a container to route by.
 `gw_dozzle` is not internal, since Dozzle dials its agents, and it holds Dozzle
-alone. `gateway.nft` lets it reach `${VM_MEDIA_HOST}`, `${VM_APPS_HOST}` and
-`${VM_PERSONAL_HOST}` on 7007 and 2375 and drops the rest: no internet, so no
-Cloud and no notification out, no other LAN host and no DNS, since every address
-it dials is written out. Its output chain drops this host's own traffic to
-Dozzle's port on either bridge. Otherwise wg-easy and any local account, which
-share the host's namespace, would open it at Dozzle's address, past the drops
-between bridges, which cover forwarded traffic alone.
+alone. `gateway.nft` lets it reach every VM `.env` names on 7007 and 2375 and
+drops the rest: no internet, so no Cloud and no notification out, no other LAN
+host and no DNS, since every address it dials is written out. Its output chain
+drops this host's own traffic to Dozzle's port on either bridge. Otherwise
+wg-easy and any local account, which share the host's namespace, would open it
+at Dozzle's address, past the drops between bridges, which cover forwarded
+traffic alone.
 
 `dozzle-socket-proxy` follows the dashboard proxy's pattern:
 docker-socket-proxy's image running this repository's whole policy,

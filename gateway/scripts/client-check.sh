@@ -681,7 +681,7 @@ else
   elif [[ "${code}" == "403" ]]; then
     bad "chain-recovery refused this client (403): home-only no longer covers ${PI_SRC:-this address}"
   elif [[ "${code}" == "418" ]]; then
-    bad "recovery-refused took this client for a VM (traefik.${DOMAIN} → 418): ${PI_SRC:-this address} is VM_MEDIA_HOST, VM_APPS_HOST or VM_PERSONAL_HOST, or the router names more than the VMs"
+    bad "recovery-refused took this client for a VM (traefik.${DOMAIN} → 418): ${PI_SRC:-this address} is a VM_*_HOST of the Pi's .env, or the router names more than the VMs"
   elif [[ "${code}" =~ ^(200|30[1278])$ ]]; then
     pass "chain-recovery admits this client (traefik.${DOMAIN} → ${code})"
   else

@@ -65,17 +65,18 @@ point or reading out the Wi-Fi passphrase all add members to that set, and
 
 One member is this deployment's own: the standby resolver at `${STANDBY_LAN_IP}`
 (docs/07-standby.md). It is the exception with written limits. `gateway.nft`
-drops it to 22 and 51821 above the `trusted_admin` accepts, and to everything
-Traefik publishes, so the `lan-only` and `clientTrustedIPs` rows reach nothing
-for it. The standby's own firewall keeps its containers' egress off every
-private address, so what it runs cannot use the rest of this table. The standby
-itself keeps the CrowdSec whitelist and Squid rows, and the `lan_nets` row's
-reach into every DMZ host, which nothing drops for it.
+drops it to 22 and 51821 above the `trusted_admin` accepts, to everything
+Traefik publishes and to every DMZ host, so the `trusted_admin`, `lan_nets`,
+`lan-only` and `clientTrustedIPs` rows reach nothing for it. The standby's own
+firewall keeps its containers' egress off every private address, so what it runs
+cannot use the rest of this table. The standby itself keeps the CrowdSec
+whitelist and Squid rows.
 
-The VMs at `${VM_MEDIA_HOST}`, `${VM_APPS_HOST}` and `${VM_PERSONAL_HOST}` are
-three more. `gateway.nft` drops them to 22 and 51821 above the same accepts, and
-Traefik's `recovery-refused` answers them 418 at the recovery tools. So the
-`trusted_admin` row reaches nothing for them, and `home-only` no tool.
+The VMs are members as well, each at the address `.env` gives it in a
+`VM_*_HOST`. `gateway.nft` drops them to 22 and 51821 above the same accepts and
+to every DMZ host, and Traefik's `recovery-refused` answers them 418 at the
+recovery tools. So the `trusted_admin` row reaches nothing for them, the
+`lan_nets` row Traefik alone and `home-only` no tool.
 
 ### The direction nobody argues
 
