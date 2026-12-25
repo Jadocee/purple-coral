@@ -688,12 +688,13 @@ sudo nft list ruleset
 
 `dmz-setup.sh` snapshots the gateway's two tables, `inet gateway` and
 `ip gateway_nat`, applies the new ones, then waits 120 seconds for you to type
-`keep`. If you do not, because you have just locked yourself out, it
-restores the snapshot automatically. Firewall changes on a headless remote
-gateway should never be one-way. The revert covers the addressing too: the
-networkd units, and NetworkManager's unmanaged-devices file where it wrote
-one. `12-lan.network` carries `KeepConfiguration=static`,
-so neither the change nor its revert strips `${DNS_VIP}` from `${LAN_IF}`.
+`keep`. If you do not, because you have just locked yourself out, it restores
+the snapshot automatically. Firewall changes on a headless remote gateway should
+never be one-way. The revert covers the addressing too: the networkd units, and
+NetworkManager's unmanaged-devices file where it wrote one. It removes the units
+before it puts its copies back, so a copy that fails stops the run before
+anything changes. `12-lan.network` carries `KeepConfiguration=static`, so
+neither the change nor its revert strips `${DNS_VIP}` from `${LAN_IF}`.
 
 One mistake survives that test, so the script checks it before asking. A wrong
 `${ROUTER_IP}` leaves the Pi answering SSH from the LAN, which needs no

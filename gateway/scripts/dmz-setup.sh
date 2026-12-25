@@ -288,8 +288,15 @@ LAN_ADDRS="$(addresses "${LAN_IF}")"
 DMZ_ADDRS="$(addresses "${DMZ_IF}")"
 GW_ROUTES="$(gateway_routes)"
 
+# The revert removes the units before it puts these copies back, so a copy that
+# failed stops the run here.
 mkdir -p "${BACKUP}/network"
-cp -a /etc/systemd/network/. "${BACKUP}/network/" 2>/dev/null || true
+if ! cp -a /etc/systemd/network/. "${BACKUP}/network/"; then
+  rm -rf "${BACKUP}"
+  echo "The units in /etc/systemd/network could not be copied to ${BACKUP%/*}, so a revert" >&2
+  echo "could not put them back. Nothing was changed. Correct what cp names above and retry." >&2
+  exit 1
+fi
 NETWORKD_WAS_ENABLED=0
 systemctl is-enabled --quiet systemd-networkd 2>/dev/null && NETWORKD_WAS_ENABLED=1
 # Starting networkd starts its sockets too, and a netlink event on one starts
