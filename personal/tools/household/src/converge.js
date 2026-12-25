@@ -22,8 +22,8 @@
 // category Contributions.
 
 import * as log from './log.js';
-import { CONTRIBUTIONS, JOINT_GROUP, SHARED_GROUP, iouName } from './config.js';
-import { accountNamed, api, createBudget, openBudget, serverCall, sync } from './actual.js';
+import { CONTRIBUTIONS, JOINT_GROUP, SHARED_GROUP, iouName, upAccountsVariable } from './config.js';
+import { accountNamed, api, createBudget, openBudget, query, serverCall, sync } from './actual.js';
 import { besideLedger, ledgerElsewhere } from './ledger.js';
 import { IOU_ACCOUNT, KINDS, classify, desiredRules, differences, transferAccounts } from './model.js';
 
@@ -106,16 +106,27 @@ async function ensureBudgets(config, check) {
 
 /**
  * The accounts a budget's configuration names, made on budget with nothing in
- * them where missing. A closed one is not made again beside itself.
+ * them where missing. A closed one is not made again beside itself, nor one
+ * Up's feed fills while it has filled another that no map names: that one may
+ * be it, renamed, and the feed would bring every transaction in again.
  * @returns {Promise<object[]>} the budget's accounts afterwards
  */
-async function ensureAccounts(where, names, check, made) {
+async function ensureAccounts(where, p, check, made) {
   const accounts = await api.getAccounts();
+  const fed = new Set(p.upMap.values());
+  let left = [];
+  if ([...fed].some((name) => !accountNamed(accounts, name))) {
+    const filled = new Set((await query({ imported_id: { $like: 'up:%' } }, ['account'])).map((r) => r.account));
+    left = accounts.filter((x) => !x.closed && filled.has(x.id) && !fed.has(x.name)).map((x) => x.name);
+  }
   let created = 0;
-  for (const name of new Set(names)) {
+  for (const name of new Set([...(p.accounts ?? []), ...fed])) {
     const account = accountNamed(accounts, name);
     if (account?.closed) {
       log.fail(`${where} has the account ${name} closed: reopen it in Actual, or correct .env`);
+    } else if (!account && fed.has(name) && left.length) {
+      log.fail(`${where} has no account named ${name}, and ${upAccountsVariable(p.key)} leaves out ${left.join(' and ')}, which Up's feed filled:`
+        + ` correct that value, or the account's name in Actual. If they are two accounts, make ${name} in Actual, on budget`);
     } else if (!account && check) {
       log.fail(`${where} has no account named ${name}: make household makes it`);
     } else if (!account) {
@@ -206,7 +217,7 @@ async function convergeJoint(joint, check) {
     log.set(`${where} ${what}`);
   };
   const failedBefore = log.failureCount();
-  await ensureAccounts(where, [...joint.upMap.values()], check, made);
+  await ensureAccounts(where, joint, check, made);
   await ensureCategory(where, null, CONTRIBUTIONS, { income: true, check, made });
   if (changed === 0 && log.failureCount() === failedBefore) log.ok(`${where} holds its accounts and ${CONTRIBUTIONS}`);
 }
@@ -224,7 +235,7 @@ async function convergeBudget(me, categories, check, joint) {
     log.set(`${where}: ${what}`);
   };
 
-  const accounts = await ensureAccounts(where, [...me.accounts, ...me.upMap.values()], check, made);
+  const accounts = await ensureAccounts(where, me, check, made);
   if (joint) await ensureCategory(where, JOINT_GROUP, joint.category, { income: false, check, made });
   const iou = await ensureIou(me, where, accounts, { check, made });
   const accountIds = me.accounts.flatMap((name) => accountNamed(accounts, name)?.id ?? []);

@@ -706,14 +706,37 @@ test('an account dropped from HOUSEHOLD_A_UP_ACCOUNTS is left out, and comes bac
   assert.equal((await b.up('Up Saver', 'a-interest')).amount, 123);
 });
 
+test('a row moved to another account in Actual is not imported again', async () => {
+  await headroom(150);
+  let b = await open(A);
+  const { id } = await b.up('Up Spending', 'a-usd');
+  const moved = async (to) => {
+    await b.batch({ updated: [{ id, account: b.id(to) }] });
+    await api.sync();
+  };
+  await moved('Up Saver');
+  let r = await fetchUp();
+  assert.equal(r.code, 0, r.out);
+  r = await job(['feeds']);
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /^OK {4}Alice's Up Spending: nothing new from Up$/m);
+  assert.match(r.out, /^note {2}Alice's Up Spending, Up Saver: the balance in Actual differs from Up's/m);
+  b = await open(A);
+  assert.equal(await b.up('Up Spending', 'a-usd'), undefined);
+  assert.equal((await b.up('Up Saver', 'a-usd')).id, id);
+  await moved('Up Spending');
+});
+
 test('a budget without the account a partner names, or a file that is no feed, fails that partner alone and keeps its file', async () => {
   await headroom(150);
   add('b-bread', 'b-spend', { day: 1, amount: -550, description: 'Bakery' });
   let r = await fetchUp();
   assert.equal(r.code, 0, r.out);
+  // Up Saver holds the Saver's rows: the name is wrong, and an account made
+  // in it would be given them a second time.
   r = await job(['feeds'], { HOUSEHOLD_A_UP_ACCOUNTS: 'Spending=Up Spending,Saver=Up Savings' });
   assert.equal(r.code, 1, r.out);
-  assert.match(r.out, new RegExp(`^FAIL  Alice's Up feed: the budget "${A}" has no open account Up Savings for Up's Saver \\(HOUSEHOLD_A_UP_ACCOUNTS\\): make household makes it$`, 'm'));
+  assert.match(r.out, /^FAIL {2}Alice's Up feed: Up's Saver is already in the account Up Saver, not Up Savings: correct HOUSEHOLD_A_UP_ACCOUNTS, or the account's name in Actual/m);
   assert.match(r.out, /^SET {3}Bob's B Up: 1 transaction added from Up/m, "Bob's import goes on");
   assert.deepEqual([feedFiles('A').length, feedFiles('B').length], [1, 0]);
 
@@ -846,4 +869,101 @@ test('mirror imports the feed first, then splits and copies what it brought, and
   r = await job(['balance']);
   assert.equal(r.code, 0, r.out);
   assert.match(r.out, /IOU Bob and IOU Alice agree/);
+});
+
+/** Alice's accounts and Bob's, row by row, her Up Spending under the name it has now. */
+const ledgers = async (spending) => {
+  const { [spending]: rows, ...others } = await snapshot(A, [spending, 'Up Saver', 'IOU Bob']);
+  return { spending: rows, ...others, ...await snapshot(B, ['B Up', 'IOU Alice']) };
+};
+
+test('a fed account renamed in Actual is refused by name, and nothing comes in or is charged a second time', async () => {
+  await headroom(200);
+  const before = await ledgers('Up Spending');
+  assert.ok(before['IOU Bob'].length > 1, 'Bob owes Alice for purchases her rule files in Shared');
+  await open(A);
+  const spending = (await api.getAccounts()).find((x) => x.name === 'Up Spending').id;
+  await api.updateAccount(spending, { name: 'Everyday' });
+  await api.sync();
+  const long = { ...readState('A'), lastLong: new Date(Date.now() - 25 * 3_600_000).toISOString() };
+  fs.writeFileSync(statePath('A'), JSON.stringify(long));
+  let r = await fetchUp();
+  assert.equal(r.code, 0, r.out);
+
+  const refused = /^FAIL {2}Alice's Up feed: Up's Spending is already in the account Everyday, not Up Spending: correct HOUSEHOLD_A_UP_ACCOUNTS, or the account's name in Actual \(docs\/06-household\.md, section 11\)$/m;
+  r = await job(['feeds']);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, refused);
+  // The remedy for a missing account would make an empty one in its name.
+  for (const args of [['converge', '--check'], ['converge']]) {
+    r = await job(args);
+    assert.equal(r.code, 1, r.out);
+    assert.match(r.out, /^FAIL {2}Alice's budget has no account named Up Spending, and HOUSEHOLD_A_UP_ACCOUNTS leaves out Everyday, which Up's feed filled: correct that value, or the account's name in Actual/m);
+    assert.doesNotMatch(r.out, /^SET/m);
+  }
+  // Made by hand all the same, it is not filled.
+  await open(A);
+  const twin = await api.createAccount({ name: 'Up Spending', offbudget: false }, 0);
+  await api.sync();
+  r = await job(['mirror']);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, refused);
+  assert.match(r.out, /^OK {4}IOU Bob and IOU Alice agree$/m);
+  assert.deepEqual(await ledgers('Everyday'), before, 'no row more, less or other, and Bob owes what he owed');
+  assert.equal((await snapshot(A, ['Up Spending']))['Up Spending'].length, 0);
+
+  // Either remedy: the new name in .env, or the old one given back.
+  const renamed = { HOUSEHOLD_A_ACCOUNTS: 'Everyday', HOUSEHOLD_A_UP_ACCOUNTS: 'Spending=Everyday,Saver=Up Saver' };
+  for (const args of [['converge'], ['feeds', '--dry-run']]) {
+    r = await job(args, renamed);
+    assert.equal(r.code, 0, r.out);
+  }
+  assert.match(r.out, /^OK {4}Alice's Everyday: nothing new from Up$/m);
+  await open(A);
+  await api.closeAccount(twin);
+  await api.updateAccount(spending, { name: 'Up Spending' });
+  await api.sync();
+  for (const args of [['converge'], ['mirror']]) {
+    r = await job(args);
+    assert.equal(r.code, 0, r.out);
+  }
+  assert.match(r.out, /^OK {4}Alice's fed accounts hold Up's balances/m);
+  assert.deepEqual(await ledgers('Up Spending'), before);
+});
+
+test('an account the map gains is made and filled, and filled again once it is deleted in Actual', async () => {
+  await headroom(200);
+  const longRead = () => fs.writeFileSync(statePath('A'), JSON.stringify({ ...readState('A'), lastLong: new Date(Date.now() - 25 * 3_600_000).toISOString() }));
+  up.accounts.A[2].opening = 70000;
+  add('a-two', 'a-joint', { day: 2, amount: -300, description: 'Bakery' });
+  // The Saver taken out as the third is added: which of the two it is, the
+  // job cannot tell, so a person makes it.
+  let r = await job(['converge'], { HOUSEHOLD_A_UP_ACCOUNTS: 'Spending=Up Spending,2Up Spending=Up Two' });
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /has no account named Up Two, and HOUSEHOLD_A_UP_ACCOUNTS leaves out Up Saver, which Up's feed filled: .* If they are two accounts, make Up Two in Actual, on budget$/m);
+  const fed = { HOUSEHOLD_A_UP_ACCOUNTS: 'Spending=Up Spending,Saver=Up Saver,2Up Spending=Up Two' };
+  longRead();
+  r = await fetchUp(fed);
+  assert.equal(r.code, 0, r.out);
+  r = await job(['feeds'], fed);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, new RegExp(`^FAIL  Alice's Up feed: the budget "${A}" has no account Up Two for Up's 2Up Spending \\(HOUSEHOLD_A_UP_ACCOUNTS\\): make household makes it$`, 'm'));
+  for (const again of [false, true]) {
+    r = await job(['converge'], fed);
+    assert.equal(r.code, 0, r.out);
+    assert.match(r.out, /^SET {3}Alice's budget: created the account Up Two, on budget, empty$/m);
+    longRead();
+    r = await fetchUp(fed);
+    assert.equal(r.code, 0, r.out);
+    r = await job(['feeds'], fed);
+    assert.equal(r.code, 0, r.out);
+    assert.match(r.out, /^SET {3}Alice's Up Two: a starting balance on .*$/m);
+    assert.match(r.out, /^OK {4}Alice's fed accounts hold Up's balances/m);
+    const b = await open(A);
+    assert.deepEqual((await b.rows('Up Two')).map((t) => [t.imported_id, t.amount]).sort(), [['up:a-two', -300], ['up:opening:a-joint', 70000]]);
+    if (!again) {
+      await api.deleteAccount(b.id('Up Two'));
+      await api.sync();
+    }
+  }
 });

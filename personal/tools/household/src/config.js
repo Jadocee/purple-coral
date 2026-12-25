@@ -17,6 +17,9 @@ export const CONTRIBUTIONS = 'Contributions';
 /** The Actual account name the household job signs in as, which household.sh makes. */
 export const BOT_USER = 'actual-bot';
 
+/** The variable that says what a partner's Up feed fills, or the joint budget's, by its key. */
+export const upAccountsVariable = (key) => `HOUSEHOLD_${key === 'J' ? 'JOINT' : key}_UP_ACCOUNTS`;
+
 /** A configuration that cannot work, which main.js prints before it exits 2. */
 export class ConfigError extends Error {}
 

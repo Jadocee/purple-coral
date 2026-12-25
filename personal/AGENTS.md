@@ -275,10 +275,10 @@ the bills' calendar's 8787:8080.
     `up-fetch` that reached Actual or held its token would put both budgets
     one hop from the internet. A job holding an Up token would put that
     token one hop from Actual's compromise. The feed imports settled
-    transactions alone, never one whose Up ID the account already holds,
-    deleted or not, and stamps every split line in a fed account that an
-    import could merge into, first. `tools/household/test/up.test.mjs`
-    holds each.
+    transactions alone, never one whose Up ID any account of the budget
+    already holds, deleted or not, and stamps every split line in a fed
+    account that an import could merge into, first.
+    `tools/household/test/up.test.mjs` holds each.
 
 ---
 

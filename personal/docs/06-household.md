@@ -601,9 +601,9 @@ a statement's would be, so your own rules and rules S, G and T run on it:
   or a foreign purchase, and Actual keeps a row's first amount at a later
   import. Split by then, the lines would no longer add up (P3). A purchase
   appears once Up settles it, usually within a day or two.
-- **Each once.** A row whose Up ID the account holds is never imported
-  again, even deleted: delete one and it stays deleted. Edit an imported row
-  freely. The feed never writes to it again.
+- **Each once.** A row whose Up ID the budget holds is never imported
+  again, even deleted or moved to another account: delete one and it stays
+  deleted. Edit an imported row freely. The feed never writes to it again.
 - **Typed first.** A purchase you typed by hand before Up settled it, at the
   same amount within a week, is taken as Up's: it gains Up's ID and is
   cleared, keeps what you typed, and is not doubled.
@@ -678,7 +678,10 @@ more than six hours old or a file has waited a day.
 | `Up has not answered for ... since ...` | out of reach for two hours or more | Up's own status, and the VM's internet |
 | `...'s Up has no account named ...: its accounts are ...` | an account renamed in the Up app | correct `HOUSEHOLD_<X>_UP_ACCOUNTS` |
 | `...'s Up has two accounts named ...` | two Up accounts share a name | rename one in the app |
-| `the budget "..." has no open account ... for Up's ...` | the Actual account was renamed or closed. The files wait | correct the account or `.env` |
+| `Up's ... is already in the account ..., not ...` | the Actual account was renamed, or `.env` names another's. Nothing is imported, as every transaction would come in a second time. The files wait | give the account the name `.env` has for it, after closing an empty one of that name, or correct `HOUSEHOLD_<X>_UP_ACCOUNTS`, and `HOUSEHOLD_<X>_ACCOUNTS` where that lists it too |
+| `... leaves out ..., which Up's feed filled` (`make household`) | the same, met before an empty account is made in the missing name | the same. If they are two accounts, make the new one in Actual, on budget |
+| `the budget "..." has no account ... for Up's ...` | an account new to `.env`, or deleted in Actual. The files wait | `make household` makes it |
+| `the budget "..." has the account ..., for Up's ..., closed` | the account was closed in Actual. The files wait | reopen it there, or take it out of `HOUSEHOLD_<X>_UP_ACCOUNTS` |
 | `Up's answer differs from its published API at ...` | Up changed a field the feed reads. Nothing was written | `up-fetch` needs changing, in Up's client (`tools/up-fetch/README.md`) |
 | `... is not a feed this job reads, at ...` | a file in `CONFIG_ROOT/household/feeds` is not one `up-fetch` wrote | delete it. The next fetch reads those days again |
 | `... the balance in Actual differs from Up's without its holds` (note) | the balance check, above | find the transaction |

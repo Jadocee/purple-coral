@@ -965,30 +965,41 @@ download, which no other Australian bank offers a household. The fetch needs
 the internet and the Up tokens, and the job needs Actual and its token.
 Neither needs the other's, so each runs with half and they meet in files the
 job reads as strictly as `up-fetch` reads Up (AGENTS.md section 3, invariant
-18). Actual's import keeps a matched section's amount and date
+18). Actual's import keeps a matched row's amount and date
 (`reconcileTransactions`), so a hold would keep its first amount after
 settling at another, and a shared purchase's lines would no longer add up
 (pitfall P3).
 
-Meeting a section already there, the import fills in what the section lacks,
-and a split purchase always lacks a category. So a section whose Up ID the
-account holds, deleted or not, is never imported again, read with `splits:
-'all'` since ActualQL's default leaves a split's parent out. Each side of a
-transfer between fed accounts carries the other's transfer payee, so the
-first makes the second and Actual's import matches it. Split lines are
-stamped before each import (pitfall P5). A fetch that fails fails the run,
-and the import and the mirror go on with what earlier fetches brought. Up
-out of reach is a note for two hours. Up calls its API beta, so every field
-the feed uses is checked, and a change fails the run naming the field's
-path. Mapped to budget categories, Up's would choose `Shared` ones too, and
-with them the splits.
+Meeting a row already there, the import fills in what the row lacks, and a
+split purchase always lacks a category. So a row whose Up ID the budget
+holds, deleted or not, is never imported again, read with `splits: 'all'`
+since ActualQL's default leaves a split's parent out.
+
+The ID is looked for in the whole budget, as an Up transaction is in one
+account alone. Where the account the map names holds none and another holds
+this Up account's, the feed refuses and names both, and `make household`
+makes no account a map names while the feed has filled one that no map does.
+Otherwise an account renamed in Actual would be made again, empty, and given
+every transaction a second time, and what a rule files in `Shared` would be
+charged to the other partner twice, with both budgets agreeing.
+
+Each side of a transfer between fed accounts carries the other's transfer
+payee, so the first makes the second and Actual's import matches it. Split
+lines are stamped before each import (pitfall P5). A fetch that fails fails
+the run, and the import and the mirror go on with what earlier fetches
+brought. Up out of reach is a note for two hours. Up calls its API beta, so
+every field the feed uses is checked, and a change fails the run naming the
+field's path. Mapped to budget categories, Up's would choose `Shared` ones
+too, and with them the splits.
 
 **What a naive change would break.** Importing held transactions leaves a
 hold's amount after it settles and breaks a shared purchase's split.
 `up-fetch` given Actual's token, network or the budgets' directory puts both
 budgets one hop from the internet. Re-importing what is there rewrites every
 split purchase every 15 minutes and refills what the household emptied.
-Dropping the stamps lets a new purchase vanish into a split's line.
+Looking for an ID only in the account it is imported into doubles a renamed
+account's rows, and a row someone moved. Dropping the stamps lets a new
+purchase vanish into a split's line.
 
 ### Up's fetch is Rust, alone in its image, on a client of its own (2026-12-21)
 
