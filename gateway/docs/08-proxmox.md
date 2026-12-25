@@ -1255,8 +1255,8 @@ later needs nothing changed there: its routes find their providers waiting.
 Each address can be set alone and in any order, a VM at a time. Emptied
 again, what names it goes at the next `make reload`, its monitors removed
 from Uptime Kuma with it. `tests/validate.sh gateway-pi` checks the gateway
-with them all empty, as CI does on each pull request into `main`, so a change
-that makes the Pi need the host fails there.
+with them all empty, as CI does on each release candidate that reaches it, so
+a change that makes the Pi need the host fails there.
 
 ## 14. Power: the cores' governor and the quiet hours
 

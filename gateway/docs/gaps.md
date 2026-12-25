@@ -265,7 +265,7 @@ merge it, which needs no approval (read from the rulesets, not tried). No host
 takes `dev` but at a person's `git pull`, which is what holds. Two settings on
 GitHub narrow it:
 
-- **Name CI's jobs as checks `main` requires.** A release that fails them
+- **Name CI's job as a check `main` requires.** A release that fails it
   waits, though an administrator's token can still overrule it. It is cheap,
   and ../docs/operator-checklist.md, On GitHub, gives the steps.
 - **Run Renovate as an account of its own**, a collaborator with the Write

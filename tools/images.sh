@@ -9,8 +9,8 @@
 #   tools/images.sh <dir> --list    name each one, with the reference its inputs give
 #   tools/images.sh <dir> --push    CI on main: build and publish each one not yet
 #                                   published
-#   tools/images.sh <dir> --build   CI on a pull request into main: build the
-#                                   ones --push would, and publish none
+#   tools/images.sh <dir> --build   CI on a release candidate: build the ones
+#                                   --push would, and publish none
 #
 # An image's reference is IMAGE_REGISTRY/<name>:<tag>-<inputs>, where <inputs>
 # is a hash of its Dockerfile's directory, file by file, its build arguments as
@@ -18,8 +18,8 @@
 # platform it runs on. The same inputs give the same reference wherever it is
 # worked out, so a host pulls only what CI built from the files the host has.
 # Anything else is built here. A reference is written once, by CI on main, and
-# never replaced. A pull request into main builds what it would publish, so a
-# release that breaks a patch fails there.
+# never replaced. A release candidate, a pull request from dev into main,
+# builds what it would publish, so a release that breaks a patch fails there.
 #
 # .env may set IMAGE_REGISTRY (ghcr.io/jadocee/purple-coral unless it does,
 # where CI publishes, ghcr.io/ and the repository's name in lower case), and

@@ -657,8 +657,9 @@ text, env = load(".env")
 changes = [(k, v) for k, v in values.items() if env.get(k) != v]
 if changes:
     save(".env", text, changes)
-for k, _ in changes:
-    print("set %s" % k)''')
+names = [k for k, _ in changes]
+if names:
+    print("The operator's %s changed here as well." % (" and ".join(names) if len(names) < 3 else ", ".join(names[:-1]) + " and " + names[-1]))''')
 GEN
 }
 

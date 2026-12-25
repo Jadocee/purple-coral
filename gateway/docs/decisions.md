@@ -1732,8 +1732,10 @@ gives.
 ### The household's blocked topics follow `.env` (2026-12-09)
 
 `ADGUARD_BLOCK` names what AdGuard blocks for the whole household beyond its
-blocklists, comma-separated, and `.env.example` ships
-`tiktok,dating,gambling,delivery,ps5_updates`. A word that is a topic of
+blocklists, comma-separated. `.env.example` ships the topics `tiktok`,
+`dating`, `gambling`, `delivery` and `ps5_updates`, and 52 services the
+household does not use (The services the household does not use are refused
+by default). A word that is a topic of
 `config/static/adguard/topics.tsv`, `tiktok`, `dating`, `gambling` or `adult`,
 blocks that topic's services in AdGuard's own catalogue and adds the topic's
 list for the names the catalogue misses. `delivery` and `ps5_updates` refuse
@@ -1833,6 +1835,37 @@ refuses the name above them all rather than a list of regions.
 - An `.env` that sets `ADGUARD_BLOCK` keeps its own value, so the two topics
   reach that house only once its line names them.
 
+### The services the household does not use are refused by default (2026-12-25)
+
+`.env.example`'s `ADGUARD_BLOCK` names 52 services of AdGuard's catalogue
+beside its five topics, each by its ID: social networks and messengers from
+4chan to Zhihu, streaming services from Bilibili to Voot, shops from Lazada to
+Temu, the AI assistants Dola, Grok, Manus, Meta AI, Perplexity and QuestionAI,
+and Flickr, Mail.ru and Valorant. The household uses none of them. Each ID is
+the one AdGuard v1.0.3's catalogue gives, and the line itself is the list. The
+latest run is in docs/records.md, under The services the household does not
+use.
+
+**Why.** A service blocked by its catalogue entry shows on AdGuard's Blocked
+services page, follows AdGuard's own record of its addresses and is proved by
+the probes the topics' services have. No host or device of the estate relies
+on one. SearXNG's engines for Bilibili, Flickr, iQIYI and Odysee are off by
+default. Meta AI's one rule is `ai.meta.com`, so the Quest still reaches Meta.
+QQ's rule spares WeChat's hosts. Valorant's rules name its own hosts on Riot's
+network, so Riot's other games stay open.
+
+**What a naive change would break.**
+
+- An ID a later release of AdGuard drops makes `make reload` change nothing
+  until it leaves the line, as any unknown word does. Check each against the
+  new catalogue before AdGuard's pin moves.
+- Samsung TV Plus is among them, so the television's channels of that name
+  stop.
+- A member who turns on one of those SearXNG engines in Preferences meets an
+  error from it.
+- An `.env` that sets `ADGUARD_BLOCK` keeps its own value, so the services
+  reach that house only once its line names them.
+
 ### The game consoles' trackers are a default list (2026-12-14)
 
 Dandelion Sprout's Game Console Adblock List, `filter_6`, is the twentieth list
@@ -1854,11 +1887,22 @@ Custom filtering rules brings both back. Its maintainer marks one Switch host,
 `sprofile-lp1.cdn.nintendo.net`, as of unknown use, so a game that fails on the
 Switch at home may need it excepted too.
 
-### AdGuard wears the household's liquid glass (2026-12-01)
+### AdGuard wears the household's liquid glass (2026-12-25)
 
-AdGuard's look is the household's liquid glass, set by its design tokens alone.
-`gw-adguard-theme` serves it at AdGuard's own stylesheet addresses, failing over
-to AdGuard's own.
+AdGuard's look is the household's liquid glass, set by its design tokens, with
+its menu found by what the menu's markup means. `gw-adguard-theme` serves it at
+AdGuard's own stylesheet addresses, failing over to AdGuard's own.
+
+The menu is the page's navigation layer, so it alone is Apple's Liquid Glass,
+in the regular variant: a pane tinted to 76 per cent, blurred 28 pixels with its
+colours saturated, lit along its upper edge and lifted by a shadow. It floats
+inset from the window's edges, its rows inset again with concentric corners,
+and the page's own link sits in a violet capsule. From 1200 pixels wide it is
+the column `#menu` beside the page. Narrower, it is the drawer in `#header`,
+which dims the page beneath it as Apple's sheets do. Reduced transparency and
+more contrast make the pane opaque, the latter with outlines, and reduced motion
+stops the drawer's slide. The latest run is in docs/records.md, under AdGuard's
+menu in liquid glass.
 
 **Why.** AdGuard names its classes anew at every build, so a theme written
 against them breaks at the next release. It sets 224 design tokens, and its dark
@@ -1871,10 +1915,24 @@ AdGuard. Any 4xx or 5xx from the theme server, or its health check failing,
 sends the request to AdGuard, so after an update renames the stylesheets, or
 with the theme server down, the page loses only its look.
 
+The menu needs more than tokens. Its drawer took the sidebar's tint, which the
+tokens had made white at 5 per cent in the dark theme and 42 per cent in the
+light, so the page's text read through it at 1:1 where it crossed the menu's. A
+token cannot blur, round or float a pane. So the menu is found by the ids
+AdGuard's templates give it, `nav`, `aria-current="page"` on the page's own link
+and Log out's address, which name what the markup is for and outlive a release's
+new class names. `adguard-setup.sh --check`, and so `make smoke`, fails while
+AdGuard's script gives no element either id. Apple keeps glass to the navigation
+layer, and gives the regular variant, with a dimming layer over busy content,
+for legibility.
+
 **What a naive change would break.** A theme written against AdGuard's classes
 breaks at every release. One fixed file at a rewritten path cannot fail over,
 since the fallback is asked for that path too and AdGuard answers 401. A browser
-extension styles one person's browser alone.
+extension styles one person's browser alone. A menu tinted below about 70 per
+cent lets the dashboard's figures through the drawer. `aria-current` matched
+outside `nav` reaches the logo, which AdGuard marks as the page's link too. The
+pane's blur on the page's own panes would put glass on glass.
 
 ### `make vacuum-report` names no `limit` when it pages the query log (2026-12-02)
 

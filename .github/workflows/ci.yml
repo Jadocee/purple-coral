@@ -1,15 +1,19 @@
-# Each pull request into main: ShellCheck over every script, the estate's own
-# checks, and each directory's validate.sh against tests/fixtures, on the
-# merge of the request into main. Nothing else starts it, since Actions
-# minutes are counted (2026-11-17, AGENTS.md §6): a pull request
-# into dev, Renovate's included, is checked by the same commands run locally,
-# tests/validate.sh --strict and python3 tools/estate.py check, and a run can
-# be started by hand on any branch. There are no forks to run for.
+# A release candidate, a pull request from dev into main, is checked here, on
+# the merge of the request into main: ShellCheck over every script, the
+# estate's own checks and validate.sh against tests/fixtures for each run
+# the release's changes reach (tests/validate.sh --since). A pull request
+# from any other branch or from a fork runs nothing, and neither does a draft
+# (docs/decisions.md, "CI on a release candidate alone"). A pull request into
+# dev, Renovate's included, is checked by the same commands run locally,
+# tests/validate.sh --strict and python3 tools/estate.py check. One job does
+# it all, since each job's minutes are rounded up on their own. A run started
+# by hand, on any branch, checks every run.
 name: CI
 
 on:
   pull_request:
     branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
 
 permissions:
@@ -21,15 +25,36 @@ concurrency:
 
 jobs:
   checks:
-    name: ShellCheck and the estate's checks
+    name: ShellCheck, the estate's checks and validate.sh
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.head_ref == 'dev' && !github.event.pull_request.draft &&
+      github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-26.04
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2
+
+      # The merge's first parent is main as the release would meet it, so
+      # what differs from it is what the release brings.
+      - name: The runs of validate.sh the release's changes reach
+        id: runs
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "${EVENT}" = pull_request ]; then
+            runs="$(tests/validate.sh --list --since HEAD^1 | paste -sd ' ')"
+          else
+            runs="$(tests/validate.sh --list | paste -sd ' ')"
+          fi
+          echo "runs=${runs}" >> "${GITHUB_OUTPUT}"
+          echo "validate.sh runs: ${runs:-none}"
 
       - name: ShellCheck 0.12.0, the version the scripts were last checked with
+        if: ${{ !cancelled() }}
         run: |
           python3 -m venv "${RUNNER_TEMP}/sc"
           "${RUNNER_TEMP}/sc/bin/pip" install --quiet --disable-pip-version-check shellcheck-py==0.12.0.1
@@ -38,43 +63,28 @@ jobs:
           echo "${RUNNER_TEMP}/bin" >> "${GITHUB_PATH}"
 
       - name: Every script, at warning level, from its own directory
+        if: ${{ !cancelled() }}
         run: tests/shellcheck.sh
 
       - name: Facts, citations, links and diagrams
+        if: ${{ !cancelled() }}
         run: python3 tools/estate.py check
-
-  validate:
-    name: validate ${{ matrix.run }}
-    runs-on: ubuntu-26.04
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        run: [standby, media, apps, personal, renovate, gateway, gateway-failover, gateway-pi]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
 
       # Podman for Quadlet, which reads every unit the stacks render, and for
       # the images the gateway holds its copies to, the socket proxy's template
       # and CrowdSec's entrypoint, and Vector's, which runs the off-box log's
       # redaction on sample lines.
       - name: The tools validate.sh uses where it finds them
+        if: ${{ !cancelled() && steps.runs.outputs.runs != '' }}
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q --no-install-recommends nftables keepalived python3-yaml age rclone podman
           podman --version
-          python3 -m venv "${RUNNER_TEMP}/sc"
-          "${RUNNER_TEMP}/sc/bin/pip" install --quiet --disable-pip-version-check shellcheck-py==0.12.0.1
-          mkdir -p "${RUNNER_TEMP}/bin"
-          ln -s "${RUNNER_TEMP}/sc/bin/shellcheck" "${RUNNER_TEMP}/bin/shellcheck"
-          echo "${RUNNER_TEMP}/bin" >> "${GITHUB_PATH}"
 
       # keepalived -t resolves LAN_IF and runs its script-security checks
       # against the installed probe, as failover-setup.sh installs it.
       - name: keepalived's probe and user, where keepalived -t looks for them
-        if: matrix.run == 'gateway-failover'
+        if: ${{ !cancelled() && contains(steps.runs.outputs.runs, 'gateway-failover') }}
         run: |
           [ -e /sys/class/net/eth0 ] || sudo ip link add eth0 type dummy
           sudo install -D -m 0755 -o root -g root gateway/config/static/keepalived/dns-health.sh /etc/keepalived/dns-health.sh
@@ -82,6 +92,9 @@ jobs:
             sudo useradd --system --no-create-home --shell /usr/sbin/nologin keepalived_script
 
       - name: validate.sh against the fixtures, failing any check that did not run
+        if: ${{ !cancelled() && steps.runs.outputs.runs != '' }}
         env:
-          RUN: ${{ matrix.run }}
-        run: tests/validate.sh --strict --pull "${RUN}"
+          RUNS: ${{ steps.runs.outputs.runs }}
+        run: |
+          read -ra runs <<< "${RUNS}"
+          tests/validate.sh --strict --pull "${runs[@]}"

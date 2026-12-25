@@ -1224,6 +1224,28 @@ schedule pausing it early on Sundays.
 - Not run: against a Samsung television, on the Pi or with the lists from their
   own hosts.
 
+### The services the household does not use (2026-12-25)
+
+AdGuard Home v1.0.3 at its pinned digest, in a scratch container, its wizard
+completed through the API.
+
+- Its catalogue held 142 services in 12 groups, each of the 52 asked for among
+  them by its ID. The resolver `adguard-filters.sh` runs at a reload took
+  `.env.example`'s new line against that catalogue: 62 services, the topics'
+  ten and the 52, and an address to probe for 61 of them. Valorant's rules
+  name no whole host, so it has none.
+- `PUT /control/blocked_services/update` with the 62 answered 200, and
+  `/control/blocked_services/get` held exactly those. `check_host` refused each
+  of the 61 addresses as a blocked service, and resolved `facebook.com`,
+  `reddit.com`, `x.com` and `steampowered.com`.
+- Spot checks: `ai.meta.com`, `qq.com`, `grok.com`, `plex.tv`, `tidal.com`,
+  `samsungtvplus.com` and `valorant.secure.dyn.riotcdn.net` were refused.
+  `graph.oculus.com`, `www.meta.com`, `weixin.qq.com`, `riotgames.com`,
+  `www.samsung.com` and `www.youtube.com` resolved.
+- SearXNG's `searx/settings.yml` at its pinned commit turns its Bilibili,
+  Flickr, iQIYI, Odysee and Grokipedia engines off.
+- Not run: `make reload` on the Pi, the topics' lists or the television.
+
 ### The topics of names files (2026-12-14)
 
 AdGuard Home v1.0.2 at its pinned digest, with `TV_HOST`, `IOT_VACUUM_HOST` and
@@ -1851,10 +1873,11 @@ there.
   first run on the host made each VM, the media VM with its card (the record of
   `make proxmox-vm` below).
 
-### The LAN VMs made and installed from the Pi (2026-12-24)
+### The LAN VMs made and installed from the Pi (2026-12-25)
 
 `tests/vm-install.sh` ran `make proxmox-vm` and the gateway setup's `vms` step
-as an account of the Pi's in a Debian 13 container: 102 of 102. Earlier the same
+as an account of the Pi's in a Debian 13 container: 103 of 103. On 2026-12-24,
+without the sentence naming the operator's values, 102 of 102. Earlier that
 day, before the checkouts' fast-forward, the restart that did not come back and
 the missing token, 92 of 92, before and after setup gained its `accounts` step.
 Before the bridge, the disks' contents and the first boot's diagnosis, 68 of 68,
@@ -1888,11 +1911,12 @@ personal VM.
   the Pi's `make smoke`.
 - The apps, Renovate and personal VMs in one run: each build took its own
   options, `--convert --omada` for the apps VM. The apps VM's `.env` took
-  SearXNG's contact and the Omada devices, and its firewall admitted the
-  devices to the controller's ports alone. The Renovate VM's `.env` took the
-  token, shown nowhere, and the Pi's key for it, which `renovate-key.sh` made.
-  A fresh login refused, its setup's `keep` went unanswered and the change
-  reverted, so it stopped there with no firewall written.
+  SearXNG's contact and the Omada devices, which a sentence after the Pi's
+  values named. Its firewall admitted the devices to the controller's ports
+  alone. The Renovate VM's `.env` took the token, shown nowhere, and the Pi's
+  key for it, which `renovate-key.sh` made. A fresh login refused, its setup's
+  `keep` went unanswered and the change reverted, so it stopped there with no
+  firewall written.
 - sudo-rs wrapped the prompt as `[sudo: <prompt>] Password: `, which was
   answered. Given a wrong password from the build, sudo-rs said
   `Authentication failed`, and the run left the password to the operator,
@@ -1964,6 +1988,14 @@ personal VM.
   `/usr/sbin` on its `PATH`. Fixed, each directory's `scripts/lib.sh` puts
   `/usr/sbin` on the operator's `PATH`, and the build waits for sshd after its
   restart.
+- The same run showed two cosmetic faults. Each VM's packages printed
+  systemctl's two lines on netavark's unit under firewalld, which no host
+  runs. The apps VM's `set SEARXNG_CONTACT_URL` followed the summary of the
+  Pi's values, as a stray. Fixed, `tools/host-packages.sh` drops those two
+  lines from apt's output, and the operator's values are named in a sentence
+  after the Pi's. In a Debian 13 container with systemd, the script's own
+  install of netavark printed neither line and kept the rest. An install of a
+  missing package there still exited 1 with apt's error.
 - Not run: a VM installed whole on the host (docs/gaps.md, item 56), or
   Mullvad's own account.
 
@@ -2791,6 +2823,33 @@ the standby's ran side by side, each set up by its own scripts.
   92,506 domains beyond the nine before, and all eighteen loaded in 380.9 MiB.
 - Not run: on the Pi or the Zero, on arm64, with the real blocklists or with
   Unbound behind AdGuard.
+
+### AdGuard's menu in liquid glass (2026-12-25)
+
+AdGuard Home v1.0.3 at its pinned digest in a scratch container, its wizard
+completed through the API and its statistics filled with 734 queries. Chromium
+drew the dashboard light and dark, with the theme served at AdGuard's stylesheet
+addresses as Traefik serves it, at 390 by 844 with the drawer open and at 1440
+by 900.
+
+- Each menu row's text was measured against what lies behind it, drawn again
+  with the text hidden, at the worst pixel in each glyph's box. Before, rows in
+  the drawer fell to 1.0:1 in both themes where the page's text crossed them,
+  and icons to 1.0:1. On the columns the page's own link held 2.3:1 in the dark
+  and 3.8:1 in the light. After, the page's own link held 5.4:1 or more, every
+  other row 11.8:1 or more and every icon 4.7:1 or more.
+- With Settings open, its five links held the same, and on its General page
+  that link took the capsule. A window 1100 pixels wide had the drawer.
+- Reduced transparency took the blur away and tinted the pane to 97 per cent.
+  More contrast did the same and outlined the pane and the page's own link.
+  Reduced motion stopped the drawer's slide and its dimming's fade. Forced
+  colours outlined both in the system's colours. No pane overflowed at 600
+  pixels tall.
+- `adguard-setup.sh --check` found both ids in AdGuard's script. Through a
+  proxy renaming the column's id, it failed naming `menu`, and a converge noted
+  it and exited 0.
+- The sign-in page drew as before.
+- Not run: in Safari or Firefox, on a phone or on the Pi.
 
 ### adguardhome-sync (2026-12-14)
 

@@ -614,6 +614,8 @@ expect "... the Dozzle agents as they were" line_is "${PC}/gateway/.env" DOZZLE_
 expect "... the Pi reloaded once more" times "$(log pi)" "setup --reload" 2
 expect "the apps VM's .env holds the operator's values" bash -c 'grep -qx "SEARXNG_CONTACT_URL=mailto:ops@home.fixture.test" "$1" &&
   grep -qx "OMADA_DEVICES=192.0.2.4, 192.0.2.5" "$1"' _ /vm/apps/apps/.env
+expect "... named in a sentence after the Pi's" bash -c '[[ "$1" == *"$2"* ]]' _ "${out}" "make reload once installed, applies them.
+The operator's SEARXNG_CONTACT_URL and OMADA_DEVICES changed here as well."
 expect "... and it is installed, its firewall kept" bash -c '[[ "$1" == *"The apps VM, VM 109, is installed at 192.0.2.21. Reserve that address for BC:24:11:00:01:6D"* ]] &&
   test -f /etc/pve/firewall/109.fw' _ "${out}"
 expect "... the Omada devices admitted to the controller's ports" grep -q '^IN ACCEPT -source 192.0.2.4,192.0.2.5 -p tcp -dport .* # the Omada devices$' \

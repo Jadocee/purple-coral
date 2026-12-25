@@ -32,6 +32,8 @@
 # stylesheet addresses there, falling back to AdGuard for any it lacks
 # (config/templates/traefik/dynamic/adguard.yaml.tmpl). After an update of
 # AdGuard, its page is plain until this runs again, as make update does.
+# The theme finds AdGuard's menu by the ids menu and header, which --check
+# holds AdGuard's script to.
 #
 #   ./scripts/adguard-setup.sh            claim the wizard if open, then converge
 #   ./scripts/adguard-setup.sh --check    compare, changing nothing
@@ -272,8 +274,9 @@ def page(path, authed):
     return raw.decode(errors="replace") if status == 200 else ""
 
 
+main_page = page("/", True)
 names = sorted(set(re.findall(r"\blogin\.[0-9a-f]+\.css\b", page("/login.html", False)))
-               | set(re.findall(r"\bmain\.[0-9a-f]+\.css\b", page("/", True))))
+               | set(re.findall(r"\bmain\.[0-9a-f]+\.css\b", main_page)))
 theme_dir, theme = os.environ["THEME_DIR"], open(os.environ["THEME_SRC"], "rb").read()
 if len(names) != 2:
     say("FAIL", "AdGuard's pages name %s, not one main and one login stylesheet, so its theme is not written: "
@@ -304,6 +307,20 @@ else:
         except OSError as exc:
             die("could not write AdGuard's theme into %s (%s): run this as root" % (theme_dir, exc.strerror))
         say("SET", what)
+
+# The ids AdGuard's templates give the menu's column and the header that
+# holds its drawer, which its script carries as plain HTML. Without them the
+# menu is flat and the drawer shows the page through it, which only a change
+# to the theme mends, so a run that converges notes it and the check fails it.
+scripts = re.findall(r"\bmain\.[0-9a-f]+\.js\b", main_page)
+bundle = page("/" + scripts[0], True) if len(set(scripts)) == 1 else ""
+missing = [i for i in ("menu", "header") if not re.search(r"\bid=\\?[\"']?%s\b" % i, bundle)]
+if not missing:
+    say("OK", "AdGuard's theme finds its menu by the ids menu and header")
+else:
+    say("FAIL" if check else "note",
+        "AdGuard's script gives no element the id %s, so the theme's menu is flat and its drawer shows the "
+        "page through it: fit adguard-theme.css to AdGuard's markup" % " or ".join(missing))
 
 sys.exit(1 if failures else 0)
 PY

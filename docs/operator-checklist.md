@@ -47,12 +47,12 @@ re-adoption.
 
 - Set the repository variable `ESTATE_DOMAIN`. The Images workflow builds
   Homarr's and BentoPDF's images with it.
-- Name CI's jobs as checks that `main` requires. Its ruleset, `protect-main`,
-  holds *Require status checks to pass* with no check named, so a pull request
-  into `main` can merge with CI failing. Add the checks such a pull request
-  reports, `ShellCheck and the estate's checks` and `validate` with each run of
-  `.github/workflows/ci.yml`'s matrix, each from GitHub Actions alone, so that
-  nothing else can report a pass by that name. The rule's
+- Name CI's job as a check that `main` requires. Its ruleset, `protect-main`,
+  holds *Require status checks to pass* with no check named, so a release
+  candidate can merge with CI failing. Add the check it reports,
+  `ShellCheck, the estate's checks and validate.sh`, from GitHub Actions alone,
+  so that nothing else can report a pass by that name. A pull request from any
+  other branch skips the job, and a skipped job passes the rule. The rule's
   *Require branches to be up to date*, already on, then holds each release
   after the first until `dev` has `main`'s last merge, which the pull request's
   *Update branch* adds. An administrator's token still passes the rules

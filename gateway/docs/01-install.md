@@ -260,9 +260,10 @@ passes is not printed, so what is left is each failure, each note and the last
 line. The checks that test the repository rather than this host are left out:
 the CrowdSec entrypoint and the socket proxy's template against their images,
 Vector's redaction run over samples, `standby-sync.sh`'s self-test and the
-diagrams. CI runs those at every pull request, and `make validate` runs
-everything. Neither install nor reload ends in `make smoke`: run it once the
-post-install steps are done, and the daily timer runs it after that.
+diagrams. CI runs those on each release candidate that reaches the gateway,
+and `make validate` runs everything. Neither install nor reload ends in
+`make smoke`: run it once the post-install steps are done, and the daily timer
+runs it after that.
 
 ### Where a value in `.env` ends up
 
@@ -1645,14 +1646,16 @@ make pg-upgrade DROP_OLD=1
    rebuild. Without them the script prompts. None of these lists reaches the
    standby, which owns a lean set of its own.
 
-   What AdGuard blocks beyond them is `ADGUARD_BLOCK` in `.env`:
-   `tiktok,dating,gambling,delivery,ps5_updates` by default, with `adult` the
-   sixth topic, and any service or group on AdGuard's Blocked services page
-   beside them, such as `roblox`. The first four topics block their services in
-   AdGuard's catalogue and add a list for the names the catalogue misses.
-   `delivery`, the food delivery services, and `ps5_updates`, the PlayStation
-   5's system updates, refuse the names in their own files. Facebook, Reddit,
-   X and Steam stay open unless named. Change the line and run `make reload`.
+   What AdGuard blocks beyond them is `ADGUARD_BLOCK` in `.env`. By default it
+   names the topics `tiktok`, `dating`, `gambling`, `delivery` and
+   `ps5_updates`, with `adult` the sixth, and 52 services on AdGuard's Blocked
+   services page that the household does not use. Any other service or group
+   there may join them, such as `roblox`. `tiktok`, `dating`, `gambling` and
+   `adult` block their services in AdGuard's catalogue and add a list for the
+   names the catalogue misses. `delivery`, the food delivery services, and
+   `ps5_updates`, the PlayStation 5's system updates, refuse the names in their
+   own files. Facebook, Reddit, X and Steam stay open unless named. Change the
+   line and run `make reload`.
    The page's services follow the line, so a service ticked there is unticked
    at the next reload, while its schedule stays yours (docs/decisions.md, The
    household's blocked topics follow `.env`).
