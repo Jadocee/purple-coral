@@ -18,9 +18,10 @@
                                       semicolon or a spaced dash in a
                                       comment, a docstring or a message
     tools/estate.py parity            fail a file kept in several directories
-                                      whose copies no longer match, or a
-                                      host's input chain that does not end as
-                                      every other's
+                                      whose copies no longer match, a host's
+                                      input chain that does not end as every
+                                      other's, or a .env.example whose DOMAIN
+                                      is not example.com
     tools/estate.py postgres          fail a Postgres that does not start
                                       through start.sh with its share of the
                                       host's memory, or whose health is not
@@ -824,9 +825,19 @@ def cmd_parity():
             report("error", rel, text.count("\n", 0, m.start()) + 1 if m else 1,
                    "its input chain does not end as every host's does: broadcast and multicast dropped with no line "
                    "in the log, a line for the rest at 5 a minute, and the counter")
+    # validate.sh takes example.com in a value for one nobody has set, and a
+    # real name would stand in a public repository, so no message repeats it.
+    for d in DIRS:
+        rel = "%s/.env.example" % d
+        for n, line in enumerate((ROOT / rel).read_text(encoding="utf-8").split("\n"), 1):
+            if line.startswith("DOMAIN=") and line != "DOMAIN=example.com":
+                found += 1
+                report("error", rel, n, "DOMAIN is not example.com, so validate.sh passes a copy nobody has filled in, "
+                       "and a household's own name would be public here")
     if not found:
         print("OK    %d files kept in several directories, every copy alike, %s's copy of %s, %s alike in "
-              "each script that carries %s, and the %d hosts' input chains ending alike"
+              "each script that carries %s, the %d hosts' input chains ending alike and each example's DOMAIN "
+              "example.com"
               % (len(PARITY), KERNEL_COPY, KERNEL_FILE,
                  "1 function" if len(FUNCTIONS) == 1 else "%d functions" % len(FUNCTIONS),
                  "it" if len(FUNCTIONS) == 1 else "them", len(DIRS)))

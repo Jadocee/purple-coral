@@ -83,8 +83,8 @@ The run of 2026-12-11 passed all 19 steps in 5 minutes 37 seconds, from
   - 18 containers up, none restarted or unhealthy, each within 75% of its PID
     limit
   - AdGuard answering a public name through Unbound, and split horizon
-  - ACME's wildcard for `purplecoral.net`, served on 443 and alone in
-    `acme.json`, and Traefik agreeing X25519MLKEM768
+  - ACME's wildcard for `DOMAIN`, served on 443 and alone in `acme.json`,
+    and Traefik agreeing X25519MLKEM768
   - a ban dropping a forged datagram on the input rule
   - `table inet gateway` at policy drop, loaded at boot by `nftables.service`
   - sudo-rs as sudo, the original not setuid, and SSH's policy
