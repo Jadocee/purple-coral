@@ -967,3 +967,91 @@ test('an account the map gains is made and filled, and filled again once it is d
     }
   }
 });
+
+test('an account fed later joins the transfers the first already holds, and doubles none', async () => {
+  await headroom(250);
+  // Alice's Bills, in Up all along and not fed until now. What she moved
+  // into it has come into Up Spending as ordinary rows.
+  up.accounts.A.push({ id: 'a-bills', name: 'Bills', opening: 20000 });
+  const moved = (id, fields, cents) => {
+    add(`a-${id}`, 'a-spend', { ...fields, amount: -cents, description: 'Transfer to Bills', transfer: 'a-bills' });
+    add(`a-${id}-b`, 'a-bills', { ...fields, amount: cents, description: 'Transfer from Spending', transfer: 'a-spend' });
+  };
+  moved('morning', { day: 6, time: '08:00:00' }, 10000);
+  moved('evening', { day: 6, time: '19:00:00' }, 10000);
+  moved('back', { day: 5 }, -700);
+  moved('typed', { day: 3 }, 2500);
+  moved('split', { day: 3, time: '15:00:00' }, 3300);
+  moved('gone', { day: 2 }, 4100);
+  add('a-power', 'a-bills', { day: 2, amount: -4200, description: 'Power Co', rawText: 'POWER CO' });
+  let r = await fetchUp();
+  assert.equal(r.code, 0, r.out);
+  r = await job(['feeds']);
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /^SET {3}Alice's Up Spending: 6 transactions added from Up, 0 matched/m);
+
+  // What she did in Actual since: a category, a split and a deletion. Up
+  // Bills she made by hand, with its balance at the cut-over, and typed one
+  // side of a transfer in it.
+  let b = await open(A);
+  const line = (row, amount, sort) => ({ id: crypto.randomUUID(), account: row.account, date: row.date, amount, cleared: true, is_child: true, parent_id: row.id, sort_order: sort });
+  const split = await b.up('Up Spending', 'a-split');
+  await b.batch({
+    added: [line(split, -3000, 0), line(split, -300, -1)],
+    updated: [{ id: (await b.up('Up Spending', 'a-morning')).id, category: b.category('General') }, { id: split.id, is_parent: true, category: null }],
+    deleted: [{ id: (await b.up('Up Spending', 'a-gone')).id }],
+  });
+  const bills = await api.createAccount({ name: 'Up Bills', offbudget: false }, 20000);
+  const typed = crypto.randomUUID();
+  await b.batch({ added: [{ id: typed, account: bills, date: day(4), amount: 2500, notes: 'towards the power', cleared: false }] });
+  await api.sync();
+  const before = (await snapshot(A, ['Up Spending', 'Up Saver', 'IOU Bob']));
+  b = await open(A);
+  const held = await b.balance('Up Spending');
+
+  const fed = { HOUSEHOLD_A_UP_ACCOUNTS: 'Spending=Up Spending,Saver=Up Saver,Bills=Up Bills' };
+  r = await fetchUp(fed);
+  assert.equal(r.code, 0, r.out);
+  r = await job(['feeds', '--dry-run'], fed);
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /^note {2}Alice's Up Bills: would add 6, and match 1 to rows already there$/m);
+  assert.match(r.out, /^note {2}Alice's Up feed: would join 4 transfers to the side of each that was here before$/m);
+  assert.deepEqual(await snapshot(A, ['Up Spending', 'Up Saver', 'IOU Bob']), before);
+  r = await job(['feeds'], fed);
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /^OK {4}Alice's Up Spending: nothing new from Up$/m);
+  assert.match(r.out, /^SET {3}Alice's Up Bills: 6 transactions added from Up, 1 matched to rows already there$/m);
+  assert.match(r.out, /^SET {3}Alice's Up feed: joined 4 transfers to the side of each that was here before$/m);
+
+  // Up Spending holds the rows it held, at the same amounts, four of them now
+  // one side of a transfer whose other is in Up Bills. The split and the
+  // deleted are as she left them, and Up Bills holds the other side of each.
+  b = await open(A);
+  const after = await snapshot(A, ['Up Spending', 'Up Saver', 'IOU Bob', 'Up Bills']);
+  const unmade = (t) => ({ ...t, payee: null, category: null, transfer_id: null });
+  assert.deepEqual(after['Up Spending'].map(unmade), before['Up Spending'].map(unmade), 'no row more or fewer, and none at another amount');
+  assert.equal(await b.balance('Up Spending'), held);
+  assert.deepEqual([after['Up Saver'], after['IOU Bob']], [before['Up Saver'], before['IOU Bob']]);
+  for (const id of ['morning', 'evening', 'back', 'typed']) {
+    const [from, to] = [await b.up('Up Spending', `a-${id}`), await b.up('Up Bills', `a-${id}-b`)];
+    assert.deepEqual([from.transfer_id, to.transfer_id, from.amount, from.category, to.category], [to.id, from.id, -to.amount, null, null], id);
+    assert.deepEqual([b.payeeName(from.payee), b.payeeName(to.payee)], ['Up Bills', 'Up Spending']);
+  }
+  assert.equal((await b.up('Up Bills', 'a-typed-b')).id, typed);
+  assert.equal((await b.up('Up Bills', 'a-typed-b')).notes, 'towards the power');
+  const same = (id) => [before, after].map((x) => x['Up Spending'].find((t) => t.imported_id === `up:${id}`));
+  assert.deepEqual(...same('a-split'));
+  assert.equal(await b.up('Up Spending', 'a-gone'), undefined);
+  for (const [id, amount] of [['a-split-b', 3300], ['a-gone-b', 4100], ['a-power', -4200]]) {
+    const row = await b.up('Up Bills', id);
+    assert.deepEqual([row.amount, row.transfer_id], [amount, null]);
+  }
+  assert.equal((await b.rows('Up Bills')).length, 8, 'the starting balance and seven of Up\'s');
+  assert.equal(await b.balance('Up Bills'), settled('a-bills'));
+
+  r = await fetchUp(fed);
+  assert.equal(r.code, 0, r.out);
+  r = await job(['feeds'], fed);
+  assert.equal(r.code, 0, r.out);
+  assert.doesNotMatch(r.out, /^SET/m, 'a second run changes nothing');
+});

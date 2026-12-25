@@ -1,6 +1,6 @@
 // Days as Actual writes them, YYYY-MM-DD, and sums over them.
 
-const DAY_MS = 86_400_000;
+export const DAY_MS = 86_400_000;
 const pad = (n) => String(n).padStart(2, '0');
 
 /**

@@ -128,11 +128,13 @@ export async function createBudget(name) {
  * landed (actualbudget/actual#9104), and until 26.11.0 an edit of a split's
  * line lost its transfer to the IOU account. Rules do not run on it, and it
  * never matches a row to another the way an import does.
- * @param {{added?: object[], updated?: object[], deleted?: object[]}} batch
+ * @param {{added?: object[], updated?: object[], deleted?: object[], runTransfers?: boolean}} batch
+ *   runTransfers: whether Actual makes the other side of a row given a
+ *   transfer payee. Not where the batch joins two rows that are there
  */
-export async function writeTransactions({ added = [], updated = [], deleted = [] }) {
+export async function writeTransactions({ added = [], updated = [], deleted = [], runTransfers = true }) {
   if (!added.length && !updated.length && !deleted.length) return;
-  const result = await lib.send('transactions-batch-update', { added, updated, deleted });
+  const result = await lib.send('transactions-batch-update', { added, updated, deleted, runTransfers });
   if (result?.errors?.length) throw new Error(`Actual refused ${result.errors.length} of the changes`);
 }
 

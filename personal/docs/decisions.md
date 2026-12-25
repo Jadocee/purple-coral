@@ -987,9 +987,16 @@ every transaction a second time, and what a rule files in `Shared` would be
 charged to the other partner twice, with both budgets agreeing.
 
 Each side of a transfer between fed accounts carries the other's transfer
-payee, so the first makes the second and Actual's import matches it. Split
-lines are stamped before each import (pitfall P5). A fetch that fails fails
-the run, and the import and the mirror go on with what earlier fetches
+payee, so the first makes the second and Actual's import matches it. Where
+one side came in before the other account was fed, that would make it a
+second time. So the new side comes in as a row of its own, and the two,
+paired by amount and time, are joined as the interface's Make transfer joins
+two rows. The stored side is not given the payee before the import instead:
+Actual would make its other side at once, beside one typed or imported by
+hand in the account fed since.
+
+Split lines are stamped before each import (pitfall P5). A fetch that fails
+fails the run, and the import and the mirror go on with what earlier fetches
 brought. Up out of reach is a note for two hours. Up calls its API beta, so
 every field the feed uses is checked, and a change fails the run naming the
 field's path. Mapped to budget categories, Up's would choose `Shared` ones
@@ -1001,8 +1008,9 @@ hold's amount after it settles and breaks a shared purchase's split.
 budgets one hop from the internet. Re-importing what is there rewrites every
 split purchase every 15 minutes and refills what the household emptied.
 Looking for an ID only in the account it is imported into doubles a renamed
-account's rows, and a row someone moved. Dropping the stamps lets a new
-purchase vanish into a split's line.
+account's rows, and a row someone moved. Giving a side the other account's
+payee while its other side is stored doubles that side. Dropping the stamps
+lets a new purchase vanish into a split's line.
 
 ### Up's fetch is Rust, alone in its image, on a client of its own (2026-12-21)
 

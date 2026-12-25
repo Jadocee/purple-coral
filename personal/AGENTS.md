@@ -257,13 +257,15 @@ the bills' calendar's 8787:8080.
     `HOUSEHOLD_<X>_UP_ACCOUNTS` maps, and the joint budget's, through
     Actual's own import. That import gives a row typed by hand, or a
     transfer's far side, the matching transaction's ID. It also stamps those
-    accounts' split lines (invariant 18), with a starting balance only in an
-    account that holds nothing yet. The rent book changes no transaction. In
-    the budget `HOUSEHOLD_RENT_BUDGET` names, it keeps the one-time schedule
-    `Rent due`, found by its name, and the two cards of the dashboard page
-    `Rent`, each found by its first line. It leaves a repeating schedule of
-    that name and every other card alone. The harness in
-    `tools/household/test` holds each against actual-server 26.12.0, the
+    accounts' split lines (invariant 18), gives a starting balance only to
+    an account that holds nothing yet, and joins the two sides of a transfer
+    where one came in before the other's account was fed, neither of them
+    split, deleted or a transfer already. The rent book changes no
+    transaction. In the budget `HOUSEHOLD_RENT_BUDGET` names, it keeps the
+    one-time schedule `Rent due`, found by its name, and the two cards of
+    the dashboard page `Rent`, each found by its first line. It leaves a
+    repeating schedule of that name and every other card alone. The harness
+    in `tools/household/test` holds each against actual-server 26.12.0, the
     rows it must leave alone among them (section 5).
 18. **Up's feed is split by what each half holds, and `validate.sh` holds
     the split.** `up-fetch` is an image of its own, built from

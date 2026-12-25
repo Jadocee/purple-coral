@@ -12,10 +12,12 @@
 // purchase, written again on every run. Each side of a transfer between two
 // of the partner's fed accounts carries the other account's transfer payee:
 // the first side imported makes the other, and the second is matched to it
-// by Actual's own import, which gives it its ID. A row typed by hand is
-// matched the same way, by amount within a week, and so would a split's
-// line be: each line an import could meet is given an import ID first, as
-// the mirror gives the lines of shares (ledger.js).
+// by Actual's own import, which gives it its ID. A side whose other came in
+// before its own account was fed comes in as a row of its own, and the two
+// are joined, as the interface's Make transfer joins them. A row typed by
+// hand is matched the same way, by amount within a week, and so would a
+// split's line be: each line an import could meet is given an import ID
+// first, as the mirror gives the lines of shares (ledger.js).
 //
 // The joint accounts, such as 2Up, come in once, into the joint budget, from
 // FEEDS/J (tools/up-fetch). There, money a partner moved in from an account of
@@ -42,8 +44,9 @@ import path from 'node:path';
 import * as log from './log.js';
 import { CONTRIBUTIONS, JOINT_GROUP, upAccountsVariable } from './config.js';
 import { accountNamed, api, openBudget, query, sync, writeTransactions } from './actual.js';
-import { addDays, localDay } from './day.js';
-import { lineStamps } from './ledger.js';
+import { DAY_MS, addDays, localDay } from './day.js';
+import { closest, lineStamps } from './ledger.js';
+import { transferAccounts } from './model.js';
 import { plural } from './words.js';
 
 /**
@@ -165,11 +168,12 @@ export function rowsOf(t, { date, payee, tags, payeeName = null, category = null
  * purchases, which the query leaves out unless asked for all. Not those of a
  * deleted account: one deleted to start again is filled again.
  * @param {object[]} accounts the open budget's
- * @returns {Promise<{id: string, account: string, date: string, imported_id: string}[]>}
+ * @returns {Promise<object[]>}
  */
 async function upRows(accounts) {
   const { data } = await api.aqlQuery(api.q('transactions').filter({ imported_id: { $like: 'up:%' } })
-    .select(['id', 'account', 'date', 'imported_id']).options({ splits: 'all' }).withDead());
+    .select(['id', 'account', 'date', 'imported_id', 'payee', 'transfer_id', 'is_parent', 'parent_id', 'tombstone'])
+    .options({ splits: 'all' }).withDead());
   const there = new Set(accounts.map((x) => x.id));
   return data.filter((t) => there.has(t.account));
 }
@@ -231,6 +235,51 @@ function fedAccounts(p, accounts, stored, settled) {
     fed.set(upName, account);
   }
   return fed;
+}
+
+/**
+ * The other side of each transfer between two of the accounts, by the ID of
+ * either. Up gives each side an ID of its own and names the other's account
+ * alone, so they are paired by amount and time, the closest first.
+ * @param {Map<string, {upId: string|null, transactions: Map<string, Transaction>}>} settled
+ * @returns {Map<string, string>}
+ */
+function otherSides(settled) {
+  const sides = [...settled.values()].flatMap(({ upId, transactions }) => [...transactions.values()]
+    .filter((t) => t.transferAccount).map((t) => ({ ...t, upId, at: Date.parse(t.createdAt) })));
+  const pairs = closest(sides.filter((t) => t.amount < 0), sides.filter((t) => t.amount > 0), (out, into) => {
+    const apart = Math.abs(out.at - into.at);
+    return out.transferAccount === into.upId && into.transferAccount === out.upId && out.amount === -into.amount && apart <= DAY_MS ? apart : null;
+  });
+  return new Map(pairs.flatMap(([out, into]) => [[out.id, into.id], [into.id, out.id]]));
+}
+
+/** A row that can be one side of a transfer still to be made. */
+const joinable = (row) => Boolean(row) && !row.tombstone && !row.transfer_id && !row.is_parent && !row.parent_id;
+
+/**
+ * Makes one transfer of each two sides, as the interface's Make transfer
+ * does. A side that was split, deleted or made a transfer is left as it is,
+ * and so is the other.
+ * @param {[string, string][]} sides the import IDs of the two
+ * @param {object[]} accounts the open budget's
+ * @param {Map<string, string>} transferPayee each account's, by its ID
+ * @returns {Promise<number>} how many it made
+ */
+async function joinSides(sides, accounts, transferPayee) {
+  if (!sides.length) return 0;
+  const rowOf = new Map((await upRows(accounts)).map((r) => [r.imported_id, r]));
+  const offBudget = new Map(accounts.map((x) => [x.id, x.offbudget]));
+  const pairs = sides.map((ids) => ids.map((id) => rowOf.get(id))).filter(([x, y]) => joinable(x) && joinable(y) && x.account !== y.account);
+  await writeTransactions({ runTransfers: false, updated: pairs.flatMap(([x, y]) => [[x, y], [y, x]].map(([row, other]) => ({
+    id: row.id,
+    payee: transferPayee.get(other.account),
+    transfer_id: other.id,
+    // Money moved between two accounts on the same side of the budget is
+    // spent on nothing, so Actual gives it no category.
+    ...(offBudget.get(row.account) === offBudget.get(other.account) ? { category: null } : {}),
+  }))) });
+  return pairs.length;
 }
 
 /**
@@ -331,19 +380,28 @@ async function importPartner(config, p, { dryRun }) {
   const accounts = await api.getAccounts();
   const stored = await upRows(accounts);
   const fed = fedAccounts(p, accounts, stored, settled);
-  const known = new Set(stored.map((r) => r.imported_id));
-  const transferPayee = new Map((await api.getPayees()).filter((x) => x.transfer_acct).map((x) => [x.transfer_acct, x.id]));
+  const rowOf = new Map(stored.map((r) => [r.imported_id, r]));
+  const goesTo = transferAccounts(await api.getPayees());
+  const transferPayee = new Map([...goesTo].map(([payee, account]) => [account, payee]));
   const byUpId = new Map([...settled].map(([upName, { upId }]) => [upId, fed.get(upName)]));
   const groups = await api.getCategoryGroups();
   const categories = (await api.getCategories()).map((c) => ({ ...c, group: groups.find((g) => g.id === c.group_id)?.name }));
   const land = landing(config, p, feeds, categories);
 
+  // Given the other account's transfer payee, a side has Actual make the
+  // other. One whose other is here already, and is no transfer with this
+  // account, goes without, and is joined to it once it is in.
+  const others = otherSides(settled);
+  const apart = [];
   const rows = new Map();
   for (const [upName, { transactions }] of settled) {
     const account = fed.get(upName);
     rows.set(account.id, [...transactions.values()].flatMap((t) => {
       const other = t.transferAccount ? byUpId.get(t.transferAccount) : null;
-      const payee = other && other.id !== account.id ? transferPayee.get(other.id) ?? null : null;
+      const side = rowOf.has(`up:${t.id}`) ? undefined : rowOf.get(`up:${others.get(t.id)}`);
+      const alone = Boolean(side) && !(side.transfer_id && goesTo.get(side.payee) === account.id);
+      if (alone) apart.push([`up:${t.id}`, side.imported_id]);
+      const payee = other && other.id !== account.id && !alone ? transferPayee.get(other.id) ?? null : null;
       return rowsOf(t, { date: localDay(t.createdAt), payee, tags: config.upTags, ...land.of(t, Boolean(other)) });
     }));
   }
@@ -383,7 +441,7 @@ async function importPartner(config, p, { dryRun }) {
   // makes no transfer, so it may count as a match what the run adds, and
   // the reverse.
   for (const account of fed.values()) {
-    const list = rows.get(account.id).filter((row) => !known.has(row.imported_id));
+    const list = rows.get(account.id).filter((row) => !rowOf.has(row.imported_id));
     const opening = openings.get(account.id);
     if (opening) {
       list.unshift(opening);
@@ -419,6 +477,8 @@ async function importPartner(config, p, { dryRun }) {
     else if (added + matched) log.set(`${p.name}'s ${account.name}: ${plural(added, 'transaction')} added from Up, ${matched} matched to rows already there`);
     else log.ok(`${p.name}'s ${account.name}: nothing new from Up`);
   }
+  const joined = dryRun ? apart.filter(([, here]) => joinable(rowOf.get(here))).length : await joinSides(apart, accounts, transferPayee);
+  if (joined) (dryRun ? log.note : log.set)(`${p.name}'s Up feed: ${dryRun ? 'would join' : 'joined'} ${plural(joined, 'transfer')} to the side of each that was here before`);
   if (dryRun) return;
   await sync();
 

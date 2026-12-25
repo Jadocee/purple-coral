@@ -603,12 +603,16 @@ a statement's would be, so your own rules and rules S, G and T run on it:
   appears once Up settles it, usually within a day or two.
 - **Each once.** A row whose Up ID the budget holds is never imported
   again, even deleted or moved to another account: delete one and it stays
-  deleted. Edit an imported row freely. The feed never writes to it again.
+  deleted. Edit an imported row freely. The feed never writes to it again,
+  but to join a transfer, below.
 - **Typed first.** A purchase you typed by hand before Up settled it, at the
   same amount within a week, is taken as Up's: it gains Up's ID and is
   cleared, keeps what you typed, and is not doubled.
 - **Transfers between your fed accounts**, Round Ups included, are one
-  transfer each in Actual, both sides carrying Up's IDs.
+  transfer each in Actual, both sides carrying Up's IDs. A side that came in
+  before the other account was fed is joined to its other side, and loses
+  any category you gave it: a transfer between two accounts on budget has
+  none. One you split, deleted or made a transfer yourself is left as it is.
 - **Cashback** is a row of its own, paid in beside the purchase.
 - **Split lines** in a fed account are given an import ID before each
   import, as the mirror gives those of shares, so that no new purchase
