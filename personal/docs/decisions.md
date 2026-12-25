@@ -799,8 +799,8 @@ invariant 17). Copies are found again by the share's leg ID alone, and filed
 in the receiving budget's `Shared` category of the share's category name
 before any other of that name. A settlement one side holds and the other has
 not matched is pending for 14 days, matched at the opposite amount within 7,
-judged until 21 days old and read from 28 days back. Converge recognises the
-rules by what they do.
+the closest dates first, judged until 21 days old and read from 28 days
+back. Converge recognises the rules by what they do.
 
 **Why.** The batch the interface uses is awaited, where the API's
 `updateTransaction` on a split's lines lost the transfer until 26.11.0 and
@@ -817,9 +817,12 @@ no settlement explains still fails at once. The two banks may date one
 transfer up to a week apart, so settlements are read a week further back
 than any is judged. Read from the first day judged alone, a transfer dated
 two days apart lost its older side first and failed as unmatched with both
-accounts at 0. One never matched and older than 21 days is left to the
-balances, where it still fails as a difference. Rule T also tests the
-account, so a section in the IOU account cannot become a transfer to itself.
+accounts at 0. The same amount settled every week lies within a week of the
+one before, and paired in another order leaves the oldest over, a failure
+each week until the other bank's file comes. One never matched and older
+than 21 days is left to the balances, where it still fails as a difference.
+Rule T also tests the account, so a row in the IOU account cannot become a
+transfer to itself.
 
 Actual's rules carry no name, so S, G and T are known by their conditions
 and actions, and converge refuses to create S or G beside another rule that

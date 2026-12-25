@@ -198,9 +198,32 @@ export async function reconcile(iouId, shares, { sourceSyncId, payer, since, dry
 }
 
 /**
+ * Pairs two lists one to one, the closest first.
+ * @template X, Y
+ * @param {X[]} xs
+ * @param {Y[]} ys
+ * @param {(x: X, y: Y) => number|null} apart how far apart two are, or null where they are no pair
+ * @returns {[X, Y][]}
+ */
+export function closest(xs, ys, apart) {
+  const near = xs.flatMap((x) => ys.map((y) => ({ x, y, by: apart(x, y) }))).filter((p) => p.by !== null);
+  const taken = new Set();
+  const pairs = [];
+  for (const { x, y } of near.sort((p, q) => p.by - q.by)) {
+    if (taken.has(x) || taken.has(y)) continue;
+    taken.add(x).add(y);
+    pairs.push([x, y]);
+  }
+  return pairs;
+}
+
+/**
  * Whether the two IOU accounts agree. A's balance is what B owes A, and B's
  * is what A owes B, so they sum to zero, but for a settlement one partner has
- * imported and the other not yet. A settlement still unmatched after the
+ * imported and the other not yet. The closest dates are paired first: the
+ * same amount every week would otherwise pair each with the week before's,
+ * and leave the oldest over. One dated after today is in neither balance yet,
+ * so it is left out. A settlement still unmatched after the
  * grace period, or a difference no settlement explains, is drift. A side is
  * judged until it is graceDays + matchDays old, while the settlements read
  * (mirror.js, recentFrom) reach matchDays further back: its other side, dated
@@ -213,14 +236,12 @@ export async function reconcile(iouId, shares, { sourceSyncId, payer, since, dry
  * @returns {{agree: boolean, drift: number, pending: {side: 'a'|'b', date: string, amount: number}[], stale: {side: 'a'|'b', date: string}[]}}
  */
 export function compare(a, b, { today, graceDays, matchDays }) {
-  const used = new Set();
-  const unmatched = [];
-  for (const s of a.settlements) {
-    const i = b.settlements.findIndex((t, j) => !used.has(j) && t.amount === -s.amount && Math.abs(days(s.date, t.date)) <= matchDays);
-    if (i === -1) unmatched.push({ side: 'a', ...s });
-    else used.add(i);
-  }
-  b.settlements.forEach((t, j) => used.has(j) || unmatched.push({ side: 'b', ...t }));
+  const [ofA, ofB] = [a, b].map((x) => x.settlements.filter((s) => s.date <= today));
+  const matched = new Set(closest(ofA, ofB, (s, t) => {
+    const apart = Math.abs(days(s.date, t.date));
+    return s.amount === -t.amount && apart <= matchDays ? apart : null;
+  }).flat());
+  const unmatched = [['a', ofA], ['b', ofB]].flatMap(([side, list]) => list.filter((s) => !matched.has(s)).map((s) => ({ side, ...s })));
   const judged = unmatched.filter((u) => days(u.date, today) <= graceDays + matchDays);
   const pending = judged.filter((u) => days(u.date, today) <= graceDays);
   const stale = judged.filter((u) => days(u.date, today) > graceDays);
