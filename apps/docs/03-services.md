@@ -252,8 +252,9 @@ Turning it on, once, in this order:
      device it adopts which address to call back.
    - **Backup Schedule**: on, daily, keeping at least a week. It writes to
      `CONFIG_ROOT/omada/data/autobackup`, which `backup.sh` archives in
-     place of the live database. Both `backup.sh` and `make smoke` fail
-     while it has written nothing.
+     place of the live database. While it has written nothing, each
+     archive holds all but the controller, and `backup.sh` and `make smoke`
+     fail. Setup's own archive passes, as the wizard comes after it.
    - **Cloud Access**: off. TP-Link's cloud would be a second way in,
      secured by someone else.
    - The site's **Device Account**: a long random name and password of its

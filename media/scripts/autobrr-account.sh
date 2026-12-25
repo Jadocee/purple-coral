@@ -79,11 +79,13 @@ if [[ "${mode}" == account ]]; then
   exit 0
 fi
 
-ENV_FILE="${ROOT}/.env" API="${api}" KEY="${AUTOBRR_API_KEY:-}" ACCOUNT="${AUTOBRR_USER:-}" \
-  PASSWORD="${AUTOBRR_PASSWORD:-}" python3 -I - <<'PY'
+ENV_FILE="${ROOT}/.env" TOOLS="${ROOT}/../tools" API="${api}" KEY="${AUTOBRR_API_KEY:-}" ACCOUNT="${AUTOBRR_USER:-}" \
+  PASSWORD="${AUTOBRR_PASSWORD:-}" python3 -I -B - <<'PY'
 import json, os, sys, urllib.error, urllib.request
 
 env = os.environ
+sys.path.insert(0, env["TOOLS"])
+import envfile
 NAME = "estate"
 # Each scope, with a read it alone allows (internal/http/filter.go,
 # indexer.go, feed.go and release.go).
@@ -110,21 +112,6 @@ def call(method, path, body=None, headers=None):
     with OPENER.open(request, timeout=30) as response:
         raw = response.read()
         return response, (json.loads(raw) if raw.strip() else None)
-
-
-def write_env(key, value):
-    # In place, so the file keeps its owner and mode.
-    path = env["ENV_FILE"]
-    with open(path) as f:
-        lines = f.read().splitlines()
-    for n, line in enumerate(lines):
-        if line.startswith(key + "="):
-            lines[n] = "%s=%s" % (key, value)
-            break
-    else:
-        lines.append("%s=%s" % (key, value))
-    with open(path, "w") as f:
-        f.write("\n".join(lines) + "\n")
 
 
 def lacking(key):
@@ -180,7 +167,7 @@ def converge():
         _, made = call("POST", "/keys", {"name": NAME, "scopes": SCOPES}, session)
         if not isinstance(made, dict) or not made.get("key"):
             raise Stop("autobrr made no key when asked")
-        write_env("AUTOBRR_API_KEY", made["key"])
+        envfile.put(env["ENV_FILE"], {"AUTOBRR_API_KEY": made["key"]})
         say("SET", "AUTOBRR_API_KEY in .env, autobrr's key %s with %s, as %s" % (NAME, LISTED, why))
         _, keys = call("GET", "/keys", headers=session)
         # By id, which Store returns (internal/database/api.go): never the key

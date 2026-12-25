@@ -78,7 +78,10 @@ services:
       security:
         ipv4_address: 172.28.4.10
     healthcheck:
-      test: ["CMD", "cscli", "lapi", "status"]
+      # Asked over HTTP, as cscli sets itself no limit, and no timeout goes
+      # ahead of it here: BusyBox's leaves its timer to PID 1, and CrowdSec,
+      # as PID 1, collects no process, so each check would leave one behind.
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/health"]
       interval: 120s
       start_interval: 5s
       timeout: 10s

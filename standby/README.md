@@ -79,7 +79,7 @@ flowchart TB
   KAPI -.->|"holds it while the Pi 4 is healthy"| VIP
   KASB -.->|"holds it only when the Pi 4 cannot"| VIP
   VIP -->|"on the Pi 4"| PIDNS
-  VIP -->|"on this node: netavark's DNAT, then<br/>ct status dnat, port 53 from ${LAN_SUBNET}<br/>and the gateway's IoT network, if any"| FWD
+  VIP -->|"on this node: netavark's DNAT, then<br/>ct status dnat, port 53 from ${LAN_SUBNET}<br/>and the gateway's IoT and work networks, if any"| FWD
   KAPI -->|"VRRP adverts, unicast, TTL 255"| INP
   INP -->|"from ${PI_LAN_IP} only"| KASB
   SYNC -->|"HTTPS to port 3443, pinning this host's certificate,<br/>admitted from ${PI_LAN_IP} alone"| FWD
@@ -102,10 +102,10 @@ query log and its own rate limit.
 
 Two owners share this AdGuard. The gateway owns the DNS server settings,
 rewrites, user rules, allowlists, clients, blocked services, access lists and
-the filtering switch. Its `gateway-standby-sync.timer` pushes them here every 15
-minutes: **edit them on the Pi, never here.** This host owns its blocklists
-(`config/static/adguard/filters.tsv`), its query log (6 hours) and its
-statistics (24 hours). [AGENTS.md](AGENTS.md) §4 has the detail.
+the filtering switch. Its `gateway-standby-sync.timer` brings a change to them
+here within 15 minutes: **edit them on the Pi, never here.** This host owns its
+blocklists (`config/static/adguard/filters.tsv`), its query log (6 hours) and
+its statistics (24 hours). [AGENTS.md](AGENTS.md) §4 has the detail.
 
 What failover does not cover: DMZ hosts, WireGuard peers and Squid resolve at
 `PI_LAN_IP:53` by the gateway's decision, and lose DNS with the Pi. Internal
@@ -149,7 +149,7 @@ Leave the advertised DNS server alone until the end.
    out:
 
    ```bash
-   sudo apt install git                         # if it is not there
+   sudo apt update && sudo apt install git      # if it is not there
    sudo install -d -o "$USER" -g "$USER" /opt/selfhost
    git clone --filter=blob:none --sparse https://github.com/Jadocee/purple-coral.git /opt/selfhost
    git -C /opt/selfhost sparse-checkout set standby tools   # standby/ and the shared tools/
@@ -172,7 +172,7 @@ Leave the advertised DNS server alone until the end.
    `HEARTBEAT_URL` is optional too: a healthchecks.io check of this host's
    own, never the gateway's, with a 5-minute period and a 10-minute grace,
    which pages when this host goes quiet (the gateway's docs/07-standby.md
-   §8). `make validate` refuses one under `DOMAIN` or on `LAN_SUBNET`. Or
+   §8). `make validate` refuses either under `DOMAIN` or on `LAN_SUBNET`. Or
    put a read-write key of the project in `HEALTHCHECKS_API_KEY`, and the
    `heartbeat` step makes the check and stores its URL itself. Put your SSH
    public key in `ADMIN_SSH_KEYS`, ML-DSA-44 with Ed25519, Ed25519, ECDSA or
@@ -198,14 +198,14 @@ Leave the advertised DNS server alone until the end.
 |---|---|---|
 | `packages` | yes | `../tools/host-packages.sh`: Podman, netavark, aardvark-dns, crun, conmon and catatonit, keepalived, dig, arping, PyYAML and the rest, all Debian's, at or above their floors. Refuses a release other than Debian 13 (trixie), a package past its pin and a Zero that still has Docker's engine |
 | `env` | no | Creates `.env` from `.env.example` with a generated AdGuard password, then stops for you to edit it |
-| `preflight` | no | Requires podman, python3, curl and openssl. It warns if nft or dig is missing |
+| `preflight` | no | Requires podman, python3, curl, openssl, nft, keepalived, dig and arping, each of which `packages` installs |
 | `validate` | no | `scripts/validate.sh --install`: variables, addresses, rendering, the stacks, nftables, keepalived, printing only what fails. The diagrams are left to CI and `make validate`. On a fresh Zero `ip_nonlocal_bind` is a note until the `host` step has set it, and a failure after |
-| `host` | yes | `scripts/host-prep.sh`: Podman's settings, sysctls, the memory cgroup, radios off, resolver and clock, the journal cap, `sb_dns` and the volumes, then the OS baseline, `../tools/host-baseline.sh`: unattended-upgrades for Debian's security suite and point updates and the Raspberry Pi archive, a reboot they need at `HOST_REBOOT_TIME`, sudo-rs as sudo once it reads the policy cleanly (`../tools/sudo-rs.sh`), su for the group `sudo` alone, the kernel's settings in `../tools/kernel-hardening.conf`, and SSH held to the estate's policy, keys alone among it, once an account that can sudo holds the key Imager installed |
-| `firewall` | yes | `scripts/firewall-setup.sh`: static `STANDBY_LAN_IP` under systemd-networkd and `table inet standby`. It refuses an address another host answers at, and a login the switch would cut off outside tmux or screen. It asks first, and reverts after 120 seconds unless you type `keep` |
+| `host` | yes | `scripts/host-prep.sh`: Podman's settings, sysctls, the memory cgroup, radios off, resolver and clock, the journal cap, `sb_dns` and the volumes, then the OS baseline, `../tools/host-baseline.sh`: unattended-upgrades for Debian's security suite and point updates and the Raspberry Pi archive, a reboot they need at `HOST_REBOOT_TIME`, sudo-rs as sudo once it reads the policy cleanly (`../tools/sudo-rs.sh`), su for the group `sudo` alone, the kernel's settings in `../tools/kernel-hardening.conf`, the journal kept on the card, and SSH held to the estate's policy, keys alone among it, once an account that can sudo holds the key Imager installed |
+| `firewall` | yes | `scripts/firewall-setup.sh`: static `STANDBY_LAN_IP` under systemd-networkd and `table inet standby`. It refuses an address another host answers at, and a login the switch would cut off outside tmux or screen. It asks first, and reverts after 120 seconds unless you type `keep`. Where this host has all of it as `.env` gives it already, the step asks nothing |
 | `stack` | yes | `../tools/stack.sh . up`: the images pulled, the units rendered and `standby.target` started, once `nft` confirms `table inet standby` is loaded. It refuses otherwise |
-| `adguard` | no | `scripts/adguard-setup.sh`: completes AdGuard's setup wizard from this host and seeds the gateway's values until the first sync. It applies the lean blocklists, query log and statistics, then makes the certificate for AdGuard's HTTPS port, `tls/adguard.crt` |
+| `adguard` | no | `scripts/adguard-setup.sh`: completes AdGuard's setup wizard from this host and seeds the gateway's values until the first sync. It applies the lean blocklists, query log and statistics, then makes the certificate for AdGuard's HTTPS port, `tls/adguard.crt`. A blocklist AdGuard could not fetch stops nothing: the run ends by naming `make adguard`, which tries again |
 | `failover` | yes | `scripts/failover-setup.sh`: keepalived at priority 100 with its three probes. It fails unless the config test and the journal show every probe kept. With nothing changed it reloads keepalived, so the journal shows them afresh |
-| `heartbeat` | no | with `HEALTHCHECKS_API_KEY` set and `HEARTBEAT_URL` empty, `../tools/healthchecks.py` makes this host's check on healthchecks.io, or finds the one already named `standby heartbeat`, stores its ping URL as `HEARTBEAT_URL` and empties the key. A refused key fails the step. healthchecks.io out of reach leaves `.env` as it was, for `./scripts/setup.sh --from heartbeat` |
+| `heartbeat` | no | with `HEALTHCHECKS_API_KEY` set and `HEARTBEAT_URL` empty, `../tools/healthchecks.py` makes this host's check on healthchecks.io, or finds the one already named `standby heartbeat`, stores its ping URL as `HEARTBEAT_URL` and empties the key. A refused key fails the step. healthchecks.io out of reach leaves `.env` as it was, and the run ends by naming `./scripts/setup.sh --from heartbeat` |
 | `schedule` | yes | `scripts/schedule.sh`: `standby-watch.timer` every five minutes, `standby-smoke.timer` daily, `standby-health.timer` every five minutes for the disks, memory, temperature and each container's tasks against its PID limit (`../tools/host-health.sh`), `standby-alert@.service` when `ALERT_URL` is set and `standby-heartbeat.timer` every five minutes when `HEARTBEAT_URL` is. Each time is `TZ`'s, named in its timer whatever zone the Zero keeps ([the estate's decisions](../docs/decisions.md), Every timer keeps `TZ`'s time) |
 
 The firewall comes *before* the stack, the reverse of the gateway's order.
@@ -217,8 +217,9 @@ is idempotent. Resume with `./scripts/setup.sh --from <step>`, run one with
 `--only` or see what would run with `--dry-run`.
 
 `host-prep.sh` edits `/boot/firmware/cmdline.txt` (the memory cgroup) and
-`config.txt` (the radios) on its first run, prints `REBOOT REQUIRED` and stops
-the run there. Reboot, then resume with `./scripts/setup.sh --from firewall`.
+`config.txt` (the radios) on its first run. Until the reboot has turned the one
+on and the other off, each run prints `REBOOT REQUIRED` and stops the setup
+there. Reboot, then resume with `./scripts/setup.sh --from firewall`.
 Carrying on first would start AdGuard with its memory limit unenforced and the
 Wi-Fi radio possibly still holding a `LAN_SUBNET` address. `make smoke` reports
 "reboot pending" for as long as the controller is inactive.
@@ -233,14 +234,17 @@ the gateway's own does for the main Pi (`../tools/reinstall.sh`).
 2. It asks you to type `reinstall`, then stops the timers and the stack. It
    removes every `sb-` container and `sb_` volume and network, and the stack's
    units, environment files and target. It also removes the schedule's units,
-   the failure counters and AdGuard's own settings.
+   the failure counters and AdGuard's own settings. AppArmor's profile for
+   crun comes back on, if the host step turned it off.
 3. It runs `setup.sh` from the start, so everything is as on a first install.
+   The firewall stayed, so its step asks nothing unless something differs.
 
 It keeps `.env`, the keys in `/etc/selfhost-standby` beside the stack's
-environment, the certificate in `tls/`, which the Pi's sync trusts, the
-firewall, the images and the packages. A run that stops part way is recorded,
-and the next goes on from where it stopped. `make purge` stops and removes
-alone. `YES=1` asks nothing, for either.
+environment, the certificate in `tls/`, which the Pi's sync trusts, with its
+key, keepalived, the firewall, the images and the packages. A run that stops
+part way is recorded, and the next goes on from where it stopped. `make purge`
+stops and removes alone. `YES=1` asks nothing, for either. Both refuse while
+this host holds `DNS_VIP`, which `FORCE=1` overrides.
 
 ## Then, on the gateway
 
@@ -272,7 +276,7 @@ make logs       # follow both containers
 make ps         # container status and health
 make firewall   # static address and table inet standby, auto-reverting after 120 s
 make failover   # install or update keepalived
-make schedule   # the takeover watch, the daily smoke test, alerts and the heartbeat
+make schedule   # the watch, the resource check, the smoke test, alerts and the heartbeat
 make adguard    # re-run adguard-setup.sh (idempotent)
 make pull       # fetch the pinned images without applying them
 make update     # pull and apply the pinned images, then prune
@@ -280,11 +284,18 @@ make restart    # recreate both containers
 make down       # stop them, leaving the volumes
 ```
 
-`down`, `restart` and `update` refuse while this host holds `DNS_VIP`, because
-it is then the LAN's only resolver. `up`, `restart` and `update` also refuse
-unless `table inet standby` is loaded, because AdGuard on a fresh volume would
-serve its setup wizard to the whole LAN. As a user, that check runs `nft`
-through `sudo -n`, so run `sudo -v` first. `FORCE=1` overrides both guards.
+After a `git pull` or a change to `.env`, run `make setup`. Each step applies
+what changed, and the firewall's asks for `keep` only where something of it did.
+Until then `make smoke`, and the daily run, fail on each file, rule and
+container that is not as the checkout gives it, and name the target that
+applies it.
+
+`down`, `restart`, `update`, `purge` and `reinstall` refuse while this host
+holds `DNS_VIP`, because it is then the LAN's only resolver. `up`, `restart` and
+`update` also refuse unless `table inet standby` is loaded, because AdGuard on a
+fresh volume would serve its setup wizard to the whole LAN. As a user, that
+check runs `nft` through `sudo -n`, so run `sudo -v` first. `FORCE=1` overrides
+both guards.
 Pins move here first, then on the gateway, while the Pi 4 holds `DNS_VIP`.
 `up` and `update` restart Unbound when a pull has changed `gateway.conf` or
 `unbound.conf` since it started, and AdGuard stays up (docs/decisions.md, An
@@ -326,12 +337,12 @@ compares the two with the gateway's test values.
 │   ├── setup.sh              the install order: start here
 │   ├── lib.sh                .env parsing and rendering helpers, the gateway's byte for byte
 │   ├── dns-clients.sh        whom AdGuard answers: LAN_SUBNET, with IOT_SUBNET and WORK_SUBNET when set
-│   ├── render.sh             the gateway's renderer, with this host's variables
+│   ├── render.sh             the gateway's renderer too: a link to ../../tools/render-pi.sh
 │   ├── host-prep.sh          Podman's settings, sysctls, boot partition, resolver, clock and sb_dns
 │   ├── firewall-setup.sh     static address and table inet standby, with 120 s auto-revert
 │   ├── adguard-setup.sh      AdGuard's wizard, first-sync seed, blocklists, query log, statistics and the HTTPS certificate
 │   ├── failover-setup.sh     keepalived, its probes and proof that it kept them
-│   ├── schedule.sh           the watch, smoke and heartbeat timers and the alert handler
+│   ├── schedule.sh           the watch, health, smoke and heartbeat timers and the alert handler
 │   ├── standby-watch.sh      fails while this host holds DNS_VIP, or could not take it
 │   ├── alert.sh              reports a failed unit to ALERT_URL, via OnFailure=
 │   ├── heartbeat.sh          tells HEARTBEAT_URL, off-site, every 5 minutes that this host could take over, or why not
@@ -347,11 +358,10 @@ compares the two with the gateway's test values.
 ```
 
 `config/templates/` is rendered and `config/static/` is not, as on the gateway.
-Four files are the gateway's, copied and never edited here. Three are copied
-whole: `config/static/unbound/gateway.conf`,
-`config/static/keepalived/dns-health.sh` and `scripts/lib.sh`. The fourth,
-`scripts/render.sh`, differs only in its variable list and `is_secret()`. Its
-header still names the gateway's callers, on purpose.
+Three files are the gateway's, copied and never edited here:
+`config/static/unbound/gateway.conf`,
+`config/static/keepalived/dns-health.sh` and `scripts/lib.sh`. Both hosts'
+`scripts/render.sh` is a link to one renderer, `tools/render-pi.sh`.
 
 ## Rebuilding, and the certificate
 
@@ -365,7 +375,7 @@ them: a rebuild without `HEARTBEAT_URL` leaves its check paging. A new
 
 The certificate is valid for two years. `make smoke` fails here, and on the Pi,
 from 30 days before it expires. `make adguard` then makes a new one, and
-`make adguard RENEW=1` makes one at any time. A rebuild makes one too. Each new
-certificate stops the gateway's sync until the Pi holds it, so copy
-`tls/adguard.crt` across straight away (the gateway's docs/07-standby.md §9.6).
-Nothing falls back to plain HTTP.
+`make adguard RENEW=1` makes one at any time. A rebuild on a new card makes one
+too, and `make reinstall` keeps the one it has. Each new certificate stops the
+gateway's sync until the Pi holds it, so copy `tls/adguard.crt` across straight
+away (the gateway's docs/07-standby.md §9.6). Nothing falls back to plain HTTP.

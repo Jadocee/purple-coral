@@ -109,10 +109,10 @@ if [[ "${mode}" == off ]]; then
   env_put .env COMPOSE_PROFILES "$(profiles_with -circle)"
   echo "Turned the profile circle off in .env. Its database in ${CONFIG_ROOT}/nametag-db, its photos and its"
   echo "values in .env stay, so make circle turns it on again as it was. Removing its containers now."
-  ./scripts/setup.sh --reload
+  setup_reload
   echo
   echo "Then on the Pi: make nametag OFF=1, so Uptime Kuma stops watching it."
-  exit 0
+  exit "${reloaded}"
 fi
 
 if [[ "${NAMETAG_SSO_CLIENT_ID:-}" != nametag ]]; then
@@ -130,7 +130,8 @@ if ! profile_on circle; then
 fi
 echo "Installing: its secrets are generated or derived, its trees made, its containers started and its"
 echo "timer installed."
-./scripts/setup.sh --reload
+setup_reload
 echo
 echo "Then on the Pi, if not done already: make nametag, so Uptime Kuma watches it. Each of you then"
 echo "signs in at https://circle.${DOMAIN} (docs/02-install.md, section 8)."
+exit "${reloaded}"

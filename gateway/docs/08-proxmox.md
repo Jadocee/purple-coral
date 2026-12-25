@@ -288,8 +288,8 @@ From a machine in `${ADMIN_SUBNET}`, open `https://${PROXMOX_HOST}:8006`.
   (`chain-admin`). It needs the gateway installed.
 - Large uploads, such as an ISO, go through the direct address, or by storage
   **local**'s **ISO Images > Download from URL**, which the host fetches
-  itself. Over HTTP/3, Traefik cuts off a request that takes more than a
-  minute to arrive ([failure-modes.md](failure-modes.md#traefik-and-the-routes)).
+  itself. Traefik cuts off a request that takes more than an hour to arrive
+  ([failure-modes.md](failure-modes.md#traefik-and-the-routes)).
 
 ## 5. The host's own settings
 
@@ -409,6 +409,14 @@ passes, your account's ssh takes the host's post-quantum host key and no other
 - A fresh login on that key alone must pass, or the file is put back as it
   was.
 
+The run then copies the host's own CA, the public half, from
+`/etc/pve/pve-root-ca.pem` into `.env` as `PROXMOX_CA`. It does so only while
+the web UI shows a certificate that CA signed for `${PROXMOX_HOST}`. From the
+next `make reload`, Traefik takes no other's certificate as the host's
+([decisions.md](decisions.md#traefik-holds-the-proxmox-host-to-its-own-ca-2026-12-25)).
+A certificate of your own on the web UI is not that CA's. With one, leave
+`PROXMOX_CA` empty, and Traefik takes any.
+
 `make proxmox-host CHECK=1` compares alone, exiting 1 on any difference, and
 notes whether your account is held. `ARGS` passes the script's options, as in
 `make proxmox-host ARGS='--gpu auto'`. A run that needs the host restarted, as
@@ -467,7 +475,7 @@ Each run changes only what differs. It:
    policy back if `sshd -t` refuses it.
    Forwarding is left as Debian has it and no group is named.
 6. Writes the estate's kernel settings, `../tools/kernel-hardening.conf`, as
-   `/etc/sysctl.d/60-selfhost-hardening.conf` and applies them at once, as
+   `/etc/sysctl.d/zz-selfhost-hardening.conf` and applies them at once, as
    every other host's baseline does
    ([03-security.md](03-security.md#the-kernel-on-every-host)). QEMU runs as
    root, so none of them stands in a guest's way.
@@ -628,8 +636,9 @@ unless an alias named `local_network` says otherwise. So:
      arrive, and with them every request through `pve.${DOMAIN}`. A WireGuard
      peer is dropped on the Pi before it reaches the host
      (docs/02-networking.md).
-   - **The firewall** is on. The input policy stays DROP, and the node's own
-     Firewall option is already Yes. The VMs are unaffected: each VM's
+   - **The firewall** is on, its input policy DROP, set back where the file
+     says ACCEPT. The node's own Firewall option is Yes unless
+     `/etc/pve/local/host.fw` turns it off, which the script names. The VMs are unaffected: each VM's
      firewall is a separate switch, off until its guest asks for one. Each VM
      asks once it runs: its `make proxmox-firewall` prints the file
      (docs/01-proxmox.md §6 in media/, apps/ and personal/, §5 in renovate/).
@@ -641,6 +650,11 @@ unless an alias named `local_network` says otherwise. So:
    firewall that is off and fails one on whose alias is missing or wider than
    the host, and `--check --firewall` compares it to the entries.
    **Datacenter > Firewall** shows the alias, the set and the option.
+
+   Either also names each guest whose port on `vmbr0` has no VLAN tag. On a
+   VLAN-aware bridge such a port carries every VLAN, the DMZ's among them, so
+   root in that guest reaches the DMZ past the Pi. A guest that belongs on the
+   LAN takes tag 1.
 3. **Prove it:**
    - over SSH, `pve-firewall localnet` reports `local_network` as user
      defined.
@@ -797,27 +811,55 @@ The gateway's setup offers the first as its `vms` step, after the host's own
    VM and whether `vmbr0` carries one, the VMs it holds and which are builds
    that did not finish, its display cards and their drivers, its whole disks
    with what each holds and its storage `hdd`. A host that can start no VM, or
-   has no `vmbr0`, stops the run here, before any question.
+   has no `vmbr0`, stops the run here, before any question. So does another run
+   already under way on this Pi, the setup's `vms` step among them.
 2. Asks for everything before it changes anything: the VMs, the operator's
    account on them and each VM's address, §1's plan by default. A VM whose build
    did not finish is offered afresh, removed first. A VM on the host and in
    `.env` is offered again while its install has not finished: the host holds no
    firewall file the Pi wrote for it, or its guest agent tells that its smoke
-   test's timer is not yet enabled. One whose agent does not answer is named and
-   left to `make proxmox-vm`. Then the media VM's card and library disk, and a
-   disk for storage `hdd` where the host has none and the apps or personal VM is
-   to be made. Each disk offered shows what it holds. The library takes a blank
-   disk or one with a filesystem labelled `media`, and storage `hdd` a blank
-   disk or one with an empty partition table. A disk that holds anything else is
-   taken only once the operator types `wipe`, and Enter chooses again. Then
-   Mullvad's account number, SearXNG's contact for the apps VM, the Renovate
-   VM's GitHub token and, with `omada` in `APPS_PROFILES`, the Omada devices.
+   test's timer is not yet enabled. So is one installed whose last run from here
+   left something or was cut short, with a line for each thing left: the run
+   marks each VM it takes, `.vm-left-<vm>` beside `.env`, until all of it is in
+   place. With its firewall file there, one that is off, or whose agent does not
+   answer, is offered for that mark alone, and is otherwise named and left to
+   `make proxmox-vm VM=<vm>`. Each VM taken that is off is then started, as the
+   media VM is after each restart of its host until step 10 has proved its card.
+   One that does not start, or whose agent does not answer within five minutes,
+   is left out, and the others go on. With the personal VM chosen, and no
+   `BACKUP_AGE_RECIPIENT` in this `.env` or that VM's, `make age-key`'s question
+   comes first ([01-install.md](01-install.md#the-backups-key-pair)), after the
+   `packages` step on a Pi with no `age-keygen` yet, and without an answer that
+   VM is left out. One here that `make validate` refuses is asked about
+   whichever VM is chosen, and stops the run if it stays. Then the media VM's
+   card and library disk, and a disk for storage `hdd` where the host has none
+   and the apps or personal VM is to be made. Each disk offered shows what it
+   holds. The library takes a blank disk or one with a filesystem labelled
+   `media`, and storage `hdd` a blank disk or one with an empty partition table.
+   A disk that holds anything else is taken only once the operator types `wipe`,
+   and Enter chooses again. Then Mullvad's account number, SearXNG's contact for
+   the apps VM, the Renovate VM's GitHub token and, with `omada` in
+   `APPS_PROFILES`, the Omada devices.
    The number and the token are not shown as they are typed, and are kept
    nowhere on the Pi. For a media VM made before whose `.env` holds Mullvad's
    key, and a Renovate VM made before whose `.env` holds a well-formed token, as
    the guest agent finds them, it asks instead whether the account or the token
    has changed, no by default, and asks for the new one only then. Enter there
-   keeps what the VM holds. It says the plan back, and asks to go ahead.
+   keeps what the VM holds. Then the operator's password on each VM made before,
+   and on the media VM where its dashboard is to link one taken. Last, where
+   this Pi's own sudo wants a password, it asks for that, and keeps the login
+   fresh until the run ends.
+
+   Where storage `hdd` holds the data disk of an apps or personal VM now gone,
+   as a lost SSD leaves each, it asks whether the VM of that name takes it, no
+   by default. The disk goes with its VM's ID and the archives on it, which that
+   VM's `make restore` reads (§12). A disk made before each carried its VM's
+   name is offered to both in turn.
+
+   It says the plan back, and asks to go ahead. New addresses have the Pi's own
+   firewall ask for `y` and `keep` once the VMs are made, which the plan says.
+   The run ends with its SSH session, so outside tmux or screen it says how to
+   run it in tmux.
 3. Removes each build that did not finish by `proxmox-vm.sh --remove`, and
    wipes each disk chosen for wiping by `proxmox-vm.sh --wipe`, below. Then,
    in one run of `make proxmox-host` (§6), makes `vmbr0` VLAN-aware where it
@@ -835,37 +877,76 @@ The gateway's setup offers the first as its `vms` step, after the host's own
    build, or from the guest agent for a VM made before.
 6. Sets each VM's address in `.env`, with the Renovate VM's keys
    (renovate/docs/02-install.md §5) and the media VM's Dozzle agent where
-   `MEDIA_PROFILES` has `logs`. Then `make reload`, so the Pi routes and answers
-   the VMs before they install.
+   `MEDIA_PROFILES` has `logs`. For a media VM it made without an NVIDIA card,
+   it takes `ollama` out of `MEDIA_PROFILES`, which that VM is then given
+   (media/docs/01-proxmox.md §3). Then `make reload`, so the Pi routes and
+   answers the VMs before they install.
 7. Clones the repository into each VM's `/opt/selfhost`, its directory and
-   `tools/` alone, on the Pi's branch. A checkout made before is
-   fast-forwarded to the Pi's revision instead, so a fix pulled on the Pi
-   reaches the VM. One git cannot fast-forward is left as it is, and the run
-   names both revisions. Then pipes `make vm-env` into its
+   `tools/` alone, on the Pi's branch. A checkout behind the Pi's is
+   fast-forwarded to its revision, so a fix pulled on the Pi reaches a VM made
+   before. One ahead of the Pi's, or one git cannot fast-forward, is left as it
+   is, and the run names both revisions. Then pipes `make vm-env` into its
    `make env-import`, and writes the operator's values into its `.env`.
 8. Runs its `make setup` over SSH. For a media VM whose Mullvad account has
    changed, it runs `./scripts/mullvad.sh --replace` first, which registers a
    new key on that account and removes the old key's device where the account
    lists it. It answers sudo with the build's password, on a prompt of its
-   own, and Mullvad's question with the number. It answers the firewall's
-   `keep` and the question after it only once a fresh login passes. sudo
-   refusing the password leaves it to the operator to type.
+   own, and Mullvad's question with the number. The terminal shows a line in
+   that prompt's place. It answers the firewall's `keep` and the question after
+   it only once a fresh login passes. sudo refusing the password leaves it to
+   the operator to type, at a prompt that names the account and the VM. A step
+   that fails stops the VM there, but for a `stack` step with only some services
+   not up, and for the late steps its services run without, such as the media
+   VM's `sso`. Its setup goes on past those, and so does this run
+   ([../../docs/decisions.md](../../docs/decisions.md#one-service-that-cannot-start-costs-itself-alone-2026-12-25)).
 9. Writes Proxmox's firewall around it to `/etc/pve/firewall/<vmid>.fw`,
    printed on the Pi by the VM directory's own `proxmox-firewall.sh`, never by
    the VM (decisions.md). It keeps the file once a fresh login passes through
-   it, and puts back what was there otherwise.
-10. Runs its `make smoke`. For the media VM with its card, `make transcode`,
-    then sets **Start at boot**.
+   it, and puts back what was there otherwise, a run that ends before that login
+   among them. With that, the VM is installed.
+10. For the media VM with its card, runs `make transcode`, and sets **Start at
+    boot** once it passes. One with no card has nothing to prove, so **Start at
+    boot** is set at once. Then, for each VM, runs its `make smoke`.
 
-It ends with each VM's address and MAC, for the router's reservation, the one
-step left by hand (docs/05-router.md §1). Then the passwords each build
-showed, and the Pi's `make smoke`. With the Renovate VM installed, the
-dashboard's summary of the pins runs first, a few minutes, since its last run
-asked the VM before it held the Pi's key. A step that fails stops its VM alone,
-but for those step 3 and step 4 name.
-`make proxmox-vm VM=<vm>` takes each step again, every one safe to repeat, and
-asks for the operator's password on a VM made before. `tests/vm-install.sh`
-runs it against a stand-in host and four stand-in VMs (records.md).
+A media VM made before and not taken in the run is given the apps and personal
+VMs just installed, for its dashboard to link, and reloaded. One whose own setup
+has not finished is left to that, which gives it the same, and so is one that is
+off, with a line at the end. Once every VM taken is installed, the Pi's
+`make smoke` runs. With the Renovate VM installed, the dashboard's summary of
+the pins runs first, a few minutes, since its last run asked the VM before it
+held the Pi's key. Then, whether or not a VM stopped, Uptime Kuma asks again
+each of the VMs' monitors that is not up, within a minute, and the run says how
+many are up and which are not.
+
+However the run went, it ends with a line for each VM taken. One installed has
+its address and MAC, for the router's reservation, the one step of its install
+left by hand (docs/05-router.md §1), and where its first run is described. One
+that stopped has the step it stopped at, the command that goes on and, where its
+own scripts name one, how to reach it to run that. Under either is each thing
+that failed without stopping the VM, a line each with what tries it again: a
+late step of its setup, `make transcode` and **Start at boot**, or its smoke
+test. The passwords each build showed come after. The run exits 1 where a VM
+taken is not installed. It exits 3 where each one is, and something is left for
+one of them, a VM was left out, as the personal VM is for want of a recipient,
+or the Pi's own `make smoke` failed, as it does until what 01-install.md's
+Post-install leaves to you is done. The setup's `vms` step then passes, and the
+setup ends pointing back at those lines. A later `make proxmox-vm` runs the Pi's
+smoke test again only after a VM it takes, so once what failed it is put right,
+`sudo make smoke` on the Pi is what proves it. A step that fails stops its VM
+alone, but for those step 3 and step 4 name. A reload of this Pi's that failed
+stops each, and the next run repeats it. `make proxmox-vm VM=<vm>` takes each
+step again, every one safe to repeat, and asks for the operator's password on a
+VM made before. `tests/vm-install.sh` runs it against a stand-in host and four
+stand-in VMs (records.md).
+
+Ctrl-C ends the whole run, whatever it is at, and so does a session that drops,
+such as the SSH login `make proxmox-vm` was typed in. The same lines then say
+where each VM stands, the passwords of each build after them, and the next
+`make proxmox-vm` offers each VM taken again. A clone or a checkout cut off
+leaves nothing at work on the VM. Inside a VM's own setup it reaches that setup
+as well, which its `make proxmox-vm VM=<vm>` takes again from the start. A
+command there that goes on past it is answered no more, and after 15 seconds its
+session is closed, which ends it.
 
 **Making a LAN VM.** `scripts/proxmox-vm.sh` makes each of the four LAN VMs
 from nothing, and `make proxmox-vm` runs it for each VM it makes. Like
@@ -917,19 +998,28 @@ passed over. The third is the operator's account, any name but `root` and
   whether its build did not finish, each display card's maker, driver and
   boot flag and each whole disk with what holds it. For a disk nothing holds,
   it adds what the disk holds: nothing, an empty partition table, a
-  filesystem labelled `media`, or anything else, named.
+  filesystem labelled `media`, or anything else, named. Last, each data disk
+  on storage `hdd` whose VM is gone, with the VM it was made for and its size.
 - `--wipe /dev/disk/by-id/<disk>`, alone, erases every signature on a whole
   disk neither the host nor a VM holds, its partitions' first and then its
   own, so that storage `hdd` or the media VM's setup takes it as blank. It
-  refuses a disk the host has mounted or holds open, one a VM's settings name
-  and one the device mapper or a RAID holds. What it erases is beyond saving,
+  refuses a disk the host has mounted or holds open, one a VM's or a
+  container's settings name, by any of its names or by a partition, and one the
+  device mapper or a RAID holds. What it erases is beyond saving,
   so `make proxmox-vm` runs it only once the operator types `wipe`.
 - `--remove <vmid>`, alone, removes a VM whose build did not finish, with its
   snippets. Such a VM's cloud-init settings still name the script's snippets,
-  which the build clears once the first boot passes. It refuses any other VM.
+  which the build clears once the first boot has passed and the VM's passwords
+  are shown. It refuses any other VM.
   It also refuses one holding a volume on storage `hdd`, which `qm destroy`
   would free with it
   ([decisions.md](decisions.md#only-a-vm-whose-build-did-not-finish-is-removed-2026-12-24)).
+
+A VM that exists already is not made again over. `qm destroy <vmid> --purge`
+deletes every disk its settings name, the data disk on storage `hdd` with the
+archives on it too. So take that disk's line, `scsi1`, out of
+`/etc/pve/qemu-server/<vmid>.conf` first, then destroy the VM and make it again
+with `--vmid <vmid> --hdd keep`.
 
 It:
 
@@ -964,6 +1054,13 @@ It:
    not start at all is removed with its snippets, as nothing is on it yet.
 6. Checks the guest through the agent: the operator in `sudo`, each package
    installed, OpenSSH at 10.6 or later, and the address and route on `ens18`.
+   Then prints the VM's host keys as `known_hosts` takes them and two
+   passwords: the operator's, which sudo asks for, and root's, which opens the
+   VM's Console alone, the way back in should sudo or SSH ever fail. They are
+   shown this once, though `make proxmox-vm` shows them again as it ends, so
+   keep both in the password manager. Up to here the VM is a build that did not
+   finish, so one whose run was cut off sooner is made afresh, never left with
+   passwords nobody saw.
 7. Turns cloud-init off for good, shuts the VM down, removes the cloud-init
    drive, the serial port, the snippets and the console's copy, sets
    **Start at boot**, attaches the media VM's
@@ -976,27 +1073,23 @@ It:
    since the Pi logs in next. A VM that is not back by then is made all the
    same, and the script says whether its agent answered or it stopped.
 
-It ends by printing the VM's host keys as `known_hosts` takes them, then two
-passwords, shown this once: the operator's, which sudo asks for, and root's,
-which opens the VM's Console alone, the way back in should sudo or SSH ever
-fail. A VM whose restart fails at step 7 or 8 still shows them, and the script
-exits 1. Keep both in the password manager. Then `make proxmox-vm VM=<vm>`
-installs it, as above. By hand instead, log in as the operator, clone the
-repository and follow the VM's docs/02-install.md. Once it runs, its
-`make proxmox-firewall` prints Proxmox's firewall around it, for
-`/etc/pve/firewall/<vmid>.fw`, which needs §8 here. What the gateway expects of
-each VM is in docs/04-services.md.
+A VM whose restart fails at step 7 or 8 is made all the same, and the script
+exits 1. `make proxmox-vm VM=<vm>` then installs it, as above. By hand instead,
+log in as the operator, clone the repository and follow the VM's
+docs/02-install.md. Once it runs, its `make proxmox-firewall` prints Proxmox's
+firewall around it, for `/etc/pve/firewall/<vmid>.fw`, which needs §8 here. What
+the gateway expects of each VM is in docs/04-services.md.
 
 **The media VM** is made with `--gpu` and `--data-disk` once
 `proxmox-host.sh --check` passes with the card handed over (§6), and its
 setup's `storage` and `gpu` steps make the disk and the card ready inside it
 (media/docs/01-proxmox.md §2 and §3). `proxmox-vm.sh` leaves **Start at
 boot** off for this VM alone, and `make proxmox-vm` sets it once
-`make transcode` passes there. By hand, it is **Options > Start at boot**, or
-`qm set <vmid> --onboot 1`. Set it only once the host has come back from a
-reboot with the card on `vfio-pci`, `nvidia-smi` names the card in the VM and
-`make transcode` passes there. Set to start sooner, a VM that hangs the host
-as it takes the card hangs it at every boot.
+`make transcode` passes there, or at once where the VM has no card. By hand, it
+is **Options > Start at boot**, or `qm set <vmid> --onboot 1`. Set it only once
+the host has come back from a reboot with the card on `vfio-pci`, `nvidia-smi`
+names the card in the VM and `make transcode` passes there. Set to start sooner,
+a VM that hangs the host as it takes the card hangs it at every boot.
 
 **When the first boot fails**, the script stops and leaves the VM as it is,
 its console in `/var/log/estate-<vm>-first-boot.log` on the host. A first
@@ -1254,7 +1347,10 @@ later needs nothing changed there: its routes find their providers waiting.
    `VM_RENOVATE_HOST`, and for its dashboard tiles its host key and this Pi's
    key (renovate/docs/02-install.md §5).
 4. For each of the DMZ's hosts, once it runs on VLAN `${DMZ_VLAN_ID}`, set
-   `DMZ_WEB_HOST` or `DMZ_API_HOST`.
+   `DMZ_WEB_HOST` or `DMZ_API_HOST`. Each serves plain HTTP on port 8080, and
+   answers 200 with no sign-in at the path the gateway asks for its health,
+   the web host at `/` and the API at `/healthz`. While it does not, its route
+   answers 503 and its monitor alerts.
 5. After step 3 or 4, `make validate`, which now compares each VM's
    directory, then `make reload`. Its firewall step loads the new `vm_hosts`
    and asks for `keep` within 120 seconds. Its stack step renders the new
@@ -1302,14 +1398,16 @@ are idle, and wakes at the hours' end. A request for a guest wakes it sooner.
      last run, so a stream, a download or a seeding torrent keeps it up.
    - it has been up for at least 30 minutes since it last woke.
    - nobody is logged in, and no client but the Pi is connected to the
-     host's SSH, web UI or SPICE proxy, so a session at the host's own
-     address keeps it up as a request through Traefik does.
+     host's web UI or SPICE proxy, so a session at the host's own address
+     keeps it up as a request through Traefik does. An SSH session keeps it up
+     from the Pi too, as `make proxmox-host` or `make proxmox-vm` is at work.
    - no Proxmox task runs, such as a backup, a console or a migration, no
      apt, dpkg or unattended-upgrades runs, and no guest is locked.
    - no disk runs a self-test (§15), which a sleep would end unfinished.
    - no systemd inhibitor blocks the sleep.
    - `/run/selfhost-quiet.hold` does not exist. `touch` it to keep the host up
-     until its next boot.
+     until its next boot. `make proxmox-vm` holds the host up by it while the
+     VMs install, and removes its own at the end.
 3. **It sleeps until the hours end.** It sets the clock's wake alarm to the
    hours' end, arms Wake-on-LAN and notes the guests it stops. If systemd
    refuses the sleep, it clears the alarm, starts those guests again and asks
@@ -1339,10 +1437,10 @@ host's own question. The waker notices a sum that moved when the host next
 asks, so a request counts up to five minutes late, which only keeps the host up
 longer. A client that polls a guest through Traefik all night, such as a phone
 app syncing, keeps the host up, and `selfhost-quiet --dry-run` names it as a
-recent request. The routes in `personal-polled.yaml.tmpl`, which devices poll
-in the background with nobody waiting, such as the bills' calendar, are not a
-guest's: they count nothing and wake nothing, and answer 503 while the host
-sleeps (docs/decisions.md, A route devices poll wakes nothing).
+recent request. The routes in `personal-polled.yaml.tmpl`, which devices ask in
+the background with nobody waiting, the bills' calendar and what a phone sends
+Dawarich, are not a guest's: they count nothing and wake nothing, and answer 503
+while the host sleeps (docs/decisions.md, A route devices poll wakes nothing).
 
 **Poweroff or suspend.** `--sleep poweroff`, the default, shuts the host down
 with every guest, and it boots at the hours' end by the clock's alarm. It draws

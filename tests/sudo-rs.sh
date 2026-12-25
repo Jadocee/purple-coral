@@ -17,33 +17,14 @@
 # every service.
 set -uo pipefail
 
-IMAGE="docker.io/library/debian:trixie@sha256:db311a288aef4e4e0a3c2c1de9a948150774c7a16ac449fc117c899faff8902c"
-
-if [[ "${1:-}" != --inside ]]; then
-  ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-  engine="$(command -v podman || command -v docker)" ||
-    { echo "Neither Podman nor Docker is installed here." >&2; exit 2; }
-  exec "${engine}" run --rm --network host -e HTTP_PROXY -e HTTPS_PROXY -e NO_PROXY \
-    -e http_proxy -e https_proxy -e no_proxy -v "${ROOT}:/tree:ro" "${IMAGE}" \
-    bash /tree/tests/sudo-rs.sh --inside
-fi
+# shellcheck source=tests/lib.sh
+source "$(dirname "$0")/lib.sh"
+[[ "${1:-}" == --inside ]] || in_debian --network host
 
 # --- inside the container, as root -------------------------------------------
 T=/tree/tools
 S="${T}/sudo-rs.sh"
-passed=0
-failed=0
-section() { printf '\n== %s\n' "$1"; }
-expect() {
-  local what="$1"
-  shift
-  if "$@"; then
-    passed=$((passed + 1)); printf 'PASS  %s\n' "${what}"
-  else
-    failed=$((failed + 1)); printf 'FAIL  %s\n' "${what}"
-  fi
-}
-has() { grep -qF -- "$2" <<<"$1"; }
+shown() { :; }
 setuid_root() { [[ "$(stat -c '%u %A' "$1" 2>/dev/null)" =~ ^0\ -..s ]]; }
 plain_mode() { [[ -f "$1" && ! -L "$1" && "$(stat -c '%u %a' "$1")" == "0 755" ]]; }
 present() { local p; for p in "$@"; do [[ "$(dpkg-query -W -f '${db:Status-Abbrev}' "${p}" 2>/dev/null)" == ?i* ]] || return 1; done; }
@@ -57,11 +38,8 @@ export PW=owner-pw
 as_owner() { runuser -u owner -- env PW="${PW}" S="${S}" bash -c "$1" | tr -d '\r' | grep -v '^$'; }
 rc_owner() { runuser -u owner -- env PW="${PW}" S="${S}" bash -c "$1" >/dev/null 2>&1; }
 
-printf '#!/bin/sh\nexit 101\n' >/usr/sbin/policy-rc.d
-chmod 0755 /usr/sbin/policy-rc.d
-export DEBIAN_FRONTEND=noninteractive
-apt-get update -qq >/dev/null 2>&1 || { echo "apt-get update failed: is Debian's archive reachable?"; exit 2; }
-apt-get install -y -qq --no-install-recommends sudo bsdutils >/dev/null 2>&1 || { echo "apt-get could not install sudo"; exit 2; }
+apt_ready
+apt_get "sudo" sudo bsdutils
 useradd -m -s /bin/bash -G sudo owner && echo "owner:${PW}" | chpasswd
 useradd -m -s /bin/bash guest && echo 'guest:guest-pw' | chpasswd
 passwd -l root >/dev/null
@@ -88,7 +66,7 @@ expect "--check says sudo-rs is not installed" has "$("${S}" --check)" "FAIL  su
 expect "apply refuses with exit 1" test $? -eq 1
 
 section "2. sudo-rs installed, not yet in place"
-apt-get install -y -qq --no-install-recommends sudo-rs >/dev/null 2>&1 || { echo "apt-get could not install sudo-rs"; exit 2; }
+apt_get "sudo-rs" sudo-rs
 echo "sudo-rs $(dpkg-query -W -f '${Version}' sudo-rs)"
 expect "--check says sudo is not sudo-rs" has "$("${S}" --check)" "FAIL  sudo is not sudo-rs here"
 
@@ -283,5 +261,4 @@ out="$(SUDO_USER=owner "${T}/host-baseline.sh" /work/media 2>&1)"
 expect "the next apply says su is held" has "${out}" "su: for the group sudo alone"
 expect "... and it is" held
 
-printf '\n%d passed, %d failed\n' "${passed}" "${failed}"
-(( failed == 0 ))
+finish

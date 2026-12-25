@@ -57,7 +57,14 @@ http:
   services:
     pve:
       loadBalancer:
-        serversTransport: insecure
+        # Root's password is typed at whatever answers here. Once make
+        # proxmox-host has stored the host's own CA as PROXMOX_CA, no
+        # certificate is taken but one it signed. Until then any is, by the
+        # default that comes first.
+        <<: {serversTransport: insecure}
+        # block requires: PROXMOX_CA
+        serversTransport: proxmox
+        # end block
         passHostHeader: true
         servers:
           - url: 'https://${PROXMOX_HOST}:8006'
@@ -65,4 +72,18 @@ http:
           path: /
           interval: 30s
           timeout: 5s
+
+  # block requires: PROXMOX_CA
+  serversTransports:
+    # As insecure, but for whom it trusts (middlewares.yaml.tmpl).
+    proxmox:
+      rootCAs:
+        - |
+          -----BEGIN CERTIFICATE-----
+          ${PROXMOX_CA}
+          -----END CERTIFICATE-----
+      maxIdleConnsPerHost: 42
+      forwardingTimeouts:
+        dialTimeout: 10s
+  # end block
 

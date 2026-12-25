@@ -17,10 +17,41 @@
 // their IDs.
 
 import { randomUUID } from 'node:crypto';
-import { SHARED_GROUP } from './config.js';
+import { SHARED_GROUP, iouName } from './config.js';
 import { api, query, writeTransactions } from './actual.js';
+import { dayOf } from './day.js';
+import { classify, transferAccounts } from './model.js';
 
 export const PREFIX = 'mirror:';
+
+/**
+ * The accounts that hold the open budget's ledger while the IOU account does
+ * not: the IOU account under another name, renamed in Actual or left behind
+ * by a partner renamed in .env. Another in its place holds no share, so the
+ * mirror would delete every copy of them, and both budgets would agree on
+ * what is left. Rule G names the account it sends what is the other's to.
+ * With no G to ask, only the mirror writes rows whose import ID starts
+ * mirror:.
+ * @param {object[]} accounts the open budget's
+ * @param {object|undefined} iou the account with the IOU account's name, if there is one
+ * @returns {Promise<object[]>} open, on-budget ones where any is
+ */
+export async function ledgerElsewhere(accounts, iou) {
+  const rules = await api.getRules();
+  const transferAccount = transferAccounts(await api.getPayees());
+  let held = accounts.filter((x) => classify(rules, transferAccount, x.id).G.length);
+  if (!held.length) {
+    const rows = new Set((await query({ imported_id: { $like: `${PREFIX}%` } }, ['account'])).map((r) => r.account));
+    held = accounts.filter((x) => rows.has(x.id));
+  }
+  if (held.some((x) => x.id === iou?.id)) return [];
+  const usable = held.filter((x) => !x.closed && !x.offbudget);
+  return usable.length ? usable : held;
+}
+
+/** What to say of an account with the IOU account's name while another holds the ledger. */
+export const besideLedger = (p, elsewhere) => `${p.name}'s budget holds its shares in the account ${elsewhere.map((x) => x.name).join(' and ')},`
+  + ` and ${iouName(p)} is another beside it: close ${iouName(p)} in Actual, and make household gives the other its name`;
 
 /**
  * Reads an IOU account in the open budget.
@@ -168,9 +199,32 @@ export async function reconcile(iouId, shares, { sourceSyncId, payer, since, dry
 }
 
 /**
+ * Pairs two lists one to one, the closest first.
+ * @template X, Y
+ * @param {X[]} xs
+ * @param {Y[]} ys
+ * @param {(x: X, y: Y) => number|null} apart how far apart two are, or null where they are no pair
+ * @returns {[X, Y][]}
+ */
+export function closest(xs, ys, apart) {
+  const near = xs.flatMap((x) => ys.map((y) => ({ x, y, by: apart(x, y) }))).filter((p) => p.by !== null);
+  const taken = new Set();
+  const pairs = [];
+  for (const { x, y } of near.sort((p, q) => p.by - q.by)) {
+    if (taken.has(x) || taken.has(y)) continue;
+    taken.add(x).add(y);
+    pairs.push([x, y]);
+  }
+  return pairs;
+}
+
+/**
  * Whether the two IOU accounts agree. A's balance is what B owes A, and B's
  * is what A owes B, so they sum to zero, but for a settlement one partner has
- * imported and the other not yet. A settlement still unmatched after the
+ * imported and the other not yet. The closest dates are paired first: the
+ * same amount every week would otherwise pair each with the week before's,
+ * and leave the oldest over. One dated after today is in neither balance yet,
+ * so it is left out. A settlement still unmatched after the
  * grace period, or a difference no settlement explains, is drift. A side is
  * judged until it is graceDays + matchDays old, while the settlements read
  * (mirror.js, recentFrom) reach matchDays further back: its other side, dated
@@ -183,25 +237,19 @@ export async function reconcile(iouId, shares, { sourceSyncId, payer, since, dry
  * @returns {{agree: boolean, drift: number, pending: {side: 'a'|'b', date: string, amount: number}[], stale: {side: 'a'|'b', date: string}[]}}
  */
 export function compare(a, b, { today, graceDays, matchDays }) {
-  const used = new Set();
-  const unmatched = [];
-  for (const s of a.settlements) {
-    const i = b.settlements.findIndex((t, j) => !used.has(j) && t.amount === -s.amount && Math.abs(days(s.date, t.date)) <= matchDays);
-    if (i === -1) unmatched.push({ side: 'a', ...s });
-    else used.add(i);
-  }
-  b.settlements.forEach((t, j) => used.has(j) || unmatched.push({ side: 'b', ...t }));
-  const judged = unmatched.filter((u) => days(u.date, today) <= graceDays + matchDays);
-  const pending = judged.filter((u) => days(u.date, today) <= graceDays);
-  const stale = judged.filter((u) => days(u.date, today) > graceDays);
+  const [ofA, ofB] = [a, b].map((x) => x.settlements.filter((s) => s.date <= today));
+  const matched = new Set(closest(ofA, ofB, (s, t) => {
+    const apart = Math.abs(dayOf(s.date) - dayOf(t.date));
+    return s.amount === -t.amount && apart <= matchDays ? apart : null;
+  }).flat());
+  const unmatched = [['a', ofA], ['b', ofB]].flatMap(([side, list]) => list.filter((s) => !matched.has(s)).map((s) => ({ side, ...s })));
+  const age = (u) => dayOf(today) - dayOf(u.date);
+  const judged = unmatched.filter((u) => age(u) <= graceDays + matchDays);
+  const pending = judged.filter((u) => age(u) <= graceDays);
+  const stale = judged.filter((u) => age(u) > graceDays);
   const drift = a.balance + b.balance;
   const explained = pending.reduce((sum, u) => sum + u.amount, 0);
   return { agree: drift === explained, drift, pending, stale };
-}
-
-/** Days from one YYYY-MM-DD to another. */
-export function days(from, to) {
-  return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
 }
 
 /**

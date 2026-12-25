@@ -6,9 +6,9 @@
 # set DNS-only in the zone nearest the name with nothing else touched, a second
 # run that writes nothing, records read across pages, a name with no record
 # yet, an empty token that sends nothing and the token in a header alone,
-# never printed. Each refusal is proved too: a token refused, a redirect never
-# followed, an answer of 429 or 500, an API in clear off this host and an API
-# out of reach.
+# never printed. Each refusal is proved too: a CNAME holding the name, a token
+# refused, a redirect never followed, an answer of 429 or 500, an API in clear
+# off this host and an API out of reach.
 # Each case states what it expects, and the run exits 1 if any does not hold.
 # Run it when the tool or the API it speaks changes (the estate's AGENTS.md).
 #
@@ -204,6 +204,11 @@ check("exit 0, the record left to the operator, nothing sent",
       r.code == 0 and "the grey cloud" in r.said and not state.requests)
 
 print("\n== 6. refusals")
+reset([{"id": uuid.uuid4().hex, "name": HOST, "type": "CNAME", "content": "dynamic.example.test", "proxied": True}])
+r = run()
+check("a CNAME at the name exits 1, naming its target and what to delete, nothing written",
+      r.code == 1 and "%s is a CNAME to dynamic.example.test" % HOST in r.why and "Delete the CNAME" in r.why
+      and not any(q["method"] == "PATCH" for q in state.requests))
 reset([{"id": uuid.uuid4().hex, "name": HOST, "type": "A", "content": "203.0.113.9", "proxied": True}])
 other = "ddns-" + secrets.token_hex(20)
 r = run(token=other)

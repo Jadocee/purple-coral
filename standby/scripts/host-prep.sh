@@ -7,7 +7,7 @@
 #
 # Safe to re-run, including while the standby holds DNS_VIP: nothing here
 # restarts a container. The boot-partition edits take effect at the next
-# boot, and this says so when it makes one.
+# boot, and each run until then says so and stops the setup.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -21,6 +21,7 @@ for var in STANDBY_LAN_IP LAN_IF; do
   [[ -n "${!var:-}" ]] || { echo "${var} is unset in .env." >&2; exit 1; }
 done
 
+SYS=/sys
 reboot_needed=()
 
 # --- Podman, and where it came from -------------------------------------------
@@ -92,12 +93,14 @@ elif [[ -f "${CMDLINE}" ]]; then
     cp "${CMDLINE}" "${CMDLINE}.$(date +%Y%m%d%H%M%S).bak"
     printf '%s\n' "${kept[*]}" >"${CMDLINE}.new"
     mv -f "${CMDLINE}.new" "${CMDLINE}"
-    reboot_needed+=("the memory cgroup controller (${CMDLINE})")
   fi
-  if grep -qw memory /sys/fs/cgroup/cgroup.controllers 2>/dev/null; then
+  # Told by what is running, never by what this run edited: a second run before
+  # the reboot has nothing left to edit, and must still ask for it.
+  if grep -qw memory "${SYS}/fs/cgroup/cgroup.controllers" 2>/dev/null; then
     echo "Memory cgroup controller: active."
   elif ! grep -qw cgroup_enable=memory /proc/cmdline; then
     echo "Memory cgroup controller: off until the next boot, and mem_limit with it."
+    reboot_needed+=("the memory cgroup controller (${CMDLINE})")
   else
     echo "WARNING: the kernel booted with cgroup_enable=memory, yet the memory controller" >&2
     echo "         is off, so compose.yaml's memory limits do nothing. Check /proc/cmdline." >&2
@@ -122,6 +125,8 @@ if [[ -f "${CONFIG}" ]]; then
     # overlays would apply to that model only.
     printf '\n[all]\n' >>"${CONFIG}"
     printf '%s\n' "${add[@]}" >>"${CONFIG}"
+  fi
+  if compgen -G "${SYS}/class/net/*/wireless" >/dev/null || compgen -G "${SYS}/class/bluetooth/hci*" >/dev/null; then
     reboot_needed+=("radios off (${CONFIG})")
   fi
 else
@@ -185,7 +190,9 @@ NTP
 systemctl restart systemd-timesyncd 2>/dev/null || true
 
 # An SD card and 512 MB: the journal is capped so it never competes with
-# AdGuard's work volume for the card, or grows without limit.
+# AdGuard's work volume for the card, or grows without limit. The cap counts on
+# the card alone, where the baseline at the end of this script keeps the
+# journal, as Raspberry Pi OS would keep it in memory.
 mkdir -p /etc/systemd/journald.conf.d
 cat >/etc/systemd/journald.conf.d/60-standby.conf <<'JOURNAL'
 [Journal]
@@ -262,15 +269,8 @@ chmod 0700 "$(volume_path sb_adguard_work)"
 # --- the operating system ----------------------------------------------------
 # Security updates applied unattended, sudo-rs as sudo, and SSH installed if
 # it is not, hardened, and by key alone once an account that can sudo holds
-# one: the estate's tools/host-baseline.sh, which every host runs. A checkout
-# without tools/ beside this directory says so.
-baseline="$(cd "${ROOT}/.." && pwd)/tools/host-baseline.sh"
-if [[ -x "${baseline}" ]]; then
-  "${baseline}" "${ROOT}"
-else
-  echo "note: tools/ is not checked out beside this directory, so the host's baseline is not"
-  echo "      applied: git -C ${ROOT}/.. sparse-checkout add tools, then this step again."
-fi
+# one: the estate's baseline, which every host runs.
+"${STACK_TOOLS}/host-baseline.sh" "${ROOT}"
 
 echo "Host preparation complete."
 

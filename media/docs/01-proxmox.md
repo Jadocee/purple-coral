@@ -42,7 +42,7 @@ account has changed.
 | Memory | 6 GiB, all of it pinned once the card is passed through (section 3) | below |
 | OS disk | Debian 13's cloud image, grown to 64 GiB, SCSI controller VirtIO SCSI single, Discard, IO thread and SSD emulation on, on SSD storage | images (about 15 GB), `CONFIG_ROOT` and Jellyfin's metadata. The databases want low latency |
 | Network | VirtIO on `vmbr0`, the LAN bridge, VLAN Tag `1`, *Firewall* ticked | Proxmox filters the VM from outside it once section 6 gives it rules. Until then the tick passes everything. With no tag the VM's port joins every VLAN the bridge carries, the DMZ's included, and Proxmox's firewall checks a tagged frame's source MAC alone (the gateway's docs/08-proxmox.md, section 5) |
-| Options | Qemu Agent on. **Start at boot** left off by the script, and set in the VM's Options, or by `qm set <vmid> --onboot 1`, once section 3's passthrough is proven (the host back from a reboot with the card on `vfio-pci`, `nvidia-smi` naming it in the VM and `make transcode` passing). **Use tablet for pointer** off, which the script sets | clean shutdowns from the host, and the VM's address shown in the web UI. No USB pointer for the host to keep up while the VM idles (the estate's docs/decisions.md, The LAN VMs made by script). This VM takes the card the host boots on: started by hand, a passthrough that misbehaves fails one start you are watching, not every boot of a host whose screen is dark |
+| Options | Qemu Agent on. **Start at boot** left off by the script, and set once section 3's passthrough is proven (the host back from a reboot with the card on `vfio-pci`, `nvidia-smi` naming it in the VM and `make transcode` passing), or at once with no card. The gateway's `make proxmox-vm` sets it so. By hand, it is in the VM's Options, or `qm set <vmid> --onboot 1`. **Use tablet for pointer** off, which the script sets | clean shutdowns from the host, and the VM's address shown in the web UI. No USB pointer for the host to keep up while the VM idles (the estate's docs/decisions.md, The LAN VMs made by script). This VM takes the card the host boots on: started by hand, a passthrough that misbehaves fails one start you are watching, not every boot of a host whose screen is dark |
 
 **Memory.** This VM gets 6 GiB, and once the card is passed through all of
 it is pinned for the card's use, so none of it goes back to the host while
@@ -82,7 +82,8 @@ ssh root@<the Proxmox host> bash -s -- media 192.168.0.22 <you> --dns 192.168.0.
   --gpu auto --data-disk /dev/disk/by-id/ata-<model>_<serial> < scripts/proxmox-vm.sh
 ```
 
-Without `--gpu` the VM has no card, and Jellyfin transcodes on the CPU.
+Without `--gpu` the VM has no card, Jellyfin transcodes on the CPU, and
+`ollama` leaves its profiles (section 3).
 Without `--data-disk` the library and the archives stay on the VM's own
 disk. Either is added later by hand (sections 2 and 3). The script attaches
 both once Debian's first boot is done, then starts the VM. Should it not
@@ -354,11 +355,17 @@ An existing VM takes the card by hand once the host's `--check` passes: the
 VM's **Hardware > Add > PCI Device**, *Raw Device* `0000:01:00.0`, the GP104
 [GeForce GTX 1070 Ti], with **All Functions** ticked and **Primary GPU** left
 unticked, and under *Advanced*, **PCI-Express**. Then **Hardware > Memory**:
-under *Advanced*, untick **Ballooning Device**. The same in the host's Shell:
+under *Advanced*, untick **Ballooning Device**. And **Options > Start at
+boot** off, which a VM made without the card has on, until `make transcode`
+has passed with the card (section 1). The same in the host's Shell:
 
 ```bash
-qm set <vmid> --hostpci0 0000:01:00,pcie=1 --balloon 0
+qm set <vmid> --hostpci0 0000:01:00,pcie=1 --balloon 0 --onboot 0
 ```
+
+With an NVIDIA card, put `ollama` back into `COMPOSE_PROFILES` in the VM's
+`.env` and into the gateway's `MEDIA_PROFILES`, then `make reload` in the VM
+and on the Pi. The VM's runs its `gpu` step, below, and pulls the model.
 
 **4. In the VM, setup's `gpu` step**, or `make gpu` on its own. `GPU` in
 `.env` names the card's maker: `nvidia`, `intel`, `amd` or `none`. Left
@@ -369,6 +376,13 @@ the maker's file in `COMPOSE_FILE`, `compose.gpu-nvidia.yaml` or
 absent device stops the container starting at all. With no card it says that
 Jellyfin transcodes on the CPU, and takes any GPU file out. `GPU=none` leaves
 a card unused. `make smoke` runs the step's own check daily.
+
+Ollama serves on an NVIDIA card alone. Where the VM has none, or one of
+Intel's or AMD's, take `ollama` out of `COMPOSE_PROFILES` here and of the
+gateway's `MEDIA_PROFILES`, or its step and `make smoke` fail. The gateway's
+`make proxmox-vm` does so for a VM it makes without one. Inbox Zero on the
+personal VM then needs another `INBOX_ZERO_LLM_PROVIDER` than `ollama` (its
+docs/02-install.md, section 7).
 
 ### Intel iGPU (Quick Sync)
 
@@ -408,10 +422,11 @@ names the archive in mirror lists under `/etc/apt/mirrors`, and a source
 whose list names only Debian's archive counts as Debian's. It installs the
 kernel's headers and the driver without a desktop's packages:
 `nvidia-kernel-dkms`, `nvidia-smi`, `libcuda1`, `libnvcuvid1`,
-`libnvidia-encode1` and `nvidia-persistenced`. The libraries are what the
-container toolkit hands Jellyfin: CUDA, NVDEC and NVENC. DKMS builds the
-module for each kernel installed, and the step loads it and has `nvidia-smi`
-name the card:
+`libnvidia-encode1`, `nvidia-vulkan-icd`, `libegl-nvidia0` and
+`nvidia-persistenced`. From their libraries the container toolkit hands
+Jellyfin CUDA, NVDEC and NVENC, and Ollama Vulkan. DKMS builds the module for
+each kernel installed, and the step loads it and has `nvidia-smi` name the
+card:
 
 ```bash
 nvidia-smi --query-gpu=name,driver_version --format=csv,noheader
@@ -496,6 +511,7 @@ GPU workers. A Dispatcharr stream profile whose FFmpeg arguments use
 | `qm start`: `failed to reset PCI device`, then the VM runs | harmless: the kernel has no reset for the card alone, and Proxmox starts no VM whose card does not answer. `make transcode` proves the card |
 | `nvidia-smi` in the VM: `couldn't communicate with the NVIDIA driver` | the module is not loaded: `make gpu` says why, from Secure Boot's key to a module built for another kernel |
 | Jellyfin's unit fails: `setting up CDI devices: unresolvable CDI devices nvidia.com/gpu=all` | `/var/run/cdi/nvidia.yaml` is missing: `make gpu` runs `nvidia-cdi-refresh` again, and `journalctl -u nvidia-cdi-refresh` says why it failed |
+| Ollama's unit fails at once: ``error executing hook `/usr/bin/nvidia-cdi-hook` `` | one of the toolkit's hooks writes in a folder of the container's read-only root that has no tmpfs. `make validate` names one taken out of `compose.gpu-nvidia.yaml`, and `../tests/media-vm.sh` finds one a new release of the toolkit needs (docs/decisions.md, Ollama's read-only root with the card) |
 | `make transcode`: `nvidia-smi is not in the container` | Jellyfin's unit was rendered without the card: `make up` renders it from `COMPOSE_FILE` again and restarts it |
 | `make transcode`: `Cannot load libnvidia-encode.so.1`, or `libnvcuvid.so.1` | the VM lacks that library: `make gpu` installs it |
 | `make transcode`: `the card refused it` | the card cannot decode that codec: take it out of `JELLYFIN_HW_DECODE` |
@@ -516,8 +532,11 @@ snapshot, taken only when every disk can be. The library needs no dump: it
 is on the disk that outlives the SSD.
 
 **Keep `.env` where a lost SSD cannot take it with it:** in your password
-manager, or set `BACKUP_AGE_RECIPIENT` so that each archive carries it
-encrypted (docs/05-operations.md).
+manager, or with `BACKUP_AGE_RECIPIENT` set, so that each archive carries it
+encrypted (docs/05-operations.md). It is the Pi's own, the public half of
+the backups' key pair, which the gateway's setup makes or takes from you
+(its docs/01-install.md, "The backups' key pair") and `make env-import`
+brings here.
 
 **Copy the archives off the host.** The HDD is in the same machine, so the
 archives on it outlive a mistake made in an app, not the host. With
@@ -579,9 +598,10 @@ below restores it, for the nights since the dump. Without a dump:
    empty Jellyfin, autobrr and Homarr refuse the keys it holds, so the
    install writes new ones into the copy. If it stops at a step that needs
    what the restore brings back, go on to step 4 from there.
-4. Put the saved `.env` back over the copy, then restore the newest archive:
-   `make restore ARCHIVE=/srv/backup/media/media-<newest>.tar.gz`. The
-   restored apps know every key the saved `.env` holds.
+4. Put the saved `.env` back over the copy, then restore the newest archive
+   from before the rebuild, since the install's last step made one of the
+   empty apps: `make restore ARCHIVE=/srv/backup/media/media-<stamp>.tar.gz`.
+   The restored apps know every key the saved `.env` holds.
 5. Finish the install against the restored apps:
    `./scripts/setup.sh --from stack`. It runs every step from the stack on,
    among them `schedule`, which installs the heal, backup, drill and smoke
@@ -629,7 +649,7 @@ runs reaches. `make proxmox-firewall` prints it from `.env`:
 
 A compromised Jellyfin that escaped its container and took root here would
 then reach about what a DMZ host reaches: the internet and the Pi's DNS,
-HTTPS and Squid. `validate.sh` walks the file over some 3,400 flows, from
+HTTPS and Squid. `validate.sh` walks the file over some 3,500 flows, from
 and to every address a rule names, each in its own family. The rules end in
 a drop each way and both policies drop as well. The internet is listed
 rather than granted as "everything but home", so a line Proxmox could not

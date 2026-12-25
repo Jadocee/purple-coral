@@ -156,8 +156,11 @@ def import_():
         print("made .env from .env.example, at mode 600")
     for key, _ in changes:
         print("set %s" % key)
-    print("%d of the Pi's %d values changed here. make setup, or make reload once installed, applies them."
-          % (len(changes), given))
+    if changes:
+        print("%d of the Pi's %d values changed here. make setup, or make reload once installed, applies them."
+              % (len(changes), given))
+    else:
+        print("The Pi's %d values were here already, so nothing changed." % given)
 
 
 def main():

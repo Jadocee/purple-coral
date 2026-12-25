@@ -6,74 +6,25 @@
 // cut-over date, the balance read, and purchases categorised after their
 // import split by the job as the rules split their twins. Each check that
 // guards something is also made to fail here, on purpose.
-//
-//   npm test                                     the job from src/, with node
-//   HOUSEHOLD_TEST_IMAGE=personal-household:26.12.0 npm test
-//                                                the job in its built image
 
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
-import { setTimeout as sleep } from 'node:timers/promises';
-import { fileURLToPath } from 'node:url';
 import api from '@actual-app/api';
-import { quietConsole } from '../src/log.js';
-import { ENGINE, OWN_IDS, startServer, stopServers } from './server.mjs';
+import { begin, day, finish, headroom, openApi, runJob } from './harness.mjs';
 
-const here = path.dirname(fileURLToPath(import.meta.url));
-const MAIN = path.join(here, '..', 'src', 'main.js');
-const CONFIG = path.resolve(here, '..', '..', '..', 'config', 'static', 'household');
-const IMAGE = process.env.HOUSEHOLD_TEST_IMAGE || '';
-const PREFIX = process.env.HOUSEHOLD_TEST_PREFIX || 'household-test';
 const A = 'Household test A';
 const B = 'Household test B';
 
-/** n days ago, local time, as Actual writes dates. */
-function day(n) {
-  const d = new Date();
-  d.setDate(d.getDate() - n);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-}
-
-let server;
-let work;
 let lib;
 const syncId = {};
 const password = {};
 let env;
 
-// Ctrl-C reaches every process of the run, and this file's own, unlike
-// node --test's, has no handler for it: it would end where it stood, after()
-// never run and its server left running. On SIGINT or SIGTERM the server and
-// the work directory go first, and the process then ends by that signal. Set
-// before before(), whose server starts while this file is still loading, and
-// kept until then: node --test answers the same signal by sending this
-// process SIGTERM, which would otherwise end it halfway through. node --test
-// also exits at once, and the next report this process writes it fails on a
-// pipe no one reads. Unheeded, that failure ends the process first.
-function onSignal(signal) {
-  stopServers();
-  if (work) fs.rmSync(work, { recursive: true, force: true });
-  process.off('SIGINT', onSignal).off('SIGTERM', onSignal);
-  process.kill(process.pid, signal);
-}
-process.on('SIGINT', onSignal).on('SIGTERM', onSignal);
-for (const stream of [process.stdout, process.stderr]) stream.on('error', () => {});
-
 before(async () => {
-  quietConsole(false);
-  server = await startServer(PREFIX);
-  work = fs.mkdtempSync(path.join(os.tmpdir(), 'household-test-'));
-  fs.mkdirSync(path.join(work, 'job'));
-  fs.mkdirSync(path.join(work, 'harness'));
   env = {
-    ACTUAL_SERVER_URL: server.url,
-    HOUSEHOLD_TOKEN: server.token,
-    HOUSEHOLD_DATA_DIR: path.join(work, 'job'),
-    HOUSEHOLD_CONFIG_DIR: CONFIG,
+    ...await begin('household-test'),
     HOUSEHOLD_SINCE: day(60),
     HOUSEHOLD_SPLIT: '60',
     HOUSEHOLD_A_NAME: 'Alice',
@@ -85,7 +36,7 @@ before(async () => {
     HOUSEHOLD_B_ACCOUNTS: 'B Everyday',
     HOUSEHOLD_B_SETTLE_MATCH: 'ALICE SMITH',
   };
-  lib = await api.init({ serverURL: server.url, dataDir: path.join(work, 'harness'), sessionToken: server.token });
+  lib = await openApi();
   for (const [name, accounts] of [[A, ['A Everyday', 'A Credit', 'A Other']], [B, ['B Everyday']]]) {
     await lib.send('create-budget', { budgetName: name });
     for (const account of accounts) await api.createAccount({ name: account, offbudget: false }, 0);
@@ -100,47 +51,9 @@ before(async () => {
   assert.ok(syncId[A] && syncId[B], 'both test budgets reached the server');
 });
 
-after(async () => {
-  // The server goes whatever became of before() and of the API: a shutdown
-  // that never settles is given up after a minute, and stopServers() also
-  // reaches a server whose startServer() never returned.
-  let timer;
-  try {
-    await Promise.race([api.shutdown(), new Promise((resolve) => { timer = setTimeout(resolve, 60_000); })]);
-  } finally {
-    clearTimeout(timer);
-    stopServers();
-    if (work) fs.rmSync(work, { recursive: true, force: true });
-  }
-});
+after(finish);
 
-/** Runs the job and resolves to its exit code and everything it printed. */
-function job(args, extra = {}) {
-  const vars = { ...env, ...extra };
-  let command = process.execPath;
-  let argv = [MAIN, ...args];
-  if (IMAGE) {
-    // As the stack runs it, sharing the server's network namespace instead
-    // of personal_apps. Values reach the engine through its environment, not
-    // argv.
-    vars.ACTUAL_SERVER_URL = 'http://127.0.0.1:5006';
-    vars.HOUSEHOLD_DATA_DIR = '/data';
-    vars.HOUSEHOLD_CONFIG_DIR = '/config';
-    command = ENGINE;
-    argv = ['run', '--rm', ...OWN_IDS, '--network', `container:${server.name}`, '--user', `${process.getuid()}:${process.getgid()}`,
-      '--read-only', '--tmpfs', '/tmp', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges:true', '--init',
-      '-v', `${path.join(work, 'job')}:/data`, '-v', `${CONFIG}:/config:ro`,
-      ...Object.keys(vars).flatMap((k) => ['-e', k]), IMAGE, ...args];
-  }
-  return new Promise((resolve, reject) => {
-    const child = spawn(command, argv, { env: { ...process.env, ...vars } });
-    let out = '';
-    child.stdout.on('data', (d) => { out += d; });
-    child.stderr.on('data', (d) => { out += d; });
-    child.on('error', reject);
-    child.on('close', (code) => resolve({ code, out }));
-  });
-}
+const job = (args, extra = {}) => runJob(args, { ...env, ...extra });
 
 /** Opens a budget in the harness's own copy, synced with what the job wrote. */
 async function open(name) {
@@ -162,29 +75,15 @@ async function open(name) {
 
 const parentOf = (rows, importedId) => rows.find((t) => t.imported_id === importedId);
 
-/**
- * Waits, if need be, for the server to allow the requests a step makes.
- * actual-server allows one address 500 requests a minute (26.12.0), and says
- * how many are left in every answer. The harness and the job run from source
- * are one address, and the steps above use most of a minute's. The job in its
- * image shares the server's network namespace, so its requests come from that
- * namespace's loopback, another address, asked from inside it: unwatched, it
- * ran out of requests there on 2026-12-02, and three steps failed.
- */
-async function headroom(requests) {
-  const r = await fetch(`${server.url}/health`);
-  await r.arrayBuffer();
-  const counts = [[r.headers.get('ratelimit-remaining'), r.headers.get('ratelimit-reset')]];
-  if (IMAGE) counts.push(execFileSync(ENGINE, ['exec', server.name, 'node', '-e', ASK_LOOPBACK], { encoding: 'utf8' }).trim().split(' '));
-  const wait = Math.max(0, ...counts.filter(([left]) => Number(left) < requests).map(([, reset]) => Number(reset) + 1));
-  if (wait) await sleep(wait * 1000);
+/** Both sides of the ledger as they stand: each IOU account's balance, and its copies by import ID and amount. */
+async function ledger(iouA = 'IOU Bob', iouB = 'IOU Alice') {
+  const sides = [];
+  for (const [name, iou] of [[A, iouA], [B, iouB]]) {
+    const b = await open(name);
+    sides.push({ balance: await b.balance(iou), copies: (await b.copies(iou)).map((t) => `${t.imported_id} ${t.amount}`).sort() });
+  }
+  return sides;
 }
-
-/** What headroom() runs inside the server's container: its loopback's count and reset, in seconds. */
-const ASK_LOOPBACK = `fetch('http://127.0.0.1:5006/health').then(async (a) => {
-  await a.arrayBuffer();
-  console.log(a.headers.get('ratelimit-remaining'), a.headers.get('ratelimit-reset'));
-});`;
 
 // No line the job prints may carry an amount or a merchant.
 const quiet = (out) => {
@@ -223,7 +122,7 @@ test('converge creates the model in both budgets', async () => {
     const account = (await api.getAccounts()).find((x) => x.name === iou);
     assert.equal(account.offbudget, false, `${iou} is on budget`);
     const group = (await api.getCategoryGroups()).find((g) => g.name === 'Shared');
-    const listed = fs.readFileSync(path.join(CONFIG, 'categories.txt'), 'utf8').split('\n').filter((l) => l && !l.startsWith('#'));
+    const listed = fs.readFileSync(path.join(env.HOUSEHOLD_CONFIG_DIR, 'categories.txt'), 'utf8').split('\n').filter((l) => l && !l.startsWith('#'));
     assert.deepEqual((await api.getCategories()).filter((c) => c.group_id === group.id).map((c) => c.name).sort(), [...listed].sort());
     const payee = (await api.getPayees()).find((p) => p.transfer_acct === account.id).id;
     const rules = await api.getRules();
@@ -254,7 +153,7 @@ test('a budget the bot cannot open, or a token the server refuses, fails by name
   assert.match(r.out, /no budget named "No such budget" is open to the bot/);
   r = await job(['balance'], { HOUSEHOLD_TOKEN: '00000000-0000-4000-8000-000000000000' });
   assert.equal(r.code, 1);
-  assert.match(r.out, /Actual refused HOUSEHOLD_TOKEN \(.*\): sign actual-bot in again/);
+  assert.match(r.out, /Actual refused HOUSEHOLD_TOKEN \(.*\): make household makes the job's session again/);
 });
 
 test('converge is idempotent, and --check then passes', async () => {
@@ -262,6 +161,22 @@ test('converge is idempotent, and --check then passes', async () => {
   assert.equal(r.code, 0, r.out);
   assert.doesNotMatch(r.out, /^SET/m);
   assert.equal(r.out.match(/^OK/gm).length, 2);
+  r = await job(['converge', '--check']);
+  assert.equal(r.code, 0, r.out);
+});
+
+test('an IOU account deleted in Actual is made again, and the rules that named it name the new one', async () => {
+  await open(B);
+  const before = (await api.getRules()).map((x) => x.id).sort();
+  await api.closeAccount((await api.getAccounts()).find((x) => x.name === 'IOU Alice').id);
+  assert.ok(!(await api.getAccounts()).some((x) => x.name === 'IOU Alice'), 'closed with nothing in it, it is deleted');
+  await api.sync();
+  let r = await job(['converge']);
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /^SET {3}Bob's budget: created the account IOU Alice, on budget$/m);
+  assert.equal(r.out.match(/^SET {3}Bob's budget: put back the .* rule \([SGT]\), which differed in the IOU account$/gm)?.length, 3, r.out);
+  await open(B);
+  assert.deepEqual((await api.getRules()).map((x) => x.id).sort(), before, 'none was made beside another');
   r = await job(['converge', '--check']);
   assert.equal(r.code, 0, r.out);
 });
@@ -671,7 +586,8 @@ test('an encrypted budget opens with its password, and its new sync ID re-keys t
 // uncategorised, so the household categorises its purchases, or tags one
 // #theirs, after the import. Each case below has a twin given the same
 // category or notes at import, which rule S or G splits, for the split the
-// job's must equal.
+// job's must equal. And no rule takes #theirs with a comma, a full stop or a
+// bracket after it, even at import.
 test('purchases categorised or tagged after their import: the edit runs no rule', async () => {
   await headroom(150);
   let b = await open(A);
@@ -699,6 +615,10 @@ test('purchases categorised or tagged after their import: the edit runs no rule'
     { date: day(12), amount: -3333, payee_name: 'KMART 0101', imported_id: 'b21', category: 'Dining out' },
     { date: day(3), amount: -1234, payee_name: 'MYER 0200', imported_id: 'b22' },
     { date: day(12), amount: -1234, payee_name: 'MYER 0201', imported_id: 'b23', notes: 'birthday #Theirs' },
+    { date: day(4), amount: -6000, payee_name: 'TARGET 0300', imported_id: 'b24', category: 'Dining out', notes: 'birthday #theirs, wrapped' },
+    { date: day(4), amount: -7000, payee_name: 'TARGET 0301', imported_id: 'b25', category: 'Dining out', notes: 'card (#theirs)' },
+    { date: day(4), amount: -8000, payee_name: 'TARGET 0302', imported_id: 'b26', notes: 'a jumper, #theirs.' },
+    { date: day(4), amount: -900, payee_name: 'TARGET 0303', imported_id: 'b27', notes: 'a tag of its own, #theirs-too' },
   ]);
   await api.sync();
   b = await open(B);
@@ -723,6 +643,7 @@ test('purchases categorised or tagged after their import: the edit runs no rule'
   assert.equal(parentOf(rows, 'b20').subtransactions.length, 0);
   assert.equal(parentOf(rows, 'b22').subtransactions.length, 0, 'tagged after: no rule ran');
   assert.equal(parentOf(rows, 'b22').notes, 'birthday #Theirs');
+  for (const id of ['b24', 'b25', 'b26', 'b27']) assert.equal(parentOf(rows, id).subtransactions.length, 0, `${id}: no rule took its tag`);
 });
 
 test('mirror --dry-run counts the splits it would make, and writes nothing', async () => {
@@ -730,9 +651,9 @@ test('mirror --dry-run counts the splits it would make, and writes nothing', asy
   const r = await job(['mirror', '--dry-run']);
   assert.equal(r.code, 0, r.out);
   assert.match(r.out, /note  Alice's budget: would split 1 shared purchase the rules left whole/);
-  assert.match(r.out, /note  Bob's budget: would split 2 shared purchases the rules left whole/);
+  assert.match(r.out, /note  Bob's budget: would split 5 shared purchases the rules left whole/);
   assert.match(r.out, /Alice's shares in Bob's IOU Alice: would add 2, change 0, delete 0/);
-  assert.match(r.out, /Bob's shares in Alice's IOU Bob: would add 4, change 0, delete 0/);
+  assert.match(r.out, /Bob's shares in Alice's IOU Bob: would add 7, change 0, delete 0/);
   assert.match(r.out, /IOU Bob and IOU Alice agree/, 'checked as the run would leave them');
   quiet(r.out);
   let b = await open(A);
@@ -752,9 +673,9 @@ test('mirror splits them as S and G split their twins, and shares them both ways
   const r = await job(['mirror']);
   assert.equal(r.code, 0, r.out);
   assert.match(r.out, /SET   Alice's budget: split 1 shared purchase the rules left whole/);
-  assert.match(r.out, /SET   Bob's budget: split 2 shared purchases the rules left whole/);
+  assert.match(r.out, /SET   Bob's budget: split 5 shared purchases the rules left whole/);
   assert.match(r.out, /Alice's shares in Bob's IOU Alice: 2 added, 0 changed, 0 deleted/);
-  assert.match(r.out, /Bob's shares in Alice's IOU Bob: 4 added, 0 changed, 0 deleted/);
+  assert.match(r.out, /Bob's shares in Alice's IOU Bob: 7 added, 0 changed, 0 deleted/);
   assert.match(r.out, /OK {4}IOU Bob and IOU Alice agree/);
   quiet(r.out);
 
@@ -772,12 +693,15 @@ test('mirror splits them as S and G split their twins, and shares them both ways
   assert.equal(parentOf(rows, 'a3').subtransactions.length, 0, 'in no Shared category: left whole');
   assert.ok(parentOf(rows, 'a9').transfer_id && !parentOf(rows, 'a9').is_parent, 'a settlement tagged #theirs: left a transfer');
   assert.ok(iou.every((t) => !t.is_parent), 'nothing in the IOU account is split, the copies in Shared categories included');
-  const fromB = (await b.copies('IOU Bob')).filter((t) => /Kmart|Myer/.test(t.notes)).map((t) => [t.amount, b.categoryName(t.category), t.notes]).sort();
+  const fromB = (await b.copies('IOU Bob')).filter((t) => /Kmart|Myer|Target/.test(t.notes)).map((t) => [t.amount, b.categoryName(t.category), t.notes]).sort();
   assert.deepEqual(fromB, [
     [-2000, 'Dining out', 'Bob paid: Kmart 0100'],
     [-2000, 'Dining out', 'Bob paid: Kmart 0101'],
     [-1234, null, 'Bob paid: Myer 0200 - birthday #Theirs'],
     [-1234, null, 'Bob paid: Myer 0201 - birthday #Theirs'],
+    [-6000, 'Dining out', 'Bob paid: Target 0300 - birthday #theirs, wrapped'],
+    [-7000, 'Dining out', 'Bob paid: Target 0301 - card (#theirs)'],
+    [-8000, null, 'Bob paid: Target 0302 - a jumper, #theirs.'],
   ].sort());
 
   b = await open(B);
@@ -787,6 +711,10 @@ test('mirror splits them as S and G split their twins, and shares them both ways
   assert.deepEqual(lines(b, rows, 'b20'), lines(b, rows, 'b21'), 'categorised by the API\'s own edit, split as S split its twin');
   assert.deepEqual(lines(b, rows, 'b22'), [[0, false, null, null], [-1234, true, null, "Alice's share"]]);
   assert.deepEqual(lines(b, rows, 'b22'), lines(b, rows, 'b23'), 'tagged in another case, split as G split its twin');
+  for (const [id, amount, category] of [['b24', -6000, 'Dining out'], ['b25', -7000, 'Dining out'], ['b26', -8000, null]]) {
+    assert.deepEqual(lines(b, rows, id), [[0, false, category, null], [amount, true, null, "Alice's share"]], 'split as G would have');
+  }
+  assert.equal(parentOf(rows, 'b27').subtransactions.length, 0, 'a longer tag is another tag');
   assert.ok((await b.rows('IOU Alice')).every((t) => !t.is_parent));
   const fromA = (await b.copies('IOU Alice')).filter((t) => /Woolworths 123/.test(t.notes)).map((t) => [t.amount, b.categoryName(t.category), t.notes]).sort();
   assert.deepEqual(fromA, [[-1333, 'Groceries', 'Alice paid: Woolworths 1234'], [-1333, 'Groceries', 'Alice paid: Woolworths 1235']]);
@@ -931,6 +859,125 @@ test('an IOU account closed or taken off budget is refused by name, and nothing 
     r = await job(['converge', '--check']);
     assert.equal(r.code, 0, r.out);
   }
+});
+
+test('an account of the household\'s own that is closed fails converge by name, and its purchases are still shared', async () => {
+  await headroom(150);
+  let b = await open(A);
+  await b.import('A Credit', [{ date: day(2), amount: -2000, payee_name: 'BUNNINGS 0200', imported_id: 'a60' }]);
+  b = await open(A);
+  await b.batch({ updated: [{ id: parentOf(await b.rows('A Credit'), 'a60').id, category: b.category('Household') }] });
+  const credit = b.id('A Credit');
+  await api.updateAccount(credit, { closed: true });
+  await api.sync();
+  for (const args of [['converge', '--check'], ['converge']]) {
+    const r = await job(args);
+    assert.equal(r.code, 1, r.out);
+    assert.match(r.out, /^FAIL {2}Alice's budget has the account A Credit closed: reopen it in Actual, or correct \.env$/m);
+    assert.doesNotMatch(r.out, /^SET/m);
+  }
+  let r = await job(['mirror']);
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /Alice's budget: split 1 shared purchase the rules left whole/);
+  assert.match(r.out, /Alice's shares in Bob's IOU Alice: 1 added, 0 changed, 0 deleted/);
+  await open(A);
+  await api.updateAccount(credit, { closed: false });
+  await api.sync();
+  r = await job(['converge', '--check']);
+  assert.equal(r.code, 0, r.out);
+});
+
+// The shares stay in the account they were sent to, whatever it is called.
+// An empty one in its place held none, and the mirror then deleted every
+// copy of them from the other budget and called the two agreed.
+test('an IOU account renamed in Actual is given its name back, and no share is lost', async () => {
+  await headroom(150);
+  const before = await ledger();
+  assert.ok(before[1].copies.length > 5 && before[0].balance === -before[1].balance);
+  let b = await open(A);
+  const iou = b.id('IOU Bob');
+  await api.updateAccount(iou, { name: 'Bob and me' });
+  await api.sync();
+  let r = await job(['mirror']);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /^FAIL {2}Alice's budget has no open, on-budget account IOU Bob: make household$/m);
+  r = await job(['converge', '--check']);
+  assert.equal(r.code, 1, r.out);
+  assert.equal(r.out.match(/^FAIL.*$/gm).join(), "FAIL  Alice's budget: the IOU account is named Bob and me, not IOU Bob: make household renames it");
+  r = await job(['converge']);
+  assert.equal(r.code, 0, r.out);
+  assert.equal(r.out.match(/^SET.*$/gm).join(), "SET   Alice's budget: renamed the account Bob and me to IOU Bob");
+  b = await open(A);
+  assert.equal(b.id('IOU Bob'), iou, 'the account itself, and none beside it');
+  r = await job(['mirror']);
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /nothing to copy[\s\S]*nothing to copy/);
+  assert.deepEqual(await ledger(), before);
+});
+
+test('an account made in the name of the renamed one is refused, and nothing is split, copied or deleted', async () => {
+  await headroom(200);
+  const before = await ledger();
+  let b = await open(A);
+  await api.updateAccount(b.id('IOU Bob'), { name: 'Bob and me' });
+  await api.createAccount({ name: 'IOU Bob', offbudget: false }, 0);
+  await b.import('A Everyday', [{ date: day(1), amount: -4000, payee_name: 'COLES 0600', imported_id: 'a61' }]);
+  b = await open(A);
+  await b.batch({ updated: [{ id: parentOf(await b.rows('A Everyday'), 'a61').id, category: b.category('Groceries') }] });
+  await api.sync();
+  const said = /^FAIL {2}Alice's budget holds its shares in the account Bob and me, and IOU Bob is another beside it: close IOU Bob in Actual, and make household gives the other its name$/m;
+  for (const args of [['mirror'], ['mirror', '--dry-run'], ['balance'], ['converge', '--check'], ['converge']]) {
+    const r = await job(args);
+    assert.equal(r.code, 1, r.out);
+    assert.match(r.out, said);
+    assert.doesNotMatch(r.out, /^SET|delete it in Actual/m);
+  }
+  assert.deepEqual(await ledger('Bob and me'), before);
+  b = await open(A);
+  assert.equal(parentOf(await b.rows('A Everyday'), 'a61').subtransactions.length, 0, 'not split into the account that is not the ledger');
+  await api.closeAccount(b.id('IOU Bob'));
+  await api.sync();
+  let r = await job(['converge']);
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /^SET {3}Alice's budget: renamed the account Bob and me to IOU Bob$/m);
+  r = await job(['mirror']);
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /Alice's shares in Bob's IOU Alice: 1 added, 0 changed, 0 deleted/);
+  const [a, bob] = await ledger();
+  assert.deepEqual([a.balance, bob.balance], [before[0].balance + 1600, before[1].balance - 1600]);
+});
+
+test('a partner renamed in .env keeps the ledger, under the new name', async () => {
+  await headroom(200);
+  const before = await ledger();
+  const rob = { HOUSEHOLD_B_NAME: 'Rob' };
+  let r = await job(['mirror'], rob);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /Alice's budget has no open, on-budget account IOU Rob: make household/);
+  r = await job(['converge'], rob);
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /^SET {3}Alice's budget: renamed the account IOU Bob to IOU Rob$/m);
+  assert.match(r.out, /put back the split rule \(S\), which differed in the share's note/);
+  assert.doesNotMatch(r.out, /created/);
+  r = await job(['mirror'], rob);
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /Alice's shares in Rob's IOU Alice: nothing to copy/);
+  assert.match(r.out, new RegExp(`Rob's shares in Alice's IOU Rob: 0 added, ${before[0].copies.length} changed, 0 deleted`), 'their notes alone');
+  assert.deepEqual(await ledger('IOU Rob'), before);
+  // A purchase bought since is shared into the same account.
+  const b = await open(A);
+  await b.import('A Everyday', [{ date: day(1), amount: -2500, payee_name: 'COLES 0601', imported_id: 'a62', category: 'Groceries' }]);
+  await api.sync();
+  r = await job(['mirror'], rob);
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /Alice's shares in Rob's IOU Alice: 1 added, 0 changed, 0 deleted/);
+  const [a, bob] = await ledger('IOU Rob');
+  assert.deepEqual([a.balance, bob.balance], [before[0].balance + 1000, before[1].balance - 1000]);
+  r = await job(['converge']);
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /^SET {3}Alice's budget: renamed the account IOU Rob to IOU Bob$/m);
+  r = await job(['mirror']);
+  assert.equal(r.code, 0, r.out);
 });
 
 test('two budgets of one name are refused by name, and the job opens neither', async () => {

@@ -48,6 +48,12 @@
 #               ask wg-easy's password login, changing nothing, whether a
 #               password Dozzle and Vector can read still opens admin's
 #               account. make smoke runs it too (AGENTS.md §5)
+#   --first-start
+#               have wg-easy make its database where it has none, then empty
+#               the hooks it seeded there. Hooks changed since, and all else,
+#               are left as they are. The stack step runs it before it waits
+#               for each unit to stay up, which wg-easy's does not while those
+#               hooks stand
 #   --renumber  move the tunnel to WG_SUBNET as well
 set -uo pipefail
 
@@ -62,8 +68,9 @@ case "${1:-}" in
   --renumber) RENUMBER=1 ;;
   --check) MODE=check ;;
   --check-password) MODE=password ;;
+  --first-start) MODE=first ;;
   "") ;;
-  *) echo "Usage: $0 [--check | --check-password | --renumber]" >&2; exit 1 ;;
+  *) echo "Usage: $0 [--check | --check-password | --first-start | --renumber]" >&2; exit 1 ;;
 esac
 # Root: wg-easy's container and its volume are root's Podman's.
 require_root
@@ -461,6 +468,14 @@ import sqlite3, sys
 sys.path.insert(0, sys.argv[1])
 import nofollow
 folder, action = sys.argv[2:4]
+# The hooks wg-easy 15.5.0 seeds, as its first start leaves them with
+# DISABLE_IPV6 set, and before that. An older release named wg0 in them.
+IPV4 = ("iptables -t nat -A POSTROUTING -s {{ipv4Cidr}} -o {{device}} -j MASQUERADE;"
+        " iptables -A INPUT -p udp -m udp --dport {{port}} -j ACCEPT;"
+        " iptables -A FORWARD -i {{interface}} -j ACCEPT; iptables -A FORWARD -o {{interface}} -j ACCEPT;")
+BOTH = IPV4 + " " + IPV4.replace("iptables", "ip6tables").replace("ipv4Cidr", "ipv6Cidr")
+SEEDED = [["", up, "", up.replace(" -A ", " -D ")] for up in (IPV4, BOTH)]
+STEP = "select setup_step from general_table"
 try:
     con = nofollow.sqlite(folder, "wg-easy.db", mode="rw" if action == "settle" else "ro")
     with con:
@@ -468,11 +483,17 @@ try:
             con.execute("update hooks_table set pre_up = ?, post_up = ?, pre_down = ?, post_down = ? where id = ?",
                         ("", "", "", "", "wg0"))
             con.execute("update interfaces_table set routing_table = ? where name = ?", ("off", "wg0"))
+        elif action == "made":
+            # The last thing a first start writes of what INIT_* gives.
+            sys.exit(0 if con.execute(STEP).fetchone() == (0,) else 1)
         else:
-            hooks = con.execute("select pre_up || post_up || pre_down || post_down from hooks_table where id = ?",
+            hooks = con.execute("select pre_up, post_up, pre_down, post_down from hooks_table where id = ?",
                                 ("wg0",)).fetchone()
+            hooks = [(h or "").replace("wg0", "{{interface}}") for h in hooks or ()]
             table = con.execute("select routing_table from interfaces_table where name = ?", ("wg0",)).fetchone()
-            print("yes" if hooks and (hooks[0] or "").strip() else "no", "".join(str(table[0] if table else "").split()) or "none")
+            print("empty" if not "".join(hooks).strip() else "changed" if hooks not in SEEDED else
+                  "seeded" if con.execute(STEP).fetchone() == (0,) else "begun",
+                  "".join(str(table[0] if table else "").split()) or "none")
 except (OSError, sqlite3.Error) as exc:
     sys.exit("could not %s wg-easy's database in %s/wg-easy.db: %s" % (action, folder, getattr(exc, "strerror", None) or exc))
 SETTLE
@@ -483,17 +504,55 @@ settle() {
   [[ -e "${folder}/wg-easy.db" || -L "${folder}/wg-easy.db" ]] || return 0
   state="$(python3 -I -B -c "${SETTLE_PY}" "${ROOT}/../tools" "${folder}" read)" || return 1
   read -r hooks table <<<"${state}"
-  [[ "${hooks}" == no && "${table}" == off ]] && return 0
+  [[ "${hooks}" == empty && "${table}" == off ]] && return 0
+  if [[ "${MODE}" == first && ${MADE} -eq 0 ]]; then
+    [[ "${hooks}" == seeded ]] || return 0
+    in_place || return 1
+  fi
   systemctl stop gw-wg-easy.service || { echo "could not stop gw-wg-easy to settle its database" >&2; return 1; }
   if ! python3 -I -B -c "${SETTLE_PY}" "${ROOT}/../tools" "${folder}" settle; then
     systemctl start gw-wg-easy.service
     return 1
   fi
   systemctl start gw-wg-easy.service || { echo "could not start gw-wg-easy" >&2; return 1; }
-  [[ "${hooks}" == yes ]] && echo "hooks emptied, so wg-quick runs no iptables: the firewall masquerades peers"
+  [[ "${hooks}" != empty ]] && echo "hooks emptied, so wg-quick runs no iptables: the firewall masquerades peers"
   [[ "${table}" != off ]] && echo "routing table set to off, was ${table}, so wg0 takes none of this host's own traffic"
   return 0
 }
+# Its unit where systemd reads it, which on a first install up has yet to put
+# there, with every other. None is started or restarted for it. In a clean
+# environment, as in restore.sh, since load_env has exported .env.
+in_place() { env -i PATH="${PATH}" HOME="${HOME}" "${ROOT}/../tools/stack.sh" "${ROOT}" install; }
+# wg-easy's first start on a new volume, which makes the database, gives it
+# what INIT_* says and only then runs wg-quick up. Stopped sooner, it would
+# give the rest at its next start and refuse the admin it had made.
+# One it was still making when an earlier run was stopped is waited for too.
+MADE=0
+first_start() {
+  local folder state _
+  folder="$(volume_path gw_wg_easy)" || return 1
+  if [[ -e "${folder}/wg-easy.db" || -L "${folder}/wg-easy.db" ]]; then
+    state="$(python3 -I -B -c "${SETTLE_PY}" "${ROOT}/../tools" "${folder}" read 2>/dev/null)"
+    [[ "${state%% *}" != @(empty|changed|seeded) ]] || return 0
+  else
+    MADE=1
+  fi
+  echo "wg-easy starts once to make its database, which can take a few minutes"
+  in_place && systemctl start gw-wg-easy.service || return 1
+  for _ in $(seq 1 90); do
+    python3 -I -B -c "${SETTLE_PY}" "${ROOT}/../tools" "${folder}" made 2>/dev/null && return 0
+    sleep 2
+  done
+  echo "wg-easy has not made its database in 3 minutes: sudo journalctl CONTAINER_NAME=gw-wg-easy -n 100 shows its log" >&2
+  return 1
+}
+if [[ "${MODE}" == first ]]; then
+  if ! first_start || ! settle; then
+    echo "So wg-easy may not stay up: the hooks it seeds run iptables, which the Pi's kernel lacks, until sudo ./scripts/wg-easy-config.sh empties them." >&2
+    exit 1
+  fi
+  exit 0
+fi
 settle || exit 1
 
 db_rc=0

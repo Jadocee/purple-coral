@@ -24,18 +24,25 @@ table inet gateway {
   # and the gw-* containers are masqueraded, so the standby cannot tell them
   # from the Pi. These keep its SSH to the Pi itself (ssh -J), at its own
   # address and at DNS_VIP while it holds that, and its AdGuard API, HTTPS on
-  # 3443, to gw_dns (the sync, AdGuard and Unbound), which is what its own
-  # rules assume. Its plain-HTTP port gets nothing from here at all, so a sync
-  # pointed back at http:// stops at this Pi before the password leaves it.
+  # 3443, to the sync, which is what its own rules assume. The sync is the one
+  # container on gw_dns with an address from the range Podman gives them out of
+  # (scripts/host-prep.sh): AdGuard's and Unbound's are fixed below it, and a
+  # container without NET_RAW wears no other. The accept is above the drops of
+  # every private address that gateway.nft holds gw_dns to. Its plain-HTTP
+  # port gets nothing from here at all, so a sync pointed back at http:// stops
+  # at this Pi before the password leaves it.
   chain standby_forward {
     ip daddr ${STANDBY_LAN_IP} tcp dport 22 drop comment "reach the standby's SSH from the Pi itself, not through it"
     ip daddr ${DNS_VIP} tcp dport 22 drop comment "nor the standby's SSH while it holds DNS_VIP"
     ip daddr ${STANDBY_LAN_IP} tcp dport 3000 drop comment "the standby's AdGuard API is HTTPS on 3443, so nothing forwarded speaks plain HTTP to it"
-    ip daddr ${STANDBY_LAN_IP} tcp dport 3443 iifname != "gw-dns" drop comment "only gw_dns (the sync, AdGuard and Unbound) reaches the standby's AdGuard API"
+    iifname "gw-dns" oifname "${LAN_IF}" ip saddr 172.28.1.128/25 ip daddr ${STANDBY_LAN_IP} tcp dport 3443 accept comment "the sync pushes to the standby's AdGuard API"
+    ip daddr ${STANDBY_LAN_IP} tcp dport 3443 drop comment "and nothing else reaches it"
     # Post-DNAT, so these match the ports Traefik publishes one to one. The
     # input chain keeps the standby off wg-easy directly. Without these it
     # would reach the same login through Traefik's lan-only routes.
     ip saddr ${STANDBY_LAN_IP} ip daddr @docker_nets tcp dport { 80, 443 } drop comment "the standby reaches nothing behind Traefik"
     ip saddr ${STANDBY_LAN_IP} ip daddr @docker_nets udp dport 443 drop
+    # A LAN address, which the forward chain lets into the DMZ to administer it.
+    ip saddr ${STANDBY_LAN_IP} oifname "${DMZ_IF}" drop comment "nor any DMZ host"
   }
 }

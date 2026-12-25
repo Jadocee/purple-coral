@@ -1,38 +1,15 @@
 # shellcheck shell=bash
 # Shared helpers for the host-side scripts. Sourced, never executed.
 
-# Debian gives /usr/sbin, where nft is, to root's PATH alone, in a login and
-# in a command ssh runs alike. Steps run as root find it through sudo's
-# secure_path, and the operator's checks find it here.
-case ":${PATH}:" in *:/usr/sbin:*) ;; *) PATH="${PATH}:/usr/sbin" ;; esac
-
-# .env is a Compose env file, not a shell script. Sourcing it would execute
-# anything it contains and expand a doubled '$$' into a process ID, so every
-# script parses it literally through here. The gateway's scripts/lib.sh
-# carries the same function without the test for '=', so it still exports a
-# bare NAME line as NAME=NAME.
-load_env() {
-  local file="${1:?load_env needs a path}" line key value
-  [[ -f "${file}" ]] || { echo "Missing ${file}: copy .env.example" >&2; exit 1; }
-  while IFS= read -r line || [[ -n "${line}" ]]; do
-    [[ "${line}" =~ ^[[:space:]]*(#|$) ]] && continue
-    [[ "${line}" == *=* ]] || continue
-    key="${line%%=*}"
-    value="${line#*=}"
-    [[ "${key}" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || continue
-    export "${key}=${value}"
-  done < "${file}"
-}
-
 # The stacks run under root's Podman, each service a unit Quadlet makes from
 # the one tools/quadlet.py renders, its environment kept apart
 # (../tools/podman.sh). config-render's output, under CONFIG_ROOT/rendered,
 # is read by each reader as it starts, so a reader started before its
 # render last changed is restarted at the next up (STACK_RENDERED).
 # shellcheck disable=SC2034  # read by ../tools/podman.sh
-STACK_PROJECT=media STACK_ROOTLESS=0 STACK_ENV_DIR=/etc/selfhost-media/env STACK_RENDERED=1
-# shellcheck source=../../tools/podman.sh
-source "${ROOT}/../tools/podman.sh" 2>/dev/null || {
+STACK_PROJECT=media STACK_ROOTLESS=0 STACK_ENV_DIR=/etc/selfhost-media/env STACK_RENDERED=1 STACK_STATIC=1
+# shellcheck source=../../tools/host-lib.sh
+source "${ROOT}/../tools/host-lib.sh" 2>/dev/null || {
   echo "tools/ is not checked out beside this directory, and the stacks run through it:" >&2
   echo "  git -C ${ROOT}/.. sparse-checkout add tools" >&2
   exit 1
@@ -50,39 +27,17 @@ render_trees() {
 # The values render.sh writes into table inet media as they stand, and nft -c
 # takes a port range or a second address where one belongs: a wider kill
 # switch, another host admitted to every published port and to SSH. Their
-# rules live here alone, so validate.sh, which fails each line printed, and
-# firewall.sh, which refuses to render while there is one, cannot drift
-# apart. Reads the environment load_env exported. Prints nothing when all
-# five hold.
+# rules are in ../tools/vmfirewall.py and here, so validate.sh, which fails
+# each line printed, and firewall.sh, which refuses to render while there is
+# one, cannot drift apart. Reads the environment load_env exported. Prints
+# nothing when all five hold.
 firewall_values() {
-  python3 - <<'FWPY'
-import ipaddress, os, re
-env, out = os.environ, []
-container_range = ipaddress.ip_network("172.30.0.0/16")
-def address(name, value, shown):
-    try:
-        a = ipaddress.IPv4Address(value)
-    except ValueError:
-        out.append(f"{shown} is not an IPv4 address")
-        return
-    if a in container_range:
-        out.append(f"{name} {a} is inside 172.30.0.0/16, the stack's container networks")
-    if not a.is_private:
-        out.append(f"{name} {a} is not a private address")
-    elif a.is_unspecified or a.is_loopback or a.is_link_local or a.is_reserved:
-        out.append(f"{name} {a} is not a LAN host's address: it is unspecified, loopback, link-local or reserved")
-if not re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", env.get("LAN_IF", "")):
-    out.append(f"LAN_IF={env.get('LAN_IF', '')!r} is not an interface name")
-address("PI_LAN_IP", env.get("PI_LAN_IP", ""), f"PI_LAN_IP={env.get('PI_LAN_IP', '')!r}")
-for s in env.get("DNS_SERVERS", "").split(","):
-    address("DNS_SERVERS", s.strip(), f"DNS_SERVERS entry {s!r}")
-try:
-    admin = ipaddress.IPv4Network(env.get("ADMIN_SUBNET", ""), strict=True)
-    if admin.prefixlen < 24:
-        out.append(f"ADMIN_SUBNET {admin} is wider than a /24: SSH would be open to most of the LAN")
-except ValueError:
-    out.append(f"ADMIN_SUBNET={env.get('ADMIN_SUBNET', '')!r} is not an IPv4 network with its host bits clear")
-port = env.get("VPN_ENDPOINT_PORT", "")
+  STACK_TOOLS="${STACK_TOOLS}" python3 -I -B - <<'FWPY'
+import os, re, sys
+sys.path.insert(0, os.environ["STACK_TOOLS"])
+from vmfirewall import values
+out = values(os.environ, "172.30.0.0/16")
+port = os.environ.get("VPN_ENDPOINT_PORT", "")
 if not re.fullmatch(r"[1-9][0-9]{0,4}", port) or int(port) > 65535:
     out.append(f"VPN_ENDPOINT_PORT={port!r} is not a port")
 elif port in ("53", "853"):
@@ -102,109 +57,11 @@ FWPY
 # no accept at all. Reads the environment load_env exported, once
 # firewall_values passed. Prints the reason and fails on a value it cannot use.
 proxmox_firewall() {
-  python3 - <<'PVEFW'
-import ipaddress, os, sys
-env = os.environ
-try:
-    vm = ipaddress.IPv4Address(env.get("VM_MEDIA_HOST", ""))
-    pi = ipaddress.IPv4Address(env.get("PI_LAN_IP", ""))
-    admin = ipaddress.IPv4Network(env.get("ADMIN_SUBNET", ""), strict=True)
-    resolvers = [ipaddress.IPv4Address(s.strip()) for s in env.get("DNS_SERVERS", "").split(",") if s.strip()]
-except ValueError as e:
-    sys.exit(f"cannot render Proxmox's firewall for this VM: {e}")
-if not resolvers:
-    sys.exit("cannot render Proxmox's firewall for this VM: DNS_SERVERS is empty")
-reserved = [ipaddress.ip_network(n) for n in ("0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8",
-            "169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16", "224.0.0.0/4", "240.0.0.0/4")]
-public = [ipaddress.ip_network("0.0.0.0/0")]
-for r in reserved:
-    public = [p for n in public
-              for p in (n.address_exclude(r) if r.subnet_of(n) else () if n.subnet_of(r) else (n,))]
-public = sorted(ipaddress.collapse_addresses(public))
-dns = ",".join(map(str, resolvers))
-lines = ["[OPTIONS]", "enable: 1", "dhcp: 0", "ipfilter: 1", "macfilter: 1", "ndp: 0", "radv: 0",
-         "policy_in: DROP", "policy_out: DROP", "log_level_in: nolog", "log_level_out: info",
-         "", "[IPSET ipfilter-net0]", str(vm),
-         "", "[RULES]",
-         f"IN ACCEPT -source {pi} # the Pi: Traefik, Uptime Kuma, Dozzle and SSH",
-         f"IN ACCEPT -source {admin} -p tcp -dport 22 # SSH from the admin range",
-         f"IN ACCEPT -source {admin} -p icmp # ping from the admin range",
-         f"OUT ACCEPT -dest {dns} -p udp -dport 53 # DNS",
-         f"OUT ACCEPT -dest {dns} -p tcp -dport 53 # DNS",
-         f"OUT ACCEPT -dest {pi} -p tcp -dport 443 # Authentik through Traefik",
-         f"OUT ACCEPT -dest {pi} -p tcp -dport 3128 # Squid, which refuses every destination at home"]
-chunks = [public[i:i + 10] for i in range(0, len(public), 10)]
-for n, chunk in enumerate(chunks, 1):
-    lines.append(f"OUT ACCEPT -dest {','.join(map(str, chunk))} # the internet, {n} of {len(chunks)}")
-lines += ["IN DROP # everything else, whatever policy_in says",
-          "OUT DROP -log info # everything else, whatever policy_out says"]
-print("\n".join(lines))
-PVEFW
-}
-
-require_root() {
-  [[ $EUID -eq 0 ]] || { echo "Run as root." >&2; exit 1; }
-}
-
-# A finished archive's name, as backup.sh writes it: never a .partial, a
-# staging directory or a file of the operator's. A find -name pattern.
-# shellcheck disable=SC2034  # read by backup.sh and backup-push.sh
-MEDIA_ARCHIVE='media-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9].tar.gz'
-
-# restore.sh writes this when it moves CONFIG_ROOT aside and removes it once
-# the stack is back, its databases loaded. In between, the tree is half a
-# restore, and its archive would become the newest and, night by night,
-# prune the good ones, so backup.sh refuses while it stands and smoke.sh
-# names it. A restore that failed leaves it, and running it again finishes.
-# shellcheck disable=SC2034  # read by backup.sh, restore.sh and smoke.sh
-MEDIA_RESTORE_STATE=/var/lib/selfhost-media/restore-unfinished
-
-# Refuses a BACKUP_DEST whose filesystem /etc/fstab mounts and is not mounted
-# now. Its disk missing at boot, nofail leaves the empty directory beneath it,
-# on the VM's own disk: the timer's archives would fill that disk, and a drill
-# or a restore would find none there (docs/decisions.md).
-require_backup_dest() {
-  local target
-  while read -r target; do
-    [[ "${target}" == /* && "${target}" != / && "${BACKUP_DEST%/}/" == "${target%/}/"* ]] || continue
-    mountpoint -q "${target}" ||
-      { echo "${target}, where /etc/fstab mounts BACKUP_DEST's filesystem, is not mounted. Nothing was done: make storage mounts it." >&2; exit 1; }
-  done < <(findmnt -s -n -l -o TARGET 2>/dev/null)
-  return 0
-}
-
-# One backup, drill or restore at a time, and what a run killed outright left
-# in BACKUP_DEST removed once the lock is held. Each makes its working files
-# there, a backup its .staging-* and media-*.tar.gz.partial and a drill or a
-# restore its .unpack-*, and removes them in an EXIT trap, which a run ended
-# by SIGKILL or a power cut never reaches. The lock is held while any process
-# that inherited it runs, a tar outliving its killed script included, so a
-# file found while holding it is no live run's. Under /run, at 0700, where
-# only root can make anything: an account that could open the file could
-# hold the lock. Waits up to $1 minutes for the run that holds it. 0 refuses
-# at once.
-backup_lock() {
-  local minutes="$1" dir=/run/selfhost-media f why
-  local -a left
-  install -d -m 0700 "${dir}" 2>/dev/null ||
-    { echo "Cannot create ${dir} for the lock a backup, a drill and a restore share. Nothing was written." >&2; exit 1; }
-  exec 8>"${dir}/backup.lock"
-  if ! flock -n 8; then
-    (( minutes > 0 )) ||
-      { echo "A backup, a drill or another restore holds ${dir}/backup.lock. Try again once it has finished." >&2; exit 1; }
-    echo "A backup, a drill or a restore holds ${dir}/backup.lock. Waiting up to ${minutes} minutes for it to finish."
-    flock -w $(( minutes * 60 )) 8 ||
-      { echo "${dir}/backup.lock is still held after ${minutes} minutes. Nothing was written." >&2; exit 1; }
-  fi
-  [[ -d "${BACKUP_DEST}" ]] || return 0
-  mapfile -d '' -t left < <(find "${BACKUP_DEST}" -mindepth 1 -maxdepth 1 \
-    \( -name '.staging-*' -o -name 'media-*.tar.gz.partial' -o -name '.unpack-*' \) -printf '%f\0')
-  for f in "${left[@]}"; do
-    why="left by a run killed outright"
-    [[ ! -L "${BACKUP_DEST}/${f}" ]] || why="a link, removed as one: no run makes a link there"
-    rm -rf -- "${BACKUP_DEST:?}/${f}"
-    echo "swept ${f}, ${why}"
-  done
+  STACK_TOOLS="${STACK_TOOLS}" python3 -I -B -c '
+import os, sys
+sys.path.insert(0, os.environ["STACK_TOOLS"])
+from vmfirewall import proxmox
+print(proxmox(os.environ, "VM_MEDIA_HOST", "# the Pi: Traefik, Uptime Kuma, Dozzle and SSH", "Authentik through Traefik"))'
 }
 
 # The declared networks: name | subnet | dynamic range | internal | bridge.
@@ -287,11 +144,16 @@ media_dirs() {
   done
 }
 
-# Whether a Compose profile is in COMPOSE_PROFILES, as Compose would read it.
-# validate.sh allows the variable to be absent, which means none.
-profile_on() {
-  local enabled="${COMPOSE_PROFILES:-}"
-  [[ ",${enabled// /}," == *",${1:?},"* ]]
+# The keys Janitorr's configuration needs and .env does not hold yet, one a
+# line: the jellyfin and firstrun steps make them, after the stack step.
+janitorr_waits() {
+  local k
+  profile_on janitorr || return 0
+  for k in JELLYFIN_API_KEY SEERR_API_KEY JELLYSTAT_API_KEY; do
+    [[ "${k}" != SEERR_API_KEY ]] || profile_on requests || continue
+    [[ "${k}" != JELLYSTAT_API_KEY ]] || profile_on stats || continue
+    [[ -n "${!k:-}" ]] || echo "${k}"
+  done
 }
 
 # Jellyfin back from a restart: its healthcheck passing, within five minutes.
@@ -478,4 +340,18 @@ PY
   fi
   rm -rf "${tmp}"
   return 1
+}
+
+# Homarr, qui, autobrr, Aurral and Audiobookshelf each hand their first
+# account to whoever claims it on a database without one, so setup's stack
+# step and a restore make each before its unit starts it. One whose account
+# could not be made is added to the caller's 'without', to be left out of the
+# up that follows, or as it is where it runs, and so costs itself alone.
+# Each script is run by the words given.
+first_accounts() {
+  "$@" "${ROOT}/scripts/homarr.sh" --bootstrap || without+=(media-homarr)
+  "$@" "${ROOT}/scripts/qui-account.sh" || without+=(media-qui)
+  "$@" "${ROOT}/scripts/autobrr-account.sh" || without+=(media-autobrr)
+  "$@" "${ROOT}/scripts/aurral.sh" --onboard || without+=(media-aurral)
+  "$@" "${ROOT}/scripts/audiobookshelf.sh" --init || without+=(media-audiobookshelf)
 }

@@ -1,11 +1,10 @@
 // balance: who owes whom, read from both IOU accounts, and whether the two
-// agree. The only command whose output carries an amount: a person runs it
-// to read one.
+// agree. Its answer carries the amount, which a person runs it to read.
 
 import * as log from './log.js';
 import { iouName } from './config.js';
+import { today } from './day.js';
 import { compare, readIou } from './ledger.js';
-import { today } from './config.js';
 import { GRACE_DAYS, MATCH_DAYS, openIou, recentFrom } from './mirror.js';
 
 const money = (cents) => (Math.abs(cents) / 100).toFixed(2);

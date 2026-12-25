@@ -32,3 +32,13 @@ has not read an image here, as the account `renovate`, through this VM's
 firewall, with its databases on this disk. The first `make scan` after an
 install is worth reading whole: its time, its disk's peak and the memory
 graph in Proxmox (docs/01-proxmox.md, section 2).
+
+### 4. `smoke.sh`'s IPv6 check has not run on a host with IPv6
+
+The test kernels had no IPv6, so its ping of `ff02::1` ran against
+stand-ins for `ip` and `ping`. `validate.sh` walks the lines of table inet
+renovate that let an answer through, which are the apps VM's (the estate's
+docs/decisions.md, A VM's own firewall lets its IPv6 check fail). No kernel
+has yet passed an answer through this table. `sudo make smoke` on the VM
+with its firewall off in Proxmox settles it: the check must name each LAN
+host that answers.

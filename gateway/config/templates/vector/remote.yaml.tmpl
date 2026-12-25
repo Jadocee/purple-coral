@@ -15,9 +15,12 @@
 # Authentik invitation travels as ?itoken=, a sign-in returns through ?code=
 # and ?state=, Actual's ends at /openid-cb?token=<session token>, and Wallos
 # signs out with ?id_token_hint=<ID token>, a JWT naming the user, so any
-# name holding token is blanked, not only one ending in it. Traefik writes
-# JSON whose '&' is \u0026, because logrus escapes HTML by default (v1.9.4
-# json_formatter.go L119), so that is a separator too.
+# name holding token is blanked, not only one ending in it. ntfy's web app
+# follows a topic with its token in ?auth=. The route it takes writes no access
+# log, but ntfy writes the address in its own when a WebSocket ends in error,
+# and it reads ?authorization= alike. Traefik writes JSON whose '&' is \u0026,
+# because logrus escapes HTML by default (v1.9.4 json_formatter.go L119), so
+# that is a separator too.
 # Ghostfolio's sign-in ended at /<language>/auth/<session token> before
 # 3.104.0, a JWT it honours for 180 days, in the path rather than the query,
 # and would again on a release taken back. A JWT opens with eyJ, the encoding
@@ -26,7 +29,14 @@
 # URL asked for>, its query whole (redirect_to_start in
 # src/outpost/proxy/application/handlers/mod.rs at 2026.11.1), so rd is
 # blanked as well: a search typed signed out would leave the house in it. The
-# OAuth state that follows carries the same URL, and state is blanked already.
+# OAuth state that follows carries the same URL, and state is blanked already,
+# and so does the sign-in page's next=, which holds the authorize address with
+# that state in it.
+# Each of Authentik's flow pages hands its own query to the API whole, as
+# /api/v3/flows/executor/<flow>/?query=<the query, percent-encoded>, so an
+# invitation is query=itoken%3D… there and a recovery link query=flow_token%3D…,
+# under no name above. Traefik logs each, and Authentik again. query is a
+# search's own name elsewhere, so it is blanked on those lines alone.
 # A Subsonic client signs each call to Aurral's /rest/ with p=, the password
 # in the clear or as enc:<its hex>, or with t=, the MD5 of the password and the
 # salt in s=, which a guess can be tested against offline (getParameter and
@@ -40,10 +50,15 @@ transforms:
       - container_stream
     source: |
       if is_string(.message) {
-        .message = replace_with(string!(.message), r'(?i)(?P<name>(?:[?&]|\\u0026)(?:[a-z0-9_.-]*token[a-z0-9_.-]*|api_?key|code|state|rd|password|secret)=)[^&#\s"\\]*') -> |m| {
+        .message = replace_with(string!(.message), r'(?i)(?P<name>(?:[?&]|\\u0026)(?:[a-z0-9_.-]*token[a-z0-9_.-]*|api_?key|code|state|rd|next|password|secret|auth|authorization)=)[^&#\s"\\]*') -> |m| {
           string!(m.name) + "REDACTED"
         }
         .message = replace(.message, r'/auth/eyJ[A-Za-z0-9_.-]*', "/auth/REDACTED")
+        if contains(.message, "/flows/executor/") {
+          .message = replace_with(.message, r'(?P<name>(?:[?&]|\\u0026)query=)[^&#\s"\\]*') -> |m| {
+            string!(m.name) + "REDACTED"
+          }
+        }
         if contains(.message, "/rest/") {
           .message = replace_with(.message, r'(?P<name>(?:[?&]|\\u0026)[pt]=)[^&#\s"\\]*') -> |m| {
             string!(m.name) + "REDACTED"

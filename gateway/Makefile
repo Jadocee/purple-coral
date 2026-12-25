@@ -3,11 +3,11 @@ SHELL := /bin/bash
 # them, which asks for sudo itself (../tools/stack.sh).
 STACK := ../tools/stack.sh .
 
-.PHONY: help setup packages reload validate up down stop start purge reinstall restart render logs ps pull update backup restore drill \
+.PHONY: help setup packages reload validate up down stop start purge reinstall restart render logs ps pull build update backup restore drill try \
         backup-push backup-verify check-tags cache-report schedule adguard adguard-filters vacuum-report smoke client-env \
         inventory inventory-baseline wan vm-env \
-        ban unban decisions crowdsec crowdsec-enrol dmz bouncer clean invite authentik-password wg-easy-totp monitors \
-        failover handover reclaim failover-status standby-sync geo secret-files pg-upgrade renovate-key nametag nutrition wake proxmox-host proxmox-vm ntfy registry \
+        ban unban decisions crowdsec crowdsec-enrol dmz bouncer clean invite authentik-password wg-easy-totp dozzle-pair monitors \
+        failover handover reclaim failover-status standby-sync geo secret-files pg-upgrade renovate-key nametag nutrition places wake proxmox-host proxmox-vm ntfy registry age-key \
         email aliases alias alias-burn test-mail
 
 help:
@@ -16,13 +16,13 @@ help:
 setup: ## Install or resume the whole gateway (scripts/setup.sh --list for steps)
 	@./scripts/setup.sh
 
-packages: ## Podman and Debian's other packages at their floors, and age built at its pin
+packages: ## Podman and Debian's other packages at their floors, and age and age-keygen built at their pin
 	@./scripts/setup.sh --only packages
 
 # setup.sh's own order with the install-only steps left out, so the order stays
 # in one place. RENUMBER=1 also moves wg-easy's peers to WG_SUBNET, which breaks
 # every configuration they imported.
-reload: ## Apply a changed .env to the running gateway: containers, wg-easy, firewall, host units
+reload: ## Apply a changed .env or a new checkout to the running gateway: containers, wg-easy, firewall, host units
 	@./scripts/setup.sh --reload $(if $(filter 1,$(RENUMBER)),--renumber)
 
 validate: ## Pre-flight checks: variables, rendering, the stacks, nftables, invariants
@@ -142,6 +142,9 @@ ntfy: ## The Pi's ntfy: its passwords where .env holds none, and ALERT_URL and H
 registry: ## GHCR_USER and GHCR_TOKEN asked for and checked with GitHub, or kept unless the token has changed. None is needed while the packages are public
 	@./scripts/setup.sh --only registry
 
+age-key: ## BACKUP_AGE_RECIPIENT, which the backups are encrypted to, asked for or its key pair made and the private half shown once. Nothing while .env holds one
+	@./scripts/age-key.sh
+
 # The email aliases on Cloudflare Email Routing (../tools/email-aliases.py).
 # NAME and NOTE are read from the command line alone, so a NAME the login
 # shell exports is never taken for an alias. Each reaches the tool as typed:
@@ -174,6 +177,9 @@ nametag: ## Nametag's client and monitor: add circle to PERSONAL_PROFILES and re
 nutrition: ## openNutrition's monitor: add nutrition to PERSONAL_PROFILES and reload (OFF=1 takes it out)
 	@./scripts/personal-profile.sh nutrition $(if $(filter 1,$(OFF)),--off)
 
+places: ## Dawarich's client and monitor: add places to PERSONAL_PROFILES and reload, which derives its secret (OFF=1 takes places out)
+	@./scripts/personal-profile.sh places $(if $(filter 1,$(OFF)),--off)
+
 check-tags: ## Report which pinned images have moved on upstream
 	@./scripts/check-tags.sh
 
@@ -197,7 +203,7 @@ update: pull build ## Pull and build, then apply newer images and prune, DNS mov
 backup: ## Snapshot volumes, Postgres and a checksummed manifest
 	@sudo ./scripts/backup.sh
 
-backup-push: ## Copy the newest backup off the device, encrypted (needs BACKUP_OFFBOX_REMOTE)
+backup-push: ## Copy each new backup off the device, encrypted (needs BACKUP_OFFBOX_REMOTE)
 	@sudo ./scripts/backup-push.sh
 
 backup-verify: ## Read the newest off-box copy back and check it is what left

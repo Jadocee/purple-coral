@@ -82,14 +82,15 @@ export async function startServer(prefix, { dataDir } = {}) {
       '-p', '127.0.0.1::5006', IMAGE);
     const port = engine('port', name, '5006/tcp').split('\n')[0].split(':').pop();
     const url = `http://127.0.0.1:${port}`;
-    const deadline = Date.now() + 60_000;
+    // A busy machine has taken more than a minute.
+    const deadline = Date.now() + 180_000;
     for (;;) {
       try {
         if ((await json(`${url}/health`)).status === 'UP') break;
       } catch {
         // Not listening yet.
       }
-      if (Date.now() > deadline) throw new Error(`${name} did not report UP within a minute`);
+      if (Date.now() > deadline) throw new Error(`${name} did not report UP within three minutes`);
       await sleep(500);
     }
     const body = await json(`${url}/account/bootstrap`, {

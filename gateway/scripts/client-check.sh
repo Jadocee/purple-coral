@@ -11,9 +11,10 @@
 # where the run proving chain-admin refuses the LAN is made: paste what make
 # client-env prints on the Pi into that client's shell instead. A WireGuard
 # peer reaches no sshd at all, so a run from one takes the pasted values too,
-# and so does a run from the IoT network (docs/09-iot.md), where this checks
-# the segment instead: its lease, its resolver and AdGuard, and that nothing on
-# the Pi, the router or Proxmox but DNS answers it.
+# and so does a run from the IoT network (docs/09-iot.md) or the work network
+# (docs/10-work-devices.md), where this checks the segment instead: its lease,
+# its resolver and AdGuard, and that nothing on the Pi, the router or Proxmox
+# but DNS answers it.
 #
 # Why a second script exists at all: the Pi is not the LAN's default gateway
 # and cannot observe LAN traffic, so "is this device using AdGuard" is a
@@ -43,7 +44,7 @@ for arg in "$@"; do
   case "${arg}" in
     --strict) STRICT=1 ;;
     --print-env) MODE=print-env ;;
-    -h|--help) sed -n '2,34p' "$0" | sed 's/^# *//'; exit 0 ;;
+    -h|--help) sed -n '2,35p' "$0" | sed 's/^# *//'; exit 0 ;;
     *) echo "Unknown argument: ${arg}" >&2; exit 1 ;;
   esac
 done
@@ -54,7 +55,7 @@ done
 # failover pair is empty while failover is off, and WG_ADMIN_SUBNET while no
 # peer administers. Each is exported empty then.
 CLIENT_VARS=(DOMAIN PI_LAN_IP LAN_SUBNET ROUTER_IP ADMIN_SUBNET WG_SUBNET)
-OPTIONAL_VARS=(DNS_VIP STANDBY_LAN_IP WG_ADMIN_SUBNET IOT_SUBNET PROXMOX_HOST)
+OPTIONAL_VARS=(DNS_VIP STANDBY_LAN_IP WG_ADMIN_SUBNET IOT_SUBNET WORK_SUBNET PROXMOX_HOST)
 
 if [[ "${MODE}" == print-env ]]; then
   ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -252,15 +253,20 @@ note "this client is ${link}: a wireless run tests the access point's bridging, 
 
 on_lan=0
 [[ -n "${MYIP}" ]] && in_cidr "${MYIP}" "${LAN_SUBNET}" && on_lan=1
-# The IoT network the router routes (docs/09-iot.md). From there the LAN's
+# The networks the router routes beside the LAN. From one of them the LAN's
 # questions change: the router's leg in the segment is the gateway and hands
 # out the lease, the Pi is never one hop away, and what must be shown is that
 # nothing but DNS answers.
-on_iot=0
-if [[ ${on_lan} -eq 0 && -n "${MYIP}" && -n "${IOT_SUBNET:-}" ]] && in_cidr "${MYIP}" "${IOT_SUBNET}"; then
-  on_iot=1
-  note "this client is on the IoT network ${IOT_SUBNET}: the segment's checks run in place of the LAN's"
+segment="" segment_net="" segment_doc=""
+if [[ ${on_lan} -eq 1 || -z "${MYIP}" ]]; then
+  :
+elif in_cidr "${MYIP}" "${IOT_SUBNET:-none}"; then
+  segment="the IoT network" segment_net="${IOT_SUBNET}" segment_doc=docs/09-iot.md
+elif in_cidr "${MYIP}" "${WORK_SUBNET:-none}"; then
+  segment="the work network" segment_net="${WORK_SUBNET}" segment_doc=docs/10-work-devices.md
 fi
+[[ -z "${segment}" ]] ||
+  note "this client is on ${segment} ${segment_net}: the segment's checks run in place of the LAN's"
 
 # ---------------------------------------------------------------------------
 # 1. Membership. A device behind a Wi-Fi box that is still routing sits in the
@@ -272,18 +278,18 @@ if [[ -z "${MYIP}" || -z "${GATEWAY}" ]]; then
 else
   if [[ ${on_lan} -eq 1 ]]; then
     pass "this client holds a ${LAN_SUBNET} address: ${MYIP}"
-  elif [[ ${on_iot} -eq 1 ]]; then
-    pass "this client holds an IoT network address: ${MYIP}, inside ${IOT_SUBNET}"
+  elif [[ -n "${segment}" ]]; then
+    pass "this client holds an address of ${segment}: ${MYIP}, inside ${segment_net}"
   else
     bad "this client is ${MYIP}, outside ${LAN_SUBNET}: behind a box still NATting (docs/06 §3),"
     printf '      or on a routed segment or the VPN. This script is for %s members. Behind NAT,\n' "${LAN_SUBNET}"
     printf '      AdGuard, Traefik and CrowdSec all see the box, not this device.\n'
   fi
-  if [[ ${on_iot} -eq 1 ]]; then
-    if in_cidr "${GATEWAY}" "${IOT_SUBNET}"; then
-      pass "default gateway is ${GATEWAY}, the router's leg in the IoT network"
+  if [[ -n "${segment}" ]]; then
+    if in_cidr "${GATEWAY}" "${segment_net}"; then
+      pass "default gateway is ${GATEWAY}, the router's leg in ${segment}"
     else
-      bad "default gateway is ${GATEWAY}, outside ${IOT_SUBNET}: the access point is routing, not bridging (docs/09-iot.md §5)"
+      bad "default gateway is ${GATEWAY}, outside ${segment_net}: the access point is routing, not bridging (${segment_doc} §5)"
     fi
   elif [[ "${GATEWAY}" == "${ROUTER_IP}" ]]; then
     pass "default gateway is the router, ${ROUTER_IP}"
@@ -303,8 +309,8 @@ fi
 #    for the Pi, which is its own kind of wrong.
 # ---------------------------------------------------------------------------
 pi_mac=""; gw_mac=""
-if [[ ${on_iot} -eq 1 ]]; then
-  note "layer-2 adjacency, not asked: the IoT network is routed, so the Pi is never one hop away from it"
+if [[ -n "${segment}" ]]; then
+  note "layer-2 adjacency, not asked: ${segment} is routed, so the Pi is never one hop away from it"
 elif [[ ${on_lan} -eq 0 ]]; then
   skip "layer-2 adjacency: this client is not on ${LAN_SUBNET}, so it cannot ARP for the Pi at all"
 else
@@ -378,11 +384,11 @@ elif [[ "${OS}" == Darwin && -n "${IFACE}" ]]; then
 fi
 if [[ -z "${dhcp_server}" ]]; then
   skip "DHCP server identity: no lease information readable here (static address, or an unsupported client)"
-elif [[ ${on_iot} -eq 1 && "${dhcp_server}" == "${GATEWAY}" ]]; then
-  pass "the lease came from the router's leg in the IoT network, ${GATEWAY}"
-elif [[ ${on_iot} -eq 1 ]]; then
+elif [[ -n "${segment}" && "${dhcp_server}" == "${GATEWAY}" ]]; then
+  pass "the lease came from the router's leg in ${segment}, ${GATEWAY}"
+elif [[ -n "${segment}" ]]; then
   bad "the lease came from ${dhcp_server}, not the gateway ${GATEWAY}: a second DHCP server is answering"
-  printf '      in the IoT network. docs/09-iot.md §5: turn the access point'"'"'s DHCP server off.\n'
+  printf '      in %s. Turn it off: the router alone hands out leases there (%s §4 and §5).\n' "${segment}" "${segment_doc}"
 elif [[ "${dhcp_server}" == "${ROUTER_IP}" ]]; then
   pass "the lease came from the router, ${ROUTER_IP}"
 else
@@ -531,8 +537,8 @@ else
 fi
 if [[ ${FAILOVER} -eq 0 ]]; then
   note "split horizon at the standby, not asked: failover is off, so there is no standby"
-elif [[ ${on_iot} -eq 1 ]]; then
-  note "split horizon at the standby, not asked: the router admits the IoT network to DNS_VIP and the Pi alone, so the standby answers it only through DNS_VIP, during a takeover"
+elif [[ -n "${segment}" ]]; then
+  note "split horizon at the standby, not asked: the router admits ${segment} to DNS_VIP and the Pi alone, so the standby answers it only through DNS_VIP, during a takeover"
 elif [[ ${dir_rc} -eq 127 ]]; then
   skip "split horizon at the standby, neither dig nor host is installed"
 else
@@ -569,6 +575,28 @@ else
     bad "example.com does not resolve through this device's resolver: DNS is broken here, so nothing below can be judged"
   elif [[ ${ctl_rc} -eq 9 ]] || ! is_routable "${ctl_direct}"; then
     bad "AdGuard at ${PI_LAN_IP} does not resolve example.com: it is down or Unbound is not resolving for it"
+  elif [[ "${segment}" == "the work network" ]]; then
+    # The other way round: none of the household's lists applies to this
+    # network, and AdGuard refuses it the names of work.txt
+    # (docs/10-work-devices.md §7). Such a name may have no address of its own,
+    # so here only 0.0.0.0 is a refusal.
+    listed=""
+    for d in ${BLOCKED_PROBES}; do
+      is_routable "$(direct_lookup "${d}" "${PI_LAN_IP}")" || listed+=" ${d}"
+    done
+    if [[ -z "${listed}" ]]; then
+      pass "public names resolve, here and at AdGuard, and none of the household's lists applies here (${BLOCKED_PROBES} resolve)"
+    else
+      bad "AdGuard gives this network no address for${listed}: the household's lists apply to it. Run make reload on the Pi"
+    fi
+    d="$(sed -n '/^[^#[:space:]]/{p;q;}' "$(dirname "$0")/../config/static/adguard/work.txt" 2>/dev/null)"
+    if [[ -z "${d}" ]]; then
+      skip "the names refused to the work network: no config/static/adguard/work.txt beside this script names one"
+    elif dir="$(direct_lookup "${d}" "${PI_LAN_IP}")"; [[ -n "${dir}" ]] && looks_blocked "${dir}"; then
+      pass "AdGuard refuses this network ${d}, as config/static/adguard/work.txt asks"
+    else
+      bad "AdGuard answers this network ${dir:-no address} for ${d}, not the 0.0.0.0 of a name in work.txt. Run make reload on the Pi"
+    fi
   else
     pass "public names resolve, here and at AdGuard (example.com → ${ctl_sys//$'\n'/ })"
     listed=0; agree=0; bypass=0; total=0
@@ -621,14 +649,14 @@ explain_curl() {  # explain_curl URL RC
     *)  bad "$1: no HTTPS answer (curl exit $2)" ;;
   esac
 }
-if [[ ${on_iot} -eq 1 ]] && ! need curl; then
-  skip "the IoT network's boundary: curl is not installed"
-elif [[ ${on_iot} -eq 1 ]]; then
+if [[ -n "${segment}" ]] && ! need curl; then
+  skip "the boundary of ${segment}: curl is not installed"
+elif [[ -n "${segment}" ]]; then
   # The Pi's own firewall drops the segment from all of these, and the router's
   # rules again. Proxmox's admits its admin range and the Pi alone. What
-  # connects here is a grant the IoT network must not have. Every other LAN
-  # device has the router's rule alone in front of it, and a listener on one
-  # is the test of that (docs/09-iot.md §10.1).
+  # connects here is a grant the segment must not have. Every other LAN device
+  # has the router's rule alone in front of it, and a listener on one is the
+  # test of that (§10 of the segment's page).
   targets=("${PI_LAN_IP}:22" "${PI_LAN_IP}:80" "${PI_LAN_IP}:443" "${PI_LAN_IP}:3128" "${PI_LAN_IP}:51821"
            "${ROUTER_IP}:22" "${ROUTER_IP}:80" "${ROUTER_IP}:443")
   [[ -n "${PROXMOX_HOST:-}" ]] && targets+=("${PROXMOX_HOST}:22" "${PROXMOX_HOST}:8006")
@@ -643,14 +671,14 @@ elif [[ ${on_iot} -eq 1 ]]; then
     tcp_open "${t%:*}" "${t##*:}" && open+=("${t}")
   done
   if [[ ${#open[@]} -eq 0 ]]; then
-    pass "nothing on ${hosts} answers the IoT network over TCP (${#targets[@]} ports)"
+    pass "nothing on ${hosts} answers ${segment} over TCP (${#targets[@]} ports)"
   else
-    bad "the IoT network connects to ${open[*]}: the router's rules (docs/09-iot.md §4) or the Pi's iot.nft are missing"
+    bad "${segment} connects to ${open[*]}: the router's rules (${segment_doc} §4) or the Pi's are missing"
   fi
-  [[ -z "${PROXMOX_HOST:-}" ]] && skip "Proxmox's UI from the IoT network: PROXMOX_HOST was not given. make client-env prints it"
+  [[ -z "${PROXMOX_HOST:-}" ]] && skip "Proxmox's UI from ${segment}: PROXMOX_HOST was not given. make client-env prints it"
   if need dig; then
     if grep -qE '^[0-9.]+$' < <(dig +short +time=3 +tries=1 A example.com @1.1.1.1 2>/dev/null); then
-      note "a public resolver answers this network directly: AdGuard is advertised here, not enforced (docs/09-iot.md §4.3)"
+      note "a public resolver answers this network directly: AdGuard is advertised here, not enforced (docs/09-iot.md §4.3 enforces it on the IoT network)"
     else
       pass "no public resolver answers this network: AdGuard is the only way to resolve from here"
     fi
@@ -681,7 +709,7 @@ else
   elif [[ "${code}" == "403" ]]; then
     bad "chain-recovery refused this client (403): home-only no longer covers ${PI_SRC:-this address}"
   elif [[ "${code}" == "418" ]]; then
-    bad "recovery-refused took this client for a VM (traefik.${DOMAIN} → 418): ${PI_SRC:-this address} is VM_MEDIA_HOST, VM_APPS_HOST or VM_PERSONAL_HOST, or the router names more than the VMs"
+    bad "recovery-refused took this client for a VM (traefik.${DOMAIN} → 418): ${PI_SRC:-this address} is a VM_*_HOST of the Pi's .env, or the router names more than the VMs"
   elif [[ "${code}" =~ ^(200|30[1278])$ ]]; then
     pass "chain-recovery admits this client (traefik.${DOMAIN} → ${code})"
   else
@@ -744,8 +772,12 @@ fi
 # What only the operator can see from here.
 # ---------------------------------------------------------------------------
 echo
-note "in AdGuard's query log, filter to ${MYIP:-this client}: the lookups this run just made must"
-note "appear under THAT address, not the router's, not the access point's. Look on whichever"
+if [[ "${segment}" == "the work network" ]]; then
+  note "AdGuard's query log must hold none of the lookups this run just made from ${MYIP}. Look on whichever"
+else
+  note "in AdGuard's query log, filter to ${MYIP:-this client}: the lookups this run just made must"
+  note "appear under THAT address, not the router's, not the access point's. Look on whichever"
+fi
 if [[ ${FAILOVER} -eq 1 ]]; then
   note "node held DNS_VIP at the time: the Pi's log, or the standby's after a takeover"
 else
@@ -757,8 +789,8 @@ if [[ ${#skipped[@]} -gt 0 ]]; then
   echo "${#skipped[@]} check(s) could not run on this client:"
   printf '  - %s\n' "${skipped[@]}"
 fi
-if [[ ${fail} -eq 0 && ${#skipped[@]} -eq 0 && ${on_iot} -eq 1 ]]; then
-  echo "Client check passed: this ${link} device is on the IoT network, uses AdGuard through $( ((FAILOVER)) && echo DNS_VIP || echo PI_LAN_IP), and nothing but DNS answers it."
+if [[ ${fail} -eq 0 && ${#skipped[@]} -eq 0 && -n "${segment}" ]]; then
+  echo "Client check passed: this ${link} device is on ${segment}, uses AdGuard through $( ((FAILOVER)) && echo DNS_VIP || echo PI_LAN_IP), and nothing but DNS answers it."
 elif [[ ${fail} -eq 0 && ${#skipped[@]} -eq 0 ]]; then
   echo "Client check passed: this ${link} device is a LAN member using AdGuard through $( ((FAILOVER)) && echo DNS_VIP || echo PI_LAN_IP), and the chain split holds."
 elif [[ ${fail} -eq 0 ]]; then

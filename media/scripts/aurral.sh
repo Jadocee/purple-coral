@@ -52,7 +52,10 @@ case "${1:-}" in
   *) echo "usage: scripts/aurral.sh [--onboard|--check]" >&2; exit 2 ;;
 esac
 
-profile_on aurral || exit 0
+if ! profile_on aurral; then
+  [[ "${mode}" != converge ]] || echo "skip  Aurral is not configured (the aurral profile is off)"
+  exit 0
+fi
 
 if [[ "${mode}" == onboard ]]; then
   if [[ -z "${AURRAL_ADMIN_USER:-}" || -z "${AURRAL_ADMIN_PASSWORD:-}" ]]; then
@@ -65,8 +68,8 @@ if [[ "${mode}" == onboard ]]; then
   # a write-ahead log, which a reader needs to share, so the folder is
   # mounted writable and the database opened read-only.
   image="$(stack_image aurral)"
-  # The profile turned on by hand before make reload has built the image and
-  # made the folder, which make up does neither of.
+  # The image could not be had, or the profile was turned on by hand with no
+  # make reload since, whose host step makes the folder.
   if ! pm image exists "${image}" || [[ ! -d "${CONFIG_ROOT}/aurral" ]]; then
     echo "Aurral is not on this host yet, as its image ${image} or ${CONFIG_ROOT}/aurral is missing: make reload builds the one, makes the other and onboards Aurral before it serves" >&2
     exit 1
@@ -92,14 +95,11 @@ if [[ "${mode}" == onboard ]]; then
        exit 1 ;;
   esac
 
-  onboard_undo() {
-    pm rm -f media-aurral-onboard >/dev/null 2>&1 || true
-    if [[ "$1" == true ]]; then stack_up aurral >/dev/null 2>&1 || true; fi
-  }
-  was=false
-  [[ "$(pm inspect -f '{{.State.Running}}' media-aurral 2>/dev/null)" == true ]] && was=true
-  # shellcheck disable=SC2064  # whether it ran before this stopped it
-  trap "onboard_undo ${was}" EXIT
+  # Not started again after a failure: it has no account yet, so its first
+  # visitor could claim it. The up that follows takes its unit out instead.
+  trap 'pm rm -f media-aurral-onboard >/dev/null 2>&1 || true' EXIT
+  # Podman ends an exec at Ctrl-C with 1, which would read as not healthy yet.
+  trap 'exit 130' INT
   echo "      onboarding Aurral on a one-off that publishes nothing"
   if [[ -e "$(stack_unit_dir)/media-aurral.container" ]]; then
     out="$(stack_down aurral 2>&1)" || { printf '%s\n' "${out}" >&2; exit 1; }
@@ -161,7 +161,7 @@ print(json.dumps({"user": os.environ["ACCOUNT"], "password": os.environ["PASSWOR
   if [[ -e "$(stack_unit_dir)/media-aurral.container" ]]; then
     out="$(stack_up aurral 2>&1)" || { printf '%s\n' "${out}" >&2; exit 1; }
   fi
-  trap - EXIT
+  trap - EXIT INT
   exit 0
 fi
 

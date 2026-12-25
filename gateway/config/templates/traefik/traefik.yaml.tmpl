@@ -10,9 +10,10 @@ accessLog:
   format: json
   bufferingSize: 0
   # What Traefik answers itself is logged too: the 418s of homarr-refused and
-  # recovery-refused, the dashboard and the redirects to HTTPS, which without
-  # this reach neither CrowdSec nor the archive. The ping entry point below
-  # logs nothing, or every health check would be a line (AGENTS.md §5).
+  # recovery-refused and the dashboard, which without this reach neither
+  # CrowdSec nor the archive. The ping entry point below logs nothing, or every
+  # health check would be a line, and the redirect to HTTPS logs nothing
+  # either (AGENTS.md §5).
   addInternals: true
   fields:
     headers:
@@ -58,15 +59,21 @@ metrics:
 entryPoints:
   ping:
     address: ":8081"
-    # Asked by Traefik's own health check every 30 seconds, and by Homepage's
-    # status and Uptime Kuma's monitor besides. addInternals above would log
-    # each of them.
+    # Asked by Traefik's own health check, Homepage's status and Uptime Kuma's
+    # monitor. addInternals above would log each request of theirs.
     observability:
       accessLogs: false
     http:
       aliasHeadersStrategy: delete
   web:
     address: ":80"
+    # It answers every address with the same redirect, and every address is
+    # asked again by HTTPS, where its own router says whether it is logged. A
+    # line here would hold what a router that keeps none was asked: a phone
+    # told http:// sends its key to Dawarich through this one first
+    # (docs/decisions.md, Traefik logs what it answers itself).
+    observability:
+      accessLogs: false
     http:
       aliasHeadersStrategy: delete
       redirections:
@@ -88,15 +95,17 @@ entryPoints:
       advertisedPort: 443
     transport:
       respondingTimeouts:
-        readTimeout: 60s
+        # How long a whole request may take to arrive, a phone's upload over
+        # the tunnel included. Traefik's minute, for clients from the
+        # internet, cut those off (docs/decisions.md, A request may take an
+        # hour to arrive).
+        readTimeout: 1h
         idleTimeout: 180s
 
+# Files alone, never the containers' labels: an image carries labels of its
+# own, and the engine's API that serves them serves every container's
+# environment too (docs/decisions.md, Traefik's routes come from files alone).
 providers:
-  docker:
-    endpoint: "tcp://docker-socket-proxy:2375"
-    exposedByDefault: false
-    network: gw_edge
-    watch: true
   file:
     directory: /etc/traefik/dynamic
     watch: true

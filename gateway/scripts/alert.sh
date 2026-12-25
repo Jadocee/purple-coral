@@ -19,6 +19,8 @@ set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 # shellcheck source=scripts/lib.sh
 source "${ROOT}/scripts/lib.sh"
+# shellcheck source=scripts/alert-url.sh
+source "${ROOT}/scripts/alert-url.sh"
 load_env "${ROOT}/.env"
 
 UNIT="${1:?usage: alert.sh <failed-unit-name>}"
@@ -29,6 +31,7 @@ if [[ -z "${ALERT_URL:-}" ]]; then
   echo "ALERT_URL is unset, so nobody was told that ${UNIT} failed." >&2
   exit 1
 fi
+alert_url_direct || true
 
 # systemd sets these on an OnFailure= handler, but only when a main process
 # actually ran: a start-limit or condition failure leaves them absent, so they
@@ -68,6 +71,10 @@ if [[ "${UNIT}" == gateway-standby-sync.service || "${UNIT}" == gateway-heartbea
   repeat_secs=3600
 fi
 
+# In memory where /var/lib takes no write, as on a disk that is full or that
+# the kernel has made read-only: the count would stay at one, and the alert be
+# held for good.
+{ mkdir -p "${STATE_DIR}" && echo >"${STATE_DIR}/.write"; } 2>/dev/null || STATE_DIR=/run/gateway-alert
 mkdir -p "${STATE_DIR}" 2>/dev/null || true
 counter="${STATE_DIR}/${UNIT}.failures"
 count=$(( $(cat "${counter}" 2>/dev/null || echo 0) + 1 ))
@@ -114,7 +121,8 @@ backup_field=NONE
 [[ -n "${newest}" ]] && backup_field="${age} old"
 
 # What the resources check crossed, from the list host-health.sh leaves:
-# sizes and per cents, no name of a file or an app.
+# sizes, per cents and the names of mounts, containers and the system's own
+# files, never of what the apps hold.
 crossed=""
 if [[ "${UNIT}" == gateway-health.service && -s /run/selfhost-health/gateway.breaches ]]; then
   crossed="$(printf '\ncrossed: %s' "$(paste -sd '|' /run/selfhost-health/gateway.breaches | sed 's/|/. /g')")"
@@ -125,14 +133,15 @@ body="$(printf '%s failed on %s\nresult: %s (exit %s)\nfailures in a row: %s\nne
   "${backup_field}" "${crossed}" "${UNIT}")"
 
 # The URL goes in on stdin rather than argv: a topic or token in a URL is
-# readable from /proc/<pid>/cmdline by any local user while curl runs.
-if printf 'url = "%s"\n' "${ALERT_URL}" |
-   curl -K - --silent --show-error --fail \
-        --max-time 20 --retry 3 --retry-connrefused \
-        -H "Title: gateway: ${UNIT} failed" \
-        -H "Priority: ${priority}" \
-        -H "Tags: warning" \
-        -d "${body}" >/dev/null; then
+# readable from /proc/<pid>/cmdline by any local user while curl runs. Only a
+# 2xx is a delivery: --fail lets a redirect pass, which nothing here follows.
+if code="$(printf 'url = "%s"\n' "${ALERT_URL}" |
+  curl -K - --silent --show-error --fail -o /dev/null -w '%{http_code}' \
+       --max-time 20 --retry 3 --retry-connrefused \
+       -H "Title: gateway: ${UNIT} failed" \
+       -H "Priority: ${priority}" \
+       -H "Tags: warning" \
+       -d "${body}")" && [[ "${code}" == 2?? ]]; then
   logger -t gateway-alert "reported ${UNIT} failure to ALERT_URL"
   # Recorded only once delivered, so a failed send is retried at the next run.
   if (( repeat_secs > 0 )); then
@@ -144,6 +153,6 @@ else
   # state, so `systemctl list-units --failed 'gateway-*'` shows the alert path
   # broke rather than showing nothing at all.
   logger -t gateway-alert "FAILED to report ${UNIT} failure: check ALERT_URL"
-  echo "could not reach ALERT_URL, so the alert that ${UNIT} failed was not sent." >&2
+  echo "ALERT_URL answered ${code:-000}, so the alert that ${UNIT} failed was not delivered." >&2
   exit 1
 fi

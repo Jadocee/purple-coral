@@ -235,11 +235,14 @@ neither of you (Privacy, below).
      job, as your **User Access Management** would.
    - **The accounts** `HOUSEHOLD_<X>_ACCOUNTS` and the Up maps name, made on
      budget and empty where missing. Up's feed gives each its starting
-     balance (section 11). Give any other its own in Actual.
+     balance (section 11). Give any other its own in Actual. A closed one is
+     a failure, to reopen in Actual or take out of `.env`.
    - **The model**: the IOU account, the `Shared` group and the three rules.
 
    Run it again whenever you change one of the values above or the
-   categories list. `make household-check` says whether everything above
+   categories list. An `IOU <partner>` account someone renamed in Actual, or
+   whose partner has a new name in `.env`, is given its name and keeps what
+   it holds. `make household-check` says whether everything above
    still holds, and changes nothing. With `HOUSEHOLD_MIRROR=true`,
    `make smoke` runs it daily and fails on what it reports. A rule the job
    made and someone changed is put back, keeping its ID, as long as it is
@@ -418,9 +421,9 @@ elsewhere stays right. The gaps are deliberate.
 | P2 | `transfer is false` as a condition | never matches a new or imported transaction, whose transfer is unset until it is saved, so the rule never fires | rule S tests the account instead |
 | P3 | A split re-applied, or the amount changed after the split appeared | in the interface, the lines go wrong: -100.00 corrected to -120.00 left -10.00 and -60.00. *Apply actions* on a split transaction adds a 0.00 line and a 0.00 transfer | fix the lines with **Distribute**, or delete and re-enter. Leave split transactions out of *Apply actions* and **Run Rules**. The job never splits a split purchase again |
 | P4 | A split's lines edited through the API's `updateTransaction` or `deleteTransaction` | at 26.9.0 the transfer to the IOU account was lost and the wrong line edited, and neither call waited for its own work (actualbudget/actual#9104). 26.11.0 keeps a line's other fields on an edit and waits for it, and 26.12.0 waits for a deletion. Against 26.12.0 an edit changed the line it named and that field alone, its transfer kept, and each call had written when it answered | nothing from 26.12.0. The job still writes only through the awaited batch the interface uses, which runs no rule |
-| P5 | A later import of the same amount as a split's line | merged into that line and gone: Actual matches an import to a row of the same account and amount, a week either side, with no import ID, which a split's lines never have (actualbudget/actual#4805, open) | the mirror stamps the lines of every shared purchase, and Up's feed every split line in a fed account before it imports. Import OFX or QFX, and for CSV, untick **Merge** in the import preview for a matched row that is not the same transaction |
+| P5 | A later import of the same amount as a split's line | merged into that line and gone: Actual matches an import to a row of the same account and amount, a week either side, with no import ID, which a split's lines never have (actualbudget/actual#4805, open) | the mirror stamps the lines of every shared purchase, and Up's feed every split line in a fed account before it imports, and the last statement's rows before the cut-over (section 11). Import OFX or QFX, and for CSV, untick **Merge** in the import preview for a matched row that is not the same transaction |
 | P11 | Category learning | once three of a merchant's last five purchases are in one category, Actual makes a rule that puts every purchase there in that category, the personal ones too, and they are then split (read in the 26.10.0 source, not run, from 26.11.0 it makes none where a rule naming the payee already sets that category) | disable learning for a merchant you shop at both ways (**Payees**, the merchant, *Disable learning*), and fix a wrong split's lines |
-| P12 | Tags in another case | rules and the job match tags in any case, Actual's Tags page lists them apart | write `#theirs` in lower case |
+| P12 | Tags in another case, or with punctuation after them | rules and the job match tags in any case, Actual's Tags page lists them apart. No rule takes `#theirs` where a comma, a full stop or a bracket follows it: S leaves the purchase whole for the tag, and G does not see one. The job splits it as G would, at its next run | write `#theirs` in lower case, with a space or nothing after it |
 | P14 | Actual's owner sees every budget | an administrator can open any budget on the server (read in the 26.12.0 source) | section 3, Privacy |
 | P16 | A category or `#theirs` given after the import | no rule runs on a saved edit, so the purchase stays whole and is not shared | the job splits it at its next run, as S or G would. **Run Rules** on the selected purchase does it at once (P3) |
 
@@ -450,7 +453,8 @@ make settle
 | `... holds a settlement from <date> that ... has not matched in 14 days` | one of you has not imported the statement with the other side of a transfer, or the two amounts differ, by a fee say | import it, or correct one side's amount |
 | `... holds a settlement ... has not imported yet` (note) | the same, inside the 14 days | nothing yet |
 | `... split 2 shared purchases the rules left whole` | purchases categorised or tagged after their import, split as S or G would have | nothing |
-| `... has no account named ..., which HOUSEHOLD_<X>_ACCOUNTS lists` | an account was renamed or closed, so the job looked for missing splits on the others only | correct `HOUSEHOLD_<X>_ACCOUNTS`, then `make household` |
+| `... has no account named ..., which HOUSEHOLD_<X>_ACCOUNTS lists` | an account was renamed or deleted, so the job looked for missing splits on the others only | correct `HOUSEHOLD_<X>_ACCOUNTS`, then `make household` |
+| `... has the account ... closed` | an account `.env` names was closed in Actual | reopen it there, or take it out of `.env` |
 | `Actual refused HOUSEHOLD_TOKEN` | the job's session is gone: `actual-bot` was disabled in Actual, or `account.sqlite` came back from an older backup | `make household` makes it again. Disabled, enable it in Actual's **User Directory** first (section 3, The job's access) |
 | `no budget named "..." is open to the bot` | the budget was renamed, or its owner took the job's access away | correct `HOUSEHOLD_<X>_BUDGET`, then `make household`, which gives the access back |
 | `Actual has no owner yet` | nobody has signed in to Actual | the owner signs in first, at the address it names (section 3, Privacy), then `make household` |
@@ -458,8 +462,10 @@ make settle
 | `the job still owns ...` | a budget the job made was never handed over: a run stopped first | `make household` |
 | `actual-bot is disabled in Actual's User Directory` | someone took the job's access away | enable it there, if that was not meant |
 | `cannot open the budget "...": ... encrypted` | its owner turned on end-to-end encryption | set `HOUSEHOLD_<X>_E2E_PASSWORD`, or turn it off (section 3, Privacy) |
-| `... has no open, on-budget account IOU ...` or `... has no category group Shared` | the account or group was renamed, closed or deleted | `make household`, which reports what is in its way |
+| `... has no open, on-budget account IOU ...` or `... has no category group Shared` | the account or group was renamed, closed or deleted, or a partner was renamed in `.env` | `make household`, which gives a renamed IOU account its name and reports what is in its way |
+| `... holds its shares in the account ..., and IOU ... is another beside it` | the IOU account was renamed, and another made in its name. Nothing is split or copied: read from the new one, every share would seem gone, and its copy be deleted | close the new one in Actual, which deletes it while it is empty, then `make household` |
 | `another run has held ... household.lock` | a run by hand outlasted the five-minute wait, or one is stuck | `../tools/stack.sh . podman ps` for a `personal-household-run-*` container |
+| `this run was held up, and another has taken its lock: ...` | the run stood still for over two minutes, as when the VM is paused, and the next one took over | nothing: the other run does its work |
 | `personal-actual is exited` (or `starting`, `unhealthy`) | Actual is down. The job never starts it | `make up` |
 | `... shares changed during this run` (note) | someone edited the payer's budget mid-run | nothing: the next run copies it |
 
@@ -571,7 +577,9 @@ partner's Up token and nothing of Actual's. It
 asks `api.up.com.au`, with GET requests alone, for the accounts that partner
 names. It fetches their settled transactions from the last 30 days (once a
 day the last 90, never before the partner's cut-over date) and every hold,
-for the balance check below. It writes one file per partner to
+for the balance check below. After more than 60 days without a read, as when
+a token was revoked for a season, it starts 30 days before the last one, so
+that nothing is left out. It writes one file per partner to
 `CONFIG_ROOT/household/feeds/<A|B>`, mode 0600, and mounts nothing else.
 Then the job, on `personal_apps`, with Actual's token and no Up token,
 imports what the files hold into each partner's budget and deletes them.
@@ -596,14 +604,22 @@ a statement's would be, so your own rules and rules S, G and T run on it:
   or a foreign purchase, and Actual keeps a row's first amount at a later
   import. Split by then, the lines would no longer add up (P3). A purchase
   appears once Up settles it, usually within a day or two.
-- **Each once.** A row whose Up ID the account holds is never imported
-  again, even deleted: delete one and it stays deleted. Edit an imported row
-  freely. The feed never writes to it again.
+- **Each once.** A row whose Up ID the budget holds is never imported
+  again, even deleted or moved to another account: delete one and it stays
+  deleted. Edit an imported row freely. The feed never writes to it again,
+  but to join a transfer, below.
 - **Typed first.** A purchase you typed by hand before Up settled it, at the
   same amount within a week, is taken as Up's: it gains Up's ID and is
   cleared, keeps what you typed, and is not doubled.
+- **Your last statement's rows stay as they are.** A CSV file gives a row no
+  import ID, and Actual takes a new purchase for such a row of the same
+  amount up to a week before it. Each one dated before the cut-over that a
+  purchase could be taken for is given an ID of its own first.
 - **Transfers between your fed accounts**, Round Ups included, are one
-  transfer each in Actual, both sides carrying Up's IDs.
+  transfer each in Actual, both sides carrying Up's IDs. A side that came in
+  before the other account was fed is joined to its other side, and loses
+  any category you gave it: a transfer between two accounts on budget has
+  none. One you split, deleted or made a transfer yourself is left as it is.
 - **Cashback** is a row of its own, paid in beside the purchase.
 - **Split lines** in a fed account are given an import ID before each
   import, as the mirror gives those of shares, so that no new purchase
@@ -673,7 +689,10 @@ more than six hours old or a file has waited a day.
 | `Up has not answered for ... since ...` | out of reach for two hours or more | Up's own status, and the VM's internet |
 | `...'s Up has no account named ...: its accounts are ...` | an account renamed in the Up app | correct `HOUSEHOLD_<X>_UP_ACCOUNTS` |
 | `...'s Up has two accounts named ...` | two Up accounts share a name | rename one in the app |
-| `the budget "..." has no open account ... for Up's ...` | the Actual account was renamed or closed. The files wait | correct the account or `.env` |
+| `Up's ... is already in the account ..., not ...` | the Actual account was renamed, or `.env` names another's. Nothing is imported, as every transaction would come in a second time. The files wait | give the account the name `.env` has for it, after closing an empty one of that name, or correct `HOUSEHOLD_<X>_UP_ACCOUNTS`, and `HOUSEHOLD_<X>_ACCOUNTS` where that lists it too |
+| `... leaves out ..., which Up's feed filled` (`make household`) | the same, met before an empty account is made in the missing name | the same. If they are two accounts, make the new one in Actual, on budget |
+| `the budget "..." has no account ... for Up's ...` | an account new to `.env`, or deleted in Actual. The files wait | `make household` makes it |
+| `the budget "..." has the account ..., for Up's ..., closed` | the account was closed in Actual. The files wait | reopen it there, or take it out of `HOUSEHOLD_<X>_UP_ACCOUNTS` |
 | `Up's answer differs from its published API at ...` | Up changed a field the feed reads. Nothing was written | `up-fetch` needs changing, in Up's client (`tools/up-fetch/README.md`) |
 | `... is not a feed this job reads, at ...` | a file in `CONFIG_ROOT/household/feeds` is not one `up-fetch` wrote | delete it. The next fetch reads those days again |
 | `... the balance in Actual differs from Up's without its holds` (note) | the balance check, above | find the transaction |
@@ -721,9 +740,11 @@ both of you, and each partner's own budget sees only what they moved in.
   refused or does not list it, so one revoked token holds nothing up. A
   partner whose own accounts are not fed can give their token alone.
 - **Who moved money in** is told by the account it came from, which only
-  that partner's own token lists. With one partner's token alone, the
+  that partner's own token lists. The feed remembers what each token last
+  listed, for the days one is refused. With one partner's token alone, the
   other's contributions arrive without a category, under Up's description:
-  give them `Contributions` by hand.
+  give them `Contributions` by hand. A new token's first run waits for Up to
+  answer it before 2Up is read at all, as a contribution is imported once.
 
 **Setting it up.**
 
@@ -753,10 +774,11 @@ both of you, and each partner's own budget sees only what they moved in.
 Tested end to end against a stand-in for Up's API and actual-server 26.12.0
 (`tools/household/test/setup.test.mjs`): both of you moving money in, a
 purchase by each, a hold, the starting balances, a second run that changes
-nothing, one token revoked and the other reading 2Up, and an account of one
-partner's own named as the joint one. How Up names the other partner's own
-account on a 2Up transfer, read with one partner's token, is the stand-in's
-assumption, not read from Up (docs/gaps.md).
+nothing, one token revoked and the other reading 2Up, whose owner's money
+still goes in under their name, and an account of one partner's own named as
+the joint one. How Up names the other partner's own account on a 2Up
+transfer, read with one partner's token, is the stand-in's assumption, not
+read from Up (docs/gaps.md).
 
 ## 13. Rent
 
@@ -791,7 +813,9 @@ rent is paid to Thursday 26 February, 11 days behind. A payment of $910.00
 on Thursday 12 March then pays it to that day. The usual payment is the
 rent for the days between payments, here $910.00 a fortnight. A payment of
 another amount leaves the account short, or ahead, by the difference, which
-the overview and the payment's notice name.
+the overview and the payment's notice name. Neither says so of one that
+makes up what was behind: one above the usual payment, or one of just what
+was owed.
 
 **Setting it up.**
 
@@ -845,6 +869,10 @@ it carries.
 - **A day apart.** A payment counts from the day your bank dates it. The
   landlord may receive it a business day later, so the book can read a day
   ahead of the landlord's.
+- **A payment sent back** still counts, as the book never takes money in for
+  a payment undone. Add its amount to `HOUSEHOLD_RENT_OWING`, so that the
+  two cancel, until a statement shows the return. Then set both values from
+  that one.
 
 **The notices.** `personal-rent.timer` runs the book each morning between
 08:15 and 08:30 in `TZ`. Then `scripts/rent.sh` sends each of the day's
@@ -879,6 +907,12 @@ and those after it are counted. The next run reads `.env`, so no
 `make reload` is needed. Once the statement is 120 days old, each run
 notes it.
 
+A payment made just before the statement may have reached the landlord just
+after it, and the statement then does not list it. Take its amount off
+`HOUSEHOLD_RENT_OWING`, or the book counts it nowhere. `make rent DRY_RUN=1`
+names each payment dated in the 4 days up to the statement, so that you can
+look for it there.
+
 **When it fails.** A failed run alerts as in section 8, every time, as the
 timer runs daily. The reason is in
 `journalctl -u personal-rent -n 30 --no-pager` and in `make rent DRY_RUN=1`.
@@ -891,6 +925,7 @@ timer runs daily. The reason is in
 | `the schedule Rent due repeats, so it is the household's own and not the job's: ...` | a repeating schedule of yours has the job's name | rename yours. The next run makes the job's |
 | `the rent budget has no open account named ..., which HOUSEHOLD_RENT_FUNDS lists` | an account was renamed or closed. The page is written all the same | correct `HOUSEHOLD_RENT_FUNDS` |
 | `the statement is ... days old: ...` (note) | 120 days or more since the statement | set both values from the next one |
+| `the payment of ... is taken as in the statement's balance: ...` (note) | it is dated on the statement's day or in the 4 days before it, and may have reached the landlord later | nothing if the statement lists it. Otherwise take its amount off `HOUSEHOLD_RENT_OWING`, or `HOUSEHOLD_RENT_OTHER_OWING` for the second account |
 | `rent.json is not today's, so no rent notice is sent: ...` (note) | the job failed before writing it | the journal says why |
 | `the URL did not take a rent notice: curl ended ..., with the answer ...` | ntfy refused it or was out of reach. An answer of 401 or 403 is a password changed on the Pi and not yet carried here | check the URL. Carry the gateway's values again with `make env-import` (docs/02-install.md, section 3). The next run sends that day's notices |
 | `rent.json holds a notice this script does not send: ...` | the job's image and `scripts/notices.py` are from different commits | `make household`, which builds the job from this checkout |
@@ -918,7 +953,8 @@ between a budget's own accounts is not a bill, nor is money in, though both
 count toward what an account will hold on the days ahead.
 
 - **Due.** A notice `HOUSEHOLD_BILLS_REMIND` days before each payment, one
-  the day before and one on the day. None comes for a day already paid.
+  the day before and one on the day, each once. None comes for a day already
+  paid.
 - **Not paid.** Once a bill is 3 days past its date with no payment linked
   to it, a notice says so, once. Actual links an imported payment that
   matches the schedule's payee, account, amount and date, and the
@@ -941,14 +977,16 @@ and its notices are the rent book's (section 13).
    paid from and its amount: `is approximately` for a bill that varies a
    little, or `is between` for one that varies more. A schedule's own name
    is what the notices and the calendar call it, or its payee's name where
-   it has none.
+   it has none. For a bill taken at the month's end, **Add specific days**,
+   then **Last** and **Day**: one that repeats on the 29th, 30th or 31st
+   has no date in a month without that day.
 2. `.env`. `make validate` checks each value.
 
 | Variable | Example | What it is |
 |---|---|---|
 | `HOUSEHOLD_BILLS` | `true` | install `personal-bills.timer`. `make bills` runs whatever this says |
 | `HOUSEHOLD_BILLS_BUDGETS` | `JOINT` | the budgets whose schedules are the bills, comma-separated: `A`, `B` or `JOINT`. Empty, `JOINT` while the joint budget is set, else `A` |
-| `HOUSEHOLD_BILLS_REMIND` | `2` | how many days before a bill is due its first notice comes, from 0 to 14 |
+| `HOUSEHOLD_BILLS_REMIND` | `2` | how many days before a bill is due its first notice comes, from 0, the day's own notice alone, to 14 |
 | `HOUSEHOLD_BILLS_CREDIT` | `Card` | the accounts a credit limit covers, by name, comma-separated, never told of as short |
 | `HOUSEHOLD_BILLS_ALERT_AMOUNTS` | `false` | whether a notice may carry an amount and an account's name |
 | `HOUSEHOLD_BILLS_CALENDAR_TOKEN` | | the calendar's secret address, which `make reload` generates while the profile `bills` is on |
@@ -1011,6 +1049,7 @@ timer runs daily. The reason is in
 | The run says | Meaning | What to do |
 |---|---|---|
 | `... schedules in the budget "..." have an amount or a date the job cannot read whole` (note) | a schedule's amount or date is of a kind the job does not read | `make bills` shows what it made of each. Edit the schedule in Actual |
+| `... schedules repeat on a day some months lack and have no date in those` (note) | a bill on the 29th, 30th or 31st, or yearly on 29 February, has no notice, event or funds check where there is no such day | `make bills` names each. In Actual, repeat it on the **Last** **Day** of the month, or a yearly one on another day |
 | `no budget the bills are read from has an open account named ..., which HOUSEHOLD_BILLS_CREDIT lists` | an account was renamed or closed | correct `HOUSEHOLD_BILLS_CREDIT` |
 | `bills.json is not today's, so no bill notice is sent: ...` (note) | the job failed before writing it | the journal says why |
 | `the URL did not take a bill notice: curl ended ..., with the answer ...` | as for rent (section 13) | as for rent |

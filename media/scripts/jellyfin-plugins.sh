@@ -58,7 +58,7 @@ plugins="${CONFIG_ROOT}/jellyfin/data/plugins"
 fail=0 restart=0
 
 if [[ "$(pm inspect -f '{{.State.Running}}' media-jellyfin 2>/dev/null)" != true ]]; then
-  echo "FAIL  media-jellyfin is not running: sudo ../tools/stack.sh . up jellyfin" >&2
+  echo "FAIL  media-jellyfin is not running: make up" >&2
   exit 1
 fi
 

@@ -12,9 +12,10 @@
 // to ALERT_URL. Every line printed is a count or a date.
 
 import * as log from './log.js';
-import { iouName, today } from './config.js';
+import { iouName } from './config.js';
 import { api, openBudget, sync, writeTransactions } from './actual.js';
-import { compare, readIou, reconcile } from './ledger.js';
+import { addDays, today } from './day.js';
+import { besideLedger, compare, ledgerElsewhere, readIou, reconcile } from './ledger.js';
 import { splitLeftovers } from './split.js';
 
 /** A settlement one partner has imported waits this long for the other's. */
@@ -30,19 +31,22 @@ export const MATCH_DAYS = 7;
  * apart by the two banks lost its older side first and failed as unmatched.
  */
 export function recentFrom(day) {
-  return new Date(Date.parse(`${day}T00:00:00Z`) - (GRACE_DAYS + 2 * MATCH_DAYS) * 86_400_000).toISOString().slice(0, 10);
+  return addDays(day, -(GRACE_DAYS + 2 * MATCH_DAYS));
 }
 
 /**
  * Opens a partner's budget and finds its IOU account: open and on budget, as
  * converge holds it, so nothing is read from or written to one the household
- * closed or took off budget.
+ * closed or took off budget, or to one made beside it in its name.
  * @returns {Promise<{syncId: string, iouId: string}>}
  */
 export async function openIou(p) {
   const { syncId } = await openBudget(p.budget, p.e2ePassword);
-  const iou = (await api.getAccounts()).find((x) => x.name === iouName(p) && !x.offbudget && !x.closed);
+  const accounts = await api.getAccounts();
+  const iou = accounts.find((x) => x.name === iouName(p) && !x.offbudget && !x.closed);
   if (!iou) throw new Error(`${p.name}'s budget has no open, on-budget account ${iouName(p)}: make household`);
+  const elsewhere = await ledgerElsewhere(accounts, iou);
+  if (elsewhere.length) throw new Error(besideLedger(p, elsewhere));
   return { syncId, iouId: iou.id };
 }
 

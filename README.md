@@ -19,7 +19,7 @@ clients, monitors, shared addresses and the resolver's pins.
 | [standby/](standby/) | Raspberry Pi Zero 2 W, optional | AdGuard and Unbound at the gateway's pins, holding `DNS_VIP` when the Pi cannot | [README](standby/README.md), [runbook](gateway/docs/07-standby.md) |
 | [media/](media/) | the media VM | Jellyfin, the \*arr apps, downloads behind a commercial VPN | [README](media/README.md), [install](media/docs/02-install.md) |
 | [apps/](apps/) | the apps VM | the household's browser tools and search | [README](apps/README.md), [install](apps/docs/02-install.md) |
-| [personal/](personal/) | the personal VM | budget, investments, subscriptions, bookmarks, contacts, gym | [README](personal/README.md), [install](personal/docs/02-install.md) |
+| [personal/](personal/) | the personal VM | budget, investments, subscriptions, bookmarks, contacts, gym, food diary, places been | [README](personal/README.md), [install](personal/docs/02-install.md) |
 | [renovate/](renovate/) | the Renovate VM | Renovate, weekly: a pull request into `dev` for each pin's move | [README](renovate/README.md), [install](renovate/docs/02-install.md) |
 
 The Proxmox host itself is configured by hand, from
@@ -56,9 +56,11 @@ each with `tools/`, the scripts the hosts share.
 sudo mkdir -p /opt/selfhost && sudo chown "$USER": /opt/selfhost
 
 # the Pi
+sudo apt update && sudo apt install -y git tmux
 git clone https://github.com/Jadocee/purple-coral.git /opt/selfhost
 
 # the Zero, if there is one
+sudo apt update && sudo apt install -y git
 git clone --filter=blob:none --sparse https://github.com/Jadocee/purple-coral.git /opt/selfhost
 git -C /opt/selfhost sparse-checkout set standby tools
 

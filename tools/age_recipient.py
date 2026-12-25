@@ -5,7 +5,11 @@ age-keygen prints it after 'public key:', by default from age 1.4 and with
 X25519, whose last six check the rest. Each host's validate.sh asks it,
 and docs/decisions.md says why the estate takes no other kind.
 
-    tools/age_recipient.py <recipient>   exit 0, or 1 with the reason on stdout
+    printf '%s\n' "${value}" | tools/age_recipient.py
+                      exit 0, or 1 with the reason on standard output
+
+It reads standard input, never an argument, where a private key put in the
+recipient's place would show in the process list.
 """
 import sys
 
@@ -46,9 +50,11 @@ def reason(recipient):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        sys.exit("usage: tools/age_recipient.py <recipient>")
-    why = reason(sys.argv[1])
+    if len(sys.argv) != 1:
+        sys.exit("usage: tools/age_recipient.py, the recipient on standard input")
+    # Its bytes, since a line of text would end at a carriage return too, which
+    # .env keeps in the value and age refuses.
+    why = reason(sys.stdin.buffer.read().decode("utf-8", "replace").removesuffix("\n"))
     if why:
         print(why)
         sys.exit(1)

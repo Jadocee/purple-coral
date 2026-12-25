@@ -8,66 +8,30 @@
 // each should be, and the calendar it writes is served by the bills service's
 // code, so a schedule read wrongly, or a date missed, fails a step. The steps
 // run in order and build on each other.
-//
-//   npm test                                     the job from src/, with node
-//   HOUSEHOLD_TEST_IMAGE=personal-household:26.12.0 npm test
-//                                                the job and the server in
-//                                                their built image
 
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { fileURLToPath } from 'node:url';
 import api from '@actual-app/api';
-import { quietConsole } from '../src/log.js';
 import { NAME, calendarServer } from '../src/calendar.js';
-import { ENGINE, OWN_IDS, startServer, stopServers } from './server.mjs';
+import { ENGINE } from './server.mjs';
+import { IMAGE, atEnd, begin, contained, day, finish, openApi, runJob, work } from './harness.mjs';
 
 const TZ = 'Australia/Sydney';
 process.env.TZ = TZ;
 
-const here = path.dirname(fileURLToPath(import.meta.url));
-const MAIN = path.join(here, '..', 'src', 'main.js');
-const CONFIG = path.resolve(here, '..', '..', '..', 'config', 'static', 'household');
-const IMAGE = process.env.HOUSEHOLD_TEST_IMAGE || '';
-const PREFIX = process.env.HOUSEHOLD_TEST_PREFIX || 'household-bills-test';
 const J = 'Bills test joint';
 const A = 'Bills test A';
 const TOKEN = 'c0ffee'.repeat(10) + 'beef';
 
-/** n days ago, local time, as Actual writes dates. */
-function day(n) {
-  const d = new Date();
-  d.setDate(d.getDate() - n);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-}
 const compact = (date) => date.replaceAll('-', '');
 
-let server;
-let work;
 let lib;
 let env;
 const id = {};
-const calendars = [];
-
-function onSignal(signal) {
-  stopServers();
-  for (const name of calendars) {
-    try {
-      execFileSync(ENGINE, ['rm', '-f', name]);
-    } catch {
-    }
-  }
-  if (work) fs.rmSync(work, { recursive: true, force: true });
-  process.off('SIGINT', onSignal).off('SIGTERM', onSignal);
-  process.kill(process.pid, signal);
-}
-process.on('SIGINT', onSignal).on('SIGTERM', onSignal);
-for (const stream of [process.stdout, process.stderr]) stream.on('error', () => {});
 
 const row = (importedId, n, amount, payee) => ({ date: day(n), amount, payee_name: payee, imported_id: importedId });
 const payeeNamed = async (name) => (await api.getPayees()).find((p) => p.name === name)?.id ?? api.createPayee({ name });
@@ -79,17 +43,9 @@ async function schedule(key, fields) {
 }
 
 before(async () => {
-  quietConsole(false);
-  server = await startServer(PREFIX);
-  work = fs.mkdtempSync(path.join(os.tmpdir(), 'household-bills-test-'));
-  fs.mkdirSync(path.join(work, 'job'));
-  fs.mkdirSync(path.join(work, 'harness'));
   env = {
+    ...await begin('household-bills-test'),
     TZ,
-    ACTUAL_SERVER_URL: server.url,
-    HOUSEHOLD_TOKEN: server.token,
-    HOUSEHOLD_DATA_DIR: path.join(work, 'job'),
-    HOUSEHOLD_CONFIG_DIR: CONFIG,
     HOUSEHOLD_A_NAME: 'Alice',
     HOUSEHOLD_A_BUDGET: A,
     HOUSEHOLD_B_NAME: 'Bob',
@@ -98,7 +54,7 @@ before(async () => {
     HOUSEHOLD_BILLS_BUDGETS: 'JOINT,A',
     HOUSEHOLD_BILLS_CREDIT: 'Card',
   };
-  lib = await api.init({ serverURL: server.url, dataDir: path.join(work, 'harness'), sessionToken: server.token });
+  lib = await openApi();
 
   await lib.send('create-budget', { budgetName: J });
   for (const name of ['Joint Everyday', 'Joint Saver', 'Card', 'Old']) id[name] = await api.createAccount({ name, offbudget: false }, 0);
@@ -139,49 +95,9 @@ before(async () => {
   assert.ok(id[J] && id[A], 'both test budgets reached the server');
 });
 
-after(async () => {
-  let timer;
-  try {
-    await Promise.race([api.shutdown(), new Promise((resolve) => { timer = setTimeout(resolve, 60_000); })]);
-  } finally {
-    clearTimeout(timer);
-    stopServers();
-    for (const name of calendars) {
-      try {
-        execFileSync(ENGINE, ['rm', '-f', name]);
-      } catch {
-      }
-    }
-    if (work) fs.rmSync(work, { recursive: true, force: true });
-  }
-});
+after(finish);
 
-function run(command, argv, vars) {
-  return new Promise((resolve, reject) => {
-    const child = spawn(command, argv, { env: vars });
-    let out = '';
-    child.stdout.on('data', (d) => { out += d; });
-    child.stderr.on('data', (d) => { out += d; });
-    child.on('error', reject);
-    child.on('close', (code) => resolve({ code, out }));
-  });
-}
-
-const contained = ['--user', `${process.getuid()}:${process.getgid()}`, '--read-only', '--tmpfs', '/tmp', '--cap-drop', 'ALL',
-  '--security-opt', 'no-new-privileges:true', '--init'];
-
-/** Runs the job and resolves to its exit code and everything it printed. */
-function job(args, extra = {}, dataDir = path.join(work, 'job')) {
-  const vars = { ...env, HOUSEHOLD_DATA_DIR: dataDir, ...extra };
-  if (!IMAGE) return run(process.execPath, [MAIN, ...args], { ...process.env, ...vars });
-  vars.ACTUAL_SERVER_URL = 'http://127.0.0.1:5006';
-  vars.HOUSEHOLD_DATA_DIR = '/data';
-  vars.HOUSEHOLD_CONFIG_DIR = '/config';
-  return run(ENGINE, ['run', '--rm', ...OWN_IDS, '--network', `container:${server.name}`, ...contained,
-    '-v', `${dataDir}:/data`, '-v', `${CONFIG}:/config:ro`,
-    ...Object.keys(vars).flatMap((k) => ['-e', k]), IMAGE, ...args], { ...process.env, ...vars });
-}
-
+const job = (args, extra = {}) => runJob(args, { ...env, ...extra });
 const read = (name) => fs.readFileSync(path.join(work, 'job', name), 'utf8');
 const written = () => JSON.parse(read('bills.json'));
 /** The job's own lines: what it prints before --show's answer, which the journal keeps. */
@@ -192,7 +108,7 @@ const uids = (ics) => [...ics.replaceAll('\r\n ', '').matchAll(/^UID:(.+)\r$/gm)
 test('a dry run writes nothing', async () => {
   const dry = path.join(work, 'dry');
   fs.mkdirSync(dry);
-  const r = await job(['bills', '--dry-run'], {}, dry);
+  const r = await job(['bills', '--dry-run'], { HOUSEHOLD_DATA_DIR: dry });
   assert.equal(r.code, 0, r.out);
   assert.match(r.out, /^note  would write bills\.json, with 7 notices for today, and calendar\/bills\.ics, with 60 events$/m);
   for (const name of ['bills.json', 'calendar']) assert.ok(!fs.existsSync(path.join(dry, name)), name);
@@ -212,12 +128,12 @@ test('the first run tells of each bill due, the late one and the account short, 
   assert.equal(book.today, day(0));
   const keys = book.notices.map((n) => n.key).sort();
   assert.deepEqual(keys, [
-    `due:${id.council}-${compact(day(-1))}`, `due:${id.phone}-${compact(day(-1))}`, `due:${id.power}-${compact(day(-1))}`,
-    `due:${id.streaming}-${compact(day(-1))}`, `due:${id.water}-${compact(day(-2))}`, `late:${id.internet}-${compact(day(5))}`,
+    `last:${id.council}-${compact(day(-1))}`, `last:${id.phone}-${compact(day(-1))}`, `last:${id.power}-${compact(day(-1))}`,
+    `last:${id.streaming}-${compact(day(-1))}`, `due:${id.water}-${compact(day(-2))}`, `late:${id.internet}-${compact(day(5))}`,
     `short:${id['Joint Everyday']}-${compact(day(-1))}`,
   ].sort());
   const by = Object.fromEntries(book.notices.map((n) => [n.key, n]));
-  const council = by[`due:${id.council}-${compact(day(-1))}`];
+  const council = by[`last:${id.council}-${compact(day(-1))}`];
   assert.equal(council.title, 'Council due tomorrow', 'a schedule with no name is its payee\'s');
   assert.match(council.full, /It is \$60\.00, from Joint Everyday\.$/);
   assert.match(by[`due:${id.water}-${compact(day(-2))}`].full, /It is \$90\.00 to \$120\.00, from Joint Everyday\.$/);
@@ -256,9 +172,10 @@ test('the calendar the job wrote is served at its secret path alone', async () =
   let stop;
   if (IMAGE) {
     // As the bills service runs it: the job's image, read only, on the folder alone.
-    const name = `${PREFIX}-calendar-${process.pid}`;
-    calendars.push(name);
-    execFileSync(ENGINE, ['run', '-d', '--name', name, ...OWN_IDS, ...contained, '--entrypoint', '["node", "/app/src/calendar.js"]',
+    const name = `household-bills-calendar-${process.pid}`;
+    stop = () => execFileSync(ENGINE, ['rm', '-f', name]);
+    atEnd(stop);
+    execFileSync(ENGINE, ['run', '-d', '--name', name, ...contained, '--entrypoint', '["node", "/app/src/calendar.js"]',
       '-v', `${path.join(work, 'job', 'calendar')}:/calendar:ro`, '-e', 'HOUSEHOLD_BILLS_CALENDAR_TOKEN', '-p', '127.0.0.1::8080', IMAGE],
     { env: { ...process.env, HOUSEHOLD_BILLS_CALENDAR_TOKEN: TOKEN } });
     base = `http://127.0.0.1:${execFileSync(ENGINE, ['port', name, '8080/tcp'], { encoding: 'utf8' }).trim().split('\n')[0].split(':').pop()}`;
@@ -269,7 +186,6 @@ test('the calendar the job wrote is served at its secret path alone', async () =
       }
       await sleep(500);
     }
-    stop = () => execFileSync(ENGINE, ['rm', '-f', name]);
   } else {
     const server = calendarServer({ token: TOKEN, dir: path.join(work, 'job', 'calendar') });
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -299,10 +215,28 @@ test('a payment linked to a bill ends its notice, and a missing credit account f
   assert.equal(r.code, 1, r.out);
   assert.match(r.out, /^FAIL  no budget the bills are read from has an open account named Nope, which HOUSEHOLD_BILLS_CREDIT lists$/m);
   const keys = written().notices.map((n) => n.key);
-  assert.ok(!keys.includes(`due:${id.power}-${compact(day(-1))}`), 'Power is paid');
+  assert.ok(!keys.some((k) => k.includes(id.power)), 'Power is paid');
   // Its payment left 20.00, and Council and the top up are still due: 90.00 short as before.
   assert.ok(keys.includes(`short:${id['Joint Everyday']}-${compact(day(-1))}`));
   assert.match(written().notices.find((n) => n.key.startsWith('short:')).full, /holds \$20\.00 and may be \$90\.00 short on .+, when Council and Saver top up are due,/);
+});
+
+test('a bill on a day some months lack is named, as Actual gives it no date there, and one on the last day is not', async () => {
+  await api.downloadBudget(id[J]);
+  const monthly = (patterns) => ({ start: `${Number(day(0).slice(0, 4)) - 1}-01-31`, frequency: 'monthly', interval: 1, patterns, endMode: 'never' });
+  const from = { payee: await payeeNamed('Lender'), account: id['Joint Everyday'], amount: -100, amountOp: 'is' };
+  await schedule('loan', { ...from, name: 'Home loan', date: monthly([]) });
+  await schedule('lease', { ...from, name: 'Car lease', date: monthly([{ type: 'day', value: -1 }]) });
+  await schedule('leap', { ...from, name: 'Leap levy', date: { start: '2028-02-29', frequency: 'yearly', interval: 1, endMode: 'never' } });
+  await api.sync();
+  const r = await job(['bills', '--show']);
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /^note  2 schedules repeat on a day some months lack and have no date in those: make bills shows which$/m);
+  assert.doesNotMatch(ownLines(r.out), /loan|lease|levy/i);
+  assert.match(r.out, /\n\nOn a day some months lack, with no date in those:\n {2}(Home loan\n {2}Leap levy|Leap levy\n {2}Home loan)\n/);
+  const months = (key) => uids(read(path.join('calendar', NAME))).filter((u) => u.startsWith(`${id[key]}-`)).map((u) => u.split('@')[0].slice(-8));
+  assert.ok(months('loan').length <= 8 && months('loan').every((d) => d.endsWith('31')), 'Actual skips each month without a 31st');
+  assert.ok(months('lease').length >= 12, 'and has the last day of every one');
 });
 
 test('settings the job cannot work with stop it before it connects', async () => {

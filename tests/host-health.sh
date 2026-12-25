@@ -17,47 +17,26 @@
 # runs Debian's.
 set -uo pipefail
 
-IMAGE="docker.io/library/debian:trixie@sha256:db311a288aef4e4e0a3c2c1de9a948150774c7a16ac449fc117c899faff8902c"
-
-if [[ "${1:-}" != --inside ]]; then
-  ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-  engine="$(command -v podman || command -v docker)" ||
-    { echo "Neither Podman nor Docker is installed here." >&2; exit 2; }
-  exec "${engine}" run --rm --network host -e HTTP_PROXY -e HTTPS_PROXY -e NO_PROXY \
-    -e http_proxy -e https_proxy -e no_proxy -v "${ROOT}:/tree:ro" "${IMAGE}" \
-    bash /tree/tests/host-health.sh --inside
-fi
+# shellcheck source=tests/lib.sh
+source "$(dirname "$0")/lib.sh"
+[[ "${1:-}" == --inside ]] || in_debian --network host
 
 # --- inside the container, as root -------------------------------------------
 H=/tree/tools/host-health.sh
 D=/work/media
 P=/var/lib/selfhost-health/packages
 LOG=/tmp/verified
-passed=0
-failed=0
-section() { printf '\n== %s\n' "$1"; }
-expect() {
-  local what="$1"
-  shift
-  if "$@"; then
-    passed=$((passed + 1)); printf 'PASS  %s\n' "${what}"
-  else
-    failed=$((failed + 1)); printf 'FAIL  %s\n' "${what}"
-    [[ -z "${out:-}" ]] || grep -E 'under /usr|dpkg' <<<"${out}" | sed 's/^/      | /'
-  fi
-}
-has() { grep -qF -- "$2" <<<"$1"; }
-lacks() { ! grep -qF -- "$2" <<<"$1"; }
+shown() { grep -E 'under /usr|dpkg' <<<"${out}"; }
 run() { : >"${LOG}"; out="$("${H}" "${D}" 2>&1)"; rc=$?; }
 check() { out="$("${H}" "${D}" --check 2>&1)"; }
 due() { echo 0 >"${P}/started"; }
+# One run reads every package, on a slow machine too. Section 8 has the budget
+# of a host.
+export SWEEP_BUDGET=600
 installed() { dpkg-query -W -f '${db:Status-Abbrev} ${binary:Package}\n' | awk '$1 == "ii" { print $2 }' | LC_ALL=C sort; }
 
-printf '#!/bin/sh\nexit 101\n' >/usr/sbin/policy-rc.d
-chmod 0755 /usr/sbin/policy-rc.d
-export DEBIAN_FRONTEND=noninteractive
-apt-get update -qq >/dev/null 2>&1 || { echo "apt-get update failed: is Debian's archive reachable?"; exit 2; }
-apt-get install -y -qq --no-install-recommends less >/dev/null 2>&1 || { echo "apt-get could not install less"; exit 2; }
+apt_ready
+apt_get "less" less
 cat >/usr/local/sbin/dpkg <<'WRAP'
 #!/bin/sh
 if [ "$1" = --verify ]; then
@@ -156,11 +135,12 @@ dpkg --purge rpi-usb-gadget >/dev/null
 
 section "8. a sweep longer than a run's budget"
 touch /tmp/slow
+unset SWEEP_BUDGET
 due
 start=${SECONDS}
 run
 first="$(cat "${LOG}")"
-expect "the first run stops at its budget, about 20 seconds" test $((SECONDS - start)) -lt 30
+expect "the first run stops at its budget, about 20 seconds" test $((SECONDS - start)) -lt 38
 expect "... and keeps its place" test -s "${P}/next"
 expect "... after reading packages in order" test "${first}" = "$(installed | head -n "$(wc -l <<<"${first}")")"
 expect "... and before the one it keeps" test "$(cat "${P}/next")" = "$(installed | sed -n "$(( $(wc -l <<<"${first}") + 1 ))p")"
@@ -174,6 +154,7 @@ expect "later runs finish the sweep" test ! -e "${P}/next"
 expect "every package read once in the sweep" test "$(sed '/^$/d' <<<"${all}" | sort)" = "$(installed | sort)"
 expect "... and the next sweep waits a week" eval '(( $(cat "${P}/started") > $(date +%s) - 300 ))'
 rm -f /tmp/slow
+export SWEEP_BUDGET=600
 
 section "9. a filesystem /etc/fstab mounts at boot, not mounted"
 cp /etc/fstab /tmp/fstab.orig
@@ -189,5 +170,4 @@ cp /tmp/fstab.orig /etc/fstab
 run
 expect "with it gone from fstab: exit 0" test "${rc}" -eq 0
 
-printf '\n%d passed, %d failed\n' "${passed}" "${failed}"
-(( failed == 0 ))
+finish

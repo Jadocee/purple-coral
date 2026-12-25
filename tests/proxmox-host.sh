@@ -19,28 +19,25 @@
 # The key is fetched here and checked against the checksum Proxmox's
 # Package_Repositories page gives, then handed to the container read only.
 # The container runs on the host's network so that a proxy the caller's
-# environment names is reachable, and its sshd listens on 127.0.0.1:22423. It
-# may make device nodes, which stand for the host's disks, but not open them.
+# environment names is reachable, and its sshd listens on 127.0.0.1:22423, with
+# a web UI's stand-in on 127.0.0.1:8006. It may make device nodes, which stand
+# for the host's disks, but not open them.
 set -uo pipefail
 
-IMAGE="docker.io/library/debian:trixie@sha256:db311a288aef4e4e0a3c2c1de9a948150774c7a16ac449fc117c899faff8902c"
 KEY_URL="https://enterprise.proxmox.com/debian/proxmox-archive-keyring-trixie.gpg"
 KEY_SHA256="136673be77aba35dcce385b28737689ad64fd785a797e57897589aed08db6e45"
 
+# shellcheck source=tests/lib.sh
+source "$(dirname "$0")/lib.sh"
 if [[ "${1:-}" != --inside ]]; then
-  ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-  engine="$(command -v podman || command -v docker)" ||
-    { echo "Neither Podman nor Docker is installed here." >&2; exit 2; }
+  needs_engine
   keydir="$(mktemp -d)"
   trap 'rm -rf "${keydir:?}"' EXIT
   curl -fsS -o "${keydir}/proxmox-archive-keyring.gpg" "${KEY_URL}" ||
     { echo "Proxmox's archive key could not be fetched from ${KEY_URL}." >&2; exit 2; }
   [[ "$(sha256sum "${keydir}/proxmox-archive-keyring.gpg" | cut -d' ' -f1)" == "${KEY_SHA256}" ]] ||
     { echo "Proxmox's archive key is not the one its page names (sha256 ${KEY_SHA256})." >&2; exit 2; }
-  "${engine}" run --rm --network host --cap-add MKNOD -e HTTP_PROXY -e HTTPS_PROXY -e NO_PROXY \
-    -e http_proxy -e https_proxy -e no_proxy -v "${ROOT}:/tree:ro" -v "${keydir}:/pvekey:ro" "${IMAGE}" \
-    bash /tree/tests/proxmox-host.sh --inside
-  exit $?
+  in_debian --network host --cap-add MKNOD -v "${keydir}:/pvekey:ro"
 fi
 
 # --- inside the container, as root -------------------------------------------
@@ -52,21 +49,6 @@ sed "s#^BRIDGE_SYS=/sys/class/net/vmbr0/bridge\$#BRIDGE_SYS=${NET}#" /tree/gatew
 grep -qx "BRIDGE_SYS=${NET}" "${S}" || { echo "The script names vmbr0's bridge files on no line this test can move."; exit 2; }
 D=/etc/apt/sources.list.d
 DROPIN=/etc/ssh/sshd_config.d/00-selfhost.conf
-passed=0
-failed=0
-section() { printf '\n== %s\n' "$1"; }
-expect() {
-  local what="$1"
-  shift
-  if "$@"; then
-    passed=$((passed + 1)); printf 'PASS  %s\n' "${what}"
-  else
-    failed=$((failed + 1)); printf 'FAIL  %s\n' "${what}"
-    [[ -z "${out:-}" ]] || tail -n 15 <<<"${out}" | sed 's/^/      | /'
-  fi
-}
-has() { grep -qF -- "$2" <<<"$1"; }
-lacks() { ! grep -qF -- "$2" <<<"$1"; }
 # The script as the admin machine sends it: bash -s, the script on stdin.
 apply() { bash -s "$@" <"${S}" 2>&1; }
 up() { local p; p="$(cat /run/sshd.pid 2>/dev/null)"; [[ -n "${p}" ]] && kill -0 "${p}" 2>/dev/null; }
@@ -76,12 +58,8 @@ login() {
 }
 sums() { sha256sum "${D}"/* /etc/apt/preferences.d/selfhost-backports /etc/apt/apt.conf.d/52selfhost-unattended-upgrades "${DROPIN}" 2>/dev/null; }
 
-export DEBIAN_FRONTEND=noninteractive
-printf '#!/bin/sh\nexit 101\n' >/usr/sbin/policy-rc.d
-chmod 0755 /usr/sbin/policy-rc.d
-apt-get update -qq >/dev/null 2>&1 || { echo "apt-get update failed: is Debian's archive reachable?"; exit 2; }
-apt-get install -y -qq --no-install-recommends openssh-server openssh-client make python3 perl >/dev/null 2>&1 ||
-  { echo "apt-get could not install trixie's OpenSSH, make, Python and Perl"; exit 2; }
+apt_ready
+apt_get "trixie's OpenSSH, make, OpenSSL, Python and Perl" openssh-server openssh-client make openssl python3 perl
 # ssh.service as systemd would run it, for the script's reload, and a restart
 # as the Pi sees one: sshd gone, then back on a new boot ID, which
 # /run/fake-boot-id stands for. With /run/no-return, it stays gone.
@@ -233,7 +211,7 @@ expect "... no FAIL" lacks "${out}" "FAIL"
 expect "... the host able to start a VM" has "${out}" "OK    /dev/kvm is there, so the host can start a VM"
 expect "... OpenSSH at its floor" has "${out}" "at or above 1:10.6p2-1~bpo13+1"
 expect "... the kernel left to the machine, as this is a container" has "${out}" "NOTE  this host is a container, whose kernel is its machine's"
-expect "... and no kernel settings written" test ! -e /etc/sysctl.d/60-selfhost-hardening.conf
+expect "... and no kernel settings written" test ! -e /etc/sysctl.d/zz-selfhost-hardening.conf
 expect "... Wi-Fi and Bluetooth without a driver from each boot" has "${out}" "OK    Wi-Fi and Bluetooth get no driver from each boot"
 expect "... the radios left to the machine" has "${out}" "NOTE  this host is a container, whose radios are its machine's"
 expect "... as cfg80211 and bluetooth do not load" test "$(grep -v '^#' /etc/modprobe.d/selfhost-radios.conf | paste -sd '|')" = \
@@ -313,6 +291,15 @@ out="$(apply)"; rc=$?
 expect "... a second run leaves it, with no reload" bash -c '[[ $1 -eq 0 && ! -e /tmp/ifreload.calls ]]' _ "${rc}" "${out}"
 out="$(apply -- --check)"; rc=$?
 expect "... and the check passes" bash -c '[[ $1 -eq 0 && "$2" == *"OK    vmbr0 is VLAN-aware, so each LAN VM'"'"'s VLAN tag 1 keeps it on the LAN"* ]]' _ "${rc}" "${out}"
+mkdir -p /etc/pve/qemu-server /etc/pve/lxc
+printf 'net0: virtio=BC:24:11:00:00:01,bridge=vmbr0,tag=1\n' >/etc/pve/qemu-server/100.conf
+printf 'net0: virtio=BC:24:11:00:00:02,bridge=vmbr0,tag=1\nnet1: virtio=BC:24:11:00:00:03,bridge=vmbr0\n[old]\nnet0: virtio=BC:24:11:00:00:02,bridge=vmbr0\n' >/etc/pve/qemu-server/101.conf
+printf 'net0: name=eth0,bridge=vmbr0,ip=dhcp\n' >/etc/pve/lxc/102.conf
+out="$(apply -- --check)"; rc=$?
+expect "a VM's second port and a container without a VLAN tag: exit 1, each named with its command" bash -c '[[ $1 -eq 1 &&
+  "$2" == *"FAIL  guest 101'"'"'s net1 on vmbr0 has no VLAN tag"*"qm set 101 --net1"* && "$2" == *"FAIL  guest 102'"'"'s net0"*"pct set 102 --net0"* ]]' _ "${rc}" "${out}"
+expect "... and no tagged port, nor a snapshot's" bash -c '[[ "$1" != *"guest 100"* && "$1" != *"101'"'"'s net0"* ]]' _ "${out}"
+rm -f /etc/pve/qemu-server/100.conf /etc/pve/qemu-server/101.conf /etc/pve/lxc/102.conf
 sed -i 's/bridge-vlan-aware yes/bridge-vlan-aware no/' /etc/network/interfaces
 out="$(apply -- --check)"; rc=$?
 expect "VLAN-aware until the next boot alone: exit 1, naming the file" bash -c '[[ $1 -eq 1 &&
@@ -495,6 +482,44 @@ before="$(op_sums)"
 out="$(pi)"; rc=$?
 expect "again: exit 0, a fresh login passing" bash -c '[[ $1 -eq 0 && "$2" == *"and a fresh login on it passed."* ]]' _ "${rc}" "${out}"
 expect "... nothing of op's changed" test "${before}" = "$(op_sums)"
+
+# The host's own CA, made as Proxmox makes one, and its web UI, which shows a
+# certificate of the CA and for the address given.
+authority() {
+  openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj "/CN=Proxmox Virtual Environment/OU=$1/O=PVE Cluster Manager CA" \
+    -addext keyUsage=critical,keyCertSign,cRLSign -keyout "/tmp/$1.key" -out "/tmp/$1.pem" 2>/dev/null
+}
+web=""
+web_ui() {
+  [[ -z "${web}" ]] || { kill "${web}"; wait "${web}" 2>/dev/null; }
+  openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj /CN=pve.home.arpa -addext basicConstraints=critical,CA:FALSE \
+    -addext "subjectAltName=IP:$2" -CA "/tmp/$1.pem" -CAkey "/tmp/$1.key" -keyout /tmp/web.key -out /tmp/web.pem 2>/dev/null
+  openssl s_server -accept 127.0.0.1:8006 -cert /tmp/web.pem -key /tmp/web.key -www >/dev/null 2>&1 &
+  web=$!
+  timeout 20 bash -c 'until (exec 3<>/dev/tcp/127.0.0.1/8006) 2>/dev/null; do sleep 0.2; done'
+}
+kept="so PROXMOX_CA in .env stays as it was"
+expect "with nothing on 8006, no CA kept, saying so" bash -c '[[ "$1" == *"(nothing answered, or the host keeps no CA)"*"$2"* ]] &&
+  ! grep -q "^PROXMOX_CA=" "$3"' _ "${out}" "${kept}" "${G}/.env"
+authority host
+authority other
+cp /tmp/host.pem /etc/pve/pve-root-ca.pem
+web_ui host 192.0.2.10
+out="$(pi)"; rc=$?
+expect "a web UI whose certificate names another address: exit 0, no CA kept" bash -c '[[ $1 -eq 0 && "$2" == *"(IP address mismatch)"*"$3"* ]]' _ "${rc}" "${out}" "${kept}"
+web_ui other 127.0.0.1
+out="$(pi)"
+expect "one of another CA: none kept" bash -c '[[ "$1" == *"(unable to get local issuer certificate)"*"$2"* ]]' _ "${out}" "${kept}"
+web_ui host 127.0.0.1
+chmod 0600 "${G}/.env"
+out="$(pi)"; rc=$?
+expect "the host's own, for its address: exit 0, its CA in .env, to be read by make reload" bash -c '[[ $1 -eq 0 &&
+  "$2" == *"The host'"'"'s own CA is in .env as PROXMOX_CA: from the next make reload"* && "$(stat -c "%a %U" "$3")" == "600 op" ]] &&
+  cmp -s <(sed -n "s/^PROXMOX_CA=//p" "$3" | base64 -d) <(openssl x509 -in /tmp/host.pem -outform DER)' _ "${rc}" "${out}" "${G}/.env"
+out="$(pi)"
+expect "again: no word of it" lacks "${out}" "PROXMOX_CA"
+kill "${web}"
+
 out="$(pi CHECK=1)"; rc=$?
 expect "CHECK=1: exit 0" test "${rc}" -eq 0
 expect "... the host compared to .env's ALERT_URL" has "${out}" "OK    every notification goes to ALERT_URL"
@@ -839,6 +864,16 @@ out="$(apply -- --check)"; rc=$?
 expect "local_network the LAN: exit 1" has "${out}" "local_network is 192.168.0.0/24, not this host alone"
 out="$(from_admin -- --firewall 192.168.0.224/28,192.168.0.2)"; rc=$?
 expect "the script puts it back" test "$(body '[ALIASES]' | sed 's/ #[^|]*//g')" = "nas 192.168.0.30|local_network 192.168.0.10/32"
+sed -i 's/^policy_in: DROP$/policy_in: ACCEPT/' "${FW}"
+out="$(apply -- --check)"; rc=$?
+expect "an input policy of ACCEPT: exit 1, saying who gets in" bash -c '[[ $1 -eq 1 && "$2" == *"lets in what no rule takes (policy_in: ACCEPT)"* && "$2" != *"OK    the firewall is on"* ]]' _ "${rc}" "${out}"
+out="$(from_admin -- --firewall 192.168.0.224/28,192.168.0.2)"
+expect "... the script makes it DROP, and says so" bash -c '[[ "$1" == *"Its input policy was ACCEPT"* ]] && grep -qx "policy_in: DROP" "$2"' _ "${out}" "${FW}"
+mkdir -p /etc/pve/local
+printf '[OPTIONS]\n\nenable: 0\n' >/etc/pve/local/host.fw
+out="$(apply -- --check)"; rc=$?
+rm -f /etc/pve/local/host.fw
+expect "the firewall off on the node alone: exit 1" bash -c '[[ $1 -eq 1 && "$2" == *"the firewall is off on this node alone (/etc/pve/local/host.fw)"* ]]' _ "${rc}" "${out}"
 out="$(FW_STATUS=disabled/running bash -s -- --check <"${S}" 2>&1)"; rc=$?
 expect "pve-firewall not enforcing it: exit 1" has "${out}" "pve-firewall status does not say enabled/running"
 
@@ -1046,6 +1081,15 @@ expect "... the initramfs and GRUB written again" test "$(calls | paste -sd '|')
 expect "... saying to reboot" has "${out}" "goes to vfio-pci from the host's next boot: reboot the host"
 expect "... and that the screen goes dark" has "${out}" "its screen goes dark as its kernel starts"
 : >/tmp/boot-calls
+rm -f "${GRUBD}"
+printf '#!/bin/sh\necho "no space left on /boot"\nexit 1\n' >/usr/local/sbin/update-grub
+out="$(gpu_apply --gpu 0000:01:00)"; rc=$?
+expect "update-grub failing: exit 1, with what it said" bash -c '[[ $1 -eq 1 && "$2" == *"update-grub failed"*"no space left on /boot"* && "$2" != *"Restart due"* ]]' _ "${rc}" "${out}"
+printf '#!/bin/sh\necho "update-grub $*" >>/tmp/boot-calls\n' >/usr/local/sbin/update-grub
+: >/tmp/boot-calls
+out="$(gpu_apply --gpu 0000:01:00)"; rc=$?
+expect "... the next run finishes it, its files already right" test "${rc}|$(calls | paste -sd '|')" = "0|update-initramfs -u -k all|update-grub "
+: >/tmp/boot-calls
 out="$(gpu_apply --gpu 0000:01:00)"; rc=$?
 expect "again: nothing to change" has "${out}" "Nothing to change"
 expect "... nothing run again" test -z "$(calls)"
@@ -1250,6 +1294,9 @@ expect "the web UI and SSH from the LAN, straight to the host: stays up, naming 
 printf '0 0 [::ffff:192.168.0.10]:8006 [::ffff:192.168.0.2]:51234\n0 0 127.0.0.1:8006 127.0.0.1:40000\n0 0 [::1]:3128 [::1]:40001\n' >/tmp/ss
 out="$("${QBIN}" --dry-run)"
 expect "... the Pi's connections and the host's own: no hold" lacks "${out}" "connected to its"
+printf '0 0 192.168.0.10:22 192.168.0.2:40022\n' >/tmp/ss
+out="$("${QBIN}" --dry-run)"
+expect "... but the Pi's SSH session, a build or an install at work" has "${out}" "192.168.0.2 connected to its SSH"
 rm -f /tmp/ss
 printf '4100\ttask UPID:pve:0\ttask UPID:pve:00001004:0000A1B2:6759A0B0:vzdump:100:root@pam:\n4101\ttask UPID:pve:0\ttask UPID:pve:00001005:0000A1B3:6759A0B1:aptupdate::root@pam:\n' >/tmp/procs
 out="$("${QBIN}" --dry-run)"
@@ -1318,6 +1365,15 @@ expect "... Wake-on-LAN armed, with the port's address" has "${out}" "OK    Wake
 echo d >/tmp/wol
 out="$(gpu_apply --check)"
 expect "--check with Wake-on-LAN off: names it" has "${out}" "FAIL  Wake-on-LAN is not armed on enp5s0 (Wake-on: d)"
+last="$(tail -n 1 <<<"${out}")"
+cp -p /usr/local/sbin/ethtool /tmp/ethtool.ok
+printf '#!/bin/sh\nexit 75\n' >/usr/local/sbin/ethtool
+out="$(gpu_apply --check)"
+expect "--check with the port gone: names it, and goes on to its last line" bash -c '[[ "$1" == *"FAIL  Wake-on-LAN is not armed on enp5s0 (Wake-on: unknown)"* && "$(tail -n 1 <<<"$1")" == "$2" ]]' _ "${out}" "${last}"
+cp -p /tmp/ethtool.ok /usr/local/sbin/ethtool
+: >/tmp/calls
+out="$(gpu_apply --quiet-hours home.example.net)"; rc=$?
+expect "a timer an earlier run could not enable: enabled, its files already right" bash -c '[[ $1 -eq 0 ]] && grep -qx "systemctl enable --now selfhost-quiet.timer" /tmp/calls' _ "${rc}"
 
 out="$(gpu_apply --quiet-hours off)"; rc=$?
 expect "--quiet-hours off: exit 0, saying so" bash -c '[[ $1 -eq 0 && "$2" == *"The quiet hours are off"* ]]' _ "${rc}" "${out}"
@@ -1738,7 +1794,51 @@ touch "${SM}/sdb.asleep"
 out="$(PATH="/tmp/disks:${PATH}" "${QBIN}" --dry-run 2>&1)"
 expect "... and a disk asleep not asked, so nothing holds" bash -c '[[ "$1" == *"Would poweroff now"* && "$1" != *"self-test runs"* ]]' _ "${out}"
 
-section "16. archives the host cannot look up"
+section "16. the kernel's settings"
+# Run as on the host itself again, beside what Proxmox VE 9 ships for a boot
+# to apply, one of its files given a setting of the estate's too. The kernel
+# here is the machine's, so systemd-sysctl is a stand-in, which prints the
+# files a boot reads in the order it reads them and applies none.
+KERNEL=/etc/sysctl.d/zz-selfhost-hardening.conf
+mkdir -p /usr/lib/sysctl.d
+printf 'net.bridge.bridge-nf-call-iptables = 0\nfs.aio-max-nr = 1048576\n' >/usr/lib/sysctl.d/10-pve.conf
+printf 'net.ipv4.conf.all.rp_filter = 2\nkernel.printk = 7 4 1 7\n' >/usr/lib/sysctl.d/pve-firewall.conf
+cat >/tmp/host/systemd-sysctl <<'STUB'
+#!/bin/bash
+echo "systemd-sysctl $*" >>/tmp/calls
+[[ "$1" == --cat-config ]] || exit 0
+while read -r _ file; do
+  echo "# ${file}"
+  grep -vE '^[[:space:]]*([#;]|$)' "${file}"
+done < <(find /etc/sysctl.d /usr/lib/sysctl.d -name '*.conf' -printf '%f %p\n' | LC_ALL=C sort)
+STUB
+chmod 0755 /tmp/host/systemd-sysctl
+kernel_apply() {
+  sed -e "s#^SYS=/sys\$#SYS=${F}#" -e "s#^PROC=/proc\$#PROC=${P}#" \
+    -e "s#^SYSCTL_APPLY=/usr/lib/systemd/systemd-sysctl\$#SYSCTL_APPLY=/tmp/host/systemd-sysctl#" "${S}" |
+    PATH="/tmp/host:${PATH}" bash -s -- "$@" 2>&1
+}
+rm -f "${KERNEL}"
+echo 'kernel.printk = 4 4 1 7' >/etc/sysctl.d/60-selfhost-hardening.conf
+: >/tmp/calls
+out="$(kernel_apply)"; rc=$?
+expect "exit 0" test "${rc}" -eq 0
+expect "... the file tools/kernel-hardening.conf is, and applied" bash -c 'cmp -s /tree/tools/kernel-hardening.conf "$1" && grep -qxF "systemd-sysctl $1" /tmp/calls' _ "${KERNEL}"
+expect "... the one of its earlier name gone, saying so" bash -c '[[ ! -e /etc/sysctl.d/60-selfhost-hardening.conf &&
+  "$2" == *"Removed /etc/sysctl.d/60-selfhost-hardening.conf, which $1 replaces."* ]]' _ "${KERNEL}" "${out}"
+out="$(kernel_apply)"
+expect "again: nothing to change" has "${out}" "Nothing to change"
+out="$(kernel_apply --check)"
+expect "--check: a boot reads it after every file of Proxmox's" has "${out}" "OK    ${KERNEL} holds the estate's kernel settings, and no other file has a boot set one otherwise"
+echo 'kernel.printk = 3 4 1 3' >/etc/sysctl.d/zzz-later.conf
+echo 'net.ipv4.conf.all.accept_redirects = 1' >/etc/sysctl.d/10-early.conf
+out="$(kernel_apply --check)"; rc=$?
+expect "a file read after it, and one that names a setting it gives by pattern: exit 1" test "${rc}" -eq 1
+expect "... naming both, and the files" bash -c '[[ "$1" == *"FAIL  a boot sets the kernel otherwise than the estate: "* &&
+  "$1" == *"kernel.printk 3 4 1 3 in /etc/sysctl.d/zzz-later.conf"* && "$1" == *"net.ipv4.conf.all.accept_redirects 1 in /etc/sysctl.d/10-early.conf"* ]]' _ "${out}"
+rm -f /etc/sysctl.d/zzz-later.conf /etc/sysctl.d/10-early.conf
+
+section "17. archives the host cannot look up"
 # apt-get update answers as trixie's apt does under --error-on=any when the
 # host's resolvers fail it, each archive's fetch an error and exit 100, or
 # with /tmp/nodns/notfound a repository that answers 404. resolv.conf is a
@@ -1787,5 +1887,4 @@ expect "unattended-upgrades to install: exit 1, nothing installed, saying so" ba
   ! grep -q "^apt-get install" /tmp/calls && ! dpkg-query -W unattended-upgrades >/dev/null 2>&1' _ "${rc}" "${out}"
 expect "... and no resolver named" has "${out}" "asking no resolver (/tmp/resolv.conf)."
 
-printf '\n%d passed, %d failed\n' "${passed}" "${failed}"
-(( failed == 0 ))
+finish

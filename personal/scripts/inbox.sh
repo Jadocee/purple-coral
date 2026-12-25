@@ -112,11 +112,11 @@ if [[ "${mode}" == off ]]; then
   env_put .env COMPOSE_PROFILES "$(profiles_with -inbox)"
   echo "Turned the profile inbox off in .env. Its database in ${CONFIG_ROOT}/inbox-zero-db and its values"
   echo "in .env stay, so make inbox turns it on again as it was. Removing its containers now."
-  ./scripts/setup.sh --reload
+  setup_reload
   echo
   echo "Then on the Pi: take inbox out of PERSONAL_PROFILES in the gateway's .env and make reload there."
   echo "Each of you may revoke its access at myaccount.google.com, under third-party connections."
-  exit 0
+  exit "${reloaded}"
 fi
 
 # On: values from --from first, then each one still lacking, asked for.
@@ -180,7 +180,7 @@ if ! profile_on inbox; then
   echo "Added the profile inbox to COMPOSE_PROFILES in .env."
 fi
 echo "Installing: its secrets are generated, its image built for your domain, and its containers started."
-./scripts/setup.sh --reload
+setup_reload
 echo
 echo "Then on the Pi: add inbox to PERSONAL_PROFILES in the gateway's .env and make reload there, so"
 echo "Uptime Kuma watches it. Each of you then signs in through Authentik at https://inbox.${DOMAIN}"
@@ -189,3 +189,4 @@ if [[ "${INBOX_ZERO_LLM_PROVIDER:-}" == ollama ]]; then
   echo "Its model is the media VM's: ollama in COMPOSE_PROFILES there and in MEDIA_PROFILES on the Pi,"
   echo "each with make reload, the media VM first (its docs/03-services.md)."
 fi
+exit "${reloaded}"

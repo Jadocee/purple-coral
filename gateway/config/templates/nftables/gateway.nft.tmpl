@@ -42,8 +42,7 @@ table inet gateway {
 
   # The VMs whose addresses .env sets, each optional (docs/08-proxmox.md §13):
   # empty with none, when the rules below that name it match nothing.
-  # VM_HOSTS is render.sh's, from VM_MEDIA_HOST, VM_APPS_HOST and
-  # VM_PERSONAL_HOST.
+  # VM_HOSTS is render.sh's, from every VM_*_HOST.
   set vm_hosts {
     type ipv4_addr
     # block requires: VM_HOSTS
@@ -85,14 +84,14 @@ table inet gateway {
     # posing as a household device to AdGuard's per-client rate limit, or as
     # ADMIN_SUBNET to sshd and chain-admin, or riding a LAN client's connection
     # as "established". On wg0 it is a peer given more than its own address,
-    # a site-to-site range in wg-easy, which is not supported. IPv6 on wg0 is
-    # dropped whole: wg-easy runs with DISABLE_IPV6 and gives no peer an IPv6
-    # address, so one there came by a range given in Server Allowed IPs or by
-    # hand, and the rules below hold sources to account for IPv4 alone. First,
-    # ahead of every grant.
+    # a site-to-site range in wg-easy, which is not supported. IPv6 from either
+    # is dropped whole, since the rules below hold sources to account for IPv4
+    # alone: nothing gives a DMZ host an IPv6 address, and wg-easy runs with
+    # DISABLE_IPV6 and gives no peer one, so what arrives came by a range given
+    # in Server Allowed IPs or by hand. First, ahead of every grant.
     iifname "${DMZ_IF}" ip saddr != ${DMZ_SUBNET} drop comment "nothing from the DMZ but the DMZ's own addresses"
     iifname "wg0" ip saddr != ${WG_SUBNET} drop comment "nothing from wg0 but WG_SUBNET's own addresses"
-    iifname "wg0" meta nfproto ipv6 drop comment "and no IPv6 from wg0 at all"
+    iifname { "${DMZ_IF}", "wg0" } meta nfproto ipv6 drop comment "and no IPv6 from either"
 
     # VRRP is judged per packet, ahead of conntrack: the standby's adverts would
     # otherwise ride this Pi's own outbound adverts back in as "established" and
@@ -144,6 +143,10 @@ table inet gateway {
     ip saddr @trusted_admin tcp dport 22 accept comment "SSH, a host service"
     ip saddr @trusted_admin tcp dport 51821 accept comment "wg-easy UI, host namespace"
 
+    # Broadcast and multicast, mostly the LAN's discovery, is dropped without
+    # a line: it would take every line the limit below allows. No accept above
+    # needs any of it, as the two Pis' VRRP is unicast.
+    meta pkttype { broadcast, multicast } counter drop comment "broadcast and multicast, unlogged"
     limit rate 5/minute log prefix "nft-input-drop " level info
     counter comment "dropped-input"
   }
@@ -154,20 +157,21 @@ table inet gateway {
     # As in input: first, so a forged source is not judged by any grant below,
     # nor admitted as part of a LAN client's established connection. The Pi
     # routes no IPv6 (net.ipv6.conf.all.forwarding=0, scripts/host-prep.sh),
-    # and the IPv6 drop keeps peers from it even where something turns that on,
-    # as netavark does for a network with IPv6: the accept to the internet
-    # below names no family, and the private ranges it is denied are IPv4's.
+    # and the IPv6 drop keeps the DMZ and the peers from it even where
+    # something turns that on, as netavark does for a network with IPv6: the
+    # accept to the internet each has below names no family, and the private
+    # ranges it is denied are IPv4's.
     iifname "${DMZ_IF}" ip saddr != ${DMZ_SUBNET} drop comment "nothing from the DMZ but the DMZ's own addresses"
     iifname "wg0" ip saddr != ${WG_SUBNET} drop comment "nothing from wg0 but WG_SUBNET's own addresses"
-    iifname "wg0" meta nfproto ipv6 drop comment "and no IPv6 from wg0 at all"
+    iifname { "${DMZ_IF}", "wg0" } meta nfproto ipv6 drop comment "and no IPv6 from either"
     ct state invalid drop
     ct state established,related accept
 
     tcp flags syn tcp option maxseg size set rt mtu comment "clamp MSS, prevents VPN stalls on PPPoE links"
 
-    # netavark DNATs a port published on 127.0.0.1, the LAPI's 8080, for a
+    # netavark DNATs a port published on 127.0.0.1, the LAPI's 808, for a
     # packet addressed to it from any interface, before the routing decision. A
-    # host that sends 127.0.0.1:8080 to this Pi therefore arrives here DNAT'd to
+    # host that sends 127.0.0.1:808 to this Pi therefore arrives here DNAT'd to
     # the LAPI, past every `ct status dnat` below, and this rule is what stands
     # in its way: Docker kept a raw drop of its own for it, and netavark keeps
     # none (AGENTS.md §5). The host's own connections to it never pass this
@@ -202,6 +206,7 @@ table inet gateway {
     # address cannot be named here, so the router must refuse by source.
     iifname { "gw-edge", "gw-dns", "gw-identity", "gw-socket", "gw-security", "gw-ddns", "gw-logs", "gw-dozzle" } ip daddr ${ROUTER_IP} drop comment "containers must not reach the router"
     iifname { "gw-edge", "gw-dns", "gw-identity", "gw-socket", "gw-security", "gw-ddns", "gw-logs", "gw-dozzle" } ip daddr 100.64.0.0/10 drop comment "nor its WAN side under CGNAT"
+    iifname "podman0" ip daddr { ${ROUTER_IP}, 100.64.0.0/10 } drop comment "nor may an ad hoc podman run, at either"
 
     # gw_ddns holds the DDNS updater alone, and it needs two things: Cloudflare
     # over HTTPS, and DNS, which it asks of the public resolvers host-prep.sh
@@ -243,6 +248,19 @@ table inet gateway {
     jump standby_forward
     jump iot_forward
 
+    # gw_dns holds Unbound, AdGuard and the standby's sync, and gw_security
+    # CrowdSec. Each reads what the internet sends it, and none needs a private
+    # address but the sync, which standby_forward has already let through to the
+    # standby. The bridge accept below would let one taken over open any port on
+    # Proxmox, the VMs, the IoT and work networks and the DMZ, as ${PI_LAN_IP},
+    # which Proxmox and the VMs admit. AdGuard is on gw_edge as well, where
+    # Traefik and Squid find it. It leaves by gw_dns, but any process may bind
+    # its socket to the other interface, so its addresses are held to the same
+    # there.
+    iifname "gw-dns" oifname { "${LAN_IF}", "${DMZ_IF}" } ip daddr { 10.0.0.0/8, 100.64.0.0/10, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16 } drop comment "the resolvers reach no private address"
+    iifname "gw-security" oifname { "${LAN_IF}", "${DMZ_IF}" } ip daddr { 10.0.0.0/8, 100.64.0.0/10, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16 } drop comment "nor does CrowdSec"
+    iifname "gw-edge" ip saddr { 172.28.0.12, 172.28.1.10 } oifname { "${LAN_IF}", "${DMZ_IF}" } ip daddr { 10.0.0.0/8, 100.64.0.0/10, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16 } drop comment "nor AdGuard by its other network"
+
     # Nothing is published: the router forwards the WireGuard port alone. A
     # forward to 80 or 443 put back by mistake brings callers in on LAN_IF from
     # outside the LAN, and they stop here rather than at Traefik's allowlists.
@@ -280,7 +298,10 @@ table inet gateway {
     # The LAN's own addresses only. The router reaches the DMZ through its
     # static route via this Pi and keeps the source, so a port forward or a
     # "DMZ host" setting on it would otherwise publish a DMZ host to the
-    # internet past everything Traefik applies. Peers arrive on wg0 above.
+    # internet past everything Traefik applies. Peers arrive on wg0 above. The
+    # VMs are LAN addresses that administer nothing, as in input, and
+    # standby_forward has stopped the standby.
+    iifname "${LAN_IF}" oifname "${DMZ_IF}" ip saddr @vm_hosts drop comment "the VMs administer no DMZ host"
     iifname "${LAN_IF}" oifname "${DMZ_IF}" ip saddr @lan_nets accept comment "LAN administers the DMZ"
 
     # Named, not `podman*`. A wildcard would also match any bridge Podman makes:
@@ -334,11 +355,12 @@ table inet gateway {
     # from its own database, and gw-logs Traefik off from Dozzle. gw-ddns and
     # gw-dozzle meet their own drops above first, so here they gain nothing.
     iifname { "gw-edge", "gw-dns", "gw-identity", "gw-socket", "gw-security", "gw-ddns", "gw-logs", "gw-dozzle" } accept comment "container egress and same-bridge traffic"
-    # podman0 stays: an ad-hoc `podman run` for troubleshooting lands there,
-    # and it is one named interface rather than a pattern. Nothing in this
-    # deployment uses it: backup.sh and restore.sh mount volumes and need no
-    # network, so it can be removed if that trade is ever worth making. Into
-    # it, as into the eight, only a published port, above.
+    # podman0 stays: an ad hoc `podman run` for troubleshooting lands there,
+    # and so does each step of an image this Pi builds itself, which fetches
+    # packages (tools/images.sh). It is one named interface rather than a
+    # pattern, and no script here puts a container on it: those that copy a
+    # volume run with no network. Into it, as into the eight, only a published
+    # port, above.
     iifname "podman0" accept
 
     limit rate 5/minute log prefix "nft-forward-drop " level info

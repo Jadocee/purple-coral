@@ -13,7 +13,7 @@ services:
   renovate:
     # Moved by Renovate itself, like any other pin here, through
     # renovate.json5's docker-compose manager, which reads this file.
-    image: ghcr.io/renovatebot/renovate:45.51.0@sha256:0e5df769fac0af59861dea49322011caf1fbb52782e45202c541eaf1490645a2
+    image: ghcr.io/renovatebot/renovate:45.52.0@sha256:3d0dc5c3bd2a87dec65df7c7077b3f11d4218454db54036dedbbb47f5ec552d9
     profiles: [job]
     init: true
     # Rootless Podman's own network, pasta: no bridge on the VM, and every
@@ -34,6 +34,8 @@ services:
       RENOVATE_REPOSITORIES: ${RENOVATE_REPOSITORY:?RENOVATE_REPOSITORY must be set in .env}
       RENOVATE_ONBOARDING: "false"
       RENOVATE_REQUIRE_CONFIG: required
+      # A run given up on part way fails its unit, which alerts.
+      RENOVATE_EXIT_CODE_FOR_ERRORS: "true"
       # The three tasks renovate.json5 runs after a move, and nothing else.
       RENOVATE_ALLOWED_COMMANDS: '["^python3 tools/estate\\.py (sync-local-tags|facts --write|vm-image --write)$$"]'
       LOG_LEVEL: ${RENOVATE_LOG_LEVEL:-info}
@@ -43,7 +45,7 @@ services:
       # fetches only what changed. Nothing in it needs a backup.
       - cache:/tmp/renovate
       # Its clone of the repository, whose remote carries the token
-      # (lib/util/git/url.ts at 45.51.0), in memory alone: Renovate clones
+      # (lib/util/git/url.ts at 45.52.0), in memory alone: Renovate clones
       # under repos/ (getRepositoryConfig, lib/workers/global/index.ts) and
       # deletes the clone as each run ends (renovateRepository,
       # lib/workers/repository/index.ts), and a run killed partway, or a VM

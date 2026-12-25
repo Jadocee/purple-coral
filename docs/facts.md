@@ -9,26 +9,26 @@ so it is never stale.
 
 | Directory | Service | Image | Tag | Digest | Profiles | Pinned at |
 |---|---|---|---|---|---|---|
-| gateway | adguard-theme | `docker.io/library/busybox` | `1.38.0-musl` | `sha256:d08c8fa1bd2f` | always | gateway/stacks/dns.yaml:124 |
+| gateway | adguard-theme | `docker.io/library/busybox` | `1.38.0-musl` | `sha256:d08c8fa1bd2f` | always | gateway/stacks/dns.yaml:114 |
 | gateway | adguardhome | `docker.io/adguard/adguardhome` | `v1.0.3` | `sha256:3b4649c9b148` | always | gateway/stacks/dns.yaml:45 |
-| gateway | adguardhome-sync | `ghcr.io/bakito/adguardhome-sync` | `v0.10.3` | `sha256:7a4c1d65b513` | standby-sync | gateway/stacks/dns.yaml:175 |
+| gateway | adguardhome-sync | `ghcr.io/bakito/adguardhome-sync` | `v0.10.4` | `sha256:9d75a47a977f` | standby-sync | gateway/stacks/dns.yaml:166 |
 | gateway | authentik-postgres | `docker.io/library/postgres` | `19.0-alpine` | `sha256:6b82e2d3451f` | always | gateway/stacks/identity.yaml:8 |
-| gateway | authentik-server | `ghcr.io/goauthentik/server` | `2026.11.1` | `sha256:14657b22a2a4` | always | gateway/stacks/identity.yaml:75 |
-| gateway | authentik-worker | `ghcr.io/goauthentik/server` | `2026.11.1` | `sha256:14657b22a2a4` | always | gateway/stacks/identity.yaml:178 |
-| gateway | cloudflare-ddns | `docker.io/favonia/cloudflare-ddns` | `1.18.0` | `sha256:345b41895a88` | ddns | gateway/stacks/access.yaml:119 |
-| gateway | config-render | `docker.io/library/alpine` | `3.25` | `sha256:deacde40308b` | always | gateway/stacks/core.yaml:3 |
+| gateway | authentik-server | `ghcr.io/goauthentik/server` | `2026.11.1` | `sha256:14657b22a2a4` | always | gateway/stacks/identity.yaml:77 |
+| gateway | authentik-worker | `ghcr.io/goauthentik/server` | `2026.11.1` | `sha256:14657b22a2a4` | always | gateway/stacks/identity.yaml:174 |
+| gateway | cloudflare-ddns | `docker.io/favonia/cloudflare-ddns` | `1.18.0` | `sha256:345b41895a88` | ddns | gateway/stacks/access.yaml:117 |
+| gateway | config-render | `docker.io/library/alpine` | `3.25.1` | `sha256:deacde40308b` | always | gateway/stacks/core.yaml:3 |
 | gateway | crowdsec | `docker.io/crowdsecurity/crowdsec` | `v1.8.3` | `sha256:37c8e8120838` | always | gateway/stacks/security.yaml:3 |
-| gateway | dashboard-socket-proxy | `ghcr.io/tecnativa/docker-socket-proxy` | `v0.5.0` | `sha256:1f5038b54f06` | always | gateway/stacks/observability.yaml:437 |
-| gateway | docker-socket-proxy | `ghcr.io/tecnativa/docker-socket-proxy` | `v0.5.0` | `sha256:1f5038b54f06` | always | gateway/stacks/core.yaml:80 |
+| gateway | dashboard-socket-proxy | `ghcr.io/tecnativa/docker-socket-proxy` | `v0.5.0` | `sha256:1f5038b54f06` | always | gateway/stacks/observability.yaml:401 |
+| gateway | docker-socket-proxy | `ghcr.io/tecnativa/docker-socket-proxy` | `v0.5.0` | `sha256:1f5038b54f06` | always | gateway/stacks/core.yaml:89 |
 | gateway | dozzle | `docker.io/amir20/dozzle` | `v11.6.6` | `sha256:c3760318c983` | always | gateway/stacks/observability.yaml:3 |
-| gateway | dozzle-socket-proxy | `ghcr.io/tecnativa/docker-socket-proxy` | `v0.5.0` | `sha256:1f5038b54f06` | always | gateway/stacks/observability.yaml:460 |
-| gateway | homepage | `docker.io/gethomepage/homepage` | `v2.11.0` | `sha256:4a82cc6e2cd6` | always | gateway/stacks/observability.yaml:333 |
-| gateway | ntfy | `docker.io/binwiederhier/ntfy` | `v2.39.0` | `sha256:0d9454429e6a` | always | gateway/stacks/observability.yaml:262 |
-| gateway | security-txt | `docker.io/library/busybox` | `1.38.0-musl` | `sha256:d08c8fa1bd2f` | always | gateway/stacks/core.yaml:222 |
-| gateway | squid | `docker.io/ubuntu/squid` | `7.2-26.04_edge` | `sha256:ce85cbfd7261` | always | gateway/stacks/access.yaml:73 |
+| gateway | dozzle-socket-proxy | `ghcr.io/tecnativa/docker-socket-proxy` | `v0.5.0` | `sha256:1f5038b54f06` | always | gateway/stacks/observability.yaml:424 |
+| gateway | homepage | `docker.io/gethomepage/homepage` | `v2.11.0` | `sha256:4a82cc6e2cd6` | always | gateway/stacks/observability.yaml:307 |
+| gateway | ntfy | `docker.io/binwiederhier/ntfy` | `v2.39.0` | `sha256:0d9454429e6a` | always | gateway/stacks/observability.yaml:246 |
+| gateway | security-txt | `docker.io/library/busybox` | `1.38.0-musl` | `sha256:d08c8fa1bd2f` | always | gateway/stacks/core.yaml:226 |
+| gateway | squid | `docker.io/ubuntu/squid` | `7.2-26.04_edge` | `sha256:70dc38bde170` | always | gateway/stacks/access.yaml:73 |
 | gateway | unbound | `docker.io/klutchell/unbound` | `1.26.3` | `sha256:327a63933b64` | always | gateway/stacks/dns.yaml:6 |
-| gateway | vector | `docker.io/timberio/vector` | `0.64.0-alpine` | `sha256:27d3b143120b` | always | gateway/stacks/observability.yaml:136 |
-| gateway | waker | `docker.io/library/busybox` | `1.38.0-musl` | `sha256:d08c8fa1bd2f` | always | gateway/stacks/core.yaml:271 |
+| gateway | vector | `docker.io/timberio/vector` | `0.64.0-alpine` | `sha256:27d3b143120b` | always | gateway/stacks/observability.yaml:127 |
+| gateway | waker | `docker.io/library/busybox` | `1.38.0-musl` | `sha256:d08c8fa1bd2f` | always | gateway/stacks/core.yaml:269 |
 | gateway | wg-easy | `ghcr.io/wg-easy/wg-easy` | `15.5.0` | `sha256:071f79a639e9` | always | gateway/stacks/access.yaml:13 |
 | standby | adguardhome | `docker.io/adguard/adguardhome` | `v1.0.3` | `sha256:3b4649c9b148` | always | standby/compose.yaml:51 |
 | standby | unbound | `docker.io/klutchell/unbound` | `1.26.3` | `sha256:327a63933b64` | always | standby/compose.yaml:11 |
@@ -37,22 +37,22 @@ so it is never stale.
 | media | config-render | `docker.io/library/alpine` | `3.25.1` | `sha256:deacde40308b` | unpack, declutter, janitorr, soulseek | media/stacks/automation.yaml:50 |
 | media | decluttarr | `ghcr.io/manimatter/decluttarr` | `v2.2.0` | `sha256:fd3dc206c17d` | declutter | media/stacks/automation.yaml:120 |
 | media | dispatcharr | `ghcr.io/dispatcharr/dispatcharr` | `0.35.1` | `sha256:0885574e929b` | iptv | media/stacks/vpn.yaml:521 |
-| media | dispatcharr-cache | `docker.io/valkey/valkey` | `9.2.2-alpine` | `sha256:63acba13b60a` | iptv | media/stacks/vpn.yaml:652 |
+| media | dispatcharr-cache | `docker.io/valkey/valkey` | `9.2.2-alpine` | `sha256:63acba13b60a` | iptv | media/stacks/vpn.yaml:653 |
 | media | dispatcharr-celery | `ghcr.io/dispatcharr/dispatcharr` | `0.35.1` | `sha256:0885574e929b` | iptv | media/stacks/vpn.yaml:568 |
 | media | dispatcharr-db | `docker.io/library/postgres` | `19.0-alpine` | `sha256:6b82e2d3451f` | iptv | media/stacks/vpn.yaml:600 |
 | media | dozzle-agent | `docker.io/amir20/dozzle` | `v11.6.6` | `sha256:c3760318c983` | logs | media/stacks/logs.yaml:22 |
 | media | dozzle-socket-proxy | `ghcr.io/tecnativa/docker-socket-proxy` | `v0.5.0` | `sha256:1f5038b54f06` | logs | media/stacks/logs.yaml:98 |
 | media | gluetun | `ghcr.io/qdm12/gluetun` | `v3.41.3` | `sha256:fa19cc76b2af` | always | media/stacks/vpn.yaml:65 |
-| media | janitorr | `ghcr.io/schaka/janitorr` | `v1.8.0` | `sha256:96d4d3631509` | janitorr | media/stacks/automation.yaml:369 |
+| media | janitorr | `ghcr.io/schaka/janitorr` | `v1.8.0` | `sha256:96d4d3631509` | janitorr | media/stacks/automation.yaml:384 |
 | media | jellyfin | `ghcr.io/linuxserver/jellyfin` | `version-12.4ubu2604` | `sha256:fde80fd0b765` | always | media/stacks/library.yaml:10 |
 | media | jellystat | `ghcr.io/cyfershepard/jellystat` | `1.1.12` | `sha256:e61c759ec706` | stats | media/stacks/stats.yaml:10 |
 | media | jellystat-db | `docker.io/library/postgres` | `19.0-alpine` | `sha256:6b82e2d3451f` | stats | media/stacks/stats.yaml:70 |
 | media | lidarr | `ghcr.io/linuxserver/lidarr` | `3.1.6` | `sha256:a41dc107e2ef` | music | media/stacks/vpn.yaml:406 |
-| media | ollama | `docker.io/ollama/ollama` | `0.40.25` | `sha256:d77166071334` | ollama | media/stacks/llm.yaml:15 |
+| media | ollama | `docker.io/ollama/ollama` | `0.40.26` | `sha256:668c3d617fb5` | ollama | media/stacks/llm.yaml:15 |
 | media | profilarr | `docker.io/santiagosayshey/profilarr` | `v1.1.5` | `sha256:8033e9c6d699` | profilarr | media/stacks/automation.yaml:206 |
 | media | prowlarr | `ghcr.io/linuxserver/prowlarr` | `3.2.1` | `sha256:e89b1e7cabe9` | always | media/stacks/vpn.yaml:305 |
-| media | qbittorrent | `ghcr.io/linuxserver/qbittorrent` | `5.3.1` | `sha256:af8cc154ff90` | always | media/stacks/vpn.yaml:216 |
-| media | qui | `ghcr.io/autobrr/qui` | `v1.40.0` | `sha256:5f84882afaa8` | qui | media/stacks/automation.yaml:243 |
+| media | qbittorrent | `ghcr.io/linuxserver/qbittorrent` | `5.3.2` | `sha256:9bcd82a33cb0` | always | media/stacks/vpn.yaml:216 |
+| media | qui | `ghcr.io/autobrr/qui` | `v1.40.0` | `sha256:5f84882afaa8` | qui | media/stacks/automation.yaml:258 |
 | media | radarr | `ghcr.io/linuxserver/radarr` | `7.1.2` | `sha256:70ac2568d013` | always | media/stacks/vpn.yaml:384 |
 | media | sabnzbd | `ghcr.io/linuxserver/sabnzbd` | `5.2.0` | `sha256:361b58afad0c` | usenet | media/stacks/vpn.yaml:236 |
 | media | seerr | `ghcr.io/seerr-team/seerr` | `v3.5.2` | `sha256:aadee014b40e` | requests | media/stacks/requests.yaml:12 |
@@ -62,13 +62,16 @@ so it is never stale.
 | media | unpackerr | `ghcr.io/unpackerr/unpackerr` | `1.1.1` | `sha256:37cb1b91844c` | unpack | media/stacks/automation.yaml:94 |
 | apps | convertx | `docker.io/c4illin/convertx` | `v0.20.0` | `sha256:6259e0c1e063` | convert | apps/stacks/extras.yaml:61 |
 | apps | cyberchef | `ghcr.io/gchq/cyberchef` | `11.7.0` | `sha256:a9a35401a497` | always | apps/stacks/tools.yaml:105 |
-| apps | omada | `docker.io/mbentley/omada-controller` | `6.4.0.53` | `sha256:9e665735ff64` | omada | apps/stacks/omada.yaml:14 |
+| apps | omada | `docker.io/mbentley/omada-controller` | `6.4.0.53` | `sha256:94fbc92d763a` | omada | apps/stacks/omada.yaml:14 |
 | apps | privatebin | `docker.io/privatebin/nginx-fpm-alpine` | `2.1.1` | `sha256:a5be065b001c` | paste | apps/stacks/extras.yaml:16 |
 | personal | actual | `docker.io/actualbudget/actual-server` | `26.12.0` | `sha256:8d54b6672b0f` | always | personal/stacks/budget.yaml:10 |
+| personal | dawarich | `docker.io/freikin/dawarich` | `1.26.1` | `sha256:a954e5b3a8a4` | places | personal/stacks/places.yaml:16 |
+| personal | dawarich-cache | `docker.io/valkey/valkey` | `9.2.2-alpine` | `sha256:63acba13b60a` | places | personal/stacks/places.yaml:207 |
+| personal | dawarich-db | `docker.io/postgis/postgis` | `19-3.7-alpine` | `sha256:dcf5c5c627cb` | places | personal/stacks/places.yaml:160 |
 | personal | ghostfolio | `docker.io/ghostfolio/ghostfolio` | `3.108.0` | `sha256:00693f77fe54` | always | personal/stacks/wealth.yaml:10 |
-| personal | ghostfolio-cache | `docker.io/valkey/valkey` | `9.2.2-alpine` | `sha256:63acba13b60a` | always | personal/stacks/wealth.yaml:168 |
+| personal | ghostfolio-cache | `docker.io/valkey/valkey` | `9.2.2-alpine` | `sha256:63acba13b60a` | always | personal/stacks/wealth.yaml:171 |
 | personal | ghostfolio-db | `docker.io/library/postgres` | `19.0-alpine` | `sha256:6b82e2d3451f` | always | personal/stacks/wealth.yaml:123 |
-| personal | inbox-zero-cache | `docker.io/valkey/valkey` | `9.2.2-alpine` | `sha256:63acba13b60a` | inbox | personal/stacks/inbox.yaml:210 |
+| personal | inbox-zero-cache | `docker.io/valkey/valkey` | `9.2.2-alpine` | `sha256:63acba13b60a` | inbox | personal/stacks/inbox.yaml:213 |
 | personal | inbox-zero-db | `docker.io/library/postgres` | `19.0-alpine` | `sha256:6b82e2d3451f` | inbox | personal/stacks/inbox.yaml:167 |
 | personal | linkding | `docker.io/sissbruecker/linkding` | `1.47.0` | `sha256:e35cb50e0581` | always | personal/stacks/bookmarks.yaml:10 |
 | personal | nametag | `ghcr.io/mattogodoy/nametag` | `0.70.0` | `sha256:59e05df23686` | circle | personal/stacks/circle.yaml:14 |
@@ -78,8 +81,8 @@ so it is never stale.
 | personal | opennutrition | `ghcr.io/duartesantos8/opennutrition` | `0.3.3` | `sha256:1dc9eb3f8ba0` | nutrition | personal/stacks/nutrition.yaml:16 |
 | personal | opennutrition-db | `docker.io/library/postgres` | `19.0-alpine` | `sha256:6b82e2d3451f` | nutrition | personal/stacks/nutrition.yaml:138 |
 | personal | opennutrition-seed | `ghcr.io/duartesantos8/opennutrition-tools` | `0.3.3` | `sha256:cb021ec5e942` | jobs | personal/stacks/nutrition.yaml:111 |
-| renovate | renovate | `ghcr.io/renovatebot/renovate` | `45.51.0` | `sha256:0e5df769fac0` | job | renovate/compose.yaml:16 |
-| renovate | trivy | `docker.io/aquasec/trivy` | `0.77.0` | `sha256:6c905f47039c` | scan | renovate/compose.yaml:66 |
+| renovate | renovate | `ghcr.io/renovatebot/renovate` | `45.52.0` | `sha256:3d0dc5c3bd2a` | job | renovate/compose.yaml:16 |
+| renovate | trivy | `docker.io/aquasec/trivy` | `0.77.0` | `sha256:6c905f47039c` | scan | renovate/compose.yaml:68 |
 
 ## Images built here
 
@@ -100,7 +103,7 @@ it by that name.
 | apps | bentopdf | `apps-bentopdf:2.8.12` | apps/images/bentopdf | `docker.io/bentopdfteam/bentopdf-simple:2.8.12@sha256:f96da8c4a347880b891d66aa2ebfa6b63f76277dafcfcdfa40c8e6b92c59ef44` (apps/images/bentopdf/Dockerfile:11) | always |
 | apps | changedetection | `apps-changedetection:0.71.5` | apps/images/changedetection | `docker.io/dgtlmoon/changedetection.io:0.71.5@sha256:ec6510a6f983c9e472f88ab063c2b74b50d498b39ca57d0a1dd9c6051222b9be` (apps/images/changedetection/Dockerfile:29) | watch |
 | apps | it-tools | `apps-it-tools:2026.11.22` | apps/images/it-tools | `docker.io/sharevb/it-tools:2026.11.22@sha256:bcbb29086ca71f1ff23c7dc061f8c9b6e50f1267b4dc704327bb29ba55a8b87d` (apps/images/it-tools/Dockerfile:11) | always |
-| apps | searxng | `apps-searxng:2026.12.23-bb5d8579f` | apps/images/searxng | `docker.io/searxng/searxng:2026.12.23-bb5d8579f@sha256:0ec4fa73701ebc522f00a0158e35effe05784d5e2195a000809bf18bc3d77b1a` (apps/images/searxng/Dockerfile:12) | always |
+| apps | searxng | `apps-searxng:2026.12.25-06c57d66c` | apps/images/searxng | `docker.io/searxng/searxng:2026.12.25-06c57d66c@sha256:ebb29dbd750961f44a12c465d132daee7ede630b7bd0de535c4f6a76cac1d544` (apps/images/searxng/Dockerfile:12) | always |
 | personal | bills | `personal-household:26.12.0` | personal/tools/household | `docker.io/library/node:26.15.1-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33` (personal/tools/household/Dockerfile:12) | bills |
 | personal | household | `personal-household:26.12.0` | personal/tools/household | `docker.io/library/node:26.15.1-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33` (personal/tools/household/Dockerfile:12) | jobs |
 | personal | inbox-zero | `personal-inbox-zero:2.30.0` | personal/tools/inbox-zero | `ghcr.io/elie222/inbox-zero:2.30.0@sha256:e9970c499a79b8a15bbab21363d1b87ea247c75b2721f036c7cee0e2c78d1fcc` (personal/tools/inbox-zero/Dockerfile:23) | inbox |
@@ -162,6 +165,7 @@ from its Go module's source at that version, in `/usr/local/bin`.
 | keepalived | debian | `>=1:2.3.3-1` | gateway (while `DNS_VIP` is set) | packages step |
 | iputils-arping | debian | `>=3:20240905-3` | gateway, standby | packages step |
 | age | go, `filippo.io/age` | `=v1.4.0` | gateway, media, apps, personal | packages step |
+| age-keygen | go, `filippo.io/age` | `=v1.4.0` | gateway | packages step |
 | rclone | debian | `>=1.60.1+dfsg-4` | gateway, media, apps, personal | packages step |
 | qemu-guest-agent | debian | `>=1:10.0.13+ds-0+deb13u1` | media, apps, personal, renovate | packages step |
 | kmod | debian | `>=34.2-2` | gateway, apps, personal | packages step |
@@ -175,6 +179,6 @@ from its Go module's source at that version, in `/usr/local/bin`.
 | standby | 2 | 0 |
 | media | 28 | 6 |
 | apps | 4 | 4 |
-| personal | 14 | 7 |
+| personal | 17 | 7 |
 | renovate | 2 | 0 |
-| all | 71 | 19 |
+| all | 74 | 19 |

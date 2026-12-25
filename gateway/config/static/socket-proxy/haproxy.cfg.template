@@ -48,12 +48,12 @@ frontend dockerfrontend
     http-request deny unless METH_GET || { env(POST) -m bool }
     # BEGIN selfhost-gateway: the one change to upstream's v0.5.0 haproxy.cfg.
     # CONTAINERS=1 below allows every GET under /containers, and the API serves
-    # more there than its readers need: archive and export hand out any file
+    # more there than its reader needs: archive and export hand out any file
     # in any container, volumes and bind mounts included, attach/ws is a live
-    # stdin into one, and changes and top describe it. Traefik and Vector
-    # read only the list and a container's json and logs, so anything else
-    # under /containers is refused here, ahead of every allow. validate.sh
-    # compares the rest of this file with the image's own.
+    # stdin into one, and changes and top describe it. Vector reads only the
+    # list and a container's json and logs, so anything else under
+    # /containers is refused here, ahead of every allow. validate.sh compares
+    # the rest of this file with the image's own.
     http-request deny if { path,url_dec -m reg -i ^(/v[\d\.]+)?/containers } !{ path,url_dec -m reg -i ^(/v[\d\.]+)?/containers/(json|[a-zA-Z0-9_.-]+/(json|logs))$ }
     # END selfhost-gateway
 

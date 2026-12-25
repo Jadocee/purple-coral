@@ -148,7 +148,17 @@ def interpolate_tree(node, env, where):
 
 
 class Yaml12Loader(yaml.SafeLoader):
-    """YAML 1.2's core schema, as Compose's Go parser reads it: yes, on and 0777 are not what YAML 1.1 makes them."""
+    """YAML 1.2's core schema, as Compose's Go parser reads it: yes, on and 0777 are not what YAML 1.1 makes them. A key
+    given twice is refused, as there."""
+
+
+    def construct_mapping(self, node, deep=False):
+        seen = set()
+        for key, _ in node.value:
+            if key.id == "scalar" and key.value in seen:
+                raise yaml.constructor.ConstructorError(None, None, "the key %r is there twice" % key.value, key.start_mark)
+            seen.add(key.value if key.id == "scalar" else None)
+        return super().construct_mapping(node, deep)
 
 
 Yaml12Loader.yaml_implicit_resolvers = {
@@ -213,7 +223,7 @@ def absolute(spec, workdir):
         path = str(path)
         if path.startswith("~"):
             path = os.path.expanduser(path)
-        return path if path.startswith("/") else str((Path(workdir) / path).resolve())
+        return path if path.startswith("/") else os.path.normpath(os.path.join(workdir, path))
     if isinstance(spec.get("build"), str):
         spec["build"] = {"context": resolve(spec["build"])}
     elif isinstance(spec.get("build"), dict) and "context" in spec["build"]:
@@ -332,12 +342,45 @@ def split_command(value):
     return value if isinstance(value, list) else shlex.split(str(value))
 
 
+# The keys read below a service's own, by where they stand. One this passes
+# over would leave a stack saying what no unit does.
+NESTED = {
+    "healthcheck": {"test", "interval", "timeout", "retries", "start_period", "start_interval", "disable"},
+    "networks": {"ipv4_address", "aliases"},
+    "depends_on": {"condition", "required", "restart"},
+    "ports": {"target", "published", "host_ip", "protocol", "mode"},
+    "volumes": {"type", "source", "target", "read_only", "bind", "volume", "tmpfs"},
+    "bind": {"create_host_path"},
+    "volume": {"nocopy"},
+    "tmpfs": {"size", "mode"},
+    "devices": {"source", "target", "permissions"},
+}
+VOLUME_FLAGS = {"ro", "rw", "nocopy"}
+CONDITIONS = {"service_started", "service_healthy", "service_completed_successfully"}
+
+
+def only(spec, kind, where):
+    if not isinstance(spec, dict):
+        raise ModelError("%s: %r is no mapping" % (where, spec))
+    unread = sorted(str(k) for k in set(spec) - NESTED[kind])
+    if unread:
+        raise ModelError("%s: %s, which tools/quadlet.py does not read" % (where, ", ".join(unread)))
+    return spec
+
+
+def port_number(value, where):
+    if not re.fullmatch(r"[0-9]+", str(value)) or not 0 < int(value) < 65536:
+        raise ModelError("%s: %r is no port" % (where, value))
+    return int(value)
+
+
 def port(spec, where):
     if isinstance(spec, dict):
+        only(spec, "ports", where)
         out = {"mode": spec.get("mode", "ingress")}
         if spec.get("host_ip"):
             out["host_ip"] = spec["host_ip"]
-        out["target"] = int(spec["target"])
+        out["target"] = port_number(spec.get("target"), where)
         if spec.get("published") is not None:
             out["published"] = str(spec["published"])
         out["protocol"] = spec.get("protocol", "tcp")
@@ -352,7 +395,7 @@ def port(spec, where):
     out = {"mode": "ingress"}
     if host_ip:
         out["host_ip"] = host_ip
-    out["target"] = int(target)
+    out["target"] = port_number(target, where)
     if published:
         out["published"] = published
     out["protocol"] = proto or "tcp"
@@ -361,7 +404,10 @@ def port(spec, where):
 
 def volume(spec, named, where):
     if isinstance(spec, dict):
-        out = dict(spec)
+        out = dict(only(spec, "volumes", where))
+        for kind in ("bind", "volume", "tmpfs"):
+            if out.get(kind) is not None:
+                only(out[kind], kind, "%s.%s" % (where, kind))
         if out.get("type") == "bind":
             out.setdefault("bind", {})
             if "create_host_path" in out["bind"] and out["bind"]["create_host_path"] is True:
@@ -381,6 +427,8 @@ def volume(spec, named, where):
         return {"type": "volume", "target": parts[0], "volume": {}}
     source, target, mode = parts[0], parts[1], (parts[2] if len(parts) > 2 else "")
     flags = mode.split(",") if mode else []
+    if len(parts) > 3 or set(flags) - VOLUME_FLAGS:
+        raise ModelError("%s: %r holds a flag other than %s" % (where, spec, ", ".join(sorted(VOLUME_FLAGS))))
     if source.startswith("/"):
         out = {"type": "bind", "source": source, "target": target}
         if "ro" in flags:
@@ -398,14 +446,14 @@ def volume(spec, named, where):
 
 def device(spec):
     if isinstance(spec, dict):
-        return spec
+        return only(spec, "devices", "devices")
     parts = str(spec).split(":")
     return {"source": parts[0], "target": parts[1] if len(parts) > 1 else parts[0], "permissions": parts[2] if len(parts) > 2 else "rwm"}
 
 
 def healthcheck(spec, where):
     out = {}
-    test = spec.get("test")
+    test = only(spec, "healthcheck", where).get("test")
     if isinstance(test, str):
         test = ["CMD-SHELL", test]
     if test is not None:
@@ -425,7 +473,9 @@ def depends(spec):
         return {name: {"condition": "service_started", "required": True} for name in spec}
     out = {}
     for name, cond in (spec or {}).items():
-        cond = dict(cond or {})
+        cond = only(cond or {}, "depends_on", "depends_on.%s" % name)
+        if cond.get("condition", "service_started") not in CONDITIONS:
+            raise ModelError("depends_on.%s: no condition %s" % (name, cond["condition"]))
         entry = {"condition": cond.get("condition", "service_started")}
         if "restart" in cond:
             entry["restart"] = bool(cond["restart"])
@@ -485,7 +535,7 @@ def normalise(spec, model, env, where):
         elif key == "depends_on":
             out[key] = depends(value)
         elif key == "networks":
-            out[key] = {n: v for n, v in (value.items() if isinstance(value, dict) else ((n, None) for n in value))}
+            out[key] = {n: v and only(v, "networks", "%s.%s" % (w, n)) for n, v in (value.items() if isinstance(value, dict) else ((n, None) for n in value))}
         elif key == "extra_hosts":
             items = value.items() if isinstance(value, dict) else (re.split(r"[=:]", str(v), maxsplit=1) for v in value)
             out[key] = ["%s=%s" % (h, ip) for h, ip in items]
@@ -587,7 +637,7 @@ def word(value):
     text = literal(value)
     if text and not re.search(r"[\s\"'\\]", text):
         return text
-    return '"%s"' % text.replace("\\", "\\\\").replace('"', '\\"')
+    return '"%s"' % text.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
 
 
 def seconds(duration):
@@ -626,13 +676,25 @@ def tmpfs_option(entry, user, where):
     return "%s:%s" % (path, ",".join(kept))
 
 
-def health_cmd(test):
+# Podman 5.4.2 ends no check that hangs. It holds a check to its HealthTimeout
+# once the command has ended, and starts no other until then, so a container
+# whose server takes a connection and never answers keeps the health it had
+# for as long as the client waits: curl for good, GNU's wget 15 minutes a try,
+# 20 tries. So the two clients the stacks' checks use are given the check's
+# timeout themselves, ahead of the options the stack gives them, whose last
+# word counts. tools/estate.py check refuses any other that nothing ends.
+HEALTH_CLIENTS = {"curl": "--max-time %d", "wget": "-t 1 -T %d"}
+
+
+def health_cmd(test, timeout="30s"):
     if not test or test[0] == "NONE":
         return "none"
+    limit = {client: options % max(1, seconds(timeout)) for client, options in HEALTH_CLIENTS.items()}
     if test[0] == "CMD":
-        return json.dumps(test[1:])
+        return json.dumps([test[1], *limit.get(test[1], "").split(), *test[2:]])
     if test[0] == "CMD-SHELL":
-        return json.dumps(["CMD-SHELL", " ".join(test[1:])])
+        return json.dumps(["CMD-SHELL", re.sub(r"(?<![\w./-])(%s)(?=\s)" % "|".join(limit), lambda m: "%s %s" % (m[1], limit[m[1]]),
+                                               " ".join(test[1:]))])
     return json.dumps(test)
 
 
@@ -769,8 +831,11 @@ def container_unit(name, svc, model, opts, healthy, oneshot):
     for k, v in sorted((svc.get("labels") or {}).items()):
         ctr.append("Label=%s" % word("%s=%s" % (k, v)))
     hc = svc.get("healthcheck")
-    if hc and not hc.get("disable"):
-        ctr.append("HealthCmd=%s" % literal(health_cmd(hc.get("test"))))
+    if hc and hc.get("disable"):
+        ctr.append("HealthCmd=none")
+    elif hc:
+        cmd = literal(health_cmd(hc.get("test"), hc.get("timeout", "30s")))
+        ctr.append("HealthCmd=%s" % cmd)
         for key, unit_key in (("interval", "HealthInterval"), ("timeout", "HealthTimeout"), ("start_period", "HealthStartPeriod")):
             if hc.get(key):
                 ctr.append("%s=%s" % (unit_key, hc[key]))
@@ -781,7 +846,7 @@ def container_unit(name, svc, model, opts, healthy, oneshot):
         # at that pace until it first passes, which marks the container
         # healthy and hands over to the check above.
         if hc.get("start_interval"):
-            ctr.append("HealthStartupCmd=%s" % literal(health_cmd(hc.get("test"))))
+            ctr.append("HealthStartupCmd=%s" % cmd)
             ctr.append("HealthStartupInterval=%s" % hc["start_interval"])
             if hc.get("timeout"):
                 ctr.append("HealthStartupTimeout=%s" % hc["timeout"])
@@ -790,7 +855,16 @@ def container_unit(name, svc, model, opts, healthy, oneshot):
         args.append("--memory=%s" % svc["mem_limit"])
     if svc.get("memswap_limit"):
         args.append("--memory-swap=%s" % svc["memswap_limit"])
-    for dev in ((svc.get("deploy") or {}).get("resources") or {}).get("reservations", {}).get("devices") or []:
+    # A reserved GPU is all of deploy a unit carries. Its limits, passed over
+    # in silence, would leave a service with none while its stack names one.
+    rest = {k: v for k, v in (svc.get("deploy") or {}).items() if v}
+    resources = dict(rest.pop("resources", {}))
+    reserved = dict(resources.pop("reservations", None) or {})
+    devices = reserved.pop("devices", None) or []
+    lost = [*rest, *("resources.%s" % k for k in resources), *("resources.reservations.%s" % k for k in reserved)]
+    if lost:
+        raise ModelError("%s: no unit carries deploy's %s. A memory limit is mem_limit" % (where, ", ".join(lost)))
+    for dev in devices:
         if dev.get("driver") != "nvidia" or "gpu" not in (dev.get("capabilities") or []):
             raise ModelError("%s: a reserved device other than NVIDIA's GPUs" % where)
         ctr.append("AddDevice=nvidia.com/gpu=all")
@@ -816,8 +890,10 @@ def container_unit(name, svc, model, opts, healthy, oneshot):
     if name in oneshot:
         service.append("Type=oneshot")
         service.append("RemainAfterExit=yes")
-    restart = svc.get("restart", "no")
-    service.append("Restart=%s" % {"unless-stopped": "always", "always": "always", "on-failure": "on-failure", "no": "no"}[restart])
+    restart = {"unless-stopped": "always", "always": "always", "on-failure": "on-failure", "no": "no"}.get(svc.get("restart", "no"))
+    if not restart:
+        raise ModelError("%s: restart %s" % (where, svc["restart"]))
+    service.append("Restart=%s" % restart)
     if name in healthy:
         if not hc or hc.get("disable"):
             raise ModelError("%s: another service waits for it to be healthy, and it has no healthcheck" % where)
@@ -855,6 +931,8 @@ def render_units(directory, out, profiles=(), files=(), rootless=False, env_dir=
     written = []
     for name, svc in model["services"].items():
         unit = unit_of(name, model)
+        if "%s.container" % unit in written:
+            raise ModelError("services.%s: another service is %s too" % (name, unit))
         (out / ("%s.container" % unit)).write_text(container_unit(name, svc, model, opts, healthy, oneshot), encoding="utf-8")
         written.append("%s.container" % unit)
         if svc.get("environment"):

@@ -2,7 +2,8 @@
 # An optional service of the personal VM, on this side: its monitor, which
 # Uptime Kuma keeps only while PERSONAL_PROFILES names its profile. Its route,
 # and any OpenID client or forward-auth provider it has, are there from the
-# install, as every other one is.
+# install, or from the make reload that follows the pull which brought it, as
+# every other one is.
 #
 #   personal-profile.sh PROFILE        add PROFILE to PERSONAL_PROFILES, then
 #                                      make reload
@@ -11,9 +12,9 @@
 #                                      service signs in as before when it is
 #                                      turned on again
 #
-# PROFILE is circle (Nametag, make nametag) or nutrition (openNutrition, make
-# nutrition). No secret passes through here. Run as the user who owns the
-# checkout, as setup.sh is.
+# PROFILE is circle (Nametag, make nametag), nutrition (openNutrition, make
+# nutrition) or places (Dawarich, make places). No secret passes through here.
+# Run as the user who owns the checkout, as setup.sh is.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -21,10 +22,14 @@ cd "${ROOT}"
 # shellcheck source=scripts/lib.sh
 source "${ROOT}/scripts/lib.sh"
 
-usage() { echo "Usage: $0 circle|nutrition [--off]" >&2; exit 1; }
+usage() { echo "Usage: $0 circle|nutrition|places [--off]" >&2; exit 1; }
 PROFILE="${1:-}"
+# The client's secret, where the service has one: without it in .env no make
+# reload has run since the pull that brought the service.
 case "${PROFILE}" in
-  circle | nutrition) ;;
+  circle) client=NAMETAG_OIDC_CLIENT_SECRET ;;
+  nutrition) client="" ;;
+  places) client=DAWARICH_OIDC_CLIENT_SECRET ;;
   *) usage ;;
 esac
 OFF=0
@@ -62,6 +67,9 @@ else
     env_put .env PERSONAL_PROFILES "$(profiles +)"
     echo "Added ${PROFILE} to PERSONAL_PROFILES."
     changed=1
+  elif [[ -n "${client}" && -z "$(current "${client}")" ]]; then
+    echo "PERSONAL_PROFILES names ${PROFILE} already, and .env has no ${client} yet."
+    changed=1
   else
     echo "PERSONAL_PROFILES names ${PROFILE} already."
   fi
@@ -93,6 +101,23 @@ food data. Nothing is copied: it has accounts of its own behind forward auth.
 The first account made at nutrition.<DOMAIN> is its admin, so make yours
 first, then invite your partner from its settings (personal/docs/02-install.md,
 section 9).
+NEXT
+    ;;
+  places)
+    cat <<'NEXT'
+
+On the personal VM, make places turns Dawarich on there. Its .env derives
+DAWARICH_SSO_CLIENT_SECRET from its SSO_SEED, the same value as this .env's
+PERSONAL_SSO_SEED, so nothing is copied unless that seed is not there yet.
+
+Each partner signs in at places.<DOMAIN>, which makes their account. The key
+their phone reports with is under Account, API access. On the VM, make places
+ADMIN=<address> makes one of you its administrator (personal/docs/
+02-install.md, section 10).
+
+Homarr shows its tile once the media VM has heard of it. After a git pull
+there, pipe this Pi's make vm-env VM=media into its make env-import, then run
+make reload there (media/docs/02-install.md, section 3).
 NEXT
     ;;
 esac

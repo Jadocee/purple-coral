@@ -26,7 +26,8 @@
 //   bills --dry-run      say what it would write, write nothing
 //
 // Exit 0 when all is well, 1 on any failure or difference, 2 when the
-// configuration cannot work, 75 when another run holds the lock throughout.
+// configuration cannot work, 75 when another run holds the lock throughout or
+// took it while this one was held up.
 
 import * as log from './log.js';
 import { ConfigError, readCategories, readConfig } from './config.js';
@@ -63,6 +64,10 @@ async function main(argv) {
   try {
     await acquireLock(config.dataDir, {
       onWait: (since) => log.note(`another run has held the lock since ${since.toISOString()}; waiting up to five minutes`),
+      onLost: () => {
+        log.fail('this run was held up, and another has taken its lock: it ends here, so that the two never write one copy of a budget');
+        process.exit(75);
+      },
     });
   } catch (e) {
     if (!(e instanceof LockBusy)) throw e;

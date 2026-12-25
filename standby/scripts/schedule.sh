@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Installs the standby's scheduled checks: the five-minute takeover watch, the
-# daily smoke test, the alert handler both report through, and the off-site
-# heartbeat when HEARTBEAT_URL is set.
+# Installs the standby's scheduled checks: the takeover watch and the resource
+# check, each every five minutes, the daily smoke test, the alert handler they
+# report through, and the off-site heartbeat when HEARTBEAT_URL is set.
 #
 # The watch is the reason this exists. A Pi 4 that is off cannot say so, and
 # the standby quietly answering the LAN in its place looks, from any client,
@@ -21,7 +21,12 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 source "${ROOT}/scripts/lib.sh"
 # The sandbox of each unit here that runs no container
 # (../tools/unit-sandbox.conf), its directives alone.
-SANDBOX="$(sed '/^#/d;/^$/d' "$(cd "${ROOT}/.." && pwd)/tools/unit-sandbox.conf")"
+SANDBOX="$(sed '/^#/d;/^$/d' "${STACK_TOOLS}/unit-sandbox.conf")"
+
+# What the blocks below write, enabled together at the end: each reload of
+# systemd's units, and each enable, has systemd read every unit on the host,
+# which one reload does for all of them.
+ENABLE=()
 
 require_root
 load_env "${ROOT}/.env"
@@ -54,7 +59,7 @@ fi
 # Clearing the consecutive-failure counter, and the record of the last report,
 # belongs on success. For Type=oneshot ExecStartPost only runs once ExecStart
 # has succeeded, so this is the reset, and the next takeover is reported afresh.
-CLEARCOUNT="ExecStartPost=-/bin/rm -f /var/lib/standby-alert/%n.failures /var/lib/standby-alert/%n.sent"
+CLEARCOUNT="ExecStartPost=-/bin/rm -f /var/lib/standby-alert/%n.failures /var/lib/standby-alert/%n.sent /run/standby-alert/%n.failures /run/standby-alert/%n.sent"
 
 # Every five minutes, no catch-up: a missed run is simply the next one. The
 # timeout is far above the two dig probes and one arping it makes, and exists
@@ -87,8 +92,7 @@ Persistent=false
 WantedBy=timers.target
 WATCHTIMER
 
-systemctl daemon-reload
-systemctl enable --now standby-watch.timer
+ENABLE+=(standby-watch.timer)
 
 # Daily, and --strict, so a check that could not run fails rather than passing
 # quietly while nobody is looking. Persistent=false: a catch-up run at boot would
@@ -127,16 +131,13 @@ RandomizedDelaySec=10m
 WantedBy=timers.target
 SMOKETIMER
 
-systemctl daemon-reload
-systemctl enable --now standby-smoke.timer
+ENABLE+=(standby-smoke.timer)
 
 # Resources every five minutes, by the estate's tools/host-health.sh: each
 # filesystem's space and inodes, the memory available, the SoC's temperature
 # and the firmware's throttling, against .env's HEALTH_* thresholds. alert.sh
-# holds the first failure and reports the second, then hourly. Where tools/
-# is not checked out it is removed, saying so.
-if [[ -x "$(cd "${ROOT}/.." && pwd)/tools/host-health.sh" ]]; then
-  cat >/etc/systemd/system/standby-health.service <<HEALTH
+# holds the first failure and reports the second, then hourly.
+cat >/etc/systemd/system/standby-health.service <<HEALTH
 [Unit]
 Description=Check the Zero's disks, memory and temperature against their thresholds
 ${ONFAILURE}
@@ -144,12 +145,12 @@ ${ONFAILURE}
 [Service]
 Type=oneshot
 WorkingDirectory=${ROOT}
-ExecStart=$(cd "${ROOT}/.." && pwd)/tools/host-health.sh ${ROOT}
+ExecStart=${STACK_TOOLS}/host-health.sh ${ROOT}
 ${CLEARCOUNT}
 TimeoutStartSec=2min
 HEALTH
 
-  cat >/etc/systemd/system/standby-health.timer <<'HEALTHTIMER'
+cat >/etc/systemd/system/standby-health.timer <<'HEALTHTIMER'
 [Unit]
 Description=Every five minutes, the Zero's disks, memory and temperature
 
@@ -162,14 +163,7 @@ AccuracySec=30s
 WantedBy=timers.target
 HEALTHTIMER
 
-  systemctl daemon-reload
-  systemctl enable --now standby-health.timer
-  HEALTHLINE="standby-health.timer                  every 5 minutes: disks, memory, PIDs, temperature (HEALTH_*)"
-else
-  systemctl disable --now standby-health.timer >/dev/null 2>&1 || true
-  rm -f /etc/systemd/system/standby-health.{service,timer}
-  HEALTHLINE="resources NOT watched                 tools/ is not checked out: git -C ${ROOT}/.. sparse-checkout add tools"
-fi
+ENABLE+=(standby-health.timer)
 
 # The off-site heartbeat, guarded on HEARTBEAT_URL: a ping every five minutes
 # that says this standby could take DNS over, or what is wrong, so that silence
@@ -207,15 +201,13 @@ Persistent=false
 WantedBy=timers.target
 HEARTBEATTIMER
 
-  systemctl daemon-reload
-  systemctl enable --now standby-heartbeat.timer
+  ENABLE+=(standby-heartbeat.timer)
   HEARTBEAT="standby-heartbeat.timer               every 5 minutes to HEARTBEAT_URL: healthy, or what is wrong"
 else
   # Removed rather than left behind: a timer pinging a check the operator has
   # since deleted fails every five minutes for a reason nowhere in .env.
   systemctl disable --now standby-heartbeat.timer >/dev/null 2>&1 || true
   rm -f /etc/systemd/system/standby-heartbeat.{service,timer}
-  systemctl daemon-reload
   HEARTBEAT="heartbeat not configured              set HEARTBEAT_URL, this host's own check: until then a dead standby tells nobody"
 fi
 
@@ -250,13 +242,14 @@ else
 fi
 chmod 0644 /etc/systemd/system/standby-*.service /etc/systemd/system/standby-*.timer
 systemctl daemon-reload
+systemctl enable --now "${ENABLE[@]}"
 
 cat <<SUMMARY
 
 Installed:
   standby-watch.timer                   every 5 minutes: DNS_VIP held here, split-brain, keepalived
   standby-smoke.timer                   daily at 07:40, --strict
-  ${HEALTHLINE}
+  standby-health.timer                  every 5 minutes: disks, memory, PIDs, temperature (HEALTH_*)
   ${HEARTBEAT}
   ${ALERTS}
 

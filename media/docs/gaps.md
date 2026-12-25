@@ -24,15 +24,19 @@ through. What ran in its place (docs/records.md):
   the codecs it is told to as NVDEC and NVENC refuse them. The samples it
   decodes were made by the real FFmpeg for all twelve names, and the
   tone-mapping filter's options were checked against it.
-- `scripts/ollama.sh` against Ollama's pinned image on the CPU, and Debian's
-  Vulkan ICD installed by the `gpu` step, its ICD in a stand-in spec.
+- `scripts/ollama.sh` against Ollama's pinned image on the CPU.
+- `media-ollama`'s unit on the spec the toolkit writes for Debian's real
+  driver packages, with NVML's answers and the card's nodes stood in for. The
+  toolkit's hooks ran for real on its read-only root, it turned healthy, and
+  its Vulkan opened NVIDIA's driver, which looked for the card and found
+  none.
 
-The operator's first install, on 2026-12-24, held the card on `vfio-pci`
-after the host's restart and started the VM with it (docs/records.md). Not
-seen: NVIDIA's module loaded on it, the spec `nvidia-cdi-refresh` writes
-from the real driver, the card's own answers to `make transcode`, and
+The operator's installs, on 2026-12-24 and the day after, held the card on
+`vfio-pci` after the host's restart, started the VM with it, loaded NVIDIA's
+module there and wrote its spec, from which Jellyfin started
+(docs/records.md). Not seen: the card's own answers to `make transcode`, and
 Ollama's Vulkan runner finding the card and answering on it. Each is first
-seen in the VM, by `make gpu`, `make transcode` and `make ollama`.
+seen in the VM, by `make transcode` and `make ollama`.
 
 ### 7. Intro Skipper's detection has not run on real episodes
 
@@ -71,15 +75,6 @@ such rule.
 Not run: the compiled rules loaded around a running VM, which `make smoke`
 on the VM proves, and Proxmox's nftables backend, `proxmox-firewall`, which
 a host may run instead and which reads the same file through its own parser.
-
-### 31. `smoke.sh`'s ping of `ff02::1` has not run with table inet media loaded
-
-Its runs on a kernel with IPv6 had no table inet media in the VM's
-namespace. The line that accepts ICMPv6 echo replies on `LAN_IF` ahead of
-the input chain's drop of invalid packets (docs/decisions.md) was proven by
-its IPv4 analogue alone, since the test kernel has no IPv6
-(docs/records.md). Until a run on the VM, or on a kernel with IPv6 and this
-table loaded, its pass is read, not run.
 
 ### 38. The media VM's 6 GiB is reckoned, not measured
 
@@ -126,20 +121,28 @@ Forms sign-in until then.
 
 ### 48. The stack has not run whole, on Podman or on the VM
 
+On 2026-12-25 the gateway's `make setup` took the install on the VM as far
+as its stack step. The `vpn` step passed against Mullvad's own API, the
+`storage` step on the library HDD and the `gpu` step on the card. All but
+three of the stack's 24 units then came up healthy, gluetun and the services
+in its namespace among them. Jellystat, its database and Ollama did not,
+which has been mended since and not yet seen there.
+
 Each piece the move to Podman rests on ran in a Debian 13 test host, and
 five of the stack's services ran there with the stack's own capability flags
 (docs/records.md). On 2026-12-14 the whole install ran in a sandbox box,
 every unit outside gluetun's namespace healthy. Not run:
 
-- the services in gluetun's namespace on their units
+- the steps after `stack`, on the VM
 - heal's repair of a member stranded otherwise
-- gluetun's tunnel and its health check, and the `vpn` step against
-  Mullvad's own API with a real account
-- the GPU (item 5)
-- the `storage` step on the library HDD itself, which ran on a stand-in
-  disk in a VM under QEMU and on loop devices (docs/records.md).
+- the GPU's part (item 5).
 
 `make setup` then `make smoke` on the VM is the proof of each.
+
+Under Podman's AppArmor profile alone, as the host step now leaves them, ten
+of the services have run, in a guest with Debian's kernel and two of them on
+their units (docs/records.md, AppArmor under Debian's kernel). The same two
+commands are the proof of the rest.
 
 ### 49. The download side has not run on this VM
 

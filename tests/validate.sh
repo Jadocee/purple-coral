@@ -2,9 +2,10 @@
 # Runs each directory's scripts/validate.sh against tests/fixtures/<dir>.env,
 # on a scratch copy of the tree, so a real .env is never read or touched.
 #
-#   tests/validate.sh                    all six, and the gateway again with
-#                                        failover on, and again with no
-#                                        Proxmox host
+#   tests/validate.sh                    all six, the gateway with failover
+#                                        on, the gateway with no Proxmox host
+#                                        and each host as its install leaves
+#                                        it
 #   tests/validate.sh gateway media      these
 #   tests/validate.sh --strict gateway   and fail a check skipped for want of a
 #                                        tool or a sibling, as CI runs it
@@ -37,11 +38,25 @@
 # with PROXMOX_HOST, every VM_*_HOST and both DMZ hosts emptied, a Pi
 # installed before its Proxmox host: it must need none of the host's guests,
 # though media/, apps/ and personal/ sit beside it in a full clone.
+# gateway-features is the gateway with every optional feature on that
+# tests/fixtures/gateway-features.env can hold, the sign-ins by Google, Apple
+# and GitHub aside, whose keys a public repository's scan would report.
+# personal-household is the personal VM with the ledger and all it can do.
+#
+# The rest are each host as its install reaches the validate step, in the
+# checkout that host has, on the .env tests/install-env.sh has the host's own
+# programs write, checked as setup.sh checks it. A fixture sets nearly every
+# value, so only these show a rule that stops an install over one nothing
+# sets. gateway-install is the Pi before it has a Proxmox host, and gateway-vms
+# the Pi make proxmox-vm reloads. media-profiles is a media VM with every
+# profile on, whose later steps make the keys some of them read.
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+# shellcheck source=tests/lib.sh
+source "$(dirname "$0")/lib.sh"
 DIRS=(gateway standby media apps personal renovate)
-ALL=(standby media apps personal renovate gateway gateway-failover gateway-pi)
+INSTALLS=(gateway-install gateway-vms standby-install media-install media-profiles apps-install personal-install renovate-install)
+ALL=(standby media apps personal personal-household renovate gateway gateway-failover gateway-features gateway-pi "${INSTALLS[@]}")
 
 strict=0
 pull=0
@@ -51,7 +66,8 @@ runs=()
 envs=()
 patches=()
 usage() {
-  echo "usage: $0 [--strict] [--pull] [--list] [--env FILE]... [--patch FILE]... [--since REV | gateway|gateway-failover|gateway-pi|standby|media|apps|personal|renovate ...]" >&2
+  echo "usage: $0 [--strict] [--pull] [--list] [--env FILE]... [--patch FILE]... [--since REV | RUN...]" >&2
+  echo "each RUN one of: ${ALL[*]}" >&2
   exit 2
 }
 while (($#)); do
@@ -67,8 +83,9 @@ while (($#)); do
       [[ -f "${2:-}" ]] || { echo "$1 needs a file." >&2; usage; }
       if [[ "$1" == --env ]]; then envs+=("$(realpath "$2")"); else patches+=("$(realpath "$2")"); fi
       shift ;;
-    gateway|gateway-failover|gateway-pi|standby|media|apps|personal|renovate) runs+=("$1") ;;
-    *) usage ;;
+    *)
+      grep -qxF -- "$1" < <(printf '%s\n' "${ALL[@]}") || usage
+      runs+=("$1") ;;
   esac
   shift
 done
@@ -76,20 +93,26 @@ done
 # The runs a change reaches, from the paths it touches. A host's directory
 # reaches its own run and the gateway's three, since the gateway compares
 # itself with each sibling, but standby/ reaches gateway-failover alone of
-# them, as the other two run with it set aside. What every run reads, the
-# tools, the fixtures, this harness and CI's workflow, reaches them all, and
-# Renovate's schedule and its workflow reach Renovate's run. A page outside
-# the hosts' directories reaches none, since tools/estate.py check reads it.
+# them, as the other two run with it set aside. It reaches its host's install
+# as well, and the gateway's reaches every install, since each VM's .env
+# begins with the Pi's values. What every run reads, the tools, the fixtures,
+# this harness and CI's workflow, reaches them all, and Renovate's schedule and
+# its workflow reach Renovate's run. A page outside the hosts' directories
+# reaches none, since tools/estate.py check reads it.
 reached_since() {
   local path
   { git -C "${ROOT}" diff -z --name-only --no-renames "$1" -- &&
       git -C "${ROOT}" ls-files -z --others --exclude-standard; } |
     while IFS= read -r -d '' path; do
       case "${path}" in
-        tools/* | tests/validate.sh | tests/fixtures/* | .github/workflows/ci.yml) printf '%s\n' "${ALL[@]}" ;;
-        standby/*) printf '%s\n' standby gateway-failover ;;
-        gateway/*) printf '%s\n' gateway gateway-failover gateway-pi ;;
-        media/* | apps/* | personal/* | renovate/*) printf '%s\n' "${path%%/*}" gateway gateway-failover gateway-pi ;;
+        tools/* | tests/lib.sh | tests/validate.sh | tests/fixtures/* | .github/workflows/ci.yml) printf '%s\n' "${ALL[@]}" ;;
+        tests/install-env.sh) printf '%s\n' "${INSTALLS[@]}" ;;
+        standby/*) printf '%s\n' standby standby-install gateway-failover ;;
+        gateway/*) printf '%s\n' gateway gateway-failover gateway-features gateway-pi "${INSTALLS[@]}" ;;
+        media/* | apps/* | personal/* | renovate/*)
+          [[ "${path}" != media/* ]] || echo media-profiles
+          [[ "${path}" != personal/* ]] || echo personal-household
+          printf '%s\n' "${path%%/*}" "${path%%/*}-install" gateway gateway-failover gateway-features gateway-pi ;;
         renovate.json5 | .github/workflows/renovate.yml) echo renovate ;;
       esac
     done
@@ -121,29 +144,20 @@ SKIPPED='is not installed|older than the [0-9.]* the hosts hold|absent[:.,] |not
 # CI also installs keepalived's health script where keepalived -t looks for it.
 [[ "${GITHUB_ACTIONS:-}" == true ]] && SKIPPED+='|keepalived.conf NOT checked'
 
-work="$(mktemp -d)"
-trap 'rm -rf "${work:?}"' EXIT
+scratch="$(mktemp -d)"
+trap 'rm -rf "${scratch:?}"' EXIT
+work="${scratch}/tree"
+mkdir "${work}"
 (cd "${ROOT}" && git ls-files -z --cached --others --exclude-standard | tar --null -T - -cf -) |
   tar -xf - -C "${work}"
-for d in "${DIRS[@]}"; do
-  install -m 600 "${ROOT}/tests/fixtures/${d}.env" "${work}/${d}/.env"
-done
 for patch in "${patches[@]}"; do
   (cd "${work}" && git apply --whitespace=nowarn "${patch}") ||
     { echo "${patch} does not apply to the tree as it is." >&2; exit 2; }
   echo "== planted: ${patch}"
 done
-
-# Each KEY= line of a file set over an .env's, in place of the line it had.
-overlay_env() {
-  local line key
-  while IFS= read -r line || [[ -n "${line}" ]]; do
-    [[ "${line}" =~ ^([A-Za-z_][A-Za-z0-9_]*)= ]] || continue
-    key="${BASH_REMATCH[1]}"
-    sed -i "/^${key}=/d" "$1"
-    printf '%s\n' "${line}" >>"$1"
-  done <"$2"
-}
+for d in "${DIRS[@]}"; do
+  install -m 600 "${work}/tests/fixtures/${d}.env" "${work}/${d}/.env"
+done
 
 failover_env() {
   local cert="${work}/standby-adguard.crt"
@@ -152,8 +166,8 @@ failover_env() {
     -addext "subjectAltName=IP:192.168.0.3" -addext "basicConstraints=critical,CA:FALSE" \
     -addext "keyUsage=critical,digitalSignature" -addext "extendedKeyUsage=serverAuth" 2>/dev/null
   chmod 644 "${cert}"
-  install -m 600 "${ROOT}/tests/fixtures/gateway.env" "${work}/gateway/.env"
-  overlay_env "${work}/gateway/.env" "${ROOT}/tests/fixtures/gateway-failover.env"
+  install -m 600 "${work}/tests/fixtures/gateway.env" "${work}/gateway/.env"
+  overlay_env "${work}/gateway/.env" "${work}/tests/fixtures/gateway-failover.env"
   sed -i '/^STANDBY_ADGUARD_CERT=/d' "${work}/gateway/.env"
   printf 'STANDBY_ADGUARD_CERT=%s\n' "${cert}" >>"${work}/gateway/.env"
 }
@@ -169,28 +183,50 @@ if [[ ${pull} -eq 1 ]] && grep -q '^gateway' < <(printf '%s\n' "${runs[@]}"); th
     done
 fi
 
+is_install() { [[ " ${INSTALLS[*]} " == *" $1 "* ]]; }
+for run in "${runs[@]}"; do
+  if is_install "${run}"; then
+    "${work}/tests/install-env.sh" "${scratch}/installs" "${work}" >"${scratch}/installs.out" 2>&1 ||
+      { cat "${scratch}/installs.out"; echo "== an install stopped before its validate step, as above, so nothing ran"; exit 1; }
+    break
+  fi
+done
+
 status=0
 for run in "${runs[@]}"; do
-  d="${run%-failover}"
-  d="${d%-pi}"
-  if [[ "${run}" == gateway-failover ]]; then
+  d="${run%%-*}"
+  tree="${work}"
+  check=(./scripts/validate.sh)
+  skipped="${SKIPPED}"
+  if is_install "${run}"; then
+    # As setup.sh's validate step runs it, the media VM's before the steps that
+    # make Janitorr's keys. A VM's checkout holds no sibling to compare with.
+    tree="${scratch}/installs/${run%-install}"
+    check=(env FIRSTRUN_AHEAD=1 ./scripts/validate.sh --install)
+    skipped="${SKIPPED/'absent[:.,] |'/}"
+  elif [[ "${run}" == gateway-failover ]]; then
     failover_env
-  elif [[ "${run}" == gateway || "${run}" == gateway-pi ]]; then
-    install -m 600 "${ROOT}/tests/fixtures/gateway.env" "${work}/gateway/.env"
-    if [[ "${run}" == gateway-pi ]]; then
+  elif [[ "${run}" == personal || "${run}" == personal-household ]]; then
+    install -m 600 "${work}/tests/fixtures/personal.env" "${work}/personal/.env"
+    [[ "${run}" == personal ]] || overlay_env "${work}/personal/.env" "${work}/tests/fixtures/personal-household.env"
+  elif [[ "${run}" == gateway || "${run}" == gateway-pi || "${run}" == gateway-features ]]; then
+    install -m 600 "${work}/tests/fixtures/gateway.env" "${work}/gateway/.env"
+    if [[ "${run}" == gateway-features ]]; then
+      overlay_env "${work}/gateway/.env" "${work}/tests/fixtures/gateway-features.env"
+    elif [[ "${run}" == gateway-pi ]]; then
       sed -i -E 's/^(PROXMOX_HOST|VM_[A-Z0-9_]+_HOST|DMZ_(WEB|API)_HOST)=.*/\1=/' "${work}/gateway/.env"
     fi
     if [[ -d "${work}/standby" ]]; then
       mv "${work}/standby" "${work}/.standby-aside"
     fi
   fi
-  for f in "${envs[@]}"; do overlay_env "${work}/${d}/.env" "${f}"; done
+  for f in "${envs[@]}"; do overlay_env "${tree}/${d}/.env" "${f}"; done
   echo "== ${run}"
   ((${#envs[@]})) && echo "== planted: ${envs[*]} over ${d}/.env"
   out="${work}/${run}.out"
   rc=0
-  (cd "${work}/${d}" && env -u MEDIA_REPO -u APPS_REPO -u PERSONAL_REPO -u STANDBY_REPO -u RENOVATE_REPO \
-    ./scripts/validate.sh) >"${out}" 2>&1 || rc=$?
+  (cd "${tree}/${d}" && env -u MEDIA_REPO -u APPS_REPO -u PERSONAL_REPO -u STANDBY_REPO -u RENOVATE_REPO \
+    "${check[@]}") >"${out}" 2>&1 || rc=$?
   if [[ -d "${work}/.standby-aside" ]]; then
     mv "${work}/.standby-aside" "${work}/standby"
   fi
@@ -198,9 +234,11 @@ for run in "${runs[@]}"; do
   if [[ ${rc} -ne 0 ]]; then
     echo "== ${run}: validate.sh exited ${rc}"
     status=1
-  elif [[ ${strict} -eq 1 ]] && grep -E "^note" "${out}" | grep -E "${SKIPPED}"; then
+  elif [[ ${strict} -eq 1 ]] && grep -E "^note" "${out}" | grep -E "${skipped}"; then
     echo "== ${run}: the notes above are checks that did not run"
     status=1
+  elif is_install "${run}"; then
+    echo "== ${run}: passed, $(grep -ci '^note' "${out}") notes"
   else
     echo "== ${run}: passed, $(grep -c '^OK' "${out}") OK, $(grep -ci '^note' "${out}") notes"
   fi

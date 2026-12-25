@@ -133,8 +133,7 @@ PG_CAPS="$(pg_caps)"
 # The mount target moves with the major: 18 refuses to start with a volume at
 # 16's /var/lib/postgresql/data. Read from the same file as the image, so a
 # drill cannot pair one major's image with another's path.
-PG_MOUNT="$(sed -n 's/^[[:space:]]*-[[:space:]]*authentik-db:\(\/[^[:space:]:]*\).*$/\1/p' \
-            "${ROOT}/stacks/identity.yaml" | head -n1)"
+PG_MOUNT="$(pg_mount)"
 : "${PG_MOUNT:=/var/lib/postgresql}"
 
 fail=0
@@ -142,6 +141,11 @@ step() { printf '\n==> %s\n' "$1"; }
 ok()   { printf '    ok    %s\n' "$1"; }
 note() { printf '    note  %s\n' "$1"; }
 err()  { printf '    FAIL  %s\n' "$1"; fail=1; }
+# What a backup of a gateway set up never lacks: a drill fails on it, while
+# later generations still hold it, and a restore says it and goes on.
+lost() {
+  if [[ ${DRILL} -eq 1 ]]; then err "$1"; else printf '    WARN  %s\n' "$1"; fi
+}
 
 echo "Backup:   ${FROM}"
 tr -d '\000-\010\013-\037\177' < "${FROM}/MANIFEST" | sed 's/^/          /'
@@ -203,6 +207,16 @@ for vol in "${VOLUMES[@]}"; do
 
   RESTORE_VOLUMES+=("${vol}")
 
+  # What each of the two cannot be without on a gateway set up: a drill that
+  # passed them over would go on until no generation held them.
+  must=""
+  case "${vol}" in
+    gw_adguard_conf) must=AdGuardHome.yaml ;;
+    gw_traefik_acme) must=acme.json ;;
+  esac
+  [[ -z "${must}" || $'\n'"${listing}"$'\n' == *$'\n'"./${must}"$'\n'* ]] ||
+    lost "${vol}: the archive holds no ${must}"
+
   # backup.sh excludes each live SQLite database from its archive and snapshots
   # it separately. If an exclusion is ever dropped, the archive silently goes
   # back to carrying a torn copy that restores and is wrong, so the absence is
@@ -236,7 +250,7 @@ manifest_db="$(manifest crowdsec_db)"
 if [[ -z "${manifest_db}" ]]; then
   err "MANIFEST has no crowdsec_db line, which backup.sh always writes: the backup is damaged"
 elif [[ "${manifest_db}" == absent* ]]; then
-  ok "no CrowdSec database existed when this backup was taken"
+  lost "no CrowdSec database existed when this backup was taken"
 elif [[ ! -f "${FROM}/crowdsec.db" ]]; then
   err "MANIFEST records '${manifest_db}' but crowdsec.db is not in the backup"
 # 2>&1 because every verdict below is reported through sys.exit(), which writes
@@ -292,7 +306,7 @@ manifest_wg="$(manifest wg_easy_db)"
 if [[ -z "${manifest_wg}" ]]; then
   err "MANIFEST has no wg_easy_db line, which backup.sh always writes: the backup is damaged"
 elif [[ "${manifest_wg}" == absent* ]]; then
-  ok "no wg-easy database existed when this backup was taken"
+  lost "no wg-easy database existed when this backup was taken, so it holds no tunnel"
 elif [[ ! -f "${FROM}/wg-easy.db" ]]; then
   err "MANIFEST records '${manifest_wg}' but wg-easy.db is not in the backup"
 elif ! wg_summary="$(python3 - "${FROM}/wg-easy.db" 2>&1 <<'VERIFY'
@@ -532,7 +546,7 @@ fi
 # replays into a throwaway Postgres and never meets this, so it gates only a
 # real restore.
 dump_tag="$(manifest authentik_tag)"
-authentik_pin="$(sed -nE 's#^[[:space:]]+image:[[:space:]]+ghcr\.io/goauthentik/server:([^@[:space:]]+).*#\1#p' "${ROOT}/stacks/identity.yaml" | head -n1)"
+authentik_pin="$(pin_tag identity.yaml ghcr.io/goauthentik/server)"
 if [[ -n "${dump_tag}" && "${dump_tag}" != "${authentik_pin}" ]]; then
   if [[ "$(printf '%s\n%s\n' "${dump_tag}" "${authentik_pin}" | sort -V | tail -n1)" == "${dump_tag}" ]]; then
     echo "This backup's Authentik dump is from ${dump_tag}, but stacks/identity.yaml pins the older ${authentik_pin}." >&2
@@ -544,8 +558,7 @@ fi
 
 # wg-easy's schema migrates forward only, and nothing in it refuses an older
 # image, so a database from a newer tag is refused here, before anything stops.
-wg_pin="$(sed -n 's/^[[:space:]]*image:[[:space:]]*ghcr\.io\/wg-easy\/wg-easy:\([^@[:space:]]*\)\(@sha256:[0-9a-f]\{64\}\)\{0,1\}$/\1/p' \
-          "${ROOT}/stacks/access.yaml" | head -n1)"
+wg_pin="$(pin_tag access.yaml ghcr.io/wg-easy/wg-easy)"
 wg_dump="$(manifest wg_easy_tag)"
 if [[ -f "${FROM}/wg-easy.db" && -z "${wg_pin}" ]]; then
   echo "Cannot read the wg-easy tag from stacks/access.yaml. Refusing rather than skipping the downgrade check." >&2
@@ -585,6 +598,23 @@ fi
 # still leaves the gateway running.
 if ! "${ROOT}/scripts/secret-files.sh"; then
   echo "The secret files could not be written from .env (above). Nothing has been stopped." >&2
+  exit 1
+fi
+
+# A new card holds no image, and the units' own start neither builds one nor
+# waits long for a pull. So each comes first, and one that is here already will
+# do while the internet is away.
+stack pull || echo "      Not every image could be pulled (above). Those that are here already will do." >&2
+env -i PATH="${PATH}" HOME="${HOME}" "${ROOT}/../tools/images.sh" "${ROOT}" ||
+  echo "      Not every image of this directory's own could be pulled or built (above)." >&2
+missing=()
+images="$(env -i PATH="${PATH}" HOME="${HOME}" python3 "${ROOT}/../tools/quadlet.py" config "${ROOT}" --images)"
+while IFS= read -r image; do
+  [[ -z "${image}" ]] || pm image exists "${image}" || missing+=("${image}")
+done <<<"${images}"
+if [[ ${#missing[@]} -gt 0 ]]; then
+  echo "These images are not on this Pi, so the restored services could not start: ${missing[*]}" >&2
+  echo "Nothing has been stopped. Mend the way to the internet and run this again." >&2
   exit 1
 fi
 
@@ -647,7 +677,8 @@ step "Setting the Authentik database aside"
 [[ ${DB_EXISTS} -eq 1 ]] || pm volume create gw_authentik_db >/dev/null
 if [[ ${MOVE_ASIDE} -eq 1 ]]; then
   pm volume create "${PRERESTORE}" >/dev/null
-  if ! pm run --rm -v gw_authentik_db:/from:ro -v "${PRERESTORE}:/to" "${HELPER_IMAGE}" cp -a /from/. /to/; then
+  if ! pm run --rm --network none -v gw_authentik_db:/from:ro -v "${PRERESTORE}:/to" \
+         "${HELPER_IMAGE}" cp -a /from/. /to/; then
     echo "Could not copy gw_authentik_db aside, so nothing has been changed: make up brings the" >&2
     echo "gateway back. Remove the partial copy before trying again: sudo podman volume rm ${PRERESTORE}" >&2
     exit 1
@@ -658,7 +689,7 @@ elif [[ -f "${RESTORE_STATE}" ]]; then
 fi
 install -d -m 0700 "${RESTORE_STATE%/*}"
 printf 'from=%s\nstarted=%s\n' "${FROM}" "$(date -Is)" > "${RESTORE_STATE}"
-pm run --rm -v gw_authentik_db:/data "${HELPER_IMAGE}" \
+pm run --rm --network none -v gw_authentik_db:/data "${HELPER_IMAGE}" \
   sh -c 'rm -rf /data/..?* /data/.[!.]* /data/* && [ -z "$(ls -A /data)" ]'
 ok "gw_authentik_db emptied for the image to initialise"
 
@@ -666,7 +697,7 @@ step "Restoring volumes"
 for vol in "${RESTORE_VOLUMES[@]}"; do
   pm volume inspect "${vol}" >/dev/null 2>&1 || pm volume create "${vol}" >/dev/null
 
-  pm run --rm \
+  pm run --rm --network none \
     -v "${vol}:/data" \
     --mount "${FROM_MOUNT}" \
     "${HELPER_IMAGE}" \
@@ -677,14 +708,14 @@ for vol in "${RESTORE_VOLUMES[@]}"; do
   # tar restores the volume root's mode from the archive, and a backup taken
   # before host-prep.sh set 0700 carries 0755, which AdGuard warns about.
   if [[ "${vol}" == gw_adguard_work ]]; then
-    pm run --rm -v "${vol}:/data" "${HELPER_IMAGE}" chmod 0700 /data
+    pm run --rm --network none -v "${vol}:/data" "${HELPER_IMAGE}" chmod 0700 /data
   fi
 
   # Likewise Authentik's. A backup taken before stacks/identity.yaml mounted it
   # nocopy holds the media link copied in from the image, which would put
   # uploads back in the container's own layer. The repair is host-prep.sh's.
   if [[ "${vol}" == gw_authentik_media ]]; then
-    pm run --rm -v "${vol}:/data" "${HELPER_IMAGE}" \
+    pm run --rm --network none -v "${vol}:/data" "${HELPER_IMAGE}" \
       sh -c 'if [ -L /data/media ]; then rm -f /data/media; fi && chown 1000:1000 /data'
   fi
 
@@ -694,7 +725,7 @@ for vol in "${RESTORE_VOLUMES[@]}"; do
   # bouncer, the Traefik plugin and the host firewall bouncer both, has to be
   # re-registered by hand before anything is enforced again.
   if [[ "${vol}" == gw_crowdsec_data && -f "${FROM}/crowdsec.db" ]]; then
-    pm run --rm \
+    pm run --rm --network none \
       -v "${vol}:/data" \
       --mount "${FROM_MOUNT}" \
       "${HELPER_IMAGE}" \
@@ -706,7 +737,7 @@ for vol in "${RESTORE_VOLUMES[@]}"; do
   # from its database on every start, so without the snapshot it is rewritten
   # from nothing.
   if [[ "${vol}" == gw_wg_easy && -f "${FROM}/wg-easy.db" ]]; then
-    pm run --rm \
+    pm run --rm --network none \
       -v "${vol}:/data" \
       --mount "${FROM_MOUNT}" \
       "${HELPER_IMAGE}" \
@@ -716,7 +747,8 @@ for vol in "${RESTORE_VOLUMES[@]}"; do
 done
 
 step "Restoring the Authentik database"
-stack up authentik-postgres
+# Its own 3, for a service not up, would say here that the restore is whole.
+stack up authentik-postgres || exit 1
 if ! pg_ready gw-authentik-postgres; then
   err "Postgres never became ready: the volumes are restored but the database is not."
   echo "      Investigate with: ../tools/stack.sh . logs authentik-postgres" >&2
@@ -734,7 +766,11 @@ if [[ ${fail} -ne 0 ]]; then
 fi
 
 step "Bringing the gateway back up"
-stack up
+# Every volume and the database are back by now, so a service that up names as
+# not up leaves the restore finished all the same.
+up=0
+stack up || up=$?
+(( up == 0 || up == 3 )) || exit "${up}"
 rm -f "${RESTORE_STATE}"
 
 if [[ ${NO_STANDBY} -eq 0 ]]; then
@@ -753,10 +789,10 @@ Restored. Three things are not in the backup and may need attention:
   - the router's configuration, which lives on the router: router.age, when
     MANIFEST records one, is its last export (age -d -i <key> router.age >
     router.cfg, then restore it in the router's UI, docs/05-router.md §11)
-  - the host firewall, bouncer and floating DNS address, which live outside
-    the stack:
-    sudo ./scripts/dmz-setup.sh && sudo ./scripts/bouncer-setup.sh &&
-      sudo ./scripts/failover-setup.sh
+  - what lives outside the stack: the host firewall, the bouncer, the floating
+    DNS address, Uptime Kuma's monitors and the timers, the nightly backup's
+    and every alert's among them. This makes them all:
+    make reload
 
 And, with failover on, push the restored AdGuard settings to the standby, which
 also proves the restored AdGuard still accepts ADGUARD_USER/ADGUARD_PASSWORD.
@@ -776,3 +812,4 @@ Authentik works on the restored one, as the next restore refuses while it exists
   sudo podman volume rm ${PRERESTORE}
 KEPT
 fi
+exit "${up}"

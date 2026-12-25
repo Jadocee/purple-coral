@@ -162,7 +162,9 @@ podman_part="$(labelled "${dev}" podman)"
 fresh=0
 if [[ -z "${podman_part}" ]]; then
   held="$(for d in $(devices "${dev}"); do wipefs --noheadings -O DEVICE,TYPE,LABEL "${d}" 2>/dev/null; done)"
-  if [[ -n "${held}" ]] || (( $(devices "${dev}" | wc -l) > 1 )); then
+  half=0
+  ! half_partitioned "${dev}" podman || half=1
+  if (( ! half )) && { [[ -n "${held}" ]] || (( $(devices "${dev}" | wc -l) > 1 )); }; then
     [[ -n "${held}" ]] || held="$(lsblk -no NAME,SIZE,TYPE "${dev}")"
     {
       echo "${DISK} (${dev}) is not blank, and holds no filesystem labelled podman:"
@@ -177,16 +179,20 @@ if [[ -z "${podman_part}" ]]; then
   backup=$(( size / 5 ))
   (( backup <= BACKUP_MAX )) || backup=${BACKUP_MAX}
   backup_mib=$(( backup >> 20 ))
-  echo "Partitioning ${DISK}, which is blank: ${backup_mib} MiB labelled backup, and the rest labelled podman."
-  printf 'label: gpt\nsize=%sMiB, name=backup\nname=podman\n' "${backup_mib}" | sfdisk --quiet --wipe always "${dev}"
+  if (( half )); then
+    echo "Going on with ${DISK}, which an earlier run partitioned and did not finish."
+  else
+    echo "Partitioning ${DISK}, which is blank: ${backup_mib} MiB labelled backup, and the rest labelled podman."
+  fi
+  (( half )) || printf 'label: gpt\nsize=%sMiB, name=backup\nname=podman\n' "${backup_mib}" | sfdisk --quiet --wipe always "${dev}"
   # A kernel that declines sfdisk's re-read of the table is handed each
   # partition by partx instead.
   parts_of() { lsblk -nrpo NAME,TYPE "${dev}" | awk '$2 == "part" {print $1}'; }
   [[ "$(parts_of | wc -l)" == 2 ]] || partx -a "${dev}" 2>/dev/null || true
-  command -v udevadm >/dev/null && udevadm settle 2>/dev/null
+  ! command -v udevadm >/dev/null || udevadm settle 2>/dev/null || true
   mapfile -t parts < <(parts_of)
   (( ${#parts[@]} == 2 )) || die "sfdisk wrote ${dev}'s table, and the kernel shows ${#parts[@]} partitions on it, not 2: partx -a ${dev}, then run this again."
-  mkfs.ext4 -q -L backup "${parts[0]}"
+  mkfs.ext4 -q -F -L backup "${parts[0]}"
   # The account writes here, never root, so none of it is held back for root.
   mkfs.ext4 -q -L podman -m 0 "${parts[1]}"
   podman_part="${parts[1]}"
@@ -215,12 +221,16 @@ if (( ! fresh )) && [[ -n "${backup_part}" ]] &&
     die "${backup_part}, labelled backup, holds ${others}, and this VM keeps ${BACKUP_DEST##*/} alone there: it is another VM's data disk. Nothing was changed. Detach it on the host, and give this VM its own (the gateway's docs/08-proxmox.md §10)."
 fi
 
+fstab_agrees() {
+  local have
+  have="$(fstab_of "$1")"
+  [[ -z "${have}" || "${have%% *}" == "$2" ]] ||
+    die "${FSTAB} mounts LABEL=$1 at ${have%% *}, and this VM wants it at $2: change one to match the other."
+}
 fstab_line() {
   local label="$1" at="$2" fs="$3" have
   have="$(fstab_of "${label}")"
   if [[ -n "${have}" ]]; then
-    [[ "${have%% *}" == "${at}" ]] ||
-      die "${FSTAB} mounts LABEL=${label} at ${have%% *}, and this VM wants it at ${at}: change one to match the other."
     [[ ",${have##* }," == *,nofail,* ]] && return 0
     sed -i -E "/^LABEL=${label}[[:space:]]/ s/^([^[:space:]]+[[:space:]]+[^[:space:]]+[[:space:]]+[^[:space:]]+[[:space:]]+)([^[:space:]]+)/\\1\\2,nofail/" "${FSTAB}"
     echo "Added nofail to LABEL=${label}'s line in ${FSTAB}."
@@ -234,24 +244,15 @@ fstab_line() {
 }
 
 fstab_changed=0
-fstab_line podman "${HOME_DIR}" "$(probe "${podman_part}" TYPE)"
+fstab_agrees podman "${HOME_DIR}"
 if [[ -n "${backup_part}" ]]; then
-  fstab_line backup "${BACKUP_MOUNT}" "$(probe "${backup_part}" TYPE)"
+  fstab_agrees backup "${BACKUP_MOUNT}"
 else
   echo "${DISK} has no filesystem labelled backup, so BACKUP_DEST stays where it is, on the VM's own disk."
 fi
 
 systemd=0
 [[ -d /run/systemd/system ]] && systemd=1
-dropin_changed=0
-if ! cmp -s "${DROPIN}" <(dropin_text); then
-  install -d -m 0755 "${DROPIN%/*}"
-  dropin_text | install -T -m 0644 /dev/stdin "${DROPIN}"
-  echo "user@${PUID}.service now requires ${HOME_DIR}'s mount."
-  dropin_changed=1
-fi
-(( (fstab_changed || dropin_changed) && systemd )) && systemctl daemon-reload
-
 # The account's processes, stopped while its home moves: a container's
 # overlay or an open database left running would be copied half written, and
 # its mounts would keep the directory busy. Started again once it is on the
@@ -278,6 +279,7 @@ stop_account() {
 start_account() {
   local _
   (( stopped && systemd )) || return 0
+  stopped=0
   getent passwd "${PUID}" >/dev/null || return 0
   systemctl start "user@${PUID}.service"
   for _ in $(seq 30); do
@@ -285,7 +287,7 @@ start_account() {
     sleep 1
   done
   if [[ "${stack_was}" == active ]]; then
-    pm_ctl start "${STACK_PROJECT}.target" && echo "Started ${STACK_PROJECT}.target again, from the data disk."
+    pm_ctl start "${STACK_PROJECT}.target" && echo "Started ${STACK_PROJECT}.target again, from ${HOME_DIR}."
   fi
 }
 
@@ -315,10 +317,17 @@ move_onto() {
   find "${at}" -mindepth 1 -delete
 }
 
+# Copied first and named in fstab last, so that a run cut short in the copy
+# leaves nothing that would mount a half-copied partition at the next boot over
+# what is whole beneath it: the next run copies again.
+trap start_account EXIT
 for pair in "${podman_part} ${HOME_DIR}" "${backup_part} ${BACKUP_MOUNT}"; do
   part="${pair%% *}" at="${pair#* }"
   [[ -n "${part}" ]] || continue
+  label=podman
+  [[ "${at}" == "${HOME_DIR}" ]] || label=backup
   if [[ "$(findmnt -nro SOURCE --mountpoint "${at}" 2>/dev/null)" == "${part}" ]]; then
+    fstab_line "${label}" "${at}" "$(probe "${part}" TYPE)"
     echo "${part} is mounted at ${at}."
     continue
   fi
@@ -327,9 +336,20 @@ for pair in "${podman_part} ${HOME_DIR}" "${backup_part} ${BACKUP_MOUNT}"; do
   [[ "${at}" == "${HOME_DIR}" ]] && stop_account
   move_onto "${part}" "${at}"
   mkdir -p "${at}"
+  fstab_line "${label}" "${at}" "$(probe "${part}" TYPE)"
+  (( ! systemd )) || systemctl daemon-reload
   mount "${at}"
   echo "Mounted ${part} at ${at}."
 done
+
+dropin_changed=0
+if ! cmp -s "${DROPIN}" <(dropin_text); then
+  install -d -m 0755 "${DROPIN%/*}"
+  dropin_text | install -T -m 0644 /dev/stdin "${DROPIN}"
+  echo "user@${PUID}.service now requires ${HOME_DIR}'s mount."
+  dropin_changed=1
+fi
+(( (fstab_changed || dropin_changed) && systemd )) && systemctl daemon-reload
 
 # A disk grown on the host (the gateway's docs/08-proxmox.md §10): podman,
 # when it is the last partition, is grown into the room, and its filesystem

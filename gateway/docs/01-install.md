@@ -17,10 +17,13 @@ make setup
 
 `scripts/setup.sh` runs the whole install in the order the pieces require, and
 every step is idempotent, so re-running it is how you resume rather than how
-you start again. Run it as the user who owns the checkout. The steps that need
-root escalate individually, through sudo: the stacks run under root's Podman,
-as systemd units ([docs/podman.md](../../docs/podman.md)), so every step that
-touches them is root's.
+you start again. A run that failed names the step to resume from. After a
+`git pull`, run the whole of it instead, as what was pulled may change a step
+before that one, the packages' among them. Run it as the user who owns the
+checkout. The steps that need root escalate individually, through sudo: the
+stacks run under root's Podman, as systemd units
+([docs/podman.md](../../docs/podman.md)), so every step that touches them is
+root's.
 
 That user needs sudo, and no group of Podman's: Podman runs no daemon, and its
 API socket, which the socket proxies read, is root's alone. Do not run the
@@ -29,16 +32,19 @@ root, and every later command as you could not read it.
 
 | Step | Root | What it does |
 |---|---|---|
-| `packages` | yes | `../tools/host-packages.sh`: Podman, netavark, aardvark-dns, crun, conmon and catatonit from Debian's archive, at or above their floors in `../tools/host-packages.txt`. It adds CrowdSec's distribution-neutral source for the bouncer step, under the key in `../tools/apt-keys/`, and installs Debian's other packages at or above their floors, PyYAML, dig, arping, logrotate, qrencode, age and rclone among them. keepalived joins them while `DNS_VIP` is set. First because the env step asks Podman for an earlier install's volumes. Again at each `make reload`, so a floor raised in the repository reaches the Pi at its next reload. Refuses a release other than Debian 13 (trixie) before it writes anything, and takes away the backports source and pin an earlier run wrote for that release. It also refuses a package past its pin, and a host with Docker's engine. It installs Raspberry Pi's archive keyring at 2025.1+rpt1 where an older one binds the archive's key by SHA-1, which apt refuses, and waits for another apt that holds the lock, as the daily update does just after a boot. Then it refuses packages that dpkg left unpacked or half configured, as a stopped upgrade leaves them |
-| `env` | no | creates `.env` at mode 600, reads the LAN and the zone from this host and, on a terminal, asks for the values only you know. It generates the thirteen secrets, `WG_ADMIN_PASSWORD`, `AUTHENTIK_BOOTSTRAP_PASSWORD` and `UPTIME_KUMA_PASSWORD` among them, and the pair Dozzle and its agents authenticate each other with, by `scripts/dozzle-pair.sh`. It refuses while an earlier install's volumes still hold the old ones ([Reinstalling](#reinstalling)), and while Podman cannot be asked whether they do, which it asks through sudo |
+| `packages` | yes | `../tools/host-packages.sh`: Podman, netavark, aardvark-dns, crun, conmon and catatonit from Debian's archive, at or above their floors in `../tools/host-packages.txt`. It adds CrowdSec's distribution-neutral source for the bouncer step, under the key in `../tools/apt-keys/`, and installs Debian's other packages at or above their floors, PyYAML, dig, arping, logrotate, qrencode and rclone among them. keepalived joins them while `DNS_VIP` is set. It builds age and age-keygen from their source at their pin, a few minutes the first time and at each move of the pin. Where age-keygen alone cannot be built it says so and goes on, as only `make age-key` runs it. First because the env step asks Podman for an earlier install's volumes. Again at each `make reload`, so a floor raised in the repository reaches the Pi at its next reload. Refuses a release other than Debian 13 (trixie) before it writes anything, and takes away the backports source and pin an earlier run wrote for that release. It also refuses a package past its pin, and a host with Docker's engine. It installs Raspberry Pi's archive keyring at 2025.1+rpt1 where an older one binds the archive's key by SHA-1, which apt refuses, and waits for another apt that holds the lock, as the daily update does just after a boot. Then it refuses packages that dpkg left unpacked or half configured, as a stopped upgrade leaves them |
+| `env` | no | creates `.env` at mode 600, reads the LAN and the zone from this host and, on a terminal, asks for the values only you know. It generates the secrets, `WG_ADMIN_PASSWORD`, `AUTHENTIK_BOOTSTRAP_PASSWORD` and `UPTIME_KUMA_PASSWORD` among them, each VM's seed with the OpenID clients' secrets derived from it, and the pair Dozzle and its agents authenticate each other with, by `scripts/dozzle-pair.sh`. It refuses while an earlier install's volumes still hold the old ones ([Reinstalling](#reinstalling)), and while Podman cannot be asked whether they do, which it asks through sudo |
+| `sso` | no | makes each VM's seed, and derives every OpenID client's secret from it, where `.env` holds none (`../tools/sso-secret.py`). It names what it made, and `make vm-env` carries it to each VM |
+| `ntfy` | no | makes the two passwords of the Pi's own ntfy where `.env` holds none, and points `ALERT_URL` and `HOUSEHOLD_ALERT_URL` at it where each is empty (`ntfy-setup.sh`, and [Being told when something fails](#being-told-when-something-fails)) |
 | `registry` | no | on a terminal, asks for `GHCR_USER` and `GHCR_TOKEN`, which every host pulls the estate's images with ([registry.md](../../docs/registry.md)). The packages are public, so Enter leaves both empty and each host pulls them without one. A token must be classic, `ghp_` and the rest, as GHCR takes no fine-grained one, and GitHub's API must say it is `GHCR_USER`'s with `read:packages` alone, since each VM's `.env` holds a copy. Once both are set, it asks only whether the token has changed, no by default. GitHub out of reach leaves `.env` as it was. `make reload` leaves it out |
+| `agekey` | no | on a terminal, asks for `BACKUP_AGE_RECIPIENT`, the public half of the key pair every host's backups are encrypted to, or makes the pair and shows its private half once ([The backups' key pair](#the-backups-key-pair)). It asks nothing while `.env` holds one `make validate` takes. Each VM takes this Pi's, and the personal VM's install stops at its validate step without one. Enter leaves `.env` as it was. `make reload` leaves it out |
 | `preflight` | no | checks for podman, python3 and PyYAML, which the packages step installed, then warns if nft or logrotate is missing. It checks that `.env` is mode 600, narrowing it if not. It also checks that Podman runs 64-bit and that `.env`'s `LAN_SUBNET` and `ROUTER_IP` are this host's own network and route |
 | `validate` | no | the pre-flight checks below, as `validate.sh --install` ([Validation](#validation)) |
-| `host` | yes | networks, volumes, sysctls, Podman's settings and its API socket, the journal's cap, Wi-Fi and Bluetooth off from the next boot, then the OS baseline, `../tools/host-baseline.sh`: unattended-upgrades for Debian's security suite and point updates and the Raspberry Pi archive, a reboot they need at `HOST_REBOOT_TIME` or none, sudo-rs as sudo once it reads the policy cleanly (`../tools/sudo-rs.sh`), su for the group `sudo` alone, the kernel's settings in `../tools/kernel-hardening.conf` ([03-security.md](03-security.md#the-kernel-on-every-host)), and SSH, installed if it is not and held to the estate's policy ([03-security.md](03-security.md#ssh-on-every-host)), keys alone among it, once an account that can sudo holds a key, which on a terminal it asks for. Without one, password logins stay on and `make smoke` fails |
-| `stack` | yes | `../tools/stack.sh . up`: the units rendered and put where Quadlet reads them, `gateway.target` started and each unit waited for until healthy, a line every 30 seconds naming those it still waits for. It fails, naming them, once a unit has restarted twice or none has come up for 10 minutes ([docs/podman.md](../../docs/podman.md#running-and-restarting)). Then restarts any of Traefik, Squid, Vector and CrowdSec still running on an older render, whichever command rendered it, and any service still running on an older file it mounts from `config/static`: CrowdSec's `acquis.yaml` and `start.sh`, Unbound's `unbound.conf`, Dozzle's `dozzle.yml` and the three socket proxies' configurations. First, the firewall step, when the loaded ruleset does not name every bridge the host step made |
+| `host` | yes | networks, volumes, sysctls, Podman's settings and its API socket, the journal's cap, Wi-Fi and Bluetooth off from the next boot, then the OS baseline, `../tools/host-baseline.sh`: unattended-upgrades for Debian's security suite and point updates and the Raspberry Pi archive, a reboot they need at `HOST_REBOOT_TIME` or none, sudo-rs as sudo once it reads the policy cleanly (`../tools/sudo-rs.sh`), su for the group `sudo` alone, the kernel's settings in `../tools/kernel-hardening.conf` ([03-security.md](03-security.md#the-kernel-on-every-host)), the journal kept on the card, and SSH, installed if it is not and held to the estate's policy ([03-security.md](03-security.md#ssh-on-every-host)), keys alone among it, once an account that can sudo holds a key, which on a terminal it asks for. Without one, password logins stay on and `make smoke` fails |
+| `stack` | yes | `../tools/stack.sh . up`: the units rendered and put where Quadlet reads them, `gateway.target` started and each unit waited for until healthy, a line every 30 seconds naming those it still waits for. One that systemd has restarted twice is given up, and the step fails once every other is up or none has come up for 10 minutes, naming what is not up with the last lines each has logged ([docs/podman.md](../../docs/podman.md#running-and-restarting)). Then restarts any of Traefik, Squid, Vector and CrowdSec still running on an older render, whichever command rendered it, and any service still running on an older file it mounts from `config/static`: CrowdSec's `acquis.yaml` and `start.sh`, Unbound's `unbound.conf`, Dozzle's `dozzle.yml` and the three socket proxies' configurations. First, the firewall step, when the loaded ruleset does not name every bridge the host step made. On a new volume wg-easy starts once ahead of the rest, to make its database, and the hooks it seeds there are emptied, as it exits at each start while they stand (`wg-easy-config.sh --first-start`) |
 | `adguard` | yes | completes AdGuard's setup wizard from the host, with `ADGUARD_USER` and the `ADGUARD_PASSWORD` the `env` step generates, at AdGuard's own address, where nothing else reaches it. Then it holds the settings the gateway depends on, the household's look among them: the upstream, the rate limit, the cache and the `*.${DOMAIN}` rewrite, with filtering and rewrites on (`adguard-setup.sh`, and `make adguard` alone) |
 | `authentik` | yes | waits for Authentik's first start for as long as it makes progress, saying each minute how many migrations have run. It stops, with the log lines that say why, if a container stops, restarts twice or nothing moves for ten minutes (`STALL_TIMEOUT`, and `READY_TIMEOUT` bounds the whole at an hour). Then compares it with the blueprints and applies those it differs from: the groups, every forward-auth route's provider and bindings, Jellyfin's and Homarr's clients, the invitation flow and the sign-in pages' look (`authentik-blueprints.sh`) |
-| `monitors` | yes | makes Uptime Kuma's admin account on its first start, then gives it exactly the monitors in `config/templates/uptime-kuma` and the `ALERT_URL` channel (`uptime-kuma.sh`). It notes each monitor down at the time. For a push monitor, systemd says why its job went quiet: its timer stopped, or its last run failed, overran or passed without the report arriving. A failed health check adds the first breach it found |
+| `monitors` | yes | makes Uptime Kuma's admin account on its first start, then gives it exactly the monitors in `config/templates/uptime-kuma` and the `ALERT_URL` channel (`uptime-kuma.sh`). It notes each monitor down at the time. A VM not installed yet, as the Proxmox host tells this account, gets one line for all of its monitors. For a push monitor, systemd says why its job went quiet: its timer stopped, or its last run failed, overran or passed without the report arriving. A failed health check adds the first breach it found |
 | `vpn` | yes | keeps wg-easy to `.env`: the endpoint, port and DNS it gives peers, its device and the peer keepalive. It empties its hooks and sets its routing table to `off` (`wg-easy-config.sh`) |
 | `firewall` | yes | VLAN and default-drop policy, auto-reverting unless you type `keep` within 120 seconds. On a first run, and whenever `trusted_admin` changes, it first asks you to confirm a fresh SSH login from a second terminal, inside the same 120 seconds. It refuses a `PI_LAN_IP` another host answers on, and outside tmux or screen a terminal that reached the Pi at an address the switch removes ("Applying it safely" in [02-networking.md](02-networking.md)). Once a `keep` has installed the gateway's ruleset, a later run skips it while the ruleset and network units it would install are installed and loaded, as a reload does |
 | `bouncer` | yes | CrowdSec decisions enforced in nftables. It registers either bouncer key again if the LAPI refuses it |
@@ -50,7 +56,7 @@ root, and every later command as you could not read it.
 | `email` | no | with `EMAIL_ALIAS_DOMAIN` set, keeps Cloudflare Email Routing to `.env`: routing on with subaddressing, `EMAIL_FORWARD_TO` a destination, the catch-all as `EMAIL_CATCH_ALL` says and an alias for each of the gateway's own addresses at the domain (`../tools/email-aliases.py`, and [Email aliases](#email-aliases)). With `EMAIL_SEND_FROM` set as well, Email Sending on for the domain with no copy kept, and each active member's address a destination, read from Authentik and never printed ([Password recovery by email](#password-recovery-by-email)). A refused token, or a problem it reports, fails the step. Cloudflare out of reach leaves everything as it was, for the next `make reload` |
 | `accounts` | yes | on a terminal, offers `make wg-easy-totp` while a password Dozzle and Vector can read opens wg-easy's `admin`, and `make authentik-password` while `AUTHENTIK_BOOTSTRAP_PASSWORD`, in `.env` or in the worker's environment, opens `akadmin` ([Post-install](#post-install) steps 3 and 4). Each shows its new password once. Off a terminal it names the command alone, and `make smoke` fails until each has run. `make reload` leaves it out |
 | `proxmox` | no | with `PROXMOX_HOST` set, on a terminal, offers the Proxmox host its own setup. `ssh-copy-id` puts this account's key on root there where the host does not take it already, an Ed25519 key made first where the account has none, then it runs what `make proxmox-host` runs ([08-proxmox.md](08-proxmox.md) §6). After the Pi's own steps, so a host out of reach holds up nothing of the Pi's. `make reload` leaves it out |
-| `vms` | no | with root on the Proxmox host taking this account's key, on a terminal, offers each LAN VM the host and `.env` do not both hold, and afresh each whose build did not finish, then makes and installs those taken, as `make proxmox-vm` does ([08-proxmox.md](08-proxmox.md) §10). A host that can start no VM, or has no `vmbr0`, stops it before any question. A disk offered that holds anything is wiped only once `wipe` is typed. It asks first for what only you know, Mullvad's account number, SearXNG's contact, the Omada devices and Renovate's token among it. For a VM made before whose `.env` holds Mullvad's key or Renovate's token, it asks only whether the account or the token has changed, no by default, and a new Mullvad account gets a new key by the media VM's `mullvad.sh --replace`. Last, after the host's own step. `make reload` leaves it out |
+| `vms` | no | with root on the Proxmox host taking this account's key, on a terminal, offers each LAN VM the host and `.env` do not both hold, afresh each whose build did not finish and again each whose install did not or whose last run left something, then makes and installs those taken, as `make proxmox-vm` does ([08-proxmox.md](08-proxmox.md) §10). A host that can start no VM, or has no `vmbr0`, stops it before any question. A disk offered that holds anything is wiped only once `wipe` is typed. It asks first for what only you know, Mullvad's account number, SearXNG's contact, the Omada devices and Renovate's token among it. With the personal VM chosen and no `BACKUP_AGE_RECIPIENT` here or in that VM's `.env`, it asks for one as the `agekey` step does, after the `packages` step on a Pi with no `age-keygen` yet, and leaves that VM out without it. For a VM made before whose `.env` holds Mullvad's key or Renovate's token, it asks only whether the account or the token has changed, no by default, and a new Mullvad account gets a new key by the media VM's `mullvad.sh --replace`. It ends with how many of each VM's monitors are up, then a line for each VM taken that says what is next for it, and under it whatever failed without stopping that VM, with what tries it again. Neither that nor this Pi's own smoke test, which fails until what only you can settle is done, fails the step: the setup then ends pointing back at those lines. Last, after the host's own step. `make reload` leaves it out |
 
 The `env` step reads the LAN from this host's default route: `LAN_IF`,
 `LAN_SUBNET`, `PI_LAN_IP` as the address the Pi has now, `ROUTER_IP` and
@@ -62,6 +68,9 @@ unless that is UTC. Then, on a terminal, it asks for the values only you know:
 it, so a typo, a placeholder or a `WG_HOST` inside `DOMAIN` is asked again.
 After them it asks for `PROXMOX_HOST`, for a Proxmox host already installed: an
 address of its own on the LAN, outside `ADMIN_SUBNET`, which Enter leaves empty.
+The Cloudflare token needs `Zone:DNS:Edit` and `Zone:Zone:Read` on `DOMAIN`'s
+zone alone: the template "Edit zone DNS" lacks the second, and no certificate
+comes without it (Post-install, step 5).
 Once the values only you know are set, the install carries on. Enter leaves one
 for later, and without a terminal none is asked. The run then stops after `env`
 and names what is still to set: fill it in `.env`, and resume with
@@ -173,11 +182,11 @@ Individual steps, when something needs redoing:
 - every router carries exactly one `chain-*` from the file provider, and every
   router's chain, expanded, carries `lan-only`, `home-only` or `admin-only`, so
   none would answer the internet even if the router forwarded to it. The routers
-  are read as Traefik reads them: the labels in the stacks' merged model, every
-  profile and any `compose.override.yaml` included, then every `.yaml`, `.yml`
-  and `.toml` file under the dynamic directory and its subdirectories. A name
-  defined twice fails. A TCP router must carry an allowlist of `lan-only`'s or
-  `admin-only`'s range, and a UDP router, which can carry none, fails.
+  are read as Traefik reads them, from every `.yaml`, `.yml` and `.toml` file
+  under the dynamic directory and its subdirectories. A name defined twice
+  fails, and so does any source of routes but those files. A TCP router must
+  carry an allowlist of `lan-only`'s or `admin-only`'s range, and a UDP router,
+  which can carry none, fails.
   `gateway.nft` drops such callers before Traefik as well. `WG_HOST` lies
   outside the private `${DOMAIN}`, read as the DDNS updater reads it. Its labels
   are ASCII letters, digits and inner hyphens, with a final dot at most.
@@ -197,13 +206,13 @@ Individual steps, when something needs redoing:
 - `DNS_VIP` and `STANDBY_LAN_IP` are both set or both empty, and when set are
   two distinct addresses inside a /24 `LAN_SUBNET`, clear of every declared host
   and outside `ADMIN_SUBNET` and the DMZ. The standby's AdGuard account needs
-  `STANDBY_LAN_IP` and a password that is not the Pi's. No AdGuard credential
-  contains a `$`.
+  `STANDBY_LAN_IP` and a password that is not the Pi's. Neither AdGuard user
+  name contains a `$`.
 - `COMPOSE_PROFILES` names no profile but `ddns`, and names it exactly when
   `CF_DDNS_API_TOKEN` is set, a token that is not `CF_DNS_API_TOKEN`. Whether or
   not the DDNS updater is on, its service, read from the stacks' model with its
   profile on, keeps `WG_HOST`'s A record and no other, with `PROXIED` exactly
-  `"false"`, IPv4 alone, its own token, `DELETE_ON_STOP` off, as `65534:65534`
+  `"false"`, IPv4 alone, its own token, `DELETE_ON_STOP` off, as `65534:2587`
   with no capability on a read-only root, on `gw_ddns` alone. `gw-ddns` reaches
   public addresses on 443 and 53 and nothing else, by any protocol and through
   any interface, walked as the chain walks. While the updater runs, an Uptime
@@ -246,10 +255,16 @@ Individual steps, when something needs redoing:
   where the checkout has a `.env`, the shared values and `COMPOSE_PROFILES`
   agree with this one's (docs/04-services.md, Each VM against its checkout).
   Without one the check says "NOT checked".
-- `chain-personal` is `chain-household`'s composition, every application on
-  it admits the group `personal` alone, nothing forwards to
-  `${VM_PERSONAL_HOST}` on another chain but `chain-admin`, and `personal` is
-  no invitation's group, sits under no group and holds none.
+- `chain-personal` is `chain-household`'s composition, and `chain-personal-map`
+  is that with the policy Dawarich's map needs. Every application on either
+  admits the group `personal` alone. Nothing forwards to `${VM_PERSONAL_HOST}`
+  on another chain but `chain-admin` and three routes that take a credential of
+  the app's own, each held to its paths. `personal` is no invitation's group,
+  sits under no group and holds none.
+- at `places.${DOMAIN}`, every route of Dawarich's API, by every method and with
+  a phone's key in each place it may be, reaches the router it should, and its
+  first-run page reaches none but the refusal (docs/04-services.md, The one API
+  that passes the sign-in).
 - `host-prep.sh` creates every external network and volume, and `setup.sh`
   references every installer script.
 
@@ -287,7 +302,7 @@ flowchart TB
 
   OUT["rendered output<br/>0600 for bouncer/, traefik/crowdsec-lapi-key<br/>and vector/remote.yaml, readable otherwise"]
 
-  subgraph CALLERS["nine callers, six owners"]
+  subgraph CALLERS["eight callers, six owners"]
     direction TB
     C1["config-render container<br/>traefik squid vector crowdsec security-txt homepage"]
     C2["host-prep.sh: crowdsec"]
@@ -296,8 +311,7 @@ flowchart TB
     C6["failover-setup.sh: keepalived"]
     C9["uptime-kuma.sh: uptime-kuma"]
     C5["validate.sh: everything, twice"]
-    C7["setup.sh: nftables network"]
-    C8["lan-inventory.sh: nftables traefik crowdsec squid"]
+    C7["lan-inventory.sh: nftables traefik crowdsec squid"]
   end
 
   OUT --> C1 --> V1["named volumes:<br/>traefik-conf, squid-conf, vector-conf"]
@@ -310,8 +324,7 @@ flowchart TB
   OUT --> C6 --> V6["/etc/keepalived/keepalived.conf, root-owned,<br/>replaced only after keepalived -t passes on a candidate"]
   OUT --> C9 --> V9["Uptime Kuma's monitors and status page,<br/>made through its API from a throwaway tree"]
   OUT --> C5 --> V5["a throwaway tree: the check, not the deployment"]
-  OUT --> C7 --> V10["a throwaway tree, compared with what is installed<br/>to decide whether the firewall step runs"]
-  OUT --> C8 --> V11["a throwaway tree, read for the grants<br/>make inventory reports"]
+  OUT --> C7 --> V10["a throwaway tree, read for the grants<br/>make inventory reports"]
 ```
 
 The two gates are the whole mechanism. A new variable has to be registered in
@@ -325,6 +338,21 @@ while every other check passes, which is invariant 4's reason for existing.
 prove the templates are coherent, and once with only what `config-render`
 actually passes, to prove the container can do it too.
 
+## Taking a new revision
+
+```bash
+git pull
+make backup     # first, where Authentik, CrowdSec or wg-easy moves
+make reload
+make smoke
+```
+
+`make reload` applies the whole of a revision: packages, units, containers,
+settings and timers. `make update` moves the images alone, and with failover on
+hands DNS to the standby meanwhile. Where AdGuard or Unbound moves, the standby
+goes first ([07-standby.md](07-standby.md) §9.4). Each VM takes the same
+revision by its own `git pull` and `make reload`.
+
 ## Changing `.env` after the install
 
 ```bash
@@ -333,9 +361,10 @@ make reload
 ```
 
 `make reload` is `setup.sh --reload`: the install's own steps, in the
-install's own order, without the four that belong only to an install. It
-writes `.env` in its `sso` step alone, and only what `.env` lacks, and skips the
-preflight and the blocklists. Each step changes only what differs:
+install's own order, without those that belong only to an install, `env`,
+`registry`, `agekey`, `preflight`, `accounts`, `proxmox` and `vms`. Its `sso`,
+`ntfy` and `heartbeat` steps write to `.env` what it lacks, and its `filters`
+step leaves the blocklists as they are. Each step changes only what differs:
 
 | Step | In a reload |
 |---|---|
@@ -355,8 +384,9 @@ Every reload ends by naming what `.env` also describes and no script here can
 change: the router, the public DNS records, AdGuard's own settings, each VM's
 copy of its seed and of any client secret set by hand, the values every VM's
 `.env` shares with this one (`DOMAIN`, `PI_LAN_IP`, `ADMIN_SUBNET` and its
-address, which also needs the router's reservation), and the configuration each
-device already imported.
+address, which also needs the router's reservation), Uptime Kuma's and ntfy's
+passwords, `BACKUP_AGE_RECIPIENT` on each VM, the link that confirms
+`EMAIL_FORWARD_TO`, and the configuration each device already imported.
 
 **wg-easy.** It takes `WG_HOST`, `WG_PORT`, `WG_SUBNET` and `PI_LAN_IP` once, on
 its first start, into a database of its own. The vpn step sets them there
@@ -420,7 +450,9 @@ bound to them:
   `sudo make smoke` and the daily run fail until it is done.
 - `PG_PASS`: Postgres takes it at initdb only, so a new value locks Authentik
   out of its own database ([Reinstalling](#reinstalling)).
-- `AUTHENTIK_SECRET_KEY`: never change it once Authentik has run.
+- `AUTHENTIK_SECRET_KEY` is applied, and ends every session and every token
+  signed with the old one, so the household signs in again. Change it when it
+  may have been read (docs/secrets.md, procedure A).
 - `AUTHENTIK_BOOTSTRAP_PASSWORD`: while an account named `akadmin` exists,
   Authentik never reads it again. `make authentik-password`, Post-install
   step 4, gives `akadmin` a new password, shown once, and this line a random
@@ -524,7 +556,7 @@ at all, because the Pi is not the LAN's router and LAN traffic never crosses it.
 Both are questions a client has to answer for itself:
 
 ```bash
-make client-env                     # on the Pi: prints eleven addressing values, nothing secret
+make client-env                     # on the Pi: prints twelve addressing values, nothing secret
 eval "$(ssh pi 'cd /opt/selfhost/gateway && make -s client-env')"   # on a laptop, wired or wireless
 ./scripts/client-check.sh           # from the same checkout on that laptop
 ```
@@ -645,6 +677,12 @@ both boxes, or an ntfy that has stopped. Silence looks like success. The
 heartbeat below turns that silence into an alert, raised outside the house, and
 it fails while ntfy does not answer.
 
+A phone reads ntfy through AdGuard, Traefik and the certificate. While
+`ALERT_URL` is the Pi's own ntfy, the Pi's alerts and Kuma's go to it past all
+three, so one about them is kept there and a phone shows it once they are
+mended. What a VM or the Proxmox host sends meanwhile is lost. The heartbeat
+tells you of AdGuard and Traefik from outside.
+
 ### Being told when the Pi goes quiet
 
 The Pi pings a check on [healthchecks.io](https://healthchecks.io) every five
@@ -716,17 +754,17 @@ so its filtering rules stay off.
 
 A ping means healthy, not merely powered. `scripts/heartbeat.sh` sends it only
 while AdGuard answers the `*.${DOMAIN}` rewrite on `${PI_LAN_IP}:53`, Unbound
-answers behind it, Traefik answers HTTPS on `${PI_LAN_IP}:443`, both CrowdSec
-bouncers pulled decisions in the last two minutes and Uptime Kuma recorded a
-check in the last five. Otherwise it sends the reasons, one line each, to the
-check's `/fail`, which alerts at once and shows them in the check's events. It
-holds the first failed run, which it records at `/log` without changing the
-check's state, so a `make restart` pages nobody. Nothing else is sent: no
-addresses, names or log lines, though healthchecks keeps the house's WAN address
-and curl's version with every ping. The ping leaves from the host through the
-router, as `ALERT_URL`'s alerts do. It resolves through the host's own resolver
-list, whose last line is public, so a Pi whose AdGuard has died can still say
-so.
+answers behind it, NTP has set the clock since the boot, Traefik answers HTTPS
+on `${PI_LAN_IP}:443`, both CrowdSec bouncers pulled decisions in the last two
+minutes and Uptime Kuma recorded a check in the last five. Otherwise it sends
+the reasons, one line each, to the check's `/fail`, which alerts at once and
+shows them in the check's events. It holds the first failed run, which it
+records at `/log` without changing the check's state, so a `make restart` pages
+nobody. Nothing else is sent: no addresses, names or log lines, though
+healthchecks keeps the house's WAN address and curl's version with every ping.
+The ping leaves from the host through the router, as `ALERT_URL`'s alerts do. It
+resolves through the host's own resolver list, whose last line is public, so a
+Pi whose AdGuard has died can still say so.
 
 It needs `dig`, from `bind9-dnsutils`, which the packages step installs and
 `schedule.sh` asks for. It asks
@@ -781,7 +819,7 @@ checkout, with its `.env`, sits beside this one.
 | Seed here | In the VM's `.env` | Its clients |
 |---|---|---|
 | `MEDIA_SSO_SEED` | media: `SSO_SEED` | `jellyfin`, `homarr`, `qui`, `aurral` and `audiobookshelf` |
-| `PERSONAL_SSO_SEED` | personal: `SSO_SEED` | `actual`, `ghostfolio`, `wallos`, `linkding`, `nametag` and `opengym` |
+| `PERSONAL_SSO_SEED` | personal: `SSO_SEED` | `actual`, `ghostfolio`, `wallos`, `linkding`, `nametag`, `opengym`, `inbox_zero` and `dawarich` |
 
 To rotate one client's secret, set the same new value by hand in both files,
 which both keep, then run `make reload` on both hosts. To rotate all of a VM's,
@@ -792,30 +830,31 @@ media VM in place of its reload.
 
 `make nametag` adds `circle` to `PERSONAL_PROFILES` and reloads, and
 `make nametag OFF=1` takes the profile out again, keeping the client.
-`make nutrition` does the same for openNutrition's `nutrition`, which has no
-client: its route and forward-auth application are there from the install, and
-the profile decides only whether Uptime Kuma watches it. Both run
-`scripts/personal-profile.sh`.
+`make places` does the same for Dawarich's `places`. On a gateway installed
+before Dawarich was here it also derives the client's secret, as any
+`make reload` does. `make nutrition` does it for openNutrition's `nutrition`,
+which has no client: its route and forward-auth application are there from the
+install, and the profile decides only whether Uptime Kuma watches it. All three
+run `scripts/personal-profile.sh`.
 
 Every client's secret and each seed is held to `[A-Za-z0-9._~-]{32,}`, since a
 secret crosses the stacks, the blueprint and a form-encoded token request, and a
 seed reaches its VM by hand. `openssl rand -hex 32` always satisfies it. The
-secrets sit in the worker's environment, with `PG_PASS` and the bootstrap
-password, and the seeds in no container's. The server is given none of them.
+secrets sit in the worker's environment, with the bootstrap password, and the
+seeds in no container's. The server is given none of them.
 
 `WG_ADMIN_PASSWORD` is wg-easy's login as `admin`, in plain text. wg-easy takes
 it once, on its first start, hashes it into its own database and never reads it
 again, so changing it in `.env` later changes nothing. Reset it with
 `sudo podman exec -it gw-wg-easy cli db:admin:reset`. It sits in the container's
-environment, which container inspect exposes to Traefik, Dozzle and Vector
-through their socket proxies: the same class as `PG_PASS`. Changing the
-account's password, as `make wg-easy-totp` does in Post-install step 3, leaves
-that copy inert, as long as `.env` keeps the old value. A new one there
-reaches the container's environment at the next reload. Under `/containers`,
-the proxies serve them the list, inspect, logs and stats alone. They refuse
-`archive`, `export` and `attach/ws`, which would hand out wg-easy's database,
-keys and all (docs/decisions.md, docker-socket-proxy's pin, IPv4 alone,
-confined by a template).
+environment, which container inspect exposes to Dozzle and Vector through their
+socket proxies. Changing the account's password, as `make wg-easy-totp` does in
+Post-install step 3, leaves that copy inert, as long as `.env` keeps the old
+value. A new one there reaches the container's environment at the next reload.
+Under `/containers`, the proxies serve them the list, inspect, logs and stats
+alone. They refuse `archive`, `export` and `attach/ws`, which would hand out
+wg-easy's database, keys and all (docs/decisions.md, docker-socket-proxy's pin,
+IPv4 alone, confined by a template).
 
 The two CrowdSec keys are deliberately separate: the Traefik plugin and the
 host firewall bouncer register as different bouncers, so either can be revoked
@@ -920,7 +959,10 @@ What stays, either way:
 The rest goes: every `gw-` container, `gw_` volume and `gw_` network, the
 `gateway-*` units and the logrotate file `schedule.sh` installed, the
 failure counters, the heartbeat's and the smoke test's state, the dumps a
-Postgres upgrade kept and the rendered configuration.
+Postgres upgrade kept, the rendered configuration and the secret files under
+`/etc/selfhost-gateway`. `.env` and the backups still hold every secret, so wipe
+the card of a Pi leaving service. AppArmor's profile for
+crun comes back on, if the host step turned it off.
 
 With failover on, the standby answers the LAN from the stop until this Pi's
 AdGuard answers again with its rewrite. The standby sync pushes nothing
@@ -933,8 +975,10 @@ With failover off, the LAN has no DNS from the stop until AdGuard answers.
 in `/var/lib/gateway-reinstall/unfinished` with the backup it took. Run
 again without that, `make reinstall` refuses, since a new backup would hold
 what the first run left rather than what it removed. `FROM=` that backup
-goes on, and so does `NO_BACKUP=1` for a run that took none. Finished by hand
-instead, remove the record.
+goes on, and so does `NO_BACKUP=1` for a run that took none. One whose restore
+stopped part way prints that restore's own command. Once the removal is done,
+`setup.sh` is the way on, which it prints, and a whole run of it removes the
+record. Finished by hand instead, remove the record.
 
 `make purge` is the removal alone, leaving the gateway uninstalled: for a Pi
 leaving service, or before a new `.env`. It takes no backup, and keeps what
@@ -942,7 +986,7 @@ the table keeps, `ACME=1` aside.
 
 ### A new `.env` over an old install
 
-A new `.env` gets new secrets, and four volumes keep state bound to the old
+A new `.env` gets new secrets, and five volumes keep state bound to the old
 ones:
 
 | Volume | Holds | Bound to |
@@ -951,6 +995,7 @@ ones:
 | `gw_authentik_db` | the Postgres role Authentik logs in as | `PG_PASS` |
 | `gw_crowdsec_data` | the `traefik` and `firewall` bouncers | the two bouncer keys |
 | `gw_uptime_kuma` | Uptime Kuma's `admin` account | `UPTIME_KUMA_PASSWORD` |
+| `gw_adguard_conf` | AdGuard's `admin` account, with its clients and the rules and lists added by hand | `ADGUARD_PASSWORD` |
 
 A new `.env` also has new seeds, and so new client secrets, while each VM keeps
 the ones it derived from the old seed. Either put each VM's `SSO_SEED` back as
@@ -1101,22 +1146,10 @@ its integrity, its tables, a closed setup wizard and a real server key.
 
 **`.env` is not archived in plaintext.** It holds the Cloudflare token, the
 Postgres password and the Authentik secret key, and a backup directory is a
-weaker place to keep those than the gateway. Set `BACKUP_AGE_RECIPIENT` to a
-post-quantum public key, and it is included encrypted by the `age` the
-`packages` step builds. Otherwise only the list of variable names is recorded
-and the script says so.
-
-```bash
-age-keygen -o ~/.age/gateway.key      # keep the private key OFF the Pi
-# BACKUP_AGE_RECIPIENT=age1pq1...     # the public half goes in .env
-(umask 077; age -d -i ~/.age/gateway.key -o .env env.age)   # when restoring
-```
-
-Make the key, and open an archive, on a machine of your own with age 1.4 or
-later, whose `age-keygen` makes a post-quantum key by default, or 1.3 with
-`age-keygen -pq`. `make validate` refuses an X25519 recipient, `age1` and 58
-more, as an older `age-keygen` prints
-([../../docs/decisions.md](../../docs/decisions.md#backups-encrypted-to-post-quantum-age-alone-2026-12-07)).
+weaker place to keep those than the gateway. With `BACKUP_AGE_RECIPIENT` set,
+it is included as `env.age`, encrypted by the `age` the `packages` step builds.
+Otherwise only the list of variable names is recorded and the script says so.
+[The backups' key pair](#the-backups-key-pair) sets it, and opens `env.age`.
 
 The drill is the part that matters. It verifies the checksums, checks every
 volume archive is readable, then replays the Authentik dump into a throwaway
@@ -1151,8 +1184,10 @@ runs, as the drill does. It stops there if that fails. Then it copies
 initialise a cluster, replays the dump in one transaction and checks it again.
 The copy is the way back. A restore that stops part way says so. Run it again
 and it keeps that copy and starts the database from empty. Until it finishes,
-the nightly backup refuses to run. Once Authentik works on the restored
-database, remove the copy. The next restore refuses while it exists:
+the nightly backup refuses to run. A service that does not come up at the end
+does not leave it unfinished. The restore names it and exits 3, and `make up`
+tries it again. Once Authentik works on the restored database, remove the copy.
+The next restore refuses while it exists:
 
 ```bash
 sudo podman volume rm gw_authentik_db_prerestore
@@ -1211,6 +1246,66 @@ refused as changed on the standby, and its first push is
 Losing `gw_authentik_db` without a dump means rebuilding every provider,
 application and flow by hand. That is the single artefact the drill exists for.
 
+### The backups' key pair
+
+`BACKUP_AGE_RECIPIENT` is the public half of an age key pair. Each VM takes this
+Pi's, so one pair serves every host. The private half opens the `.env` in every
+backup, the router's export and each copy out of the house, so no host keeps
+it.
+
+While `.env` holds none, or one `make validate` refuses, setup's `agekey` step
+settles it on a terminal, and `make age-key` does the same at any time. It
+offers three answers:
+
+- **A pair made here**, by the `age-keygen` the `packages` step builds beside
+  `age`. The private half is shown once, on a screen of its own that the
+  terminal's scrollback leaves out. Store it, then press Enter, which
+  overwrites it and takes it off the screen. Then give it back from where you
+  stored it, the whole key or its last 8 characters, neither of which shows. A
+  part of the key is refused, as one line of it copied from a narrow terminal
+  is. Only then does the public half go in `.env`.
+- **The public half of a pair you have**, `age1pq1` and 1952 more, which
+  `age-keygen` prints after `public key:`. Make it on a machine of your own
+  with age 1.4 or later, whose `age-keygen` makes a post-quantum pair by
+  default, or 1.3 with `age-keygen -pq`.
+- **Enter**, which leaves `.env` as it was. The backups then leave it out,
+  nothing is copied off the device and the personal VM's install stops at its
+  validate step.
+
+**Keep the private half in two places, neither of them a host:** your password
+manager, and paper or a USB stick kept outside the house. Nobody can make it
+again, so losing it shuts every archive encrypted to it for good. Keep an older
+one for as long as you keep anything encrypted to it.
+
+On the Pi the private half is in the script's memory alone, which it reaches
+through a pipe. No argument, environment or log holds it, and no file, unless a
+Pi short of memory swaps the script's out to its disk before the key is given
+back. A run stopped before that, by Enter, by Ctrl-C or by a closed terminal,
+leaves `.env` as it was, and the pair is gone. The script cannot tell whether a
+session is recorded or shared, which would keep what it shows, so run it in one
+that is neither. tmux keeps in its memory on the Pi what you copy with its own
+mouse or copy mode, so if you copy the key that way, run `tmux delete-buffer`
+once it is stored.
+
+`make validate` refuses an X25519 recipient, `age1` and 58 more, as an older
+`age-keygen` prints ([../../docs/decisions.md](../../docs/decisions.md#backups-encrypted-to-post-quantum-age-alone-2026-12-07)).
+`make age-key` says why, and replaces it only with what you give it or make
+there. A VM installed already takes a new one from `make vm-env` here, piped
+into its `make env-import`, then its `make reload` (its `docs/02-install.md`).
+
+To replace a pair whose private half is lost, or was seen, empty
+`BACKUP_AGE_RECIPIENT` in `.env` and run `make age-key`, then `make reload`, and
+carry the new one to each VM the same way. What was encrypted to the old pair
+still opens with its private half alone.
+
+To open anything, give age the private half in a file, on a machine of your own
+with age 1.3 or later:
+
+```bash
+(umask 077; mkdir -p ~/.age; cat >~/.age/estate.key)        # paste the key, then Enter and Ctrl-D
+(umask 077; age -d -i ~/.age/estate.key -o .env env.age)    # a backup's .env
+```
+
 ### A cold spare, and the time a lost Pi costs
 
 The standby takes DNS when the Pi stops. Nothing takes the rest. Traefik,
@@ -1268,16 +1363,20 @@ each host:
 
 ```bash
 # .env
-BACKUP_AGE_RECIPIENT=age1pq1...                  # the public half, see above
+BACKUP_AGE_RECIPIENT=age1pq1...                  # already there, by make age-key
 BACKUP_OFFBOX_REMOTE=b2:house-backups/gateway    # a remote named in root's rclone.conf, and a path
 ```
 
 ```bash
 sudo rclone config                        # as root: the timer runs as root, and make packages installed it
 sudo ./scripts/schedule.sh                # installs the timer
-make backup-push                          # send the newest one now
+make backup-push                          # send what is new now
 make backup-verify                        # read the newest copy back
 ```
+
+The push sends every backup made since the newest one it has sent, oldest first,
+so a night whose upload failed goes with the next. The first push sends the
+newest alone. One that finds a backup still running waits for it, up to an hour.
 
 With the push, `schedule.sh` installs `gateway-offbox-verify.timer`, which reads
 every byte of the newest copy back on the 1st and the 15th at about 10:20. It
@@ -1287,7 +1386,7 @@ truncated shows then, not on the day it is needed, and so does a key that can no
 longer read. It streams the copy through `sha256sum` and writes nothing
 (`tools/offbox-verify.sh`, which each VM's timer runs too). It runs twice a
 month, not once, so a copy that has gone bad shows within about a fortnight. It
-cannot show that the copy decrypts, since the private key is never on the Pi.
+cannot show that the copy decrypts, since no host keeps the private key.
 
 **The key must not be able to delete.** `copyto` stops the push deleting
 anything, but root on a compromised Pi reads the same `rclone.conf`, so what
@@ -1468,8 +1567,8 @@ Four things about it are deliberate:
 - **Encrypted, always.** A backup is entirely credentials: the wildcard's
   private key, every WireGuard peer key, the CrowdSec LAPI credentials and
   AdGuard's admin password hash. `backup-push.sh` refuses to run without
-  `BACKUP_AGE_RECIPIENT`, and `make validate` fails if you set one variable and
-  not the other, because that combination silently installs no timer at all.
+  `BACKUP_AGE_RECIPIENT`, and `make validate` fails a remote set without it,
+  because that combination silently installs no timer at all.
 - **`copyto`, never `sync`.** A sync makes the far side mirror this host, so a
   wrong Pi would erase the one copy meant to survive it. Nothing here ever
   deletes remotely. Retention off-box belongs to the provider's lifecycle
@@ -1484,8 +1583,10 @@ retention prune removes that record with its own generation rather than leaving
 state behind. Getting one back:
 
 ```bash
+# on a machine of your own, which holds the private half
 rclone copyto b2:house-backups/gateway/20260101-030000.tar.age ./20260101-030000.tar.age
-age -d -i ~/.age/gateway.key 20260101-030000.tar.age | tar xf -
+age -d -i ~/.age/estate.key 20260101-030000.tar.age | tar xf -
+# on the Pi, with that directory copied there
 sudo ./scripts/restore.sh --drill --from ./20260101-030000
 ```
 
@@ -1516,7 +1617,8 @@ pulled without one. A tag that names another image now, rebuilt upstream
 under the same name, is reported as rebuilt (`~>`), with both digests, and
 as one row of the dashboard's Updates group rather than as a release.
 Renovate proposes each move as a pull request
-([renovate.json5](../../renovate.json5)): a release three days old, a
+([renovate.json5](../../renovate.json5)): a release three days old, or
+one marked as undated where its registry gives no date, as GHCR does not, and a
 rebuilt digest in one weekly request. By hand,
 `skopeo inspect --format '{{.Digest}}' docker://name:tag` gives the digest to
 pin.
@@ -1597,6 +1699,9 @@ make pg-upgrade DROP_OLD=1
    - **`cache_ttl_min` 0**, the minimum-TTL override, with optimistic caching
      off. keepalived's Unbound probe is a TTL-0 record, and either setting
      would let AdGuard answer it from cache after Unbound had died.
+   - **`use_private_ptr_resolvers` off**, so the household's private addresses
+     are never looked up outside it (docs/decisions.md, The containers resolve
+     through `1.1.1.1`, then `9.9.9.9`).
    - **The rewrite `*.<domain>` -> `<PI_LAN_IP>`**, and rewrites and filtering
      on.
    - **The household's look**: the liquid glass of the admin dashboard, light or
@@ -1776,12 +1881,12 @@ make pg-upgrade DROP_OLD=1
      Podman's API and is why the worker has none. Each `chain-admin` application
      is bound to `gateway-admins`, so a household member who can sign in still
      cannot open Sonarr, Proxmox or Dozzle. Each `chain-personal` application,
-     the personal VM's `budget`, `wealth`, `subs`, `links`, `gym`, `inbox` and
-     `circle`, is bound to `personal` alone, so neither the household nor an
-     administrator outside it reaches the couple's apps. `api.<domain>` on
-     `chain-authenticated` admits anyone who can sign in. So do
-     `mediahub.<domain>` and the apps VM's `search`, `pdf`, `tools`, `chef`,
-     `paste`, `convert` and `watch`, on `chain-household`. At
+     the personal VM's `budget`, `wealth`, `subs`, `links`, `gym`, `inbox`,
+     `circle`, `nutrition` and `places`, is bound to `personal` alone, so
+     neither the household nor an administrator outside it reaches the couple's
+     apps. `api.<domain>` on `chain-authenticated` admits anyone who can sign
+     in. So do `mediahub.<domain>` and the apps VM's `search`, `pdf`, `tools`,
+     `chef`, `paste`, `convert` and `watch`, on `chain-household`. At
      `mediahub.<domain>`, Homarr's own sign-in then decides who gets a board.
    - Jellyfin's OpenID client, `jellyfin`, whose secret is
      `JELLYFIN_OIDC_CLIENT_SECRET`, derived from `MEDIA_SSO_SEED` as Homarr's,
@@ -1815,12 +1920,12 @@ make pg-upgrade DROP_OLD=1
      Authentik's look). The admin interface stays as Authentik draws it, but for
      the logo and the name.
    - the personal VM's OpenID clients, `actual`, `ghostfolio`, `wallos`,
-     `linkding` and, while their secrets are set, `nametag` and `opengym`, each
-     bound to `personal` alone, whose secrets are `ACTUAL_OIDC_CLIENT_SECRET`
-     and its siblings, derived from `PERSONAL_SSO_SEED`, with the e-mail
-     mapping `Personal email`, Wallos's `Wallos household account` and
-     openGym's `openGym household`: the personal VM's docs take them from
-     there.
+     `linkding`, `nametag`, `opengym`, `inbox_zero` and `dawarich`, each bound
+     to `personal` alone, whose secrets are `ACTUAL_OIDC_CLIENT_SECRET` and its
+     siblings, derived from `PERSONAL_SSO_SEED`, with the e-mail mapping
+     `Personal email`, Wallos's `Wallos household account`, openGym's
+     `openGym household` and Inbox Zero's `Inbox Zero address`: the personal
+     VM's docs take them from there.
    - the invitation flow. `make invite FOR=<name>` prints a link that works once
      and expires after `DAYS`, seven unless given. Whoever opens it chooses a
      username and either a password or Apple, Google or GitHub, where `.env`
@@ -1859,7 +1964,8 @@ make pg-upgrade DROP_OLD=1
    of it. That makes every member of the group an administrator, and
    `make smoke` names it for a household group. An administrator of Authentik
    itself, in `authentik Admins`, belongs in `gateway-admins` too: `make smoke`
-   names any account outside it that can sign in as a superuser, and any account
+   names any account outside it that can sign in as a superuser, and any
+   superuser or member of `gateway-admins`, `jellyfin-admins` or `personal`
    with no second factor. Once you have one of your own, deactivate `akadmin`
    under Directory, Users. Never delete or rename it. Authentik's bootstrap
    blueprint makes `akadmin` again whenever no account has the name: a superuser
@@ -1873,10 +1979,10 @@ make pg-upgrade DROP_OLD=1
    added later needs its provider in `access.yaml` too, and `make validate`
    fails until it has one. An OpenID client made in the UI is named too, until
    it is deleted there or declared in `access.yaml`. Expression policies,
-   property mappings, prompts, blueprints and CAPTCHA stages cannot be changed
-   in the admin interface at all: Traefik refuses each write, so they change in
-   the blueprints alone (docs/03-security.md, Hardening, by Authentik's own
-   guide).
+   property mappings, permission checks, prompts, blueprints, CAPTCHA stages and
+   redirect stages cannot be changed in the admin interface at all: Traefik
+   refuses each write, so they change in the blueprints alone
+   (docs/03-security.md, Hardening, by Authentik's own guide).
 
    A device whose sign-ins keep failing is turned away for up to an hour, and an
    administrator lets it in sooner under **Customization > Reputation scores**.
@@ -1950,9 +2056,10 @@ make pg-upgrade DROP_OLD=1
      address after that: a record proxied by hand **stays proxied**, and the
      updater only logs that it differs. The vpn step of `make setup` and
      `make reload` sets it DNS-only again with the updater's token
-     (`scripts/wg-record.py`). `make smoke` fails a proxied `${WG_HOST}`, a
-     record that is not what the updater last set and an updater whose last
-     cycle failed, a revoked token among them.
+     (`scripts/wg-record.py`). Cloudflare makes no A record beside a CNAME of
+     the same name, so the step fails on one until you delete it. `make smoke`
+     fails a proxied `${WG_HOST}`, a record that is not what the updater last
+     set and an updater whose last cycle failed, a revoked token among them.
 
    Two tokens keep the blast radius apart only while `${DOMAIN}` and
    `${WG_HOST}` are two Cloudflare zones, as `.env.example` lays them out: a
@@ -2217,8 +2324,8 @@ in Cloudflare's dashboard.
 off or misconfigured, a mailbox whose link was never opened, a catch-all that
 differs from `EMAIL_CATCH_ALL` and a burnt or missing alias for the gateway's
 own addresses. Its lines name no alias and no mailbox. Between its runs,
-Uptime Kuma asks `1.1.1.1` for the domain's MX records each minute and alerts
-when none is one of Cloudflare's hosts.
+Uptime Kuma asks `1.1.1.1` for the domain's MX records every two minutes and
+alerts when none is one of Cloudflare's hosts.
 
 To turn the aliases off in `.env`, empty `EMAIL_ALIAS_DOMAIN`,
 `EMAIL_FORWARD_TO` and `CF_EMAIL_API_TOKEN`. `make email` and `make smoke` then

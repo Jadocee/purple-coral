@@ -96,8 +96,9 @@ passed-through card pins it, so the VMs that can give memory back do. This
 one measured 0.9 to 1.1 GiB idle with its first nine containers
 (docs/records.md). 3 GiB leaves the household job, the backup and the
 databases' page cache their room, and the 2 GiB floor keeps them clear of
-the balloon. Inbox Zero adds about 0.6 GiB idle and openNutrition about 0.12
-GiB (docs/01-proxmox.md, section 1).
+the balloon. Inbox Zero adds about 0.6 GiB idle, openNutrition about 0.12
+GiB and Dawarich 0.3 to 0.4 GiB, or 1.1 GiB at the most it was driven to
+(docs/01-proxmox.md, section 1).
 
 The gateway's docs/08-proxmox.md, section 10, has the whole budget. 32 GB in
 the host, the cheapest change in it, gives this VM 4 GiB.
@@ -138,27 +139,27 @@ hand drifts, refusing the Pi a port published later. Exempting the account's
 sockets from the output chain lets a container reach another app at home
 round Authentik.
 
-### Eight networks, three egress classes (2026-12-08)
+### One list of networks, three egress classes (2026-12-25)
 
-The eight networks are declared once, in `PERSONAL_NETWORKS` in
-`scripts/lib.sh`. `personal_direct` reaches the internet. `personal_ingress`
-publishes ports and reaches only its exceptions. The six internal networks
-reach nothing out (AGENTS.md section 2).
+The networks are declared once, in `PERSONAL_NETWORKS` in `scripts/lib.sh`.
+`personal_direct` reaches the internet. `personal_ingress` publishes ports
+and reaches only its exceptions. The internal networks reach nothing out
+(AGENTS.md section 2).
 
 **Why.** Each container gets the least that works. Ghostfolio fetches quotes
 and exchange rates. Wallos fetches rates, logos and its newest release's
 number. linkding fetches each bookmark's page. Inbox Zero and its relay
-reach Gmail, Google's sign-in, the model and Pub/Sub. openNutrition looks
-up barcodes at Open Food Facts and supplements at NIH. So these six sit on
-`personal_direct`. Actual, Nametag and openGym's nginx need nothing from the
-internet but sign-in and mail, or nothing at all, so they sit on
-`personal_ingress`, which exists so a container can publish a port. The
-databases, the caches, the household job, openGym's server and Inbox Zero's
-bridge sit on internal networks, one per app, so no app reaches another's
-data. openGym's server is on `personal_ingress` too, at a fixed address, for
-its sign-in alone. openNutrition is on `personal_gym` too, at a fixed
-address, from which the firewall opens openGym's server's port and nothing
-else, for the partners who link the two.
+reach Gmail, Google's sign-in, the model and Pub/Sub. openNutrition looks up
+barcodes at Open Food Facts and supplements at NIH. So these six sit on
+`personal_direct`. Actual, Nametag, Dawarich and openGym's nginx need
+nothing from the internet but sign-in and mail, or nothing at all, so they
+sit on `personal_ingress`, which exists so a container can publish a port.
+The databases, the caches, the household job, openGym's server and Inbox
+Zero's bridge sit on internal networks, one per app, so no app reaches
+another's data. openGym's server is on `personal_ingress` too, at a fixed
+address, for its sign-in alone. openNutrition is on `personal_gym` too, at a
+fixed address, from which the firewall opens openGym's server's port and
+nothing else, for the partners who link the two.
 
 **What a naive change would break.** One network gives every container the
 egress of the most demanding one, and every database every app.
@@ -207,14 +208,14 @@ from the output chain hands a container started by hand every host in the
 house. Holding the account to less breaks the Authentik clients' sign-in,
 `make household`'s build or every troubleshooting container.
 
-### Fixed addresses below each network's dynamic range, each exception keyed to one (2026-12-04)
+### Fixed addresses below each network's dynamic range, each exception keyed to one (2026-12-25)
 
 Every exception in the namespace's table names a fixed source address. Each
 is set by the service's `ipv4_address`, below its network's dynamic range,
 and declared in `PERSONAL_FIXED`. Actual's `172.29.2.10`, openGym's server's
-`.17` and linkding's, Wallos's and Ghostfolio's `172.29.1.11` to `.13` reach
-the Pi's 443. Nametag's `172.29.2.16` reaches the Pi's 443, and SMTP
-submission and DNS.
+`.17`, Dawarich's `.18` and linkding's, Wallos's, Ghostfolio's and Inbox
+Zero's `172.29.1.11` to `.14` reach the Pi's 443. Nametag's `172.29.2.16`
+reaches the Pi's 443, and SMTP submission and DNS.
 
 **Why.** An exception must not fall to another container, and `--ip-range`
 keeps Podman's own assignments in the upper half. `validate.sh` ties each
@@ -791,7 +792,7 @@ leaves each IOU account one-sided.
 
 ### The mirror's own guards (2026-10-09)
 
-The mirror writes only sections whose import ID starts `mirror:`, in the IOU
+The mirror writes only rows whose import ID starts `mirror:`, in the IOU
 account, on or after `HOUSEHOLD_SINCE`, through the awaited
 `transactions-batch-update`. Elsewhere it writes only split lines' import
 IDs and the splits the next section describes (AGENTS.md section 3,
@@ -799,15 +800,15 @@ invariant 17). Copies are found again by the share's leg ID alone, and filed
 in the receiving budget's `Shared` category of the share's category name
 before any other of that name. A settlement one side holds and the other has
 not matched is pending for 14 days, matched at the opposite amount within 7,
-judged until 21 days old and read from 28 days back. Converge recognises the
-rules by what they do.
+the closest dates first, judged until 21 days old and read from 28 days
+back. Converge recognises the rules by what they do.
 
 **Why.** The batch the interface uses is awaited, where the API's
 `updateTransaction` on a split's lines lost the transfer until 26.11.0 and
 answered before its write until 26.12.0 (actualbudget/actual#9104). The
-batch runs no rules on a copy and never merges one into a hand-typed
-section, as `importTransactions` would. Encrypting a budget or resetting its
-sync changes its sync ID, which would otherwise duplicate every copy. Actual
+batch runs no rules on a copy and never merges one into a hand-typed row, as
+`importTransactions` would. Encrypting a budget or resetting its sync
+changes its sync ID, which would otherwise duplicate every copy. Actual
 keeps a category's name unique only within its group, and a share comes from
 the payer's `Shared` group, so its copy belongs in the receiver's.
 
@@ -817,9 +818,12 @@ no settlement explains still fails at once. The two banks may date one
 transfer up to a week apart, so settlements are read a week further back
 than any is judged. Read from the first day judged alone, a transfer dated
 two days apart lost its older side first and failed as unmatched with both
-accounts at 0. One never matched and older than 21 days is left to the
-balances, where it still fails as a difference. Rule T also tests the
-account, so a section in the IOU account cannot become a transfer to itself.
+accounts at 0. The same amount settled every week lies within a week of the
+one before, and paired in another order leaves the oldest over, a failure
+each week until the other bank's file comes. One never matched and older
+than 21 days is left to the balances, where it still fails as a difference.
+Rule T also tests the account, so a row in the IOU account cannot become a
+transfer to itself.
 
 Actual's rules carry no name, so S, G and T are known by their conditions
 and actions, and converge refuses to create S or G beside another rule that
@@ -839,22 +843,50 @@ the judged one fails a settlement the two banks dated apart. Matching rules
 by ID loses them at the next restore of either budget. A second T beside a
 changed one hides it.
 
+### An IOU account is given its name, never made again beside itself (2026-12-25)
+
+An IOU account under another name, renamed in Actual or left behind by a
+partner renamed in `.env`, is found by rule G, which sends shares to it, or
+in a budget with no rule G by its rows whose import ID starts `mirror:`.
+`make household` renames it. While an account made in its name stands beside
+it, `make household`, the mirror and `make settle` refuse that budget and
+name both. Rules S, G and T left by a deleted IOU account are pointed at the
+one made in its place.
+
+**Why.** A share stays in the account it was sent to, whatever that account
+is called. Looked for by name alone, a renamed one was missing, and `make
+household`, the remedy every page gives, made an empty one. The mirror read
+no share there and deleted every copy from the other budget, so both agreed
+on a wrong figure. A deleted account leaves its rules, each naming a payee
+that is gone and still splitting what it matches: with S and G made again
+beside them, a purchase of 85.00 came out as lines of 0.00 and 51.00. The
+harness reproduced both.
+
+**What a naive change would break.** Making an account wherever the name is
+missing brings both back.
+
 ### Each mirror run first splits the shared purchases the rules never saw (2026-10-10)
 
 Before it reads the shares, each run splits, as rule S or G would, every
 whole purchase on `HOUSEHOLD_<X>_ACCOUNTS`, dated on or after
 `HOUSEHOLD_SINCE`, that is in a `Shared` category without `#theirs` (S) or
-carries the tag `#theirs` in any case, matched as rule G's `hasTags` matches
-it (G). It never touches a split, a split's line, a transfer, a starting
-balance, a zero amount or a section in the IOU account (`split.js`).
+carries the tag `#theirs` in any case (G). It never touches a split, a
+split's line, a transfer, a starting balance, a zero amount or a row in the
+IOU account (`split.js`).
 
 **Why.** Actual runs rules only on a transaction being created or imported.
-The web interface asks for `rules-run` only for a section with a temporary
+The web interface asks for `rules-run` only for a row with a temporary
 ID, the phone's editor the same, and the engine's `batchUpdateTransactions`
 runs none. An Australian bank's OFX or CSV arrives uncategorised, so a
 purchase categorised or tagged `#theirs` afterwards stayed whole, with no
 share and no copy, while the zero-sum check still agreed. The harness
 reproduced that before the fix.
+
+The job's tag ends at anything but a letter, a digit, `_` or `-`, where rule
+G's `hasTags` wants a space, a `#` or the end. S leaves out every purchase
+whose notes hold `#theirs`, so one tagged `#theirs.` or `(#theirs)` is taken
+by neither rule, and would be left whole for good if the job matched it as G
+does. No rule takes it, so nothing splits it twice.
 
 Line 1 is `Math.round(amount * share / 100)`, or 0 for `#theirs`, in the
 purchase's category. Line 2 is the rest, with the IOU account's transfer
@@ -943,30 +975,54 @@ download, which no other Australian bank offers a household. The fetch needs
 the internet and the Up tokens, and the job needs Actual and its token.
 Neither needs the other's, so each runs with half and they meet in files the
 job reads as strictly as `up-fetch` reads Up (AGENTS.md section 3, invariant
-18). Actual's import keeps a matched section's amount and date
+18). Actual's import keeps a matched row's amount and date
 (`reconcileTransactions`), so a hold would keep its first amount after
 settling at another, and a shared purchase's lines would no longer add up
 (pitfall P3).
 
-Meeting a section already there, the import fills in what the section lacks,
-and a split purchase always lacks a category. So a section whose Up ID the
-account holds, deleted or not, is never imported again, read with `splits:
-'all'` since ActualQL's default leaves a split's parent out. Each side of a
-transfer between fed accounts carries the other's transfer payee, so the
-first makes the second and Actual's import matches it. Split lines are
-stamped before each import (pitfall P5). A fetch that fails fails the run,
-and the import and the mirror go on with what earlier fetches brought. Up
-out of reach is a note for two hours. Up calls its API beta, so every field
-the feed uses is checked, and a change fails the run naming the field's
-path. Mapped to budget categories, Up's would choose `Shared` ones too, and
-with them the splits.
+Meeting a row already there, the import fills in what the row lacks, and a
+split purchase always lacks a category. So a row whose Up ID the budget
+holds, deleted or not, is never imported again, read with `splits: 'all'`
+since ActualQL's default leaves a split's parent out.
+
+The ID is looked for in the whole budget, as an Up transaction is in one
+account alone. Where the account the map names holds none and another holds
+this Up account's, the feed refuses and names both, and `make household`
+makes no account a map names while the feed has filled one that no map does.
+Otherwise an account renamed in Actual would be made again, empty, and given
+every transaction a second time, and what a rule files in `Shared` would be
+charged to the other partner twice, with both budgets agreeing.
+
+Each side of a transfer between fed accounts carries the other's transfer
+payee, so the first makes the second and Actual's import matches it. Where
+one side came in before the other account was fed, that would make it a
+second time. So the new side comes in as a row of its own, and the two,
+paired by amount and time, are joined as the interface's Make transfer joins
+two rows. The stored side is not given the payee before the import instead:
+Actual would make its other side at once, beside one typed or imported by
+hand in the account fed since.
+
+Split lines are stamped before each import (pitfall P5). So are the rows a
+CSV statement imported by hand leaves in the week before the cut-over, by
+the imported payee a typed row lacks: nothing of Up's is imported from
+before it, so a purchase matched to one would vanish into another. A typed
+row is still matched.
+
+A fetch that fails fails the run, and the import and the mirror go on with
+what earlier fetches brought. Up out of reach is a note for two hours. Up
+calls its API beta, so every field the feed uses is checked, and a change
+fails the run naming the field's path. Mapped to budget categories, Up's
+would choose `Shared` ones too, and with them the splits.
 
 **What a naive change would break.** Importing held transactions leaves a
 hold's amount after it settles and breaks a shared purchase's split.
 `up-fetch` given Actual's token, network or the budgets' directory puts both
 budgets one hop from the internet. Re-importing what is there rewrites every
 split purchase every 15 minutes and refills what the household emptied.
-Dropping the stamps lets a new purchase vanish into a split's line.
+Looking for an ID only in the account it is imported into doubles a renamed
+account's rows, and a row someone moved. Giving a side the other account's
+payee while its other side is stored doubles that side. Dropping the stamps
+lets a new purchase vanish into a split's line, or into the last statement.
 
 ### Up's fetch is Rust, alone in its image, on a client of its own (2026-12-21)
 
@@ -1019,17 +1075,23 @@ a joint account kept by hand. It takes no part in the IOU ledger. It is read
 with either partner's token, A's first, so one revoked holds it up for
 nobody.
 
+Whose money came in is told by the account it left, which only its owner's
+token lists, and the job imports a transaction once. So the feed keeps what
+each token last listed, and one that has listed nothing yet holds 2Up back
+while Up does not answer it.
+
 **What a naive change would break.** Split into both budgets, each joint
 purchase would carry a ratio imposed on spending the two already share by
 what each puts in. Fed into one partner's budget, the joint account becomes
-theirs.
+theirs. Told by the tokens that answered in one run alone, what the other
+partner moved in stays without a name or a category for good.
 
 ### An account the feed fills starts where Up's balance did (2026-12-01)
 
 While an account holds nothing and a feed file reaches back to the cut-over,
-the job gives it a `Starting Balance` section the day before, Up's settled
-balance less what the feed brings since. An account with sections is its
-owner's to settle.
+the job gives it a `Starting Balance` row the day before, Up's settled
+balance less what the feed brings since. An account with rows is its owner's
+to settle.
 
 **Why.** An account `make household` makes is empty, and one the feed fills
 from its cut-over would otherwise differ from Up by everything before it,
@@ -1137,6 +1199,12 @@ nothing).
 - Only what Actual knows is counted. Money due in on the day a debit is
   taken may land after it, so it counts only from the day before. A credit
   card's limit is not in Actual, so its bills cannot be held against it.
+- A bill is told of `HOUSEHOLD_BILLS_REMIND` days ahead, the day before and
+  on the day, each under a key of its own, as rent's reminders are: told of
+  days ahead alone, it is forgotten by its day.
+- A schedule that repeats on a day some months lack is told of, not given a
+  date there: its dates stay the ones Actual shows, and Actual's own last
+  day of the month falls in every one.
 - A late bill is told of once, and only within a month of its date: a first
   run would otherwise tell of every schedule long forgotten.
 - A phone's calendar subscribes by address. iOS's subscribed calendars and
@@ -1483,17 +1551,16 @@ upstream's worker.
 The rule action that posts mail to a webhook is off at build. Each new
 mailbox masks what looks like a credential or a card number before the model
 reads it (`SENSITIVE_DATA_POLICY_DEFAULT=REDACT`), which either partner may
-change. Digests are off. The model is a provider on the internet, one of
-five the stack wires. No telemetry service is set, and `make validate` fails
+change. Digests are off. The model is `.env`'s, one of those the stack wires. No
+telemetry service is set, and `make validate` fails
 one.
 
 **Why.** A rule, or the assistant persuaded by a mail it read, could
 otherwise send mail to any address on the internet. Only Resend's service
-sends digests. A model on the LAN is out of the firewall's reach.
+sends digests.
 
 **What a naive change would break.** A webhook action on hands the assistant
-a way out for the mail it reads. A model on the LAN needs a firewall
-exception this VM does not make.
+a way out for the mail it reads.
 
 ### The Inbox Zero features the household does not use are off (2026-12-02)
 
@@ -1805,13 +1872,168 @@ in 2 seconds, and a second run changed nothing (docs/records.md).
 none of the bundled foods, and `make smoke` fails. On `personal_direct` the
 seed would have the internet for nothing.
 
+## Dawarich
+
+### Dawarich on this VM, under the profile `places` (2026-12-25)
+
+Dawarich runs under the profile `places`, shipped on, at `places.${DOMAIN}`,
+its pages behind forward auth bound to `personal`, with its Postgres and its
+Valkey beside it on the internal `personal_places`. Its image is upstream's,
+`docker.io/freikin/dawarich`, by tag and digest. It runs as the stack's
+account on a read-only root with no capability, its pages and its jobs in
+the one container, one job at a time.
+
+**Why.** It keeps where each partner has been, which is worth more, and
+tells more, than anything else here but the budgets, so it sits where the
+couple's own things are, and no household account opens it. Upstream runs
+two containers of the same image, one for the pages and one for the jobs, at
+306 and 331 MiB at rest. In one it holds 222 to 309 (docs/records.md,
+Dawarich). Three settings stand in for what a read-only root refuses:
+`APP_PATH` names a folder that is not there, so its entrypoint copies no
+files into its own tree, `PIDFILE` puts its pid file in `/tmp`, where the
+start after a power cut does not find the last one's, and `TMPDIR` stages
+uploads on the disk. With them in memory, an upload of 350 MB had it killed
+at its limit.
+
+**What a naive change would break.** On `personal_direct` a leaked key,
+which can add a webhook, could have every position posted to any address on
+the internet. A second job at a time takes a second job's memory.
+
+### Dawarich reaches Authentik and nothing else (2026-12-25)
+
+Its fixed address, `172.29.2.18` on `personal_ingress`, opens the Pi's 443
+alone. No lookup service, mail server, error reporter or metrics exporter is
+set, `STORE_GEODATA` is off, and `validate.sh` refuses the setting of any.
+
+**Why.** A lookup service is told the coordinates of every position, which
+is the whole history. Dawarich knows countries from the borders in its own
+database, and goes without towns and streets (docs/gaps.md, item 55). It may
+call any address a member or a member's key names, private ones included, as
+upstream means a self-hosted install to, so the firewall is the only limit.
+
+**What a naive change would break.** With a provider set, a nightly job
+looks every position up, `STORE_GEODATA` or not. Naming one here fails
+`make validate`, and each lookup would fail at the firewall.
+
+### Dawarich signs in through Authentik alone, its first-run page shut by its own command (2026-12-25)
+
+OpenID by the client `dawarich`, with PKCE, makes each account at its first
+sign-in. Password sign-in and sign-up are off in the environment, and the
+switch for sign-up that Dawarich keeps in its cache, which outranks it, is
+turned off at each start. `User.mark_setup_complete!`, upstream's own, runs
+in the container's command before the server listens.
+
+**Why.** On a database with no account, `/setup` makes whoever opens it the
+administrator, with OpenID on and passwords off as well. A hook after the
+start leaves it open from the moment the server listens. In the command it
+was never open: asked five times a second from before the start, it gave
+refused connections and then the sign-in page. A database made anew or
+restored empty is covered with no step to remember, at two seconds of
+processor a start. The gateway refuses the page as well.
+
+**What a naive change would break.** Upstream's own command brings the page
+back on the next empty database. The sign-up switch left on in the cache
+outlives any change of the environment.
+
+### One administrator of Dawarich, named in `.env`, or nobody (2026-12-25)
+
+`DAWARICH_ADMIN_EMAIL`, empty as shipped, names the one account that is
+Dawarich's administrator. `make places ADMIN=<address>` writes it, and
+`scripts/places.sh --settle`, in the `stack` step, keeps that account and no
+other so. An account that did not come from Authentik never becomes one.
+
+**Why.** No claim or group of Authentik's makes one. An administrator opens
+every member's key, and with it everywhere they have been, so which of the
+two holds it is theirs to agree on and not the first sign-in's to decide.
+Nothing they do with it day to day needs one.
+
+**What a naive change would break.** Making the first account the
+administrator, as Ghostfolio and Actual do, hands one partner's history to
+the other by the order they signed in.
+
+### Dawarich alone has a memory limit (2026-12-25)
+
+`mem_limit: 1g`, on the app and neither its database nor its cache.
+
+**Why.** Its memory follows what a member asks of it. An OwnTracks file is
+read whole, at about five times its size, and one call for the visited
+cities reads every position there is: three at once over ten years took it
+past 1.5 GiB. With no limit the kernel picks what to kill across the VM, and
+the budgets are on it. At 1 GiB it ends itself, comes back in half a minute
+and its queue goes on. The worst that its own pages, an import and an export
+together drew from it was 691 MiB, with Ruby's heap growing by a tenth at a
+time and collected every 16 MiB, against 1,020 as shipped (docs/records.md,
+Dawarich). Its peak is measured, so the limit is not a guess, which is why
+it alone has one. Its database gets none, as a limit kills a Postgres
+mid-write.
+
+**What a naive change would break.** Raising it does not help the call that
+reads everything, which took 1.5 GiB as readily. Lowering it to 768 MiB had
+the kernel end it under ordinary pages. `deploy.resources.limits` in its
+place reaches no unit, and `tools/quadlet.py` refuses it.
+
+### Dawarich's queue on disk, and in no archive (2026-12-25)
+
+Its Valkey saves as it stops, and once an hour while anything has changed
+(`--save 3600 1`), into `CONFIG_ROOT/dawarich-cache`, which the backup
+leaves out.
+
+**Why.** The queue of its jobs is in it. An import cut by a stop goes back
+into the queue, and with the cache in memory alone it was gone after the
+restart, while Dawarich called the import completed with 64,000 of 100,000
+positions and no notice. With the file it ran again by itself and ended
+whole. An append-only file did the same and wrote about 70 MB a day at rest.
+A restored database must start with an empty cache, which would otherwise
+answer for the data it was filled from.
+
+**What a naive change would break.** `--save ''`, as the other two have it,
+loses an import at any reboot in silence.
+
+### PostGIS's own image of Postgres, its functions moved with it (2026-12-25)
+
+Dawarich's database is `docker.io/postgis/postgis:19-3.7-alpine`, by digest,
+held at both numbers in `scripts/check-tags.sh` and in Renovate. After the
+image moves, `scripts/places.sh --settle` runs
+`postgis_extensions_upgrade()` where the functions in the database are older
+than the image's.
+
+**Why.** Dawarich keeps its positions in PostGIS's types, which the estate's
+other image lacks. This one is built on it, at the same major, by PostGIS's
+own project, and starts through the same `start.sh`. Building PostGIS here
+would be one more image to keep. A newer build brings a newer library and
+leaves the functions as they were made, which upstream says to update by
+that call. The dump holds the extension `postgis_topology`, which this image
+makes in each new database, so an image without it refuses the dump.
+
+**What a naive change would break.** Another image of PostGIS that lacks
+`postgis_topology` refuses this database's dump, which would show on the
+night it is needed.
+
 ## Containers, secrets and backups
+
+### An archive comes before any service in place moves to another image (2026-12-25)
+
+The `stack` step asks which containers in place the stacks now give another
+image (`../tools/stack.sh . moving`), and takes an archive before the first
+of them starts on it. While none can be made, those stay on the image they
+have and everything else starts. `NO_BACKUP=1` moves them without one.
+
+**Why.** Most apps here migrate their database at the start of a new
+release, and none goes back, so the archive from before the move is the way
+back. It was a step to remember, `make backup` before `make update`. The
+step sees what is about to move whichever command brought it, `make up`,
+`make update` or a `make reload` after a pull, and takes nothing when
+nothing moves.
+
+**What a naive change would break.** Stopping the run where the backup fails
+keeps every other service down for it. Leaving out what would move, as an
+image that is not here is, takes a stopped service's unit away.
 
 ### Each service's account, declared (2026-10-09)
 
 Every service runs as `PUID:PGID`, with no capability and a read-only root,
-but two. Wallos runs as root at start, renumbering www-data to `PUID:PGID`,
-with six capabilities: CHOWN, DAC_OVERRIDE, FOWNER, KILL, SETGID and SETUID.
+but two. Wallos runs as root at start, its PHP as 82, with six
+capabilities: CHOWN, DAC_OVERRIDE, FOWNER, KILL, SETGID and SETUID.
 linkding runs as root at start, its servers as 33, with five: CHOWN,
 DAC_OVERRIDE, KILL, SETGID and SETUID. `validate.sh` holds each `user:` and
 `cap_add` to these.
@@ -1820,31 +2042,38 @@ DAC_OVERRIDE, KILL, SETGID and SETUID. `validate.sh` holds each `user:` and
 rest are named. Actual's image never switches account and writes only
 `/data`. Ghostfolio's runs as `node` and writes only `/tmp`. Postgres takes
 `user:`, with its socket directory on tmpfs. Wallos's `startup.sh` must run
-as root: it renumbers www-data to `PUID` and `PGID`, chowns the web root and
-starts nginx, php-fpm and cron. So its files are `PUID`'s, and those six
-capabilities are what that needs. linkding's bootstrap chowns its data to
-www-data at every start and reads no `PUID` (`bootstrap.sh`), so its tree is
-33's. Each running container's `/proc` showed these accounts and no other
-effective capability (docs/records.md).
+as root: it chowns the web root, its database and its logos to www-data and
+starts nginx, php-fpm and cron, and those six capabilities are what that
+needs. linkding's bootstrap chowns its data to www-data at every start too
+(`bootstrap.sh`). Both trees are therefore the image's own www-data's, 33's
+and 82's, as `PERSONAL_IMAGE_OWNED` says to the host step. Each running
+container's `/proc` showed these accounts and no other effective capability
+(docs/records.md).
 
 **What a naive change would break.** A `PUID` given to linkding locks it out
-of its own state. Another capability is reach a compromised container has
+of its own state. Given to Wallos, it renumbers www-data to an account that
+the VM knows by another number than `PUID`, since its root and no other
+account is the stack's there (rootless Podman). The host step, which every
+`make reload` runs, would then hand `wallos/db` to an account that PHP is
+not, and Wallos would show an error until its next restart while its health
+check still passed. Another capability is reach a compromised container has
 past itself.
 
-### Every service has a PID limit of 2048 (2026-11-16)
+### Every service has a PID limit of 2048 (2026-12-25)
 
 Every service has a PID limit of 2048, its processes and threads together,
 from each stack file's `x-hardening`, and `validate.sh` fails one without a
-limit from 1 to 2048. Memory limits stay unset.
+limit from 1 to 2048. No service but Dawarich has a memory limit ("Dawarich
+alone has a memory limit", above).
 
 **Why.** Podman's 2048 is a setting a host may change (`pids_limit`,
 containers.conf(5)), so without the stacks' own a fork bomb or a thread leak
 in one container could take every process the VM can start. The services sit
 far below it at rest (docs/records.md), and the most seen in the estate was
 FlareSolverr's 128 while it loaded a page. `personal-health.timer` names any
-container past `HEALTH_PIDS_PCT`, 75 per cent, of its limit. No service's
-memory peak is measured on the VM, and a limit under it would kill Postgres
-mid-write.
+container past `HEALTH_PIDS_PCT`, 75 per cent, of its limit. The others'
+memory peaks are not measured on the VM, and a limit under one would kill
+Postgres mid-write.
 
 **What a naive change would break.** Removing a limit hands one container
 the VM's whole process table. Lowering one under a service's peak fails its
@@ -1860,26 +2089,30 @@ the old value is: every archive's `env.age`.
 **Why.** `GHOSTFOLIO_DB_PASSWORD` and `GHOSTFOLIO_ACCESS_TOKEN_SALT` are
 bound to `CONFIG_ROOT/ghostfolio-db`, Inbox Zero's database password and the
 key and salt it encrypts each mailbox's Google tokens with to
-`CONFIG_ROOT/inbox-zero-db`, and `NAMETAG_DB_PASSWORD` to
-`CONFIG_ROOT/nametag-db`. Each database took the value when it was made, or
-encrypted with it, and a new one would not open it. The step asks as root
-whether each directory holds anything. Each database password is hex, as it
-sits unescaped in a `DATABASE_URL`.
+`CONFIG_ROOT/inbox-zero-db`, `NAMETAG_DB_PASSWORD` to
+`CONFIG_ROOT/nametag-db`, and `DAWARICH_DB_PASSWORD` and
+`DAWARICH_SECRET_KEY_BASE`, which Dawarich encrypts the keys of other
+services with, to `CONFIG_ROOT/dawarich-db`. Each database took the value
+when it was made, or encrypted with it, and a new one would not open it. The
+step asks as root whether each directory holds anything. Each database
+password is hex, as it sits unescaped in a `DATABASE_URL`.
 
 **What a naive change would break.** Generating over a database leaves it
 unopenable, or leaves each mailbox to be linked to Google again.
 
-### Valkey's password through the environment, not its command line (2026-10-09)
+### Valkey's password through the environment, not its command line (2026-12-25)
 
 A shell given the password in its environment passes it to `valkey-server`,
 and `REDISCLI_AUTH` lets the healthcheck authenticate with nothing on its
-command line either. Valkey keeps no persistence (`--save ''` and
-`--appendonly no`).
+command line either. No Valkey keeps an append-only file, and only
+Dawarich's saves at all ("Dawarich's queue on disk, and in no archive",
+above).
 
 **Why.** Given as `--requirepass` on the command line the stack gives it,
 the password sat in the container's PID 1's command line, tini's, which any
 account on the host reads in its process list, and Valkey hides only its own
-arguments once it starts. It holds nothing that outlives a restart.
+arguments once it starts. Ghostfolio's and Inbox Zero's hold nothing that
+outlives a restart.
 
 **What a naive change would break.** Putting the password back in `command:`
 publishes it to every local account.
@@ -1912,17 +2145,19 @@ short still has. The scratch directory is root's alone, which the account's
 Podman cannot mount, so the dump goes in on standard input. The drill takes
 the image from the stacks' `image:` lines and fails unless it is pinned
 exactly once, so a dump is read by the server that wrote it or a later one,
-never an older one that cannot.
+never an older one that cannot. The same image reads Dawarich's, though its
+server is PostGIS's: writing a dump out loads no extension, and
+`validate.sh` holds the two images to one major.
 
 **What a naive change would break.** A drill pinned apart from the stack
 lags it, and fails every week from the day the stack moves to an archive
 format its `pg_restore` does not know. `--list` in its place passes a dump
 cut short.
 
-### Postgres 19 for Ghostfolio, Inbox Zero, Nametag and openNutrition (2026-12-07)
+### Postgres 19 for every database here (2026-12-25)
 
 Each database runs `postgres:19.0-alpine`, pinned by digest, with its volume
-on `/var/lib/postgresql`.
+on `/var/lib/postgresql`, and Dawarich's the same major in PostGIS's image.
 
 **Why.** The major moved while nothing held data, the one time it costs a
 tag rather than a migration. From empty, each app ran on 19.0 as on 18.7:
@@ -2019,8 +2254,10 @@ back what it sent. `copyto`, never `sync`, deletes nothing, and since root
 on a compromised VM reads the same `rclone.conf`, the probe proves the key
 cannot delete either. An inline connection string carries the key into
 rclone's command line and the journal, so `validate.sh` and the push refuse
-one. The push waits up to an hour for a running backup, holding the backup's
-lock only to see it free.
+one. The push sends every archive made since the newest one it has sent,
+oldest first (2026-12-25), so a failed upload goes with the next night's. It
+waits up to an hour for a running backup, holding the backup's lock only to
+see it free.
 
 **What a naive change would break.** A push inside `backup.sh` turns a
 network blip into a discarded backup. `sync` lets a wrong VM erase the
@@ -2029,12 +2266,13 @@ copies. A key that can delete leaves them to whoever takes root here.
 ### An unfinished restore is recorded, and the backup refuses while it stands (2026-10-09)
 
 `restore.sh` writes `/var/lib/selfhost-personal/restore-unfinished` just
-before it moves `CONFIG_ROOT` aside and removes it once the stack is back,
-and the backup refuses while it stands. A second attempt keeps the first's
-line. The restore refuses at once, changing nothing, while a one-off run of
-the household job holds a mount of the tree. It stops
-`personal-household.timer` and `personal-rent.timer` for its length, each
-keyed on its being enabled so a retry starts it again.
+before it moves `CONFIG_ROOT` aside and removes it once each database is
+loaded and the stack started, whether or not every service then comes up. The
+backup refuses while it stands. A second attempt keeps the first's line. The
+restore refuses at once, changing nothing, while a one-off run of the
+household job holds a mount of the tree. It stops `personal-household.timer`
+and `personal-rent.timer` for its length, each keyed on its being enabled so a
+retry starts it again.
 
 **Why.** A restore that fails after the move leaves half a restore in its
 place, and the next night's archive of it would become the newest and, night
@@ -2140,8 +2378,9 @@ second time, the night the clocks go forward has no backup.
 household lockstep.
 
 **Why.** A hold keeps a pin within its line rather than at its tag, so a
-patch within the line is still reported. Postgres's major is a `pg_upgrade`
-once there is data. The household job is built and tested on Node 26, an LTS
+patch within the line is still reported. Postgres's major moves
+by a dump and a replay into a new cluster, as `tools/postgres-start.sh` takes no
+other. The household job is built and tested on Node 26, an LTS
 line.
 
 **What a naive change would break.** Holding whole images hides security
@@ -2167,12 +2406,12 @@ shows as an update. `--json` prints one document and nothing else on stdout:
 its order, with `name`, `ref`, `pin`, `status` (`update`, `waiting`,
 `current`, `held`, `rebuilt` or `unverified`), `candidate`, `published`,
 `major` and `note`. The household lockstep is an entry of its own, `current`
-or `unverified`, and the job's own image, built here, takes its status. It
-exits 0 whatever it found, and non-zero only for a usage error (2) or a
-crash. A hold still reports a newer release inside its line as `update` or
-`waiting`, and a `held` entry names the newest release beyond the line in
-its note, not as a candidate. With neither option the report and its exit
-status are as before.
+or `unverified`. An image built here has none, since each image its
+Dockerfile builds from has its own. It exits 0 whatever it found, and
+non-zero only for a usage error (2) or a crash. A hold still reports a newer
+release inside its line as `update` or `waiting`, and a `held` entry names
+the newest release beyond the line in its note, not as a candidate. With
+neither option the report and its exit status are as before.
 
 **What a naive change would break.** A release published an hour ago would
 show as one to take. A second document or a line of text on stdout breaks

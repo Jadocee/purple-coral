@@ -15,9 +15,9 @@
 # forward chain, then proves it is closed.
 #
 # Two owners, one AdGuard. The gateway owns the DNS server settings, rewrites,
-# rules, allowlists, clients and the filtering switches. Its sync pushes them
-# here every 15 minutes. This script seeds the ones the standby needs with the
-# gateway's own values, only until the *.${DOMAIN} rewrite exists (from this
+# rules, allowlists, clients and the filtering switches. Its sync brings each
+# change here within 15 minutes. This script seeds the ones this host needs with
+# the gateway's values, only until the *.${DOMAIN} rewrite exists (from this
 # script or from the sync), so the standby answers correctly before the first
 # push and a later run of this script never undoes one. The standby owns its
 # blocklists, query log and statistics, and every run sets those.
@@ -25,11 +25,16 @@
 # It also owns the certificate the sync pins. The sync reaches this AdGuard over
 # HTTPS on STANDBY_LAN_IP:3443, with a self-signed certificate made here for that
 # address alone. Only its public half, tls/adguard.crt, goes to the gateway, and
-# its key exists only inside AdGuard. A run makes a new one when there is none,
-# when it names another address, within 30 days of its expiry, or with RENEW=1.
+# its key exists only inside AdGuard. A purge leaves it beside the certificate,
+# for the next install's AdGuard to have the same pair (../tools/reinstall.sh). A
+# run makes a new one when there is none, when it names another address, within
+# 30 days of its expiry, or with RENEW=1.
 #
 #   ./scripts/adguard-setup.sh           idempotent
 #   RENEW=1 ./scripts/adguard-setup.sh   also replace the certificate
+#
+# It exits 3 where all is as it should be but a blocklist AdGuard could not
+# fetch, and 1 for anything else.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -95,6 +100,7 @@ OWNED = {"querylog": {"enabled": True, "anonymize_client_ip": False, "interval":
 # DNSCrypt port set there by hand is the smoke test's to report.
 standby = os.environ["STANDBY_LAN_IP"]
 CERT = os.environ["CERT"]
+KEPT_KEY = os.path.join(os.path.dirname(CERT), "adguard.key")
 TLS = {"enabled": True, "server_name": "", "force_https": False, "port_https": 3443,
        "port_dns_over_tls": 0, "port_dns_over_quic": 0, "port_dnscrypt": 0,
        "dnscrypt_config_file": "", "certificate_path": "", "private_key_path": "",
@@ -103,7 +109,7 @@ TLS = {"enabled": True, "server_name": "", "force_https": False, "port_https": 3
 # because the gateway's sync stops at expiry until it holds the new one.
 DAYS, RENEW_WITHIN = 730, 30 * 86400
 
-failures = []
+failures, unfetched = [], []
 
 
 def ok(msg):
@@ -111,7 +117,7 @@ def ok(msg):
 
 
 def note(msg):
-    print("note  " + msg)
+    print("note  " + msg, flush=True)
 
 
 def fail(msg):
@@ -262,6 +268,25 @@ if status == 307:
         urllib.request.HTTPSHandler(context=ssl.create_default_context(cadata=pinned)))
     note("AdGuard redirects plain HTTP (force_https): working over HTTPS with tls/adguard.crt")
 
+# --- its lists -----------------------------------------------------------------
+# After a restart AdGuard's pages answer at once and its lists load behind them,
+# for a minute with a million rules. Until then it serves no DNS, answers 404
+# for rewrites and filtering, and holds a change of its DNS settings back.
+began, told = time.monotonic(), False
+while True:
+    try:
+        if request("GET", "/control/filtering/status")[0] != 404:
+            break
+    except (urllib.error.URLError, OSError):
+        pass
+    waited = time.monotonic() - began
+    if waited > 300:
+        die("AdGuard has not loaded its lists in five minutes, so it serves no DNS: sudo podman logs sb-adguardhome")
+    if waited > 5 and not told:
+        told = True
+        note("AdGuard is loading its lists, for up to five minutes. It serves no DNS until then")
+    time.sleep(2)
+
 version = call("GET", "/control/status").get("version")
 ok("AdGuard %s accepts ADGUARD_USER" % version)
 
@@ -272,7 +297,9 @@ dns = call("GET", "/control/dns_info")
 if first_run or not ours:
     change = {k: v for k, v in MIRRORED.items() if dns.get(k) != v}
     if change:
-        call("POST", "/control/dns_config", change)
+        # AdGuard answers once the download of its own default list lets go of
+        # the server. With no way out, that is half a minute after the wizard.
+        call("POST", "/control/dns_config", change, timeout=120)
         dns = call("GET", "/control/dns_info")
     for key, want in MIRRORED.items():
         if dns.get(key) == want:
@@ -347,8 +374,13 @@ for f in filtering.get("filters") or []:
               "data": {"name": f.get("name") or "AdGuard DNS filter", "url": FILTER_1, "enabled": False}},
              timeout=180)
 
-present = {f.get("url", "") for key in ("filters", "whitelist_filters")
-           for f in filtering.get(key) or []}
+
+def urls(filtering):
+    return {f.get("url", "") for key in ("filters", "whitelist_filters")
+            for f in filtering.get(key) or []}
+
+
+present = urls(filtering)
 added = kept_lists = 0
 with open(os.environ["LISTS"], encoding="utf-8") as fh:
     for line in fh:
@@ -364,17 +396,21 @@ with open(os.environ["LISTS"], encoding="utf-8") as fh:
             print("  present  %s" % name)
             kept_lists += 1
             continue
-        # AdGuard downloads the list before it answers, so this can take a while.
+        # AdGuard downloads the list before it answers, and gives up after five
+        # minutes, with a 400 (the gateway's adguard-filters.sh). A request cut
+        # off before its answer is judged by what AdGuard then holds.
         try:
             status, raw = request("POST", "/control/filtering/add_url",
-                                  {"name": name, "url": url, "whitelist": False}, timeout=180)
+                                  {"name": name, "url": url, "whitelist": False}, timeout=320)
         except (urllib.error.URLError, OSError) as exc:
             status, raw = 0, str(getattr(exc, "reason", exc)).encode()
-        if status == 200:
+        if status == 200 or (not 400 <= status < 500
+                             and url in urls(call("GET", "/control/filtering/status"))):
             print("  added    %s" % name)
             added += 1
         else:
-            fail("could not add %s: HTTP %d %s" % (name, status, text(raw)))
+            print("FAIL  could not add %s: HTTP %d %s" % (name, status, text(raw)))
+            unfetched.append(name)
 
 filtering = call("GET", "/control/filtering/status")
 if any(f.get("url") == FILTER_1 and f.get("enabled") for f in filtering.get("filters") or []):
@@ -387,9 +423,9 @@ ok("blocklists: %d added, %d already present, %d rules enabled now "
 
 # --- the certificate the gateway's sync pins -----------------------------------------
 # Made here, handed to AdGuard through this host's own API, and kept nowhere
-# else: the key never leaves this host, and only the certificate does, as
-# tls/adguard.crt. Never the gateway's wildcard key: this host is not trusted
-# with it.
+# else but in tls/ from a purge to the next install: the key never leaves this
+# host, and only the certificate does, as tls/adguard.crt. Never the gateway's
+# wildcard key: this host is not trusted with it.
 def openssl(*args, data=None):
     try:
         return subprocess.run(("openssl",) + args, input=data, capture_output=True, timeout=60)
@@ -435,6 +471,18 @@ def new_pair():
         shutil.rmtree(work, ignore_errors=True)
 
 
+def kept_pair():
+    """The pair a purge left in tls/, or None unless both are there and still fit."""
+    try:
+        with open(CERT) as crt, open(KEPT_KEY) as key:
+            cert_pem, key_pem = crt.read(), key.read()
+    except OSError:
+        return None
+    of_cert = openssl("x509", "-noout", "-pubkey", data=cert_pem.encode()).stdout
+    of_key = openssl("pkey", "-pubout", data=key_pem.encode()).stdout
+    return (cert_pem, key_pem) if of_key and of_key == of_cert and not unfit(cert_pem) else None
+
+
 def b64(text):
     return base64.b64encode(text.encode()).decode()
 
@@ -448,8 +496,12 @@ if os.environ.get("RENEW") == "1":
     replace.append("RENEW=1")
 drift = sorted(k for k, v in TLS.items() if (tls.get(k) or type(v)()) != v)
 if replace:
-    note("making a new certificate for %s: %s" % (standby, "; ".join(dict.fromkeys(replace))))
-    cert_pem, key_pem = new_pair()
+    pair = kept_pair() if not served and os.environ.get("RENEW") != "1" else None
+    if pair:
+        note("this AdGuard has no certificate yet, and takes the pair a purge left in tls/")
+    else:
+        note("making a new certificate for %s: %s" % (standby, "; ".join(dict.fromkeys(replace))))
+    cert_pem, key_pem = pair or new_pair()
     body = dict(TLS, certificate_chain=b64(cert_pem), private_key=b64(key_pem), private_key_saved=False)
 elif drift:
     note("AdGuard's TLS settings differ in %s. Putting them back with the same certificate" % ", ".join(drift))
@@ -491,6 +543,8 @@ if body:
 # may find nothing listening. An empty cadata would load the system's roots.
 if "BEGIN CERTIFICATE" not in served:
     die("AdGuard holds no certificate after configuring one")
+if os.path.exists(KEPT_KEY):
+    os.unlink(KEPT_KEY)
 https_url = "https://%s:%d/control/status" % (standby, TLS["port_https"])
 tls_opener = urllib.request.build_opener(
     urllib.request.ProxyHandler({}), NoRedirect,
@@ -552,4 +606,8 @@ if changed:
           "    ssh <pi> 'cat > <STANDBY_ADGUARD_CERT> && chmod 644 <STANDBY_ADGUARD_CERT>'\n"
           "then, on the Pi, make validate (it prints the same fingerprint) and make standby-sync."
           % CERT)
+if unfetched:
+    print("\nReady but for %d blocklist(s) AdGuard could not fetch, named above. make adguard\n"
+          "tries them again, and make smoke fails until it holds them." % len(unfetched))
+    sys.exit(3)
 SETUPPY

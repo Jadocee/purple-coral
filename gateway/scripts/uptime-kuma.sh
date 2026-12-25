@@ -21,10 +21,17 @@
 #   --check     compare only, and change nothing. What make smoke runs.
 #               Exits 1 when Kuma differs, 2 when it could not be read or
 #               refused the password
+#   --look      say how many of each VM's monitors are up, having each that
+#               is not up asked again at once. What make proxmox-vm ends with
 #   --expected  print the declared monitors as JSON, without Podman or
 #               secrets. What validate.sh reads
 #   --push JOB  report JOB's success to its push monitor. The ExecStartPost
 #               of each unit scripts/schedule.sh writes
+#
+# --not-installed "VM..." beside any of the first three names the VMs whose
+# install has not finished, which scripts/vm-install.sh asks the Proxmox host,
+# as root here cannot. One line for each says so, in place of what its
+# monitors found.
 #
 # Root, but for --expected: the stack is root's Podman.
 set -uo pipefail
@@ -44,13 +51,18 @@ READY_TIMEOUT="${READY_TIMEOUT:-300}"
 
 MODE=converge
 JOB=""
-case "${1:-}" in
-  "") ;;
-  --check) MODE=check ;;
-  --expected) MODE=expected ;;
-  --push) MODE=push; JOB="${2:?--push needs the job, as its unit is named}" ;;
-  *) echo "Usage: $0 [--check | --expected | --push JOB]" >&2; exit 1 ;;
-esac
+NOT_INSTALLED=""
+while (( $# )); do
+  case "$1" in
+    --check) MODE=check ;;
+    --look) MODE=look ;;
+    --expected) MODE=expected ;;
+    --push) MODE=push; JOB="${2:?--push needs the job, as its unit is named}"; shift ;;
+    --not-installed) NOT_INSTALLED="${2?--not-installed needs the VMs}"; shift ;;
+    *) echo "Usage: $0 [--check | --look | --expected | --push JOB] [--not-installed 'VM...']" >&2; exit 1 ;;
+  esac
+  shift
+done
 [[ ${MODE} == expected ]] || require_root
 
 # A push token is derived rather than stored, from the password and the job,
@@ -165,6 +177,7 @@ PROFILES = {"media": "MEDIA_PROFILES", "apps": "APPS_PROFILES", "personal": "PER
 profiles = {group: {p.strip() for p in env.get(var, "").split(",") if p.strip()} for group, var in PROFILES.items()}
 password = env.get("UPTIME_KUMA_PASSWORD", "")
 out = {"groups": groups, "unmonitored": unmonitored, "monitors": {}, "skipped": {}, "status_page": page,
+       "interval": int(defaults.get("interval", 60)),
        "order": {"groups": list(groups), "monitors": list(monitors)}, "maintenance": []}
 
 # A window is HH:MM-HH:MM in the server's zone, which the settings below make
@@ -201,14 +214,15 @@ for key, m in monitors.items():
     kind = m.get("type", "http")
     d = {"name": m["name"], "type": kind, "group": m.get("group"), "routers": m.get("routers") or [],
          "profile": m.get("profile"),
-         "interval": int(m.get("interval", defaults.get("interval", 60))),
+         "interval": int(m.get("interval", out["interval"])),
          "maxretries": 0 if kind == "push" else int(m.get("maxretries", defaults.get("maxretries", 2))),
          "timeout": int(m.get("timeout", defaults.get("timeout", 30)))}
     d["retryInterval"] = d["interval"] if kind == "push" else int(m.get("retryInterval", defaults.get("retryInterval", 60)))
     if kind == "http":
         d.update(url=m["url"], accepted=[str(c) for c in m.get("accepted") or ["200-299"]],
                  ignore_tls=bool(m.get("ignore_tls")), expiry=bool(m.get("expiry")),
-                 domain_expiry=bool(m.get("domain_expiry")))
+                 domain_expiry=bool(m.get("domain_expiry")),
+                 headers={str(k): str(v) for k, v in (m.get("headers") or {}).items()} or None)
     elif kind == "dns":
         d.update(hostname=m["hostname"], server=m["server"], record=str(m.get("record", "A")),
                  expect=m.get("expect"), suffix=m.get("suffix"))
@@ -233,6 +247,10 @@ for key, m in monitors.items():
 if mode == "input":
     out["user"], out["password"] = env["KUMA_USER"], password
     out["check"] = env.get("KUMA_MODE") == "check"
+    out["look"] = env.get("KUMA_MODE") == "look"
+    # The groups that are a VM's, and of them those a look asks again.
+    out["vms"] = [g for g in groups if g in ("media", "apps", "personal", "renovate")]
+    out["installed"] = [g for g in out["vms"] if g not in env.get("KUMA_NOT_INSTALLED", "").split()]
     out["settings"] = {"checkUpdate": False, "trustProxy": True,
                        "primaryBaseURL": "https://status.%s" % env["DOMAIN"]}
     if env.get("TZ"):
@@ -298,9 +316,10 @@ function payload(d, parent, notificationID) {
         accepted_statuscodes: d.accepted || ["200-299"], conditions: [],
     };
     if (d.type === "http") {
+        // Kuma keeps a monitor's headers as the JSON they are typed in as.
         Object.assign(p, {
             url: d.url, method: "GET", ignoreTls: d.ignore_tls, expiryNotification: d.expiry, maxredirects: 10,
-            domainExpiryNotification: d.domain_expiry,
+            domainExpiryNotification: d.domain_expiry, headers: d.headers ? JSON.stringify(d.headers) : null,
         });
     } else if (d.type === "dns") {
         Object.assign(p, {
@@ -316,6 +335,16 @@ function payload(d, parent, notificationID) {
     return p;
 }
 
+// The monitors this made, by the key each one's tag holds.
+function declared(tag) {
+    const managed = {};
+    for (const m of Object.values(state.monitors || {})) {
+        const mine = tag && (m.tags || []).find((t) => t.tag_id === tag.id);
+        if (mine) managed[mine.value] = m;
+    }
+    return managed;
+}
+
 // What the file owns in a monitor. Anything else is Kuma's or the UI's.
 function differences(have, want) {
     const keys = Object.keys(want).filter((k) => k !== "description");
@@ -326,6 +355,47 @@ function differences(have, want) {
         }
         return !same(have[k], want[k]);
     });
+}
+
+// A monitor that is not up, and why, as its last beat says.
+const down = (d, beat) => say("DOWN", [d.name, String(beat.msg || "down").replace(/\s+/g, " "), d.job || "-",
+    input.groups[d.group] || d.group || "-", d.group || "-"].join("\t"));
+
+// What each VM's monitors find now. Kuma asks each every two minutes, so what
+// one last found may be from before its VM came up: one that is not up is asked
+// again at once, as the UI's Resume does, and its answer waited for. A check
+// already under way as this begins does not count.
+async function look(managed) {
+    if (!input.vms.length) say("NOTE", "no VM is watched, as .env has no VM's address");
+    const began = Date.now(), beats = {}, waiting = new Set();
+    const watched = Object.entries(input.monitors).filter(([key, d]) => input.vms.includes(d.group) && managed[key] && managed[key].active);
+    for (const [key, d] of watched) {
+        const id = managed[key].id;
+        beats[id] = (state.beats[id] || []).slice(-1)[0] || { status: 2, msg: "Kuma has not asked it yet" };
+        if (beats[id].status !== 1 && input.installed.includes(d.group)) waiting.add(id);
+    }
+    const answers = new Promise((resolve) => {
+        if (!waiting.size) resolve();
+        setTimeout(resolve, 1000 * (15 + Math.max(0, ...watched.map(([, d]) => d.timeout)))).unref();
+        socket.on("heartbeat", (beat) => {
+            if (Date.parse(beat.time.replace(" ", "T") + "Z") < began || !waiting.delete(beat.monitorID)) return;
+            beats[beat.monitorID] = beat;
+            if (!waiting.size) resolve();
+        });
+    });
+    await Promise.all([...waiting].map((id) => must("resumeMonitor", id)));
+    await answers;
+    for (const group of input.vms) {
+        const mine = watched.filter(([, d]) => d.group === group).map(([key, d]) => [d, beats[managed[key].id]]);
+        const count = (status) => mine.filter(([, beat]) => beat.status === status).length;
+        const off = mine.filter(([, beat]) => beat.status !== 1 && beat.status !== 3);
+        if (!mine.length) {
+            say("NOTE", "nothing is watched in " + input.groups[group] + ": each monitor is paused, or missing until make monitors adds it");
+        } else if (!off.length || input.installed.includes(group)) {
+            say("LOOK", [input.groups[group], count(1), mine.length, count(3)].join("\t"));
+        }
+        for (const [d, beat] of off) down(d, beat);
+    }
 }
 
 async function main() {
@@ -343,7 +413,7 @@ async function main() {
     };
 
     if (await call("needSetup")) {
-        if (input.check) { say("DRIFT", "Uptime Kuma has no admin account yet"); return 1; }
+        if (input.check || input.look) { say("DRIFT", "Uptime Kuma has no admin account yet"); return 1; }
         await must("setup", input.user, input.password);
         say("CHANGED", "created the admin account " + input.user);
     }
@@ -353,6 +423,11 @@ async function main() {
             ? "the admin account has Kuma's own 2FA on, which this cannot answer, and Authentik already asks for a second factor"
             : "UPTIME_KUMA_PASSWORD is not the admin account's password");
         return 2;
+    }
+    if (input.look) {
+        const tag = ((await must("getTags")).tags || []).find((t) => t.name === TAG);
+        await look(declared(tag));
+        return 0;
     }
 
     const settings = (await must("getSettings")).data || {};
@@ -385,11 +460,9 @@ async function main() {
     const tags = (await must("getTags")).tags || [];
     let tag = tags.find((t) => t.name === TAG);
     if (!tag && !input.check) tag = (await must("addTag", { name: TAG, color: "#2563EB" })).tag;
-    const managed = {};
-    for (const m of Object.values(state.monitors || {})) {
-        const mine = tag && (m.tags || []).find((t) => t.tag_id === tag.id);
-        if (mine) managed[mine.value] = m;
-        else say("NOTE", "made by hand, so left alone: " + m.name);
+    const managed = declared(tag);
+    for (const m of Object.values(state.monitors || {}).filter((m) => !Object.values(managed).includes(m))) {
+        say("NOTE", "made by hand, so left alone: " + m.name);
     }
 
     const add = async (key, p) => {
@@ -416,13 +489,14 @@ async function main() {
     const parents = {};
     for (const [key, name] of Object.entries(input.groups)) {
         const m = managed["group:" + key];
-        const p = payload({ name, type: "group", interval: 60, retryInterval: 60, maxretries: 0, timeout: 48 }, null, notificationID);
+        const p = payload({ name, type: "group", interval: input.interval, retryInterval: 60, maxretries: 0, timeout: 48 },
+            null, notificationID);
         if (!m) {
             parents[key] = await change("group " + name + " is missing", "added group " + name, () => add("group:" + key, p));
             continue;
         }
         parents[key] = m.id;
-        const diff = differences(m, { name, parent: null });
+        const diff = differences(m, { name, parent: null, interval: p.interval });
         if (diff.length) {
             await change("group " + name + " differs: " + diff.join(", "), "updated group " + name + ": " + diff.join(", "),
                 () => update(m, p));
@@ -447,10 +521,7 @@ async function main() {
         if (!m.active) say("PAUSED", d.name);
         const beats = state.beats[m.id] || [];
         const last = beats[beats.length - 1];
-        if (m.active && last && last.status === 0) {
-            say("DOWN", [d.name, String(last.msg || "down").replace(/\s+/g, " "), d.job || "-",
-                         input.groups[d.group] || d.group || "-"].join("\t"));
-        }
+        if (m.active && last && last.status === 0) down(d, last);
     }
 
     const wanted = new Set([...Object.keys(input.monitors), ...Object.keys(input.groups).map((k) => "group:" + k)]);
@@ -586,8 +657,8 @@ if [[ ${MODE} == expected ]]; then
   exit $?
 fi
 
-input="$(KUMA_USER="${KUMA_USER}" KUMA_MODE="${MODE}" python3 -c "${DECLARED_PY}" input "${stage}/uptime-kuma" \
-  "${ROOT}/config/static/uptime-kuma")" || exit 2
+input="$(KUMA_USER="${KUMA_USER}" KUMA_MODE="${MODE}" KUMA_NOT_INSTALLED="${NOT_INSTALLED}" \
+  python3 -c "${DECLARED_PY}" input "${stage}/uptime-kuma" "${ROOT}/config/static/uptime-kuma")" || exit 2
 
 # Kuma runs its migrations on a first start before it listens.
 # stdin is /dev/null: from a terminal, a podman exec under timeout is stopped
@@ -597,7 +668,7 @@ reachable() {
     fetch("http://127.0.0.1:3001/api/entry-page", { signal: AbortSignal.timeout(10000) })
       .then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1));' </dev/null >/dev/null 2>&1
 }
-if [[ ${MODE} == check ]]; then
+if [[ ${MODE} != converge ]]; then
   reachable || { echo "could not reach Uptime Kuma: gw-uptime-kuma is down, or still starting"; exit 2; }
 else
   began=${SECONDS}
@@ -650,13 +721,18 @@ quiet_job() {
 indent=""
 [[ ${MODE} == converge ]] && indent="    "
 # Monitors down for the same reason in the same group are named on one line: a
-# VM not installed yet, or asleep, has every one of its services time out.
+# VM asleep has every one of its services time out. Those of a VM not installed
+# yet are only counted, under no reason.
 down_keys=() down_names=() down_count=()
 down_notes() {
-  local i key
+  local i key are
   for ((i = 0; i < ${#down_keys[@]}; i++)); do
     key="${down_keys[i]}"
-    if ((down_count[i] == 1)); then
+    if [[ "${key}" == *$'\t' ]]; then
+      are=are
+      ((down_count[i] > 1)) || are=is
+      echo "${indent}note: ${key%$'\t'} is not installed yet, so ${down_count[i]} of its monitors ${are} down: make proxmox-vm installs it"
+    elif ((down_count[i] == 1)); then
       echo "${indent}note: down now: ${down_names[i]}: ${key#*$'\t'}"
     else
       echo "${indent}note: down now in ${key%%$'\t'*}, ${down_count[i]} monitors: ${down_names[i]}: ${key#*$'\t'}"
@@ -670,7 +746,8 @@ while IFS= read -r line; do
     DRIFT=*)   echo "${indent}${line#DRIFT=}" ;;
     PAUSED=*)  echo "${indent}note: paused in the UI, and left paused: ${line#PAUSED=}" ;;
     DOWN=*)
-      IFS=$'\t' read -r name why job group <<<"${line#DOWN=}"
+      IFS=$'\t' read -r name why job group vm <<<"${line#DOWN=}"
+      [[ " ${NOT_INSTALLED} " != *" ${vm} "* ]] || group="the ${vm/#renovate/Renovate} VM" why=""
       if [[ "${job}" != "-" ]]; then
         echo "${indent}note: down now: ${name}: ${why}"
         while IFS= read -r reason; do echo "${indent}  ${reason}"; done < <(quiet_job "${job}")
@@ -685,6 +762,10 @@ while IFS= read -r line; do
         down_count[i]=$((down_count[i] + 1))
         down_names[i]+="${down_names[i]:+, }${name}"
       fi ;;
+    LOOK=*)
+      IFS=$'\t' read -r group up total held <<<"${line#LOOK=}"
+      if ((held)); then held=", and ${held} under maintenance, so not asked"; else held=""; fi
+      echo "${group}: ${up} of ${total} monitors up${held}" ;;
     NOTE=*)    echo "${indent}note: ${line#NOTE=}" ;;
     REFUSED=*) echo "${indent}Uptime Kuma refused the login: ${line#REFUSED=}" >&2 ;;
     ERROR=*)   echo "${indent}Uptime Kuma: ${line#ERROR=}" >&2 ;;

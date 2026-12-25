@@ -1,6 +1,6 @@
 services:
   config-render:
-    image: docker.io/library/alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
+    image: docker.io/library/alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
     container_name: gw-config-render
     command: ["sh", "/render.sh"]
     restart: "no"
@@ -19,6 +19,10 @@ services:
       - ALL
     cap_add:
       - DAC_OVERRIDE
+    read_only: true
+    tmpfs:
+      # Where the script works: without it nothing is rendered.
+      - /tmp
     environment:
       # Only what the container-side trees consume. The nftables, network and
       # bouncer templates are rendered on the host, by the scripts that own
@@ -44,10 +48,15 @@ services:
       # Each optional, and empty with no Proxmox host: what names one renders
       # only while it is set (docs/08-proxmox.md §13).
       PROXMOX_HOST: ${PROXMOX_HOST:-}
+      PROXMOX_CA: ${PROXMOX_CA:-}
       VM_APPS_HOST: ${VM_APPS_HOST:-}
       VM_MEDIA_HOST: ${VM_MEDIA_HOST:-}
       VM_PERSONAL_HOST: ${VM_PERSONAL_HOST:-}
       VM_RENOVATE_HOST: ${VM_RENOVATE_HOST:-}
+      # Which optional services those two run: Traefik asks the health of no
+      # other (dynamic/apps.yaml.tmpl).
+      APPS_PROFILES: ${APPS_PROFILES:-}
+      PERSONAL_PROFILES: ${PERSONAL_PROFILES:-}
       CROWDSEC_BOUNCER_KEY: ${CROWDSEC_BOUNCER_KEY:?CROWDSEC_BOUNCER_KEY must be set in .env}
       LOG_REMOTE_URL: ${LOG_REMOTE_URL:-}
       LOG_REMOTE_TOKEN: ${LOG_REMOTE_TOKEN:-}
@@ -85,16 +94,15 @@ services:
       # see which call a client was refused.
       LOG_LEVEL: warning
       # gw_socket is IPv4-only. Without this the listener is [::]:2375 v4v6,
-      # which fails to bind on a kernel booted without IPv6 and leaves Traefik
-      # and Vector with no API at all.
+      # which fails to bind on a kernel booted without IPv6 and leaves Vector
+      # with no API at all.
       DISABLE_IPV6: 1
       EVENTS: 1
       PING: 1
       VERSION: 1
       CONTAINERS: 1
-      # Neither Traefik nor Vector asks for these: INFO was Dozzle's, which has
-      # a proxy of its own now, and only Traefik's Swarm provider, not run
-      # here, lists networks (pkg/provider/docker/pswarm.go at v3.8.3).
+      # Vector asks for none of these. INFO was Dozzle's, which has a proxy of
+      # its own now.
       NETWORKS: 0
       INFO: 0
       IMAGES: 0
@@ -109,8 +117,8 @@ services:
       # change reaches the proxy only when it restarts, which `make reload`
       # does for a changed file and `make up` does not (AGENTS.md §5).
       - ../config/static/socket-proxy/haproxy.cfg.template:/usr/local/etc/haproxy/haproxy.cfg.template:ro
-    # Fixed, where Traefik's and Vector's hosts lines find it: no network here
-    # has a name service (scripts/host-prep.sh).
+    # Fixed, where Vector's hosts line finds it: no network here has a name
+    # service (scripts/host-prep.sh).
     networks:
       socket:
         ipv4_address: 172.28.3.10
@@ -140,8 +148,6 @@ services:
     depends_on:
       config-render:
         condition: service_completed_successfully
-      docker-socket-proxy:
-        condition: service_started
       crowdsec:
         condition: service_started
     environment:
@@ -169,18 +175,23 @@ services:
     networks:
       edge:
         ipv4_address: 172.28.0.10
-      socket: {}
       security: {}
       # Dozzle's, internal: Traefik and Uptime Kuma are all that reach it.
       logs: {}
     # What it dials by name, each at the address it holds on a network the
-    # two share: the API through its proxy, Authentik's outpost, CrowdSec's
-    # LAPI and AppSec. validate.sh holds every line to the address its
-    # service fixes, and every name the configurations dial to a line.
+    # two share: the services it routes to, Authentik's outpost among them,
+    # and CrowdSec's LAPI and AppSec. validate.sh holds every line to the
+    # address its service fixes, and every name the configurations dial to a
+    # line.
     extra_hosts:
-      - "docker-socket-proxy:172.28.3.10"
       - "authentik-server:172.28.0.11"
+      - "adguardhome:172.28.0.12"
+      - "uptime-kuma:172.28.0.13"
+      - "homepage:172.28.0.14"
+      - "security-txt:172.28.0.15"
+      - "ntfy:172.28.0.19"
       - "crowdsec:172.28.4.10"
+      - "dozzle:172.28.6.10"
     healthcheck:
       test: ["CMD", "traefik", "healthcheck", "--ping"]
       interval: 120s
@@ -198,16 +209,9 @@ services:
       - ALL
     cap_add:
       - NET_BIND_SERVICE
-    labels:
-      traefik.enable: "true"
-      traefik.docker.network: gw_edge
-      traefik.http.routers.dashboard.rule: Host(`traefik.${DOMAIN}`)
-      traefik.http.routers.dashboard.entrypoints: websecure
-      traefik.http.routers.dashboard.service: api@internal
-      traefik.http.routers.dashboard.middlewares: chain-recovery@file
-      traefik.http.routers.dashboard.tls.certresolver: letsencrypt
-      traefik.http.routers.dashboard.tls.domains[0].main: ${DOMAIN}
-      traefik.http.routers.dashboard.tls.domains[0].sans: "*.${DOMAIN}"
+    read_only: true
+    tmpfs:
+      - /tmp
 
   # RFC 9116's security.txt. Its router takes /.well-known/security.txt on
   # ${DOMAIN} and www.${DOMAIN}, where a reader asks, though only www has an
@@ -226,7 +230,10 @@ services:
       config-render:
         condition: service_completed_successfully
     user: "65534:65534"
-    command: ["sh", "-c", "echo '.txt:text/plain; charset=utf-8' > /tmp/httpd.conf && exec httpd -f -v -p 8080 -h /www -c /tmp/httpd.conf"]
+    # httpd takes no signal as a container's first process, so without an init
+    # each stop waits out its ten seconds and kills it.
+    init: true
+    command: ["sh", "-c", "echo '.txt:text/plain; charset=utf-8' > /tmp/httpd.conf && exec httpd -f -p 8080 -h /www -c /tmp/httpd.conf"]
     volumes:
       - ../config/rendered/security-txt:/www/.well-known:ro
     # Fixed, where Uptime Kuma's hosts lines find it.
@@ -248,16 +255,6 @@ services:
     read_only: true
     tmpfs:
       - /tmp
-    labels:
-      traefik.enable: "true"
-      traefik.docker.network: gw_edge
-      traefik.http.routers.security-txt.rule: (Host(`${DOMAIN}`) || Host(`www.${DOMAIN}`)) && Path(`/.well-known/security.txt`)
-      traefik.http.routers.security-txt.entrypoints: websecure
-      traefik.http.routers.security-txt.middlewares: chain-internal@file
-      traefik.http.routers.security-txt.tls.certresolver: letsencrypt
-      traefik.http.routers.security-txt.tls.domains[0].main: ${DOMAIN}
-      traefik.http.routers.security-txt.tls.domains[0].sans: "*.${DOMAIN}"
-      traefik.http.services.security-txt.loadbalancer.server.port: "8080"
 
   # The page a Proxmox guest's route shows while the guest does not answer,
   # through Traefik's wake middleware, and the quiet hours' one question from
@@ -266,12 +263,14 @@ services:
   # the host its magic packet from there: nothing here reaches the LAN. It
   # reads Traefik's request counts, never its access log, for when a guest
   # last had a request. busybox's httpd as nobody, on a read-only root with
-  # no capabilities, as security.txt's. Its environment holds the hours alone.
+  # no capabilities, under an init, as security.txt's. Its environment holds the
+  # hours alone.
   waker:
     image: docker.io/library/busybox:1.38.0-musl@sha256:d08c8fa1bd2ff48a2e28bab531d5076edf66eed42730a526557206210ebe529c
     container_name: gw-waker
     restart: unless-stopped
     user: "65534:65534"
+    init: true
     command: ["httpd", "-f", "-p", "8080", "-h", "/www"]
     environment:
       TZ: ${TZ}

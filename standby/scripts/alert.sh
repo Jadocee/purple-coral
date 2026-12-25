@@ -2,7 +2,7 @@
 # Reports a failed standby unit to ALERT_URL. Invoked by systemd, never by hand:
 # scripts/schedule.sh writes standby-alert@.service and puts
 # OnFailure=standby-alert@%n.service on standby-watch.service,
-# standby-smoke.service and, when HEARTBEAT_URL is set,
+# standby-smoke.service, standby-health.service and, when HEARTBEAT_URL is set,
 # standby-heartbeat.service. Adapted from the gateway's alert.sh.
 #
 # Guarded, as on the gateway: with ALERT_URL unset, schedule.sh installs neither
@@ -88,6 +88,10 @@ case "${UNIT}" in
     ;;
 esac
 
+# In memory where /var/lib takes no write, as on a disk that is full or that
+# the kernel has made read-only: the count would stay at one, and the alert be
+# held for good.
+{ mkdir -p "${STATE_DIR}" && echo >"${STATE_DIR}/.write"; } 2>/dev/null || STATE_DIR=/run/standby-alert
 mkdir -p "${STATE_DIR}" 2>/dev/null || true
 counter="${STATE_DIR}/${UNIT}.failures"
 sent="${STATE_DIR}/${UNIT}.sent"
@@ -112,8 +116,8 @@ fi
 # How long this standby has been serving, from standby-watch's own record, so
 # the reader can tell the first report from a reminder.
 since=""
-if [[ "${UNIT}" == standby-watch.service && -r "${STATE_DIR}/vip-since" ]]; then
-  first="$(cat "${STATE_DIR}/vip-since" 2>/dev/null)"
+if [[ "${UNIT}" == standby-watch.service && -r "/var/lib/standby-alert/vip-since" ]]; then
+  first="$(cat "/var/lib/standby-alert/vip-since" 2>/dev/null)"
   [[ "${first}" =~ ^[0-9]+$ ]] &&
     since="$(printf '\nholding DNS_VIP since: %s (%s min)' "$(date -d "@${first}" '+%F %H:%M')" "$(( (now - first) / 60 ))")"
 fi
@@ -123,14 +127,15 @@ body="$(printf '%s failed on standby %s\nresult: %s (exit %s)\nfailures in a row
   "${meaning}" "${since}" "${UNIT}")"
 
 # The URL goes in on stdin rather than argv: a topic or token in a URL is
-# readable from /proc/<pid>/cmdline by any local user while curl runs.
-if printf 'url = "%s"\n' "${ALERT_URL}" |
-   curl -K - --silent --show-error --fail \
-        --max-time 20 --retry 3 --retry-connrefused \
-        -H "Title: standby: ${UNIT} failed" \
-        -H "Priority: ${priority}" \
-        -H "Tags: warning" \
-        -d "${body}" >/dev/null; then
+# readable from /proc/<pid>/cmdline by any local user while curl runs. Only a
+# 2xx is a delivery: --fail lets a redirect pass, which nothing here follows.
+if code="$(printf 'url = "%s"\n' "${ALERT_URL}" |
+  curl -K - --silent --show-error --fail -o /dev/null -w '%{http_code}' \
+       --max-time 20 --retry 3 --retry-connrefused \
+       -H "Title: standby: ${UNIT} failed" \
+       -H "Priority: ${priority}" \
+       -H "Tags: warning" \
+       -d "${body}")" && [[ "${code}" == 2?? ]]; then
   echo "${now}" > "${sent}" 2>/dev/null || true
   # Only once it is delivered: a failed send leaves it for the next run.
   [[ -n "${restart_marker}" ]] && rm -f "${restart_marker}"
@@ -141,6 +146,6 @@ else
   # state, so `systemctl list-units --failed 'standby-*'` shows the alert path
   # broke rather than showing nothing at all.
   logger -t standby-alert "FAILED to report ${UNIT} failure: check ALERT_URL"
-  echo "could not reach ALERT_URL, so the alert that ${UNIT} failed was not sent." >&2
+  echo "ALERT_URL answered ${code:-000}, so the alert that ${UNIT} failed was not delivered." >&2
   exit 1
 fi

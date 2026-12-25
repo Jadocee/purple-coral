@@ -29,7 +29,8 @@
 # images and the packages. The rest of what the install made goes: every gw-
 # container, gw_ volume and gw_ network, the stack's units and environment
 # files, the schedule's units, the failure counters and the rendered
-# configuration.
+# configuration. AppArmor's profile for crun comes back on where the host step
+# turned it off.
 #
 # reinstall backs up and drills the backup before it stops anything, so what it
 # removes can come back. One stopped part way is recorded, and a second run
@@ -190,6 +191,12 @@ confirm() {
 
 unit_exists() { [[ -n "$(systemctl list-unit-files --no-legend "$1" 2>/dev/null)" ]]; }
 
+stop_exit() {
+  local rc=$?
+  [[ ${rc} -eq 0 ]] ||
+    printf '\nThe gateway is part way stopped (exit %s). Run this again, or bring it back with: make start\n' "${rc}" >&2
+}
+
 do_stop() {
   say "Moving DNS off this Pi"
   if [[ ${FAILOVER} -eq 0 ]]; then
@@ -201,7 +208,9 @@ do_stop() {
     note "--force: going on. Whatever holds DNS_VIP once keepalived stops here answers the LAN."
   fi
 
-  # Timers first, so nothing starts while their services stop. A disabled timer
+  trap stop_exit EXIT
+  # Timers first, and the path that wakes the Proxmox host, so nothing starts
+  # while their services stop. A disabled timer
   # stays off through a reboot. The services they start have no [Install], bar
   # gateway-geo-restore.service, which follows each ruleset load.
   say "Stopping the schedule"
@@ -209,7 +218,7 @@ do_stop() {
   while read -r unit _; do
     case "${unit}" in
       *@.service) ;;
-      *.timer) timers+=("${unit}") ;;
+      *.timer|*.path) timers+=("${unit}") ;;
       *.service) services+=("${unit}") ;;
     esac
   done < <(systemctl list-unit-files --no-legend 'gateway-*' 2>/dev/null)
@@ -238,10 +247,14 @@ do_stop() {
   local ids=()
   as_root systemctl disable --now --quiet gateway.target 2>/dev/null ||
     note "gateway.target would not stop (above). The containers are stopped by name instead"
+  # The target's stop returns before its units have stopped, so each is stopped
+  # by name too, which is waited for.
+  as_root systemctl stop 'gw-*.service' 2>/dev/null || true
+  # One may go between the list and the stop, which --ignore excuses.
   mapfile -t ids < <(podman_root ps -aq --filter name=^gw-)
   if [[ ${#ids[@]} -gt 0 ]]; then
-    podman_root stop "${ids[@]}" >/dev/null
-    podman_root rm -f -v "${ids[@]}" >/dev/null
+    podman_root stop --ignore "${ids[@]}" >/dev/null
+    podman_root rm -f --ignore -v "${ids[@]}" >/dev/null
   fi
   # wg-easy runs on the host's network, and a wg0 it left would go on admitting
   # every peer it knew, with no container behind it.
@@ -261,6 +274,7 @@ do_stop() {
   fi
 
   running || refuse "" "Not everything stopped (above)."
+  trap - EXIT
 }
 
 # What of the gateway still runs. Nothing, once stopped.
@@ -310,7 +324,7 @@ remove_all() {
 
   # Every gateway-* unit is schedule.sh's, and it writes each again.
   say "Removing the schedule's units, the failure counters and the rendered files"
-  local units
+  local units undone
   units="$(as_root find /etc/systemd/system -name 'gateway-*' \( -type l -o -type f \) -print -delete | wc -l)"
   # The stack's own: the units the stack step rendered, their environment and
   # the target, which it writes again.
@@ -319,10 +333,16 @@ remove_all() {
   as_root systemctl daemon-reload
   as_root systemctl reset-failed 'gateway-*' 2>/dev/null || true
   as_root rm -rf /var/lib/gateway-alert /var/lib/gateway-heartbeat /var/lib/gateway-smoke \
-    /var/lib/gateway-adguard-theme /var/lib/gateway-pg-upgrade
+    /var/lib/gateway-adguard-theme /var/lib/gateway-pg-upgrade /var/lib/gateway-wake
+  # Each service's secrets and Dozzle's pair, which the host step writes from .env.
+  as_root rm -rf /etc/selfhost-gateway/secrets /etc/selfhost-gateway/dozzle-pair
   as_root find "${ROOT}/config/rendered" -mindepth 1 ! -type d ! -name .gitkeep -delete
   as_root find "${ROOT}/config/rendered" -mindepth 1 -type d -empty -delete
   note "$(count "${units}" "unit file") and links removed"
+
+  # What the host step turned off where the Pi's kernel has AppArmor on.
+  undone="$(as_root bash -c 'source "$1" && stack_apparmor_undo' bash "${ROOT}/../tools/podman.sh")"
+  [[ -z "${undone}" ]] || note "${undone}"
 
   leftovers || refuse "" "Not everything was removed (above)."
 }
@@ -346,7 +366,8 @@ leftovers() {
 
 REMOVED_LIST="every gw- container and gw_ network, every gw_ volume not kept
             below, the stack's units, the schedule's units, the failure
-            counters, the rendered configuration and AdGuard's theme"
+            counters, the rendered configuration, the services' secret files
+            and AdGuard's theme"
 KEPT_LIST=".env, the backups in ${DEST}, $([[ ${ACME} -eq 1 ]] || echo "gw_traefik_acme, ")the
             firewall and the network units, the standby sync's record with
             the LAN inventory's baseline and the geoblock's list, the images
@@ -402,7 +423,7 @@ ensure_postgres() {
     refuse "" "Postgres did not start (above), so nothing has been backed up or changed. Name an" \
            "earlier backup with FROM=, or go without one with NO_BACKUP=1."
   local waited=0
-  until podman_root exec gw-authentik-postgres pg_isready -q -U authentik -d authentik 2>/dev/null; do
+  until podman_root exec gw-authentik-postgres pg_isready -q -h 127.0.0.1 -U authentik -d authentik 2>/dev/null; do
     [[ ${waited} -lt 120 ]] ||
       refuse "gw-authentik-postgres was not ready after 120 s. Nothing has been backed up or changed."
     sleep 2
@@ -439,14 +460,30 @@ check_record() {
          "Or, if the gateway has been put right by hand since: sudo rm ${STATE}"
 }
 
+# From here on the way on is setup.sh's own, which takes the record away once a
+# whole run of it ends well.
+SETTING_UP=0
+setting_up() {
+  SETTING_UP=1
+  echo "phase=setup" | as_root tee -a "${STATE}" >/dev/null
+}
 reinstall_exit() {
   local rc=$?
   [[ ${rc} -eq 0 ]] && return 0
+  if [[ ${SETTING_UP} -eq 1 ]]; then
+    printf '\n%s\n%s\n' "The old gateway is removed, and the install after it stopped (exit ${rc}). Go on with the" \
+      "command above. Do not run make reinstall again, which would remove what is installed by now." >&2
+    return 0
+  fi
   {
     echo
     echo "The reinstall stopped part way (exit ${rc}). Put right what failed above,"
     echo "then run it again from the same starting point:"
-    echo "  $(resume_line "${MODE}" "${BACKUP:-none}")"
+    if as_root test -f /var/lib/gateway-restore/unfinished; then
+      echo "  sudo ./scripts/restore.sh --from ${BACKUP} --yes && make reload && sudo rm ${STATE}"
+    else
+      echo "  $(resume_line "${MODE}" "${BACKUP:-none}")"
+    fi
     if [[ ${FAILOVER} -eq 1 ]]; then
       echo "Meanwhile the standby holds DNS_VIP, until keepalived runs here again."
     fi
@@ -542,10 +579,13 @@ PLAN
     if [[ ${FAILOVER} -eq 1 ]]; then
       note "keepalived is stopped here, so DNS_VIP stays with the standby, whatever restore.sh says of it"
     fi
-    as_root ./scripts/restore.sh --from "${BACKUP}" --yes
+    # It exits 3 where a service is not up, which setup's stack step tries again.
+    as_root ./scripts/restore.sh --from "${BACKUP}" --yes || (( $? == 3 ))
     say "The rest of the install, the host steps restore.sh lists among them"
+    setting_up
     ./scripts/setup.sh --reload
   else
+    setting_up
     ./scripts/setup.sh
   fi
 

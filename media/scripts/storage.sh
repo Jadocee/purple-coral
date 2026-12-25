@@ -113,7 +113,9 @@ fi
 media="$(labelled "${dev}" media)"
 if [[ -z "${media}" ]]; then
   held="$(for d in $(devices "${dev}"); do wipefs --noheadings -O DEVICE,TYPE,LABEL "${d}" 2>/dev/null; done)"
-  if [[ -n "${held}" ]] || (( $(devices "${dev}" | wc -l) > 1 )); then
+  half=0
+  ! half_partitioned "${dev}" media || half=1
+  if (( ! half )) && { [[ -n "${held}" ]] || (( $(devices "${dev}" | wc -l) > 1 )); }; then
     [[ -n "${held}" ]] || held="$(lsblk -no NAME,SIZE,TYPE "${dev}")"
     {
       echo "${DISK} (${dev}) is not blank, and holds no filesystem labelled media:"
@@ -130,16 +132,20 @@ if [[ -z "${media}" ]]; then
   backup=$(( size / 5 ))
   (( backup <= BACKUP_MAX )) || backup=${BACKUP_MAX}
   backup_mib=$(( backup >> 20 ))
-  echo "Partitioning ${DISK}, which is blank: ${backup_mib} MiB labelled backup, and the rest labelled media."
-  printf 'label: gpt\nsize=%sMiB, name=backup\nname=media\n' "${backup_mib}" | sfdisk --quiet --wipe always "${dev}"
+  if (( half )); then
+    echo "Going on with ${DISK}, which an earlier run partitioned and did not finish."
+  else
+    echo "Partitioning ${DISK}, which is blank: ${backup_mib} MiB labelled backup, and the rest labelled media."
+  fi
+  (( half )) || printf 'label: gpt\nsize=%sMiB, name=backup\nname=media\n' "${backup_mib}" | sfdisk --quiet --wipe always "${dev}"
   # A kernel that declines sfdisk's re-read of the table is handed each
   # partition by partx instead.
   parts_of() { lsblk -nrpo NAME,TYPE "${dev}" | awk '$2 == "part" {print $1}'; }
   [[ "$(parts_of | wc -l)" == 2 ]] || partx -a "${dev}" 2>/dev/null || true
-  command -v udevadm >/dev/null && udevadm settle 2>/dev/null
+  ! command -v udevadm >/dev/null || udevadm settle 2>/dev/null || true
   mapfile -t parts < <(parts_of)
   (( ${#parts[@]} == 2 )) || die "sfdisk wrote ${dev}'s table, and the kernel shows ${#parts[@]} partitions on it, not 2: partx -a ${dev}, then run this again."
-  mkfs.ext4 -q -L backup "${parts[0]}"
+  mkfs.ext4 -q -F -L backup "${parts[0]}"
   # Few, large files: an inode per MiB rather than per 16 KiB leaves tens of
   # GiB of a multi-terabyte disk to the library. Nothing of root's writes
   # there, so none of it is reserved for root.
@@ -158,7 +164,8 @@ backup_part="$(labelled "${dev}" backup)"
 # seem to have lost them.
 mount_over() {
   local at="$1"
-  mountpoint -q "${at}" && return 0
+  mountpoint -q "${at}" &&
+    die "${at} is a mount of $(findmnt -nro SOURCE --mountpoint "${at}") already, not of ${DISK}: unmount it, then run this again."
   [[ -z "$(find "${at}" -mindepth 1 -type f -print -quit 2>/dev/null)" ]] ||
     die "${at} holds files on the VM's own disk, which mounting ${DISK} there would hide. Move them off it, then run this again."
 }

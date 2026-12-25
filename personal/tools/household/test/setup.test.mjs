@@ -4,75 +4,43 @@
 // database by the identity step's own code, read out of scripts/household.sh
 // and run as it stands. Then the budgets the job makes for each partner and
 // hands over, the joint budget shared between them, and the accounts the
-// configuration names. Then the joint accounts' Up feed, 2Up's, through a
-// fake of Up's API that both partners' tokens see it in: money each moves in
-// from an account of their own, purchases by either, and the starting
-// balances. The partners' own accounts in Actual are made as its OpenID
-// sign-in makes them (accounts/openid.ts at 26.12.0), there being no
-// Authentik here. The steps run in order and build on each other. Each check
-// that guards something is also made to fail here, on purpose. up-fetch is
-// the Rust build in ../up-fetch, made there first with cargo build --release.
-//
-//   npm test                                     the job from src/, with node
-//   HOUSEHOLD_TEST_IMAGE=personal-household:26.12.0 npm test
-//                                                the job in its built image
-//   HOUSEHOLD_TEST_UP_FETCH_IMAGE=personal-up-fetch:<tag> npm test
-//                                                up-fetch in its built image
+// configuration names. Then the joint accounts' Up feed, 2Up's, through the
+// stand-in for Up's API (up-api.mjs), where both partners' tokens see it:
+// money each moves in from an account of their own, purchases by either, and
+// the starting balances. The partners' own accounts in Actual are made as
+// its OpenID sign-in makes them (accounts/openid.ts at 26.12.0), there being
+// no Authentik here. The steps run in order and build on each other. Each
+// check that guards something is also made to fail here, on purpose. up-fetch
+// is the Rust build in ../up-fetch, made there first with cargo build
+// --release.
 
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
-import http from 'node:http';
-import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import api from '@actual-app/api';
-import { quietConsole } from '../src/log.js';
-import { ENGINE, OWN_IDS, startServer, stopServers } from './server.mjs';
+import { begin, day, feedFiles, finish, needUpFetch, openApi, run, runJob, runUpFetch, server, work } from './harness.mjs';
+import { add, serveUp, settled, up } from './up-api.mjs';
 
 const TZ = 'Australia/Sydney';
 process.env.TZ = TZ;
 
-const here = path.dirname(fileURLToPath(import.meta.url));
-const MAIN = path.join(here, '..', 'src', 'main.js');
-const FETCH = process.env.HOUSEHOLD_TEST_UP_FETCH || path.resolve(here, '..', '..', 'up-fetch', 'target', 'release', 'up-fetch');
-const FETCH_IMAGE = process.env.HOUSEHOLD_TEST_UP_FETCH_IMAGE || '';
-const CONFIG = path.resolve(here, '..', '..', '..', 'config', 'static', 'household');
-const SCRIPT = path.resolve(here, '..', '..', '..', 'scripts', 'household.sh');
-const IMAGE = process.env.HOUSEHOLD_TEST_IMAGE || '';
-const PREFIX = process.env.HOUSEHOLD_TEST_PREFIX || 'household-setup-test';
+const SCRIPT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'scripts', 'household.sh');
 const A = 'Setup test A';
 const B = 'Setup test B';
 const J = 'Setup test joint';
 const UP = { A: 'up:yeah:alice-setup-token', B: 'up:yeah:bob-setup-token' };
 
-/** n days ago, local time, as Actual writes dates. */
-function day(n) {
-  const d = new Date();
-  d.setDate(d.getDate() - n);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-}
-
-// --- the fake of Up's API -----------------------------------------------------
-
 // 2Up is one account that both tokens list, as JOINT, by one ID. Each
 // partner's own Spending is INDIVIDUAL and seen by their token alone.
-const up = {
-  tokens: { ...UP },
-  accounts: {
-    'a-spend': { name: 'Spending', joint: false, opening: 80000, seen: ['A'] },
-    'b-spend': { name: 'Spending', joint: false, opening: 60000, seen: ['B'] },
-    'j-2up': { name: '2Up Spending', joint: true, opening: 3000, seen: ['A', 'B'] },
-  },
-  transactions: [],
-  requests: [],
-};
-
-function add(id, account, fields) {
-  up.transactions.push({ id, account, status: 'SETTLED', rawText: null, message: null, by: null, transfer: null, ...fields });
-}
+up.tokens = { ...UP };
+Object.assign(up.accounts, {
+  'a-spend': { name: 'Spending', opening: 80000, seen: ['A'] },
+  'b-spend': { name: 'Spending', opening: 60000, seen: ['B'] },
+  'j-2up': { name: '2Up Spending', opening: 3000, seen: ['A', 'B'], joint: true },
+});
 
 // Before the cut-over, which the starting balances must count.
 add('a-old', 'a-spend', { day: 40, amount: -1500, description: 'Bakery' });
@@ -89,96 +57,13 @@ add('j-dinner', 'j-2up', { day: 4, amount: -4200, description: 'Sushi Train', by
 add('a-coffee', 'a-spend', { day: 3, amount: -450, description: 'Coffee Shop' });
 add('j-held', 'j-2up', { day: 1, amount: -999, description: 'Ampol', by: 'Bob Example', status: 'HELD' });
 
-const money = (cents) => ({ currencyCode: 'AUD', value: (cents / 100).toFixed(2), valueInBaseUnits: cents });
-const owned = (id) => up.transactions.filter((t) => t.account === id);
-const balance = (id) => up.accounts[id].opening + owned(id).reduce((sum, t) => sum + t.amount, 0);
-const settled = (id) => balance(id) - owned(id).filter((t) => t.status === 'HELD').reduce((sum, t) => sum + t.amount, 0);
-const createdAt = (t) => {
-  const date = day(t.day);
-  const offset = -new Date(`${date}T12:00:00`).getTimezoneOffset();
-  return `${date}T12:00:00+${String(Math.floor(offset / 60)).padStart(2, '0')}:${String(offset % 60).padStart(2, '0')}`;
-};
-
-function serveUp(req, res) {
-  const base = `http://${req.headers.host}`;
-  const url = new URL(req.url, base);
-  up.requests.push({ path: url.pathname, auth: req.headers.authorization });
-  const send = (status, body) => {
-    res.writeHead(status, { 'content-type': 'application/json' });
-    res.end(JSON.stringify(body));
-  };
-  const who = Object.keys(up.tokens).find((k) => req.headers.authorization === `Bearer ${up.tokens[k]}`);
-  if (!who) return send(401, { errors: [{ status: '401', title: 'Not Authorized' }] });
-  const mine = Object.entries(up.accounts).filter(([, a]) => a.seen.includes(who));
-  const listing = url.pathname.match(/^\/api\/v1\/accounts\/([^/]+)\/transactions$/);
-  let items;
-  if (url.pathname === '/api/v1/accounts') {
-    items = mine.map(([id, a]) => ({
-      type: 'accounts',
-      id,
-      attributes: { displayName: a.name, accountType: 'TRANSACTIONAL', ownershipType: a.joint ? 'JOINT' : 'INDIVIDUAL',
-        balance: money(balance(id)), createdAt: '2024-01-01T09:00:00+11:00' },
-    }));
-  } else if (listing && mine.some(([id]) => id === listing[1])) {
-    const status = url.searchParams.get('filter[status]');
-    const since = url.searchParams.get('filter[since]');
-    items = owned(listing[1])
-      .filter((t) => t.status === status && (!since || Date.parse(createdAt(t)) >= Date.parse(since)))
-      .map((t) => ({
-        type: 'transactions',
-        id: t.id,
-        attributes: {
-          status: t.status, rawText: t.rawText, description: t.description, message: t.message, isCategorizable: !t.transfer,
-          holdInfo: null, roundUp: null, cashback: null, amount: money(t.amount), foreignAmount: null, cardPurchaseMethod: null,
-          settledAt: t.status === 'SETTLED' ? createdAt(t) : null, createdAt: createdAt(t), transactionType: null, note: null,
-          performingCustomer: t.by ? { displayName: t.by } : null, deepLinkURL: `up://transaction/${t.id}`,
-        },
-        relationships: {
-          account: { data: { type: 'accounts', id: t.account } },
-          transferAccount: { data: t.transfer ? { type: 'accounts', id: t.transfer } : null },
-          category: { data: null },
-          parentCategory: { data: null },
-          tags: { data: [] },
-          attachment: { data: null },
-        },
-      }));
-  } else {
-    return send(404, { errors: [{ status: '404', title: 'Not Found' }] });
-  }
-  return send(200, { data: items, links: { prev: null, next: null } });
-}
-
 // --- the harness --------------------------------------------------------------
 
-let server;
-let upServer;
-let work;
 let feeds;
 let accountDb;
 let env;
 let fetchEnv;
 const users = {};
-
-function onSignal(signal) {
-  stopServers();
-  if (work) fs.rmSync(work, { recursive: true, force: true });
-  process.off('SIGINT', onSignal).off('SIGTERM', onSignal);
-  process.kill(process.pid, signal);
-}
-process.on('SIGINT', onSignal).on('SIGTERM', onSignal);
-for (const stream of [process.stdout, process.stderr]) stream.on('error', () => {});
-
-function run(command, argv, vars, input) {
-  return new Promise((resolve, reject) => {
-    const child = spawn(command, argv, { env: vars });
-    let out = '';
-    child.stdout.on('data', (d) => { out += d; });
-    child.stderr.on('data', (d) => { out += d; });
-    child.on('error', reject);
-    child.on('close', (code) => resolve({ code, out }));
-    child.stdin.end(input ?? '');
-  });
-}
 
 /** SQL against the account database, as root or the stack's account would run it: each statement with its values. */
 async function sql(statements) {
@@ -211,37 +96,8 @@ async function identity(mode, extra = {}) {
   return { ...r, code: r.code === 4 ? 1 : r.code };
 }
 
-const contained = ['--user', `${process.getuid()}:${process.getgid()}`, '--read-only', '--tmpfs', '/tmp', '--cap-drop', 'ALL',
-  '--security-opt', 'no-new-privileges:true', '--init'];
-
-/** Runs the job and resolves to its exit code and everything it printed. */
-function job(args, extra = {}) {
-  const vars = { ...env, ...extra };
-  if (!IMAGE) return run(process.execPath, [MAIN, ...args], { ...process.env, ...vars });
-  vars.ACTUAL_SERVER_URL = 'http://127.0.0.1:5006';
-  vars.HOUSEHOLD_DATA_DIR = '/data';
-  vars.HOUSEHOLD_CONFIG_DIR = '/config';
-  return run(ENGINE, ['run', '--rm', ...OWN_IDS, '--network', `container:${server.name}`, ...contained,
-    '-v', `${path.join(work, 'job')}:/data`, '-v', `${CONFIG}:/config:ro`,
-    ...Object.keys(vars).flatMap((k) => ['-e', k]), IMAGE, ...args], { ...process.env, ...vars });
-}
-
-/** Runs up-fetch with what the stack gives it alone. */
-function fetchUp(extra = {}) {
-  const vars = { ...fetchEnv, ...extra };
-  if (!FETCH_IMAGE) return run(FETCH, [], { PATH: process.env.PATH, ...vars });
-  vars.HOUSEHOLD_FEEDS_DIR = '/feeds';
-  return run(ENGINE, ['run', '--rm', ...OWN_IDS, '--network', 'host', ...contained, '-v', `${feeds}:/feeds`,
-    ...Object.keys(vars).flatMap((k) => ['-e', k]), FETCH_IMAGE], { ...process.env, ...vars });
-}
-
-const feedFiles = (key) => {
-  try {
-    return fs.readdirSync(path.join(feeds, key)).filter((f) => /^up-.*\.json$/.test(f)).sort();
-  } catch {
-    return [];
-  }
-};
+const job = (args, extra = {}) => runJob(args, { ...env, ...extra });
+const fetchUp = (extra = {}) => runUpFetch({ ...fetchEnv, ...extra });
 
 /** Asks Actual with a session token, as the web app does. */
 async function ask(route, token) {
@@ -289,26 +145,16 @@ const quiet = (out) => {
 };
 
 before(async () => {
-  if (!FETCH_IMAGE && !fs.existsSync(FETCH)) {
-    throw new Error(`${FETCH} is missing: run cargo build --release in tools/up-fetch, or name a build with HOUSEHOLD_TEST_UP_FETCH`);
-  }
-  quietConsole(false);
-  work = fs.mkdtempSync(path.join(os.tmpdir(), 'household-setup-test-'));
-  for (const d of ['actual', 'job', 'harness']) fs.mkdirSync(path.join(work, d));
+  needUpFetch();
+  const given = await begin('household-setup-test', { ownData: true });
   feeds = path.join(work, 'job', 'feeds');
-  fs.mkdirSync(feeds, { mode: 0o750 });
-  server = await startServer(PREFIX, { dataDir: path.join(work, 'actual') });
   accountDb = path.join(work, 'actual', 'server-files', 'account.sqlite');
-  upServer = http.createServer(serveUp);
-  await new Promise((resolve) => upServer.listen(0, '127.0.0.1', resolve));
   const since = day(30);
   env = {
+    ...given,
     TZ,
-    ACTUAL_SERVER_URL: server.url,
     // What household.sh generates into .env, before the session exists.
     HOUSEHOLD_TOKEN: randomUUID(),
-    HOUSEHOLD_DATA_DIR: path.join(work, 'job'),
-    HOUSEHOLD_CONFIG_DIR: CONFIG,
     HOUSEHOLD_SINCE: since,
     HOUSEHOLD_SPLIT: '50',
     HOUSEHOLD_A_NAME: 'Alice',
@@ -332,7 +178,7 @@ before(async () => {
   };
   fetchEnv = {
     TZ,
-    HOUSEHOLD_UP_API_URL: `http://127.0.0.1:${upServer.address().port}/api/v1`,
+    HOUSEHOLD_UP_API_URL: await serveUp(),
     HOUSEHOLD_FEEDS_DIR: feeds,
     HOUSEHOLD_A_NAME: 'Alice',
     HOUSEHOLD_A_UP_TOKEN: UP.A,
@@ -347,20 +193,7 @@ before(async () => {
   };
 });
 
-after(async () => {
-  let timer;
-  try {
-    await Promise.race([api.shutdown(), new Promise((resolve) => { timer = setTimeout(resolve, 60_000); })]);
-  } catch {
-    // Never initialised: a step failed first.
-  } finally {
-    clearTimeout(timer);
-    upServer?.closeAllConnections();
-    upServer?.close();
-    stopServers();
-    if (work) fs.rmSync(work, { recursive: true, force: true });
-  }
-});
+after(finish);
 
 // --- the steps ----------------------------------------------------------------
 
@@ -460,7 +293,7 @@ test('converge makes each partner a budget, and the joint budget for both, and t
   // What the configuration names is in each: the accounts, on budget and
   // empty, the joint category in each partner's, and Contributions in the
   // joint budget's income.
-  await api.init({ serverURL: server.url, dataDir: path.join(work, 'harness'), sessionToken: env.HOUSEHOLD_TOKEN });
+  await openApi(env.HOUSEHOLD_TOKEN);
   const a = await open(A);
   assert.deepEqual(a.accounts, ['IOU Bob', 'Up Spending']);
   assert.ok(a.category('2Up', 'Joint'), 'Alice has the joint category');
@@ -616,17 +449,24 @@ test('feeds puts each contribution in Contributions under its partner, each join
 
 test("one partner's token refused, 2Up comes in with the other's, and that partner alone fails", async () => {
   add('j-later', 'j-2up', { day: 0, amount: -1200, description: 'Bakery', by: 'Bob Example' });
+  // Alice moves money in meanwhile, from an account Bob's token does not list.
+  add('a-in-later', 'a-spend', { day: 0, amount: -2500, description: 'Transfer to 2Up Spending', transfer: 'j-2up' });
+  add('j-from-a-later', 'j-2up', { day: 0, amount: 2500, description: 'Transfer from Spending', transfer: 'a-spend', by: 'Alice Example' });
   up.tokens.A = 'up:yeah:revoked';
   try {
     let r = await fetchUp();
     assert.equal(r.code, 1, r.out);
     assert.match(r.out, /^FAIL  Up refused HOUSEHOLD_A_UP_TOKEN, Alice's/m);
     assert.match(r.out, /^OK    The joint accounts, read with Bob's token: 1 account, /m);
-    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(feeds, 'J', feedFiles('J').at(-1)), 'utf8')).partners, { B: ['b-spend'] });
+    // Alice's account as her token last listed it.
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(feeds, 'J', feedFiles('J').at(-1)), 'utf8')).partners, { A: ['a-spend'], B: ['b-spend'] });
     r = await job(['feeds']);
     assert.equal(r.code, 0, r.out);
     const j = await open(J);
-    assert.ok((await j.rows('2Up')).some((t) => t.imported_id === 'up:j-later'));
+    const rows = await j.rows('2Up');
+    assert.ok(rows.some((t) => t.imported_id === 'up:j-later'));
+    const hers = rows.find((t) => t.imported_id === 'up:j-from-a-later');
+    assert.deepEqual([j.payeeName(hers.payee), hers.category], ['Alice', j.category('Contributions').id]);
     assert.equal(await j.balance('2Up'), settled('j-2up'));
 
     // Neither token sees 2Up, by name: the joint feed fails, naming both.
@@ -645,5 +485,32 @@ test("one partner's token refused, 2Up comes in with the other's, and that partn
     assert.match(r.out, /Alice's Up has 2Up Spending, but not as a joint account/);
   } finally {
     up.accounts['j-2up'].joint = true;
+  }
+});
+
+test("a token that has yet to list its accounts holds 2Up's feed back while Up does not answer it, and not once refused", async () => {
+  // The job imports a contribution once, so one that came in before the feed
+  // knew whose it was would stay without a category.
+  const fresh = path.join(work, 'fresh');
+  fs.mkdirSync(fresh);
+  const joint = () => fs.readdirSync(path.join(fresh, 'J')).filter((f) => f.startsWith('up-'));
+  up.mode.A = 'down';
+  try {
+    const r = await fetchUp({ HOUSEHOLD_FEEDS_DIR: fresh });
+    assert.equal(r.code, 1, r.out);
+    assert.match(r.out, /^OK    Bob's Up: /m);
+    assert.match(r.out, /^FAIL  Up has not answered for the joint accounts since this feed began/m);
+    assert.deepEqual(joint(), []);
+  } finally {
+    delete up.mode.A;
+  }
+  up.tokens.A = 'up:yeah:revoked';
+  try {
+    const r = await fetchUp({ HOUSEHOLD_FEEDS_DIR: fresh });
+    assert.equal(r.code, 1, r.out);
+    assert.match(r.out, /^OK    The joint accounts, read with Bob's token: 1 account, /m);
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(fresh, 'J', joint()[0]), 'utf8')).partners, { B: ['b-spend'] });
+  } finally {
+    up.tokens = { ...UP };
   }
 });

@@ -84,16 +84,21 @@ memory measured on one, and a scan on the VM (section 7, items 1 to 3).
      IPv6 and every private address, this VM's loopback among them, then
      allows HTTPS.
    - Nothing is forwarded. The input chain accepts SSH from the Pi and
-     `ADMIN_SUBNET` and nothing else.
+     `ADMIN_SUBNET` and nothing else. What is left is logged as it is
+     dropped, but for broadcast and multicast.
+   - The table also passes, on `LAN_IF`, the few ICMPv6 types a LAN host
+     needs to answer `smoke.sh`'s ping of `ff02::1` (the estate's
+     docs/decisions.md, A VM's own firewall lets its IPv6 check fail).
    - `validate.sh` walks the rendered table. `smoke.sh` proves it from a
      container of the account's: HTTPS on the internet, the control, passes,
      while another port there, the Pi and a resolver's 443 are refused.
 7. **Proxmox's firewall around the VM** is the other VMs' file with this
    VM's values. In: the Pi's SSH, and the admin range's SSH and ping. Out:
    the resolvers, the Pi's 443 with its Squid and the public internet,
-   listed. `validate.sh` checks its policies, its closing drops and what it
-   lets in. It also checks that no range granted as the internet is home.
-   `smoke.sh` fails while the VM can open the Pi's 80.
+   listed. `validate.sh` walks it both ways, at every port and address a
+   rule names and a fixed few, IPv6 included, and holds its internet to the
+   complement of table inet renovate's private set. `smoke.sh` fails while
+   the VM can open the Pi's 80, or a host of the LAN answers it over IPv6.
 8. **The estate's baseline, packages and resources check**, as every host
    has them ([../docs/decisions.md](../docs/decisions.md), "Hosts").
    `host-prep.sh` runs `tools/host-baseline.sh`, setup's first step runs
@@ -101,7 +106,9 @@ memory measured on one, and a scan on the VM (section 7, items 1 to 3).
    `tools/host-health.sh`. `smoke.sh` reads all three.
 9. **A move waits three days, names a digest and waits for a person.**
    `renovate.json5` sets `minimumReleaseAge` at its top, and no rule waits
-   less than three days. It extends `docker:pinDigests` and
+   less than three days. GHCR dates no tag, so a rule lets its moves through
+   with a note to look up the date, or they would be held for good.
+   `validate.sh` fails without that rule. It extends `docker:pinDigests` and
    `helpers:pinGitHubActionDigests`, and nothing in it merges by itself.
    `validate.sh` fails each. It also fails any setting of Renovate's in
    `compose.yaml` beyond those it holds, since `RENOVATE_EXPOSE_ALL_ENV`
@@ -176,8 +183,9 @@ updates that section in the same commit.
 - **Secrets** come from `.env` alone, never `compose.yaml`, a template or a
   script.
 - **Scripts.** `setup.sh` is the install order and the only place it
-  exists. A script is a step, a scheduled unit or listed in `validate.sh`'s
-  `outside` array.
+  exists. A script is a step, a unit `schedule.sh` installs or a make
+  target, which `validate.sh` checks of every one but `lib.sh` and
+  `render.sh`.
 
 ### Workflow for any change
 

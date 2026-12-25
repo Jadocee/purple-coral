@@ -105,8 +105,8 @@ changedetection.io 1.66 GB, the Omada controller 947 MB and ConvertX 5.59 GB
 on its own. Building BentoPDF's keeps some 0.6 GB of npm's packages, its
 fonts and its working copy in the build's cached layers, which
 `../tools/stack.sh . podman image prune -a` frees with the stack up, and the
-next build takes back. An image a pin moved away from stays until removed the
-same way (docs/05-operations.md). ConvertX also keeps each upload and its
+next build takes back. An image a pin moved away from goes with
+`make update` (docs/05-operations.md). ConvertX also keeps each upload and its
 result in `CONFIG_ROOT/convertx` for a day, so a few large videos converted
 at once take gigabytes there, on the OS disk. `df -h /` shows what is left
 there, and `df -h /var/lib/selfhost-apps/podman` on the data disk.
@@ -120,8 +120,7 @@ dropping that line rewrite files as they start, which their read-only roots
 refuse, so the kernel keeps IPv6 instead, and `host-prep.sh` refuses one
 without it. Nothing passes over it all the same: Proxmox's firewall for this
 VM (section 6) accepts no IPv6 either way, and `make smoke` fails if a LAN
-host answers the VM over it. That check was never run before release, as
-the test kernel had no IPv6. Section 6, step 5 has you see it fail once.
+host answers the VM over it.
 
 If `host-prep.sh` says the kernel has no IPv6, the VM was booted with
 `ipv6.disable=1`. Remove that from `GRUB_CMDLINE_LINUX` (and
@@ -162,12 +161,13 @@ over the dump for the nights since.
 
 **Setting up the off-box copy:**
 
-1. **A key pair, its private half off the VM.** On a machine of your own,
-   with age 1.4 or later, or 1.3 with `-pq`, `age-keygen -o apps.key`. Keep
-   `apps.key` in your password manager, and put the post-quantum public key
-   it prints, `age1pq1...`, in `BACKUP_AGE_RECIPIENT`. `make validate`
-   refuses any other kind (the estate's docs/decisions.md). The VM has `age`
-   and `rclone` once setup's packages step has run.
+1. **The key pair, its private half on no host.** The gateway's setup makes
+   it, or takes the public half of yours (its docs/01-install.md, "The
+   backups' key pair"), and `make env-import` brings that half here as
+   `BACKUP_AGE_RECIPIENT` (docs/02-install.md, section 3). `make validate`
+   refuses any but a post-quantum one, `age1pq1...` (the estate's
+   docs/decisions.md). The VM has `age` and `rclone` once setup's packages
+   step has run.
 2. **A remote, named in root's configuration**: `sudo rclone config`, as the
    push runs as root. `BACKUP_OFFBOX_REMOTE` is that name and a path,
    `b2:house-backups/apps` say. A connection string written into the value
@@ -198,16 +198,17 @@ over the dump for the nights since.
    `make backup-push` sends the newest archive now. Each run after it sends
    every archive made since the last one it sent (docs/05-operations.md).
 
-**Fetching one back**, on any machine with rclone, age and the private key:
+**Fetching one back**, on a machine of your own with rclone, age and the
+private half in `~/.age/estate.key`, as the gateway's page puts it there:
 
 ```bash
 rclone copyto b2:house-backups/apps/apps-<stamp>.tar.gz.age ./apps-<stamp>.tar.gz.age
-age -d -i apps.key -o apps-<stamp>.tar.gz apps-<stamp>.tar.gz.age
+age -d -i ~/.age/estate.key -o apps-<stamp>.tar.gz apps-<stamp>.tar.gz.age
 sudo ./scripts/restore.sh --drill ./apps-<stamp>.tar.gz     # on the VM, to prove it
 ```
 
 **Keep `.env` where a lost disk cannot take it with it:** in your password
-manager, or set `BACKUP_AGE_RECIPIENT` so that each archive carries it
+manager, or with `BACKUP_AGE_RECIPIENT` set, so that each archive carries it
 encrypted. Its two secrets can be made again at no cost, but its addresses
 and settings are yours.
 
@@ -227,7 +228,7 @@ restores it, for the nights since. Without a dump:
    private key:
 
    ```bash
-   tar -xzOf apps-<stamp>.tar.gz ./env.age | age -d -i apps.key > .env
+   tar -xzOf apps-<stamp>.tar.gz ./env.age | age -d -i ~/.age/estate.key > .env
    ```
 
    Without a recipient the archive holds only `.env`'s variable names: fill
@@ -278,10 +279,11 @@ The file is the media VM's, with this VM's values, so the gateway's view of
 every VM is the same. A compromised SearXNG that escaped its container and
 took root here would then reach about what a DMZ host reaches: the internet,
 and the Pi's DNS, HTTPS and Squid. `validate.sh` walks the file over some
-2,000 flows. The rules end in a drop each way, both policies drop as well,
-and the internet is listed rather than granted as "everything but home", so
-a line Proxmox could not parse, rule or option, would take reach away, never
-grant it.
+5,500 flows, from and to every address a rule names, each in its own family.
+The rules end in a drop each way, both policies drop as well, and the
+internet is listed rather than granted as "everything but home", so a line
+Proxmox could not parse, rule or option, would take reach away, never grant
+it.
 
 1. **The datacenter firewall is on**: the gateway's docs/08-proxmox.md,
    section 8. Without it the VM's rules do nothing, which step 5 catches.
@@ -320,13 +322,13 @@ grant it.
    does not, and no IPv6 neighbour answers. From a LAN machine outside
    `ADMIN_SUBNET`, the VM no longer answers ping (docs/04-security.md).
 
-   The IPv6 line was never seen to fail before release (AGENTS.md section
-   8), so see it fail once here. Set the VM's **Firewall > Options >
-   Firewall** to No, which lifts this layer at once while table inet apps
-   stays in force, and run `sudo make smoke`: it must name the Pi's 80 and
-   each LAN host that answered `ff02::1`. Set it back to Yes and run it
-   again. Linux answers a multicast ping by default. On a LAN where no host
-   does, none is named, and the IPv6 line proves nothing there.
+   See both lines fail once, as they must without this layer. Set the VM's
+   **Firewall > Options > Firewall** to No, which lifts it at once while
+   table inet apps stays in force, and run `sudo make smoke`: it must name
+   the Pi's 80 and each LAN host that answered `ff02::1`. Set it back to Yes
+   and run it again. Linux answers a multicast ping by default. On a LAN
+   where no host does, none is named, and the IPv6 line proves nothing
+   there.
 
 Proxmox does not read `.env`. When `VM_APPS_HOST`, `PI_LAN_IP`,
 `ADMIN_SUBNET` or `DNS_SERVERS` changes, print and write the file again. What

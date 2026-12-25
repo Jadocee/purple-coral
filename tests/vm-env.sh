@@ -50,7 +50,7 @@ refused() { ! "$@" && [[ ! -e "${work}/media/.env" ]]; }
 for vm in media apps personal renovate; do
   expect "${vm}: the Pi's values arrive, into a .env made from .env.example" bash -c "$(declare -f send take); work='${work}'; send ${vm} | take ${vm}"
   expect "${vm}: its .env is at mode 600" mode "${vm}"
-  expect "${vm}: a second run changes nothing" bash -c "$(declare -f send take); work='${work}'; send ${vm} | take ${vm} | grep -q '^0 of'"
+  expect "${vm}: a second run changes nothing" bash -c "$(declare -f send take); work='${work}'; send ${vm} | take ${vm} | grep -q 'were here already, so nothing changed\.$'"
 done
 
 expect "media: DOMAIN is the Pi's" has media "DOMAIN=$(pi DOMAIN)"
@@ -59,6 +59,7 @@ expect "media: JELLYFIN_SSO_CLIENT_SECRET is the Pi's JELLYFIN_OIDC_CLIENT_SECRE
 expect "media: COMPOSE_PROFILES is the Pi's MEDIA_PROFILES" has media "COMPOSE_PROFILES=$(pi MEDIA_PROFILES)"
 expect "media: DNS_SERVERS is the Pi's address, with failover off" has media "DNS_SERVERS=$(pi PI_LAN_IP)"
 expect "personal: SSO_SEED is the Pi's PERSONAL_SSO_SEED" has personal "SSO_SEED=$(pi PERSONAL_SSO_SEED)"
+expect "personal: DAWARICH_SSO_CLIENT_SECRET is the Pi's DAWARICH_OIDC_CLIENT_SECRET" has personal "DAWARICH_SSO_CLIENT_SECRET=$(pi DAWARICH_OIDC_CLIENT_SECRET)"
 expect "personal: no media secret reaches it" lacks personal JELLYFIN_SSO_CLIENT_SECRET
 expect "renovate: GATEWAY_STATUS_KEY is the public half of RENOVATE_STATUS_KEY" has renovate "GATEWAY_STATUS_KEY=$(cd "${work}/gateway" && scripts/renovate-key.sh --show)"
 expect "renovate: no DOMAIN, which its .env.example does not name" lacks renovate DOMAIN

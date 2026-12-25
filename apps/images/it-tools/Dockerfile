@@ -1,7 +1,7 @@
 # IT-Tools as the household runs it: upstream's image with My IP's country
 # data, which its iplookup.js asks cdn.jsdelivr.net for (TOP_URL at
 # 2026.11.22), served by IT-Tools itself at npm/@iplookup/country-extra/
-# beside the page. @iplookup/country-extra 1.0.20261103 (MIT), the data
+# beside the page. @iplookup/country-extra 1.0.20261224 (MIT), the data
 # upstream's address names, is fetched from the npm registry and checked
 # against its sha256 before any step runs, so no step here reaches the
 # network. The data is a dated snapshot: a newer one is a new tarball and
@@ -14,7 +14,7 @@ FROM docker.io/sharevb/it-tools:2026.11.22@sha256:bcbb29086ca71f1ff23c7dc061f8c9
 # stage added or changed copied over it.
 FROM upstream AS site
 
-ADD --checksum=sha256:36ad4f3178f7c8252f60b87cd38fdfff6519fb35ca395c19f87ebe793c238864 https://registry.npmjs.org/@iplookup/country-extra/-/country-extra-1.0.20261103.tgz /tmp/npm/country-extra.tgz
+ADD --checksum=sha256:cf328105dacc669fd25f61c705b1a0a4a6fcb1a8218a6d678f1b7feb5be59ff0 https://registry.npmjs.org/@iplookup/country-extra/-/country-extra-1.0.20261224.tgz /tmp/npm/country-extra.tgz
 
 # iplookup.js is a module, so its address for the data becomes one beside
 # itself. Its service worker keeps each script it has run, by address, for

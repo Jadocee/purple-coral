@@ -117,6 +117,8 @@ print(json.dumps({"name": os.environ["ADGUARD_USER"], "password": os.environ["AD
     agh() { curl -sS --max-time 30 -b "${COOKIES}" "${ADGUARD_URL}$1" 2>/dev/null; }
     agh /control/clients > "${WORK}/clients.json"
     agh /control/stats   > "${WORK}/stats.json"
+    # Or AdGuard keeps the session for 30 days.
+    agh /control/logout > /dev/null
     if python3 - "${WORK}/clients.json" "${WORK}/stats.json" >> "${SIGHTINGS}" <<'AGHPY'
 import json, sys
 

@@ -15,7 +15,13 @@ sources:
     include:
       - /var/log/traefik/access.log
     read_from: beginning
-    # Fingerprinting is left at the 0.61 default (checksum over the first line).
+    # How often Vector looks for a new file and writes its place in this one to
+    # the card, synced. At the default of a second it wrote one for each second
+    # a line came. A stop writes it too, so at most a minute of lines is
+    # archived twice, after a crash or a power cut (docs/decisions.md, Vector
+    # looks for a new access log once a minute).
+    glob_minimum_cooldown_ms: 60000
+    # Fingerprinting is left at the default (checksum over the first line).
     # device_and_inode resumes at the stale checkpoint offset when logrotate's
     # create hands the new file a recycled inode, silently dropping everything
     # written before the next restart.
@@ -104,6 +110,9 @@ sinks:
     # the boundary is an hour out from each change until Vector next starts,
     # which any recreate or reboot does.
     timezone: local
+    # A stream quiet for idle_timeout_secs, 30 by default, has its gzip member
+    # written out and synced. Until then its last lines are in memory alone, so
+    # with a longer one a power cut loses more of them.
     compression: gzip
     encoding:
       codec: json

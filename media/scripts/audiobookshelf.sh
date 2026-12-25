@@ -63,8 +63,8 @@ if [[ "${mode}" == init ]]; then
   # keeps a rollback journal, which a reader needs no write to, so the
   # folder is mounted read-only.
   image="$(stack_image audiobookshelf)"
-  # The profile turned on by hand before make reload has built the image and
-  # made the folder, which make up does neither of.
+  # The image could not be had, or the profile was turned on by hand with no
+  # make reload since, whose host step makes the folder.
   if ! pm image exists "${image}" || [[ ! -d "${CONFIG_ROOT}/audiobookshelf/config" ]]; then
     echo "Audiobookshelf is not on this host yet, as its image ${image} or ${CONFIG_ROOT}/audiobookshelf/config is missing: make reload builds the one, makes the other and gives Audiobookshelf its account before it serves" >&2
     exit 1
@@ -90,14 +90,11 @@ if [[ "${mode}" == init ]]; then
        exit 1 ;;
   esac
 
-  init_undo() {
-    pm rm -f media-audiobookshelf-init >/dev/null 2>&1 || true
-    if [[ "$1" == true ]]; then stack_up audiobookshelf >/dev/null 2>&1 || true; fi
-  }
-  was=false
-  [[ "$(pm inspect -f '{{.State.Running}}' media-audiobookshelf 2>/dev/null)" == true ]] && was=true
-  # shellcheck disable=SC2064  # whether it ran before this stopped it
-  trap "init_undo ${was}" EXIT
+  # Not started again after a failure: it has no account yet, so its first
+  # visitor could claim it. The up that follows takes its unit out instead.
+  trap 'pm rm -f media-audiobookshelf-init >/dev/null 2>&1 || true' EXIT
+  # Podman ends an exec at Ctrl-C with 1, which would read as not healthy yet.
+  trap 'exit 130' INT
   echo "      making Audiobookshelf's account on a one-off that publishes nothing"
   if [[ -e "$(stack_unit_dir)/media-audiobookshelf.container" ]]; then
     out="$(stack_down audiobookshelf 2>&1)" || { printf '%s\n' "${out}" >&2; exit 1; }
@@ -148,7 +145,7 @@ print(json.dumps({"newRoot": {"username": os.environ["ACCOUNT"], "password": os.
   if [[ -e "$(stack_unit_dir)/media-audiobookshelf.container" ]]; then
     out="$(stack_up audiobookshelf 2>&1)" || { printf '%s\n' "${out}" >&2; exit 1; }
   fi
-  trap - EXIT
+  trap - EXIT INT
   exit 0
 fi
 

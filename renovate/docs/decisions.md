@@ -126,13 +126,13 @@ Renovates on one repository.
 says.
 
 **Why.** `renovate.json5` reads its schedule in Sydney's time and proposes
-the week's digest refresh in Monday's first six hours alone, so the run must
-fall there in either season. systemd has taken a zone in a calendar since
+the week's digest refresh on Mondays alone, so the run must fall there in
+either season, even one the host's quiet hours made late. systemd has taken a zone in a calendar since
 version 235, so the run is 04:47 in Sydney all year. `validate.sh` holds
 the time to `renovate.json5`'s timezone and digest schedule. `Persistent=`
 runs a week the VM slept through at its next boot.
 
-**Do not** move the run outside Monday's first six hours, where it never
+**Do not** move the run to another day, where it never
 proposes the week's digests. Nor write it in UTC, which moves with the
 season.
 

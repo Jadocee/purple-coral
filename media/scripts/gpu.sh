@@ -14,11 +14,12 @@
 #   nvidia  Debian's own driver, the 550 branch trixie carries, which still
 #           supports Pascal, from its non-free component: built by DKMS for
 #           each kernel and loaded at once, as the VM's first boot kept
-#           nouveau off the card. Its Vulkan driver beside it, which Ollama
-#           runs on, as it sets CUDA aside below the 570 branch on Pascal
-#           (docs/decisions.md, Ollama on the card through Vulkan). NVIDIA's
-#           container toolkit at ../tools/host-packages.txt's pin, whose
-#           nvidia-cdi-refresh writes the card's spec for Podman at each boot.
+#           nouveau off the card. Its Vulkan driver and its EGL library
+#           beside it, which Ollama runs on, as it sets CUDA aside below the
+#           570 branch on Pascal (docs/decisions.md, Ollama on the card
+#           through Vulkan). NVIDIA's container toolkit at
+#           ../tools/host-packages.txt's pin, whose nvidia-cdi-refresh writes
+#           the card's spec for Podman at each boot.
 #   intel   the GPU firmware Debian's non-free-firmware carries, for low-power
 #   amd     encoding, and the render node, /dev/dri/renderD128.
 #
@@ -45,11 +46,13 @@ esac
 
 SYS=/sys
 TOOLS="$(cd "${ROOT}/.." && pwd)/tools"
+# shellcheck source=../tools/apt-lock.sh
+source "${TOOLS}/apt-lock.sh"
 RELEASE=trixie
 SB_VAR="${SYS}/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c"
 MODULES=/proc/modules
 DKMS_KEY=/var/lib/dkms/mok.pub
-NVIDIA_PACKAGES=(nvidia-kernel-dkms nvidia-smi libcuda1 libnvcuvid1 libnvidia-encode1 nvidia-vulkan-icd nvidia-persistenced)
+NVIDIA_PACKAGES=(nvidia-kernel-dkms nvidia-smi libcuda1 libnvcuvid1 libnvidia-encode1 nvidia-vulkan-icd libegl-nvidia0 nvidia-persistenced)
 TOOLKIT=nvidia-container-toolkit-base
 CDI_SPEC=/var/run/cdi/nvidia.yaml
 RENDER=/dev/dri/renderD128
@@ -152,12 +155,13 @@ if [[ "${mode}" == check ]]; then
     fi
     systemctl is-enabled --quiet nvidia-cdi-refresh.service 2>/dev/null ||
       bad "nvidia-cdi-refresh.service is not enabled, so no boot writes the card's spec: make gpu"
-    # The toolkit puts the ICD in the spec only while the package that makes
-    # it is installed (internal/discover/graphics.go at v1.20.3).
-    if grep -q 'vulkan/icd.d/nvidia_icd' "${CDI_SPEC}" 2>/dev/null; then
-      ok "${CDI_SPEC} gives containers NVIDIA's Vulkan driver, which Ollama runs on"
+    # The toolkit puts a library in the spec only while the package that
+    # brings it is installed (internal/discover/graphics.go at v1.20.3), and
+    # Ollama's Vulkan reaches the card through this one.
+    if grep -q '/libEGL_nvidia\.so' "${CDI_SPEC}" 2>/dev/null; then
+      ok "${CDI_SPEC} gives containers the EGL library of NVIDIA's Vulkan driver, which Ollama runs on"
     else
-      bad "${CDI_SPEC} gives containers no Vulkan driver, so Ollama would answer on the CPU: make gpu"
+      bad "${CDI_SPEC} gives containers no EGL library of NVIDIA's, so Ollama would answer on the CPU: make gpu, then make ollama"
     fi
   else
     if [[ -c "${RENDER}" ]]; then
@@ -266,9 +270,16 @@ PY
 updated=0
 apt_update() {
   (( updated )) && return 0
+  wait_for_apt || exit 1
   echo "Fetching apt's package lists"
-  apt-get update -q >/dev/null || die "apt-get update failed: run it by hand to see why."
+  # A source that is away for a moment does not matter here, though the daily
+  # run counts it (tools/host-baseline.sh).
+  apt-get update -q -o APT::Update::Error-Mode=persistent >/dev/null || die "apt-get update failed, as it says above."
   updated=1
+}
+apt_install() {
+  wait_for_apt || exit 1
+  apt-get install -y -q --no-install-recommends -o DPkg::Lock::Timeout=60 "$@"
 }
 install_missing() {
   local p missing=()
@@ -276,7 +287,7 @@ install_missing() {
   (( ${#missing[@]} )) || return 0
   apt_update
   echo "Installing ${missing[*]}"
-  apt-get install -y -q --no-install-recommends "${missing[@]}"
+  apt_install "${missing[@]}"
 }
 sources_for() {
   local changed
@@ -304,8 +315,15 @@ else
     apt_update
     apt-cache show "${headers}" >/dev/null 2>&1 && need+=("${headers}")
   fi
-  install_missing "${need[@]}" ||
-    die "apt-get could not install NVIDIA's driver. A module DKMS could not build names its log above, under /var/lib/dkms."
+  since="${EPOCHSECONDS}"
+  install_missing "${need[@]}" || {
+    # Where DKMS leaves the log of a build that failed.
+    for log in /var/lib/dkms/nvidia-current/*/build/make.log; do
+      (( $(stat -c %Y "${log}" 2>/dev/null || echo 0) < since )) ||
+        die "apt-get could not install NVIDIA's driver: DKMS could not build its module, and ${log} says why."
+    done
+    die "apt-get could not install NVIDIA's driver, as it says above."
+  }
 
   if sb_on; then
     install_missing mokutil
@@ -358,7 +376,8 @@ MOK
   if [[ "$(dpkg-query -W -f='${Version}' "${TOOLKIT}" 2>/dev/null)" != "${pin}" ]] || ! installed "${TOOLKIT}"; then
     apt-cache show "${TOOLKIT}=${pin}" >/dev/null 2>&1 || { updated=0; apt_update; }
     echo "Installing ${TOOLKIT} ${pin}, ../tools/host-packages.txt's pin"
-    apt-get install -y -q --no-install-recommends --allow-change-held-packages "${TOOLKIT}=${pin}"
+    apt_install --allow-change-held-packages "${TOOLKIT}=${pin}" ||
+      die "apt-get could not install ${TOOLKIT} ${pin}, as it says above."
   fi
   apt-mark hold "${TOOLKIT}" >/dev/null
 

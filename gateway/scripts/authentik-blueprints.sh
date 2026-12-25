@@ -49,19 +49,27 @@
 # last apply of each blueprint succeeded: one that fails stops partway, and can
 # leave its status unknown rather than failed. Besides the blueprints, it holds
 # Authentik to having recorded its setup, which closes the initial-setup flow,
-# to its bootstrap blueprint being disabled and to three settings no blueprint
+# to its bootstrap blueprint being disabled and to the settings no blueprint
 # can reach, Authentik's system settings being internally managed
 # (blueprints/v1/importer.py is_model_allowed at 2026.11.1): impersonation off
 # and a reason asked for it should it be turned back on, both as the guide asks,
-# and avatars drawn from initials. Upstream's default asks Gravatar first, which
-# sends Gravatar a hash of each member's email (lib/avatars.py at 2026.11.1).
-# Those three it sets itself, outside any apply. The bootstrap blueprint
+# avatars drawn from initials, each name's score on a device free to fall far
+# below the five failures that turn it away and never to rise above 0, no footer
+# link on its pages, and permission checks off, each of which is Python the
+# server runs. Upstream's default for avatars asks Gravatar first, which sends
+# Gravatar a hash of each member's email (lib/avatars.py at 2026.11.1). Those
+# settings it sets itself, outside any apply. A permission check all the same
+# and a flow that runs a redirect stage, which may lead to a script, it names:
+# Traefik refuses the write that would make either. The bootstrap blueprint
 # disabled stops the worker applying it on its own, not Authentik's events
 # blueprint applying it on an upgrade that changes that file, and then it makes
 # a missing akadmin again. So every account that can sign in as a superuser must
-# be in gateway-admins and have a second factor too: an apply notes one that has
-# none, and make smoke fails it. akadmin is deactivated, never deleted or
-# renamed. Membership of the groups is Authentik's
+# be in gateway-admins, and with everyone in a group no invitation may name must
+# have a second factor too. No role made in Authentik is anyone's either, since
+# one can let a member reset another's password, and no token a person made is a
+# superuser's or lasts for good, since it is used with no second factor. An
+# apply notes each that is not so, and make smoke fails it. akadmin is
+# deactivated, never deleted or renamed. Membership of the groups is Authentik's
 # to keep, and is not compared. Their parents are, so one added in the UI is
 # named until it is removed there or declared.
 #
@@ -75,15 +83,15 @@
 # provider (outposts/models.py build_user_permissions). So the embedded
 # outpost's providers are detached inside that transaction first and
 # reattached by access.yaml itself: nothing outside it ever sees the outpost
-# empty, and thirty-two rebuilds become one. On a first start this waits for the worker
-# to finish its own pass over the blueprints before comparing, rather than
-# racing it.
+# empty, and a rebuild for each provider becomes one for them all. On a first
+# start this waits for the worker to finish its own pass over the blueprints
+# before comparing, rather than racing it.
 #
 #   (none)      apply the blueprints Authentik differs from
 #   --force     apply all of them whether or not it differs
 #   --check     compare only, and change nothing. What make smoke runs.
 #               Exits 1 when Authentik differs, 2 when it could not be read,
-#               3 when only a superuser with no second factor is named
+#               3 when only an account is named, by what it lacks or holds
 #   --expected  print what the blueprints declare, as JSON, without Podman.
 #               What validate.sh reads
 #
@@ -108,9 +116,9 @@ BLUEPRINT_DIR="${ROOT}/config/static/authentik/blueprints"
 READY_TIMEOUT="${READY_TIMEOUT:-3600}"
 STALL_TIMEOUT="${STALL_TIMEOUT:-600}"
 SETTLE_TIMEOUT="${SETTLE_TIMEOUT:-300}"
-# A Pi applied the three in 27 minutes on its first install, with the worker's
-# own first pass still running (docs/records.md, under the Pi's first install),
-# so an hour.
+# A Pi applied the three blueprints there then were in 27 minutes on its first
+# install, with the worker's own first pass still running (docs/records.md,
+# under the Pi's first install), so an hour.
 APPLY_TIMEOUT="${APPLY_TIMEOUT:-3600}"
 
 MODE=converge
@@ -142,7 +150,8 @@ ENV = {"GATEWAY_DOMAIN": os.environ.get("DOMAIN", ""),
        "LINKDING_OIDC_CLIENT_SECRET": os.environ.get("LINKDING_OIDC_CLIENT_SECRET", ""),
        "NAMETAG_OIDC_CLIENT_SECRET": os.environ.get("NAMETAG_OIDC_CLIENT_SECRET", ""),
        "OPENGYM_OIDC_CLIENT_SECRET": os.environ.get("OPENGYM_OIDC_CLIENT_SECRET", ""),
-       "INBOX_ZERO_OIDC_CLIENT_SECRET": os.environ.get("INBOX_ZERO_OIDC_CLIENT_SECRET", "")}
+       "INBOX_ZERO_OIDC_CLIENT_SECRET": os.environ.get("INBOX_ZERO_OIDC_CLIENT_SECRET", ""),
+       "DAWARICH_OIDC_CLIENT_SECRET": os.environ.get("DAWARICH_OIDC_CLIENT_SECRET", "")}
 ENV.update({key: os.environ.get(key, "") for key in (
     "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "APPLE_SERVICES_ID", "APPLE_TEAM_ID", "APPLE_KEY_ID",
     "APPLE_PRIVATE_KEY", "GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET", "EMAIL_SEND_FROM")})
@@ -166,6 +175,15 @@ def tagged(loader, suffix, node):
 Loader.add_multi_constructor("!", tagged)
 
 
+# A key ENV lacks would read as empty here whatever the worker holds, so what
+# it decides would look different from Authentik's, and be applied, every run.
+def given(key):
+    if key not in ENV:
+        sys.exit("a blueprint reads %s, which is not in ENV here, so what it declares cannot be judged: add it to "
+                 "ENV in this script, and to the worker's environment in stacks/identity.yaml" % key)
+    return ENV[key]
+
+
 def resolve(value, context):
     if isinstance(value, Tag):
         if value.kind == "Format":
@@ -175,16 +193,12 @@ def resolve(value, context):
             return resolve(context.get(value.value), context)
         if value.kind == "Env":
             key, default = (value.value, None) if isinstance(value.value, str) else value.value[:2]
-            return ENV.get(key) or default
+            return given(key) or default
         if value.kind == "KeyOf":
             return ("ref", value.value)
         # A choice on .env alone, made as Authentik makes it (If in
         # blueprints/v1/common.py at 2026.11.1). Any other stays a tag.
         if value.kind == "If" and isinstance(value.value[0], Tag) and value.value[0].kind == "Env":
-            key = value.value[0].value if isinstance(value.value[0].value, str) else value.value[0].value[0]
-            if key not in ENV:
-                sys.exit("an !If reads %s, which the worker is not given here, so its choice cannot be judged: "
-                         "give the worker it in stacks/identity.yaml and add it to ENV in this script" % key)
             branches = value.value[1:] if len(value.value) == 3 else [True, False]
             return resolve(branches[0] if resolve(value.value[0], context) else branches[1], context)
         if value.kind == "Find":
@@ -220,7 +234,7 @@ def resolve(value, context):
 # from .env that does not decides it, whatever another beside it would say. An
 # !If on .env is judged by the branch it takes, unless that branch asks
 # Authentik.
-def conditions_hold(conditions, name):
+def conditions_hold(conditions):
     if not conditions:
         return True
     if not isinstance(conditions, list):
@@ -228,11 +242,6 @@ def conditions_hold(conditions, name):
     known = []
     for c in conditions:
         if isinstance(c, Tag) and c.kind == "Env":
-            key = c.value if isinstance(c.value, str) else c.value[0]
-            if key not in ENV:
-                sys.exit("%s: a condition reads %s, which the worker is not given here, so whether it holds cannot "
-                         "be judged: give the worker it in stacks/identity.yaml and add it to ENV in this script"
-                         % (name, key))
             known.append(bool(resolve(c, {})))
         elif isinstance(c, Tag) and c.kind == "If" and isinstance(c.value[0], Tag) and c.value[0].kind == "Env":
             value = resolve(c, {})
@@ -257,7 +266,7 @@ def load(name):
         raw = [e for section in raw.values() for e in (section or [])]
     entries, skipped = [], set()
     for e in raw:
-        met = conditions_hold(e.get("conditions"), name)
+        met = conditions_hold(e.get("conditions"))
         entry = {"model": e.get("model"), "id": e.get("id"),
                  "state": resolve(e.get("state", "present"), context),
                  "conditions": None if met else e.get("conditions"),
@@ -539,6 +548,27 @@ def client(e, by_id, app, bound):
         "bindings": bound}
 
 
+# What a file binds to a flow: the bindings themselves, its stages in order,
+# and the policies on the flow or one of its stages, which decide whether it
+# runs. An invitation stage a policy skips is skipped for everyone, and so is
+# the second factor. A negated one by a leading !, as LIVE_PY reads it back. A
+# binding the file removes is no stage of the flow.
+def flow_parts(entries, flow, by_id):
+    bound = [e for e in entries if e["model"] == "authentik_flows.flowstagebinding" and e["state"] != "absent"
+             and e["identifiers"]["target"] == ("ref", flow["id"])]
+    named = lambda e: "%d %s" % (e["identifiers"]["order"], label(e["identifiers"]["stage"], by_id))
+    keys = {e["id"]: named(e) for e in bound if e["id"]}
+    keys[flow["id"]] = "flow"
+    gates = {}
+    for e in entries:
+        target = e["identifiers"].get("target")
+        if e["model"] == "authentik_policies.policybinding" and isinstance(target, tuple) and target[1] in keys:
+            gates.setdefault(keys[target[1]], []).append(
+                ("!" if e["attrs"].get("negate") else "") + policy(e["identifiers"].get("policy"), by_id))
+    return (bound, [named(e) for e in sorted(bound, key=lambda e: e["identifiers"]["order"])],
+            {k: sorted(v) for k, v in gates.items()})
+
+
 def declared():
     access = load("access.yaml")
     by_id = {e["id"]: e for e in access if e["id"]}
@@ -614,21 +644,7 @@ def declared():
     first = lambda model: next(e for e in enrol if e["model"] == model)
     flow, invitation = first("authentik_flows.flow"), first("authentik_stages_invitation.invitationstage")
     write = first("authentik_stages_user_write.userwritestage")
-    # A binding the file removes is no stage of the flow.
-    bound = [e for e in enrol if e["model"] == "authentik_flows.flowstagebinding" and e["state"] != "absent"]
-    stages = sorted((e["identifiers"]["order"], label(e["identifiers"]["stage"], by_id)) for e in bound)
-    # Policies on the flow or one of its stages, which decide whether it runs:
-    # an invitation stage a policy skips is skipped for everyone. A negated
-    # one by a leading !, as LIVE_PY reads it back.
-    stage_ids = {e["id"]: "%d %s" % (e["identifiers"]["order"], label(e["identifiers"]["stage"], by_id))
-                 for e in bound if e["id"]}
-    stage_ids[flow["id"]] = "flow"
-    gates = {}
-    for e in enrol:
-        target = e["identifiers"].get("target")
-        if e["model"] == "authentik_policies.policybinding" and isinstance(target, tuple) and target[1] in stage_ids:
-            gates.setdefault(stage_ids[target[1]], []).append(
-                ("!" if e["attrs"].get("negate") else "") + policy(e["identifiers"].get("policy"), by_id))
+    bound, stages, gates = flow_parts(enrol, flow, by_id)
     # The write's binding, and when its policies are judged: as the stage is
     # reached, after the invitation is taken, and never at the plan, before
     # any is. Authentik's defaults when a blueprint names neither
@@ -664,7 +680,7 @@ def declared():
         "invitation_stage": invitation["identifiers"]["name"],
         "write_stage": write["identifiers"]["name"],
         "login_stage": first("authentik_stages_user_login.userloginstage")["identifiers"]["name"],
-        "stages": ["%d %s" % s for s in stages],
+        "stages": stages,
         "without_invitation": invitation["attrs"].get("continue_flow_without_invitation", False),
         "group": label(write["attrs"].get("create_users_group"), by_id),
         "invitable": invitable,
@@ -678,7 +694,7 @@ def declared():
         "validation_policies": {e["identifiers"]["name"]: sorted(policy(p, by_id)
                                                                  for p in e["attrs"].get("validation_policies") or [])
                                 for e in enrol if e["model"] == "authentik_stages_prompt.promptstage"},
-        "gates": {k: sorted(v) for k, v in gates.items()}}
+        "gates": gates}
 
     # Each sign-in provider: on while its entry's conditions hold with this
     # .env, and then as the entry resolves, its credentials by hash.
@@ -700,8 +716,18 @@ def declared():
             "mappings": sorted("%s sha256:%s" % (src_ids[m[1]]["identifiers"]["name"],
                                                  sha256(src_ids[m[1]]["attrs"].get("expression")))
                                for m in attrs.get("user_property_mappings") or [])} if entry else {"on": False}
+    # The flow all three sign a member in by, declared whether or not one is on.
+    flow = next(e for e in src if e["model"] == "authentik_flows.flow")
+    _, stages, gates = flow_parts(src, flow, src_ids)
+    state["source_sign_in"] = {
+        "slug": flow["identifiers"]["slug"], "designation": flow["attrs"].get("designation"),
+        "authentication": flow["attrs"].get("authentication"), "stages": stages, "gates": gates}
 
     require = load("require-mfa.yaml")
+    for e in require:
+        if e["model"].startswith("authentik_stages_") and (e["state"] != "present" or e["conditions"]):
+            sys.exit("require-mfa.yaml: the %s entry %s has a state or conditions, so an apply may leave Authentik as it "
+                     "is: the second factor is always applied" % (e["model"], e["id"] or e["identifiers"]))
     mfa = next(e for e in require
                if e["model"] == "authentik_stages_authenticator_validate.authenticatorvalidatestage"
                and e["identifiers"].get("name") == "default-authentication-mfa-validation")
@@ -805,27 +831,35 @@ def declared():
     state["recovery"] = {"slug": flow["identifiers"]["slug"], "on": flow["state"] == "present",
                          "parts": sorted(e["identifiers"]["name"] for e in recovery
                                          if str(e["identifiers"].get("name", "")).startswith(PARTS))}
-    if state["recovery"]["on"]:
-        def stage_of(model):
-            return next(e for e in recovery if e["model"] == model and e["id"])
-        email, mfa, ident = (stage_of("authentik_stages_email.emailstage"),
-                             stage_of("authentik_stages_authenticator_validate.authenticatorvalidatestage"),
-                             stage_of("authentik_stages_identification.identificationstage"))
-        state["recovery"].update({
-            "designation": flow["attrs"].get("designation"), "authentication": flow["attrs"].get("authentication"),
-            "title": flow["attrs"].get("title"),
-            "stages": ["%d %s" % b for b in sorted(
-                (e["identifiers"]["order"], label(e["identifiers"]["stage"], rids)) for e in recovery
-                if e["model"] == "authentik_flows.flowstagebinding")],
-            "email": {k: email["attrs"].get(k) for k in RECOVERY_EMAIL},
-            "mfa": {"not_configured_action": mfa["attrs"].get("not_configured_action"),
-                    "last_auth_threshold": mfa["attrs"].get("last_auth_threshold"),
-                    "device_classes": sorted(mfa["attrs"].get("device_classes") or [])},
-            "identification": {k: ident["attrs"].get(k) for k in ("pretend_user_exists", "show_matched_user")},
-            "validation_policies": sorted(policy(v, rids) for e in recovery
-                                          if e["model"] == "authentik_stages_prompt.promptstage"
-                                          for v in e["attrs"].get("validation_policies") or []),
-            "creation": stage_of("authentik_stages_user_write.userwritestage")["attrs"].get("user_creation_mode")})
+    # While it is off its conditions skip its parts, so it is read once more as
+    # if on, for make validate to judge before it is turned on.
+    if not state["recovery"]["on"]:
+        ENV["EMAIL_SEND_FROM"] = "on"
+        recovery = load("recovery.yaml")
+        ENV["EMAIL_SEND_FROM"] = ""
+        rids = {e["id"]: e for e in recovery if e["id"]}
+        flow = rids["flow"]
+    def stage_of(model):
+        return next(e for e in recovery if e["model"] == model and e["id"])
+
+    email, mfa, ident = (stage_of("authentik_stages_email.emailstage"),
+                         stage_of("authentik_stages_authenticator_validate.authenticatorvalidatestage"),
+                         stage_of("authentik_stages_identification.identificationstage"))
+    state["recovery"].update({
+        "designation": flow["attrs"].get("designation"), "authentication": flow["attrs"].get("authentication"),
+        "title": flow["attrs"].get("title"),
+        "stages": ["%d %s" % b for b in sorted(
+            (e["identifiers"]["order"], label(e["identifiers"]["stage"], rids)) for e in recovery
+            if e["model"] == "authentik_flows.flowstagebinding")],
+        "email": {k: email["attrs"].get(k) for k in RECOVERY_EMAIL},
+        "mfa": {"not_configured_action": mfa["attrs"].get("not_configured_action"),
+                "last_auth_threshold": mfa["attrs"].get("last_auth_threshold"),
+                "device_classes": sorted(mfa["attrs"].get("device_classes") or [])},
+        "identification": {k: ident["attrs"].get(k) for k in ("pretend_user_exists", "show_matched_user")},
+        "validation_policies": sorted(policy(v, rids) for e in recovery
+                                      if e["model"] == "authentik_stages_prompt.promptstage"
+                                      for v in e["attrs"].get("validation_policies") or []),
+        "creation": stage_of("authentik_stages_user_write.userwritestage")["attrs"].get("user_creation_mode")})
     # The password policy's check against breached passwords.
     pw = next((e for e in files["enrollment.yaml"] if e["model"] == "authentik_policies_password.passwordpolicy"),
               None)
@@ -849,7 +883,12 @@ def declared():
             rules[target[1]]["actions"].append(aids[matcher[1]]["attrs"]["action"])
     state["alerts"] = {r["name"]: dict(r, actions=sorted(r["actions"])) for r in rules.values()}
     # Set outside any apply, since no blueprint can reach the system settings.
-    state["settings"] = {"impersonation": False, "impersonation_require_reason": True, "avatars": "initials"}
+    # The limits on a name's score at one address let every failure count:
+    # below, a guesser would otherwise reach the floor and guess on, and
+    # above, a sign-in would leave a score for failures to use up.
+    state["settings"] = {"impersonation": False, "impersonation_require_reason": True, "avatars": "initials",
+                         "reputation_lower_limit": -1000, "reputation_upper_limit": 0, "footer_links": [],
+                         "rbac_custom_permissions": False}
     return state
 
 
@@ -881,14 +920,36 @@ def gate_drift(where, want, have, out, label):
             out.append((label, "the code of %s, which decides whether %s runs, is not what is declared" % (name, what)))
 
 
+# A superuser outside gateway-admins, once access.yaml has made that group,
+# which compare() names whatever else it lacks.
+def outside(account, have):
+    return account["superuser"] and "gateway-admins" not in account["groups"] and "gateway-admins" in have["groups"]
+
+
 def unsecured(have):
-    """What an install leaves until its first sign-in: a superuser that has
-    no second factor enrolled, akadmin as the bootstrap makes it. Only a
-    person puts it right, and no blueprint declares it."""
-    return ["%s can sign in as a superuser and has no second factor enrolled, so whoever signs in first with its "
-            "password enrols one: sign in as it and enrol, or deactivate it" % su["username"]
-            for su in have["superusers"]
-            if (su["gateway_admin"] or "gateway-admins" not in have["groups"]) and not su["device"]]
+    """What only a person puts right, and no blueprint declares: an account
+    that reaches past a member's own with no second factor enrolled, akadmin as
+    an install leaves it until its first sign-in, one that holds a role, and a
+    token that gives a superuser's rights or never ends."""
+    out = []
+    for a in have["accounts"]:
+        if a["signs_in"] and not a["device"] and not outside(a, have):
+            out.append("%s can sign in as %s and has no second factor enrolled, so whoever signs in first with its "
+                       "password enrols one: sign in as it and enrol, or deactivate it"
+                       % (a["username"], "a superuser" if a["superuser"]
+                          else "a member of " + " and ".join(a["groups"])))
+    for role, holders in have["roles"]:
+        out.append("the role %s gives permissions in Authentik to %s, and nothing here gives anyone one: a role can "
+                   "let a member reset another's password. Take it from them, or from the group that gives it to them, under Directory"
+                   % (json.dumps(role), ", ".join(holders)))
+    for t in have["tokens"]:
+        wrong = ["gives a superuser's rights over Authentik"] * t["superuser"] + ["never expires"] * t["lasts"]
+        if wrong:
+            out.append("%s's token %s %s, and whoever holds it needs no second factor: delete it under Directory, "
+                       "Tokens and App passwords, and make any still needed %swith an expiry"
+                       % (t["username"], json.dumps(t["identifier"]), " and ".join(wrong),
+                          "for an account that is no superuser, " if t["superuser"] else ""))
+    return out
 
 
 def compare(want, have, check=False):
@@ -920,7 +981,7 @@ def compare(want, have, check=False):
             out.append(("-", "Authentik has not finished its setup and akadmin has no password, so %s/ offers "
                              "anyone who opens it, any lan-only client, akadmin's password and a superuser's "
                              "session. Set AUTHENTIK_BOOTSTRAP_PASSWORD in .env, then: sudo ../tools/stack.sh . "
-                             "restart authentik-worker, whose start records the setup, and then sudo "
+                             "up authentik-worker, whose start records the setup, and then sudo "
                              "../tools/stack.sh . exec authentik-worker ak create_recovery_key 15 akadmin, to set "
                              "akadmin's password from the link it prints" % auth))
         else:
@@ -943,12 +1004,12 @@ def compare(want, have, check=False):
     # holds the password enrols the first. That is a superuser outside
     # gateway-admins, which nothing here makes, whatever its name. Until
     # access.yaml has made that group, with akadmin in it, nobody is in it.
-    for su in have["superusers"]:
-        if not su["gateway_admin"] and "gateway-admins" in have["groups"]:
+    for a in have["accounts"]:
+        if outside(a, have):
             out.append(("-", "%s can sign in as a superuser and is not in gateway-admins, as an akadmin Authentik's "
                              "bootstrap blueprint made again would be: if it is not meant, deactivate it under "
                              "Directory, Users, never delete or rename it. If it is, add it to gateway-admins"
-                        % su["username"]))
+                        % a["username"]))
     if check:
         out.extend(("account", line) for line in unsecured(have))
     for names in have.get("same_name") or []:
@@ -1135,6 +1196,17 @@ def compare(want, have, check=False):
         if slug != "github" and not hs["keys"]:
             out.append(("sources.yaml", "Authentik holds no signing keys of %s's, so it can check no answer of "
                                         "theirs: an apply fetches them" % names[slug]))
+    # The flow they all sign a member in by, its second factor before its
+    # session, compared with every provider off as well: one switched on later
+    # signs in by whatever stands there.
+    ws, hs = want["source_sign_in"], have.get("source_sign_in")
+    if not hs:
+        out.append(("sources.yaml", "there is no %s flow, by which a member signs in with a provider" % ws["slug"]))
+    else:
+        for key in ("designation", "authentication", "stages"):
+            if hs[key] != ws[key]:
+                out.append(("sources.yaml", "%s's %s is %s, not %s" % (ws["slug"], key, hs[key], ws[key])))
+        gate_drift(ws["slug"], ws["gates"], hs["gates"], out, "sources.yaml")
     buttons = sorted(slug for slug, ws in want["sources"].items() if ws["on"])
     if have.get("source_buttons", []) != buttons:
         offered = lambda slugs: (", ".join(names.get(s, s) for s in slugs[:-1]) + " and " + names.get(slugs[-1], slugs[-1])
@@ -1352,7 +1424,7 @@ def compare(want, have, check=False):
                 name, ", ".join(ha["transports"]) or "nothing", ", ".join(wa["transports"]))))
         if ha["severity"] != wa["severity"]:
             out.append(("alerts.yaml", "%s says %s, not %s" % (name, ha["severity"], wa["severity"])))
-    # Three settings of Authentik's own, which this script sets itself.
+    # Settings of Authentik's own, which this script sets itself.
     hs = have.get("settings") or {}
     if hs.get("impersonation") != want["settings"]["impersonation"]:
         out.append(("settings", "Authentik %s an administrator act as any other account, impersonation under "
@@ -1363,6 +1435,29 @@ def compare(want, have, check=False):
     if hs.get("avatars") != want["settings"]["avatars"]:
         out.append(("settings", "Authentik draws avatars by %s, not by %s alone, under System, Settings"
                     % (hs.get("avatars"), want["settings"]["avatars"])))
+    limits = [(hs.get(k), want["settings"][k]) for k in ("reputation_lower_limit", "reputation_upper_limit")]
+    if any(h != w for h, w in limits):
+        out.append(("settings", "Authentik keeps a name's score on a device between %s and %s, not %s and %s, so a "
+                                "device may guess on past the failures that turn it away"
+                    % (limits[0][0], limits[1][0], limits[0][1], limits[1][1])))
+    if hs.get("footer_links") != want["settings"]["footer_links"]:
+        out.append(("settings", "Authentik's pages carry a footer link, under System, Settings, which runs a script "
+                                "for whoever follows it if its address is one: %s" % json.dumps(hs.get("footer_links"))))
+    if hs.get("rbac_custom_permissions") != want["settings"]["rbac_custom_permissions"]:
+        out.append(("settings", "Authentik lets permission checks decide who reaches its API, each of them Python its "
+                                "server runs (the flag rbac_custom_permissions, under System, Settings)"))
+    # What Traefik refuses a write to and nothing here makes, so one that
+    # stands was made around it. Only a person can say whose session did.
+    for name in have["permission_checks"]:
+        out.append(("-", "Authentik holds the permission check %s, Python its server runs once permission checks are "
+                         "on, and nothing here makes one: whoever did held an administrator's session. Delete every "
+                         "one with: sudo ../tools/stack.sh . exec authentik-worker ak shell -c 'from "
+                         "authentik.rbac.models import PermissionCheck as P; P.objects.all().delete()'"
+                    % json.dumps(name)))
+    for flow, binding in sorted(have["redirects"]):
+        out.append(("-", "the flow %s runs the redirect stage %s, which sends whoever reaches it to any address, a "
+                         "script's among them, and nothing here makes one: delete that binding in Authentik, under "
+                         "Flows and Stages, Flows" % (flow, json.dumps(binding))))
     return out
 
 
@@ -1390,7 +1485,7 @@ from authentik.admin.models import SystemSettings
 from authentik.blueprints.models import BlueprintInstance
 from authentik.brands.utils import get_brand_for_request
 from authentik.core.apps import Setup
-from authentik.core.models import Application, Group, User
+from authentik.core.models import Application, Group, Token, TokenIntents, User, UserSourceConnection
 from authentik.stages.authenticator import devices_for_user
 from authentik.crypto.models import CertificateKeyPair
 from authentik.events.models import NotificationRule
@@ -1404,6 +1499,8 @@ from authentik.policies.password.models import PasswordPolicy
 from authentik.policies.reputation.models import ReputationPolicy
 from authentik.providers.oauth2.models import OAuth2Provider, ScopeMapping
 from authentik.providers.proxy.models import ProxyProvider
+from authentik.rbac.apps import EnableCustomPermissions
+from authentik.rbac.models import PermissionCheck, Role
 from authentik.sources.oauth.models import OAuthSource
 from authentik.stages.authenticator_validate.models import AuthenticatorValidateStage
 from authentik.stages.authenticator_totp.models import AuthenticatorTOTPStage
@@ -1412,6 +1509,7 @@ from authentik.stages.email.models import EmailStage
 from authentik.stages.identification.models import IdentificationStage
 from authentik.stages.invitation.models import InvitationStage
 from authentik.stages.prompt.models import Prompt, PromptStage
+from authentik.stages.redirect.models import RedirectStage
 from authentik.stages.user_login.models import UserLoginStage
 from authentik.stages.user_write.models import UserWriteStage
 from authentik.tasks.models import Task
@@ -1507,14 +1605,40 @@ state["inactive"] = sorted(User.objects.filter(is_active=False).values_list("use
 state["setup"] = bool(Setup.get())
 state["akadmin"] = "usable" if akadmin and akadmin.has_usable_password() else ("unusable" if akadmin else None)
 state["bootstrap"] = {"enabled": BlueprintInstance.objects.filter(path="system/bootstrap.yaml", enabled=True).exists()}
-# Every account that can sign in as a superuser, through any group it inherits,
-# and whether it has a second factor. A password is a device since 2026.11.0,
-# but not one devices_for_user yields (stages/authenticator/__init__.py
-# device_classes at 2026.11.1).
-state["superusers"] = sorted(
-    ({"username": u.username, "gateway_admin": u.all_groups().filter(name="gateway-admins").exists(),
+# The groups no invitation may name, each with every group beneath it, whose
+# members hold what it gives.
+ABOVE = ["gateway-admins", "jellyfin-admins", "personal"]
+above = set(Group.objects.filter(Q(is_superuser=True) | Q(name__in=ABOVE)).with_descendants()
+            .values_list("pk", flat=True))
+# Every account in one of them, whether it can sign in, by a password or a
+# provider linked to it, and whether it has a second factor. A password is a
+# device since 2026.11.0, but not one devices_for_user yields
+# (stages/authenticator/__init__.py device_classes at 2026.11.1).
+state["accounts"] = sorted(
+    ({"username": u.username, "superuser": u.is_superuser,
+      "groups": sorted(u.all_groups().filter(name__in=ABOVE).values_list("name", flat=True)),
+      "signs_in": u.has_usable_password() or UserSourceConnection.objects.filter(user=u).exists(),
       "device": next(devices_for_user(u), None) is not None}
-     for u in User.objects.filter(is_active=True) if u.is_superuser), key=lambda su: su["username"])
+     for u in User.objects.filter(is_active=True, groups__in=above).distinct()), key=lambda a: a["username"])
+# Each role with a permission, and who holds it, by themselves or through a
+# group. A superuser gains nothing by one. Authentik makes a role for one
+# account or group alone, an outpost's among them, and marks it so
+# (core/models.py at 2026.11.1).
+state["roles"] = []
+for role in Role.objects.exclude(managed__startswith="ak-managed-role--").filter(
+        Q(rolemodelpermission__isnull=False) | Q(roleobjectpermission__isnull=False)).distinct().order_by("name"):
+    holders = sorted(u.username for u in User.objects.filter(is_active=True).filter(
+        Q(roles=role) | Q(groups__in=Group.objects.filter(roles=role).with_descendants())).distinct()
+        if not u.is_superuser)
+    if holders:
+        state["roles"].append((role.name, holders))
+# Every API token and app password a person made, never its key. Authentik marks
+# its own, an outpost's, as managed.
+state["tokens"] = [
+    {"identifier": t.identifier, "username": t.user.username, "superuser": t.user.is_superuser, "lasts": not t.expiring}
+    for t in Token.objects.filter(intent__in=[TokenIntents.INTENT_API, TokenIntents.INTENT_APP_PASSWORD],
+                                  managed__isnull=True, user__is_active=True)
+    .select_related("user").order_by("identifier")]
 # Usernames Jellyfin would take for one account: it compares them upper-cased.
 same = {}
 for name in User.objects.values_list("username", flat=True):
@@ -1564,12 +1688,9 @@ if flow:
                                 for p in PromptStage.objects.filter(pk__in=pks)},
         "gates": gates(flow)}
 # Each group marked for invitations, and whether the invitation policy
-# refuses it all the same: it, or a group above it, is personal,
-# gateway-admins, jellyfin-admins or a superuser group.
-refused = set(Group.objects.filter(Q(is_superuser=True) | Q(name__in=["gateway-admins", "jellyfin-admins",
-                                                                      "personal"]))
-              .with_descendants().values_list("pk", flat=True))
-state["invitable"] = {g.name: g.pk in refused for g in Group.objects.filter(attributes__gateway_invitable=True)}
+# refuses it all the same: it, or a group above it, is one no invitation may
+# name.
+state["invitable"] = {g.name: g.pk in above for g in Group.objects.filter(attributes__gateway_invitable=True)}
 # Every provider that admits a token another source or provider signed.
 state["federated"] = sorted(p.name for p in OAuth2Provider.objects.all()
                             if p.jwt_federation_sources.exists() or p.jwt_federation_providers.exists())
@@ -1585,6 +1706,12 @@ for source in OAuthSource.objects.filter(slug__in=["apple", "github", "google"])
         "mappings": sorted("%s sha256:%s" % (m.name, sha256(m.expression))
                            for m in source.user_property_mappings.all().select_subclasses()),
         "keys": len((source.oidc_jwks or {}).get("keys") or [])}
+flow = Flow.objects.filter(slug="household-source-authentication").first()
+state["source_sign_in"] = {
+    "designation": flow.designation, "authentication": flow.authentication,
+    "stages": ["%d %s" % (b.order, b.stage.name) for b in
+               FlowStageBinding.objects.filter(target=flow).order_by("order").select_related("stage")],
+    "gates": gates(flow)} if flow else None
 page = IdentificationStage.objects.filter(name="default-authentication-identification").first()
 state["source_buttons"] = sorted(s.slug for s in page.sources.all()) if page else []
 mfa = AuthenticatorValidateStage.objects.filter(name=MFA_STAGE).first()
@@ -1674,7 +1801,14 @@ state["alerts"] = {
 system = SystemSettings.objects.get(pk=True)
 state["settings"] = {"impersonation": system.impersonation,
                      "impersonation_require_reason": system.impersonation_require_reason,
-                     "avatars": system.avatars}
+                     "avatars": system.avatars,
+                     "reputation_lower_limit": system.reputation_lower_limit,
+                     "reputation_upper_limit": system.reputation_upper_limit,
+                     "footer_links": system.footer_links,
+                     "rbac_custom_permissions": EnableCustomPermissions.get(system)}
+state["permission_checks"] = sorted(PermissionCheck.objects.values_list("name", flat=True))
+state["redirects"] = [(b.target.slug, "%d %s" % (b.order, b.stage.name)) for b in FlowStageBinding.objects.filter(
+    stage__in=RedirectStage.objects.values("pk")).select_related("target", "stage")]
 print("STATE=" + json.dumps(state))
 PY
 )"
@@ -1768,18 +1902,25 @@ print("DISABLED=%d" % BlueprintInstance.objects.filter(path="system/bootstrap.ya
 PY
 )"
 
-# The three settings no blueprint can reach, as declared() gives them in
-# SETTINGS, saved as Authentik's own settings page saves them.
+# The settings no blueprint can reach, as declared() gives them in SETTINGS,
+# saved as Authentik's own settings page saves them.
 SETTINGS_PY="$(cat <<'PY'
 import json, os
 from authentik.admin.models import SystemSettings
+from authentik.rbac.apps import EnableCustomPermissions
 system = SystemSettings.objects.get(pk=True)
 want = json.loads(os.environ["SETTINGS"])
+# One of Authentik's flags, a JSON object: set by its own key, so that every
+# other flag stays as it is.
+checks = want.pop("rbac_custom_permissions")
 changed = sorted(k for k, v in want.items() if getattr(system, k) != v)
 for k in changed:
     setattr(system, k, want[k])
 if changed:
     system.save(update_fields=changed)
+if EnableCustomPermissions.get(system) != checks:
+    EnableCustomPermissions.set(checks, system)
+    changed.append("rbac_custom_permissions")
 print("SETTINGS=%s" % (",".join(changed) or "none"))
 PY
 )"
@@ -1833,11 +1974,12 @@ if [[ ${MODE} == check ]]; then
   awk -F'\t' '$1 != "account"' <<<"${drift}" | cut -f2-
   awk -F'\t' '$1 == "account" { print "account: " $2 }' <<<"${drift}"
   awk -F'\t' '$1 != "account" { found = 1 } END { exit found ? 1 : 3 }' <<<"${drift}"
+  exit $?
 fi
 
 # The embedded outpost and the signing key are created as Authentik starts,
 # after its migrations, and access.yaml names both. How long that takes is the
-# hardware's business: a first start runs some 780 migrations, about two
+# hardware's business: a first start runs some 800 migrations, about two
 # minutes on a desktop and several times that on a Pi 4. So this waits while
 # Authentik's containers run and it makes progress, says how far it has got,
 # and stops at the first sign it will not arrive: a container gone, exited or
@@ -2051,7 +2193,7 @@ if [[ ${settings} -eq 1 ]]; then
     echo "    could not change Authentik's settings: $(unread)" >&2
     exit 1
   fi
-  [[ "${set_now}" == none ]] || echo "      set Authentik's ${set_now//,/ and }"
+  [[ "${set_now}" == none ]] || echo "      set Authentik's ${set_now//,/, }"
 fi
 
 # Refused means rolled back whole. A deadlock with a task the worker happened

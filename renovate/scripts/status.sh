@@ -140,7 +140,7 @@ code="$(ask 'issues?state=open&per_page=100' issues.json)"
 
 # Renovate's branches, its base and its dashboard's title as renovate.json5,
 # at the checkout's root, sets them. Renovate's defaults where it sets none.
-if ! answer="$(NOW="${now}" python3 -I - "${ROOT}/../renovate.json5" "${work}/pulls.json" "${work}/issues.json" \
+if ! answer="$(NOW="${now}" REPO="${RENOVATE_REPOSITORY}" python3 -I - "${ROOT}/../renovate.json5" "${work}/pulls.json" "${work}/issues.json" \
                  2>"${work}/read.err" <<'PY'
 import json, os, re, sys
 
@@ -161,7 +161,10 @@ title = board.group(1) if board else "Dependency Dashboard"
 
 pulls = json.load(open(sys.argv[2], encoding="utf-8"))
 issues = json.load(open(sys.argv[3], encoding="utf-8"))
+# On a branch of this repository, never a fork's of the same name.
+repo = os.environ["REPO"].lower()
 mine = [p for p in pulls if isinstance(p, dict)
+        and str(((p.get("head") or {}).get("repo") or {}).get("full_name", "")).lower() == repo
         and str((p.get("head") or {}).get("ref", "")).startswith(prefix)
         and (base is None or (p.get("base") or {}).get("ref") == base)]
 labels = lambda p: {str(l.get("name")) for l in p.get("labels") or [] if isinstance(l, dict)}

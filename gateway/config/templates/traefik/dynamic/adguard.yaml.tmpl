@@ -1,4 +1,4 @@
-# AdGuard's routes beside the one its labels give it (stacks/dns.yaml).
+# AdGuard's routes.
 #
 # Its setup wizard is refused to everyone: scripts/adguard-setup.sh completes
 # it from the host, at AdGuard's own address on gw_dns, and while it is open
@@ -15,10 +15,23 @@
 # router leaves to AdGuard's.
 #
 # Both below recovery-refused's 500, which refuses the VMs dns.<domain>
-# whatever the path, and above AdGuard's label router, whose priority is the
+# whatever the path, and above AdGuard's own router, whose priority is the
 # length of its rule.
 http:
   routers:
+    adguard:
+      rule: 'Host(`dns.${DOMAIN}`)'
+      entryPoints:
+        - websecure
+      service: adguard-own
+      middlewares:
+        - chain-recovery
+      tls:
+        certResolver: letsencrypt
+        domains:
+          - main: '${DOMAIN}'
+            sans:
+              - '*.${DOMAIN}'
     adguard-install-refused:
       rule: 'Host(`dns.${DOMAIN}`) && PathPrefix(`/control/install`)'
       entryPoints:
@@ -72,4 +85,4 @@ http:
     adguard-own:
       loadBalancer:
         servers:
-          - url: 'http://172.28.0.12:3000'
+          - url: 'http://adguardhome:3000'

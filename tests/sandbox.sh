@@ -48,6 +48,10 @@
 #     --steps LIST                          these setup steps, comma separated,
 #                                           in place of packages, preflight,
 #                                           validate, host and firewall
+#     --install                             each box's .env as its install
+#                                           leaves it before validate, from
+#                                           tests/install-env.sh, over the
+#                                           fixture's
 #     --lan, --images, --env FILE           a box made as up makes it, isolated
 #                                           without --lan
 #     --keep                                keep every box
@@ -79,12 +83,16 @@
 # Run it as root: a box is a privileged container, as Podman in a box needs.
 set -uo pipefail
 
-ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+# shellcheck source=tests/lib.sh
+source "$(dirname "$0")/lib.sh"
 SELF="${ROOT}/tests/sandbox.sh"
 SANDBOX="${ROOT}/tests/sandbox"
 IMAGE=localhost/estate-sandbox:trixie
 SNAPSHOTS=localhost/estate-sandbox-snapshot
-LAN=estate-sb-lan
+# ESTATE_SB names another set of boxes, so that two checkouts keep theirs apart.
+PREFIX="${ESTATE_SB:-estate-sb}"
+[[ "${PREFIX}" =~ ^[a-z][a-z0-9-]{0,30}$ ]] || { echo "ESTATE_SB is ${PREFIX}: small letters, digits and hyphens." >&2; exit 2; }
+LAN="${PREFIX}-lan"
 OPERATOR=estate
 CHECKOUT=/opt/selfhost
 
@@ -108,7 +116,7 @@ address() {
   esac
 }
 
-box() { echo "estate-sb-$1"; }
+box() { echo "${PREFIX}-$1"; }
 
 # The LAN interface's name, as the host's .env gives LAN_IF: its fixture's,
 # or the last of the files given to set over it.
@@ -127,9 +135,9 @@ lan_if() {
 # own overlay, so root's, each login's under /home, and a rootless host's
 # account's, are volumes.
 volumes() {
-  echo "estate-sb-$1-containers:/var/lib/containers"
-  echo "estate-sb-$1-home:/home"
-  case "$1" in apps | personal | renovate) echo "estate-sb-$1-account:/var/lib/selfhost-$1" ;; esac
+  echo "${PREFIX}-$1-containers:/var/lib/containers"
+  echo "${PREFIX}-$1-home:/home"
+  case "$1" in apps | personal | renovate) echo "${PREFIX}-$1-account:/var/lib/selfhost-$1" ;; esac
 }
 
 running() { [[ "$(podman container inspect -f '{{.State.Running}}' "$1" 2>/dev/null)" == true ]]; }
@@ -141,7 +149,7 @@ image_label() { podman image inspect -f "{{index .Labels \"$2\"}}" "$1" 2>/dev/n
 source_id() {
   { cat "${SANDBOX}/Containerfile" "${SANDBOX}/init.sh" "${SANDBOX}/boot.sh" \
       "${SANDBOX}/estate-sandbox.service" "${ROOT}/tools/host-packages.txt" "${ROOT}/tools/host-packages.sh" \
-      "${ROOT}/tools/go/Containerfile"
+      "${ROOT}/tools/apt-lock.sh" "${ROOT}/tools/go/Containerfile"
     shellcheck_pin; } |
     sha256sum | cut -c1-16
 }
@@ -257,18 +265,6 @@ start_box() {
   return 0
 }
 
-# Each KEY= line of a file set over an .env's, as tests/validate.sh sets
-# gateway-failover.env over the gateway's fixture.
-overlay_env() {
-  local target="$1" line key
-  while IFS= read -r line || [[ -n "${line}" ]]; do
-    [[ "${line}" =~ ^([A-Za-z_][A-Za-z0-9_]*)= ]] || continue
-    key="${BASH_REMATCH[1]}"
-    sed -i "/^${key}=/d" "${target}"
-    printf '%s\n' "${line}" >>"${target}"
-  done <"$2"
-}
-
 # The box's .env: the fixture's, or the box's own when it has one, with each
 # file given set over it. It goes in through stdin, never an argument.
 write_env() {
@@ -302,11 +298,9 @@ cmd_build() {
     shift
   done
   old="$(podman image inspect -f '{{.Id}}' "${IMAGE}" 2>/dev/null)"
-  packages="$(awk '$1 == "debian" { print $2 }' "${ROOT}/tools/host-packages.txt" | sort -u | paste -sd ' ')"
-  backports="$(awk '$1 == "backports" { print $2 }' "${ROOT}/tools/host-packages.txt" | sort -u | paste -sd ' ')"
-  gopkgs="$(awk '$1 == "go" { for (i = 5; i <= NF; i++) if ($i ~ /^mod=/) {
-      print substr($i, 5) "/cmd/" $2 "@" substr($3, 2)
-      if ($2 == "age") print substr($i, 5) "/cmd/age-keygen@" substr($3, 2) } }' \
+  packages="$(awk '$1 == "debian" { print $2 $3 }' "${ROOT}/tools/host-packages.txt" | sort -u | paste -sd ' ')"
+  backports="$(awk '$1 == "backports" { print $2 $3 }' "${ROOT}/tools/host-packages.txt" | sort -u | paste -sd ' ')"
+  gopkgs="$(awk '$1 == "go" { for (i = 5; i <= NF; i++) if ($i ~ /^mod=/) print substr($i, 5) "/cmd/" $2 "@" substr($3, 2) }' \
     "${ROOT}/tools/host-packages.txt" | sort -u | paste -sd ' ')"
   scpin="$(shellcheck_pin)"
   [[ "${scpin}" =~ ^[0-9][0-9.]*$ ]] ||
@@ -612,7 +606,7 @@ cmd_rm() {
 # are pulled here, into the store the box reads, as tests/validate.sh --pull
 # pulls them on CI's runner.
 cmd_check() {
-  local runs=() opts=() mounts=() n=0 name=estate-sb-check vol=estate-sb-check-containers cfg images image rc
+  local runs=() opts=() mounts=() n=0 name="${PREFIX}-check-$$" vol="${PREFIX}-check-$$-containers" common cfg images image rc
   local sc=0 est=0 val=0 vruns=() r
   while (($#)); do
     case "$1" in
@@ -635,8 +629,13 @@ cmd_check() {
   done
   ((${#runs[@]})) || sc=1 est=1 val=1
   podman image exists "${IMAGE}" || die "No box image yet: tests/sandbox.sh build"
-  podman rm -f "${name}" >/dev/null 2>&1
-  podman volume rm -f "${vol}" >/dev/null 2>&1
+  # Named for this run, so two go side by side, and gone however it ends.
+  # shellcheck disable=SC2064  # both names as they are now
+  trap "podman rm -f -t 10 '${name}' >/dev/null 2>&1; podman volume rm -f '${vol}' >/dev/null 2>&1" EXIT
+  trap 'exit 130' INT TERM
+  # A linked worktree's git directory is elsewhere.
+  common="$(cd "${ROOT}" && realpath -- "$(git rev-parse --git-common-dir)")"
+  [[ "${common}" == "${ROOT}"/* ]] || mounts+=(-v "${common}:${common}:ro")
   podman create -q --name "${name}" --hostname check --privileged --systemd=always --network none \
     -v "${vol}:/var/lib/containers" -v "$(graphroot):/var/lib/estate-sandbox/images:ro" \
     -v "${ROOT}:/tree:ro" "${mounts[@]}" "${IMAGE}" >/dev/null || die "Could not make ${name}."
@@ -669,10 +668,6 @@ cmd_check() {
     if [[ "${est}" == 1 ]]; then echo "== tools/estate.py check"; python3 tools/estate.py check || status=1; fi
     if [[ "${val}" == 1 ]]; then echo "== tests/validate.sh --strict"; tests/validate.sh --strict "$@" || status=1; fi
     exit "${status}"' check "${sc}" "${est}" "${val}" "${opts[@]}" "${vruns[@]}"
-  rc=$?
-  podman rm -f -t 10 "${name}" >/dev/null 2>&1
-  podman volume rm -f "${vol}" >/dev/null 2>&1
-  return "${rc}"
 }
 
 # What a step asks, answered as the operator would: the standby's firewall
@@ -773,10 +768,11 @@ fresh_run() {
 
 cmd_fresh() {
   local hosts=() steps=(packages preflight validate host firewall) up=(--isolated) keep=0 logs="" host s noipv6
-  local passed=0 failed=0 count before keys
+  local passed=0 failed=0 count before keys install=0 own
   while (($#)); do
     case "$1" in
       --steps) [[ -n "${2:-}" ]] || die "--steps needs a list."; IFS=, read -r -a steps <<<"$2"; shift ;;
+      --install) install=1 ;;
       --lan) up=("${up[@]/--isolated/}") ;;
       --images) up+=(--images) ;;
       --env) [[ -f "${2:-}" ]] || die "--env needs a file."; up+=(--env "$(realpath "$2")"); shift ;;
@@ -801,21 +797,27 @@ cmd_fresh() {
     mkdir -p "${logs}" || die "Could not make ${logs}."
   fi
   echo "Each step's output is in ${logs}."
-  # A key for the box's account, set over each fixture's ADMIN_SSH_KEYS and
-  # under any --env, so the host step applies SSH's policy, as it does only
-  # once an account that can sudo holds a key.
+  # A key for the box's account, set over the ADMIN_SSH_KEYS each box starts
+  # with and under any --env, so the host step applies SSH's policy, as it does
+  # only once an account that can sudo holds a key.
   keys="$(mktemp -d "${TMPDIR:-/tmp}/estate-sb-key.XXXXXX")" || die "Could not make a directory for the box's key."
   # shellcheck disable=SC2064  # the path is known now, and the local is gone at exit
   trap "rm -rf -- '${keys:?}'" EXIT
   ssh-keygen -q -t ed25519 -N '' -C estate-sandbox -f "${keys}/id" || die "ssh-keygen could not make the box's key."
   printf 'ADMIN_SSH_KEYS=%s\n' "$(cat "${keys}/id.pub")" >"${keys}/admin.env"
   up=(--env "${keys}/admin.env" "${up[@]}")
+  if ((install)); then
+    "${ROOT}/tests/install-env.sh" "${keys}/installs" >"${logs}/install-env.log" 2>&1 ||
+      die "tests/install-env.sh did not make the installs: ${logs}/install-env.log says why."
+  fi
   for host in "${hosts[@]}"; do
     echo "== ${host}"
     count=0
     before=${failed}
     "${SELF}" rm "${host}" >/dev/null
-    fresh_step "${host}" up "${SELF}" up "${host}" "${up[@]}" || continue
+    own=()
+    ((install)) && own=(--env "${keys}/installs/${host}/${host}/.env")
+    fresh_step "${host}" up "${SELF}" up "${host}" "${own[@]}" "${up[@]}" || continue
     fresh_step "${host}" purge fresh_run "${host}" - make purge YES=1
     noipv6=0
     if [[ "${host}" == apps && ! -d /proc/sys/net/ipv6 ]]; then
@@ -945,7 +947,7 @@ cmd_offbox() {
   fi
   [[ -z "${2:-}" ]] || { rm -f -- "${work}"; die "Unknown option for offbox: $2"; }
   recipient="$(podman exec "${name}" sh -ec "
-    keygen=/usr/local/libexec/estate-sandbox/age-keygen
+    keygen=/usr/local/bin/age-keygen
     [ -x \"\${keygen}\" ] || { echo 'The box image has no age-keygen: tests/sandbox.sh build, then make the box again.' >&2; exit 1; }
     mountpoint -q ${OFFBOX} || { mkdir -p ${OFFBOX} && mount -t tmpfs -o mode=0700,size=2g estate-sandbox-offbox ${OFFBOX}; }
     mkdir -p ${OFFBOX}/${host}

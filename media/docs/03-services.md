@@ -141,14 +141,23 @@ Pirate Bay, LimeTorrents and the Internet Archive. Each has a priority,
 which orders releases that are otherwise equal, and each public index but
 the archive asks at least three seeders of a release, which Prowlarr hands
 the \*arrs, since nothing here seeds it back. YTS is left out: every profile
-Profilarr syncs refuses its releases. An \*arr tests an indexer it is handed
-by the indexer's latest releases in the \*arr's own categories, and refuses
-one that gives none. Prowlarr's definition of LimeTorrents files every
-latest release but a series' under Other, so Sonarr alone takes it, and The
-Pirate Bay's and Nyaa's latest seldom hold a book for Bookshelf. Prowlarr
-offers each again at every sync. `make smoke` reads the same feed, so it
-reports such a refusal in its OK line, and fails only an indexer an \*arr
-lacks otherwise.
+Profilarr syncs refuses its releases. Every \*arr holds each indexer that
+carries its categories, one whose latest releases hold nothing for it
+included. Prowlarr's definition files LimeTorrents' latest under Other, all
+but a series', and what a search of it finds by category.
+
+**An indexer whose site does not answer** stays in place, in Prowlarr and in
+every \*arr, as does one whose site shows Prowlarr Cloudflare's page or
+refuses the tunnel's address. Prowlarr leaves such a site alone, for a minute
+after the first failure and a day at most after many, then asks it again by
+itself at an \*arr's next search or RSS sync. So the indexer works once its
+site does, with nothing to run. While Prowlarr leaves it alone,
+`make downloads` names it last and `make smoke` notes it, and neither fails
+for it. Between that and the next search neither knows of it, so the Test
+button of Prowlarr's own page tells whether a site is back. What fails is what
+can be mended here: an indexer that Prowlarr or an \*arr lacks or holds
+otherwise than declared, one whose definition Prowlarr cannot read, and an
+account or a setting its site refuses.
 
 **What qBittorrent never downloads** is a file whose name matches
 `excluded_files` in `downloads.yaml`: programs, scripts and shortcuts,
@@ -335,9 +344,13 @@ says, and its default, 8080, is qBittorrent's in the namespace they share:
 (`config/static/downloads/downloads.yaml`, `usenet:`). It downloads nothing
 until `.env` names the household's news provider, `SABNZBD_SERVER_HOST`
 with its port, account and connections, always over TLS with the
-certificate checked strictly. A download holding a file whose extension
-`excluded_files` names fails. A Usenet indexer needs an account, and is
-declared with `usenet: true` (the file's own example).
+certificate checked strictly. A provider that does not answer is noted, since
+SABnzbd asks it again by itself, while an account it refuses or a certificate
+that is not trusted fails `make smoke`. A download holding a file whose
+extension `excluded_files` names fails. A Usenet indexer needs an account, and
+is declared with `usenet: true` (the file's own example). While its site does
+not answer, Prowlarr holds it switched off, and `make downloads` switches it
+on once it does.
 
 **slskd** is the Soulseek client, with the `soulseek` profile on. Its
 configuration is `config/templates/slskd/slskd.yml.tmpl`, rendered and
@@ -348,7 +361,9 @@ shares nothing. No peer can reach its listener through the tunnel, which
 forwards it no port, so it reaches only peers that accept connections, or
 through Soulseek's server those that ask. Its account,
 `SLSKD_SOULSEEK_USERNAME`, is made at its first login with the generated
-`SLSKD_SOULSEEK_PASSWORD`. `make smoke` fails while it is not signed in.
+`SLSKD_SOULSEEK_PASSWORD`. `make smoke` fails once Soulseek's server refuses
+that account, and notes a server that does not answer, which slskd asks again
+by itself.
 
 **soularr** searches Soulseek through slskd every five minutes for the
 albums Lidarr wants, a page of the wanted list at a time, fetches the files
@@ -517,7 +532,8 @@ a closed beta not ready for production. It manages Sonarr's and Radarr's
 quality: `make downloads` gives it the login `ARR_USER` and clones
 Dictionarry's database (`quality:` in `downloads.yaml`), then checks out its
 `stable` branch, since the default branch is now V2's layout, which V1
-cannot read. It then gives Profilarr Sonarr and Radarr, each synced daily
+cannot read. Where GitHub does not answer, it says so and clones it at its
+next run. It then gives Profilarr Sonarr and Radarr, each synced daily
 with the declared profiles (1080p Balanced, 1080p Efficient and 2160p
 Balanced) and the custom formats they score. Each asks a score of 20000,
 which only a release from a group the database ranks reaches, and scores
@@ -525,7 +541,10 @@ YTS's, YIFY's and a release naming no group at -999999, so the Internet
 Archive's are refused under them: Radarr's own Any takes those. Nothing
 pulls the database after the clone, so a newer one is the household's to
 take, in Profilarr's UI. With a login of its own, not `ARR_USER`'s,
-Profilarr is left as it is, and `make downloads` says so.
+Profilarr is left as it is, and `make downloads` says so. It answers one
+request at a time, so its pages wait while a sync or a revert runs
+(docs/decisions.md, Profilarr answers one request at a time, and no idle
+connection holds it).
 
 **Tdarr** runs with its own authentication on (`auth`). Its internal node
 presents `TDARR_API_KEY`, which the server is seeded with, or the server
@@ -672,11 +691,13 @@ this `.env`'s profiles, and refuses one it could not converge.
   household's apps on the other two VMs. From the apps VM it links SearXNG,
   BentoPDF, IT-Tools, CyberChef, PrivateBin, ConvertX and
   changedetection.io. From the personal VM it links Actual, Ghostfolio,
-  Wallos and linkding. `LINK_APPS` and `LINK_PERSONAL` in `.env` name each
-  VM and the profiles it runs, and `make env-import` sets both from the Pi,
-  empty while the Pi routes to no such VM. A tile shows while its VM and
-  profile are named, and each opens through the Pi's route. Homarr pings
-  none of them, since it reaches no other VM by name. The personal VM's
+  Wallos, linkding and Dawarich. `LINK_APPS` and `LINK_PERSONAL` in `.env`
+  name each VM and the profiles it runs, and `make env-import` sets both from
+  the Pi, empty while the Pi routes to no such VM. A tile shows while its VM
+  and profile are named, and each opens through the Pi's route. A profile
+  turned on or off on a VM afterwards reaches the board by `make env-import`
+  and `make reload` here (docs/02-install.md, section 3). Homarr pings none of
+  them, since it reaches no other VM by name. The personal VM's
   routes admit the `personal` group alone, so its tiles show to every
   viewer but open for that group alone. openGym, Inbox Zero, Nametag and
   openNutrition have no icon of their own in the set `images/homarr`

@@ -73,7 +73,8 @@ export function settings(env, origin) {
 
 /**
  * The provider's row, written only where it differs, and each account
- * without this provider's subject given its own address as one.
+ * without this provider's subject given its own address as one. Of two whose
+ * addresses differ in case alone, one is.
  * @param {{ query: (text: string, values?: unknown[]) => Promise<{ rows: any[], rowCount: number | null }> }} db
  * @param {string} issuer
  * @param {object} config
@@ -103,6 +104,7 @@ export async function converge(db, issuer, config, domain) {
        WHERE NOT EXISTS (
          SELECT 1 FROM "Account" a
          WHERE a.provider = $1 AND (a."userId" = u.id OR a."providerAccountId" = lower(u.email)))
+       ON CONFLICT DO NOTHING
        RETURNING "userId"`,
       [PROVIDER],
     );

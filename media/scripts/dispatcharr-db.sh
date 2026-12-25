@@ -141,6 +141,11 @@ have_image() {
     { echo "Cannot pull $1." >&2; return 1; }
 }
 
+# Podman ends a pull at Ctrl-C with 1, which would read as one that failed.
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
 old="$(cat "${OLD}/PG_VERSION")"
 is_number "${old}" || { echo "${OLD}/PG_VERSION names no major: it is not a cluster Postgres made." >&2; exit 1; }
 PG_IMAGE="$(image_of 'docker\.io\/library\/postgres:')"
@@ -207,15 +212,12 @@ carry_exit() {
     if pm_ctl start "${WEB}.service"; then
       echo "Dispatcharr runs on it again. Fix the cause above, then run make up again." >&2
     else
-      echo "Dispatcharr could not be started again: sudo ../tools/stack.sh . up" >&2
+      echo "Dispatcharr could not be started again: make up" >&2
     fi
   fi
   exit "${rc}"
 }
 trap carry_exit EXIT
-trap 'exit 129' HUP
-trap 'exit 130' INT
-trap 'exit 143' TERM
 
 step "Stopping Dispatcharr, so nothing writes while the database is copied"
 for unit in "${WEB}" media-dispatcharr-celery; do

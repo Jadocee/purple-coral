@@ -1,16 +1,17 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2016  # expanded in the container's shells, not here
 # tools/host-baseline.sh's SSH part run in a Debian 13 container, as a host
-# takes it: the server installed with the policy in place before it, keys
-# checked and added, the policy read back by sshd -T and by --check, then
-# logins tried against it, what it admits and what it refuses, and the
-# earlier policy put back when a fresh login fails. Each case states what it
-# expects, and the run exits 1 if any does not hold. The packages come from
-# Debian's archive as it is that day, OpenSSH's from its backports through the
-# source and pin tools/host-packages.sh writes, so a run tests what the hosts
-# would install. The last section takes OpenSSH back to trixie's own build,
-# as a host stands before its packages step. Run it when the baseline's SSH
-# part changes or OpenSSH's floor moves (the estate's AGENTS.md, section 6).
+# takes it: the server installed once another apt at work is done, with the
+# policy in place before it, keys checked and added, the policy read back by
+# sshd -T and by --check, then logins tried against it, what it admits and
+# what it refuses, and the earlier policy put back when a fresh login fails.
+# Each case states what it expects, and the run exits 1 if any does not hold.
+# The packages come from Debian's archive as it is that day, OpenSSH's from
+# its backports through the source and pin tools/host-packages.sh writes, so
+# a run tests what the hosts would install. The last section takes OpenSSH
+# back to trixie's own build, as a host stands before its packages step. Run
+# it when the baseline's SSH part or tools/apt-lock.sh changes, or OpenSSH's
+# floor moves (the estate's AGENTS.md, section 6).
 #
 #   tests/ssh.sh             needs Podman, or Docker, and Debian's archive
 #                            over HTTP
@@ -23,41 +24,19 @@
 # PerSourcePenalties holds a refused one against the address it came from.
 set -uo pipefail
 
-IMAGE="docker.io/library/debian:trixie@sha256:db311a288aef4e4e0a3c2c1de9a948150774c7a16ac449fc117c899faff8902c"
-
-if [[ "${1:-}" != --inside ]]; then
-  ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-  engine="$(command -v podman || command -v docker)" ||
-    { echo "Neither Podman nor Docker is installed here." >&2; exit 2; }
-  exec "${engine}" run --rm --network host -e HTTP_PROXY -e HTTPS_PROXY -e NO_PROXY \
-    -e http_proxy -e https_proxy -e no_proxy -v "${ROOT}:/tree:ro" "${IMAGE}" \
-    bash /tree/tests/ssh.sh --inside
-fi
+# shellcheck source=tests/lib.sh
+source "$(dirname "$0")/lib.sh"
+[[ "${1:-}" == --inside ]] || in_debian --network host
 
 # --- inside the container, as root -------------------------------------------
 B=/tree/tools/host-baseline.sh
 H=/work/h
 DROPIN=/etc/ssh/sshd_config.d/00-selfhost.conf
 LOG=/var/log/sshd.log
-passed=0
-failed=0
-section() { printf '\n== %s\n' "$1"; }
-expect() {
-  local what="$1"
-  shift
-  if "$@"; then
-    passed=$((passed + 1)); printf 'PASS  %s\n' "${what}"
-  else
-    failed=$((failed + 1)); printf 'FAIL  %s\n' "${what}"
-    [[ -z "${out:-}" ]] || tail -n 15 <<<"${out}" | sed 's/^/      | /'
-  fi
-}
-has() { grep -qF -- "$2" <<<"$1"; }
 # The function above is this test's. Expect, the program that answers the
 # prompts, is called as command expect.
 # A line of its own, as a command's output has it.
 said() { grep -qxF -- "$2" < <(tr -d '\r' <<<"$1"); }
-lacks() { ! grep -qF -- "$2" <<<"$1"; }
 matches() { grep -qE -- "$2" <<<"$1"; }
 up() { local p; p="$(cat /run/sshd.pid 2>/dev/null)"; [[ -n "${p}" ]] && kill -0 "${p}" 2>/dev/null; }
 same() { cmp -s "$1" "$2"; }
@@ -81,9 +60,6 @@ KbdInteractiveAuthentication no
 PermitRootLogin no'
 old_policy() { printf '%s\n' "${OLD_POLICY}" >"${DROPIN}"; chmod 0644 "${DROPIN}"; reload; }
 
-printf '#!/bin/sh\nexit 101\n' >/usr/sbin/policy-rc.d
-chmod 0755 /usr/sbin/policy-rc.d
-export DEBIAN_FRONTEND=noninteractive
 # Whether the policy is in place when apt hands dpkg openssh-server's
 # package, so before it is unpacked, let alone started.
 cat >/usr/local/sbin/policy-before-dpkg <<HOOK
@@ -93,11 +69,10 @@ if [ -e ${DROPIN} ]; then echo yes; else echo no; fi >>/tmp/policy-before-dpkg
 HOOK
 chmod 0755 /usr/local/sbin/policy-before-dpkg
 printf 'DPkg::Pre-Install-Pkgs { "/usr/local/sbin/policy-before-dpkg"; };\n' >/etc/apt/apt.conf.d/99policy-before-dpkg
-apt-get update -qq >/dev/null 2>&1 || { echo "apt-get update failed: is Debian's archive reachable?"; exit 2; }
+apt_ready
 /tree/tools/host-packages.sh /tree/media --sources >/dev/null ||
   { echo "tools/host-packages.sh --sources could not write Debian's backports and their pin"; exit 2; }
-apt-get install -y -qq --no-install-recommends sudo openssh-client iproute2 expect bsdutils >/dev/null 2>&1 ||
-  { echo "apt-get could not install the test's tools"; exit 2; }
+apt_get "the test's tools" sudo openssh-client iproute2 expect bsdutils python3
 rm -f /tmp/policy-before-dpkg
 useradd -m -s /bin/bash -G sudo owner && echo 'owner:owner-pw' | chpasswd
 useradd -m -s /bin/bash guest && echo 'guest:guest-pw' | chpasswd
@@ -150,8 +125,18 @@ printf 'HOST_REBOOT_TIME=01:30\nADMIN_SSH_KEYS=\n' >"${H}/.env"
 cp "${H}/.env" "${H}/.env.example"
 
 section "1. a host with no SSH server, and no key"
+# Another apt at work, as its locks show it, for eight seconds.
+python3 -I -c '
+import fcntl, time
+held = [open(f, "a") for f in ("/var/lib/dpkg/lock-frontend", "/var/lib/dpkg/lock", "/var/lib/apt/lists/lock")]
+for f in held:
+    fcntl.lockf(f, fcntl.LOCK_EX)
+open("/tmp/held", "w").close()
+time.sleep(8)' &
+until [[ -e /tmp/held ]]; do sleep 0.1; done
 out="$(apply)"
 expect "exit 0" test $? -eq 0
+expect "another apt at work named and waited for" matches "${out}" "^Process [0-9]+ .* holds apt's lock, as the daily update does just after a boot. Waiting"
 expect "openssh-server installed by the step" test "$(dpkg-query -W -f '${db:Status-Abbrev}' openssh-server 2>/dev/null)" = "ii "
 echo "openssh-server $(dpkg-query -W -f '${Version}' openssh-server), openssh-client $(dpkg-query -W -f '${Version}' openssh-client)"
 expect "the policy was in place before dpkg unpacked the server" test "$(cat /tmp/policy-before-dpkg 2>/dev/null)" = yes
@@ -477,5 +462,4 @@ expect "... --check fails, naming 10.6" has "${out}" "has no post-quantum host k
 out="$(login 35 owner owner 'id -un')"
 expect "... and owner still logs in" said "${out}" owner
 
-printf '\n%d passed, %d failed\n' "${passed}" "${failed}"
-(( failed == 0 ))
+finish

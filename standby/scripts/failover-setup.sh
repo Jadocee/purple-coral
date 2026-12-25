@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Installs keepalived, which takes DNS_VIP from the gateway whenever the
+# Sets keepalived up, which takes DNS_VIP from the gateway whenever the
 # gateway stops advertising for it or its probes cost it more priority than this
 # host's, and gives it back when the gateway recovers. The gateway's
 # docs/07-standby.md has the mechanism, the weights and the acceptance drills.
@@ -10,12 +10,18 @@
 # installed, and the journal is read afterwards for the complaints that do not
 # stop it.
 #
-# Idempotent: safe to re-run after changing .env or the template.
+# Idempotent: safe to re-run after changing .env or the template. With --check
+# it changes nothing: it exits 0 where the files it installs are as .env and
+# this checkout give them, and otherwise says how they differ and exits 1.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 # shellcheck source=scripts/lib.sh
 source "${ROOT}/scripts/lib.sh"
+# shellcheck source=../tools/in-force.sh
+source "${STACK_TOOLS}/in-force.sh"
+# shellcheck source=../tools/keepalived-log.sh
+source "${STACK_TOOLS}/keepalived-log.sh"
 
 require_root
 load_env "${ROOT}/.env"
@@ -28,15 +34,40 @@ CONF_DIR=/etc/keepalived
 CONF="${CONF_DIR}/keepalived.conf"
 CANDIDATE="${CONF_DIR}/keepalived.conf.candidate"
 HEALTH="${CONF_DIR}/dns-health.sh"
-DROPIN_DIR=/etc/systemd/system/keepalived.service.d
-DROPIN="${DROPIN_DIR}/60-standby.conf"
-# The complaints keepalived logs when it discards a script, or runs one it
-# should not, and keeps going. Any of them means an instance tracking less than
-# its configuration says.
-DANGER='Disabling track script|track script .* not found|SECURITY VIOLATION|Unsafe permissions|Unable to set default user|not executable for uid'
+DROPIN=/etc/systemd/system/keepalived.service.d/60-standby.conf
 
-command -v nft >/dev/null ||
-  { echo "Install nftables first: apt install nftables" >&2; exit 1; }
+# What it installs, made before anything changes.
+STAGE="$(mktemp -d)"
+trap 'rm -rf "${STAGE}"' EXIT
+render_trees "${ROOT}" "${STAGE}" keepalived >/dev/null
+[[ -s "${STAGE}/keepalived/keepalived.conf" ]] ||
+  { echo "The keepalived template rendered nothing." >&2; exit 1; }
+cat >"${STAGE}/60-standby.conf" <<'DROPIN'
+# Written by scripts/failover-setup.sh. A filter rebuild or a runaway container
+# must cost the kernel a container, never the process bidding for DNS_VIP. That
+# process ends where LAN_IF does not exist, as at a boot whose USB adapter comes
+# up late, so it is started again until it is there. At 10 s a try, systemd's
+# limit of 5 starts in 10 s never ends that.
+[Service]
+OOMScoreAdjust=-900
+Restart=on-failure
+RestartSec=10
+DROPIN
+
+if [[ "${1:-}" == --check ]]; then
+  rc=0
+  same_file "${STAGE}/keepalived/keepalived.conf" "${CONF}" || rc=1
+  same_file "${ROOT}/config/static/keepalived/dns-health.sh" "${HEALTH}" || rc=1
+  same_file "${STAGE}/60-standby.conf" "${DROPIN}" || rc=1
+  ((rc)) || echo "keepalived's configuration, its probes and its unit are as .env and this checkout give them"
+  exit "${rc}"
+fi
+
+# arping is iputils', whose -D the watch's test for a second holder of DNS_VIP
+# relies on.
+for tool in nft keepalived dig arping; do
+  command -v "${tool}" >/dev/null || { echo "${tool} is missing: make packages installs it." >&2; exit 1; }
+done
 
 # Without standby.nft's VRRP accept the gateway's adverts get in only as replies
 # to this host's own, so each node would take the other for dead and both would
@@ -66,30 +97,6 @@ ERR
   exit 1
 fi
 
-# A broken third-party source, one added by hand, makes apt-get update fail
-# for every source. That is no reason to stop while
-# the Debian archive can still supply these two.
-missing=()
-# iputils-arping, not another arping: standby-watch.sh's duplicate-VIP test
-# relies on its -D, which other implementations read differently.
-for pkg in keepalived bind9-dnsutils iputils-arping; do
-  grep -q 'install ok installed' < <(dpkg-query -W -f='${Status}' "${pkg}" 2>/dev/null) ||
-    missing+=("${pkg}")
-done
-if [[ ${#missing[@]} -gt 0 ]]; then
-  if ! apt-get update; then
-    echo "WARNING: apt-get update reported errors. Continuing if ${missing[*]} can still be installed." >&2
-  fi
-  for pkg in "${missing[@]}"; do
-    candidate="$(apt-cache policy "${pkg}" 2>/dev/null | sed -n 's/^[[:space:]]*Candidate:[[:space:]]*//p')"
-    if [[ -z "${candidate}" || "${candidate}" == "(none)" ]]; then
-      echo "${pkg} has no installable candidate. Repair the apt sources, then re-run." >&2
-      exit 1
-    fi
-  done
-  DEBIAN_FRONTEND=noninteractive apt-get install -y "${missing[@]}"
-fi
-
 # The probes run as this user. The package does not create it, and under
 # enable_script_security a missing user is no fallback to root: every script is
 # removed and the instance runs unchecked.
@@ -97,12 +104,6 @@ if ! id -u keepalived_script >/dev/null 2>&1; then
   useradd --system --no-create-home --home-dir /nonexistent \
     --shell /usr/sbin/nologin keepalived_script
 fi
-
-STAGE="$(mktemp -d)"
-trap 'rm -rf "${STAGE}"; rm -f "${CANDIDATE}"' EXIT
-render_trees "${ROOT}" "${STAGE}" keepalived >/dev/null
-[[ -s "${STAGE}/keepalived/keepalived.conf" ]] ||
-  { echo "The keepalived template rendered nothing." >&2; exit 1; }
 
 # Copies, root-owned all the way down, never symlinks into the checkout: the
 # script runs as keepalived_script, and a path it could write would let it
@@ -119,9 +120,10 @@ install -m 0755 -o root -g root "${ROOT}/config/static/keepalived/dns-health.sh"
 # Tested where it will live, beside the scripts and user it names, and moved
 # into place only once it passes, so a bad render never replaces a good file.
 # The test needs both: it resolves the interface and runs the script checks.
+trap 'rm -rf "${STAGE}"; rm -f "${CANDIDATE}"' EXIT
 install -m 0644 -o root -g root "${STAGE}/keepalived/keepalived.conf" "${CANDIDATE}"
 if ! test_out="$(keepalived -t -f "${CANDIDATE}" 2>&1)" ||
-   grep -qE "${DANGER}" <<<"${test_out}"; then
+   grep -qE "${KA_DROPPED}" <<<"${test_out}"; then
   echo "keepalived rejected the rendered configuration, so ${CONF} is unchanged:" >&2
   printf '%s\n' "${test_out}" | sed 's/^/  /' >&2
   exit 1
@@ -134,16 +136,9 @@ else
   conf_changed=1
 fi
 
-mkdir -p "${DROPIN_DIR}"
-cat >"${STAGE}/60-standby.conf" <<'DROPIN'
-# Written by scripts/failover-setup.sh. A filter rebuild or a runaway container
-# must cost the kernel a container, never the process bidding for DNS_VIP.
-[Service]
-OOMScoreAdjust=-900
-DROPIN
 unit_changed=0
 if ! cmp -s "${STAGE}/60-standby.conf" "${DROPIN}" 2>/dev/null; then
-  install -m 0644 -o root -g root "${STAGE}/60-standby.conf" "${DROPIN}"
+  install -D -m 0644 -o root -g root "${STAGE}/60-standby.conf" "${DROPIN}"
   systemctl daemon-reload
   unit_changed=1
 fi
@@ -183,7 +178,14 @@ if [[ -z "${journal//[[:space:]]/}" || "${journal}" == "-- No entries --" ]]; th
   echo "scripts cannot be confirmed. Check 'journalctl -u keepalived -b' by hand." >&2
   exit 1
 fi
-if complaints="$(grep -E "${DANGER}" <<<"${journal}")"; then
+if refusal="$(grep -E "${KA_REFUSED}" <<<"${journal}")"; then
+  echo "keepalived refused the reload, and runs on with the configuration it had before:" >&2
+  printf '%s\n' "${refusal}" | sed 's/^/  /' >&2
+  echo "That change takes a restart, which releases DNS_VIP for a few seconds if this host" >&2
+  echo "holds it: run 'sudo systemctl restart keepalived', then re-run this script." >&2
+  exit 1
+fi
+if complaints="$(grep -E "${KA_DROPPED}" <<<"${journal}")"; then
   echo "keepalived is running without some of its health checks:" >&2
   printf '%s\n' "${complaints}" | sed 's/^/  /' >&2
   echo "Fix the cause, then re-run this script. DNS_VIP is not safe to rely on until then." >&2

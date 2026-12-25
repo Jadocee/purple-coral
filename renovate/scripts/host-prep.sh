@@ -8,18 +8,14 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 # shellcheck source=scripts/lib.sh
 source "${ROOT}/scripts/lib.sh"
+# shellcheck source=../tools/host-prep-lib.sh
+source "${STACK_TOOLS}/host-prep-lib.sh"
 
 require_root
 load_env "${ROOT}/.env"
 
-for tool in podman nft python3 loginctl; do
-  command -v "${tool}" >/dev/null || { echo "${tool} is missing (docs/02-install.md, section 1)." >&2; exit 1; }
-done
-if ! command -v qemu-ga >/dev/null && ! systemctl is-active --quiet qemu-guest-agent 2>/dev/null; then
-  echo "note: qemu-guest-agent is not installed. Proxmox then cannot shut the VM"
-  echo "      down cleanly or show its address: apt install qemu-guest-agent, and"
-  echo "      enable the agent in the VM's options."
-fi
+needs podman nft python3 loginctl
+guest_agent_note
 
 # --- the account -------------------------------------------------------------
 # Renovate runs rootless, as the account renovate in a session of its own:
@@ -63,12 +59,5 @@ fi
 # --- the operating system ----------------------------------------------------
 # Security updates applied unattended, sudo-rs as sudo, and SSH installed if
 # it is not, hardened, and by key alone once an account that can sudo holds
-# one: the estate's tools/host-baseline.sh, which every host runs. A checkout
-# without tools/ beside this directory says so.
-baseline="$(cd "${ROOT}/.." && pwd)/tools/host-baseline.sh"
-if [[ -x "${baseline}" ]]; then
-  "${baseline}" "${ROOT}"
-else
-  echo "note: tools/ is not checked out beside this directory, so the host's baseline is not"
-  echo "      applied: git -C ${ROOT}/.. sparse-checkout add tools, then this step again."
-fi
+# one: the estate's baseline, which every host runs.
+"${STACK_TOOLS}/host-baseline.sh" "${ROOT}"

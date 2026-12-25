@@ -22,6 +22,8 @@
 #     browser's page load passes. AdGuard drops a query over it unanswered.
 #   no minimum TTL and no optimistic cache, so keepalived's TTL-0 probe is
 #     never answered for an Unbound that has died.
+#   no reverse lookup of a private address: AdGuard would ask its container's
+#     resolvers, 1.1.1.1 and 9.9.9.9, for each device it meets.
 #   the *.DOMAIN rewrite to PI_LAN_IP, enabled, with rewrites and filtering on.
 # Everything else in AdGuard is the household's own: the blocklists are
 # adguard-filters.sh's, added and never forced, and the query log, the
@@ -89,12 +91,12 @@ domain = os.environ["DOMAIN"].rstrip(".").lower()
 pi = os.environ["PI_LAN_IP"]
 rewrite = "*." + domain
 HELD = {"upstream_dns": ["172.28.1.53:53"], "ratelimit": 1000, "ratelimit_subnet_len_ipv4": 32,
-        "cache_ttl_min": 0, "cache_optimistic": False}
+        "cache_ttl_min": 0, "cache_optimistic": False, "use_private_ptr_resolvers": False}
 failures = []
 
 
 def say(level, msg):
-    print("%-5s %s" % (level, msg))
+    print("%-5s %s" % (level, msg), flush=True)
     if level == "FAIL":
         failures.append(msg)
 
@@ -147,9 +149,9 @@ def text(raw):
     return raw.decode(errors="replace").strip()[:300]
 
 
-def call(method, path, body=None):
+def call(method, path, body=None, timeout=30):
     try:
-        status, raw = request(method, path, body)
+        status, raw = request(method, path, body, timeout=timeout)
     except (urllib.error.URLError, OSError) as exc:
         die("%s %s: %s" % (method, path, getattr(exc, "reason", exc)))
     if status in (401, 403, 429):
@@ -218,6 +220,25 @@ if first_run:
             pass
         time.sleep(1)
 
+# --- its lists -------------------------------------------------------------
+# After a restart AdGuard's pages answer at once and its lists load behind them,
+# for a minute with a million rules. Until then it serves no DNS, answers 404
+# for rewrites and filtering, and holds a change of its DNS settings back.
+began, told = time.monotonic(), False
+while True:
+    try:
+        if request("GET", "/control/filtering/status")[0] != 404:
+            break
+    except (urllib.error.URLError, OSError):
+        pass
+    waited = time.monotonic() - began
+    if waited > 300:
+        die("AdGuard has not loaded its lists in five minutes, so it serves no DNS: sudo podman logs gw-adguardhome")
+    if waited > 5 and not told:
+        told = True
+        say("wait", "AdGuard is loading its lists, for up to five minutes. It serves no DNS until then")
+    time.sleep(2)
+
 version = call("GET", "/control/status").get("version")
 say("OK", "AdGuard %s takes the account .env names, %s" % (version, user))
 
@@ -225,7 +246,9 @@ say("OK", "AdGuard %s takes the account .env names, %s" % (version, user))
 dns = call("GET", "/control/dns_info")
 change = {k: v for k, v in HELD.items() if dns.get(k) != v}
 if change and not check:
-    call("POST", "/control/dns_config", change)
+    # AdGuard answers once the download of its own default list lets go of the
+    # server. With no way out, that is half a minute after the wizard.
+    call("POST", "/control/dns_config", change, timeout=120)
     dns = call("GET", "/control/dns_info")
 for key, want in HELD.items():
     if dns.get(key) == want:

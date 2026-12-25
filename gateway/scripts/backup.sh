@@ -12,6 +12,8 @@ set -Eeuo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 # shellcheck source=scripts/lib.sh
 source "${ROOT}/scripts/lib.sh"
+# shellcheck source=scripts/pg-lib.sh
+source "${ROOT}/scripts/pg-lib.sh"
 load_env "${ROOT}/.env"
 
 DEST="${1:-${BACKUP_DEST:-/srv/backup/gateway}}"
@@ -117,7 +119,7 @@ declare -A VOL_EXCLUDE=(
 for vol in "${VOLUMES[@]}"; do
   exclude=()
   [[ -n "${VOL_EXCLUDE[${vol}]:-}" ]] && exclude=( --exclude="${VOL_EXCLUDE[${vol}]}" )
-  pm run --rm \
+  pm run --rm --network none \
     -v "${vol}:/data:ro" \
     --mount "${OUT_MOUNT}" \
     "${HELPER_IMAGE}" \
@@ -195,8 +197,7 @@ fi
 # passing through it while wg-easy writes collects pages from two transactions.
 # The tag is recorded because its schema migrates forward only.
 WG_EASY_DB_STATE='absent: no database in gw_wg_easy at backup time'
-WG_EASY_TAG="$(sed -n 's/^[[:space:]]*image:[[:space:]]*ghcr\.io\/wg-easy\/wg-easy:\([^@[:space:]]*\)\(@sha256:[0-9a-f]\{64\}\)\{0,1\}$/\1/p' \
-               "${ROOT}/stacks/access.yaml" | head -n1)"
+WG_EASY_TAG="$(pin_tag access.yaml ghcr.io/wg-easy/wg-easy)"
 WG_EASY_DATA="$(volume_path gw_wg_easy)"
 if [[ -e "${WG_EASY_DATA}/wg-easy.db" || -L "${WG_EASY_DATA}/wg-easy.db" ]]; then
   sqlite_snapshot "${WG_EASY_DATA}" wg-easy.db "${OUT}/wg-easy.db"
@@ -235,9 +236,9 @@ else
   sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' "${ROOT}/.env" > "${OUT}/env.variables"
   EXTRA_ARTEFACTS+=(./env.variables)
   env_state="omitted: only variable names recorded"
-  echo "WARNING: .env was not archived. Set BACKUP_AGE_RECIPIENT, with age built by" >&2
-  echo "         make packages, to include it encrypted, or keep .env safe somewhere" >&2
-  echo "         deliberately." >&2
+  echo "WARNING: .env was not archived. To include it encrypted, set" >&2
+  echo "         BACKUP_AGE_RECIPIENT with make age-key and build age with make" >&2
+  echo "         packages. Otherwise keep .env safe somewhere deliberately." >&2
 fi
 
 # The router's configuration lives on the router, and only its own UI exports
@@ -271,7 +272,7 @@ cat > "${OUT}/MANIFEST" <<MANIFEST
 created=${STAMP}
 host=$(hostname)
 domain=${DOMAIN}
-authentik_tag=$(sed -nE 's#^[[:space:]]+image:[[:space:]]+ghcr\.io/goauthentik/server:([^@[:space:]]+).*#\1#p' "${ROOT}/stacks/identity.yaml" | head -n1)
+authentik_tag=$(pin_tag identity.yaml ghcr.io/goauthentik/server)
 volumes=${VOLUMES[*]}
 postgres_dump=authentik.sql.gz
 postgres_major=${pg_major}

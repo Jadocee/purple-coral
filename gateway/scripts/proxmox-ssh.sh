@@ -17,8 +17,10 @@
 # terminal, and without one leaves the firewall as it is. After a run, the ssh
 # of the account that ran this takes the host's post-quantum host key, ML-DSA-44
 # with Ed25519, and no other: the key the run printed, over a session
-# known_hosts already vouched for, held by scripts/ssh-hold.sh. With --check,
-# the host compares alone, and this side notes whether the account is held.
+# known_hosts already vouched for, held by scripts/ssh-hold.sh. Then the host's
+# own CA goes into .env as PROXMOX_CA, for Traefik to hold the host's web UI to.
+# With --check, the host compares alone, and this side notes whether the account
+# is held.
 #
 # A run that says "Restart due:", as one handing the media VM's card to
 # vfio-pci does, is followed by the host's restart: asked on a terminal, done
@@ -31,6 +33,8 @@ umask 077
 [[ "${HOME:-}" == /* ]] || { echo "HOME names no directory, so this account's ssh files cannot be found." >&2; exit 1; }
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "${ROOT}"
+# shellcheck source=scripts/lib.sh
+source "${ROOT}/scripts/lib.sh"
 # shellcheck source=scripts/ssh-hold.sh
 source "${ROOT}/scripts/ssh-hold.sh"
 HOLD="${HOME}/.ssh/config.d/selfhost-proxmox.conf"
@@ -38,7 +42,6 @@ BOOT_ID=/proc/sys/kernel/random/boot_id
 RESTART_WAIT=900
 
 [[ -f .env ]] || { echo "Missing ${ROOT}/.env: copy .env.example" >&2; exit 1; }
-env_value() { sed -n "s/^${1}=//p" .env | tail -n 1; }
 host="$(env_value PROXMOX_HOST)"
 [[ -n "${host}" ]] || { echo "PROXMOX_HOST is empty in .env: set it to the host's address (docs/08-proxmox.md §1)." >&2; exit 1; }
 [[ "${host}" =~ ^[A-Za-z0-9][A-Za-z0-9.:-]*$ ]] ||
@@ -185,7 +188,7 @@ remote="bash -s --"
 if (( ${#opts[@]} )); then remote+="$(printf ' %q' "${opts[@]}")"; fi
 set +e
 { printf 'ALERT_URL=%q\nFROM_PI=1\n' "${alert}"; cat scripts/proxmox-host.sh; } |
-  ssh -o ConnectTimeout=10 root@"${host}" "${remote}" | tee "${work}/run"
+  ssh "${SSH_ALIVE[@]}" -o ConnectTimeout=10 root@"${host}" "${remote}" | tee "${work}/run"
 status=("${PIPESTATUS[@]}")
 set -e
 rc="${status[1]}"
@@ -226,6 +229,24 @@ else
   hold_pq proxmox "${host}" root "${key}" "the Proxmox host" \
     "The host's console and its web UI's Shell stay the way in (docs/08-proxmox.md §6)." \
     "gateway/scripts/proxmox-ssh.sh, which make proxmox-host runs (docs/08-proxmox.md §6)" || held=1
+fi
+
+# The CA the host signs its web UI's certificate with, for Traefik to take the
+# host's from no other. Stored only once the web UI shows one it signed for
+# this address: Traefik would refuse one of your own, or one for an address the
+# host had before.
+ca="$(host_ssh cat /etc/pve/pve-root-ca.pem 2>/dev/null | sed '/^-----/d' | tr -d '\n')" || ca=""
+if ! timeout 10 openssl s_client -connect "${host}:8006" -verify_ip "${host}" -verify_return_error \
+     -CAfile <(printf -- '-----BEGIN CERTIFICATE-----\n%s\n-----END CERTIFICATE-----\n' "${ca}") </dev/null >"${work}/tls" 2>&1; then
+  why="$(sed -n 's/^verify error:num=[0-9]*://p' "${work}/tls" | head -n 1)"
+  echo "The web UI on ${host} shows no certificate the host's own CA signed for that address (${why:-nothing answered, or the host keeps no CA})," >&2
+  echo "so PROXMOX_CA in .env stays as it was (docs/failure-modes.md)." >&2
+elif [[ "${ca}" == "$(env_value PROXMOX_CA)" ]]; then
+  :
+elif env_put .env PROXMOX_CA "${ca}"; then
+  echo "The host's own CA is in .env as PROXMOX_CA: from the next make reload, Traefik takes no other's certificate as the host's."
+else
+  held=1
 fi
 
 due="$(sed -n 's/^Restart due: //p' "${work}/run")"

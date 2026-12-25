@@ -31,19 +31,22 @@ accounts are read once, with the first partner's token that sees them. For
 each, a run reads:
 
 - the settled transactions of the last 30 days, or of the last 90 once a
-  day, never from before the cut-over date, so a hold that settles late is
-  still read
+  day, so a hold that settles late is still read. After a longer silence it
+  reads from 30 days before the last read. Nothing is read from before the
+  cut-over date
 - every hold, whatever its age, and each account's settled balance, which
   is Up's balance less its holds
 
 It writes one file, `<feeds>/<A, B or J>/up-<time>-<random>.json`, mode
 0600, whole under another name and then renamed, so the job never reads half
 of one. Then `.state.json` beside it says when the last read succeeded and
-when the long one last ran. Up out of reach is a note while the last read is
-under two hours old, and a failure after that. The exit status is 0 when
-every feed was written, 1 when one was not and 2 when the configuration
-cannot work. docs/06-household.md, section 11, says what each message means
-and what to do.
+when the long one last ran. The joint feed's also keeps each partner's own
+accounts as their token last listed them, by which the job tells whose money
+came in. Up out of reach is a note while the last read is under two hours
+old, and a failure after that. The exit status is 0 when every feed was
+written, 1 when one was not and 2 when the configuration cannot work.
+docs/06-household.md, section 11, says what each message means and what to
+do.
 
 ## Tests
 

@@ -84,11 +84,12 @@ and the parity check in its `validate.sh`.
 
 1. **Never serves DHCP.** The router does, and two DHCP servers on one subnet
    race to answer. `standby.nft`'s `input` admits only VRRP, SSH, a few ICMP
-   types and replies, so no host daemon hears a DISCOVER. Its `forward`
-   admits nothing from the LAN but ports 53 and 3443 to `sb-dns`.
-   `sb-adguardhome` sits on a bridge, where LAN broadcasts never reach it.
-   The gateway's sync sets `FEATURES_DHCP_SERVER_CONFIG` and
-   `FEATURES_DHCP_STATIC_LEASES` to `false`, which its `validate.sh` asserts.
+   types and replies, and drops a DISCOVER with every other broadcast,
+   unlogged, so no host daemon hears one. Its `forward` admits nothing from the
+   LAN but ports 53 and 3443 to `sb-dns`. `sb-adguardhome` sits on a bridge,
+   where LAN broadcasts never reach it. The gateway's sync sets
+   `FEATURES_DHCP_SERVER_CONFIG` and `FEATURES_DHCP_STATIC_LEASES` to `false`,
+   which its `validate.sh` asserts.
 2. **Never forwards to the Pi's AdGuard.** It answers clients itself, so each
    keeps its own address in the query log, its own `/32` rate limit and its
    own client settings, and the standby does not fail with the Pi.
@@ -115,7 +116,7 @@ and the parity check in its `validate.sh`.
    SSH and wg-easy's UI on the Pi and everything behind its Traefik: the
    standby is not an administrator there. So this host's `ALERT_URL` and
    `HEARTBEAT_URL` must not be services the gateway publishes, and
-   `validate.sh` fails a `HEARTBEAT_URL` under `DOMAIN` or on `LAN_SUBNET`.
+   `validate.sh` fails either under `DOMAIN` or on `LAN_SUBNET`.
 5. **Never `nft flush ruleset`.** netavark owns `inet netavark` here, and
    writes a network's rules as a container joins it. A flush stops every
    published port and all container egress until each container starts
@@ -146,11 +147,11 @@ and the parity check in its `validate.sh`.
    different Unbound validates differently, and neither shows until the day
    this host takes over. The gateway's `validate.sh`:
    - compares the AdGuard and Unbound pins
-   - requires `gateway.conf`, `dns-health.sh` and `lib.sh` to be the
-     gateway's byte for byte, and `render.sh` apart from `VARS` and
-     `is_secret()`
+   - requires `gateway.conf`, `dns-health.sh`, `lib.sh` and `render.sh` to
+     be the gateway's byte for byte
    - holds the keepalived templates to the same `vrrp_version`, VRID,
-     `advert_int`, VIP and probes, but for the `adguard` target and weight
+     `advert_int`, VIP and probes, but for the `adguard` probe's target,
+     interval and weight
    - fails a checkout that does not publish the sync's port on
      `STANDBY_LAN_IP`, grant it from `PI_LAN_IP` in `standby.nft.tmpl`, and
      give it to AdGuard as `port_https` in `adguard-setup.sh`.
@@ -175,15 +176,16 @@ and the parity check in its `validate.sh`.
     gateway's sync sends every 15 minutes inside TLS, and `ALERT_URL` and
     `HEARTBEAT_URL`, whose ntfy topic and check UUID are credentials too.
     `tls/`, where `adguard-setup.sh` writes the certificate the Pi pins, is
-    kept out as well, though it holds no key. Both are in `.gitignore`.
-    `.env` is mode 600, and `make validate` fails a wider mode, which lets
-    every local account read it, `keepalived_script` included.
+    kept out as well. From a purge to the next install it holds that
+    certificate's key too. Both are in `.gitignore`. `.env` is mode 600, and
+    `make validate` fails a wider mode, which lets every local account read
+    it, `keepalived_script` included.
 
 ## 4. Who owns each AdGuard setting
 
 | Setting | Owner | How it gets here |
 |---|---|---|
-| DNS server settings (upstream `172.28.1.53:53`, bootstrap, cache, `cache_ttl_min 0`, `cache_optimistic` off, `ratelimit 1000` with `ratelimit_subnet_len_ipv4 32`, blocking mode, DNSSEC), rewrites, user rules, allowlists, clients, blocked services, access lists, general settings, the filtering switch and the list update interval | **Pi** | Pushed by `gateway-standby-sync.timer` every 15 minutes. `adguard-setup.sh` seeds the Pi's values for the few this host needs before the first push, then only reports differences |
+| DNS server settings (upstream `172.28.1.53:53`, bootstrap, cache, `cache_ttl_min 0`, `cache_optimistic` off, `ratelimit 1000` with `ratelimit_subnet_len_ipv4 32`, blocking mode, DNSSEC), rewrites, user rules, allowlists, clients, blocked services, access lists, general settings, the filtering switch and the list update interval | **Pi** | Pushed by `gateway-standby-sync.timer` within 15 minutes of a change there. `adguard-setup.sh` seeds the Pi's values for the few this host needs before the first push, then only reports differences |
 | Blocklists (`config/static/adguard/filters.tsv`, with `filter_1` disabled), query log (6 hours), statistics (24 hours), both ignoring the two probe names | **Standby** | `adguard-setup.sh`, on every run. The sync's `FEATURES_FILTERS_BLACKLIST`, `FEATURES_QUERY_LOG_CONFIG` and `FEATURES_STATS_CONFIG` are `false` |
 | AdGuard's TLS: HTTPS on 3443 for the sync, with a certificate made here | **Standby** | `adguard-setup.sh`, on every run. The sync's `FEATURES_TLS_CONFIG` is `false`, so the Pi's TLS settings never come here. Only the certificate's public half goes the other way, by hand |
 | DHCP | nobody | Not mirrored and not used |
@@ -214,9 +216,10 @@ push records their URLs and enabled flags, `filter_1` included, and the next
 sync refuses once they change, here or through `filters.tsv`. The push never
 touches them, so `FORCE=1` on the Pi does not revert the change: it records
 the new set. Adding a list therefore takes one `make standby-sync FORCE=1`
-there. `smoke.sh` here fails any enabled list `filters.tsv` does not name. No
-sync compares the query-log and statistics settings. `smoke.sh` checks the
-query log's retention, and that both ignore the probe names.
+there. `smoke.sh` here fails any enabled list `filters.tsv` does not name, and
+any it names that AdGuard does not hold. No sync compares the query-log and
+statistics settings. `smoke.sh` checks the query log's retention, and that both
+ignore the probe names.
 
 ## 5. Decisions already made: do not silently revert
 
@@ -234,12 +237,12 @@ here unchanged, as do the estate's writing rules (the estate's AGENTS.md
 - **Naming**: containers `sb-*`, networks and volumes `sb_*`, units
   `standby-*`, the table `inet standby`, the project `standby`. The word is
   *standby*, never *backup*, in code and prose.
-- **Four files are the gateway's**, copied from it and never edited here:
+- **Three files are the gateway's**, copied from it and never edited here:
   `config/static/unbound/gateway.conf`,
-  `config/static/keepalived/dns-health.sh`, `scripts/lib.sh` and
-  `scripts/render.sh` outside `VARS` and `is_secret()`. That includes
-  `render.sh`'s header, which names the gateway's callers and its default trees
-  on purpose. Every caller here names its trees explicitly.
+  `config/static/keepalived/dns-health.sh` and `scripts/lib.sh`. A fourth,
+  `scripts/render.sh`, is a link here and there to `tools/render-pi.sh`, whose
+  header names the gateway's callers and its default trees. Every caller here
+  names its trees explicitly.
 - **`scripts/setup.sh` owns the install order.** A new script under
   `scripts/` is either referenced there as `scripts/<name>.sh` or listed in
   `validate.sh`'s `outside` array, and is executable.
@@ -255,7 +258,7 @@ here unchanged, as do the estate's writing rules (the estate's AGENTS.md
   AdGuard Home v1.0.3, Unbound 1.26.3, systemd 257, NetworkManager 1.52.1,
   OpenSSL 3.5.10 (trixie's, which makes the certificate) and Python, both 3.13
   (trixie's, which runs every script's Python) and 3.11. On the gateway's side:
-  adguardhome-sync v0.10.3 (its `stacks/dns.yaml` pin, whose go.mod requires Go
+  adguardhome-sync v0.10.4 (its `stacks/dns.yaml` pin, whose go.mod requires Go
   1.27.5) and Python 3.11 and 3.13, which pin the certificate. Off-site:
   healthchecks v4.4 (`hc/api`, `hc/settings.py`), whose `/log`, `/fail`, POST
   handling and endpoint suffixes `heartbeat.sh` and `validate.sh` rely on.
@@ -295,11 +298,12 @@ fails that this page does not explain.
   who runs `setup.sh`. The stacks are root's Podman's, so the steps that
   touch them ask sudo for root, as each script says.
 - The units `schedule.sh` writes (`standby-watch.*`, `standby-smoke.*`,
-  `standby-heartbeat.*`, `standby-alert@.service`) name the checkout by
-  absolute path. keepalived runs copies under `/etc/keepalived`, and
-  `/etc/nftables.conf` is a copy of the rendered table. Moving the checkout
-  means running `schedule.sh` again, not editing units. A template change
-  means `make failover` or `make firewall` again.
+  `standby-health.*`, `standby-heartbeat.*`, `standby-alert@.service`) name
+  the checkout by absolute path. keepalived runs copies under
+  `/etc/keepalived`, and `/etc/nftables.conf` is a copy of the rendered table.
+  Moving the checkout means running `schedule.sh` again, not editing units. A
+  change to a template, a probe or a pin means `make setup`, and `make smoke`
+  fails until it has run.
 - Outside the checkout the scripts also own:
   - Podman's settings, `/etc/containers/containers.conf.d/50-selfhost.conf`,
     the units in `/etc/containers/systemd/standby/` and their environment in

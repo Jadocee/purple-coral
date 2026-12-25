@@ -20,14 +20,10 @@ set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "${ROOT}" || exit 1
-fail=0
 skipped=()
 STRICT=0
 [[ "${1:-}" == "--strict" ]] && STRICT=1
 
-pass() { printf 'OK    %s\n' "$1"; }
-bad()  { printf 'FAIL  %s\n' "$1"; fail=1; }
-note() { printf 'note  %s\n' "$1"; }
 # A check that did not run is not a check that passed.
 skip() {
   printf 'SKIP  %s\n' "$1"
@@ -38,6 +34,12 @@ skip() {
 
 # shellcheck source=scripts/lib.sh
 source "${ROOT}/scripts/lib.sh"
+# shellcheck source=../tools/smoke-lib.sh
+source "${STACK_TOOLS}/smoke-lib.sh"
+# shellcheck source=scripts/dns-clients.sh
+source "${ROOT}/scripts/dns-clients.sh"
+# shellcheck source=../tools/keepalived-log.sh
+source "${STACK_TOOLS}/keepalived-log.sh"
 load_env "${ROOT}/.env"
 
 need() { command -v "$1" >/dev/null 2>&1; }
@@ -45,15 +47,6 @@ need() { command -v "$1" >/dev/null 2>&1; }
 # curl writes the status itself, including "000" on a failed transfer, so there
 # must be no `|| echo` fallback here: that once made a dead service read as up.
 http() { curl -sS -o /dev/null -w '%{http_code}' --max-time "$1" "${@:2}" 2>/dev/null; }
-
-# The first A answer from a server, returning dig's own status: 9 means nothing
-# replied at all, which is a different repair from a wrong answer.
-ask() {  # ask NAME SERVER
-  local out rc
-  out="$(dig +short +time=3 +tries=1 A "$1" "@$2" 2>/dev/null)"; rc=$?
-  grep -E '^[0-9.]+$' <<<"${out}" | head -n1
-  return "${rc}"
-}
 
 # keepalived's own probes, from the copy it runs, so "healthy" here means what
 # it means to keepalived. The checkout's copy is byte-identical.
@@ -163,11 +156,14 @@ fi
 # gone can still pass it.
 # ---------------------------------------------------------------------------
 if need dig; then
-  rw="$(ask "${PROBE}" "${STANDBY_LAN_IP}")"; rw_rc=$?
+  ask "${PROBE}" "${STANDBY_LAN_IP}"; rw_rc=$?; rw="${dns_addr}"
   if [[ "${rw}" == "${PI_LAN_IP}" ]]; then
     pass "split horizon: ${PROBE} resolves to ${PI_LAN_IP} through ${STANDBY_LAN_IP}"
   elif [[ ${rw_rc} -eq 9 ]]; then
     bad "nothing answers on ${STANDBY_LAN_IP}:53. sb-adguardhome is down or not published there"
+  elif [[ ${rw_rc} -ne 0 ]]; then
+    bad "${STANDBY_LAN_IP}:53 answers ${PROBE} with ${dns_status}, which says nothing of the name:"
+    printf '      sudo podman logs sb-adguardhome says why\n'
   elif [[ -z "${rw}" ]]; then
     bad "${PROBE} does not resolve through ${STANDBY_LAN_IP}: the *.${DOMAIN} rewrite is missing,"
     printf '      which scripts/adguard-setup.sh adds and the gateway'"'"'s sync keeps\n'
@@ -176,23 +172,24 @@ if need dig; then
     printf '      go to the public record while this standby serves\n'
   fi
 
-  alive="$(ask alive.gw-health "${STANDBY_LAN_IP}")"
+  ask alive.gw-health "${STANDBY_LAN_IP}"; alive="${dns_addr}"
   if [[ "${alive}" == 127.0.0.53 ]]; then
     pass "Unbound answers behind AdGuard on ${STANDBY_LAN_IP} (alive.gw-health, TTL 0, never cached)"
   else
-    bad "alive.gw-health came back as '${alive:-nothing}' through ${STANDBY_LAN_IP}, not 127.0.0.53:"
+    bad "alive.gw-health came back as '${alive:-nothing}' (${dns_status}) through ${STANDBY_LAN_IP}, not 127.0.0.53:"
     printf '      sb-unbound is down, or AdGuard'"'"'s upstream is not 172.28.1.53:53\n'
   fi
 
-  if [[ -n "$(ask example.com "${STANDBY_LAN_IP}")" ]]; then
+  ask example.com "${STANDBY_LAN_IP}"
+  if [[ -n "${dns_addr}" ]]; then
     pass "a public name resolves through ${STANDBY_LAN_IP}, so Unbound can recurse"
   else
-    bad "example.com does not resolve through ${STANDBY_LAN_IP}: the WAN is down, Unbound cannot"
+    bad "example.com does not resolve through ${STANDBY_LAN_IP} (${dns_status}): the WAN is down, Unbound cannot"
     printf '      recurse, or the clock is too stale for DNSSEC. This never moves DNS_VIP, by design:\n'
     printf '      the same fault would fail the Pi 4 too, but LAN clients get no public answers from here\n'
   fi
 else
-  skip "DNS through ${STANDBY_LAN_IP}: dig is not installed (apt install bind9-dnsutils)"
+  skip "DNS through ${STANDBY_LAN_IP}: dig is not installed (make packages installs it)"
 fi
 
 # ---------------------------------------------------------------------------
@@ -253,12 +250,13 @@ else
     printf '      no longer match its account, 000 that nothing answered on %s:3000, 307 that\n' "${agh_ip}"
     printf '      force_https is on (make adguard turns it off)\n'
   else
+    dns_clients 2>/dev/null || true
     verdict="$(python3 - "${agh_dir}" "${DOMAIN}" "${PI_LAN_IP}" "${LISTS}" "${STANDBY_LAN_IP}" \
-                 "${ROOT}/tls/adguard.crt" 2>&1 <<'AGHPY'
-import base64, datetime, json, os, socket, ssl, sys
+                 "${ROOT}/tls/adguard.crt" "${DNS_CLIENTS:-}" 2>&1 <<'AGHPY'
+import base64, datetime, ipaddress, json, os, re, socket, ssl, sys
 
 where, domain, pi, lists = sys.argv[1], sys.argv[2].lower().rstrip("."), sys.argv[3], sys.argv[4]
-standby, cert = sys.argv[5], sys.argv[6]
+standby, cert, clients = sys.argv[5], sys.argv[6], sys.argv[7]
 # docs/decisions.md, the lean blocklists: where a rebuild stays inside the
 # memory AdGuard has on a Zero, with room for the lists' own daily swings.
 BUDGET = 380000
@@ -338,10 +336,10 @@ check(not default,
       "AdGuard's default filter_1 is not enabled",
       "AdGuard's default filter_1 is enabled (%d rules): it is outside the memory budget, "
       "and adguard-setup.sh disables it" % sum(int(f.get("rules_count") or 0) for f in default))
-# Nothing else compares this standby's blocklists: the gateway's sync never
-# pushes them and its divergence guard never reads them. A list added with this
-# AdGuard's password, which the gateway's .env holds too: can answer any name
-# with any address, hosts-style, for the whole LAN during a takeover.
+# The gateway's sync never pushes blocklists, and its guard compares only their
+# addresses and flags. A list added with this AdGuard's password, which the
+# gateway's .env holds too, can answer any name with any address, hosts-style,
+# for the whole LAN during a takeover.
 try:
     with open(lists, encoding="utf-8") as fh:
         named = {line.partition("\t")[2].strip() for line in fh
@@ -356,9 +354,36 @@ else:
           "enabled blocklist(s) that config/static/adguard/filters.tsv does not name: %s. Added on this "
           "AdGuard, not by adguard-setup.sh: remove it in the UI (ssh -L), or name it in filters.tsv"
           % ", ".join(stray))
+    absent = sorted(named - {str(f.get("url", "")) for f in filtering.get("filters") or []})
+    check(not absent,
+          "AdGuard holds every blocklist config/static/adguard/filters.tsv names",
+          "AdGuard does not hold %s, which config/static/adguard/filters.tsv names: make adguard adds it"
+          % ", ".join(absent))
+
+# The gateway's rules name one device, or the work network, by its address, and
+# the sync brings them. One the firewall here does not answer is in a network
+# the gateway's .env names and this one does not, which nothing else shows
+# before a takeover leaves it with no DNS.
+answered = [ipaddress.ip_network(n) for n in clients.split(", ") if n]
+theirs, named = False, set()
+for rule in filtering.get("user_rules") or []:
+    if re.match(r"! (BEGIN|END) selfhost-gateway ", rule):
+        theirs = rule.startswith("! BEGIN")
+    found = re.search(r"\$client=([0-9.]+(?:/[0-9]+)?)(?:,|$)", rule)
+    if theirs and found:
+        named.add(ipaddress.ip_network(found[1], strict=False))
+strangers = sorted(str(n).removesuffix("/32") for n in named if not any(n.subnet_of(a) for a in answered))
+if named:
+    check(not strangers,
+          "the firewall here answers every address the gateway's rules name",
+          "the gateway's rules name %s, which the firewall here does not answer: give IOT_SUBNET and WORK_SUBNET "
+          "the values the gateway's .env has, then make firewall" % ", ".join(strangers))
+else:
+    print("NOTE the sync has brought no rule that names an address, so IOT_SUBNET and WORK_SUBNET are compared with "
+          "nothing")
 
 # The settings this standby owns: a short query log on an SD card, and neither
-# log nor statistics filled with keepalived's probe every two seconds.
+# log nor statistics filled with keepalived's probe every five seconds.
 check(querylog.get("interval") == QUERYLOG_MS,
       "the query log keeps 6 hours",
       "the query log keeps %r ms, not %d (6 h): on an SD card that is wear for nothing"
@@ -370,7 +395,7 @@ for label, does, doesnt, cfg in (("the query log", "ignores", "does not ignore",
     missing = sorted(probes - ignored)
     check(not missing and cfg.get("ignored_enabled") is not False,
           "%s %s both probe names" % (label, does),
-          "%s %s %s: keepalived's probe lands there every two seconds"
+          "%s %s %s: keepalived's probe lands there every five seconds"
           % (label, doesnt, " or ".join(missing) or "the probe names (ignored_enabled is false)"))
 
 # The certificate the gateway's sync pins, which adguard-setup.sh makes. The
@@ -434,6 +459,7 @@ AGHPY
           OK*)   pass "AdGuard: ${line#OK   }" ;;
           FAIL*) bad "AdGuard: ${line#FAIL }" ;;
           SKIP*) skip "AdGuard: ${line#SKIP }" ;;
+          NOTE*) note "AdGuard: ${line#NOTE }" ;;
         esac
       done <<<"${verdict}"
     fi
@@ -532,7 +558,7 @@ fi
 # quietly answers in its place. conmon holds the published addresses for
 # Podman, which never answers on them: netavark's DNAT carries the queries.
 if ! need ss; then
-  skip "listeners on :53. Ss is not installed"
+  skip "listeners on :53: ss is not installed"
 else
   if [[ ${EUID} -eq 0 ]]; then ssq=(ss); elif sudo -n true 2>/dev/null; then ssq=(sudo -n ss); else ssq=(); fi
   if [[ ${#ssq[@]} -eq 0 ]]; then
@@ -551,14 +577,7 @@ else
   fi
 fi
 
-if ! need timedatectl; then
-  skip "the clock: timedatectl is not available"
-elif [[ "$(timedatectl show -p NTPSynchronized --value 2>/dev/null)" == yes ]]; then
-  pass "the clock is NTP-synchronised, so DNSSEC validates"
-else
-  bad "the clock is not NTP-synchronised: Unbound's DNSSEC fails against a stale clock, and"
-  printf '      keepalived'"'"'s clock probe costs this standby 60 priority\n'
-fi
+clock_kept
 
 # Under-voltage on a Zero shows first as the USB network adapter dropping out,
 # which reads as a flapping standby rather than as a power supply.
@@ -612,48 +631,27 @@ fi
 # dropped a script it thinks insecure it runs on, active and healthy-looking,
 # with no health check at all. So its journal is read, and its probes are run.
 # ---------------------------------------------------------------------------
-KA_DROPPED='Disabling track script|track script .* not found|SECURITY VIOLATION|Unsafe permissions'
-KA_DROPPED+='|Unable to set default user|Unable to set uid|not executable for uid|Cannot find script'
-KA_DROPPED+='|Permissions failure for script|Unable to access script| - removing'
 if ! need systemctl; then
   skip "keepalived: systemctl is not available"
 elif ! systemctl cat keepalived.service >/dev/null 2>&1; then
-  bad "failover not installed: make failover. keepalived is absent, so this standby never takes DNS_VIP"
+  bad "keepalived is not installed, so this standby never takes DNS_VIP: make packages, then make failover"
 elif ! systemctl is-active --quiet keepalived; then
   bad "keepalived is installed but not active: this standby cannot take DNS_VIP. make failover"
 else
-  # Only the running process counts: a line from before the last restart
-  # describes a configuration that is no longer loaded.
-  inv="$(systemctl show -p InvocationID --value keepalived 2>/dev/null)"
-  ka_log=""
-  [[ -n "${inv}" ]] &&
-    ka_log="$(journalctl -q -o cat --no-pager "_SYSTEMD_INVOCATION_ID=${inv}" 2>/dev/null)"
-  # A BACKUP keepalived logs almost nothing once started, and the 32M journal,
-  # which the firewall's drop logging fills, rotates its start-up lines away
-  # within days. That is noted rather than passed or skipped as unreadable: it
-  # is established only when the system journal is readable and reaches nowhere
-  # before keepalived started. -r, because with -n alone journalctl prints the
-  # first entry after --until when nothing precedes it. A reload since (make
-  # failover) logs the script checks again, but not the state it keeps.
+  keepalived_log
+  # A BACKUP keepalived logs almost nothing once started, and the 32M journal
+  # rotates its start-up lines away on a long run. That is noted rather than
+  # passed or skipped as unreadable: it is established only when the system
+  # journal is readable and reaches nowhere before keepalived started. -r,
+  # because with -n alone journalctl prints the first entry after --until when
+  # nothing precedes it. A reload since (make failover) logs the script checks
+  # again, but not the state it keeps.
   rotated=0
   ka_start="$(systemctl show -p ActiveEnterTimestamp --value --timestamp=unix keepalived 2>/dev/null | tr -d '@')"
   if [[ "${ka_start}" =~ ^[0-9]+$ ]] &&
      [[ -n "$(journalctl -q --no-pager --system -o short-unix -n 1 2>/dev/null)" ]] &&
      [[ -z "$(journalctl -q --no-pager --system -o short-unix -r --until "@${ka_start}" -n 1 2>/dev/null)" ]]; then
     rotated=1
-  fi
-  # Nor does a line from before the last reload, which keeps the invocation:
-  # make failover reloads, so a complaint it has since fixed would otherwise
-  # fail every run until a restart. The VRRP child logs a bare "Reloading" and
-  # then reads the whole configuration again (keepalived 2.3.3
-  # keepalived/vrrp/vrrp_daemon.c:824). The parent's own "Reloading ..." is no
-  # boundary, since a change it refuses reaches no child. The state is kept
-  # across a reload, so it is read from the whole run. The lines are kept by
-  # index: appending each to one string is quadratic under mawk, Debian's awk.
-  ka_loaded="${ka_log}"; rechecked=0
-  if grep -qx 'Reloading' <<<"${ka_log}"; then
-    rechecked=1
-    ka_loaded="$(awk '$0 == "Reloading" { n = 0 } { kept[++n] = $0 } END { for (i = 1; i <= n; i++) print kept[i] }' <<<"${ka_log}")"
   fi
   if [[ -z "${ka_log}" && ${rotated} -eq 0 ]]; then
     skip "keepalived's journal: nothing readable for its current run (needs root or the systemd-journal group)"
@@ -662,11 +660,18 @@ else
     if [[ -n "${dropped}" ]]; then
       bad "keepalived is active but dropped part of its configuration, and runs on without it:"
       printf '%s\n' "${dropped}" | sed 's/^/      /'
-    elif [[ ${rotated} -eq 1 && ${rechecked} -eq 0 ]]; then
+    elif [[ ${rotated} -eq 1 && ${ka_reloaded} -eq 0 ]]; then
       note "keepalived's start-up lines have rotated out of the 32M journal, so its dropped-script check was"
       printf '      not re-read (make failover reloads it and checks them again)\n'
     else
-      pass "keepalived is active and its journal shows no dropped script or VIP$( ((rechecked)) && printf ' since its last reload')"
+      pass "keepalived is active and its journal shows no dropped script or VIP$( ((ka_reloaded)) && printf ' since its last reload')"
+    fi
+    refused="$(grep -E "${KA_REFUSED}" <<<"${ka_loaded}" | sort -u)"
+    if [[ -n "${refused}" ]]; then
+      bad "keepalived refused a reload, and runs on with the configuration it read before the change:"
+      printf '%s\n' "${refused}" | sed 's/^/      /'
+      printf '      sudo systemctl restart keepalived applies it, releasing DNS_VIP for a few seconds if this\n'
+      printf '      host holds it\n'
     fi
     # The last transition still in the journal is the current state. With none
     # left, the address says which side of VRRP this host is on.
@@ -705,91 +710,74 @@ else
     note "this standby holds DNS_VIP ${DNS_VIP}: the Pi 4 is down, unhealthy or handed over"
     printf '      (standby-watch.timer alerts on this, the gateway'"'"'s make failover-status says why)\n'
   else
-    vip_rw="$(ask "${PROBE}" "${DNS_VIP}")"; vip_rc=$?
+    ask "${PROBE}" "${DNS_VIP}"; vip_rc=$?; vip_rw="${dns_addr}"
     if [[ "${vip_rw}" == "${PI_LAN_IP}" ]]; then
       pass "DNS_VIP is held elsewhere, and answers the rewrite: the Pi 4 is serving"
     elif [[ ${vip_rc} -eq 9 ]]; then
       bad "nothing answers on DNS_VIP ${DNS_VIP}:53 and this standby does not hold it. Every DHCP"
       printf '      client is without DNS. Compare both nodes'"'"' keepalived journals\n'
     else
-      bad "DNS_VIP answers ${PROBE} with '${vip_rw:-nothing}', not ${PI_LAN_IP}, and is not held here"
+      bad "DNS_VIP answers ${PROBE} with '${vip_rw:-nothing}' (${dns_status}), not ${PI_LAN_IP}, and is not held here"
     fi
   fi
 fi
 
-# The table firewall-setup.sh loads. netavark owns the other table here, so
-# this one is never flushed with it, and its absence is not visible any other
-# way.
-if ! need nft; then
-  skip "table inet standby: nft is not installed"
-else
-  if [[ ${EUID} -eq 0 ]]; then nftq=(nft); else nftq=(sudo -n nft); fi
-  if "${nftq[@]}" list table inet standby >/dev/null 2>&1; then
-    pass "the firewall's table inet standby is loaded"
-  elif [[ ${EUID} -ne 0 ]] && ! sudo -n true 2>/dev/null; then
-    skip "table inet standby: nft needs root. Re-run with sudo to check it"
+# alert.sh leaves its unit failed when ALERT_URL took no alert, and the next one
+# delivered clears it. A note, as a WAN outage leaves one too, and a failure
+# here would go out by the same path.
+while read -r unit; do
+  note "an alert was not delivered on $(systemctl show -p InactiveEnterTimestamp --value "${unit}"): ${unit}"
+  printf "      failed. sudo journalctl -u '%s' says why, and\n" "${unit}"
+  printf "      sudo systemctl reset-failed '%s' clears this\n" "${unit}"
+done < <(systemctl list-units 'standby-alert@*' --failed --plain --no-legend 2>/dev/null | awk '{print $1}')
+
+# ---------------------------------------------------------------------------
+# What is installed here against what this checkout and .env give. A git pull,
+# or a value changed in .env, reaches a running standby only through the step
+# that installs it. Until that has run, a takeover serves with the old rule,
+# probe or image, and nothing above can tell. The firewall is compared rule by
+# rule as it is loaded, since one accept put ahead of the others opens this host.
+# ---------------------------------------------------------------------------
+in_force() {  # WHAT TARGET CMD...  CMD, a check, finds what make TARGET installs
+  local what="$1" target="$2" out
+  shift 2
+  if out="$("${rootq[@]}" "$@" 2>&1)"; then
+    pass "${out}"
   else
-    bad "table inet standby is not loaded: published ports are open to the whole LAN. make firewall"
+    bad "${what} not as .env and this checkout give it. make ${target} applies it:"
+    sed 's/^/      /' <<<"${out}"
   fi
+}
+rootq=()
+[[ ${EUID} -eq 0 ]] || rootq=(sudo -n)
+if [[ ${EUID} -ne 0 ]] && ! sudo -n true 2>/dev/null; then
+  skip "the firewall, keepalived's files and the units against .env: they are root's. Re-run with sudo"
+else
+  in_force "the firewall is" firewall "${ROOT}/scripts/firewall-setup.sh" --check
+  in_force "what keepalived runs is" failover "${ROOT}/scripts/failover-setup.sh" --check
+  in_force "what the units run is" up "${ROOT}/../tools/stack.sh" "${ROOT}" check
 fi
 
 # --- the operating system -----------------------------------------------------
 # The system, security updates, sudo and SSH's policy, as
 # tools/host-baseline.sh holds every host to them: Debian 13, sshd -T, the
 # upgrades' last run, a reboot left waiting, and sudo-rs as sudo.
-# sshd -T reads the host keys, so it is root's, as sudo -n allows.
-baseline="$(cd "${ROOT}/.." && pwd)/tools/host-baseline.sh"
-if [[ ! -x "${baseline}" ]]; then
-  bad "tools/ is not checked out beside this directory, so the host's baseline is unchecked: git -C ${ROOT}/.. sparse-checkout add tools"
-elif [[ ${EUID} -ne 0 ]] && ! sudo -n true 2>/dev/null; then
+# sshd -T reads the host keys, so it is root's, as sudo -n allows. Then the
+# resources the timer checks, and that the timer runs.
+as_root=()
+[[ ${EUID} -eq 0 ]] || as_root=(sudo -n)
+if [[ ${EUID} -ne 0 ]] && ! sudo -n true 2>/dev/null; then
   skip "the host's baseline: sshd -T and apt's state are root's. Re-run with sudo"
 else
-  if [[ ${EUID} -eq 0 ]]; then baselineq=("${baseline}"); else baselineq=(sudo -n "${baseline}"); fi
-  checked=0
-  while IFS= read -r line; do
-    checked=1
-    case "${line}" in
-      "OK    "*) pass "${line#OK    }" ;;
-      "FAIL  "*) bad "${line#FAIL  }" ;;
-      "note  "*) note "${line#note  }" ;;
-      *) bad "tools/host-baseline.sh --check: ${line}" ;;
-    esac
-  done < <("${baselineq[@]}" "${ROOT}" --check 2>&1)
-  (( checked )) || bad "tools/host-baseline.sh --check printed nothing, so the host's baseline is unchecked"
-  # The resources the timer checks, and that the timer runs.
-  if [[ -x "${baseline%/*}/host-health.sh" ]]; then
-    healthq=("${baselineq[@]}")
-    healthq[-1]="${baseline%/*}/host-health.sh"
-    checked=0
-    while IFS= read -r line; do
-      checked=1
-      case "${line}" in
-        "OK    "*) pass "${line#OK    }" ;;
-        "FAIL  "*) bad "${line#FAIL  }" ;;
-        "note  "*) note "${line#note  }" ;;
-        *) bad "tools/host-health.sh --check: ${line}" ;;
-      esac
-    done < <("${healthq[@]}" "${ROOT}" --check 2>&1)
-    (( checked )) || bad "tools/host-health.sh --check printed nothing, so the host's resources are unchecked"
-  fi
+  for check in host-baseline.sh host-health.sh; do
+    relay "tools/${check} --check" "it checked nothing" "${as_root[@]}" "${STACK_TOOLS}/${check}" "${ROOT}" --check
+  done
 fi
 
 # The packages under the stack, at ../tools/host-packages.txt's versions:
 # Podman's and Debian's others at their floors, which unattended-upgrades
 # keeps them above, and no Docker beside them.
-pkgcheck="$(cd "${ROOT}/.." && pwd)/tools/host-packages.sh"
-if [[ -x "${pkgcheck}" ]]; then
-  checked=0
-  while IFS= read -r line; do
-    checked=1
-    case "${line}" in
-      "OK    "*) pass "${line#OK    }" ;;
-      "FAIL  "*) bad "${line#FAIL  }" ;;
-      *) bad "tools/host-packages.sh --check: ${line}" ;;
-    esac
-  done < <("${pkgcheck}" "${ROOT}" --check 2>&1)
-  (( checked )) || bad "tools/host-packages.sh --check printed nothing, so the host's packages are unchecked"
-fi
+host_checks host-packages.sh
 
 echo
 if [[ "${#skipped[@]}" -gt 0 ]]; then

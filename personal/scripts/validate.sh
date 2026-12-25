@@ -11,234 +11,62 @@ set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "${ROOT}" || exit 1
-fail=0
-
-# make setup and make reload pass --install, and a check that passes is
-# then not printed.
-INSTALL=0
-[[ "${1:-}" == --install ]] && INSTALL=1
-
-pass() { ((INSTALL)) || printf 'OK    %s\n' "$1"; }
-bad()  { printf 'FAIL  %s\n' "$1"; fail=1; }
-note() { printf 'note  %s\n' "$1"; }
-
-# A check written in Python prints 'OK ', 'FAIL ' and 'NOTE ' lines, which
-# this hands to pass, bad and note. Any other line is a failure, and so is no
-# line at all: a check that died before it printed has checked nothing, and
-# must not read as one that found nothing wrong.
-#   report NAME OUTPUT
-report() {
-  local name="$1" out="$2" line
-  [[ -n "${out}" ]] || { bad "${name} printed nothing, so it was NOT checked"; return; }
-  while IFS= read -r line; do
-    case "${line}" in
-      "OK "*) pass "${line#OK }" ;;
-      "FAIL "*) bad "${line#FAIL }" ;;
-      "NOTE "*) note "${line#NOTE }" ;;
-      "") ;;
-      *) bad "${name}: ${line}" ;;
-    esac
-  done <<<"${out}"
-}
-
 # shellcheck source=scripts/lib.sh
 source "${ROOT}/scripts/lib.sh"
-[[ -f .env ]] || { bad ".env is missing: cp .env.example .env, then fill it in"; exit 1; }
-load_env "${ROOT}/.env"
-command -v python3 >/dev/null || { bad "python3 is required for the checks below"; exit 1; }
-
-# --- .env's mode --------------------------------------------------------------
-# Every secret here is in .env. The env step makes it 600, but a restore
-# decrypted with a redirect, or a copy, leaves it at the umask: readable by
-# every local account until the env step runs again.
-envmode="$(stat -L -c %a .env 2>/dev/null)"
-if [[ -z "${envmode}" ]]; then
-  bad "could not read the mode of .env"
-elif (( 8#${envmode} & 8#077 )); then
-  bad ".env is mode ${envmode}, so other local accounts can read every secret in it: chmod 600 .env"
-else
-  pass ".env is readable by its owner alone (mode ${envmode})"
-fi
-
-# --- .env as the stacks and the scripts both read it --------------------------
-# The stacks read .env as Compose did (tools/quadlet.py), more than KEY=value,
-# and load_env reads nothing else. A quoted value, whitespace around it or
-# around '=', a ' #' comment, a carriage return or an 'export' is one value in
-# every container and another, or none, in every script: the gateway's
-# validate.sh makes the same check for the same reason. '$' is refused
-# outright: the stacks interpolate it and load_env does not. A key given twice
-# is one value to whichever reader takes the last, and setup.sh writes a
-# generated secret over the first.
-envsyntax="$(python3 - .env <<'ENVPY'
-import re, sys
-out, seen = [], {}
-for n, raw in enumerate(open(sys.argv[1], newline=""), 1):
-    line = raw.rstrip("\n")
-    if line.endswith("\r"):
-        out.append("line %d ends in a carriage return (CRLF): the stacks drop it, the scripts keep it" % n)
-        line = line[:-1]
-    if re.match(r"\s*(#|$)", line):
-        continue
-    m = re.match(r"(\s*)(export\s+)?([A-Za-z_][A-Za-z0-9_]*)(\s*)=(.*)$", line)
-    if not m:
-        out.append("line %d is not KEY=value, so the scripts skip it" % n)
-        continue
-    lead, export, key, gap, value = m.groups()
-    if key in seen:
-        out.append("%s is set on line %d and again on line %d: one of them is ignored, and setup.sh writes"
-                   " a generated secret over the first" % (key, seen[key], n))
-    seen.setdefault(key, n)
-    skipped = [why for wrong, why in ((lead, "is indented"), (export, "starts with 'export'"),
-                                      (gap, "has a space before '='")) if wrong]
-    if skipped:
-        out.append("%s (line %d) %s: the stacks read it, the scripts skip the line" % (key, n, " and ".join(skipped)))
-    elif value[:1] in ('"', "'"):
-        out.append("%s (line %d) is quoted: the stacks strip the quotes, the scripts keep them" % (key, n))
-    elif value != value.strip():
-        out.append("%s (line %d) has whitespace around its value: the stacks trim it, the scripts keep it" % (key, n))
-    elif " #" in value:
-        out.append("%s (line %d) has ' #' in it: the stacks read the rest as a comment, the scripts as the value" % (key, n))
-    elif "$" in value:
-        out.append("%s (line %d) contains '$': the stacks interpolate it, the scripts do not" % (key, n))
-print("\n".join(out) if out else "CLEAN")
-ENVPY
-)" || envsyntax="${envsyntax:-the check stopped on the error above, so nothing in it was checked}"
-if [[ "${envsyntax}" == CLEAN ]]; then
-  pass ".env is plain KEY=value throughout, so the stacks and the scripts read the same values"
-else
-  bad ".env has lines the stacks and the scripts read differently: write each as KEY=value, unquoted:"
-  printf '%s\n' "${envsyntax}" | sed 's/^/      /'
-fi
+# shellcheck source=../tools/validate-lib.sh
+source "${STACK_TOOLS}/validate-lib.sh"
+env_checks
 
 # --- the values themselves ------------------------------------------------------
-fw_values="$(firewall_values)" ||
-  fw_values="firewall_values in scripts/lib.sh did not run: LAN_IF, PI_LAN_IP, ADMIN_SUBNET and DNS_SERVERS were NOT checked"
-values="$(FIREWALL_VALUES="${fw_values}" KNOWN_PROFILES="${KNOWN_PROFILES}" RUN_ONLY_PROFILES="${RUN_ONLY_PROFILES}" \
-          PERSONAL_RANGE="${PERSONAL_RANGE}" REPO="${ROOT}" STACK_TOOLS="${STACK_TOOLS}" python3 -B - .env <<'VALUES'
+KNOWN_PROFILES="${KNOWN_PROFILES}" RUN_ONLY_PROFILES="${RUN_ONLY_PROFILES}" \
+  PERSONAL_RANGE="${PERSONAL_RANGE}" values_check <<'VALUES'
 import datetime, ipaddress, os, re, sys, urllib.parse
+sys.path.insert(0, os.environ["STACK_TOOLS"])
+from envcheck import Values, parsed, sso_secret
+v = Values(".env")
+env, fail, note = v.env, v.fail, v.note
+profiles = v.profiles(os.environ["KNOWN_PROFILES"].split(), os.environ["RUN_ONLY_PROFILES"].split())
 
-env = {}
-for raw in open(sys.argv[1]):
-    m = re.match(r"([A-Za-z_][A-Za-z0-9_]*)=(.*)$", raw.rstrip("\n"))
-    if m:
-        env[m.group(1)] = m.group(2)
-# The four values the firewall is rendered from are judged by lib.sh's
-# firewall_values, which firewall.sh runs too. Below they are only related to
-# the rest.
-out = ["FAIL " + line for line in os.environ["FIREWALL_VALUES"].splitlines()]
-def fail(msg): out.append("FAIL " + msg)
-def note(msg): out.append("NOTE " + msg)
-
-required = """TZ DOMAIN CURRENCY LAN_IF VM_PERSONAL_HOST PI_LAN_IP ADMIN_SUBNET DNS_SERVERS
-CONFIG_ROOT PUID PGID UMASK COMPOSE_FILE BACKUP_DEST BACKUP_KEEP""".split()
 # setup.sh generates each of these once, and never one a database already
-# holds.
+# holds. Inbox Zero's, Nametag's and openNutrition's only while their profile
+# is on.
 generated = """GHOSTFOLIO_DB_PASSWORD GHOSTFOLIO_REDIS_PASSWORD GHOSTFOLIO_ACCESS_TOKEN_SALT
 GHOSTFOLIO_JWT_SECRET""".split()
-# Inbox Zero's only while its profile is on: an install of its own, of which
-# .env holds nothing until make inbox turns it on.
-if "inbox" in [p.strip() for p in env.get("COMPOSE_PROFILES", "").split(",")]:
+if "inbox" in profiles:
     generated += """INBOX_ZERO_DB_PASSWORD INBOX_ZERO_EMAIL_ENCRYPT_SECRET INBOX_ZERO_EMAIL_ENCRYPT_SALT
 INBOX_ZERO_AUTH_SECRET INBOX_ZERO_INTERNAL_API_KEY INBOX_ZERO_CRON_SECRET INBOX_ZERO_PUBSUB_TOKEN
 INBOX_ZERO_KV_TOKEN INBOX_ZERO_CACHE_PASSWORD""".split()
-# Nametag's likewise, only while circle is on, and openNutrition's while
-# nutrition is.
-if "circle" in [p.strip() for p in env.get("COMPOSE_PROFILES", "").split(",")]:
+# Nametag's likewise, only while circle is on, openNutrition's while nutrition
+# is and Dawarich's while places is.
+if "circle" in profiles:
     generated += "NAMETAG_DB_PASSWORD NAMETAG_AUTH_SECRET NAMETAG_CRON_SECRET".split()
-if "nutrition" in [p.strip() for p in env.get("COMPOSE_PROFILES", "").split(",")]:
+if "nutrition" in profiles:
     generated.append("OPENNUTRITION_DB_PASSWORD")
-missing = [k for k in required if not env.get(k)]
-if missing:
-    fail("missing or empty in .env: " + ", ".join(missing))
-missing = [k for k in generated if not env.get(k)]
-if missing:
-    fail("missing or empty in .env: " + ", ".join(missing) + " (./scripts/setup.sh --from env generates them)")
-
-for k, v in env.items():
-    if "example.com" in v:
-        fail(f"{k} still holds the example's placeholder")
-
-def ip(name):
-    try:
-        return ipaddress.ip_address(env.get(name, ""))
-    except ValueError:
-        fail(f"{name}={env.get(name, '')!r} is not an IPv4 address")
-        return None
-
-def parsed(make, value):
-    try:
-        return make(value)
-    except ValueError:
-        return None
-
-container_range = ipaddress.ip_network(os.environ["PERSONAL_RANGE"])
-vm = ip("VM_PERSONAL_HOST")
-pi = parsed(ipaddress.IPv4Address, env.get("PI_LAN_IP", ""))
-admin = parsed(lambda v: ipaddress.IPv4Network(v, strict=True), env.get("ADMIN_SUBNET", ""))
-if vm and vm.version != 4:
-    fail(f"VM_PERSONAL_HOST {vm} is not an IPv4 address")
-    vm = None
-if vm and pi and vm == pi:
-    fail("VM_PERSONAL_HOST and PI_LAN_IP are the same address")
-if vm and vm in container_range:
-    fail(f"VM_PERSONAL_HOST {vm} is inside {container_range}, the stack's container networks")
-if vm and not vm.is_private:
-    fail(f"VM_PERSONAL_HOST {vm} is not a private address")
-elif vm and (vm.is_unspecified or vm.is_loopback or vm.is_link_local or vm.is_reserved):
-    fail(f"VM_PERSONAL_HOST {vm} is not a LAN host's address: it is unspecified, loopback, link-local or reserved")
-# The gateway refuses the same overlap from its side: the Pi masquerades to
-# PI_LAN_IP, and chain-admin must not admit the host it protects.
-if admin and vm and vm in admin:
-    fail(f"ADMIN_SUBNET {admin} contains VM_PERSONAL_HOST: the gateway's validate.sh rejects that too")
-# Every address the stack is reached at and signs in through is built from
-# it, and Ghostfolio holds Authentik's issuer to it byte for byte.
-domain = env.get("DOMAIN", "")
-if domain and not re.fullmatch(r"(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z][a-z0-9-]*[a-z0-9]", domain):
-    fail(f"DOMAIN={domain!r} is not a lower-case domain name such as home.example.net: each app's address,"
-         " and Authentik's, is built from it")
-
-for k in ("PUID", "PGID"):
-    if not re.fullmatch(r"[1-9][0-9]{2,5}", env.get(k, "")):
-        fail(f"{k} must be a numeric ID of 100 or more, not root's")
-if env.get("UMASK") not in ("002", "022", "027", "007"):
-    fail(f"UMASK={env.get('UMASK')!r} must be 002, 022, 027 or 007: kept, as on the media VM, for the first image that reads it")
-for k in ("CONFIG_ROOT", "BACKUP_DEST"):
-    v = env.get(k, "")
-    if v and (not v.startswith("/") or v.rstrip("/") in ("", "/srv", "/mnt", "/home", "/var")):
-        fail(f"{k}={v!r} must be an absolute directory of its own")
-def within(path, root):
-    path, root = os.path.normpath(path), os.path.normpath(root)
-    return path == root or path.startswith(root + "/")
-config, dest, repo = env.get("CONFIG_ROOT", ""), env.get("BACKUP_DEST", ""), os.environ["REPO"]
-if dest and config and within(dest, config):
-    fail(f"BACKUP_DEST={dest!r} is inside CONFIG_ROOT, which backup.sh archives whole, each archive would hold every earlier one")
-elif dest and config and within(config, dest):
-    fail(f"CONFIG_ROOT={config!r} is inside BACKUP_DEST, which backup.sh keeps root's alone and prunes, drills and sweeps"
-         ", so the stack's state would sit among its archives")
-for k, v in (("CONFIG_ROOT", config), ("BACKUP_DEST", dest)):
-    if v.startswith("/") and (within(v, repo) or within(repo, v)):
-        fail(f"{k}={v!r} and the repository are one tree or nested: what the containers and backup.sh write"
-             " would mix with the operator's checkout")
-# backup.sh's prune, the drill's choice and the sweep of a killed run's files
-# each list it with find, which does not follow a link it starts from.
-if dest and os.path.islink(dest.rstrip("/")):
-    fail(f"BACKUP_DEST={dest!r} is a link: the prune, the drill and the sweep would find nothing in it. "
-         "Name the directory it points to")
-if not re.fullmatch(r"[1-9][0-9]*", env.get("BACKUP_KEEP", "")):
-    fail("BACKUP_KEEP must be a positive number of archives")
+if "places" in profiles:
+    generated += "DAWARICH_DB_PASSWORD DAWARICH_SECRET_KEY_BASE DAWARICH_CACHE_PASSWORD".split()
+v.required("""TZ DOMAIN CURRENCY LAN_IF VM_PERSONAL_HOST PI_LAN_IP ADMIN_SUBNET DNS_SERVERS
+CONFIG_ROOT PUID PGID UMASK COMPOSE_FILE BACKUP_DEST BACKUP_KEEP""".split(), generated)
+v.placeholders()
+v.vm("VM_PERSONAL_HOST", os.environ["PERSONAL_RANGE"])
+v.domain()
+v.account()
+v.roots()
 
 # --- secrets --------------------------------------------------------------------
-# setup.sh makes each of these 32 hex characters: each database's sits inside
-# its app's DATABASE_URL, where anything else would need escaping.
+# setup.sh makes each of these 32 hex characters: most databases' sit inside
+# their app's DATABASE_URL, and one cache's inside a REDIS_URL, where anything
+# else would need escaping.
 for k, why in (("GHOSTFOLIO_DB_PASSWORD", ", as DATABASE_URL carries it unescaped"), ("GHOSTFOLIO_REDIS_PASSWORD", ""),
                ("NAMETAG_DB_PASSWORD", ", as DATABASE_URL carries it unescaped"),
-               ("OPENNUTRITION_DB_PASSWORD", ", as DATABASE_URL carries it unescaped")):
+               ("OPENNUTRITION_DB_PASSWORD", ", as DATABASE_URL carries it unescaped"),
+               ("DAWARICH_DB_PASSWORD", ""), ("DAWARICH_CACHE_PASSWORD", ", as REDIS_URL carries it unescaped")):
     if env.get(k) and not re.fullmatch(r"[0-9a-f]{32,}", env[k]):
         fail(f"{k} is not 32 or more lowercase hex characters, the form setup.sh generates{why}")
 # Nametag refuses to start with a session key under 32 characters or a cron
-# secret under 16 (lib/env.ts at 0.70.0).
+# secret under 16 (lib/env.ts at 0.70.0). Dawarich starts with any key, and
+# warns of one shape alone, CHANGE_ME, which its own Compose file ships.
 for k, least in (("GHOSTFOLIO_ACCESS_TOKEN_SALT", 32), ("GHOSTFOLIO_JWT_SECRET", 32), ("NAMETAG_AUTH_SECRET", 32),
-                 ("NAMETAG_CRON_SECRET", 16)):
+                 ("NAMETAG_CRON_SECRET", 16), ("DAWARICH_SECRET_KEY_BASE", 64)):
     if env.get(k) and len(env[k]) < least:
         fail(f"{k} is shorter than {least} characters")
 # Wallos makes its one account in this, and Ghostfolio takes it as each
@@ -257,12 +85,9 @@ if currency and not re.fullmatch(r"[A-Z]{3}", currency):
 # without its own, so the core's four are required, Nametag's while circle is
 # on and openGym's while gym is. Inbox Zero's, while inbox is on, is too:
 # without it the image's start writes no client, and Google's sign-in would
-# be the one left.
-profiles = [p.strip() for p in env.get("COMPOSE_PROFILES", "").split(",") if p.strip()]
-import importlib.util
-spec = importlib.util.spec_from_file_location("sso_secret", os.path.join(os.environ["REPO"], "..", "tools", "sso-secret.py"))
-sso = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(sso)
+# be the one left. Dawarich's is while places is on: it starts without one,
+# and then has no way in, as its passwords are off.
+sso = sso_secret()
 seed = env.get("SSO_SEED", "")
 if sso.unset(seed):
     seed = ""
@@ -276,6 +101,8 @@ if "gym" in profiles:
     clients["OPENGYM"] = "opengym"
 if "inbox" in profiles:
     clients["INBOX_ZERO"] = "inbox_zero"
+if "places" in profiles:
+    clients["DAWARICH"] = "dawarich"
 assert set(clients.values()) <= set(sso.CLIENTS["personal"]), "a client here that tools/sso-secret.py does not derive"
 for app, cid in clients.items():
     if env.get(f"{app}_SSO_CLIENT_ID") != cid:
@@ -333,6 +160,17 @@ if contact and not re.fullmatch(r"[^@\s()]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+", co
     fail(f"OPENNUTRITION_CONTACT={contact!r} is not a mail address, which Open Food Facts asks each app to send")
 elif not contact and "nutrition" in profiles:
     note("OPENNUTRITION_CONTACT is empty: openNutrition's lookups name no contact, which Open Food Facts asks for")
+
+# --- Dawarich's administrator ---------------------------------------------------
+# The address of the one account scripts/places.sh keeps as its administrator,
+# or empty for nobody.
+keeper = env.get("DAWARICH_ADMIN_EMAIL", "")
+if keeper and not re.fullmatch(r"[^@\s'\"]+@[^@\s'\"]+", keeper):
+    fail(f"DAWARICH_ADMIN_EMAIL={keeper!r} is not a mail address: it is the one that person has in Authentik, or empty for"
+         " nobody")
+elif keeper and "places" in profiles:
+    note("DAWARICH_ADMIN_EMAIL names an administrator of Dawarich, who can open the other's key, and so all their phone"
+         " has recorded")
 
 # --- the household ledger -------------------------------------------------------
 # Empty is allowed while the mirror is off. A value that is set is checked as
@@ -615,33 +453,12 @@ if h("BILLS_CALENDAR_TOKEN") and not re.fullmatch(r"[0-9a-f]{64}", h("BILLS_CALE
 elif bills_on and not h("BILLS_CALENDAR_TOKEN"):
     fail("the profile bills is on, and HOUSEHOLD_BILLS_CALENDAR_TOKEN is empty: make reload generates it")
 
-# --- backups --------------------------------------------------------------------
-# A post-quantum age recipient, checked to its checksum, as a mistyped one
-# would fail only at night, failing that night's backup
-# (../tools/age_recipient.py).
-sys.path.insert(0, os.environ["STACK_TOOLS"])
-from age_recipient import reason as age_reason
-recipient = env.get("BACKUP_AGE_RECIPIENT", "")
-if not recipient:
-    fail("BACKUP_AGE_RECIPIENT is empty, and it is required: each archive holds the household's finances and .env,"
-         " sign-in secrets and all: age-keygen -o ~/.age/personal.key, keep the key off this VM, and put its public half here")
-elif age_reason(recipient):
-    fail("BACKUP_AGE_RECIPIENT " + age_reason(recipient))
-remote = env.get("BACKUP_OFFBOX_REMOTE", "")
-if remote:
-    # Not echoed: an inline connection string is the credential itself.
-    name = remote.split(":", 1)[0]
-    if ":" not in remote or not name or re.search(r"[,=]", name):
-        fail("BACKUP_OFFBOX_REMOTE must be a named rclone remote and a path, such as b2:house-backups/personal:"
-             " an inline connection string or a ',key=value' override puts the credential on rclone's command line,"
-             " and backup-push.sh refuses it")
-else:
-    note("BACKUP_OFFBOX_REMOTE is empty, so no archive leaves this VM: the loss of the host takes the budgets and"
-         " every backup of them. That is the operator's decision to make (docs/05-operations.md, Backups), not a default to forget")
-for key in ("ALERT_URL", "HOUSEHOLD_ALERT_URL"):
-    alert = env.get(key, "")
-    if alert and not re.fullmatch(r"https?://[^\s\"\\]+", alert):
-        fail(key + " must be an http(s) URL, such as https://ntfy.sh/<topic>")
+v.offbox("no archive leaves this VM, so the loss of the host takes the budgets and every backup of them. That is the"
+         " operator's decision to make (docs/05-operations.md, Backups), not a default to forget",
+         "each archive holds the household's finances and .env, sign-in secrets and all. The gateway's make age-key"
+         " asks for it or makes its key pair, and its make vm-env VM=personal piped into make env-import here brings it")
+v.alert()
+v.alert("HOUSEHOLD_ALERT_URL")
 
 # --- openGym ------------------------------------------------------------------
 # Its account IDs are 12 random bytes in base64url (api/server.js).
@@ -717,119 +534,24 @@ for k in ("INBOX_ZERO_KV_TOKEN", "INBOX_ZERO_CRON_SECRET", "INBOX_ZERO_INTERNAL_
         fail(f"{k} is shorter than 32 characters or holds more than letters and digits: setup.sh generates it,"
              " 64 hex digits, and the bridge refuses a shorter token")
 
-# --- profiles -------------------------------------------------------------------
-known = set(os.environ["KNOWN_PROFILES"].split())
-run_only = set(os.environ["RUN_ONLY_PROFILES"].split())
-for p in profiles:
-    if p in run_only:
-        fail(f"COMPOSE_PROFILES names {p!r}, whose services are run, never started: up would start the household job"
-             " with no command and up --wait fail as it exits: make household, make mirror and its timer run it")
-    elif p not in known:
-        fail(f"COMPOSE_PROFILES names {p!r}, which no service carries: a typo starts nothing and says nothing")
-
-files = env.get("COMPOSE_FILE", "").split(":")
-if not files or files[0] != "compose.yaml":
-    fail("COMPOSE_FILE must start with compose.yaml")
-for f in files:
-    if f and not os.path.isfile(f):
-        fail(f"COMPOSE_FILE names {f}, which does not exist")
-
-if not any(line.startswith("FAIL ") for line in out):
-    out.insert(0, "OK addresses, the currency, secrets, sign-in, mail, the household ledger, backups and profiles are consistent")
-print("\n".join(out))
+v.compose_file()
+v.strangers()
+v.finish("addresses, the currency, secrets, sign-in, mail, the household ledger, backups and profiles are consistent")
 VALUES
-)" || values="FAIL the values check stopped on the error above, so nothing in it was checked"
-report "the values check" "${values}"
 
 # --- rendering --------------------------------------------------------------
-# Every tree renders with the real values, and once more with every profile on,
-# so a template error on a path that is off today cannot wait until the day it
-# is switched on. Nothing here renders inside a container, so the firewall's
-# is the one tree.
-work="$(mktemp -d)"
-trap 'rm -rf "${work}"' EXIT
-if render_out="$(render_trees "${ROOT}" "${work}/real" nftables 2>&1)"; then
-  pass "every template renders with this .env"
-else
-  bad "a template does not render with this .env:"
-  printf '%s\n' "${render_out}" | grep ERROR | sed 's/^/      /'
-fi
-all_profiles="$(tr ' ' ',' <<<"${KNOWN_PROFILES}")"
-if render_all="$(COMPOSE_PROFILES="${all_profiles}" render_trees "${ROOT}" "${work}/all" nftables 2>&1)"; then
-  pass "every template renders with every profile on"
-else
-  bad "a template fails with every profile on:"
-  printf '%s\n' "${render_all}" | grep ERROR | sed 's/^/      /'
-fi
-
-# A template may only use what render.sh substitutes.
-drift="$(python3 - <<'DRIFT'
-import re, glob
-vars_ = set(re.search(r"VARS='([^']*)'", open("scripts/render.sh").read()).group(1).split())
-out = []
-for tmpl in sorted(glob.glob("config/templates/**/*.tmpl", recursive=True)):
-    used = set(re.findall(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}", open(tmpl).read()))
-    for v in sorted(used - vars_):
-        out.append(f"{tmpl} uses ${{{v}}}, which is not in VARS in scripts/render.sh")
-print("\n".join(out))
-DRIFT
-)" || drift="${drift:-the check stopped on the error above, so nothing in it was checked}"
-if [[ -z "${drift}" ]]; then
-  pass "every template variable is in render.sh's VARS"
-else
-  bad "template variables have drifted:"; printf '%s\n' "${drift}" | sed 's/^/      /'
-fi
+# Nothing here renders inside a container, so the firewall's is the one tree.
+render_checks nftables
 
 # --- the firewall -----------------------------------------------------------
-# nft -c needs a netlink socket even to parse. An unprivileged user namespace
-# is enough on Debian 13. Otherwise root, or passwordless sudo. Each checks
-# in an empty network namespace, as the walk below loads the file: checked
-# against this host's own ruleset, a file deleting a table only the host
-# holds would parse, then fail to load there, and go unwalked with a note.
 # The VM's table and the one inside the account's network namespace alike.
 nft_file="${work}/real/nftables/personal.nft"
 netns_file="${work}/real/nftables/personal-netns.nft"
 : > "${work}/nft.json"
 : > "${work}/netns.json"
-if [[ ! -f "${nft_file}" || ! -f "${netns_file}" ]]; then
-  bad "the firewall did not render: its syntax was NOT checked"
-elif ! command -v nft >/dev/null; then
-  note "nft is not installed here: the firewall's syntax was NOT checked"
-else
-  if [[ $EUID -eq 0 ]]; then
-    scratch=(unshare --net)
-  elif unshare -rn true 2>/dev/null; then
-    scratch=(unshare -rn)
-  elif sudo -n true 2>/dev/null; then
-    scratch=(sudo -n unshare --net)
-  else
-    scratch=()
-  fi
-  nft_rc=200
-  if (( ${#scratch[@]} )); then
-    nft_out="$("${scratch[@]}" sh -c 'nft -c -f "$1" && nft -c -f "$2"' sh "${nft_file}" "${netns_file}" 2>&1)"; nft_rc=$?
-  fi
-  case "${nft_rc}" in
-    0) pass "both tables parse (nft -c): the VM's and the one inside the account's namespace" ;;
-    200) note "the firewall's syntax was NOT checked: nft -c needs root, a user namespace or sudo" ;;
-    *) bad "the firewall does not parse:"; printf '%s\n' "${nft_out}" | sed 's/^/      /' ;;
-  esac
-  # Each table as nft reads it, for the walk and the invariants below:
-  # 172.29.1.11/32, 2887581963 and 0xac1d010b are each 172.29.1.11 to it.
-  # Loaded in a scratch namespace, as firewall.sh --check does, beside a
-  # stand-in for a table of another's, netavark's in the account's
-  # namespace, and the whole ruleset listed before the file and after it:
-  # the walk holds each file to its own table.
-  if [[ "${nft_rc}" -eq 0 ]]; then
-    printf 'table inet netavark {\n  chain forward {\n    type filter hook forward priority filter; policy accept;\n    counter\n  }\n}\n' \
-      > "${work}/other.nft"
-    "${scratch[@]}" sh -c 'nft -f "$2" && nft -j list ruleset > "$3" && nft -f "$1" &&
-      nft -j list ruleset > "$4" && nft -j list table inet personal' sh "${nft_file}" "${work}/other.nft" \
-      "${work}/before.json" "${work}/after.json" > "${work}/nft.json" 2>/dev/null || : > "${work}/nft.json"
-    "${scratch[@]}" sh -c 'nft -f "$2" && nft -j list ruleset > "$3" && nft -f "$1" &&
-      nft -j list ruleset > "$4" && nft -j list table inet personal_netns' sh "${netns_file}" "${work}/other.nft" \
-      "${work}/ns-before.json" "${work}/ns-after.json" > "${work}/netns.json" 2>/dev/null || : > "${work}/netns.json"
-  fi
+if nft_parses "${nft_file}" "${netns_file}"; then
+  nft_listing personal "${nft_file}" nft
+  nft_listing personal_netns "${netns_file}" netns
 fi
 
 # --- the firewall, walked ---------------------------------------------------
@@ -851,28 +573,27 @@ fi
 # source. personal_direct reaches DNS_SERVERS' 53 and the internet, and the
 # Pi's 443 from the fixed addresses of the apps that sign in through Authentik
 # and of Inbox Zero, which asks Ollama there, alone. personal_ingress reaches
-# nothing but the Pi's 443 from the fixed addresses of Actual, Nametag and
-# openGym's server, and DNS_SERVERS' 53 and SMTP submission on the internet
-# from Nametag's. The internal networks reach nothing out. No container on the
-# two outward networks reaches its neighbour, each internal network carries
-# its bridge's own traffic, and nothing crosses from one network to another,
-# but openNutrition's fixed address on personal_gym, which opens openGym's
-# server's port there and nothing else, and which nothing there opens. A
-# bridge no network declares, Podman's own podman0 among them, to or from
-# nothing.
+# nothing but the Pi's 443 from the fixed addresses of Actual, Nametag,
+# openGym's server and Dawarich, and DNS_SERVERS' 53 and SMTP submission on
+# the internet from Nametag's. The internal networks reach nothing out. No
+# container on the two outward networks reaches its neighbour, each internal
+# network carries its bridge's own traffic, and nothing crosses from one
+# network to another, but openNutrition's fixed address on personal_gym, which
+# opens openGym's server's port there and nothing else, and which nothing
+# there opens. A bridge no network declares, Podman's own podman0 among them,
+# to or from nothing.
 #
 # Every address and port a table names is walked at its edges, and a rule
 # the walk cannot read fails rather than passing unread. And each file is
 # held to its own table: firewall.sh loads each whole, so another table in
 # one would take effect unwalked, and a flush in one would empty netavark's.
 if [[ -s "${work}/nft.json" && -s "${work}/netns.json" ]]; then
-  fwwalk="$(NETWORKS="$(printf '%s\n' "${PERSONAL_NETWORKS[@]}")" FIXED="$(printf '%s\n' "${PERSONAL_FIXED[@]}")" \
-            NAMED="$(printf '%s\n' "${PERSONAL_NAMED[@]}")" PERSONAL_PORTS="$(published_ports)" STACK_TOOLS="${STACK_TOOLS}" \
-            python3 -I - "${work}/nft.json" "${work}/netns.json" "${work}/before.json" "${work}/after.json" \
-            "${work}/ns-before.json" "${work}/ns-after.json" "${nft_file}" "${netns_file}" <<'FWWALK'
+  NETWORKS="$(printf '%s\n' "${PERSONAL_NETWORKS[@]}")" FIXED="$(printf '%s\n' "${PERSONAL_FIXED[@]}")" \
+    NAMED="$(printf '%s\n' "${PERSONAL_NAMED[@]}")" PERSONAL_PORTS="$(published_ports)" \
+    python_check "the walk of the firewall" "${work}" "${nft_file}" "${netns_file}" <<'FWWALK'
 import os, sys
 sys.path.insert(0, os.environ["STACK_TOOLS"])
-from nftwalk import named_tables, DHCP, HOME, LISTED, Table, Walk, alone, edges, flows_for, home, ip, net
+from nftwalk import DHCP, HOME, LISTED, Table, Walk, edges, flows_for, held_alone, home, ip, net
 env, out = os.environ, []
 def fail(msg): out.append("FAIL " + msg)
 lan_if = env["LAN_IF"]
@@ -892,7 +613,7 @@ if not published:
 # dynamic range too, and from each address the table names in its subnet,
 # since a container given that address would be the one a rule keyed on it
 # lets through.
-AUTH = {"actual", "linkding", "wallos", "ghostfolio", "nametag", "opengym-api", "inbox-zero"}
+AUTH = {"actual", "linkding", "wallos", "ghostfolio", "nametag", "opengym-api", "inbox-zero", "dawarich"}
 MAIL = {"nametag"}
 # A fixed address on an internal network that opens one backend's port
 # there and nothing else, and that nothing there opens: service | the
@@ -922,8 +643,9 @@ for row in env["FIXED"].splitlines():
 STRAY, OUT = "podman0", "pasta0"
 cls[STRAY], icc[STRAY], member[STRAY], subnet[STRAY] = "nothing", False, ip("10.88.0.2"), net("10.88.0.0/16")
 
-host = Table(sys.argv[1], "table inet personal", fail)
-ns = Table(sys.argv[2], "table inet personal_netns", fail)
+work, nft_file, netns_file = sys.argv[1:]
+host = Table(work + "/nft.json", "table inet personal", fail)
+ns = Table(work + "/netns.json", "table inet personal_netns", fail)
 for hook in sorted(set(host.hooks) - {"input", "forward", "output"}):
     fail(f"table inet personal has a chain on the {hook} hook, which the walk does not model")
 for hook in ("input", "forward", "output"):
@@ -953,7 +675,10 @@ if not out:
     v6 = [ip("fe80::1"), ip("fd00::1"), ip("2606:4700:4700::1111"), *sorted(a for a in named if a.version == 6)]
     for src in sources + list(dict.fromkeys(v6)):
         for proto, sport, dport in flows + others[src.version]:
+            to = vm if src.version == 4 else ip("fe80::2")
             if (proto, sport, dport) == DHCP or (proto, dport) in LISTED:
+                w.expect(host, "pass", "input", "DHCP's answer and the ICMP listed", lan_if, src, None, to, proto, sport,
+                         dport)
                 continue
             ssh = proto == "tcp" and dport == 22 and src.version == 4 and (src == pi or src in admin)
             port = proto == "tcp" and dport in published and src == pi
@@ -965,7 +690,6 @@ if not out:
         for to in (vm + 1, lan.network_address + 1):
             w.expect(host, "drop", "input", "the Pi's accept is for VM_PERSONAL_HOST alone", lan_if, pi, None, to,
                      proto, sport, dport)
-
     # The VM routes nothing.
     for src in sources:
         for dst in (lan.network_address + 1, ip("1.1.1.1"), member[bridge_of["personal_direct"]]):
@@ -975,7 +699,7 @@ if not out:
 
     # The VM's output.
     for uid in (0, 1000, account):
-        for dst in targets + [ip("2606:4700:4700::1111")]:
+        for dst in targets + list(dict.fromkeys(v6)):
             for proto, sport, dport in flows + others[dst.version]:
                 if uid != account:
                     want, label = "pass", "every other account's traffic passes"
@@ -993,6 +717,8 @@ if not out:
                     want, label = "pass", "the stack's account to the internet"
                 w.expect(host, want, "output", label, None, vm if dst.version == 4 else ip("fe80::2"), lan_if, dst,
                          proto, sport, dport, uid=uid)
+    # What smoke.sh's ping of ff02::1 needs to hear an answer, and no more.
+    w.pinged(host, lan_if, vm, (pi, admin.network_address), list(dict.fromkeys(v6)), flows, others)
 
     # The namespace's forward.
     for b, c in cls.items():
@@ -1027,7 +753,9 @@ if not out:
                 w.expect(ns, want, "forward", label, b, src, OUT, dst, proto, sport, dport)
         for o in cls:
             if o == b and icc[b]:
-                for src, to in ((s, t) for s in on_bridge[b] for t in on_bridge[o] if s != t):
+                # A bridge whose table names no address holds one here, and it takes two to talk.
+                two = list(dict.fromkeys(on_bridge[b] + [member[b] + 1]))
+                for src, to in ((s, t) for s in two for t in two if s != t):
                     for proto, sport, dport in (flows + others[4] if src in peer or to in peer else flows[:4]):
                         if src in peer:
                             want = "pass" if (to, proto, dport) == (peer[src][0], "tcp", peer[src][1]) else "drop"
@@ -1046,6 +774,9 @@ if not out:
                 for proto, sport, dport in flows + others[4]:
                     w.expect(ns, "drop", "forward", label, b, src, o, to, proto, sport, dport)
 
+    for t in (host, ns):
+        for line in t.untried():
+            fail(line)
     if w.wrong():
         fail(f"the two tables decide {w.wrong()} of {w.total} walked flows against their model:")
         out.extend(w.report())
@@ -1054,287 +785,41 @@ if not out:
                    f" and the ICMP listed, alone, and the published ports, {', '.join(map(str, sorted(published)))},"
                    f" from the Pi alone. Nothing is routed. UID {account} reaches DNS_SERVERS, the Pi's 443 and the"
                    " internet, nothing else at home. In its namespace personal_direct reaches DNS_SERVERS and the"
-                   " internet, the Pi's 443 from the Traefik clients' addresses alone, personal_ingress its three"
+                   " internet, the Pi's 443 from the Traefik clients' addresses alone, personal_ingress its"
                    " exceptions alone, and the internal networks nothing out. No neighbour on an outward network"
                    " reaches another, nothing crosses networks, openNutrition's address on personal_gym opens"
                    " openGym's server's port alone, and an undeclared bridge reaches nothing")
 
-for own, before, after, raw in (("inet personal", sys.argv[3], sys.argv[4], sys.argv[7]),
-                                ("inet personal_netns", sys.argv[5], sys.argv[6], sys.argv[8])):
-    beside, touched = alone(own, before, after)
-    # A table made and deleted within the file leaves the namespace above as
-    # it found it, and on the VM would delete a table of that name, such as
-    # fail2ban's, so the file's own text is held to its table too.
-    named, flushes = named_tables(raw)
-    others = sorted(named - {own})
-    if flushes:
-        fail(f"table {own}'s file flushes the whole ruleset: on the VM that empties netavark's table and every"
-             " other")
-    if others:
-        fail(f"table {own}'s file names table {', '.join(others)} beside its own: one made and deleted there"
-             " leaves this check's namespace as it found it, and on the VM deletes that table")
-    if beside:
-        fail(f"table {own}'s file defines table {', '.join(beside)} beside it: firewall.sh would load it, and"
-             " nothing here walks it")
-    if touched:
-        fail(f"table {own}'s file flushes, deletes or adds to table {', '.join(touched)}, standing here for"
-             " netavark's own: firewall.sh would do the same to it")
-    if not beside and not touched and not others and not flushes:
-        out.append(f"OK table {own}'s file holds that table alone, names no other, and leaves the tables beside it as"
-                   " it found them")
+out += held_alone("inet personal", nft_file, work + "/nft")
+out += held_alone("inet personal_netns", netns_file, work + "/netns")
 print("\n".join(out))
 FWWALK
-)" || fwwalk+=$'\n'"FAIL the walk of the firewall stopped on the error above, so it was NOT held to its model"
-  report "the walk of the firewall" "${fwwalk}"
 else
-  note "the firewall was NOT walked against its model: nft did not list it in a scratch namespace"
+  note "the firewall was NOT walked against its model: nft did not list it from a scratch namespace"
 fi
 
 # --- Proxmox's firewall around the VM ---------------------------------------
-# What make proxmox-firewall prints, walked as Proxmox evaluates it: past the
-# source filter, each rule of the direction in order, the first match
-# deciding, else the policy. A rule's addresses decide the family it exists
-# in. It holds the file to what docs/01-proxmox.md section 6 promises, and
-# smoke.sh proves the host enforces it. The internet the file lists is held
-# to the complement of the set table inet personal calls private, so the two
-# firewalls agree on what is home. The ports the Pi is walked to are the ones
-# the stacks publish, read as the gateway's validate.sh reads them, so a port
-# published later is walked without this changing.
-if ! pvefw="$(proxmox_firewall 2>&1)"; then
-  bad "Proxmox's firewall for this VM did not render: ${pvefw}"
-else
-  pvewalk="$(PVEFW="${pvefw}" FIXED="$(printf '%s\n' "${PERSONAL_FIXED[@]}")" \
-             python3 - config/templates/nftables/personal.nft.tmpl <<'PVEWALK'
-import glob, ipaddress, os, re, sys
-env, out = os.environ, []
-def fail(msg): out.append("FAIL " + msg)
-ip, net = ipaddress.ip_address, ipaddress.ip_network
-vm, pi = ip(env["VM_PERSONAL_HOST"]), ip(env["PI_LAN_IP"])
-admin = net(env["ADMIN_SUBNET"])
-resolvers = [ip(s.strip()) for s in env["DNS_SERVERS"].split(",") if s.strip()]
-block = re.search(r"set private \{.*?elements = \{([^}]*)\}", open(sys.argv[1]).read(), re.S)
-private = [net(e.strip()) for e in block.group(1).split(",")] if block else []
-if not private:
-    fail("the walk found no private set in table inet personal, so what the Proxmox file calls the internet was NOT checked")
+# What make proxmox-firewall prints, held to docs/01-proxmox.md section 6
+# (../tools/pvewalk.py). A container's own address, which pasta makes the
+# VM's, is one the VM must not send as. The ports are every one the stack
+# files publish, whichever profiles are on.
+FIXED="$(printf '%s\n' "${PERSONAL_FIXED[@]}")" proxmox_check <<'PVEWALK'
+import glob, os, re, sys
+sys.path.insert(0, os.environ["STACK_TOOLS"])
+from pvewalk import walk
 published = sorted({int(p) for f in glob.glob("stacks/*.yaml") for p in
                     re.findall(r"(?m)^\s*-\s*[\"']?\$\{VM_PERSONAL_HOST(?::\?[^}]*)?\}:(\d+):\d+", open(f).read())})
 if not published:
-    fail("the walk found no port the stacks publish on VM_PERSONAL_HOST, so the Pi's reach to them was NOT checked")
-fixed = [ip(line.split("|")[2]) for line in env["FIXED"].splitlines() if line.strip()]
-
-sections, current = {}, None
-for raw in env["PVEFW"].splitlines():
-    line = raw.strip()
-    head = re.fullmatch(r"\[(OPTIONS|RULES|IPSET ([A-Za-z0-9_-]+))\]", line)
-    if head:
-        current = head.group(1)
-        sections[current] = []
-    elif line:
-        sections.setdefault(current, []).append(line)
-extra = set(sections) - {"OPTIONS", "IPSET ipfilter-net0", "RULES"}
-if extra:
-    fail(f"the Proxmox file has sections the walk does not model: {sorted(map(str, extra))}")
-
-options = dict(l.split(": ", 1) for l in sections.get("OPTIONS", []) if ": " in l)
-want = {"enable": ("1", "the firewall is off"), "dhcp": ("0", "DHCP passes, for an address that is fixed"),
-        "ipfilter": ("1", "the VM may send as any address"), "macfilter": ("1", "the VM may send as any MAC"),
-        "ndp": ("0", "IPv6 neighbour discovery passes"), "radv": ("0", "the VM may advertise itself as an IPv6 router"),
-        "policy_in": ("DROP", "what no rule admits reaches the VM"),
-        "policy_out": ("DROP", "what no rule admits leaves the VM")}
-for key, (value, why) in want.items():
-    if options.get(key) != value:
-        fail(f"the Proxmox file sets {key}: {options.get(key)} rather than {value}: {why}")
-if sections.get("IPSET ipfilter-net0") != [str(vm)]:
-    fail(f"ipfilter-net0 is {sections.get('IPSET ipfilter-net0')}, not VM_PERSONAL_HOST alone: the VM may send as another address")
-
-def addresses(value):
-    nets = [net(a) for a in value.split(",")]
-    if len({n.version for n in nets}) != 1:
-        raise ValueError("mixes IPv4 and IPv6")
-    return nets
-def ports(value):
-    spans = [p.split(":") for p in value.split(",")]
-    return [(int(s[0]), int(s[-1])) for s in spans]
-rules = []
-for line in sections.get("RULES", []):
-    words = line.split(" #", 1)[0].split()
-    try:
-        if len(words) < 2 or words[0] not in ("IN", "OUT") or words[1] not in ("ACCEPT", "DROP", "REJECT"):
-            raise ValueError("is not DIRECTION ACTION")
-        rule = {"dir": words[0], "action": words[1]}
-        flags = words[2:]
-        if len(flags) % 2:
-            raise ValueError("has a flag without a value")
-        for flag, value in zip(flags[::2], flags[1::2]):
-            if flag in ("-source", "-dest"):
-                rule[flag] = addresses(value)
-            elif flag == "-p":
-                rule[flag] = value
-            elif flag == "-dport" and rule.get("-p") in ("tcp", "udp"):
-                rule[flag] = ports(value)
-            elif flag == "-log" and value in ("emerg", "alert", "crit", "err", "warning", "notice", "info", "debug", "nolog"):
-                rule[flag] = value
-            else:
-                raise ValueError(f"uses {flag}, which the walk does not model")
-        rules.append(rule)
-    except ValueError as e:
-        fail(f"the walk cannot read the Proxmox rule {line!r}: it {e}")
-
-def verdict(direction, src, dst, proto, dport=None, policies=None):
-    if direction == "OUT" and src.version == 4 and src != vm:
-        return "DROP"
-    for r in rules:
-        family = {n.version for key in ("-source", "-dest") for n in r.get(key, [])}
-        if r["dir"] != direction or (family and src.version not in family):
-            continue
-        if any(not any(a in n for n in r[key]) for key, a in (("-source", src), ("-dest", dst)) if key in r):
-            continue
-        if "-p" in r and r["-p"] != proto:
-            continue
-        if "-dport" in r and not any(lo <= (dport or -1) <= hi for lo, hi in r["-dport"]):
-            continue
-        return r["action"]
-    return (policies or options).get("policy_in" if direction == "IN" else "policy_out", "ACCEPT")
-
-def allowed(dst, proto, port):
-    return (dst in resolvers and port == 53 and proto in ("tcp", "udp")) or \
-           (dst == pi and proto == "tcp" and port in (443, 3128))
-# Each block's first, middle and last address and its two neighbours: where
-# the file's internet and the complement of the private set differ at all,
-# one of them changes at a boundary, so an address either side is walked.
-# Each is made in its block's own family: ::1 is an integer below 2**32, and
-# taken as IPv4 it would walk 0.0.0.1, never the address the rule names.
-def edges(n):
-    lo, hi = int(n.network_address), int(n.broadcast_address)
-    make = ipaddress.IPv4Address if n.version == 4 else ipaddress.IPv6Address
-    return {make(p) for p in (lo - 1, lo, (lo + hi) // 2, hi, hi + 1) if 0 <= p < 2 ** n.max_prefixlen}
-probes = [("tcp", p) for p in (22, 53, 80, 443, 445, 3128, 8006, *published)] + \
-         [("udp", p) for p in (53, 67, 68, 123, 137, 1900, 5353)] + [("icmp", None)]
-# And every port span a rule names, at both ends and either side of them, over
-# TCP and UDP, and every protocol a rule names: a grant on a port or protocol
-# of its own is walked where it begins and ends, not only where one is feared.
-edge_ports = {p for r in rules for lo, hi in r.get("-dport", []) for p in (lo - 1, lo, hi, hi + 1) if 1 <= p <= 65535}
-probes += [(proto, p) for p in sorted(edge_ports) for proto in ("tcp", "udp")]
-probes = list(dict.fromkeys(probes + [(r["-p"], None) for r in rules if "-p" in r]))
-# Proxmox reads an option it cannot parse as its default, and policy_out's is
-# ACCEPT, so every flow is walked a second time with both policies read so.
-groups = {"must": [], "wrong": []}
-lost = {"policy_in": "ACCEPT", "policy_out": "ACCEPT"}
-def expect(want_accept, direction, src, dst, proto, port, label):
-    shown = f"{direction} {src} -> {dst} {proto}{'/' + str(port) if port else ''}"
-    got = verdict(direction, src, dst, proto, port)
-    if (got == "ACCEPT") != want_accept:
-        groups["wrong"].append(f"{label}: {shown} is {got}")
-    elif verdict(direction, src, dst, proto, port, lost) != got:
-        groups["wrong"].append(f"{label}: {shown} is {got} only by the policy, which an unreadable option line would make ACCEPT")
-    groups["must"].append(label)
-
-for r in resolvers:
-    for proto in ("udp", "tcp"):
-        expect(True, "OUT", vm, r, proto, 53, "DNS to DNS_SERVERS")
-expect(True, "OUT", vm, pi, "tcp", 443, "Authentik through the Pi's 443")
-expect(True, "OUT", vm, pi, "tcp", 3128, "Squid on the Pi")
-internet = [net("0.0.0.0/0")]
-for r in private:
-    internet = [p for n in internet
-                for p in (n.address_exclude(r) if r.subnet_of(n) else () if n.subnet_of(r) else (n,))]
-named = [n for r in rules if r["dir"] == "OUT" for n in r.get("-dest", []) if n.version == 4]
-for a in sorted(set().union(*(edges(n) for n in (*internet, *private, *named)))):
-    if any(a in n for n in private):
-        for proto, port in probes:
-            if not allowed(a, proto, port):
-                expect(False, "OUT", vm, a, proto, port, "home, broadcast and multicast")
-    else:
-        expect(True, "OUT", vm, a, "tcp", 443, "the internet")
-        expect(True, "OUT", vm, a, "tcp", 587, "the internet")
-        expect(True, "OUT", vm, a, "udp", 51820, "the internet")
-for a in (pi, *resolvers):
-    for proto, port in probes:
-        if not allowed(a, proto, port):
-            expect(False, "OUT", vm, a, proto, port, "the Pi and the resolvers, past their grants")
-# IPv6 at a few addresses of its own and at the edges of every IPv6 block a
-# rule names, each to each and both ways, on every port probed: an accept
-# keyed on one IPv6 host, link-local or otherwise, is met where it begins.
-six = sorted({ip("fe80::1"), ip("fe80::2"), ip("ff02::1"), ip("fd00::1"), ip("2606:4700:4700::1111"),
-              *(a for r in rules for key in ("-source", "-dest") for n in r.get(key, []) if n.version == 6
-                for a in edges(n))})
-for src in six:
-    for a in six:
-        for proto, port in [*probes, ("icmpv6", None)] if a != src else ():
-            expect(False, "OUT", src, a, proto, port, "IPv6")
-            expect(False, "IN", src, a, proto, port, "IPv6 in")
-# A container's own address, which pasta makes the VM's: one that
-# left unmasqueraded would be another host on the LAN.
-for src in (pi, vm + 1, *fixed):
-    expect(False, "OUT", src, ip("1.1.1.1"), "tcp", 443, "a source other than VM_PERSONAL_HOST")
-for proto, port in [("tcp", 22), ("tcp", 443), *(("tcp", p) for p in published), ("icmp", None)]:
-    expect(True, "IN", pi, vm, proto, port, "the Pi, to anything")
-# And every IPv4 address an IN rule names, at its edges, as a sender and as
-# where it sends: an accept keyed on one host at home, or on an address but
-# the VM's own (a broadcast, a container's routed through the VM) is
-# otherwise never met, the senders and the VM's address being a fixed few.
-named_in = {key: {a for r in rules if r["dir"] == "IN" for n in r.get(key, []) if n.version == 4 for a in edges(n)}
-            for key in ("-source", "-dest")}
-targets = sorted({vm, *named_in["-dest"]})
-for a in sorted({admin.network_address, admin.broadcast_address, *(s for s in named_in["-source"] if s in admin)}):
-    expect(True, "IN", a, vm, "tcp", 22, "SSH from ADMIN_SUBNET")
-    expect(True, "IN", a, vm, "icmp", None, "ping from ADMIN_SUBNET")
-    for dst in targets:
-        for proto, port in probes if a != pi else ():
-            if (proto, port) not in (("tcp", 22), ("icmp", None)):
-                expect(False, "IN", a, dst, proto, port, "ADMIN_SUBNET, past SSH and ping")
-lan = net(f"{vm}/24", strict=False)
-strangers = {lan.network_address + 1, lan.broadcast_address - 1, vm - 1, admin.network_address - 1,
-             *resolvers, ip("8.8.8.8"), *named_in["-source"]} - {pi, vm, *admin}
-for a in sorted(strangers):
-    for dst in targets:
-        for proto, port in probes:
-            expect(False, "IN", a, dst, proto, port, "any other host")
-
-if groups["wrong"]:
-    fail(f"the Proxmox file decides {len(groups['wrong'])} of {len(groups['must'])} walked flows wrongly:")
-    out.extend("FAIL   " + w for w in groups["wrong"][:12])
-elif not out:
-    out.append(f"OK Proxmox's firewall for this VM, walked over {len(groups['must'])} flows. In, the Pi, to the"
-               f" {len(published)} published ports among the rest, and ADMIN_SUBNET's SSH and ping. Out, DNS_SERVERS,"
-               f" the Pi's 443 and 3128, and the public IPv4 internet. Nothing over IPv6, nothing sent as another"
-               f" address, and so whatever the policies read")
-print("\n".join(out))
+    print("FAIL the walk found no port the stacks publish on VM_PERSONAL_HOST, so the Pi's reach to them was NOT checked")
+print("\n".join(walk("VM_PERSONAL_HOST", "config/templates/nftables/personal.nft.tmpl", published=published,
+                     spoofed=[row.split("|")[2] for row in os.environ["FIXED"].splitlines()],
+                     internet=[("tcp", 443), ("tcp", 587), ("udp", 51820)])))
 PVEWALK
-)" || pvewalk="FAIL the walk of Proxmox's firewall stopped on the error above, so the file was NOT checked"
-  report "the walk of Proxmox's firewall for this VM" "${pvewalk}"
-fi
 
 # --- the stacks' model ------------------------------------------------------
-# compose.yaml as tools/quadlet.py reads it, as Compose did, which is what
-# the units are rendered from. Every profile is on in both models, the
-# run-only jobs among them: a service that never starts with up is still
-# held to everything below. compose.yaml alone is resolved as well as
-# COMPOSE_FILE, which may add files of its own.
-model() { python3 -I "${STACK_TOOLS}/quadlet.py" config "${ROOT}" "$@"; }
-if cfg_out="$(model -q 2>&1)"; then
-  pass "the stacks resolve with this .env"
-else
-  bad "the stacks do not resolve:"; printf '%s\n' "${cfg_out}" | sed 's/^/      /'
-fi
-if COMPOSE_PROFILES="${all_profiles}" model -f compose.yaml --format json > "${work}/all.json" 2>"${work}/all.err"; then
-  pass "the stack resolves with every profile on, ${all_profiles} included"
-else
-  bad "the stack does not resolve with every profile on:"; sed 's/^/      /' "${work}/all.err"
-  : > "${work}/all.json"
-fi
-if COMPOSE_PROFILES="${all_profiles}" model --format json > "${work}/real.json" 2>"${work}/real.err"; then
-  pass "the stack resolves with every profile from COMPOSE_FILE"
-else
-  bad "the stack does not resolve with every profile from COMPOSE_FILE:"; sed 's/^/      /' "${work}/real.err"
-  : > "${work}/real.json"
-fi
-units="$(stack_check_units)"
-case "${units}" in
-  "OK "*) pass "${units#OK }" ;;
-  "NOTE "*) note "${units#NOTE }" ;;
-  *) bad "${units#FAIL }" ;;
-esac
+stacks_check
+resolves all "from compose.yaml alone" -f compose.yaml
+resolves real "from COMPOSE_FILE"
 
 # --- invariants, on the fully resolved model --------------------------------
 # On the model COMPOSE_FILE starts, override files and all, and on
@@ -1342,7 +827,7 @@ esac
 invariants() {
   NETWORKS="$(printf '%s\n' "${PERSONAL_NETWORKS[@]}")" FIXED="$(printf '%s\n' "${PERSONAL_FIXED[@]}")" \
     NAMED="$(printf '%s\n' "${PERSONAL_NAMED[@]}")" IMAGE_OWNED="$(printf '%s\n' "${PERSONAL_IMAGE_OWNED[@]}")" DATABASES="$(printf '%s\n' "${PERSONAL_DATABASES[@]}")" \
-    DIRS="$(COMPOSE_PROFILES="${all_profiles}" personal_dirs)" RUN_ONLY="${RUN_ONLY_PROFILES}" PERSONAL_RANGE="${PERSONAL_RANGE}" REPO="${ROOT}" \
+    DIRS="$(COMPOSE_PROFILES="${KNOWN_PROFILES// /,}" personal_dirs)" RUN_ONLY="${RUN_ONLY_PROFILES}" PERSONAL_RANGE="${PERSONAL_RANGE}" REPO="${ROOT}" \
     VM_PERSONAL_HOST="${VM_PERSONAL_HOST:-}" PI_LAN_IP="${PI_LAN_IP:-}" DOMAIN="${DOMAIN:-}" LAN_IF="${LAN_IF:-}" \
     CONFIG_ROOT="${CONFIG_ROOT:-}" PUID="${PUID:-}" PGID="${PGID:-}" COMPOSE_FILE="${COMPOSE_FILE:-compose.yaml}" \
     ON_PROFILES="${COMPOSE_PROFILES:-}" \
@@ -1432,8 +917,8 @@ CAP_ADD = {"wallos": {"CHOWN", "DAC_OVERRIDE", "FOWNER", "KILL", "SETGID", "SETU
 # and linkding as root at first, which is the stack's account on the VM,
 # changing account themselves (None: no user:).
 RUNS_AS = {"wallos": None, "linkding": None}
-DATA = ("docker.io/library/postgres", "docker.io/library/mariadb", "docker.io/library/mysql",
-        "docker.io/valkey/valkey", "docker.io/library/redis")
+DATA = ("docker.io/library/postgres", "docker.io/postgis/postgis", "docker.io/library/mariadb",
+        "docker.io/library/mysql", "docker.io/valkey/valkey", "docker.io/library/redis")
 trees = {os.path.normpath(p): puid for p in E["DIRS"].splitlines() if p}
 for line in E["IMAGE_OWNED"].splitlines():
     rel, owner = line.split("|")
@@ -1502,6 +987,13 @@ for name, s in sorted(services.items()):
     if s.get("user") != want:
         fail(f"{where} runs as {s.get('user') or 'its image account'}, not {want or 'its image account, root at first'}"
              ", so what it writes would not be what host-prep.sh and a restore give it")
+    # Root at first, it gives its folders to its image's own account. Wallos's
+    # start would renumber that account to a PUID, which the VM does not know
+    # as the PUID host-prep.sh gives folders to: only a container's root, or
+    # one keep-id maps, is the stack's account there.
+    if want is None and {"PUID", "PGID"} & set(s.get("environment") or {}):
+        fail(f"{where} is given a PUID or PGID, so it would write as an account that host-prep.sh does not give its"
+             " folders to (PERSONAL_IMAGE_OWNED in scripts/lib.sh): the next reload would lock it out of them")
     for v in s.get("volumes") or []:
         source = v.get("source") or ""
         if "docker.sock" in source or "podman.sock" in source:
@@ -1526,8 +1018,10 @@ for name, s in sorted(services.items()):
         else:
             fail(f"{where} mounts {source}, outside CONFIG_ROOT and the repository: nothing backs it up, and nothing made it")
     # An exact release names its version whole: major.minor.patch, or
-    # major.minor for Postgres, whose releases have two parts. A shorter tag
-    # (alpine:3.25, valkey:9) is an alias that moves with each release.
+    # major.minor for Postgres, whose releases have two parts, and for
+    # PostGIS's image over it, whose tags name both majors and PostGIS's
+    # minor, and no more of either (19-3.7-alpine). A shorter tag (alpine:3.25,
+    # valkey:9) is an alias that moves with each release.
     # A pulled image is pinned by its tag and by the digest of the index that
     # tag named when it was chosen, name:tag@sha256:<64 hex>: the tag says
     # which release, the digest that every host runs the same bytes of it.
@@ -1652,7 +1146,7 @@ for name, s in sorted(services.items()):
         if name not in ("household", "bills"):
             fail(f"{where} is built here: the household job, Up's fetch, Wallos and Inbox Zero are the four images made here")
     else:
-        parts = 2 if repo_ == "docker.io/library/postgres" else 3
+        parts = 2 if repo_ in ("docker.io/library/postgres", "docker.io/postgis/postgis") else 3
         if not re.match(r"^(ghcr\.io|docker\.io)/[^:@]+:[^:@]+$", ref) or \
                 not re.search(r"(?<![\d.])\d+(\.\d+){%d,}(?![\d.])" % (parts - 1), tag) or \
                 not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
@@ -1912,8 +1406,11 @@ if listed:
 # names them, against the stack: each is a service with that engine, account,
 # database and profile, and every database server is one of them. A server
 # missing from the list is neither dumped nor, its data directory being left
-# out of the tar, archived at all.
-engines = {"postgres": ("docker.io/library/postgres", "POSTGRES_USER", "POSTGRES_DB")}
+# out of the tar, archived at all. An engine's first image is the one that
+# reads every dump in the drill. The rest serve it too, as PostGIS's does
+# Postgres.
+engines = {"postgres": (("docker.io/library/postgres", "docker.io/postgis/postgis"), "POSTGRES_USER", "POSTGRES_DB")}
+servers = {repo_img for repo_imgs, _, _ in engines.values() for repo_img in repo_imgs}
 by_container = {s.get("container_name"): (n, s) for n, s in services.items()}
 listed_dbs = set()
 for line in E["DATABASES"].splitlines():
@@ -1923,9 +1420,9 @@ for line in E["DATABASES"].splitlines():
     if s is None:
         fail(f"PERSONAL_DATABASES in scripts/lib.sh names {container}, which no service is")
         continue
-    repo_img, ukey, dkey = engines.get(engine, (None, None, None))
+    repo_imgs, ukey, dkey = engines.get(engine, ((), None, None))
     envs = s.get("environment") or {}
-    if image_repo(s.get("image", "")) != repo_img:
+    if image_repo(s.get("image", "")) not in repo_imgs:
         fail(f"PERSONAL_DATABASES has {container} as {engine}, and it runs {s.get('image')}")
     elif (envs.get(ukey), envs.get(dkey)) != (user, db):
         fail(f"PERSONAL_DATABASES has {container}'s account and database as {user} and {db}, and the stack makes"
@@ -1942,17 +1439,28 @@ for line in E["DATABASES"].splitlines():
 # restore.sh's drill reads each dump with the server the stack pins, taken
 # from the stack files' image: lines, and refuses to check any while an
 # engine is pinned at two tags, or none.
-for engine, (repo_img, _, _) in sorted(engines.items()):
-    tags = set()
-    for f in glob.glob("stacks/*.yaml"):
+for engine, (repo_imgs, _, _) in sorted(engines.items()):
+    tags = {repo_img: set() for repo_img in repo_imgs}
+    for f, repo_img in ((f, r) for f in glob.glob("stacks/*.yaml") for r in repo_imgs):
         # [^\S\n] as grep's [[:space:]], within one line: \s would follow an
         # image: whose value YAML has on the next line, which grep never does.
-        tags |= set(re.findall(rf"(?m)^[^\S\n]+image:[^\S\n]*{re.escape(repo_img)}:([^\s#]+)", open(f).read()))
-    if len(tags) != 1:
-        fail(f"the stack files pin {repo_img} at {', '.join(sorted(tags)) or 'no tag'}, not one: restore.sh's drill"
+        tags[repo_img] |= set(re.findall(rf"(?m)^[^\S\n]+image:[^\S\n]*{re.escape(repo_img)}:([^\s#]+)", open(f).read()))
+    reader = tags[repo_imgs[0]]
+    if len(reader) != 1:
+        fail(f"the stack files pin {repo_imgs[0]} at {', '.join(sorted(reader)) or 'no tag'}, not one: restore.sh's drill"
              f" takes the server that reads the {engine} dumps from that pin, and checks none without it")
+        continue
+    # A dump opens only in its own major or a later one, so a server of
+    # another major would be dumped into what the drill cannot read.
+    major = re.match(r"\d+", next(iter(reader)))
+    for repo_img in repo_imgs[1:]:
+        for tag in sorted(tags[repo_img]):
+            if not major or not re.match(rf"{major.group()}(?!\d)", tag):
+                fail(f"the stack files pin {repo_img}:{tag.partition('@')[0]} beside {repo_imgs[0]}:"
+                     f"{next(iter(reader)).partition('@')[0]}, another major of {engine}: restore.sh's drill reads"
+                     " every dump with the second")
 for name, s in sorted(services.items()):
-    if image_repo(s.get("image", "")) in (r for r, _, _ in engines.values()) and s.get("container_name") not in listed_dbs:
+    if image_repo(s.get("image", "")) in servers and s.get("container_name") not in listed_dbs:
         fail(f"service {name} is a database server that PERSONAL_DATABASES in scripts/lib.sh does not name: backup.sh would never dump it")
 # Dumped, so never tarred: a live database's files copied as they change are
 # torn. A bare name in EXCLUDES leaves out a directory at any depth, one with
@@ -1963,7 +1471,7 @@ except (OSError, AttributeError):
     excludes = None
     fail("EXCLUDES in scripts/backup.sh could not be read, so whether it leaves each database's files out of the tar was NOT checked")
 for name, s in sorted(services.items()) if excludes is not None else ():
-    if image_repo(s.get("image", "")) not in (r for r, _, _ in engines.values()):
+    if image_repo(s.get("image", "")) not in servers:
         continue
     for v in s.get("volumes") or []:
         source = os.path.normpath(v.get("source") or "")
@@ -2236,6 +1744,74 @@ if "opennutrition" in services:
         if not url or url.group(1) != env_of("opennutrition-db").get("POSTGRES_PASSWORD"):
             fail(f"{name}'s DATABASE_URL is not opennutrition-db's database as its account, with its"
                  " POSTGRES_PASSWORD: Postgres would refuse it")
+# Dawarich signs in through Authentik alone, asks no service on the internet
+# where anyone has been, and shows its first-run page to nobody (config/ at
+# 1.26.1: initializers/01_constants.rb, environments/production.rb and
+# puma.rb).
+PINS["dawarich"] = {
+    "RAILS_ENV": ("production", "it would sign its sessions with the key its public image holds"),
+    "SELF_HOSTED": ("true", "it would run as the authors' cloud does, with no sign-in by OpenID"),
+    "APPLICATION_HOSTS": (f"places.{domain}", "it would answer the route 403, or answer for any name"),
+    "APPLICATION_PROTOCOL": ("https", "its session cookie could be sent without TLS"),
+    "OIDC_ISSUER": (f"https://auth.{domain}/application/o/dawarich/",
+                    "it would find another application's client, or none, at discovery"),
+    "OIDC_REDIRECT_URI": (f"https://places.{domain}/users/auth/openid_connect/callback",
+                          "its sign-in would return to an address the gateway's client refuses"),
+    "OIDC_PKCE_ENABLED": ("true", "whoever read a sign-in's code on its way back could spend it"),
+    "OIDC_AUTO_REGISTER": ("true", "neither of you could sign in, as nothing else makes an account"),
+    "ALLOW_EMAIL_PASSWORD_LOGIN": ("false", "a password would sign in beside Authentik, on the pages and on the API"),
+    "ALLOW_EMAIL_PASSWORD_REGISTRATION": ("false", "whoever reached it could make an account round Authentik"),
+    "STORE_GEODATA": ("false", "each position that arrives would queue a lookup of its address"),
+    "PRINT_ORDER_URL": ("", "a button would send a map of someone's movements to the authors' printer"),
+    "APP_PATH": ("/none", "its start would write into the image's folders, and stop on the read-only root"),
+    "TMPDIR": ("/var/app/tmp", "a large upload would be held in memory, and end it at its limit"),
+    "PIDFILE": ("/tmp/server.pid", "the start after a power cut would find the last one's, and stop"),
+}
+for k, why in (("PHOTON_API_HOST", "each position sent to a lookup service"),
+               ("NOMINATIM_API_HOST", "each position sent to a lookup service"),
+               ("GEOAPIFY_API_KEY", "each position sent to a lookup service"),
+               ("LOCATIONIQ_API_KEY", "each position sent to a lookup service"),
+               ("SENTRY_DSN", "its errors, and what they quote, sent to Sentry"),
+               ("POSTHOG_ENABLED", "each page seen reported to PostHog from the browser"),
+               ("MANAGER_URL", "each account made reported to the authors' cloud"),
+               ("SUBSCRIPTION_WEBHOOK_SECRET", "routes of the authors' cloud opened, one of which says who has an account"),
+               ("PROMETHEUS_EXPORTER_ENABLED", "its figures served at /metrics to whoever reaches it"),
+               ("SMTP_SERVER", "a password reset by mail beside Authentik, and a server the firewall keeps out of reach"),
+               ("PUID", "its entrypoint changing account, which it has no capability for"),
+               ("PGID", "its entrypoint changing account, which it has no capability for")):
+    if k in env_of("dawarich"):
+        fail(f"dawarich sets {k}: {why}")
+if "dawarich" in services:
+    # What closes the page that makes the first visitor its administrator, and
+    # the switch that outranks ALLOW_EMAIL_PASSWORD_REGISTRATION, ahead of the
+    # server in one command: a server that listened first would offer both.
+    ran = " ".join(str(c) for c in services["dawarich"].get("command") or [])
+    shut = ran.find("DawarichSettings.set_registration_enabled(false)' && exec bundle exec puma")
+    if not 0 <= ran.find("bin/rails runner 'User.mark_setup_complete!;") < shut:
+        fail("dawarich's command does not run User.mark_setup_complete! and turn sign-up off before its server listens:"
+             " whoever opened /setup first would be its administrator")
+    if services["dawarich"].get("mem_limit") != "1073741824":
+        fail(f"dawarich's mem_limit is {services['dawarich'].get('mem_limit') or 'unset'}, not 1g: one import read whole"
+             " could take the memory of every app beside it (docs/decisions.md, \"Dawarich alone has a memory limit\")")
+    reach = {name: sorted(netname(k) for k in (services.get(name) or {}).get("networks") or {})
+             for name in ("dawarich", "dawarich-db", "dawarich-cache")}
+    if reach["dawarich"] != ["personal_ingress", "personal_places"]:
+        fail(f"dawarich is on {', '.join(map(str, reach['dawarich'])) or 'no network'}, not personal_ingress and"
+             " personal_places: it answers the Pi and reaches Authentik on the first, and its database and its cache on"
+             " the second. Any other lets it say where you have been")
+    for name in ("dawarich-db", "dawarich-cache"):
+        if reach[name] != ["personal_places"]:
+            fail(f"{name} is on {', '.join(map(str, reach[name])) or 'no network'}, not personal_places alone: nothing"
+                 " but Dawarich needs it")
+    if env_of("dawarich").get("DATABASE_PASSWORD") != env_of("dawarich-db").get("POSTGRES_PASSWORD"):
+        fail("dawarich's DATABASE_PASSWORD is not dawarich-db's POSTGRES_PASSWORD: Postgres would refuse it")
+    url = re.fullmatch(r"redis://:([^@]*)@dawarich-cache:6379", env_of("dawarich").get("REDIS_URL", ""))
+    if not url or {env_of("dawarich-cache").get(k) for k in ("VALKEY_PASSWORD", "REDISCLI_AUTH")} != {url.group(1)}:
+        fail("dawarich's REDIS_URL is not dawarich-cache's with the password it asks for: every page would fail")
+    # In memory alone, an import cut by a stop of the VM never runs again.
+    if "--save 3600 1 " not in " ".join(str(c) for c in (services.get("dawarich-cache") or {}).get("command") or []):
+        fail("dawarich-cache does not save its queue as it stops: an import that a stop of the VM cut short would never"
+             " run again, though its page calls it completed")
 for app, pins in PINS.items():
     if app not in services:
         fail(f"service {app} is gone, and its sign-in settings with it")
@@ -2358,29 +1934,10 @@ for k in ("LD_SUPERUSER_NAME", "LD_SUPERUSER_PASSWORD"):
 print("\n".join(out))
 INVARIANTS
 }
-if [[ -s "${work}/real.json" || -s "${work}/all.json" ]]; then
-  [[ -s "${work}/nft.json" ]] ||
-    note "the firewall was NOT read as nft reads it: nft could not load it in a scratch namespace. Its literal addresses stood in for its exceptions, which were not checked for a fixed address each (Authentik's for its clients'), nor its forward chain for the drop of a container's connection to a published port"
-  real="it did not resolve, so nothing in it was checked"
-  base="${real}"
-  if [[ -s "${work}/real.json" ]]; then
-    real="$(invariants "${work}/real.json")" || real="${real:-the check stopped on the error above, so nothing in it was checked}"
-  fi
-  if [[ -s "${work}/all.json" ]]; then
-    base="$(invariants "${work}/all.json")" || base="${base:-the check stopped on the error above, so nothing in it was checked}"
-  fi
-  if [[ -z "${real}${base}" ]]; then
-    pass "invariants hold: networks, firewall, publishing, images, accounts, mounts, sign-in, databases, the household job"
-  elif [[ "${real}" == "${base}" ]]; then
-    bad "invariants broken:"
-    printf '%s\n' "${real}" | sed 's/^/      /'
-  else
-    [[ -z "${real}" ]] || { bad "invariants broken with COMPOSE_FILE:"; printf '%s\n' "${real}" | sed 's/^/      /'; }
-    [[ -z "${base}" ]] || { bad "invariants broken with compose.yaml alone:"; printf '%s\n' "${base}" | sed 's/^/      /'; }
-  fi
-else
-  bad "the resolved model is empty: the invariants were NOT checked"
-fi
+[[ -s "${work}/netns.json" ]] ||
+  note "the firewall was NOT read as nft reads it: nft could not load it in a scratch namespace. Its literal addresses stood in for its exceptions, which were not checked for a fixed address each (Authentik's for its clients'), nor its forward chain for the drop of a container's connection to a published port"
+invariants_hold invariants "networks, firewall, publishing, images, accounts, mounts, sign-in, databases, the household job" \
+  real COMPOSE_FILE all "compose.yaml alone"
 
 # --- the account's networks ---------------------------------------------------
 # Every option a network is made with is fixed at its creation, so one made
@@ -2411,60 +1968,7 @@ else
 fi
 
 # --- scripts ----------------------------------------------------------------
-parsed_all=1
-for f in scripts/*.sh; do
-  if [[ "$(head -n 1 "${f}")" == '#!/bin/sh' ]]; then
-    sh -n "${f}" || { bad "${f} does not parse as POSIX sh"; parsed_all=0; }
-  else
-    bash -n "${f}" || { bad "${f} does not parse"; parsed_all=0; }
-  fi
-done
-(( parsed_all )) && pass "every script parses, render.sh as POSIX sh"
-if command -v shellcheck >/dev/null; then
-  # One process a script, as many at once as there are processors: run as one,
-  # ShellCheck was this check's slowest part, and so takes half the time or less.
-  if sc="$(printf '%s\0' scripts/*.sh | xargs -0 -P "$(nproc)" -n 1 shellcheck -x -S warning 2>&1)"; then
-    pass "shellcheck finds nothing at warning level"
-  else
-    bad "shellcheck:"; printf '%s\n' "${sc}" | sed 's/^/      /'
-  fi
-else
-  note "shellcheck is not installed: the scripts were only parsed"
-fi
-# Every timer schedule.sh writes names TZ's zone, and systemd refuses one
-# whose zone it cannot read, so systemd's own parser judges TZ.
-if [[ -n "${TZ:-}" ]]; then
-  if ! command -v systemd-analyze >/dev/null; then
-    note "TZ NOT checked as a zone: systemd-analyze is not installed here"
-  elif systemd-analyze calendar "daily ${TZ}" >/dev/null 2>&1; then
-    pass "TZ=${TZ} is a zone systemd reads, which every timer here names"
-  else
-    bad "TZ=${TZ} is not a zone systemd reads, and every timer schedule.sh writes names it: pick one from timedatectl list-timezones"
-  fi
-fi
-# A script nobody runs is worse than none: each is a setup.sh step, a unit
-# schedule.sh installs or a make target, each read from a line that runs
-# rather than from a comment. lib.sh is sourced by every script, and render.sh
-# run through it.
-outside=(lib.sh render.sh)
-orphans=0
-for f in scripts/*.sh; do
-  base="$(basename "${f}")"
-  # Matched in the shell, not by printf into grep -q: under pipefail, grep
-  # leaving at its first match can cost printf a SIGPIPE, and the
-  # pipeline then reads as no match, failing a sound tree now and then.
-  [[ " ${outside[*]} " == *" ${base} "* ]] && continue
-  if ! grep -qE "^[[:space:]]*[^#[:space:]].*scripts/${base//./\\.}" scripts/setup.sh scripts/schedule.sh &&
-     ! grep -qE $'^\t'".*scripts/${base//./\\.}" Makefile; then
-    bad "${base} is neither a setup.sh step, a unit schedule.sh installs nor a make target"
-    orphans=1
-  fi
-done
-(( orphans )) || pass "every script is a setup.sh step, a scheduled unit or a make target"
-
-if [[ ${fail} -eq 0 ]]; then
-  echo "All checks passed."
-else
-  echo "Validation failed."
-fi
-exit "${fail}"
+scripts_check
+timezone_check
+run_by_something
+validate_end

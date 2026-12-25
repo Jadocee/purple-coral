@@ -69,11 +69,14 @@ if (( replace )) || [[ -z "${key}" ]]; then
   fi
 fi
 
-MULLVAD_ACCOUNT="${account}" MULLVAD_REPLACE="${replace}" ENV_FILE="${ROOT}/.env" python3 - <<'PY'
+MULLVAD_ACCOUNT="${account}" MULLVAD_REPLACE="${replace}" ENV_FILE="${ROOT}/.env" TOOLS="${ROOT}/../tools" \
+  python3 -I -B - <<'PY'
 import base64, ipaddress, json, os, re, socket, subprocess, sys, urllib.error, urllib.parse, urllib.request
 
 API = "https://api.mullvad.net"
 env = os.environ
+sys.path.insert(0, env["TOOLS"])
+import envfile
 failed = False
 # X25519 in DER as openssl writes it, PKCS #8 and SubjectPublicKeyInfo around
 # the 32 raw bytes WireGuard takes in base64 (RFC 8410).
@@ -147,20 +150,6 @@ def keypair():
     return base64.b64encode(der[16:]).decode(), base64.b64encode(pub[12:]).decode()
 
 
-def put(values):
-    path = env["ENV_FILE"]
-    lines = open(path, encoding="utf-8").read().splitlines()
-    for key, value in values.items():
-        for i, line in enumerate(lines):
-            if line.startswith(key + "="):
-                lines[i] = f"{key}={value}"
-                break
-        else:
-            lines.append(f"{key}={value}")
-    with open(path, "w", encoding="utf-8") as f:
-        f.write("\n".join(lines) + "\n")
-
-
 def public_of(private):
     """The public half of a key .env holds, base64 as WireGuard writes it."""
     raw = base64.b64decode(private, validate=True)
@@ -222,7 +211,7 @@ def register(account, old=""):
     # that cannot be written down is removed again rather than left behind.
     try:
         address = ipaddress.IPv4Interface(str(device.get("ipv4_address", "")))
-        put({"WIREGUARD_PRIVATE_KEY": private, "WIREGUARD_ADDRESSES": str(address)})
+        envfile.put(env["ENV_FILE"], {"WIREGUARD_PRIVATE_KEY": private, "WIREGUARD_ADDRESSES": str(address)})
     except (OSError, ValueError) as e:
         try:
             call("DELETE", "/accounts/v1/devices/" + urllib.parse.quote(str(device.get("id", "")), safe=""), token=token)

@@ -45,8 +45,8 @@ packages through.
 
 The media VM's docs/decisions.md records why the internet is listed rather
 than granted as "everything but home", and why each direction closes with a
-drop. `validate.sh` walks the printed file over about 2,000 flows. No
-Proxmox code has run on it here (section 7, item 17).
+drop. `validate.sh` walks the printed file over about 5,500 flows, as it
+does there. No Proxmox code has run on it here (section 7, item 17).
 
 **What a naive change would break.** A drop of the private ranges ahead of
 an accept-all hands the LAN back the moment Proxmox skips the drop.
@@ -273,22 +273,6 @@ without IPv6.
 three of the seven at start. A copied nginx configuration falls behind its
 image.
 
-### The input chain accepts ICMPv6 echo replies on `LAN_IF` ahead of `ct state invalid drop` (2026-10-09)
-
-**Why.** `smoke.sh` proves that Proxmox passes no IPv6 by pinging `ff02::1`.
-Each host answers from its own address, which matches no connection
-conntrack keeps for a ping sent to a group, and conntrack starts none for an
-echo reply (`nf_conntrack_proto_icmpv6.c`), so every answer reads as
-invalid. Dropped there, before any accept, the check could never fail. The
-kernel discards an echo reply no ping asked for, so the line opens nothing.
-Its IPv4 analogue, run in a scratch namespace, showed the same: before the
-invalid drop, broadcast echo replies reached the socket, and after it none
-did. The media VM's input chain has the same line.
-
-**What a naive change would break.** Folding it into the chain's ICMPv6 set,
-which comes after the invalid drop, or deleting it as an unsolicited accept,
-leaves the IPv6 check passing whatever Proxmox does.
-
 ### `validate.sh` walks both tables as the kernel evaluates them (2026-10-09)
 
 It walks table inet apps and table inet apps_netns over tens of thousands of
@@ -324,6 +308,11 @@ read only in a rule that keeps to TCP and UDP. The home ranges and the ICMP
 types the input chain may take are fixed in the walk, not read from the
 table, so a range taken out of `@private` fails, and so does a type added to
 the table until it is added to the walk.
+
+An accept that no walked flow met fails by name, loopback's and an open
+connection's aside. Nothing else had judged it, and one keyed on a source
+and a destination port together matched no flow and passed unread until
+2026-12-25.
 
 Each file is held to its own table: loaded in a scratch namespace beside a
 stand-in for netavark's, it fails if the ruleset then holds another table,
@@ -1160,8 +1149,8 @@ Proxmox's firewall admit `OMADA_DEVICES` to those ports alone, and the Pi to
 framed by its own origin for its report export (the gateway's
 docs/decisions.md, The Omada controller is framed by its own origin), its
 application bound to `gateway-admins`. `backup.sh` leaves its live MongoDB
-out and archives the controller's own backups, and refuses while there are
-none.
+out and archives the controller's own backups. While there are none it
+archives the rest, then fails. Setup's first run of it passes with a note.
 
 **Why.** The gateway decided the controller (its docs/decisions.md, An
 Omada controller for the access point and the switch). This VM holds the
@@ -1179,13 +1168,18 @@ seconds of every stop in the tests, and the controller's own scheduler then
 held some until Podman killed it at the grace period, which the closed
 database survived (docs/records.md). MongoDB's files are written while it
 runs, and a copy taken then may not open, so the controller's own backups,
-made by MongoDB itself, are what is archived.
+made by MongoDB itself, are what is archived. It makes none until someone has
+finished its wizard and turned them on, a day after the install at best, so
+that failure comes once the other apps' archive is written, and never from
+the install itself.
 
 **What a naive change would break.** `chain-household` would hand every
 member the house's Wi-Fi and VLANs. A device port open to the LAN lets any
 host speak TP-Link's adoption protocol to it. Host networking would put the
 controller's every port, its database's included, on the LAN. Its database
-in the archive gives a restore that may not open. Without
+in the archive gives a restore that may not open. Failing before the archive
+is written leaves the pastes, the watches and ConvertX's accounts in none
+until the controller has backed itself up. Without
 `SHOW_SERVER_LOGS` false a `tail` holds each stop until it is killed. A
 grace period of seconds could kill MongoDB before a larger database closes.
 
@@ -1429,8 +1423,8 @@ else the image config's `created`. The newer releases are dated newest
 first, ten lookups at most for a pin, and the first old enough is the
 update. A pin whose newer releases are all younger is waiting, marked `~`
 and not counted, and one whose release cannot be dated is unverified, never
-an update. A hold is `held` while it covers the newest release, and a
-release past it is an update or waiting.
+an update. A hold keeps a pin within a release line: a newer release in it is
+an update or waiting, and the pin is `held` while only one beyond it is newer.
 
 `--json` prints one document, `repo`, `checked`, `min_age_days` and a `pins`
 entry for each line the text prints, in its order, each with `status`
@@ -1489,6 +1483,12 @@ silently covers every service.
 **Why.** `compose.yaml` is made of `include:` entries, each with its
 `env_file`, and `tools/quadlet.py` reads them as Compose did, refusing a key
 it does not render.
+
+It refuses as well what stands below a service's own keys and no unit
+carries: an unknown key of a health check, a network, a dependency, a port
+or a mount, an unknown mount flag, a key given twice and two services of one
+name (`tests/quadlet.sh`). Each was dropped without a word before, so that
+`intervall:` gave a check Podman's own interval.
 
 **What a naive change would break.** A reader that skips `include:` sees a
 stack with no services, and one that passes over a key it does not know runs

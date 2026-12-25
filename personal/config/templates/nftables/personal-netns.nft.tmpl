@@ -64,6 +64,7 @@ table inet personal_netns {
     iifname "pers-inbox" oifname "pers-inbox" accept comment "Inbox Zero to its database and bridge, the bridge to its cache, the relay to Inbox Zero"
     iifname "pers-circle" oifname "pers-circle" accept comment "Nametag to its database"
     iifname "pers-nutrition" oifname "pers-nutrition" accept comment "openNutrition and its seed to its database"
+    iifname "pers-places" oifname "pers-places" accept comment "Dawarich to its database and its cache"
 
     # Direct egress is the internet and never the LAN: a compromised Wallos or
     # linkding can reach no host in the house but the resolvers, and the Pi's
@@ -81,12 +82,12 @@ table inet personal_netns {
     iifname "pers-direct" accept comment "direct's egress, to the internet"
 
     # Ingress starts nothing but two things, each from a fixed address: the
-    # single sign-on of Actual, Nametag and openGym's server, each one's code
-    # exchange with Authentik on the Pi's 443, and Nametag's mail, its
-    # reminders, sent by SMTP submission to a server on the internet, with
+    # single sign-on of Actual, Nametag, openGym's server and Dawarich, each
+    # one's code exchange with Authentik on the Pi's 443, and Nametag's mail,
+    # its reminders, sent by SMTP submission to a server on the internet, with
     # the DNS that finds it, which it asks the resolvers itself, from its own
     # address.
-    iifname "pers-ingress" ip saddr { 172.29.2.10, 172.29.2.16, 172.29.2.17 } ip daddr @pi tcp dport 443 accept comment "Authentik through Traefik: Actual's, Nametag's and openGym's single sign-on"
+    iifname "pers-ingress" ip saddr { 172.29.2.10, 172.29.2.16, 172.29.2.17, 172.29.2.18 } ip daddr @pi tcp dport 443 accept comment "Authentik through Traefik: Actual's, Nametag's, openGym's and Dawarich's single sign-on"
     iifname "pers-ingress" ip saddr 172.29.2.16 ip daddr @resolvers meta l4proto { tcp, udp } th dport 53 accept comment "DNS for Nametag's mail server"
     iifname "pers-ingress" ip saddr 172.29.2.16 ip daddr != @private tcp dport { 465, 587 } accept comment "Nametag's mail: SMTP submission on the internet"
 

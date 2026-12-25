@@ -6,7 +6,9 @@
 // count toward an account's balance on the days ahead. Nothing here reads
 // Actual or the clock.
 
-import { dateOf, dayOf, longDate, money, plural, shortDate } from './rentbook.js';
+import { addDays, dateOf, dayOf } from './day.js';
+import { longDate, shortDate } from './rentbook.js';
+import { money, plural } from './words.js';
 
 /**
  * A bill this many days past its date with no payment linked to it is told
@@ -37,6 +39,7 @@ const UID_DOMAIN = 'household-bills';
  * @property {boolean} paid whether a payment is linked to next
  * @property {string[]} dates each date it falls on from PAST_DAYS before today, or next if earlier,
  *   to AHEAD_DAYS after
+ * @property {boolean} skips whether it repeats on a day some months lack
  */
 
 /**
@@ -62,6 +65,22 @@ export function titled(label) {
   const plain = label.normalize('NFKD').replace(/\p{M}/gu, '').replace(/\s+/g, ' ').trim();
   if (!/^[ -~]+$/.test(plain)) return 'A bill';
   return plain.length > 60 ? `${plain.slice(0, 57).trimEnd()}...` : plain;
+}
+
+/**
+ * Whether a schedule repeats on a day some months lack, such as the 31st.
+ * Actual gives it no date in one of those, so no notice, event or funds
+ * check comes for it there. The interface's Last Day, -1, is in every month.
+ * @param {unknown} date the schedule's date as Actual holds it: a day, or how it repeats
+ * @returns {boolean}
+ */
+export function skipsMonths(date) {
+  const { start, frequency, patterns } = Object(date);
+  if (frequency === 'yearly') return start.endsWith('-02-29');
+  if (frequency !== 'monthly') return false;
+  if (!patterns?.length) return Number(start.slice(8, 10)) > 28;
+  const days = patterns.filter((p) => p.type === 'day').map((p) => p.value);
+  return days.some((n) => n > 28) && !days.includes(-1);
 }
 
 /**
@@ -127,7 +146,8 @@ export function shortfalls(schedules, accounts, today, last) {
   const out = [];
   for (const [id, account] of accounts) {
     if (account.credit) continue;
-    const debits = schedules.filter((s) => s.account?.id === id && s.high < 0);
+    // A transfer is paid by the account at its other end where it is scheduled as money in.
+    const debits = schedules.filter((s) => (s.account?.id === id && s.high < 0) || (s.transfer === id && s.low > 0));
     const days = [...new Set(debits.flatMap((s) => unpaid(s).filter((d) => d >= today && d <= last)))].sort();
     for (const day of days) {
       const left = projected(id, day, schedules, account.balance, today);
@@ -140,17 +160,19 @@ export function shortfalls(schedules, accounts, today, last) {
 }
 
 /**
- * Today's notices for the household's phones: a bill coming due, once, the
- * first day it is within remind days. One with no payment linked LATE_DAYS
- * after its date, once, unless more than PAST_DAYS have gone. And an account that may not cover what is due out of
- * it within those days, once for the first day it may be short. Without
- * amounts, none names an amount or an account. The rent book's own schedule
- * is left to scripts/rent.sh, but its payment counts toward its account.
+ * Today's notices for the household's phones. The sender sends each key
+ * once (scripts/notices.py), so a bill coming due has three: from remind days
+ * ahead, the day before and the day itself. One with no payment linked
+ * LATE_DAYS after its date is told of once, unless more than PAST_DAYS have
+ * gone. So is an account that may not cover what is due out of it within
+ * remind days, for the first day it may be short. Without amounts, none names
+ * an amount or an account. The rent book's own schedule is left to
+ * scripts/rent.sh, but its payment counts toward its account.
  * @param {Schedule[]} schedules
  * @param {Map<string, Account>} accounts
  * @param {object} options
  * @param {string} options.today
- * @param {number} options.remind days ahead to tell of a bill, 0 for the day itself
+ * @param {number} options.remind days ahead to first tell of a bill, 0 for the day itself alone
  * @param {boolean} options.amounts whether a notice may carry an amount and an account's name
  * @returns {import('./rentbook.js').Notice[]}
  */
@@ -170,7 +192,8 @@ export function notices(schedules, accounts, { today, remind, amounts }) {
       const days = dayOf(d) - now;
       const when = days === 0 ? 'today' : days === 1 ? 'tomorrow' : shortDate(d);
       const within = days === 0 ? 'today' : days === 1 ? 'tomorrow' : `in ${plural(days, 'day')}`;
-      out.push({ key: `due:${s.id}-${compact(d)}`, title: `${titled(s.label)} due ${when}`, priority: 3, tags: 'date',
+      const which = days === 0 ? 'today' : days === 1 ? 'last' : 'due';
+      out.push({ key: `${which}:${s.id}-${compact(d)}`, title: `${titled(s.label)} due ${when}`, priority: 3, tags: 'date',
         body: `${s.label} is due ${within}, ${longDate(d)}.${what}` });
     }
   }
@@ -259,7 +282,7 @@ export function calendar(schedules, { today }) {
   for (const { d, s } of events(schedules, today)) {
     const where = s.account ? `From ${s.account.name}, in the budget ${s.budget}.` : `In the budget ${s.budget}.`;
     lines.push('BEGIN:VEVENT', `UID:${s.id}-${compact(d)}@${UID_DOMAIN}`, `DTSTAMP:${compact(today)}T000000Z`,
-      `DTSTART;VALUE=DATE:${compact(d)}`, `DTEND;VALUE=DATE:${compact(dateOf(dayOf(d) + 1))}`,
+      `DTSTART;VALUE=DATE:${compact(d)}`, `DTEND;VALUE=DATE:${compact(addDays(d, 1))}`,
       `SUMMARY:${text(`${s.label} ${amountText(s)}`)}`, `DESCRIPTION:${text(where)}`, 'TRANSP:TRANSPARENT', 'END:VEVENT');
   }
   lines.push('END:VCALENDAR');
@@ -271,15 +294,16 @@ export function calendar(schedules, { today }) {
  * @param {Schedule[]} schedules
  * @param {Map<string, Account>} accounts
  * @param {{today: string, remind: number}} options
- * @returns {{bills: number, due: number, late: number, short: number, events: number, last: string}}
+ * @returns {{bills: number, due: number, late: number, skips: number, short: number, events: number, last: string}}
  */
 export function counts(schedules, accounts, { today, remind }) {
-  const last = dateOf(dayOf(today) + remind);
+  const last = addDays(today, remind);
   const bills = schedules.filter(isBill);
   return {
     bills: bills.length,
     due: bills.reduce((n, s) => n + unpaid(s).filter((d) => d >= today && d <= last).length, 0),
     late: bills.filter((s) => !s.rent && !s.paid && dayOf(today) - dayOf(s.next) >= LATE_DAYS).length,
+    skips: schedules.filter((s) => s.skips).length,
     short: shortfalls(schedules, accounts, today, last).length,
     events: events(schedules, today).length,
     last,
@@ -288,8 +312,8 @@ export function counts(schedules, accounts, { today, remind }) {
 
 /**
  * What --show prints, amounts and accounts included: each bill due within
- * SHOW_DAYS, each past its date with no payment linked, and each account
- * that may be short within remind days.
+ * SHOW_DAYS, each past its date with no payment linked, each schedule on a
+ * day some months lack, and each account that may be short within remind days.
  * @param {Schedule[]} schedules
  * @param {Map<string, Account>} accounts
  * @param {{today: string, remind: number}} options
@@ -312,6 +336,8 @@ export function table(schedules, accounts, { today, remind }) {
     lines.push('', 'Past their date, with no payment linked:');
     lines.push(...late.map((s) => `${row(s.next, s)}, ${plural(now - dayOf(s.next), 'day')} ago`));
   }
+  const skips = schedules.filter((s) => s.skips);
+  if (skips.length) lines.push('', 'On a day some months lack, with no date in those:', ...skips.map((s) => `  ${s.label}`));
   const short = shortfalls(schedules, accounts, today, dateOf(now + remind));
   if (short.length) {
     lines.push('', 'May be short:');

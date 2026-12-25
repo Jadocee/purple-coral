@@ -25,6 +25,7 @@ covers what the two hosts share, such as packages and SSH.
 | Symptom | Cause | Fix |
 |---|---|---|
 | `sb-adguardhome` will not start: it cannot bind `DNS_VIP`, and `STANDBY_LAN_IP:53` goes down with it | `net.ipv4.ip_nonlocal_bind` is not 1, so Podman cannot bind `DNS_VIP` while the Pi holds it | `sudo ./scripts/host-prep.sh`. `validate.sh` notes a 0 until the host step has run, and fails it after |
+| `adguard-setup.sh` says it `could not add` a blocklist, or `make smoke` that AdGuard does not hold one | GitHub or the WAN did not answer AdGuard. The setup went on, and everything else is in place | `make adguard`. Where the Pi has synced since, its next sync refuses over the new list until `make standby-sync FORCE=1` there |
 | `sb-adguardhome` restarts (often during a list refresh) and `journalctl -k` shows an OOM kill | AdGuard reached its 300 MB limit, usually in a filter rebuild. The rules grew past the budget, `GOGC` was removed, the Pi's mirrored cache size was raised or a sync write made a concurrent rebuild | `make smoke` prints the count and reports a restart at once. Trim `filters.tsv`, restore `GOGC` (§5) or lower the cache size on the Pi |
 | `journalctl -k` shows an OOM kill of a process other than AdGuard | The memory controller is not active until the reboot `host-prep.sh` asks for, so Podman discards AdGuard's limit and the kernel picks the victim | Reboot, which `make smoke` asks for. keepalived's `OOMScoreAdjust=-900` makes it the kernel's last choice meanwhile |
 | Clients get public addresses for internal names while this host serves | The `*.${DOMAIN}` rewrite is missing or off here, or filtering is off, which turns rewrites off too | Fix it on the Pi, which owns all three. `make smoke` here names which |
@@ -52,21 +53,22 @@ covers what the two hosts share, such as packages and SSH.
 | Symptom | Cause | Fix |
 |---|---|---|
 | This host holds `DNS_VIP` while its own AdGuard is dead | keepalived dropped a track script: `keepalived_script` is missing, or `dns-health.sh` is missing or not executable by it. Its journal says `Disabling track script` | Fix the cause, then `make failover`, which installs the probe root-owned at 0755 and reloads keepalived |
-| `make smoke` notes keepalived's start-up lines have rotated out of the journal | Expected after days as BACKUP: the journal rotated them away | `make failover` logs the script checks again, and `make smoke` then reads them |
+| `make smoke` notes keepalived's start-up lines have rotated out of the journal | Expected on a long run as BACKUP: the journal rotated them away | `make failover` logs the script checks again, and `make smoke` then reads them |
+| `make failover`, `make smoke` or the watch says keepalived refused a reload | A change in `global_defs` to one of the seven settings only a restart takes. keepalived runs on with the file it read before | `sudo systemctl restart keepalived`, then `make failover` |
 | `failover-setup.sh` refuses: the firewall "does not admit VRRP from the gateway" | `table inet standby` is not loaded or predates the VRRP rule, or a rule above it drops VRRP | `make firewall`. `make validate` names a rule in the way |
 | The watch reports "split-brain CONFIRMED" | VRRP is not arriving one way: a firewall lacks the other's accept, the TTL is not 255, or a switch or the router's ARP defence drops it | `tcpdump -ni <LAN_IF> vrrp` on both |
 | The watch says the Pi's AdGuard answers but its Unbound does not | A correct takeover: the Pi's Unbound failed and it yielded | Repair Unbound on the Pi, which then takes `DNS_VIP` back |
 | The watch says this host holds `DNS_VIP` while the Pi answers, "split-brain not confirmed" | The Pi's clock probe fails, it was handed over or VRRP is not reaching it. Without iputils' `arping` here, a real split-brain reads this way too (§5) | `make failover-status` on the Pi says which |
 | `DNS_VIP` vanishes for a second when networkd restarts, or after `nmcli` on `LAN_IF` | `KeepConfiguration=static` is missing, or NetworkManager still manages `LAN_IF` | `make firewall` writes both again |
-| `make down`, `restart` or `update` refuse: this host holds `DNS_VIP`, or they cannot tell | This host is the LAN's only resolver, or `DNS_VIP` in `.env` is not a dotted quad | Bring the Pi back first (`make status`), or `FORCE=1`. `make validate` names a bad value |
+| `make down`, `restart`, `update`, `purge` or `reinstall` refuse: this host holds `DNS_VIP`, or they cannot tell | This host is the LAN's only resolver, or `DNS_VIP` in `.env` is not a dotted quad | Bring the Pi back first (`make status`), or `FORCE=1`. `make validate` names a bad value |
 | The USB adapter drops out and the standby flaps | Under-voltage | A better supply. `make smoke` reads `vcgencmd get_throttled` |
 
 ## Alerts and access
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| The Pi was off and no takeover alert came | `ALERT_URL` is unset, the router or WAN was down too, or `ALERT_URL` is behind the Pi's Traefik | Use a service outside the house. `systemctl list-units --failed 'standby-*'` shows a failed delivery |
-| The heartbeat check pages, and nothing else came | This host is off or has lost its power or link, or the WAN is down. A `/fail` names AdGuard, Unbound or keepalived | Bring it back. A failing `standby-heartbeat.service` with a 404 means a deleted check or a mistyped `HEARTBEAT_URL` |
+| The Pi was off and no takeover alert came | `ALERT_URL` is unset, the router or WAN was down too, or `ALERT_URL` is behind the Pi's Traefik | Use a service outside the house. `make validate` refuses one inside it, and `make smoke` names an alert that was not delivered |
+| The heartbeat check pages, and nothing else came | This host is off or has lost its power or link, or the WAN is down. A `/fail` names AdGuard, Unbound, the clock or keepalived | Bring it back. A failing `standby-heartbeat.service` with a 404 means a deleted check or a mistyped `HEARTBEAT_URL` |
 | The heartbeat step fails, or says healthchecks.io did not answer | A read-only, revoked or mistyped `HEALTHCHECKS_API_KEY`, the plan's check limit, or no route out. `.env` is as it was in each | The step names which. A read-write key from the project's Settings, API Keys, or room for a check, then `./scripts/setup.sh --from heartbeat`, which also installs the timer |
 | SSH to the standby is refused from a machine that reaches the Pi | It is outside `ADMIN_SUBNET` | Jump through the Pi (`ssh -J`) to `STANDBY_LAN_IP`, never `DNS_VIP` |
 | SSH refuses the login, or says `no matching key exchange method found` | The estate's SSH policy: an old client, a short RSA key or an account in neither `sudo` nor `ssh-users` | The gateway's docs/failure-modes.md has each |

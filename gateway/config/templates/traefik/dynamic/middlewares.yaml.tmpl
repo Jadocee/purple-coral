@@ -26,6 +26,14 @@ http:
           # caller could name a new address each time and pass its limits on
           # sign-in and pairing codes. Taken off every request.
           CF-Connecting-IP: ""
+          # Forwarded, RFC 7239's one header for what X-Forwarded-* say, is
+          # passed as sent too. Rack, under Dawarich, takes the client's
+          # address, the host and the scheme from it before any of those
+          # (forwarded_priority in lib/rack/request.rb at 3.2.9), so a caller
+          # could name a new address each time and pass Dawarich's limits on
+          # sign-ins, codes and shared phrases. Nothing here needs it. Taken
+          # off every request.
+          Forwarded: ""
         customResponseHeaders:
           Server: ""
           X-Powered-By: ""
@@ -52,6 +60,7 @@ http:
           X-Forwarded-Proto: https
           X-Prerender-Revalidate: ""
           CF-Connecting-IP: ""
+          Forwarded: ""
         customResponseHeaders:
           Server: ""
           X-Powered-By: ""
@@ -134,7 +143,7 @@ http:
 
     # Nothing here is published to the internet: the router forwards the
     # WireGuard port alone, and every chain admits the LAN and wg0 at most.
-    # crowdsec stays first on the two chains that carry it as a tripwire. It
+    # crowdsec stays first on the three chains that carry it as a tripwire. It
     # inspects only callers outside the trusted ranges, its clientTrustedIPs
     # being lan-only's: DMZ hosts, which gateway.nft lets reach 80 and 443, and
     # the Pi's own containers, whose connections arrive from a bridge address.
@@ -304,6 +313,37 @@ http:
           - compress
           - authentik
 
+    # chain-personal's composition, middleware for middleware, and the policy
+    # of a page that draws a map, for Dawarich's pages alone.
+    chain-personal-map:
+      chain:
+        middlewares:
+          - security-headers
+          - lan-only
+          - compress
+          - authentik
+          - dawarich-csp
+
+    # What Dawarich's pages may load, which Dawarich's own policy only reports
+    # (config/initializers/content_security_policy.rb at 1.26.1). The browser
+    # asks two other sites: tyles.dwri.xyz, the authors' server, for the map's
+    # tiles, and protomaps.github.io for its lettering and signs
+    # (style_manager.js). Not cdn.jsdelivr.net, for the emoji list of the tag
+    # form, nor my.chibichange.com, for a script of the authors' that shows
+    # their news in the page. A member who names another source for the tiles
+    # sees no map until connect-src names it too. Inline script stays, which
+    # the pages' own buttons are written in, so this bounds what an injected
+    # page could load and send, not whether it runs. blob: is what the page
+    # draws itself: the map's worker, a poster and a route's video. The form
+    # behind the sign-in button is answered with a redirect to Authentik, so
+    # form-action names it. The WebSocket is named as authentik-csp's is.
+    # Traefik sets the header over any the backend sent, so the page that
+    # shows a key, whose own policy runs no script, takes a router without
+    # this one (dawarich-key, personal.yaml).
+    dawarich-csp:
+      headers:
+        contentSecurityPolicy: "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' wss://places.${DOMAIN} https://tyles.dwri.xyz https://protomaps.github.io; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self' https://auth.${DOMAIN}"
+
     # chain-household with the frame its own page needs, for IT-Tools alone.
     chain-household-sameorigin:
       chain:
@@ -314,6 +354,8 @@ http:
           - authentik
 
   serversTransports:
+    # Any certificate, for Omada's controller, and for the Proxmox host until
+    # its own CA is stored (proxmox.yaml.tmpl). make validate fails another.
     insecure:
       insecureSkipVerify: true
       maxIdleConnsPerHost: 42

@@ -2,20 +2,26 @@
 // them, imported into that partner's own budget (docs/06-household.md,
 // section 11). The mirror runs this first while HOUSEHOLD_UP is true.
 //
-// Settled transactions alone, each once: a row whose Up ID the account
-// holds already, deleted or not, is never imported again. Actual's import
-// would match it by that ID and keep its amount and date (reconcileTransactions
+// Settled transactions alone, each once: a row whose Up ID the budget holds
+// already, deleted or not, is never imported again. Actual's import would
+// match it by that ID and keep its amount and date (reconcileTransactions
 // at @actual-app/api 26.10.0), so a hold imported at one amount would keep
 // it after settling at another, and a shared purchase's lines would no
 // longer add up (P3), and it would fill in what the row lacks, as a split
 // purchase's category, which Actual shows on its lines and never on the
-// purchase, written again on every run. Each side of a transfer between two
-// of the partner's fed accounts carries the other account's transfer payee:
-// the first side imported makes the other, and the second is matched to it
-// by Actual's own import, which gives it its ID. A row typed by hand is
-// matched the same way, by amount within a week, and so would a split's
-// line be: each line an import could meet is given an import ID first, as
-// the mirror gives the lines of shares (ledger.js).
+// purchase, written again on every run.
+//
+// Each side of a transfer between two of the partner's fed accounts carries
+// the other account's transfer payee: the first side imported makes the
+// other, and the second is matched to it by Actual's own import, which
+// gives it its ID. A side whose other came in before its own account was
+// fed comes in as a row of its own, and the two are joined, as the
+// interface's Make transfer joins them.
+//
+// A row typed by hand is matched by that import too, by amount within a
+// week. So would be a split's line, and a row that a CSV statement imported
+// by hand left without an ID. Each of those it could meet is given an
+// import ID first, as the mirror gives the lines of shares (ledger.js).
 //
 // The joint accounts, such as 2Up, come in once, into the joint budget, from
 // FEEDS/J (tools/up-fetch). There, money a partner moved in from an account of
@@ -40,9 +46,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import * as log from './log.js';
-import { CONTRIBUTIONS, JOINT_GROUP } from './config.js';
-import { api, openBudget, query, sync, writeTransactions } from './actual.js';
-import { localDay } from './day.js';
+import { CONTRIBUTIONS, JOINT_GROUP, upAccountsVariable } from './config.js';
+import { accountNamed, api, openBudget, query, sync, writeTransactions } from './actual.js';
+import { DAY_MS, addDays, localDay } from './day.js';
+import { closest, lineStamps } from './ledger.js';
+import { transferAccounts } from './model.js';
+import { plural } from './words.js';
 
 /**
  * One transaction as up-fetch writes it to a feed (tools/up-fetch/src/feed.rs).
@@ -62,7 +71,6 @@ import { localDay } from './day.js';
  * @property {string|null} category Up's category ID
  * @property {string|null} transferAccount the other of the owner's accounts, for a transfer between them
  */
-import { lineStamps } from './ledger.js';
 
 const FILE = /^up-\d{8}T\d{6}Z-[0-9a-f]{8}\.json$/;
 // Actual's import matches a row to one a week either side of it
@@ -159,17 +167,123 @@ export function rowsOf(t, { date, payee, tags, payeeName = null, category = null
   return rows;
 }
 
-const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+/**
+ * The rows that hold an ID of Up's, the deleted ones too, and split
+ * purchases, which the query leaves out unless asked for all. Not those of a
+ * deleted account: one deleted to start again is filled again.
+ * @param {object[]} accounts the open budget's
+ * @returns {Promise<object[]>}
+ */
+async function upRows(accounts) {
+  const { data } = await api.aqlQuery(api.q('transactions').filter({ imported_id: { $like: 'up:%' } })
+    .select(['id', 'account', 'date', 'imported_id', 'payee', 'transfer_id', 'is_parent', 'parent_id', 'tombstone'])
+    .options({ splits: 'all' }).withDead());
+  const there = new Set(accounts.map((x) => x.id));
+  return data.filter((t) => there.has(t.account));
+}
 
 /**
- * The Up IDs an account holds, on its deleted rows too, and on split
- * purchases, which the query leaves out unless asked for all.
- * @param {string} accountId
+ * The settled transactions of each Up account the map names, from the
+ * cut-over on, by its name in Up.
+ * @param {object} p
+ * @param {object[]} feeds oldest first: the newest file's copy of a transaction wins
+ * @returns {{settled: Map<string, {upId: string|null, transactions: Map<string, Transaction>}>, dropped: Set<string>}}
+ *   dropped: the Up accounts the files hold and the map no longer names
  */
-async function knownIds(accountId) {
-  const { data } = await api.aqlQuery(api.q('transactions').filter({ account: accountId, imported_id: { $ne: null } })
-    .select(['imported_id']).options({ splits: 'all' }).withDead());
-  return new Set(data.map((t) => t.imported_id).filter((id) => id.startsWith('up:')));
+function gather(p, feeds) {
+  const settled = new Map([...p.up.accounts.keys()].map((upName) => [upName, { upId: null, transactions: new Map() }]));
+  const dropped = new Set();
+  for (const a of feeds.flatMap((feed) => feed.accounts)) {
+    const from = settled.get(a.up);
+    if (!from) {
+      dropped.add(a.up);
+      continue;
+    }
+    from.upId = a.upId;
+    for (const t of a.transactions) {
+      if (t.status === 'SETTLED' && localDay(t.createdAt) >= p.up.since) from.transactions.set(t.id, t);
+    }
+  }
+  return { settled, dropped };
+}
+
+/**
+ * The account each Up account fills, by its name in Up. An Up transaction is
+ * in one account. Where the one the map names holds none and another holds
+ * this Up account's, that one was renamed, or the map corrected to a name
+ * that is not its own, and an import would bring them all in a second time.
+ * @param {object} p
+ * @param {object[]} accounts the open budget's
+ * @param {object[]} stored its rows of Up's (upRows)
+ * @param {Map<string, {upId: string|null, transactions: Map<string, Transaction>}>} settled
+ * @returns {Map<string, object>}
+ * @throws naming the first account that cannot be filled
+ */
+function fedAccounts(p, accounts, stored, settled) {
+  const variable = upAccountsVariable(p.key);
+  const rowOf = new Map(stored.map((r) => [r.imported_id, r]));
+  const filled = new Set(stored.map((r) => r.account));
+  const fed = new Map();
+  for (const [upName, actualName] of p.up.accounts) {
+    const account = accountNamed(accounts, actualName);
+    if (!account || !filled.has(account.id)) {
+      const { upId, transactions } = settled.get(upName);
+      const opening = rowOf.get(`up:opening:${upId}`);
+      const row = [...transactions.keys()].map((id) => rowOf.get(`up:${id}`)).find(Boolean)
+        ?? (opening?.date === addDays(p.up.since, -1) ? opening : undefined);
+      const holder = accounts.find((x) => x.id === row?.account);
+      if (holder) throw new Error(`Up's ${upName} is already in the account ${holder.name}, not ${actualName}: correct ${variable}, or the account's name in Actual (docs/06-household.md, section 11)`);
+    }
+    if (!account) throw new Error(`the budget "${p.budget}" has no account ${actualName} for Up's ${upName} (${variable}): make household makes it`);
+    if (account.closed) throw new Error(`the budget "${p.budget}" has the account ${actualName}, for Up's ${upName}, closed: reopen it in Actual, or correct ${variable}`);
+    fed.set(upName, account);
+  }
+  return fed;
+}
+
+/**
+ * The other side of each transfer between two of the accounts, by the ID of
+ * either. Up gives each side an ID of its own and names the other's account
+ * alone, so they are paired by amount and time, the closest first.
+ * @param {Map<string, {upId: string|null, transactions: Map<string, Transaction>}>} settled
+ * @returns {Map<string, string>}
+ */
+function otherSides(settled) {
+  const sides = [...settled.values()].flatMap(({ upId, transactions }) => [...transactions.values()]
+    .filter((t) => t.transferAccount).map((t) => ({ ...t, upId, at: Date.parse(t.createdAt) })));
+  const pairs = closest(sides.filter((t) => t.amount < 0), sides.filter((t) => t.amount > 0), (out, into) => {
+    const apart = Math.abs(out.at - into.at);
+    return out.transferAccount === into.upId && into.transferAccount === out.upId && out.amount === -into.amount && apart <= DAY_MS ? apart : null;
+  });
+  return new Map(pairs.flatMap(([out, into]) => [[out.id, into.id], [into.id, out.id]]));
+}
+
+/** A row that can be one side of a transfer still to be made. */
+const joinable = (row) => Boolean(row) && !row.tombstone && !row.transfer_id && !row.is_parent && !row.parent_id;
+
+/**
+ * Makes one transfer of each two sides, as the interface's Make transfer
+ * does. A side that was split, deleted or made a transfer is left as it is,
+ * and so is the other.
+ * @param {[string, string][]} sides the import IDs of the two
+ * @param {object[]} accounts the open budget's
+ * @param {Map<string, string>} transferPayee each account's, by its ID
+ * @returns {Promise<number>} how many it made
+ */
+async function joinSides(sides, accounts, transferPayee) {
+  if (!sides.length) return 0;
+  const rowOf = new Map((await upRows(accounts)).map((r) => [r.imported_id, r]));
+  const offBudget = new Map(accounts.map((x) => [x.id, x.offbudget]));
+  const pairs = sides.map((ids) => ids.map((id) => rowOf.get(id))).filter(([x, y]) => joinable(x) && joinable(y) && x.account !== y.account);
+  await writeTransactions({ runTransfers: false, updated: pairs.flatMap(([x, y]) => [[x, y], [y, x]].map(([row, other]) => ({
+    id: row.id,
+    payee: transferPayee.get(other.account),
+    transfer_id: other.id,
+    // Money moved between two accounts on the same side of the budget is
+    // spent on nothing, so Actual gives it no category.
+    ...(offBudget.get(row.account) === offBudget.get(other.account) ? { category: null } : {}),
+  }))) });
+  return pairs.length;
 }
 
 /**
@@ -181,13 +295,29 @@ async function knownIds(accountId) {
  * @param {string} first the earliest row's date
  */
 async function looseLines(accountId, first) {
-  const from = new Date(Date.parse(`${first}T00:00:00Z`) - MATCH_DAYS * 86_400_000).toISOString().slice(0, 10);
-  const loose = await query({ account: accountId, parent_id: { $ne: null }, imported_id: null, date: { $gte: from } }, ['parent_id']);
+  const loose = await query({ account: accountId, parent_id: { $ne: null }, imported_id: null, date: { $gte: addDays(first, -MATCH_DAYS) } }, ['parent_id']);
   const ids = [...new Set(loose.map((l) => l.parent_id))];
   if (!ids.length) return [];
   const parents = await query({ id: { $oneof: ids } }, ['id', 'imported_id']);
   const lines = await query({ parent_id: { $oneof: ids } }, ['id', 'parent_id', 'sort_order', 'imported_id']);
   return parents.flatMap((parent) => lineStamps(parent, lines.filter((l) => l.parent_id === parent.id)));
+}
+
+/**
+ * The rows of a statement imported by hand that an import of rows dated from
+ * `first` on could match, each with an import ID of its own. They are from
+ * before the cut-over, where nothing of Up's is imported, so none is a
+ * purchase the feed brings. One typed by hand has no imported payee, and is
+ * left for the import to match.
+ * @param {string} accountId
+ * @param {string} first the earliest row's date
+ * @param {string} since the cut-over
+ */
+async function statementRows(accountId, first, since) {
+  const from = addDays(first, -MATCH_DAYS);
+  if (from >= since) return [];
+  const rows = await query({ account: accountId, imported_id: null, imported_payee: { $ne: null }, date: [{ $gte: from }, { $lt: since }] }, ['id'], 'none');
+  return rows.map((r) => ({ id: r.id, imported_id: `statement:${r.id}` }));
 }
 
 /**
@@ -212,13 +342,6 @@ export async function importFeeds(config, { dryRun }) {
       log.fail(`The joint accounts' Up feed: ${e?.message || e}`);
     }
   }
-}
-
-/** The day before a YYYY-MM-DD date. */
-function dayBefore(date) {
-  const d = new Date(`${date}T00:00:00Z`);
-  d.setUTCDate(d.getUTCDate() - 1);
-  return d.toISOString().slice(0, 10);
 }
 
 /**
@@ -272,46 +395,39 @@ async function importPartner(config, p, { dryRun }) {
     return;
   }
   const feeds = names.map((n) => readFeed(path.join(dir, n), p.key));
+  const { settled, dropped } = gather(p, feeds);
 
   await openBudget(p.budget, p.e2ePassword);
-  const open = (await api.getAccounts()).filter((x) => !x.closed);
-  const fed = new Map();
-  for (const [upName, actualName] of p.up.accounts) {
-    const account = open.find((x) => x.name === actualName);
-    if (!account) throw new Error(`the budget "${p.budget}" has no open account ${actualName} for Up's ${upName} (HOUSEHOLD_${p.key === 'J' ? 'JOINT' : p.key}_UP_ACCOUNTS): make household makes it`);
-    fed.set(upName, account);
-  }
-  const transferPayee = new Map((await api.getPayees()).filter((x) => x.transfer_acct).map((x) => [x.transfer_acct, x.id]));
-  const byUpId = new Map();
-  for (const feed of feeds) for (const a of feed.accounts) if (fed.has(a.up)) byUpId.set(a.upId, fed.get(a.up));
+  const accounts = await api.getAccounts();
+  const stored = await upRows(accounts);
+  const fed = fedAccounts(p, accounts, stored, settled);
+  const rowOf = new Map(stored.map((r) => [r.imported_id, r]));
+  const goesTo = transferAccounts(await api.getPayees());
+  const transferPayee = new Map([...goesTo].map(([payee, account]) => [account, payee]));
+  const byUpId = new Map([...settled].map(([upName, { upId }]) => [upId, fed.get(upName)]));
   const groups = await api.getCategoryGroups();
   const categories = (await api.getCategories()).map((c) => ({ ...c, group: groups.find((g) => g.id === c.group_id)?.name }));
   const land = landing(config, p, feeds, categories);
 
-  // Each transaction once per account, the newest file's copy winning.
+  // Given the other account's transfer payee, a side has Actual make the
+  // other. One whose other is here already, and is no transfer with this
+  // account, goes without, and is joined to it once it is in.
+  const others = otherSides(settled);
+  const apart = [];
   const rows = new Map();
-  const dropped = new Set();
-  for (const feed of feeds) {
-    for (const a of feed.accounts) {
-      const account = fed.get(a.up);
-      if (!account) {
-        dropped.add(a.up);
-        continue;
-      }
-      if (!rows.has(account.id)) rows.set(account.id, new Map());
-      for (const t of a.transactions) {
-        if (t.status !== 'SETTLED') continue;
-        const date = localDay(t.createdAt);
-        if (date < p.up.since) continue;
-        const other = t.transferAccount ? byUpId.get(t.transferAccount) : null;
-        const payee = other && other.id !== account.id ? transferPayee.get(other.id) ?? null : null;
-        const how = land.of(t, Boolean(other));
-        for (const row of rowsOf(t, { date, payee, tags: config.upTags, ...how })) rows.get(account.id).set(row.imported_id, row);
-      }
-    }
+  for (const [upName, { transactions }] of settled) {
+    const account = fed.get(upName);
+    rows.set(account.id, [...transactions.values()].flatMap((t) => {
+      const other = t.transferAccount ? byUpId.get(t.transferAccount) : null;
+      const side = rowOf.has(`up:${t.id}`) ? undefined : rowOf.get(`up:${others.get(t.id)}`);
+      const alone = Boolean(side) && !(side.transfer_id && goesTo.get(side.payee) === account.id);
+      if (alone) apart.push([`up:${t.id}`, side.imported_id]);
+      const payee = other && other.id !== account.id && !alone ? transferPayee.get(other.id) ?? null : null;
+      return rowsOf(t, { date: localDay(t.createdAt), payee, tags: config.upTags, ...land.of(t, Boolean(other)) });
+    }));
   }
   if (dropped.size) {
-    log.note(`${p.name}'s Up feed holds ${[...dropped].join(', ')}, no longer in HOUSEHOLD_${p.key === 'J' ? 'JOINT' : p.key}_UP_ACCOUNTS: left out`);
+    log.note(`${p.name}'s Up feed holds ${[...dropped].join(', ')}, no longer in ${upAccountsVariable(p.key)}: left out`);
   }
   if (land.missing.size) {
     log.note(`${p.budget} has no ${[...land.missing].join(' or ')} category, so what lands there comes in uncategorised: make household`);
@@ -332,22 +448,20 @@ async function importPartner(config, p, { dryRun }) {
       log.note(`${p.name}'s ${account.name} holds nothing yet, and no file reaches back to ${p.up.since}: give it its starting balance in Actual`);
       continue;
     }
-    const brought = [...(rows.get(account.id)?.values() ?? [])].reduce((sum, row) => sum + row.amount, 0);
+    const brought = rows.get(account.id).reduce((sum, row) => sum + row.amount, 0);
     const amount = newest.get(upName).settledBalance - brought;
     if (!amount) continue;
-    const row = { date: dayBefore(p.up.since), amount, imported_id: `up:opening:${newest.get(upName).upId}`,
+    const row = { date: addDays(p.up.since, -1), amount, imported_id: `up:opening:${newest.get(upName).upId}`,
       payee_name: 'Starting Balance', cleared: true };
     if (startingCategory) row.category = startingCategory.id;
     openings.set(account.id, row);
   }
 
   // In the order HOUSEHOLD_<X>_UP_ACCOUNTS lists them, so that a transfer's
-  // two sides always meet the same way round. A dry run stamps no line and
-  // makes no transfer, so it may count as a match what the run adds, and
-  // the reverse.
+  // two sides always meet the same way round. A dry run makes no transfer, so
+  // it counts as added a second side the run would match.
   for (const account of fed.values()) {
-    const known = await knownIds(account.id);
-    const list = [...(rows.get(account.id)?.values() ?? [])].filter((row) => !known.has(row.imported_id));
+    const list = rows.get(account.id).filter((row) => !rowOf.has(row.imported_id));
     const opening = openings.get(account.id);
     if (opening) {
       list.unshift(opening);
@@ -358,14 +472,17 @@ async function importPartner(config, p, { dryRun }) {
       log.ok(`${p.name}'s ${account.name}: nothing new from Up`);
       continue;
     }
-    const stamps = await looseLines(account.id, list.reduce((min, row) => (row.date < min ? row.date : min), list[0].date));
+    const first = list.reduce((min, row) => (row.date < min ? row.date : min), list[0].date);
+    const loose = { 'split line': await looseLines(account.id, first), 'statement row': await statementRows(account.id, first, p.up.since) };
+    const stamps = Object.values(loose).flat();
     if (stamps.length) {
-      const lines = `${plural(stamps.length, 'split line')} an import ID, so that no row of Up's merges into ${stamps.length === 1 ? 'it' : 'them'}`;
+      const what = Object.entries(loose).filter(([, some]) => some.length).map(([word, some]) => plural(some.length, word)).join(' and ');
+      const given = `${what} an import ID, so that no row of Up's merges into ${stamps.length === 1 ? 'it' : 'them'}`;
       if (dryRun) {
-        log.note(`${p.name}'s ${account.name}: would give ${lines}`);
+        log.note(`${p.name}'s ${account.name}: would give ${given}`);
       } else {
         await writeTransactions({ updated: stamps });
-        log.set(`${p.name}'s ${account.name}: gave ${lines}`);
+        log.set(`${p.name}'s ${account.name}: gave ${given}`);
       }
     }
     const r = await api.importTransactions(account.id, list, {
@@ -376,13 +493,18 @@ async function importPartner(config, p, { dryRun }) {
     });
     if (r.errors?.length) throw new Error(`Actual refused ${plural(r.errors.length, 'transaction')} for ${account.name}`);
     // By Up's rows: r.added counts a split's lines as rows of their own.
-    // Matched to a reconciled row, one is left out, and tried again.
-    const matched = r.updatedPreview.filter((x) => x.existing).length;
-    const added = list.length - r.updatedPreview.length;
+    // Matched to a reconciled row, one is left out, and tried again. One a
+    // dry run matches to a row the run stamps first is one the run adds.
+    const stamped = new Set(dryRun ? stamps.map((s) => s.id) : []);
+    const met = r.updatedPreview.filter((x) => !stamped.has(x.existing?.id));
+    const matched = met.filter((x) => x.existing).length;
+    const added = list.length - met.length;
     if (dryRun) log.note(`${p.name}'s ${account.name}: would add ${added}, and match ${matched} to rows already there`);
     else if (added + matched) log.set(`${p.name}'s ${account.name}: ${plural(added, 'transaction')} added from Up, ${matched} matched to rows already there`);
     else log.ok(`${p.name}'s ${account.name}: nothing new from Up`);
   }
+  const joined = dryRun ? apart.filter(([, here]) => joinable(rowOf.get(here))).length : await joinSides(apart, accounts, transferPayee);
+  if (joined) (dryRun ? log.note : log.set)(`${p.name}'s Up feed: ${dryRun ? 'would join' : 'joined'} ${plural(joined, 'transfer')} to the side of each that was here before`);
   if (dryRun) return;
   await sync();
 

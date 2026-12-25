@@ -19,7 +19,7 @@ as Podman inside one needs.
 
 | Command | What it does |
 |---|---|
-| `tests/sandbox.sh build [--ca FILE]` | Builds the box image, `localhost/estate-sandbox:trixie`, with every Debian package `tools/host-packages.txt` names, OpenSSH from the backports through the source and pin `tools/host-packages.sh --sources` writes, and age built at its pin by `tools/go/Containerfile` in `/usr/local/bin`. A box starts where a host stands after its packages step. Beside that it holds what testing needs and no host does: ShellCheck at the pin CI's workflow installs, e2fsprogs' `chattr`, and age-keygen at age's pin, off `PATH` in `/usr/local/libexec/estate-sandbox`. The image it replaces goes, unless a box or a snapshot still runs it. `--ca` trusts FILE's certificate in the build, where a proxy on the way to Go's module proxy or PyPI signs its own |
+| `tests/sandbox.sh build [--ca FILE]` | Builds the box image, `localhost/estate-sandbox:trixie`, with every Debian package `tools/host-packages.txt` names, OpenSSH from the backports through the source and pin `tools/host-packages.sh --sources` writes, and age and age-keygen built at their pin by `tools/go/Containerfile` in `/usr/local/bin`. A box starts where a host stands after its packages step, and holds every host's packages, so a VM's box has the age-keygen that only the Pi keeps. Beside that it holds what testing needs and no host does: ShellCheck at the pin CI's workflow installs and e2fsprogs' `chattr`. The image it replaces goes, unless a box or a snapshot still runs it. `--ca` trusts FILE's certificate in the build, where a proxy on the way to Go's module proxy or PyPI signs its own |
 | `tests/sandbox.sh up HOST [--isolated] [--images] [--env FILE]...` | Makes HOST's box and starts it, or starts it again. The account `estate` has sudo with no password. Each `--env` file's values are set over the box's `.env`, in order |
 | `tests/sandbox.sh sync HOST` | Copies the working tree in again. A file gone from the tree is removed. The `.env`, and what the host's runs wrote, stay |
 | `tests/sandbox.sh run HOST [--root] CMD...` | Runs CMD in the box's checkout, as `estate` or as root. `estate` gets the `PATH` OpenSSH's server gives an account but root on Debian, without `/usr/sbin`, as a command the Pi runs over SSH does |
@@ -82,13 +82,23 @@ given, and runs these, each a step with a line of its own:
    `tools/host-packages.sh --check`, then `make purge YES=1`, the host step
    again and the baseline's check again.
 
+Each box starts with its fixture's `.env`, which sets nearly every value. With
+`--install` it has the one its install leaves it before the validate step, made
+by `tests/install-env.sh`, so a step that stops over a value an install leaves
+empty stops here first. A change to a setup step is run both ways:
+
+```sh
+sudo tests/sandbox.sh fresh apps personal
+sudo tests/sandbox.sh fresh apps personal --install
+```
+
 A step run as `estate` gets the `PATH` the `run` row above gives it, so one
 that finds a tool on root's `PATH` alone fails here as it would on a host.
 
 The host step applies SSH's policy only once an account that can sudo holds a
 key, and leaves passwords on otherwise. So `fresh` makes a key for the run and
-sets it as `ADMIN_SSH_KEYS` over each fixture, under any `--env`, and the login
-uses it. The two checks exit 0 whatever they find, so a FAIL line from either
+sets it as `ADMIN_SSH_KEYS` in each box, under any `--env`, and the login uses
+it. The two checks exit 0 whatever they find, so a FAIL line from either
 fails its step, unless it names a setup step the run did not take, such as the
 gateway's bouncer step.
 
@@ -139,6 +149,41 @@ remote's directory is the box's own disk, which can delete, so a push in between
 fails its probe. `offbox HOST --off` puts the fixture's values back, takes the
 remote out of `rclone.conf` and removes the key.
 
+## Rehearsing a VM's install
+
+`fresh` stops short of the images. [tests/rehearse.sh](../tests/rehearse.sh)
+goes on: the apps or the personal VM installed as `make proxmox-vm` installs it
+from the Pi, with every image pulled, built and run.
+
+```sh
+sudo tests/rehearse.sh personal
+sudo tests/rehearse.sh apps new disk install validate again
+```
+
+The box is the VM as its build leaves it. It has the VM's memory and
+processors, an account whose sudo asks for a password, a blank data disk and
+none of the packages that setup installs. The network namespace `lan` plays
+the rest of the world
+([tests/rehearse/lan.py](../tests/rehearse/lan.py)): the Pi's DNS, an Authentik
+that signs in whoever is named, Proxmox's firewall around the VM, and a way out
+to the internet that can refuse a host. `tests/rehearse.sh` with no argument
+prints each part and each variable.
+
+With no part named it installs, validates, sets up a second time and shows
+what that changed, starts everything at once as a boot does, runs the restore
+drill, signs in to each app as two people and turns the optional apps off and
+on. The apps VM takes about 20 minutes and the personal VM about 45. Allow
+12 GB of disk, or half that with `REHEARSAL_SQUEEZE=1`.
+
+- `REHEARSAL_SLOW=1` gives the data disk a hard disk's pace, as the VM's has.
+  A database's first start and the first health checks fail there first.
+- `REHEARSAL_STOPPED=REV` installs REV first, as far as it gets, then this
+  tree over it, as an operator's second run does.
+- `REHEARSAL_PATCHES` plants a fault, or tries a fix the tree has not got.
+
+A rehearsal's boxes are a set of their own, so they leave the sandbox's alone.
+`tests/rehearse.sh HOST rm` removes the box and its disk.
+
 ## Planting a fault
 
 A check is proved by making it fail on what it guards against.
@@ -155,7 +200,8 @@ A check is proved by making it fail on what it guards against.
 network on the fixtures' LAN, `192.168.0.0/24`, at its host's address. Boxes
 reach each other as the hosts do, and the internet through this machine. Podman
 refuses that network on a machine already on the subnet, so use `--isolated`
-there. An isolated box has no network, only its LAN interface with its host's
+there. `ESTATE_SB=NAME` names another set of boxes, volumes and networks, so that
+two checkouts can each have a box of one host, both isolated. An isolated box has no network, only its LAN interface with its host's
 address and a default route, so what reads the host's own address finds it.
 Behind the interface is a stand-in for the LAN, the network namespace `lan`. It
 sends from the admin's computer's address, the first in the fixtures'
@@ -239,14 +285,51 @@ controllers cgroup v1 has not claimed, often none, so:
   says so as it starts. A one-off `stack.sh run` of a service with one still
   passes it to Podman, which no setting overrides, and fails there: a test's
   own override with `pids_limit: 0` lets it start.
-- **Memory limits are off** in every unit. The standby's AdGuard is the one
-  unit that sets one. The box's set-up adds `--memory=0` after the unit's
+- **Memory limits are off** in every unit. The standby's AdGuard and
+  Dawarich set one. The box's set-up adds `--memory=0` after the unit's
   own, and says so as it starts.
 - The host step's `net.core.rmem_max` and `net.core.wmem_max` belong to the
   machine and are refused. Without a WireGuard module, wg-easy's tunnel does
   not come up. The host step names each and goes on.
 
 On a cgroup2 machine the box changes nothing, and every limit applies.
+
+## What a box cannot show
+
+A box runs on its machine's kernel, not on a host's. So whatever a host takes
+from its own kernel, a box shows of the machine's or not at all:
+
+- **AppArmor.** A box has none, whatever its machine's kernel has. A host step
+  passes over it there, and no container has a profile. A fault that AppArmor
+  makes passes every run in a box
+  ([decisions.md](decisions.md), Root's containers under Podman's AppArmor
+  profile alone).
+- **The kernel's settings.** A box neither writes nor reads those of
+  `tools/kernel-hardening.conf`, which would be the machine's.
+- **The journal across a boot.** Podman puts a tmpfs on a box's
+  `/var/log/journal`, so a box's journal goes with it, and the baseline
+  neither keeps nor checks it there.
+- **The kernel's version and modules**, which are the machine's.
+- **Limits**, where the machine mounts cgroup v1, as above.
+- **A reboot.** `down` and `up` start the box's systemd again, and the machine's
+  kernel runs on.
+
+[tests/kernel.sh](../tests/kernel.sh) shows these for the media VM, whose
+containers are root's and whose kernel has AppArmor on. It boots the box image
+in QEMU under Debian's own kernel with Debian's apparmor, runs the media VM's
+host step and two of its units there and holds each case its header lists,
+again once apparmor is reinstalled and after a reboot:
+
+```sh
+sudo tests/sandbox.sh build        # the box image, where there is none yet
+sudo tests/kernel.sh               # the cases
+sudo tests/kernel.sh --shell       # the cases, then a shell in the guest
+```
+
+The guest has the fixture's `.env` and address, sudo without a password as a box
+has, no network and only the images those two units run. It goes with its disks
+and its key when the run or the shell ends. `localhost/estate-kernel:trixie`,
+the image with its disk and QEMU, stays for the next run.
 
 ## Checks on an older Podman
 
@@ -280,6 +363,10 @@ the last:
    `make validate`, `make reload` and `make smoke` there. Each host's install
    page gives its own order, and its `docs/gaps.md` what the sandbox could
    not run.
+
+A change to what root's containers get of the kernel has `sudo tests/kernel.sh`
+before its pull request too, as every box passes it (What a box cannot show,
+above).
 
 ## What it has not run
 

@@ -15,11 +15,19 @@
 # stop it.
 #
 # Idempotent: safe to re-run after changing .env or the template.
+#
+#   ./scripts/failover-setup.sh --check   changes nothing, and says how what is
+#                                         installed differs from what .env and
+#                                         this checkout give, exiting 1
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 # shellcheck source=scripts/lib.sh
 source "${ROOT}/scripts/lib.sh"
+# shellcheck source=../tools/in-force.sh
+source "${STACK_TOOLS}/in-force.sh"
+# shellcheck source=../tools/keepalived-log.sh
+source "${STACK_TOOLS}/keepalived-log.sh"
 
 require_root
 load_env "${ROOT}/.env"
@@ -34,6 +42,7 @@ DROPIN="${DROPIN_DIR}/60-gateway.conf"
 MARKER='^# Rendered by scripts/failover-setup.sh'
 
 if [[ -z "${DNS_VIP:-}" && -z "${STANDBY_LAN_IP:-}" ]]; then
+  [[ "${1:-}" != --check ]] || { echo "failover is off"; exit 0; }
   # A configuration this script did not write is someone else's to remove.
   if [[ -f "${CONF}" ]] && ! grep -qE "${MARKER}" "${CONF}"; then
     echo "Failover is off, but ${CONF} was not written by this script: keepalived left as it is."
@@ -82,20 +91,36 @@ for var in DNS_VIP STANDBY_LAN_IP LAN_IF PI_LAN_IP DOMAIN; do
 done
 
 PROBE_NAMES="vrrp-probe.${DOMAIN} alive.gw-health"
-# The complaints keepalived logs when it discards a script, or runs one it
-# should not, and keeps going. Any of them means an instance tracking less than
-# its configuration says.
-DANGER='Disabling track script|track script .* not found|SECURITY VIOLATION|Unsafe permissions|Unable to set default user|not executable for uid'
-# What the parent logs when a reload would change one of seven settings only a
-# restart can. It then signals no child, and the VRRP process runs on with the
-# configuration it had (keepalived 2.3.3 keepalived/core/main.c:784-827 and
-# :937-938, 2.2.7 :792-835 and :945-946).
-REFUSED='Cannot change .* at a reload'
+
+# What it installs, made before anything changes.
+STAGE="$(mktemp -d)"
+trap 'rm -rf "${STAGE}"' EXIT
+render_trees "${ROOT}" "${STAGE}" keepalived >/dev/null
+[[ -s "${STAGE}/keepalived/keepalived.conf" ]] ||
+  { echo "The keepalived template rendered nothing." >&2; exit 1; }
+cat >"${STAGE}/60-gateway.conf" <<'DROPIN'
+# Written by scripts/failover-setup.sh. A filter rebuild or a runaway container
+# must cost the kernel a container, never the process holding DNS_VIP. Should it
+# end all the same, it is started again, or DNS_VIP would stay with the standby
+# until somebody ran make failover. At 10 s a try, systemd's limit of 5 starts in
+# 10 s never ends that.
+[Service]
+OOMScoreAdjust=-900
+Restart=on-failure
+RestartSec=10
+DROPIN
+
+if [[ "${1:-}" == --check ]]; then
+  rc=0
+  same_file "${STAGE}/keepalived/keepalived.conf" "${CONF}" || rc=1
+  same_file "${ROOT}/config/static/keepalived/dns-health.sh" "${HEALTH}" || rc=1
+  same_file "${STAGE}/60-gateway.conf" "${DROPIN}" || rc=1
+  ((rc)) || echo "keepalived's configuration, its probes and its unit are as .env and this checkout give them"
+  exit "${rc}"
+fi
 
 command -v nft >/dev/null ||
   { echo "Install nftables first: apt install nftables" >&2; exit 1; }
-command -v unshare >/dev/null ||
-  { echo "unshare is missing: apt install util-linux" >&2; exit 1; }
 
 # Without the VRRP accept the standby's adverts get in only as replies to this
 # Pi's own, so each node would take the other for dead and both would claim
@@ -169,12 +194,6 @@ if ! id -u keepalived_script >/dev/null 2>&1; then
     --shell /usr/sbin/nologin keepalived_script
 fi
 
-STAGE="$(mktemp -d)"
-trap 'rm -rf "${STAGE}"; rm -f "${CANDIDATE}"' EXIT
-render_trees "${ROOT}" "${STAGE}" keepalived >/dev/null
-[[ -s "${STAGE}/keepalived/keepalived.conf" ]] ||
-  { echo "The keepalived template rendered nothing." >&2; exit 1; }
-
 # Copies, root-owned all the way down, never symlinks into the checkout: the
 # script runs as keepalived_script, and a path it could write would let it
 # rewrite the probe that decides who answers the LAN's DNS. keepalived 2.3.3
@@ -190,18 +209,12 @@ install -m 0755 -o root -g root "${ROOT}/config/static/keepalived/dns-health.sh"
 # Tested where it will live, beside the scripts and user it names, and moved
 # into place only once it passes, so a bad render never replaces a good file.
 # The test needs both: it resolves the interface and runs the script checks.
-#
-# In a PID namespace of its own, because keepalived before 2.2.8 (bookworm
-# ships 2.2.7) kills its own config test whenever a script runs as
-# script_user: it compares getppid() with a main_pid the test never sets
-# (upstream aae8e910), and exits 143 having printed nothing. With its parent
-# outside the namespace getppid() is 0 and matches, so the whole test runs, on
-# 2.2.7 and 2.3.3 alike.
+trap 'rm -rf "${STAGE}"; rm -f "${CANDIDATE}"' EXIT
 install -m 0644 -o root -g root "${STAGE}/keepalived/keepalived.conf" "${CANDIDATE}"
 ka_version="$(keepalived -v 2>&1 | head -n 1)" || true
 test_rc=0
-test_out="$(unshare --pid --fork keepalived -t -f "${CANDIDATE}" 2>&1)" || test_rc=$?
-if [[ ${test_rc} -ne 0 ]] || grep -qE "${DANGER}" <<<"${test_out}"; then
+test_out="$(keepalived -t -f "${CANDIDATE}" 2>&1)" || test_rc=$?
+if [[ ${test_rc} -ne 0 ]] || grep -qE "${KA_DROPPED}" <<<"${test_out}"; then
   echo "${ka_version:-keepalived} rejected the rendered configuration (exit ${test_rc}), so ${CONF} is unchanged:" >&2
   printf '%s\n' "${test_out:-(no output)}" | sed 's/^/  /' >&2
   exit 1
@@ -215,12 +228,6 @@ else
 fi
 
 mkdir -p "${DROPIN_DIR}"
-cat >"${STAGE}/60-gateway.conf" <<'DROPIN'
-# Written by scripts/failover-setup.sh. A filter rebuild or a runaway container
-# must cost the kernel a container, never the process holding DNS_VIP.
-[Service]
-OOMScoreAdjust=-900
-DROPIN
 unit_changed=0
 if ! cmp -s "${STAGE}/60-gateway.conf" "${DROPIN}" 2>/dev/null; then
   install -m 0644 -o root -g root "${STAGE}/60-gateway.conf" "${DROPIN}"
@@ -263,14 +270,14 @@ if [[ -z "${journal//[[:space:]]/}" || "${journal}" == "-- No entries --" ]]; th
   echo "its track scripts cannot be confirmed. Check 'journalctl -u keepalived -b' by hand." >&2
   exit 1
 fi
-if refusal="$(grep -E "${REFUSED}" <<<"${journal}")"; then
+if refusal="$(grep -E "${KA_REFUSED}" <<<"${journal}")"; then
   echo "keepalived refused the reload, and runs on with the configuration it had before:" >&2
   printf '%s\n' "${refusal}" | sed 's/^/  /' >&2
   echo "That change takes a restart, which releases DNS_VIP for a few seconds: run" >&2
   echo "'systemctl restart keepalived', then re-run this script." >&2
   exit 1
 fi
-if complaints="$(grep -E "${DANGER}" <<<"${journal}")"; then
+if complaints="$(grep -E "${KA_DROPPED}" <<<"${journal}")"; then
   echo "keepalived is running without some of its health checks:" >&2
   printf '%s\n' "${complaints}" | sed 's/^/  /' >&2
   echo "Fix the cause, then re-run this script. DNS_VIP is not safe to rely on until then." >&2

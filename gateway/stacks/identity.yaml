@@ -9,9 +9,9 @@ services:
     container_name: gw-authentik-postgres
     restart: unless-stopped
     # start.sh runs first: it refuses to make an empty cluster beside an older
-    # major's, and sizes the server to the Pi, then runs the image's own
-    # entrypoint (config/static/postgres/start.sh). validate.sh holds the
-    # three together.
+    # major's, sets aside one that was never finished and sizes the server to
+    # the Pi, then runs the image's own entrypoint
+    # (config/static/postgres/start.sh). validate.sh holds the three together.
     entrypoint: ["/bin/sh", "/estate/start.sh"]
     command: ["postgres"]
     environment:
@@ -43,8 +43,10 @@ services:
     networks:
       identity:
         ipv4_address: 172.28.2.10
+    # Over TCP, which the image's temporary server during initdb never listens
+    # on, so only the real server passes.
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U authentik -d authentik"]
+      test: ["CMD", "pg_isready", "-q", "-h", "127.0.0.1", "-U", "authentik", "-d", "authentik"]
       interval: 120s
       start_interval: 5s
       timeout: 5s
@@ -97,6 +99,10 @@ services:
       AUTHENTIK_POSTGRESQL__PASSWORD: file:///run/secrets/pg_pass
       AUTHENTIK_ERROR_REPORTING__ENABLED: "false"
       AUTHENTIK_DISABLE_UPDATE_CHECK: "true"
+      # Each start of the server would otherwise post a page view to
+      # goauthentik.io, with its version and a hash of the install's ID
+      # (lifecycle/gunicorn.conf.py at 2026.11.1, which the worker never runs).
+      AUTHENTIK_DISABLE_STARTUP_ANALYTICS: "true"
       AUTHENTIK_LOG_LEVEL: info
       # gw_edge and gw_identity carry IPv4 alone. Authentik's own listeners are
       # [::]:9000, [::]:9443 and [::]:9300 (authentik/lib/default.yml at
@@ -118,7 +124,7 @@ services:
       # (authentik/lib/default.yml at 2026.11.1). Five from one address and
       # require-mfa.yaml turns the device away until then, so a mistyped
       # password costs a member an hour at most, and a guesser has five tries
-      # an hour.
+      # an hour, with one more on each password page open before the fifth.
       AUTHENTIK_REPUTATION__EXPIRY: "3600"
       # The sender a message names, which the server sets as it writes one
       # and the worker keeps as it sends (stages/email/tasks.py at
@@ -163,16 +169,6 @@ services:
     # empties only the bounding set.
     cap_drop:
       - ALL
-    labels:
-      traefik.enable: "true"
-      traefik.docker.network: gw_edge
-      traefik.http.routers.authentik.rule: Host(`auth.${DOMAIN}`)
-      traefik.http.routers.authentik.entrypoints: websecure
-      traefik.http.routers.authentik.middlewares: chain-identity@file
-      traefik.http.routers.authentik.tls.certresolver: letsencrypt
-      traefik.http.routers.authentik.tls.domains[0].main: ${DOMAIN}
-      traefik.http.routers.authentik.tls.domains[0].sans: "*.${DOMAIN}"
-      traefik.http.services.authentik.loadbalancer.server.port: "9000"
 
   authentik-worker:
     image: ghcr.io/goauthentik/server:2026.11.1@sha256:14657b22a2a406c7f33bf4884c6bef5ae69ac328fd9e8df183adccd9b28f1c9d
@@ -241,6 +237,7 @@ services:
       NAMETAG_OIDC_CLIENT_SECRET: ${NAMETAG_OIDC_CLIENT_SECRET:?NAMETAG_OIDC_CLIENT_SECRET must be set in .env}
       OPENGYM_OIDC_CLIENT_SECRET: ${OPENGYM_OIDC_CLIENT_SECRET:?OPENGYM_OIDC_CLIENT_SECRET must be set in .env}
       INBOX_ZERO_OIDC_CLIENT_SECRET: ${INBOX_ZERO_OIDC_CLIENT_SECRET:?INBOX_ZERO_OIDC_CLIENT_SECRET must be set in .env}
+      DAWARICH_OIDC_CLIENT_SECRET: ${DAWARICH_OIDC_CLIENT_SECRET:?DAWARICH_OIDC_CLIENT_SECRET must be set in .env}
       # Sign in with Google, Apple and GitHub, each applied only while all of
       # its values are set (sources.yaml), so these may all be empty.
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}

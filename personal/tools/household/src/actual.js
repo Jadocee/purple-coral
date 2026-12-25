@@ -30,7 +30,7 @@ export async function connect({ serverURL, dataDir, token }) {
     // The API says "Authentication failed" for both, and names which after it.
     const refused = /token/i.test(e.message) && !/offline|unreachable/i.test(e.message);
     throw new Error(refused
-      ? `Actual refused HOUSEHOLD_TOKEN (${e.message}): sign actual-bot in again and put its new token in .env (docs/06-household.md, section 3)`
+      ? `Actual refused HOUSEHOLD_TOKEN (${e.message}): make household makes the job's session again (docs/06-household.md, section 8)`
       : `cannot reach Actual at ${serverURL}: ${e.message}`);
   }
 }
@@ -65,6 +65,16 @@ export async function openBudget(name, password) {
     throw new Error(`cannot open the budget "${name}": ${e.message}`);
   }
   return { syncId: ids[0], name };
+}
+
+/**
+ * The account of a name, the open one where a closed one has the name too.
+ * @param {object[]} accounts the open budget's, closed ones among them
+ * @param {string} name
+ */
+export function accountNamed(accounts, name) {
+  const named = accounts.filter((x) => x.name === name);
+  return named.find((x) => !x.closed) ?? named[0];
 }
 
 /** Uploads what this process changed in the open budget. */
@@ -118,11 +128,13 @@ export async function createBudget(name) {
  * landed (actualbudget/actual#9104), and until 26.11.0 an edit of a split's
  * line lost its transfer to the IOU account. Rules do not run on it, and it
  * never matches a row to another the way an import does.
- * @param {{added?: object[], updated?: object[], deleted?: object[]}} batch
+ * @param {{added?: object[], updated?: object[], deleted?: object[], runTransfers?: boolean}} batch
+ *   runTransfers: whether Actual makes the other side of a row given a
+ *   transfer payee. Not where the batch joins two rows that are there
  */
-export async function writeTransactions({ added = [], updated = [], deleted = [] }) {
+export async function writeTransactions({ added = [], updated = [], deleted = [], runTransfers = true }) {
   if (!added.length && !updated.length && !deleted.length) return;
-  const result = await lib.send('transactions-batch-update', { added, updated, deleted });
+  const result = await lib.send('transactions-batch-update', { added, updated, deleted, runTransfers });
   if (result?.errors?.length) throw new Error(`Actual refused ${result.errors.length} of the changes`);
 }
 

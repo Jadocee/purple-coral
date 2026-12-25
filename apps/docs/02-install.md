@@ -1,5 +1,9 @@
 # Installing
 
+From the Pi, `make proxmox-vm VM=apps` does sections 1 to 3 and Proxmox's
+firewall, and runs again from wherever it stopped. Then take section 4. By
+hand, take them in turn.
+
 ## Before you start
 
 These are yours to decide or supply. Nothing here chooses them for you. The
@@ -7,9 +11,11 @@ rest of `.env` has working defaults, or is generated.
 
 | Decide or supply | Why | Where it goes |
 |---|---|---|
-| Which optional services run: `paste`, `convert`, `watch`, any or none | the core (SearXNG, BentoPDF, IT-Tools and CyberChef) always runs. Each profile adds a service and its state, and `watch` a second one that fetches from the web | `COMPOSE_PROFILES`, and the same list in the gateway's `APPS_PROFILES` (section 2) |
+| Which optional services run: `paste`, `convert`, `watch`, `omada`, any or none | the core (SearXNG, BentoPDF, IT-Tools and CyberChef) always runs. Each profile adds a service and its state, and `watch` a second one that fetches from the web | `COMPOSE_PROFILES`, and the same list in the gateway's `APPS_PROFILES` (section 2) |
 | With `convert`, 3 GiB of memory for the VM rather than 2, and a ballooning minimum of 2 GiB rather than 1 | ConvertX's converters, and its 512 MiB `/tmp` held in memory, which the balloon cannot take back | the VM's **Hardware > Memory**, before `convert` is added (docs/01-proxmox.md, section 2) |
-| An age key pair made on your own machine, its private half kept there and in your password manager, or the decision to go without | with it, `.env` goes into each archive encrypted. Without it, only its variable names go in, and nothing is copied off the VM | `BACKUP_AGE_RECIPIENT` (docs/01-proxmox.md, section 4) |
+| With `omada`, 2 GiB more memory and a 2 GiB higher minimum | the controller's Java and MongoDB | `--omada` at the VM's creation (docs/01-proxmox.md, section 2) |
+| With `omada`, the access points' and switches' addresses, reserved in the router | the firewall admits those alone to the controller's ports | `OMADA_DEVICES` |
+| The backups' age key pair, which the gateway's setup makes or takes from you, its private half in your password manager and on no host, or the decision to go without | with it, `.env` goes into each archive encrypted. Without it, only its variable names go in, and nothing is copied off the VM | `BACKUP_AGE_RECIPIENT`, the Pi's own, brought by `make env-import` (section 3, and docs/01-proxmox.md, section 4) |
 | An rclone remote whose key can write and list but not delete, or the decision to keep every archive on the host | the off-box copy is the only one that outlives the host. `make validate` notes while there is none | `BACKUP_OFFBOX_REMOTE`, named in root's `rclone.conf` (docs/01-proxmox.md, section 4) |
 | An ntfy topic, or another alert URL, that someone is subscribed to | a failed backup, off-box push, drill or smoke test is reported there. While it is empty, only the VM's journal records one | `ALERT_URL` |
 | A way Wikimedia can reach whoever runs this SearXNG: an email address (as `mailto:`) or a web address | SearXNG loads its Wikipedia, Wikidata and map engines only with one, which goes to Wikipedia and Wikidata alone in their User-Agent (docs/decisions.md). `make validate` fails while it is empty | `SEARXNG_CONTACT_URL` |
@@ -27,13 +33,13 @@ installs every package the VM runs outside its containers, as
 aardvark-dns, crun, conmon and catatonit, then pasta, uidmap and
 dbus-user-session for a rootless account, then nftables, Python with PyYAML,
 curl, sudo, iproute2, kmod, procps, the guest agent, age, rclone and the
-rest. All are Debian's own, each at least the release the list names and
-newer as unattended-upgrades brings it. `make reload` runs the step again,
-so a floor raised in the repository reaches the VM at its next reload, and
-`make smoke` fails a package below its floor. A VM with Docker's engine is
-refused.
+rest. All but age are Debian's own, each at least the release the list names
+and newer as unattended-upgrades brings it, and age is built from its source
+at the list's pin. `make reload` runs the step again, so a floor raised in
+the repository reaches the VM at its next reload, and `make smoke` fails a
+package below its floor. A VM with Docker's engine is refused.
 
-Of Debian's, each has its use. `nft` loads the firewall. `python3-yaml` lets
+Each has its use. `nft` loads the firewall. `python3-yaml` lets
 `make validate` refuse a key given twice in SearXNG's settings, which SearXNG
 would read as the last, and without it or `yq` those settings go unchecked,
 which `make validate` notes. `ip`, `modprobe` and `sysctl` are what `setup.sh`
@@ -58,17 +64,15 @@ routes nothing here and watches none of it (the gateway's
 docs/08-proxmox.md, section 13). With the address set, the apps VM's side is
 there:
 
-- **Seven routes**, one per service, in its
+- **Eight routes**, one per service, in its
   `config/templates/traefik/dynamic/apps.yaml.tmpl`: `search`, `pdf`,
   `tools`, `chef`, `paste`, `convert` and `watch` under `${DOMAIN}`, each on
-  `chain-household`. A route whose service is not running answers 502, then
-  503.
-- **Seven forward-auth applications**, one per route, in its
-  `config/static/authentik/blueprints/access.yaml`, each bound to no group:
-  anyone who can sign in passes, with a second factor. Nothing is created in
-  Authentik by hand. A gateway that once routed the placeholder,
-  `apps.${DOMAIN}`, still lists its provider, `Apps VM`, serving nothing:
-  delete it under Applications, Providers.
+  `chain-household`, and `omada`'s. A route whose service is not running answers 502 or 503.
+- **Eight forward-auth applications**, one per route, in its
+  `config/static/authentik/blueprints/access.yaml`, Omada's for
+  `gateway-admins` alone and the rest bound to no group: anyone who can sign
+  in passes, with a second factor. Nothing is created in
+  Authentik by hand.
 - **Uptime Kuma's monitors**, one per service, and a SearXNG tile on its
   Homepage. The optional services' monitors wait for their profiles in the
   gateway's `APPS_PROFILES`.
@@ -134,19 +138,26 @@ make setup
 | `env` | you | generates `SEARXNG_SECRET` and `CONVERTX_JWT_SECRET` while empty, never replacing one that is set. Where empty it also sets ConvertX's account, `CONVERTX_EMAIL` and `CONVERTX_PASSWORD`, and changedetection.io's password, `CHANGEDETECTION_PASSWORD`, keeping a password already set in changedetection.io's Settings as its hash alone. It makes `CHANGEDETECTION_SALTED_PASS`, the hash changedetection.io checks, from the password, afresh only when the password changes |
 | `validate` | you | `scripts/validate.sh --install`, the same gate as `make validate`, printing only what fails |
 | `storage` | root | `../tools/data-disk.sh`: gives a blank data disk from the host's HDD two ext4 partitions, `backup` and `podman`, or takes a disk already labelled so, and mounts them by label at `BACKUP_DEST`'s parent and the `apps` account's home, `/var/lib/selfhost-apps/podman`, moving what each held. It refuses a disk whose `backup` holds another VM's archives, and grows `podman`, the last partition, into a disk grown on the host, while mounted. The account's services then wait for the home's mount, so a disk missing at boot keeps the stack down rather than starting it afresh on the OS disk. A VM without the disk is told so and keeps both on its OS disk (docs/01-proxmox.md, section 1). Again at each `make reload` |
-| `host` | root | refuses a kernel without IPv6, then makes the `apps` account at `PUID`, the trees in `CONFIG_ROOT`, bridge filtering, the account's subordinate IDs, lingering session and Podman settings and the two networks in its Podman. Then the OS baseline, `../tools/host-baseline.sh`: unattended-upgrades for Debian's security suite and point updates, rebooting at `HOST_REBOOT_TIME` when they need it, sudo-rs as sudo once it reads the policy cleanly (`../tools/sudo-rs.sh`), su for the group `sudo` alone, the kernel's settings in `../tools/kernel-hardening.conf` and SSH, installed if missing and held to the estate's keys-only policy once an account that can sudo holds a key, which it asks for on a terminal |
+| `host` | root | refuses a kernel without IPv6, then makes the `apps` account at `PUID`, the trees in `CONFIG_ROOT`, bridge filtering, the account's subordinate IDs, lingering session and Podman settings and the two networks in its Podman. Then the OS baseline, `../tools/host-baseline.sh`: unattended-upgrades for Debian's security suite and point updates, rebooting at `HOST_REBOOT_TIME` when they need it, sudo-rs as sudo once it reads the policy cleanly (`../tools/sudo-rs.sh`), su for the group `sudo` alone, the kernel's settings in `../tools/kernel-hardening.conf`, the journal kept on the disk and SSH, installed if missing and held to the estate's keys-only policy once an account that can sudo holds a key, which it asks for on a terminal |
 | `firewall` | root | applies `table inet apps`, then waits for you to type `keep` |
-| `stack` | root | pulls the pinned images and pulls or builds those made here into the account's, renders its units and stops and removes those of a profile switched off, restarts any that changed or started before Podman's settings last did, and waits for every container to be healthy. Then, with `convert` on, it makes ConvertX's account from `.env` (`scripts/convertx-account.sh`) |
+| `stack` | root | pulls the pinned images and pulls or builds those made here into the account's, renders its units and stops and removes those of a profile switched off, restarts any that changed or started before Podman's settings last did, and waits for every container to be healthy. A service that does not come up, or whose image cannot be had, is named, with the last lines it has logged, and costs itself alone. Then, with `convert` on, it makes ConvertX's account from `.env` (`scripts/convertx-account.sh`) |
 | `schedule` | root | the backup, drill and smoke timers, the off-box push with both its variables set, and the failure alert with `ALERT_URL` |
 | `backup` | root | the first archive, which `make smoke` and its daily timer look for. The timer's first is that night |
 
 At the `firewall` step, open a second SSH session before typing `keep`: if the
 new session cannot connect, let the 120 seconds run out and the previous table
-comes back. A step that fails names the command that resumes from it.
+comes back.
+
+A step that fails stops the run, which exits 1 and names the command that
+resumes from it, or the Pi's `make proxmox-vm` where that ran it. The `stack`
+step does not where only some services are not up, nor does `backup`. The run
+goes on to the timers, exits 3, and its last lines name each step it went on
+without and what tries it again. `sudo make smoke` fails until that passes.
 
 Setup does not run the smoke test. On a first install `sudo make smoke`
-fails on one thing that only you can settle, and says so: **Proxmox's
-firewall**, not yet in force (docs/01-proxmox.md, section 6).
+fails on what only you can settle, and says so: **Proxmox's firewall**, not
+yet in force (docs/01-proxmox.md, section 6), and with `omada` on the
+controller's wizard and its **Backup Schedule** (docs/03-services.md).
 
 ## 4. First run, app by app
 
@@ -215,6 +226,10 @@ the VM cannot make of itself (docs/04-security.md):
 ```bash
 nc -vz -w3 192.168.0.21 8080     # must time out: only the Pi reaches the stack
 ```
+
+7. **The Omada controller** (`omada`): fill `OMADA_DEVICES`, add `omada` the
+   same way, then docs/03-services.md for its wizard, its hostname and its
+   backup schedule.
 
 ## 5. Changing things later
 

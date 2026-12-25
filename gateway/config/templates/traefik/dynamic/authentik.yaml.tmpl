@@ -78,16 +78,19 @@ http:
     # A write to what runs code inside Authentik, or names a script for its
     # pages, refused to everyone, superusers too, as Authentik's security
     # hardening guide asks: expression policies, property mappings, prompts,
-    # whose values can be expressions, blueprints, whose apply can make any
-    # of these, and CAPTCHA stages. Each is changed by a blueprint on disk
-    # instead, as the gateway's own are. Reads stay, for the admin
-    # interface's lists. Traefik matches a path with every character decoded
-    # but the reserved ones (pkg/muxer/http/mux.go at v3.8.3), and Authentik
-    # passes an encoded slash on for Django to decode, so the pattern takes
-    # one wherever a slash can stand. Traefik answers 418 itself
-    # (noop@internal). Placed as authentik-files is.
+    # whose values can be expressions, blueprints, whose apply can make any of
+    # these, and CAPTCHA stages. With them two the guide does not name:
+    # permission checks, which are Python the server runs
+    # (authentik/rbac/evaluator.py at 2026.11.1), and redirect stages, whose
+    # target may be a script's address (authentik/stages/redirect/models.py).
+    # Each is changed by a blueprint on disk instead, as the gateway's own are.
+    # Reads stay, for the admin interface's lists. Traefik matches a path with
+    # every character decoded but the reserved ones (pkg/muxer/http/mux.go at
+    # v3.8.3), and Authentik passes an encoded slash on for Django to decode, so
+    # the pattern takes one wherever a slash can stand. Traefik answers 418
+    # itself (noop@internal). Placed as authentik-files is.
     authentik-refused:
-      rule: 'Host(`auth.${DOMAIN}`) && PathRegexp(`(?i)^/api(/|%2f)v3(/|%2f)(policies(/|%2f)expression|propertymappings|stages(/|%2f)prompt(/|%2f)prompts|managed(/|%2f)blueprints|stages(/|%2f)captcha)`) && !Method(`GET`) && !Method(`HEAD`) && !Method(`OPTIONS`)'
+      rule: 'Host(`auth.${DOMAIN}`) && PathRegexp(`(?i)^/api(/|%2f)v3(/|%2f)(policies(/|%2f)expression|propertymappings|rbac(/|%2f)permission_checks|stages(/|%2f)prompt(/|%2f)prompts|managed(/|%2f)blueprints|stages(/|%2f)(captcha|redirect))`) && !Method(`GET`) && !Method(`HEAD`) && !Method(`OPTIONS`)'
       entryPoints:
         - websecure
       service: noop@internal

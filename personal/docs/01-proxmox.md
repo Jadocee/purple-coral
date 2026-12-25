@@ -30,9 +30,9 @@ first for what only the operator knows.
 |---|---|---|
 | Machine | `q35`, BIOS `OVMF (UEFI)`, with an EFI disk on `local-lvm` holding Secure Boot's keys | nothing is passed through to this VM, so it needs neither. They are the media VM's, and one recipe for every guest on the host leaves one firmware to reason about |
 | CPU | type `host`, 2 cores | `host` gives the guest the host CPU's own instructions, which costs nothing on one host with nowhere to migrate to, and leaves no image here to find one missing. Two cores: idle, each container was measured under 0.5% of one, and the busy moments (a first start's migrations, the household job's run every fifteen minutes, the nightly backup) are short |
-| Memory | 3 GiB (3072 MiB), *Ballooning Device* ticked, *Minimum memory* 2 GiB (2048 MiB) | the host is a 16 GB desktop that holds every guest and Proxmox itself, and the media VM's 6 GiB is pinned by its card, so this VM takes no more than it uses: the balloon hands back what it is not using when the host runs short (the gateway's docs/08-proxmox.md, section 10, has the whole budget). Measured, the nine containers idle at 0.9 to 1.1 GiB with no data, Ghostfolio the largest at about 400 MiB and Actual up to 240 MiB (AGENTS.md section 8). The rest of the 3 GiB is for the household job, a Node process of its own each run, the backup's dumps and compression, Debian and Podman, the page cache the three databases read through and data an empty install does not have. The 2 GiB floor keeps the idle stack and the job clear of the balloon. With 32 GB in the host, give it 4 GiB. Inbox Zero, under the profile `inbox`, adds about 0.6 GiB idle, measured on 2026-12-01: its server 491 MiB, its Postgres 55 MiB and its Valkey, bridge and relay 44 MiB between them. It takes more while a model's answers are parsed. With it on, give the VM 4 GiB and a 3 GiB floor where the host's budget allows, or keep 3 GiB with less page cache for the databases. openNutrition, under the profile `nutrition`, adds about 0.12 GiB idle, measured on 2026-12-08: its server 83 MB and its Postgres 37 MB |
-| OS disk | Debian 13's cloud image, grown to 32 GiB, SCSI controller VirtIO SCSI single, Discard, IO thread and SSD emulation on, on `local-lvm` | Debian and `CONFIG_ROOT` (222 MB after a first start), whose databases want the SSD's latency. Where the VM has no data disk, the images and `BACKUP_DEST` as well (section 2) |
-| Data disk | 64 GiB as `scsi1` on `hdd`, the thin pool on the host's second HDD, Discard and IO thread on, *Backup* unticked. Attached where the host has that storage, and only there | the images (5.3 GB with the household job's), their containers and `BACKUP_DEST`, which keeps fourteen nightly archives of `CONFIG_ROOT`, off the host's SSD (section 2). The host's weekly dump leaves it out: the images are pulled again, and the archives are themselves the backup |
+| Memory | 3 GiB (3072 MiB), *Ballooning Device* ticked, *Minimum memory* 2 GiB (2048 MiB) | the host is a 16 GB desktop that holds every guest and Proxmox itself, and the media VM's 6 GiB is pinned by its card, so this VM takes no more than it uses: the balloon hands back what it is not using when the host runs short (the gateway's docs/08-proxmox.md, section 10, has the whole budget). Measured, the nine containers idle at 0.9 to 1.1 GiB with no data, Ghostfolio the largest at about 400 MiB and Actual up to 240 MiB (AGENTS.md section 8). The rest of the 3 GiB is for the household job, a Node process of its own each run, the backup's dumps and compression, Debian and Podman, the page cache the three databases read through and data an empty install does not have. The 2 GiB floor keeps the idle stack and the job clear of the balloon. With 32 GB in the host, give it 4 GiB. Inbox Zero, under the profile `inbox`, adds about 0.6 GiB idle, measured on 2026-12-01: its server 491 MiB, its Postgres 55 MiB and its Valkey, bridge and relay 44 MiB between them. It takes more while a model's answers are parsed. With it on, give the VM 4 GiB and a 3 GiB floor where the host's budget allows, or keep 3 GiB with less page cache for the databases. openNutrition, under the profile `nutrition`, adds about 0.12 GiB idle, measured on 2026-12-08: its server 83 MB and its Postgres 37 MB. Dawarich, under the profile `places`, adds 0.3 to 0.4 GiB idle, measured on 2026-12-25: 222 to 309 MiB for the app, 34 to 110 for its Postgres and 4 for its Valkey. An import takes it to 0.55 to 0.9 GiB, and the most it was driven to is 1.1, which 3 GiB holds and the 2 GiB floor does not |
+| OS disk | Debian 13's cloud image, grown to 32 GiB, SCSI controller VirtIO SCSI single, Discard, IO thread and SSD emulation on, on `local-lvm` | Debian and `CONFIG_ROOT` (222 MB after a first start, and Dawarich's 175 MB more, then 1.1 to 1.3 kB for each position), whose databases want the SSD's latency. Where the VM has no data disk, the images and `BACKUP_DEST` as well (section 2) |
+| Data disk | 64 GiB as `scsi1` on `hdd`, the thin pool on the host's second HDD, Discard and IO thread on, *Backup* unticked. Attached where the host has that storage, and only there | the images (5.3 GB with the household job's, and Dawarich's two of its own 1.8 GB more), their containers and `BACKUP_DEST`, which keeps fourteen nightly archives of `CONFIG_ROOT`, off the host's SSD (section 2). The host's weekly dump leaves it out: the images are pulled again, and the archives are themselves the backup |
 | Network | VirtIO on `vmbr0`, the LAN bridge, VLAN Tag `1`, *Firewall* ticked | Proxmox filters the VM from outside it once section 6 gives it rules. Until then the tick passes everything. With no tag the VM's port joins every VLAN the bridge carries, the DMZ's included, and Proxmox's firewall checks a tagged frame's source MAC alone (the gateway's docs/08-proxmox.md, section 5) |
 | Options | Qemu Agent on. **Start at boot** yes, which the script sets once the first boot has passed its checks. **Use tablet for pointer** off, which the script sets | clean shutdowns from the host, the VM's address shown in the web UI and the couple's apps back after the host restarts. No USB pointer for the host to keep up while the VM idles (the estate's docs/decisions.md, The LAN VMs made by script) |
 
@@ -123,13 +123,13 @@ host.
 the portfolio and the address book, and `.env` inside it holds the single
 sign-on seed and secrets and the keys that open Ghostfolio's and Inbox
 Zero's data, so `.env` goes in only encrypted to it, and `make validate`
-fails while it is empty. Make the key away from this VM and keep its private
-half there, with age 1.4 or later, or 1.3 with `-pq`, as `make validate`
-takes a post-quantum recipient alone (the estate's docs/decisions.md):
-
-```bash
-age-keygen -o ~/.age/personal.key     # on your own machine, printing the public key, age1pq1...
-```
+fails while it is empty. It is the Pi's own. The `agekey` step of the
+gateway's setup asks for it, or makes the key pair and shows its private
+half once (the gateway's docs/01-install.md, "The backups' key pair"), and
+`make env-import` brings it here (docs/02-install.md, section 3). No host
+keeps the private half, which section 4 reads from `~/.age/estate.key` on a
+machine of your own. `make validate` takes a post-quantum recipient alone
+(the estate's docs/decisions.md).
 
 **The host's weekly dump takes this VM only to the host's own USB disk**,
 never to a NAS share (the gateway's docs/08-proxmox.md, section 12). A dump
@@ -163,10 +163,10 @@ leave it where it is in step 4. Otherwise it comes from off the VM:
 
 1. Reinstall Proxmox VE on the new SSD (the gateway's docs/08-proxmox.md).
    Skip this after losing the VM alone.
-2. Create this VM again (section 1), with its fixed address, and install
-   Podman and the operator's access as docs/02-install.md, section 1, says.
-   Clone the repository to `/opt/selfhost`, with `personal/` alone checked
-   out, as in docs/02-install.md, section 3.
+2. Create this VM again (section 1), with its fixed address, and clone the
+   repository to `/opt/selfhost`, with `personal/` and `tools/` checked out,
+   as in docs/02-install.md, section 3. Not by the Pi's `make proxmox-vm`
+   yet, which would install over an empty tree.
 3. On the machine that holds the private key, fetch the newest archive,
    decrypt it, and take `.env` out of it if your own copy is gone. The
    remote lists the archives as `personal-<stamp>.tar.gz.age`, beside the
@@ -177,8 +177,8 @@ leave it where it is in step 4. Otherwise it comes from off the VM:
    ```bash
    rclone lsf --files-only --include 'personal-*.tar.gz.age' b2:house-backups/personal | LC_ALL=C sort | tail -n 1
    rclone copyto b2:house-backups/personal/personal-<stamp>.tar.gz.age ./personal-<stamp>.tar.gz.age
-   age -d -i ~/.age/personal.key -o personal-<stamp>.tar.gz personal-<stamp>.tar.gz.age
-   tar -xzOf personal-<stamp>.tar.gz ./env.age | age -d -i ~/.age/personal.key > personal.env
+   age -d -i ~/.age/estate.key -o personal-<stamp>.tar.gz personal-<stamp>.tar.gz.age
+   tar -xzOf personal-<stamp>.tar.gz ./env.age | age -d -i ~/.age/estate.key > personal.env
    scp personal-<stamp>.tar.gz personal.env <you>@192.168.0.23:
    ```
 
@@ -194,18 +194,17 @@ leave it where it is in step 4. Otherwise it comes from off the VM:
    names went with the old disk: `rclone.conf` is root's, lives on the VM
    and is in no archive. Configure it again as root, which the push's timer
    runs as, under the name before the colon in `BACKUP_OFFBOX_REMOTE`, with
-   a key that cannot delete (docs/05-operations.md, The copy off the VM):
+   a key that cannot delete (docs/05-operations.md, The copy off the VM),
+   with `sudo rclone config` once step 5 has installed rclone.
 
-   ```bash
-   sudo rclone config
-   ```
-
-5. Prepare the host, mount the data disk and load the firewall, without
+5. Install the packages, prepare the host, mount the data disk and load the firewall, without
    starting the stack on an empty tree:
 
    ```bash
    cd /opt/selfhost/personal
-   for s in preflight validate storage host firewall; do ./scripts/setup.sh --only "$s" || break; done
+   for s in packages preflight validate storage host firewall; do ./scripts/setup.sh --only "$s" || break; done
+   make pull build
+   sudo ../tools/stack.sh . install
    ```
 
 6. Restore the archive:
@@ -269,7 +268,7 @@ as media/ prints its own:
 
 A compromised Wallos or linkding that escaped its container and took root
 here would then reach about what a DMZ host reaches: the internet, and the
-Pi's DNS, HTTPS and Squid. `validate.sh` walks the file over some 3,900
+Pi's DNS, HTTPS and Squid. `validate.sh` walks the file over some 4,200
 flows, at every port the stacks publish and every port a rule names, from
 and to every address one names, IPv6 included. The rules end in a drop each
 way, both policies drop as well, and the internet is listed rather than
@@ -313,6 +312,14 @@ option, would take reach away, never grant it.
    the Pi's 80, which the Pi answers every LAN host, does not. No IPv6
    neighbour answers. From a LAN machine outside `ADMIN_SUBNET`, the VM no
    longer answers ping (docs/04-security.md).
+
+   See both lines fail once, as they must without this layer. Set the VM's
+   **Firewall > Options > Firewall** to No, which lifts it at once while
+   table inet personal stays in force, and run `sudo make smoke`: it must
+   name the Pi's 80 and each LAN host that answered `ff02::1`. Set it back
+   to Yes and run it again. Linux answers a multicast ping by default. On a
+   LAN where no host does, none is named, and the IPv6 line proves nothing
+   there.
 
 Proxmox does not read `.env`. When `VM_PERSONAL_HOST`, `PI_LAN_IP`,
 `ADMIN_SUBNET` or `DNS_SERVERS` changes, print and write the file again. What

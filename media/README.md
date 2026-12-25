@@ -163,8 +163,10 @@ packages, preflight, secrets, validation, the library disk, the card's driver,
 host preparation, the firewall, seeds, the stack, Jellyfin's first run, the
 other apps' first runs, the download side's wiring, qBittorrent's seeding,
 Aurral's sources, Audiobookshelf's sign-in and library, Jellyfin's sign-in
-and plugins, Homarr's dashboard, transcoding, the timers and the smoke test.
-The firewall reverts after 120 seconds unless you type `keep`.
+and plugins, Homarr's dashboard, transcoding, Ollama's model, the timers and
+the first archive. The firewall reverts after 120 seconds unless you type
+`keep`. A step the stack serves without, such as Jellyfin's sign-in, never
+stops the run: its last lines name one that failed and what tries it again.
 `./scripts/setup.sh --list` shows the steps, and `--from STEP` resumes.
 docs/02-install.md, section 4, says what each app's first run does, and the
 little left by hand.
@@ -174,7 +176,7 @@ little left by hand.
 ```bash
 make validate     # the gate: .env, rendering, firewall, the stacks, invariants
 make up           # start what COMPOSE_PROFILES enables
-make reload       # apply a changed .env: every step but preflight and smoke
+make reload       # apply a changed .env: every step but preflight and backup
 make update       # pull the pinned images and recreate what changed
 make downloads    # the download side as config/static/downloads/downloads.yaml declares it
 make seeding      # qBittorrent's share limit and queue: by default, nothing is seeded
@@ -211,6 +213,7 @@ config/
   static/downloads/       the download side's wiring, which scripts/downloads.sh converges
   static/gluetun/         control-server roles, post-rules and the port-forward hook
   static/homarr/          the dashboard scripts/homarr.sh converges Homarr on
+  static/ollama/          the pull scripts/ollama.sh runs, and Ollama's way to NVIDIA's driver
   static/prowlarr/        the Internet Archive definition with quality words
   static/qui/             qui's configuration file, read-only
   static/socket-proxy/    what Dozzle's agent may ask of Podman

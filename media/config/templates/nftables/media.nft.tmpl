@@ -50,6 +50,12 @@ table inet media {
     ip protocol icmp icmp type { echo-request, destination-unreachable, time-exceeded } accept
     icmpv6 type { destination-unreachable, packet-too-big, time-exceeded, parameter-problem,
                   echo-request, nd-router-advert, nd-neighbor-solicit, nd-neighbor-advert } accept
+    # On a LAN with a multicast querier, a bridge that snoops, as Proxmox's
+    # does, passes on only the groups each host answers for, and the question
+    # who holds this VM's address comes to one of them. With the querier
+    # unheard, no host could find this VM to answer smoke.sh's ping of
+    # ff02::1, and that check could never fail.
+    iifname "${LAN_IF}" icmpv6 type mld-listener-query accept comment "the LAN's querier asks which multicast groups this VM hears"
     udp sport 67 udp dport 68 accept comment "DHCP, while the address is a lease"
 
     # Host services only. A published container port never arrives here:
@@ -59,6 +65,11 @@ table inet media {
     # stack needs one.
     iifname "${LAN_IF}" ip saddr @ssh_from tcp dport 22 accept comment "SSH, from the Pi and the admin range"
 
+    # Broadcast and multicast that no rule above admits, mostly the LAN's
+    # discovery, is dropped without a line: it would take every line the
+    # limit below allows. DHCP's answer and IPv6's neighbours arrive this way
+    # too, so this stays below every accept.
+    meta pkttype { broadcast, multicast } counter drop comment "broadcast and multicast, unlogged"
     limit rate 5/minute log prefix "media-input-drop " level info
     counter comment "dropped-input"
   }
@@ -95,8 +106,9 @@ table inet media {
     # rules here allow, and no other network: Docker's isolation chains kept
     # one network from the next, and netavark keeps none, so each bridge's
     # last rule drops the rest. Two containers on one bridge pass this hook
-    # only where br_netfilter is loaded, and are spared, but on media-vpn,
-    # where gluetun has no neighbour. The VPN bridge carries the tunnel and
+    # through br_netfilter, which host-prep.sh loads: on media-apps and
+    # media-db, where they meet, they are spared, and on the rest no container
+    # reaches its neighbour. The VPN bridge carries the tunnel and
     # nothing else: gluetun's firewall is the first kill switch, and this is
     # a second one, outside the container that holds NET_ADMIN.
     iifname "media-vpn" oifname "${LAN_IF}" ip daddr != @private udp dport ${VPN_ENDPOINT_PORT} accept comment "the WireGuard tunnel"
@@ -107,20 +119,22 @@ table inet media {
     # the resolvers, and the Pi's 443 for Authentik, where each is one more
     # LAN client, admitted only to the routes every LAN device already
     # reaches.
+    iifname "media-direct" oifname "media-direct" counter drop comment "no container on media_direct reaches another"
     iifname "media-direct" oifname "${LAN_IF}" ip daddr @resolvers meta l4proto { tcp, udp } th dport 53 accept comment "DNS through the Pi"
     iifname "media-direct" oifname "${LAN_IF}" ip saddr 172.30.1.96 ip daddr @pi tcp dport 443 accept comment "Authentik through Traefik: Jellyfin's single sign-on"
     iifname "media-direct" oifname "${LAN_IF}" ip saddr 172.30.1.97 ip daddr @pi tcp dport 443 accept comment "Authentik through Traefik: Aurral's single sign-on"
     iifname "media-direct" oifname "${LAN_IF}" ip saddr 172.30.1.98 ip daddr @pi tcp dport 443 accept comment "Authentik through Traefik: Audiobookshelf's single sign-on"
     iifname "media-direct" oifname "${LAN_IF}" ip daddr @private counter drop comment "direct egress is internet only"
-    iifname "media-direct" oifname != { "${LAN_IF}", "media-direct" } counter drop comment "media_direct reaches no other network"
+    iifname "media-direct" oifname != "${LAN_IF}" counter drop comment "media_direct reaches no other network"
 
     # Ingress starts nothing but Homarr's and qui's single sign-on: each one's
     # code exchange with Authentik on the Pi's 443, where it is one more LAN
     # client, as Jellyfin is from media_direct.
+    iifname "media-ingress" oifname "media-ingress" counter drop comment "no container on media_ingress reaches another"
     iifname "media-ingress" oifname "${LAN_IF}" ip saddr 172.30.2.75 ip daddr @pi tcp dport 443 accept comment "Authentik through Traefik: Homarr's single sign-on"
     iifname "media-ingress" oifname "${LAN_IF}" ip saddr 172.30.2.76 ip daddr @pi tcp dport 443 accept comment "Authentik through Traefik: qui's single sign-on"
     iifname "media-ingress" oifname "${LAN_IF}" counter drop comment "ingress answers the Pi and starts nothing else"
-    iifname "media-ingress" oifname != "media-ingress" counter drop comment "media_ingress reaches no other network"
+    iifname "media-ingress" counter drop comment "media_ingress reaches no other network"
     iifname { "media-apps", "media-db" } oifname "${LAN_IF}" counter drop comment "internal networks have no way out"
     iifname "media-apps" oifname != "media-apps" counter drop comment "media_apps reaches no other network"
     iifname "media-db" oifname != "media-db" counter drop comment "media_db reaches no other network"

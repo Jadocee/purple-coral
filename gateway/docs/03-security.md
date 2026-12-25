@@ -26,28 +26,34 @@ stdout, in JSON on a shared volume, with header capture reduced to `User-Agent`:
 enough for the parsers, without cookies or authorisation headers. Query strings
 are kept, because CrowdSec's scenarios read them. What Traefik answers itself is
 logged too (`addInternals`): the 418s of `homarr-refused` and
-`recovery-refused`, the dashboard and the redirects to HTTPS.
+`recovery-refused`, and the dashboard.
 
-Some traffic writes no line at all, by `observability.accessLogs: false`. One is
-the `ping` entry point, which Traefik's own health check, Homepage's status and
-Uptime Kuma's monitor ask. The others are the routers `searxng`, `actual`,
-`ghostfolio`, `inbox-zero`, `nametag`, `opennutrition`, `bills`,
-`bills-refused`, `aurral-subsonic` and `audiobookshelf-token`. A search is in
-its URL, each sign-in to Actual or Ghostfolio ends at a URL that carries a
-session, Inbox Zero's paths name the couple's correspondents, Nametag's
-searches the people they know and openNutrition's paths what they eat
-(docs/decisions.md, Actual's, Ghostfolio's and Inbox Zero's routers write no
-access log). The bills' calendar's path is its secret address, which its
-refusal's paths hold mistyped (personal/docs/decisions.md, The bills: Actual's
-own schedules, told once and served as a calendar by address). Every call to
-Aurral's Subsonic API carries its player's password or a hash of it
-(docs/decisions.md, Aurral is at `music.${DOMAIN}` on `chain-internal`, with
-its onboarding refused), and every request `audiobookshelf-token` takes carries
-a token that signs in as its account (docs/decisions.md, Audiobookshelf's
-tokens in a query write no access log). CrowdSec loses little by that:
-every caller those routes admit is inside `lan-only`, which CrowdSec's whitelist
-holds, and a DMZ host refused there is still logged on every other route it
-tries.
+Some traffic writes no line at all, by `observability.accessLogs: false`. Two
+are entry points. `ping` is what Traefik's own health check, Homepage's status
+and Uptime Kuma's monitor ask. `web`, on port 80, answers every address with a
+redirect to HTTPS, where the address is asked again and logged as its own router
+says, so its line would hold what a router below keeps out (docs/decisions.md,
+Traefik logs what it answers itself). The others are the routers `searxng`,
+`actual`, `ghostfolio`, `inbox-zero`, `nametag`, `opennutrition`, `dawarich`,
+`dawarich-key`, `dawarich-api`, `dawarich-refused`, `bills`, `bills-refused`,
+`aurral-subsonic`, `audiobookshelf-token` and `ntfy-token`. A search is in its
+URL, each sign-in to Actual or Ghostfolio ends at a URL that carries a session,
+Inbox Zero's paths name the couple's correspondents, Nametag's searches the
+people they know, openNutrition's paths what they eat and Dawarich's where they
+were (docs/decisions.md, Actual's, Ghostfolio's and Inbox Zero's routers write
+no access log). A phone may send Dawarich its key in the address
+(docs/04-services.md, The one API that passes the sign-in). The bills'
+calendar's path is its secret address, which its refusal's paths hold mistyped
+(personal/docs/decisions.md, The bills: Actual's own schedules, told once and
+served as a calendar by address). Every call to Aurral's Subsonic API carries
+its player's password or a hash of it (docs/decisions.md, Aurral is at
+`music.${DOMAIN}` on `chain-internal`, with its onboarding refused), and every
+request `audiobookshelf-token` takes carries a token that signs in as its
+account (docs/decisions.md, Audiobookshelf's tokens in a query write no access
+log), as `ntfy-token`'s do for the account that reads every alert. CrowdSec
+loses little by that: every caller those routes admit is inside `lan-only`,
+which CrowdSec's whitelist holds, and a DMZ host refused there is still logged
+on every other route it tries.
 
 The bouncer is `github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin`,
 built into `gw-traefik`'s image, loaded via `experimental.localPlugins` and
@@ -59,7 +65,7 @@ touched. Nothing is published, so every household caller sits in
 from outside the trusted ranges. There are two kinds: a DMZ host, which
 `gateway.nft` lets reach Traefik, and the Pi's own containers, whose
 connections arrive from a `${DOCKER_SUBNET}` bridge address (Uptime Kuma's
-certificate monitor asks `auth.${DOMAIN}` every minute, and the engine's
+certificate monitor asks `auth.${DOMAIN}` every two minutes, and the engine's
 whitelist spares it). A caller from the internet through a forward put back
 on the router is dropped by `gateway.nft` before it reaches Traefik. CrowdSec
 can ban a DMZ host, and `lan-only` refuses both kinds in any case, so AppSec
@@ -68,7 +74,7 @@ protects no backend here: it yields alerts and decisions.
 ```mermaid
 flowchart TB
   REQ(["an HTTP request reaches Traefik"]) --> CH{"what chain does this router carry?"}
-  CH -->|"chain-internal,<br/>chain-internal-sameorigin,<br/>chain-recovery, chain-admin,<br/>chain-admin-sameorigin,<br/>chain-status, chain-household,<br/>chain-household-sameorigin,<br/>chain-personal,<br/>chain-proxmox-host or<br/>chain-personal-vm:<br/>no crowdsec middleware at all"| ALLOW(["lan-only, home-only or<br/>admin-only decides, then<br/>authentik on each of them<br/>but chain-internal, its<br/>variant and chain-recovery"])
+  CH -->|"chain-internal,<br/>chain-internal-sameorigin,<br/>chain-recovery, chain-admin,<br/>chain-admin-sameorigin,<br/>chain-status, chain-household,<br/>chain-household-sameorigin,<br/>chain-personal,<br/>chain-personal-map,<br/>chain-proxmox-host or<br/>chain-personal-vm:<br/>no crowdsec middleware at all"| ALLOW(["lan-only, home-only or<br/>admin-only decides, then<br/>authentik on each of them<br/>but chain-internal, its<br/>variant and chain-recovery"])
   CH -->|"chain-authenticated,<br/>chain-identity or<br/>chain-identity-admin"| TRUST
 
   TRUST{"is the source in clientTrustedIPs?<br/>${LAN_SUBNET}, ${WG_SUBNET}"}
@@ -586,7 +592,7 @@ LAN address, and no other path on `www`. It also checks that `config-render`
 renders the tree, read-only, into the directory the server mounts. `make smoke`
 asks the server itself and fails a file that differs from the render, one that
 no longer carries `.env`'s values, the wrong media type and an expiry inside 14
-days. Uptime Kuma's "security.txt" monitor asks it every minute.
+days. Uptime Kuma's "security.txt" monitor asks it every two minutes.
 
 ## A second factor for every login
 
@@ -601,10 +607,13 @@ its login completes. Every login after presents one. Recovery codes count as a
 device, and are added from each user's own settings.
 
 It reaches everything that signs in through Authentik. That is forward auth on
-`chain-admin`, `chain-authenticated`, `chain-household` and `chain-personal`,
-then the OpenID clients (Jellyfin's SSO plugin, Homarr, qui, Aurral,
-Audiobookshelf and the personal VM's four). It also reaches the invitation flow, which runs the same
-stage before a new account's first session begins.
+`chain-admin`, `chain-authenticated`, `chain-household` and `chain-personal` and
+their variants, then the OpenID clients (Jellyfin's SSO plugin, Homarr, qui,
+Aurral, Audiobookshelf and the personal VM's apps but openNutrition). It also
+reaches the invitation flow, which runs the same stage before a new account's
+first session begins. It does not reach a phone that sends Dawarich where it is,
+whose key was shown to someone who had signed in (docs/04-services.md, The one
+API that passes the sign-in).
 
 The stage only asks where it runs, so the check reads that too: the brand
 answering for `auth.${DOMAIN}` must sign people in through
@@ -840,8 +849,10 @@ styles they had.
 **The name beyond the pages.** The brand's title is also the issuer an
 authenticator app shows beside a code and the name a passkey is saved under.
 Each set up before the brand was named PurpleCoral keeps the name it was saved
-with, and still works. Authentik's mail would carry its own logo, which its
-template names by path (`stages/email/utils.py`), but no flow here sends mail.
+with, and still works. A password reset, the one mail Authentik sends here, says
+authentik where the pages say PurpleCoral, with Authentik's logo above it: both
+are in its templates (`stages/email/templates/email/`), which no brand setting
+reaches.
 
 A browser asking for less transparency gets opaque cards. One asking for more
 contrast gets firmer edges and plain titles and icons, and one asking for less
@@ -886,27 +897,29 @@ own guide).
 **A device whose sign-ins keep failing is turned away.** Authentik scores each
 name a device gives: -1 for a wrong password, and -2 for a wrong code or for a
 name that matches no one. A sign-in that succeeds clears that name's failures on
-the device, or scores +1 where it has none, and no name's score goes below -5 or
-above +5. When a device's scores sum to -5, five wrong passwords on a device no
-one has signed in from within the hour, the sign-in page answers that device
-**Too many sign-ins from this device have failed. It can try again within the
-hour.** before it asks for a name: its first stage,
-`gateway-sign-in-turned-away`, runs only where the reputation policy
-`gateway-sign-in-reputation` passes (`require-mfa.yaml`). The policy judges the
-address alone, since a guesser who typed a member's name would otherwise turn
-that member away on every device. Authentik keeps one plan of the sign-in for
-every visitor not yet signed in (`flows/planner.py`), so the stage is judged as
-each device reaches it, never in the plan, where it would turn away all of them
-or none. A name's score on a device lasts an hour from its first failure or
-sign-in there, where Authentik keeps it a day (`AUTHENTIK_REPUTATION__EXPIRY` in
-`stacks/identity.yaml`), so a member's own mistyping costs an hour at most. Each
-LAN device and WireGuard peer keeps an address of its own as far as Authentik is
-concerned, since only Traefik may name the client
-(`AUTHENTIK_LISTEN__TRUSTED_PROXY_CIDRS`). An administrator lets a device back
-in sooner by deleting its address's scores, under **Customization > Reputation
-scores** in Authentik's admin interface.
-
-
+the device and no other's. When a device's scores sum to -5, as five wrong
+passwords make them, the sign-in page answers that device **Too many sign-ins
+from this device have failed. It can try again within the hour.** before it asks
+for a name: its first stage, `gateway-sign-in-turned-away`, runs only where the
+reputation policy `gateway-sign-in-reputation` passes (`require-mfa.yaml`). The
+policy judges the address alone, since a guesser who typed a member's name would
+otherwise turn that member away on every device. Authentik keeps one plan of the
+sign-in for every visitor not yet signed in (`flows/planner.py`), so the stage
+is judged as each device reaches it, never in the plan, where it would turn away
+all of them or none. A sign-in already at its password page ends there with the
+fifth failure, or with its own next one, so a script that opens many pages first
+has one password judged on each, and still meets the second factor.
+`authentik-blueprints.sh` keeps every score between -1000 and 0, two of
+Authentik's own settings, whose defaults let a device guess on after one early
+failure or one good sign-in (docs/decisions.md, Five failed sign-ins within the
+hour turn a device away). A name's score on a device lasts an hour from its
+first failure or sign-in there, where Authentik keeps it a day
+(`AUTHENTIK_REPUTATION__EXPIRY` in `stacks/identity.yaml`), so a member's own
+mistyping costs an hour at most. Each LAN device and WireGuard peer keeps an
+address of its own as far as Authentik is concerned, since only Traefik may name
+the client (`AUTHENTIK_LISTEN__TRUSTED_PROXY_CIDRS`). An administrator lets a
+device back in sooner by deleting its address's scores, under **Customization >
+Reputation scores** in Authentik's admin interface.
 
 **The sign-in page tells no one which names have accounts.** Upstream's page
 shows the account a name matched, its username and avatar, beside the password,
@@ -935,8 +948,9 @@ suspicious request such as a revoked token used again, a configuration error or
 warning and an expression that raised in a policy or a property mapping.
 Upstream's own rules for errors name their group by `group`, a field Authentik
 has since renamed `destination_group`, so they tell no one (observed at
-2026.11.0). Nothing is mailed: the gateway has no mail server, and the names and
-addresses these carry are no business of `ALERT_URL`'s service.
+2026.11.0). Nothing is mailed: Cloudflare's relay is for password resets alone,
+and the names and addresses these carry are no business of its, nor of
+`ALERT_URL`'s service.
 
 **No administrator acts as another member.** Impersonation is off, and would ask
 a reason were it turned back on. These are Authentik's own settings, under
@@ -952,20 +966,29 @@ which `authentik-blueprints.sh` sets beside impersonation (docs/records.md,
 under Hardened by Authentik's own guide). `make smoke` reports a change.
 
 **What runs code inside Authentik is changed on disk alone.** That is expression
-policies, property mappings, prompts (whose values can be expressions),
-blueprints (whose apply can make any of these) and CAPTCHA stages (which name a
-script for the sign-in page). Traefik answers every write to their part of
-Authentik's API with 418 before Authentik sees it, from a superuser too
-(`authentik-refused` in `config/templates/traefik/dynamic/authentik.yaml.tmpl`).
-It reads the path as Authentik will: Traefik routes an encoded slash still
-encoded, and Django decodes it into a slash, so the rule takes one wherever a
-slash can stand (docs/records.md, under Hardened by Authentik's own guide).
-Reads stay, so the admin interface lists them as before. Its forms for them
-fail, as do its **Apply** and **Import** for blueprints. Change the file under
+policies, property mappings, permission checks, prompts (whose values can be
+expressions), blueprints (whose apply can make any of these), CAPTCHA stages
+(which name a script for the sign-in page) and redirect stages (whose target can
+be a script's address). Traefik answers every write to their part of Authentik's
+API with 418 before Authentik sees it, from a superuser too (`authentik-refused`
+in `config/templates/traefik/dynamic/authentik.yaml.tmpl`). It reads the path as
+Authentik will: Traefik routes an encoded slash still encoded, and Django
+decodes it into a slash, so the rule takes one wherever a slash can stand
+(docs/records.md, under Hardened by Authentik's own guide). Reads stay, so the
+admin interface lists them as before. Its forms for them fail, as do its
+**Apply** and **Import** for blueprints. Change the file under
 `config/static/authentik/blueprints` and run `make reload`, which applies
 through `ak shell` in the worker, never the API. A stolen administrator's
 session cannot make Authentik run code of its own, or put a script on the
-sign-in page.
+sign-in page that runs by itself.
+
+**Two settings that would undo that are held.** Under **System**, **Settings**,
+the flag that lets permission checks run stays off and the footer carries no
+link, since a link there may be a script's address, run by whoever follows it.
+The form stays open to an administrator, for the settings beside them, so
+`authentik-blueprints.sh` puts both back at every `make reload`. `make smoke`
+names either, any permission check stored all the same and any flow that runs a
+redirect stage, as nothing here makes one.
 
 **A content security policy on Authentik's pages.** Authentik sets none on its
 own pages and leaves one to the proxy. `authentik-csp`, on `chain-identity`, is
@@ -1022,7 +1045,7 @@ guide and PurpleCoral's look).
   its log (`stages/user_login/stage.py`).
 - Roles in place of superuser membership: each administrator runs the whole
   gateway. `make smoke` names any account that can sign in as a superuser
-  outside `gateway-admins` (docs/01-install.md).
+  outside `gateway-admins` (docs/01-install.md), and any role someone holds.
 - Rules on `model_created`, `model_updated` and `model_deleted`: every apply of
   the blueprints writes models, and their alerts would bury the rest.
 - Event retention and GDPR deletion keep Authentik's defaults: events are kept a
@@ -1030,31 +1053,24 @@ guide and PurpleCoral's look).
 - TLS to PostgreSQL: the database is on `gw_identity`, an internal bridge that
   Authentik's containers alone share, so its traffic never leaves the Pi.
 - The embedded outpost stays on: forward auth runs on it.
-- Tokens and app passwords, which skip the second factor, are reviewed by hand
-  rather than refused (below). No blueprint makes one, and forward auth never
-  sends the outpost an `Authorization` header (docs/decisions.md, The outpost is
-  never sent `Authorization`).
+- Tokens and app passwords, which skip the second factor, are named rather than
+  refused (below). No blueprint makes one, and forward auth never sends the
+  outpost an `Authorization` header (docs/decisions.md, The outpost is never
+  sent `Authorization`).
 
 In place before the guide was read: the secret key from a file, the trusted
-proxies narrowed to Traefik, the log at `info` and error reporting off.
+proxies narrowed to Traefik, the log at `info` and error reporting off. The
+other two calls Authentik makes to its maker are off as well, a daily check for
+a new version and a page view with a hash of the install's ID at each start of
+the server. `make validate` fails a stack that turns any of the three back on.
 `security-headers` already sent HSTS, a referrer policy and `nosniff`.
 
-**Review tokens and app passwords by hand.** A working gateway holds one token,
-the embedded outpost's own, which Authentik manages. Any other was made by
-someone, under **Directory > Tokens and App passwords** in the admin interface
-or in a member's own settings. List them from the gateway's directory on the Pi:
-
-```sh
-../tools/stack.sh . exec authentik-worker ak shell <<'PY'
-from authentik.core.models import Token
-for t in Token.objects.select_related("user").order_by("intent"):
-    print(t.intent, t.identifier, t.user.username, t.expires, t.managed)
-PY
-```
-
-Delete one that `managed` leaves empty and no one can account for. Give any that
-must stay an expiry, and make it again under an account outside
-`gateway-admins`, so that it reaches less of the API.
+**`make smoke` names each token or app password that is a superuser's or never
+expires.** A working gateway holds one token, the embedded outpost's own, which
+Authentik manages. Any other was made by someone, under **Directory > Tokens and
+App passwords** in the admin interface or in a member's own settings. Delete one
+no one can account for there, and make any that must stay again for an account
+that is no superuser, with an expiry.
 
 ## Who reaches what
 
@@ -1093,19 +1109,20 @@ who gets a board) and the apps VM's `search`, `pdf`, `tools`, `chef`, `paste`,
 `convert` and `watch`. `personal` is the couple, given by hand under Directory,
 Groups, never by an invitation. It holds no administrator unless one is added
 the same way: administering the network is no reason to read the budget. The
-personal VM's five OpenID clients admit `personal` alone as well, so either gate
+personal VM's OpenID clients admit `personal` alone as well, so either gate
 holds should the other be loosened.
 
 `make validate` fails a `chain-admin` router whose application admits anyone
-else, a `chain-personal` router whose application admits anything but
-`personal`, a router on another chain but `chain-admin` that forwards to
-`${VM_PERSONAL_HOST}`, a router with forward auth and no provider (which answers
-404 rather than opening, observed) and a provider with no router. It also fails
-a route on a looser chain that shares a host with a `chain-admin` route, since
-both share that host's provider and bindings. The one route exempt is
-`authentik-outpost`, which answers `/outpost.goauthentik.io/` on every host on
-`chain-identity`, so to the whole LAN. It carries no forward auth and needs no
-binding. There a forward-auth provider answers its sign-in, callback and
+else, a `chain-personal` or `chain-personal-map` router whose application admits
+anything but `personal`, a router on another chain but `chain-admin` that
+forwards to `${VM_PERSONAL_HOST}`, but the three it holds to what they are for
+(AGENTS.md invariant 14), a router with forward auth and no provider (which
+answers 404 rather than opening, observed) and a provider with no router. It
+also fails a route on a looser chain that shares a host with a `chain-admin`
+route, since both share that host's provider and bindings. The one route exempt
+is `authentik-outpost`, which answers `/outpost.goauthentik.io/` on every host
+on `chain-identity`, so to the whole LAN. It carries no forward auth and needs
+no binding. There a forward-auth provider answers its sign-in, callback and
 sign-out endpoints, leaving the forward-auth ones to the host's own router. It
 answers 404 for anything else and passes nothing on to the application
 (`src/outpost/proxy/application/mod.rs` at the pinned release). A session it
@@ -1206,7 +1223,8 @@ is the account's number, which never changes, not its login, which its holder
 can change and another account can then take. A returning member's provider
 sign-in runs `household-source-authentication`: the same second factor as every
 sign-in, then the session. Opened directly, without a provider's sign-in behind
-it, that flow refuses. Authentik checks Google's and GitHub's answers by
+it, that flow refuses. `make smoke` names any stage or policy of it that differs
+from `sources.yaml`. Authentik checks Google's and GitHub's answers by
 exchanging their code for the person's profile, with GitHub's code bound by PKCE
 to the sign-in that asked for it. It checks Apple's by the signature on its
 identity token, against the keys it fetched from Apple when it saved the source.
@@ -1287,21 +1305,25 @@ its host keys too, read through the guest agent rather than over the network
 ## The kernel on every host
 
 The same `host` step writes the estate's kernel settings,
-`../tools/kernel-hardening.conf`, as `/etc/sysctl.d/60-selfhost-hardening.conf`
-and applies them at once. A boot applies the file again. They hold to root what
-a compromised service's own account could otherwise reach: kernel addresses and
-the kernel's log, ptrace of its neighbours, BPF, perf events, kexec,
-userfaultfd and keystrokes pushed into a terminal. They protect files and FIFOs
-in shared directories such as `/tmp`, and take and send no ICMP redirect. Why
-each is set, and the Kernel Self Protection Project's settings left out, is in
+`../tools/kernel-hardening.conf`, as `/etc/sysctl.d/zz-selfhost-hardening.conf`
+and applies them at once. A boot applies the file again, after every other by
+its name. They hold to root what a compromised service's own account could
+otherwise reach: kernel addresses and the kernel's log, ptrace of its
+neighbours, BPF, perf events, kexec, userfaultfd and keystrokes pushed into a
+terminal. They protect files and FIFOs in shared directories such as `/tmp`, and
+take and send no ICMP redirect. Only errors and worse reach the host's console,
+and the journal keeps every line (`journalctl -k`). Why each is set, and the
+Kernel Self Protection Project's settings left out, is in
 [../../docs/decisions.md](../../docs/decisions.md#the-kernel-hardened-on-every-host-2026-12-11).
 
 `make smoke` reads each value back and fails one that differs. A setting the
 kernel lacks, as Raspberry Pi's build may, is noted and passed over. A value
 changed by hand, in the kernel or in the file, is put right by the next
-`make reload`. Once applied, the BPF and kexec settings cannot be turned back
-until the next boot. The Proxmox host gets the same file through
-`scripts/proxmox-host.sh` ([08-proxmox.md](08-proxmox.md) §6).
+`make reload`. One that another file would have the next boot set otherwise
+fails too, naming the file to take the line out of. Once applied, the BPF and
+kexec settings cannot be turned back until the next boot. The Proxmox host gets
+the same file through `scripts/proxmox-host.sh`
+([08-proxmox.md](08-proxmox.md) §6).
 
 ## Capabilities
 
@@ -1320,6 +1342,16 @@ run no iptables (docs/decisions.md, wg-easy drops every capability but
 run unprivileged. `make validate` holds each service to its set
 (docs/decisions.md, Every service drops every capability). The runs are in
 docs/records.md, under Capabilities at each root start.
+
+Every service has a read-only root too, with a tmpfs where it writes, but
+AdGuard Home, Unbound, CrowdSec, Squid, wg-easy and Authentik's three, which
+have not been run on one. `make validate` fails any other with a writable root.
+
+Raspberry Pi builds its kernels with AppArmor off, so no container here has an
+AppArmor profile. On a kernel started with it on, each would run under Podman's
+own, and the host step would turn off Debian's profile for crun, as on the
+media VM (the estate's docs/decisions.md, Root's containers under Podman's
+AppArmor profile alone).
 
 Every container also has a PID limit of 2048, its processes and threads
 together. A fork bomb or a thread leak in one stops there, rather than at the
@@ -1388,6 +1420,13 @@ Two conditions make that true rather than merely intended:
    `validate.sh` fails an entry point without it (docs/decisions.md, Traefik is
    pinned exactly, with alias headers deleted).
 
+What passes between Traefik and a VM is plain HTTP on the LAN, but for Omada's
+controller, whose certificate is taken unchecked. A device on the LAN that
+answers for a VM's address therefore reads it, session cookies included.
+`make smoke` fails an address that two devices hold. Root's password passes to
+the Proxmox host's own web UI, so Traefik holds that certificate to the host's
+CA (docs/decisions.md, Traefik holds the Proxmox host to its own CA).
+
 ### Where forward auth does not fit
 
 Forward auth intercepts at the proxy, so it works for anything a browser drives
@@ -1412,18 +1451,21 @@ workable answers, in order of preference:
   which is why nothing here is published at all. The tunnel is the way in to
   the routes, and nothing more. It does not replace the login.
 - **Split the router by path**: API and streaming prefixes on one chain, the
-  web UI on another. Available, but rejected in this build: every exempted
-  prefix is a prefix trusted to the application, and the list drifts as the
-  application is updated.
+  web UI on another. Rejected in this build: every exempted prefix is a prefix
+  trusted to the application, and the list drifts as the application is updated.
+  Dawarich's phones are the one exception, by a list of exact paths and never a
+  prefix, since a tracker that cannot reach its server records nothing
+  (docs/04-services.md, The one API that passes the sign-in).
 
-The personal VM's Actual, Ghostfolio, Wallos, linkding, Nametag and openGym take
-the first answer and keep forward auth too, as Homarr does: each signs its
-partner in through an OpenID client of its own, and forward auth, bound to
-`personal` like the client, keeps what each leaves open to a first visitor out
-of the household's reach. The cost is the one above, accepted rather than carved
-out. Every one of those apps' APIs gets a sign-in page from anything but a
-browser, as do linkding's browser extension and phone apps (docs/decisions.md,
-No route is carved out of forward auth for a client that is not a browser).
+The personal VM's Actual, Ghostfolio, Wallos, linkding, Nametag, openGym, Inbox
+Zero and Dawarich take the first answer and keep forward auth too, as Homarr
+does: each signs its partner in through an OpenID client of its own, and forward
+auth, bound to `personal` like the client, keeps what each leaves open to a
+first visitor out of the household's reach. The cost is the one above, accepted
+rather than carved out but for Dawarich. Every other one of those apps' APIs
+gets a sign-in page from anything but a browser, as do linkding's browser
+extension and phone apps (docs/decisions.md, One route alone is carved out of
+forward auth for a client that is not a browser).
 openNutrition has no OpenID sign-in, so behind forward auth each partner keeps
 an account of its own there. Its pairing redeem and summary are served to
 openGym's web app on `chain-internal`, each answering openNutrition's own code
@@ -1561,11 +1603,10 @@ for the auto-update panel, and Dozzle discards the refusal without logging it.
 is open. Dozzle logs that refusal at Debug and shows no reclaimable space.
 
 Dozzle needs `INFO=1`, which it uses to label the host, and a container's stats.
-Its own proxy serves both. The shared proxy opens neither, nor the network list,
-which only Traefik's Swarm provider asks for. Traefik and Vector call `_ping`,
-`version`, `events`, the container list and a container's `json` and `logs`,
-read from source and observed through the proxy at `info` (docs/decisions.md,
-Dozzle is kept apart).
+Its own proxy serves both. The shared proxy opens neither, nor the network list.
+Vector, its one reader, calls `events`, the container list and a container's
+`json` and `logs`, read from source and observed at a stand-in for the API
+(docs/decisions.md, Dozzle is kept apart).
 
 On the shared proxy, `CONTAINERS=1` is the larger grant. Upstream's rule allows
 every `GET` under `/containers`, where Podman's API serves `archive` and
@@ -1573,12 +1614,14 @@ every `GET` under `/containers`, where Podman's API serves `archive` and
 included. It serves `changes` and `top` there too, each answered unconfined
 (observed). The proxy runs upstream's own template with one block added. It
 refuses everything under `/containers` but the list and a container's `json` and
-`logs`, which is all Traefik and Vector call. `make validate` holds the rest of
-the template to upstream's, and `make smoke` asks the running proxy
+`logs`, which is all Vector calls. `make validate` holds the rest of the
+template to upstream's, and `make smoke` asks the running proxy
 (docs/decisions.md, docker-socket-proxy's pin, IPv4 alone, confined by a
 template). Inspect still returns each container's environment. So a secret
-passed as an environment variable is readable by both, and by Dozzle through its
-own proxy.
+passed as an environment variable is readable by Vector, and by Dozzle through
+its own proxy. Traefik, which every client's request reaches, reads neither: its
+routes come from files (docs/decisions.md, Traefik's routes come from files
+alone).
 
 ### Dozzle's network
 
@@ -1644,8 +1687,8 @@ an older `.env`. The same two lines go into each agent VM's `.env`: one pair
 serves every agent, so whoever holds one agent VM's `.env`, or is root there,
 reads every other agent's containers as well. `host-prep.sh` writes them out as
 root's files in `/etc/selfhost-gateway/dozzle-pair/`, the key 0600, which Dozzle
-binds read-only: never its environment, where Traefik and Vector would read the
-key through container inspect. A new pair changes Dozzle's
+binds read-only: never its environment, where Vector would read the key
+through container inspect. A new pair changes Dozzle's
 `selfhost.dozzle-pair` label, so the next `make reload` recreates it on the new
 files. `make dozzle-pair RENEW=1` makes one, and every agent refuses this Pi
 until its VM's `.env` has the new pair and its `make reload` has run.
@@ -1729,17 +1772,18 @@ cannot be told to reopen its log, and it loses whatever is written between the
 copy and the truncation. Traefik appends, so a truncated file stays dense. It is
 that window, not a sparse file, that rules it out.
 
-Vector reads the renamed file to its end before letting go, so it keeps every
-line. CrowdSec does not. Its tailer (`nxadm/tail`, with `ReOpen`) closes the
-file at the rename and waits for the new `access.log`. So its log scenarios
-never see what Traefik writes between logrotate's rename and the postrotate's
-`USR1`, the time of two podman calls, once a day. AppSec is unaffected, since it
-sees each request from the bouncer rather than from the log. The loss is
-accepted: having CrowdSec also read `access.log.1` would make it read a whole
-day again at the next rotation. The same happens, more widely, at every start of
-the agent, which opens the access log at its end (docs/decisions.md, CrowdSec
-reads the access log from its end at every start). Requests logged while
-`gw-crowdsec` is stopped, recreated or restarting are never analysed.
+Vector looks for a new file once a minute and reads the renamed one to its end
+until it does. So it keeps every line, unless a look falls between logrotate's
+rename and the postrotate's `USR1`, two podman calls later. CrowdSec does not.
+Its tailer (`nxadm/tail`, with `ReOpen`) closes the file at the rename and waits
+for the new `access.log`. So its log scenarios never see what Traefik writes
+between the two, once a day. AppSec is unaffected, since it sees each request
+from the bouncer rather than from the log. The loss is accepted: having CrowdSec
+also read `access.log.1` would make it read a whole day again at the next
+rotation. The same happens, more widely, at every start of the agent, which
+opens the access log at its end (docs/decisions.md, CrowdSec reads the access
+log from its end at every start). Requests logged while `gw-crowdsec` is
+stopped, recreated or restarting are never analysed.
 
 The same script installs the archive prune timer (`LOG_RETENTION_DAYS`) and the
 weekly restore drill. Raising the retention means re-running it, because the
@@ -1777,8 +1821,8 @@ error without it.
 ## Uptime Kuma: what watches between the checks
 
 `make smoke` runs once a day and `make validate` only when asked. Uptime Kuma,
-at `status.${DOMAIN}` on `chain-status`, checks every minute and alerts through
-`ALERT_URL`.
+at `status.${DOMAIN}` on `chain-status`, asks each service every two minutes,
+and each minute the DNS the house resolves by. It alerts through `ALERT_URL`.
 
 **Declared, not clicked.** Kuma keeps its monitors in its own SQLite database,
 with no configuration file and deliberately no API for writing them: its UI
@@ -1787,10 +1831,12 @@ the container with the client Kuma ships, and makes Kuma hold exactly what
 `config/templates/uptime-kuma` declares: the admin account on an empty database,
 the settings, the `ALERT_URL` channel, every monitor and the status page below.
 Setup and `make reload` run it. `make smoke` compares, and
-`make monitors CHECK=1` does so by hand. A monitor it manages carries the tag
-`declared`, valued with its key, so one renamed in the UI is renamed back rather
-than duplicated. One without the tag was made by hand and is left alone. A
-monitor paused in the UI stays paused.
+`make monitors CHECK=1` does so by hand. `make proxmox-vm` ends with
+`uptime-kuma.sh --look`, which has Kuma ask again each of the VMs' monitors that
+is not up, and changes nothing. A monitor it manages carries the tag `declared`,
+valued with its key, so one renamed in the UI is renamed back rather than
+duplicated. One without the tag was made by hand and is left alone. A monitor
+paused in the UI stays paused.
 
 **What each monitor asks.**
 
@@ -1853,11 +1899,11 @@ browser for nothing more. A page at any other slug is left alone.
 Kuma's own `admin`. Kuma's own two-factor stays off, because the monitors step
 signs in as that account and cannot answer one. The image is the rootless slim
 build: uid 1000, no Chromium and so no browser monitors, a read-only root with a
-tmpfs at `/tmp`, every capability dropped, `no-new-privileges` and `gw_edge`
-alone with no published port. Its update check is off. One fetch cannot be
-turned off: weekly, Kuma downloads IANA's RDAP bootstrap list from
-`data.iana.org`, whether or not a monitor watches a registration. It sends
-nothing about this network.
+tmpfs at `/tmp`, every capability dropped, `no-new-privileges` and no published
+port. It is on `gw_edge` and, for Dozzle's monitor, `gw_logs`. Its update check
+is off. One fetch cannot be turned off: weekly, Kuma downloads IANA's RDAP
+bootstrap list from `data.iana.org`, whether or not a monitor watches a
+registration. It sends nothing about this network.
 
 **Not backed up.** `gw_uptime_kuma` holds history, which is expendable, and
 monitors, which are declared. On an empty volume the monitors step makes the
@@ -1894,12 +1940,17 @@ provisions both accounts from the hashes, so no password is in the image, the
 rendered config, the container's environment or its log, and a changed one
 replaces the old at the next start.
 
-**Where the password travels.** In the URL's user part, which curl and
-Proxmox send as a Basic `Authorization` header. Never in `?auth=`, which
-ntfy's documentation offers: Traefik's access log keeps a request's query
-whole, and Vector ships it. Uptime Kuma posts to ntfy's address on `gw_edge`
-with the same header, since its containers resolve no name under `DOMAIN`.
-Proxmox keeps the password as a secret only root reads.
+**Where the password travels.** In the URL's user part, which curl and Proxmox
+send as a Basic `Authorization` header. No sender puts it in `?auth=`, which
+ntfy's documentation offers: Traefik's access log keeps a request's query whole,
+and Vector ships it. ntfy's own web app has to, as a browser's WebSocket takes
+no header: it sends the token of its sign-in, good for 72 hours from its last
+use, there for each topic it follows. The router `ntfy-token` takes any request
+with a credential in its query and writes no access log. The Pi's own scripts
+(`scripts/alert-url.sh`) and Uptime Kuma post to ntfy's address on `gw_edge`
+with the same header, over that bridge alone: an alert that Traefik, AdGuard or
+the certificate failed has to pass none of them, and Kuma's containers resolve
+no name under `DOMAIN`. Proxmox keeps the password as a secret only root reads.
 
 **Access and hardening.** UID 2586, its own, with a group of its own for the
 secret files. A read-only root, every capability dropped, `no-new-privileges`
@@ -1917,14 +1968,16 @@ app is opened. Android's app holds its own connection to the Pi.
 **Not backed up.** `gw_ntfy`: its accounts are made again from `.env` at each
 start, and an empty volume loses only the last 72 hours of messages.
 
-**What it cannot see.** It runs on the Pi, so a Pi that is off is silence
-here too, and a stopped ntfy cannot say so through itself. Uptime Kuma watches
-its health, and while `ALERT_URL` is it the heartbeat fails when it does not
-answer, which healthchecks.io reports from outside
-([01-install.md](01-install.md#being-told-when-the-pi-goes-quiet)). The
-standby's `ALERT_URL` stays a service outside the house, which its
-`make validate` holds it to: the Pi answers every name under `DOMAIN`, and
-refuses the standby on all of them.
+**What it cannot see.** It runs on the Pi, so a Pi that is off is silence here
+too, and a stopped ntfy cannot say so through itself. Uptime Kuma watches its
+health, and while `ALERT_URL` is it the heartbeat fails when it does not answer,
+which healthchecks.io reports from outside
+([01-install.md](01-install.md#being-told-when-the-pi-goes-quiet)). A phone
+reaches it through AdGuard, Traefik and the certificate, so an alert about one
+of those waits here until it is mended, and what a VM or the Proxmox host sends
+meanwhile is lost. The standby's `ALERT_URL` stays a service outside the house,
+which its `make validate` holds it to: the Pi answers every name under `DOMAIN`,
+and refuses the standby on all of them.
 
 ## Homepage: the admin dashboard
 
@@ -2095,7 +2148,7 @@ two runs missed.
 container the stacks keep running, with its state, and its CPU, memory and
 traffic when the state is selected. Homepage asks Podman's API for them through
 `dashboard-socket-proxy`. It never asks `docker-socket-proxy`, which serves
-`GET /containers/{id}/json` to Traefik and Vector, nor `dozzle-socket-proxy`,
+`GET /containers/{id}/json` to Vector, nor `dozzle-socket-proxy`,
 which serves it to Dozzle. That call's `Config.Env` is every container's
 environment, secrets included. Homepage needs only the container list, whose
 health filters give each state, and one-shot stats (docs/decisions.md, The
@@ -2136,7 +2189,7 @@ name some site rebinds to the Pi from reaching it from a browser at home
 skips middleware for a request carrying the preview key that every copy of the
 image ships, so Homepage also checks `Host` in each page and API handler
 (GHSA-qxcr-4rv3-v23r). Under a foreign `Host`, such a request gets 404 and 400
-there, and only the public files, the banner and the two summaries among them,
+there, and only the public files, the banner and the summaries among them,
 still answer it. Traefik takes `X-Prerender-Revalidate` off every request as
 well (`security-headers`), so such a request reaches no Next.js application
 behind it, Homarr's and Seerr's included (docs/decisions.md, `security-headers`

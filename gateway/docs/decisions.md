@@ -154,13 +154,11 @@ asks `1.1.1.1` for `${WG_HOST}` instead, and `validate.sh` requires that monitor
 while the updater runs. `make smoke` reads the updater's log for the address it
 last set and whether its newest cycle finished.
 
-It runs as `65534:65534` exactly, not as the image's 1000:1000, which on
-Raspberry Pi OS is the first login account. `validate.sh` compares the whole
-string, since a uid read as text passes `00` or `0000`, which the engine runs as
-root. It has no capability, and `DELETE_ON_STOP "false"`. The token is in its
-environment, readable through container inspect like `CF_DNS_API_TOKEN` in
-Traefik's, because Compose refused a secret sourced from the environment in a
-read-only service.
+It runs as `65534:2587` exactly: nobody, not the image's 1000:1000, which on
+Raspberry Pi OS is the first login account, with a group of its own for the file
+its token is in (Secrets reach their containers as files, below). `validate.sh`
+compares the whole string, since a uid read as text passes `00` or `0000`, which
+the engine runs as root. It has no capability, and `DELETE_ON_STOP "false"`.
 
 **What a naive change would break.** Reusing `CF_DNS_API_TOKEN` hands the
 updater the private zone's `_acme-challenge` and Traefik the public zone. A
@@ -269,9 +267,9 @@ that forwards to another mailbox, or to a Worker, as it is, until
 
 `make smoke` asks `1.1.1.1` for the domain's MX records, which must all be
 Cloudflare's, and reads the routing through the tool, whose lines name no alias
-and no mailbox, since the daily smoke test's output stays in the journal.
-Uptime Kuma asks `1.1.1.1` for them each minute, and passes while any one ends
-in `.mx.cloudflare.net`, as Kuma judges an MX monitor by any record
+and no mailbox, since the daily smoke test's output stays in the journal. Uptime
+Kuma asks `1.1.1.1` for them every two minutes, and passes while any one ends in
+`.mx.cloudflare.net`, as Kuma judges an MX monitor by any record
 (server/monitor-types/dns.js at 2.5.13). A stray record beside Cloudflare's is
 the smoke test's alone to find.
 
@@ -405,9 +403,9 @@ Through Traefik each chain still judges a peer by its own `10.8.0.x` address.
 `validate.sh` walks both chains: a peer must reach AdGuard, Traefik and the
 public internet over TCP and UDP, and nothing else by TCP, UDP or ICMP. Nothing
 may open a connection into `wg0`, nor send on it from outside `${WG_SUBNET}`.
-The walk sends IPv4 alone, so it reads the IPv6 drop as written, in both chains
-and above every accept and jump. The rendered ruleset has also run in network
-namespaces (docs/records.md, under What a WireGuard peer reaches).
+IPv6 from `wg0`, in any conntrack state, must reach no accept in either chain.
+The rendered ruleset has also run in network namespaces (docs/records.md, under
+What a WireGuard peer reaches).
 
 **What a naive change would break.** An accept for `wg0` above the private drop,
 or `iifname "wg0" accept` back in `input`, hands every key the house, since the
@@ -532,11 +530,10 @@ four. `INIT_IPV4_CIDR` without its IPv6 pair is ignored and 10.8.0.0/24 kept.
 Dropping `DISABLE_IPV6`, or spelling it anything but `"true"`, gives every peer
 IPv6 and an ip6tables masquerade out of `${LAN_IF}`, which `wg0`'s internet
 accept admits in `table inet`, since it names no family while its private drop
-and source check are IPv4's alone. That is the IPv6 path that keeping IPv6 off
-end to end rules out (docs/gaps.md, item 2). `INSECURE: "true"` "to make the raw
-port work" strips `Secure` from the cookie the Traefik route uses. A floating
-`15` tag moves the software under the verification, and upstream's `latest` has
-pointed at v14.
+and source check are IPv4's alone. That is a path to be ruled out (IPv6 is off
+end to end). `INSECURE: "true"` "to make the raw port work" strips `Secure` from
+the cookie the Traefik route uses. A floating `15` tag moves the software under
+the verification, and upstream's `latest` has pointed at v14.
 
 Dropping the database read in front of the login makes every reload fail at the
 vpn step once TOTP is on, and it always is (wg-easy's admin account has its TOTP
@@ -668,10 +665,22 @@ calls iptables only to remove its per-client firewall's rules, and tolerates
 each failure. The hooks are emptied in the database with wg-easy stopped,
 because while they fail wg-easy exits before its API can change them.
 
+On a new volume the vpn step comes too late. The stack step before it waits for
+every unit, and gives up one that systemd has restarted five times. So it runs
+`wg-easy-config.sh --first-start` ahead of that wait: wg-easy starts once to
+make its database, and the hooks it seeded are emptied. The stack step after a
+restore does the same for a backup that held no database of wg-easy's, or one
+from before. It knows the seeded hooks by their text and leaves any other to the
+vpn step, so on a gateway whose hooks are empty it says nothing and stops
+nothing. Where wg-easy has made no database in three minutes, it says so and the
+wait goes on.
+
 **What a naive change would break.** Putting the seeded hooks back, or adding
 one in Admin > Hooks that runs iptables, stops wg-easy at its next start on the
 Pi, and `make smoke` fails hooks that are not empty. Turning on wg-easy's
-per-client firewall does the same, since it is built on iptables.
+per-client firewall does the same, since it is built on iptables. Leaving the
+seeded hooks to the vpn step stops a first install at its stack step, and again
+at each run from there.
 
 ### wg-easy's routing table is off (2026-12-22)
 
@@ -881,9 +890,10 @@ cut Authentik off from its own database, and `gw-logs` Traefik off from Dozzle.
 `gw-ddns` meets drops of its own first, which leave it public HTTPS and DNS
 alone (`${WG_HOST}`'s A record is kept by a DDNS client with a token of its
 own), and so does `gw-dozzle`, which leaves it the VMs on 7007 and 2375 (Dozzle
-is kept apart). The `oifname` accept also requires `ct status dnat` (Into the
-container bridges, `forward` admits only what was DNAT'd), and the check counts
-it only in that shape.
+is kept apart). `gw-dns` and `gw-security` meet theirs too (AdGuard, Unbound and
+CrowdSec reach no private address). The `oifname` accept also requires
+`ct status dnat` (Into the container bridges, `forward` admits only what was
+DNAT'd), and the check counts it only in that shape.
 
 **What a naive change would break.** A bridge's name is fixed at creation and
 Podman cannot rename one, so a network made under another name refuses to work
@@ -891,7 +901,9 @@ with this ruleset. `host-prep.sh` detects that and prints the recreate, rather
 than leave a ruleset that looks applied. A wildcard back reopens the hole
 silently, and the validate check is what makes that visible. `podman0`
 deliberately stays, since it is one named interface rather than a pattern, and
-an ad hoc `podman run` for troubleshooting lands there.
+an ad hoc `podman run` for troubleshooting lands there, as does each step of an
+image this Pi builds itself. No script puts a container on it: `backup.sh`,
+`restore.sh` and the rest that copy a volume run theirs with no network.
 
 ### AdGuard's 53 refuses every source outside the private ranges (2026-12-02)
 
@@ -949,26 +961,27 @@ could lock the sync out indefinitely.
 
 The Pi's `forward` chain therefore drops `tcp dport 22` to `${STANDBY_LAN_IP}`
 and to `${DNS_VIP}`, which is the standby's address while it holds it. It drops
-`tcp dport 3000` to `${STANDBY_LAN_IP}` from everything, `gw-dns` included, so a
+`tcp dport 3000` to `${STANDBY_LAN_IP}` from everything, the sync included, so a
 sync pointed back at plain HTTP stops at this Pi. It drops `tcp dport 3443` to
-`${STANDBY_LAN_IP}` unless `iifname` is `gw-dns`. All four sit in
-`standby_forward`, which `standby.nft` fills while failover is on and `forward`
-jumps to above the `wg0` rules and the bridge accepts, and `make validate`
-asserts each of them and its order.
+`${STANDBY_LAN_IP}` from all but the sync, which it knows by its source on
+`gw-dns`: the sync alone takes an address from `172.28.1.128/25`, the range
+Podman gives them out of there. AdGuard's and Unbound's are fixed below it, and
+a container without `NET_RAW` or `NET_ADMIN` sends from no other. All of it sits
+in `standby_forward`, which `standby.nft` fills while failover is on and
+`forward` jumps to above the `wg0` rules, the drops of every private address and
+the bridge accepts, and `make validate` asserts each of them and its order.
 
 At the standby, `${PI_LAN_IP}` on 22 then means the Pi host: an `ssh -J` hop, or
 a process in the host's network such as wg-easy. On 3443 it means the Pi host or
-a `gw_dns` container: the sync, `gw-adguardhome` or `gw-unbound`. That residual
-risk is accepted: a compromised Unbound or AdGuard on the Pi can lock the sync
-out with bad logins, or reach the wizard during a standby rebuild. Narrowing it
-needs the sync on a pinned `gw_dns` address, and so an `--ip-range` and a
-recreated network, and is not taken.
+the sync, so an Unbound or AdGuard taken over on the Pi can neither lock the
+sync out with bad logins nor reach the wizard during a standby rebuild.
 
 The reverse holds too. The Pi's `input` chain drops the standby's address to 22
 and 51821 above `trusted_admin`, and its `forward` chain drops it to everything
 Traefik publishes, TCP 80 and 443 and UDP 443, because `lan-only` would
-otherwise hand it wg-easy's login through `vpn.${DOMAIN}`. The standby's
-containers reach the internet alone.
+otherwise hand it wg-easy's login through `vpn.${DOMAIN}`. It drops it to every
+DMZ host as well (The VMs are dropped from the Pi's sshd and wg-easy's API). The
+standby's containers reach the internet alone.
 
 **What a naive change would break.** Moving those drops below the bridge accepts
 reads the same and admits every container masqueraded to the Pi. Dropping the
@@ -976,7 +989,8 @@ reads the same and admits every container masqueraded to the Pi. Dropping the
 the standby's own `ip daddr` test between every such container and its sshd. A
 rule on another LAN host that treats `${PI_LAN_IP}` as "the Pi" repeats the
 mistake. Pointing the standby's `ALERT_URL` at a service behind this Pi's
-Traefik loses every alert it sends.
+Traefik loses every alert it sends. Another range for `gw_dns` in `host-prep.sh`
+without `standby.nft` stops the sync, and `make validate` fails it.
 
 ### The router's management answers `${ADMIN_SUBNET}` alone (2026-10-03)
 
@@ -1002,8 +1016,8 @@ whose masquerade makes them the Pi.
 
 ### Containers never reach the router itself (2026-10-03)
 
-`forward` drops the `gw-*` bridges' traffic to `${ROUTER_IP}` and to
-`100.64.0.0/10`, beside the DMZ's.
+`forward` drops what the `gw-*` bridges and `podman0` send to `${ROUTER_IP}` and
+to `100.64.0.0/10`, beside the DMZ's.
 
 **Why.** No container has a reason to reach the router: their DNS goes to public
 resolvers, and their traffic only passes through it. The router's own
@@ -1028,34 +1042,76 @@ and notes a `*.ts.net` name, which it does not resolve. `HEARTBEAT_URL` is not
 refused, since only `heartbeat.sh` sends to it, from the host, which the drop
 does not cover.
 
-A container still reaches every other LAN host, arriving as `${PI_LAN_IP}`, and
-the Pi's own connection to the router, which `make smoke` makes, is untouched.
-`validate.sh` walks `forward` with every TCP and UDP port and ICMP from each
-bridge to `${ROUTER_IP}`, so it fails the rule's absence, its placement below
-the accepts and a rule narrowed to the ports someone thought of.
+A container on `gw_edge` still reaches every other LAN host, arriving as
+`${PI_LAN_IP}`, and the Pi's own connection to the router, which `make smoke`
+makes, is untouched. `validate.sh` walks `forward` with every TCP and UDP port
+and ICMP from each bridge and `podman0` to both, so it fails the rule's absence,
+its placement below the accepts and a rule narrowed to the ports someone thought
+of.
 
 **What a naive change would break.** Removing it leaves the router's web UI, and
 whatever its next advisory fixes, to any container on the Pi.
 
+### AdGuard, Unbound and CrowdSec reach no private address (2026-12-25)
+
+`forward` drops what `gw-dns` and `gw-security` send out `${LAN_IF}` or
+`${DMZ_IF}` to a private, shared or link-local address, above the bridges'
+accept. It drops the same from AdGuard's two addresses on `gw-edge`. The one way
+left is the sync's to the standby's 3443, which `standby_forward` grants first.
+
+**Why.** Unbound reads answers from any server on the internet, AdGuard those
+answers, every device's queries and the lists it fetches, and CrowdSec what
+Traefik is sent. The bridges' accept would let one of them, taken over, open any
+port on Proxmox, the VMs, the IoT and work networks and every DMZ host. It would
+arrive as `${PI_LAN_IP}`, which Proxmox's own firewall admits to its web UI and
+SSH, and each VM's but the Renovate VM's to every port. None of the three needs
+a private address. Unbound asks public servers, AdGuard asks Unbound on their
+own bridge and fetches public lists, and CrowdSec fetches its hub and the
+community blocklist.
+
+AdGuard is on `gw_edge` as well, where Traefik, Squid, Homepage and Uptime Kuma
+find it. It leaves by `gw_dns`, the first by name, but a process may bind its
+socket to the other interface with no capability, so its addresses are held to
+the same there. The rest of `gw_edge` keeps its way to the LAN, since Traefik,
+Homepage and Uptime Kuma ask the VMs and Proxmox. Traefik is on `gw_security` as
+well, for the LAPI, and leaves by `gw_edge`.
+
+`make validate` walks `forward` with every protocol from the two bridges, and
+from AdGuard's addresses on `gw-edge`, to every private address by either
+interface, and fails one that may get through. It fails a public address refused
+on 443 or 53 too, and the sync refused the standby. The rendered ruleset ran in
+network namespaces (docs/records.md, under The rendered firewall, walked in
+namespaces).
+
+**What a naive change would break.** An upstream, a list or a log target at home
+set in AdGuard or CrowdSec is never reached. AdGuard at other addresses, or one
+of the three on another network, leaves the drop behind, and `make validate`
+fails the first of these. A default route for Traefik by `gw_security` costs it
+every VM and DMZ host.
+
 ### The VMs are dropped from the Pi's sshd and wg-easy's API (2026-10-06)
 
-`input` drops `${VM_MEDIA_HOST}`, `${VM_APPS_HOST}` and `${VM_PERSONAL_HOST}` at
-TCP 22 and 51821, to every address of the Pi's, above the `trusted_admin`
-accepts.
+`input` drops every VM `.env` names, `VM_HOSTS` in the templates, at TCP 22 and
+51821, to every address of the Pi's, above the `trusted_admin` accepts.
+`forward` drops them on the way to the DMZ, above the accept by which the LAN
+administers it, and the standby with them, in `standby_forward`.
 
-**Why.** Each VM sits inside `trusted_admin` while it is the whole LAN, as
-the standby does, and runs what answers the internet. None administers
-anything. Each VM's Proxmox firewall, which its own repository prints,
-already keeps it from both ports, since it grants the VM nothing of the Pi's
-but DNS, 443 and 3128. That firewall is loaded by hand on another host,
-though, and a drop on the Pi holds the VM whether or not it was.
+**Why.** Each VM sits inside `trusted_admin` while it is the whole LAN, and
+inside `lan_nets` always, as the standby does, and runs what answers the
+internet. None administers anything, and no DMZ host serves one. Each VM's
+Proxmox firewall, which its own repository prints, already keeps it from the
+Pi's two ports and the DMZ, since it grants the VM nothing at home but the Pi's
+DNS, 443 and 3128. That firewall is loaded by hand on another host, though, and
+a drop on the Pi holds the VM whether or not it was.
 
 `make validate` walks `input` for each VM at each port to any address, with the
 whole LAN in the set as the switch cleared would load it. It fails a VM address
 that is not a dotted quad, since nft loads `192.168.0.022` as `192.168.0.18` and
 resolves a name. `dmz-setup.sh`, which runs no validate, refuses anything but a
 dotted quad. The check was planted with eight breakages, among them the drop
-below the accepts, 51821 left out and a VM left out, and each failed it.
+below the accepts, 51821 left out and a VM left out, and each failed it. It
+walks `forward` for each VM and the standby at every port of the DMZ, and fails
+the rest of the LAN refused there.
 
 **What a naive change would break.** Removing the drop, or moving it below the
 accepts, hands every VM sshd and wg-easy's login, which is root on this Pi's
@@ -1190,11 +1246,10 @@ console on the Pi, since no WireGuard peer reaches sshd whatever the set holds.
 
 `.env` never holds the set's LAN half. `scripts/trusted-admin.sh` derives
 `TRUSTED_ADMIN_LAN` from the switch for every script that renders `nftables`
-(`dmz-setup.sh`, `setup.sh`'s firewall step, `lan-inventory.sh` and
-`validate.sh`), so none renders a set `make validate` did not see. It is kept
-out of `lib.sh`, which is byte-identical with the standby's. `render.sh` fails a
-rendering without the value rather than blank the set, and `make validate` fails
-any other script that sets it.
+(`dmz-setup.sh`, `lan-inventory.sh` and `validate.sh`), so none renders a set
+`make validate` did not see. It is kept out of `lib.sh`, which is byte-identical
+with the standby's. `render.sh` fails a rendering without the value rather than
+blank the set, and `make validate` fails any other script that sets it.
 
 `dmz-setup.sh` refuses any value but 1, 0 or empty. Since `make dmz` runs no
 validate, it also refuses 1 with an `${ADMIN_SUBNET}` that is not a dotted quad,
@@ -1230,24 +1285,25 @@ standby, and clearing the switch then hands it sshd and wg-easy's API.
 
 ### IPv6 is off end to end (2026-10-03)
 
-No IPv6 ruleset is written but a drop of all IPv6 from `wg0`. The router offers
-the LAN none, and the Pi routes none.
+No IPv6 ruleset is written but a drop of all IPv6 from `wg0` and the DMZ. The
+router offers the LAN none, and the Pi routes none.
 
 **Why.** Nothing here filters or resolves IPv6. AdGuard publishes 53 on IPv4
 addresses, Unbound is `do-ip6: no` and the host bouncer's `ipv6` block is
 disabled. `gateway.nft`'s `inet` table sees IPv6 only through rules written for
 IPv4, among them the DMZ's `iifname "${DMZ_IF}" oifname "${LAN_IF}" accept` and
 the peers' `iifname "wg0" oifname "${LAN_IF}" accept`, which name no family.
-`input` and `forward` drop IPv6 from `wg0` ahead of every grant, since a peer's
-allowed IPs can be widened by hand to an IPv6 range that no rule here would
-judge. Turning it on means all of that at once.
+`input` and `forward` drop IPv6 from both ahead of every grant, since either can
+bring it by hand where no rule here would judge it: a peer's allowed IPs widened
+to an IPv6 range, or an address a DMZ host gives itself, once a tool or an
+operator turns the Pi's forwarding on. Turning it on means all of that at once.
 
 Keeping it off is a router setting that no file here renders (docs/05-router.md
-§1), and the Pi cannot see it (docs/gaps.md, item 2). `12-lan.network` sets
-`IPv6AcceptRA=no`, without which networkd solicits and acts on advertisements
-whatever the kernel's forwarding sysctl says, and networkd sets the kernel's own
-`accept_ra` to 0 on every link it manages. So from `dmz-setup.sh` on, the Pi
-takes no IPv6 address or route whatever the router offers.
+§1). `12-lan.network` sets `IPv6AcceptRA=no`, without which networkd solicits
+and acts on advertisements whatever the kernel's forwarding sysctl says, and
+networkd sets the kernel's own `accept_ra` to 0 on every link it manages. So
+from `dmz-setup.sh` on, the Pi takes no IPv6 address or route whatever the
+router offers.
 
 Its input chain drops the advertisements besides. It admits no ICMPv6, and
 conntrack leaves router advertisements and neighbour discovery untracked, so
@@ -1257,29 +1313,31 @@ the link before it loads the ruleset. What NetworkManager took from an
 advertisement before then, networkd removes as it takes the link over, unless it
 was advertised without expiry.
 
-The tripwire is therefore on a client: `client-check.sh` fails an IPv6 resolver
-beside the advertised one, and docs/05-router.md §1 gives the two commands that
-show a prefix. A counter on the dropped advertisements would read clean, since
-every load of the ruleset restarts it at zero. What the Pi can check, it does:
-`host-prep.sh` writes `net.ipv6.conf.all.forwarding=0`, and `make smoke` fails
-any other value, on which the kernel forwards. Nothing needs forwarding, since
-wg-easy runs with `DISABLE_IPV6` and no network here has IPv6 for netavark to
-forward.
+So the tripwire asks past both. `make smoke` sends one router solicitation
+through a packet socket, which sees the answer before the input chain does
+(`tools/router-adverts.py`), and fails on a router that offers a way out, a
+public prefix or a DNS server. The solicitation names no sender, so the router
+keeps nothing of it (RFC 4861 §6.2.6), and its answer is the advertisement every
+device gets from it anyway. A counter on the dropped advertisements would read
+clean, since every load of the ruleset restarts it at zero. `client-check.sh`
+fails an IPv6 resolver from a client. `host-prep.sh` writes
+`net.ipv6.conf.all.forwarding=0`, and `make smoke` fails any other value, on
+which the kernel forwards. Nothing needs forwarding, since wg-easy runs with
+`DISABLE_IPV6` and no network here has IPv6 for netavark to forward.
 
 **What a naive change would break.** IPv6 on at the router, or an ISP prefix
 reaching the LAN, gives every device a resolver AdGuard never sees and a path no
-rule here was written for, while everything at home keeps working. A Pi
-forwarding IPv6 would pass a DMZ host's IPv6 to the LAN through that family-less
-accept once it had somewhere to send it. Today it has no IPv6 route or neighbour
-on the LAN, since it ignores the advertisements and its input chain drops them
-and neighbour discovery besides. Removing `IPv6AcceptRA=no` and writing the
-first ICMPv6 accept would give it both.
+rule here was written for, while everything at home keeps working. Without the
+drop, a Pi that forwards IPv6 passes a DMZ host's to the LAN through that
+family-less accept, once `IPv6AcceptRA=no` is gone or an ICMPv6 accept gives it
+a route or a neighbour there. `make validate` sends IPv6 from both segments
+through both chains and fails any that may be admitted.
 
 Enabling IPv6 is a project of its own: IPv6 rules in `gateway.nft` and the drop
-of IPv6 from `wg0` out of it, ICMPv6 in its input chain, `IPv6AcceptRA=no` out
-of `12-lan.network`, the bouncer's `ipv6` block, `geo_input`'s drop of WireGuard
-over IPv6 while `GEO_ALLOW` is set and AdGuard and Unbound on IPv6. This section
-would be rewritten with them.
+of IPv6 from `wg0` and the DMZ out of it, ICMPv6 in its input chain,
+`IPv6AcceptRA=no` out of `12-lan.network`, the bouncer's `ipv6` block,
+`geo_input`'s drop of WireGuard over IPv6 while `GEO_ALLOW` is set and AdGuard
+and Unbound on IPv6. This section would be rewritten with them.
 
 ### Every service drops every capability and adds back what its start needs (2026-12-19)
 
@@ -1295,8 +1353,11 @@ every other capability gone, showed it needs:
 | `config-render` | `DAC_OVERRIDE` | writing into `config/rendered`, which the operator's checkout owns |
 | wg-easy | `NET_ADMIN` | `wg0`'s link, addresses and routes, in the host's namespace |
 
-The rest add none. `docker-socket-proxy` runs read-only with `/tmp` and `/run`
-on tmpfs.
+The rest add none.
+
+Every service also has a read-only root, with a tmpfs where it writes, but
+AdGuard Home, Unbound, CrowdSec, Squid, wg-easy and Authentik's server, worker
+and Postgres, which have not been run on one.
 
 **Why.** A root process with the engine's set reads and writes any file in its
 mounts whatever its mode, takes any file's ownership and becomes any user.
@@ -1324,6 +1385,12 @@ opens any file on a filesystem that one of the container's mounts comes from,
 outside that mount. That was 2014's Shocker escape, from a Docker whose default
 set held it.
 
+Traefik, Vector and `config-render` run as root, which owns every file of their
+images, so on a writable root whatever got into one could replace its program,
+its plugin or its script where it lay. Each writes only to its volumes, but for
+`config-render`'s script, which works in `/tmp` (docs/records.md, under
+Capabilities at each root start).
+
 Nothing on the gateway opens a raw socket: wg-easy's hooks run no iptables
 (wg-easy drops every capability but `NET_ADMIN`), Squid's pinger is off
 (`pinger_enable off`), AdGuard serves no DHCP and no health check pings.
@@ -1331,8 +1398,8 @@ Nothing on the gateway opens a raw socket: wg-easy's hooks run no iptables
 `validate.sh` holds each service to its row, in its table `HELD`. It fails a
 service that does not drop `ALL`, that adds a capability its row does not name
 or that lacks one its row names, and any service without `no-new-privileges` or
-that is privileged. The standby's holds its two services the same, at the
-gateway's sets.
+that is privileged. It fails a writable root on any service but the eight. The
+standby's holds its two services the same, at the gateway's sets.
 
 The Postgres servers that `pg-upgrade.sh` and the restore drill start beside
 the stack hold the same set. `pg_caps` in `scripts/pg-lib.sh` reads it from
@@ -1340,12 +1407,13 @@ the service's `cap_add`, as `pg_image` reads its image, so neither copy can
 hold more than the other.
 
 **What a naive change would break.** Re-adding a capability to quiet an error
-widens a container for good. A new release that needs one more fails at the
-step that needs it, with "Operation not permitted" or "Permission denied" in
-its log, which names it. Find it with a run of the new image with every other
-capability dropped, and add that alone, to the stack and to `HELD`. Swapping
-`DAC_OVERRIDE` for `DAC_READ_SEARCH`, which reads as the narrower, hands a
-container that way out.
+widens a container for good. A new release that needs one more fails at the step
+that needs it, with "Operation not permitted" or "Permission denied" in its log,
+which names it. Find it with a run of the new image with every other capability
+dropped, and add that alone, to the stack and to `HELD`. `config-render` without
+its tmpfs at `/tmp` renders nothing, so nothing that waits for it starts.
+Swapping `DAC_OVERRIDE` for `DAC_READ_SEARCH`, which reads as the narrower,
+hands a container that way out.
 
 ### Every service has a PID limit of 2048 (2026-11-16)
 
@@ -1440,7 +1508,7 @@ makes the whole LAN share one budget of 1000.
 
 ### Unbound is `klutchell/unbound` (2026-10-03)
 
-Unbound is `klutchell/unbound` at 1.26.2, not `mvance/unbound`.
+Unbound is `klutchell/unbound`, not `mvance/unbound`.
 
 **Why.** `mvance/unbound` published `linux/amd64` alone and its `-rpi` sibling
 only `arm/v7`. It has not been committed to since 2024. It could never have run
@@ -1476,8 +1544,8 @@ Returning to mvance restores an image that cannot run on arm64.
 
 ### Unbound tries a silent server again, and asks without 0x20 (2026-12-23)
 
-`unbound.conf`, here and in the standby's copy, sets `infra-keep-probing: yes`
-and `use-caps-for-id: no`.
+`unbound.conf`, here and in the standby's copy, sets `infra-keep-probing: yes`,
+`use-caps-for-id: no` and `harden-referral-path: no`.
 
 **Why.** While the WAN is down every nameserver goes silent, and Unbound's
 infrastructure cache doubles each one's timeout until it is marked down. A
@@ -1499,6 +1567,15 @@ and picked one of four addresses, ten names of ten failed with it on and
 resolved with it off. Source ports and query IDs stay random, and DNSSEC
 validates what a signed zone answers.
 
+It calls `harden-referral-path` experimental as well, off by default for the
+load it puts on others' servers. It looks up each nameserver met on the way, and
+its address, by itself. Behind a stand-in root and its zones, half the sites
+signed, twenty new names behind a CDN cost 425 questions upstream with it on and
+179 with it off, and ten names with four nameservers each 350 and 88. It
+stopped nothing: with the referral for a zone forged, or for its TLD, a signed
+name failed to validate either way, and an unsigned one gave the forged address
+either way.
+
 **What it costs.** A server that is truly down is probed again each time its
 backoff passes, two minutes at most, rather than left alone for fifteen. An
 unsigned zone's answers lose the few bits of guard against forgery that the
@@ -1506,7 +1583,9 @@ case of their letters added.
 
 **What a naive change would break.** Turning `use-caps-for-id` back on fails
 names whose authority does not echo case and varies its answers, now and then
-and per name, and `caps-exempt` lists only the ones already known. Removing
+and per name, and `caps-exempt` lists only the ones already known. Turning
+`harden-referral-path` on asks two to four times as much for each new name, most
+of all after the weekly reboot has emptied the cache. Removing
 `infra-keep-probing` brings back a quarter of an hour of SERVFAIL for new
 names after each outage, which the cache hides by answering the names already
 asked (Recursion is proved by a name no cache holds, below). The standby's
@@ -1574,10 +1653,13 @@ the second resolver unused.
 
 The cost is accepted: Cloudflare and Quad9 see the containers' infrastructure
 lookups (the hub, ACME and the plugin registry), as the host's last-resort line
-already allowed, and `LOG_REMOTE_URL` must be a public name or an address. A
-container keeps the resolver settings it was created with, so a change needs
-each restarted, which `make up` does for every one that started before the
-settings last changed.
+already allowed, and `LOG_REMOTE_URL` must be a public name or an address. They
+do not see the household's addresses. AdGuard sends a reverse lookup of a
+private address to its container's resolvers, one for each device it meets, so
+`adguard-setup.sh` holds `use_private_ptr_resolvers` off, and AdGuard answers
+NXDOMAIN itself, as they did. A container keeps the resolver settings it was
+created with, so a change needs each restarted, which `make up` does for every
+one that started before the settings last changed.
 
 ### AdGuard is configured through its API (2026-10-03)
 
@@ -1618,6 +1700,11 @@ bridge.
 AdGuard answers a login four ways, and the scripts name each: 302 before its
 wizard, 403 for a wrong name or password, 200 for the right ones and 429 once an
 address has failed five times, for `block_auth_min` (15 minutes by default).
+
+A script that asks more than a question or two signs in once, sends the session's
+cookie with each question and signs out, over one connection
+(`scripts/adguard.py`). AdGuard checks a password sent with a request against
+its bcrypt hash each time, and keeps a session nobody ends for 30 days.
 
 **What a naive change would break.** Going back to the public name ties every
 run on the Pi to Traefik and its certificate, and `make validate` fails a script
@@ -1685,7 +1772,7 @@ blocked topics follow `.env`).
 
 The standby sync is an enforcing sync, deliberately and in one direction. For
 the settings docs/07-standby.md §5 lists, the Pi's rewrites, rules, allowlists,
-clients and DNS settings replace the standby's every 15 minutes, and a rewrite
+clients and DNS settings replace the standby's within 15 minutes, and a rewrite
 or allowlist that exists only on the standby is deleted. The divergence guard
 keeps that from becoming a recurring mystery for what it compares: rewrites and
 their switch, custom rules, allowlists, the filtering switch and interval,
@@ -2160,10 +2247,16 @@ There are three probes. The first is AdGuard's own answer to
 limiter acts on UDP only. The second is `alive.gw-health`, a `local-data` record
 with a TTL of 0 asked of Unbound directly, which a cache can never serve,
 because dnsproxy never caches an answer carrying such a record while
-`cache_ttl_min` is 0, which `make smoke` asserts. The third is
-`NTPSynchronized`, because Unbound checks signature times against the clock,
-allowing a skew of 10% of the signature's lifetime, clamped to between one hour
-and one day.
+`cache_ttl_min` is 0, which `make smoke` asserts. The third is that NTP has set
+the clock, because Unbound checks signature times against it, allowing a skew of
+10% of the signature's lifetime, clamped to between one hour and one day. It
+goes by the file timesyncd leaves in `/run` at each adjustment, which stays
+until the reboot or timesyncd's restart. `NTPSynchronized` lapses 32,000 s after
+a node's last poll, once the kernel's `maxerror` reaches 16 s (systemd 257's
+`timedated.c`), so it answers only where that file is gone. Asked alone, it
+would let an outage of nine hours move the VIP and back, as the two nodes poll
+up to 34 minutes apart. It also started a `timedatectl` every 10 s and kept
+`systemd-timedated` running for it.
 
 A public-name probe was rejected: each node's cache expires the answer at a
 different moment, so a WAN outage would move the VIP to the lean-list standby
@@ -2201,25 +2294,6 @@ turns "no healthy standby" into "no DNS". A flag that survived restarts would
 leave the Pi demoted indefinitely after one interrupted piece of work. Splitting
 the wrappers into one shell per step loses the reclaim when the work is
 interrupted.
-
-### keepalived's config test runs in a PID namespace of its own (2026-10-03)
-
-`failover-setup.sh` runs `keepalived -t` under `unshare --pid --fork`.
-
-**Why.** keepalived before 2.2.8 kills its own `--config-test` with SIGTERM
-whenever a script runs as a `script_user` other than root, because
-`check_script_secure` compares `getppid` with `main_pid`, which the test never
-sets. It exits 143 having printed nothing, and the install would report
-"keepalived rejected the rendered configuration" with no detail. With its parent
-outside the namespace, `getppid` is 0, which matches, and the whole test runs.
-The floor is 2.3.3, which is fixed, so the namespace guards a host held below it
-and costs nothing at the floor. Under both, the template passes, and an unknown
-keyword, an unknown `unicast_peer` option and a missing script each still fail
-with exit 5.
-
-**What a naive change would break.** Calling `keepalived -t` directly fails
-every install on a keepalived older than 2.2.8. Treating exit 143 as a pass
-would pass a configuration the test never finished reading.
 
 ### Rejected: the standby on the Proxmox host (2026-10-03)
 
@@ -2272,8 +2346,8 @@ standby, `resolv.conf` would also end up pointing wherever the last lease said.
 
 ### The standby's AdGuard is pushed from the Pi (2026-10-03)
 
-adguardhome-sync v0.10.2 pushes it, run as a profiled oneshot behind a wrapper
-that decides success, with `API_PORT "0"` and global feature switches.
+adguardhome-sync pushes it, run as a profiled oneshot behind a wrapper that
+decides success, with `API_PORT "0"` and global feature switches.
 
 **Why.** A push needs the standby's account on the Pi. A pull would need the
 Pi's admin account on the Zero, a lesser box running the same parsers that face
@@ -2297,6 +2371,15 @@ as freshly rebuilt and pushed. It then judges the tool's log, and reads both
 AdGuards back, section by section. `make validate` proves the log verdict
 against canned logs.
 
+It starts the tool only when there may be something to push. It first reads, of
+each side, all that the tool reads to decide what it writes. It pushes when
+either side is not as the last push that passed left it, when `.env`,
+`stacks/dns.yaml` or the script itself has changed since, with `FORCE=1`, and
+once a day whatever it finds. It compares the two and asks the standby for a
+name every 15 minutes all the same. A push costs each AdGuard over ten times the
+processor time of those reads, because the tool sends its password with each of
+its 26 requests and AdGuard hashes it afresh every time.
+
 The switches are set globally, as a literal `"false"`. Any `REPLICA1_FEATURES_*`
 variable, even an empty one, turns every feature back on for that replica, and
 an empty value means on. Every interpolation is `${VAR:-}`, because a `:?` in a
@@ -2313,7 +2396,10 @@ switches leave it, its blocklists, query log and statistics, as
 docs/07-standby.md §5 tables.
 
 **What a naive change would break.** Trusting the container's exit status gives
-a unit that succeeds while the standby drifts. A switch per replica, or
+a unit that succeeds while the standby drifts. Holding the push back while the
+compared sections alone are unchanged would never push a change to a client's
+own settings, safe browsing or the services' schedule, and would keep one made
+on the standby. A switch per replica, or
 `FEATURES_*: ${VAR:-}`, pushes the Pi's 2.3 million blocklist rules onto 512 MB.
 A pull would put the Pi's admin password on the Zero.
 
@@ -2345,8 +2431,8 @@ only CA, and refuse an `http://` URL. An unset `STANDBY_ADGUARD_CERT` mounts
 `command` or `entrypoint`, because the image's CMD reads
 `/config/adguardhome-sync.yaml` when it exists, and that file or
 `--replica-insecure-skip-verify` switches verification off. It fails any mount
-but the certificate's, whether another volume, `volumes_from`, `configs` or
-`secrets`.
+but the certificate's and the passwords', whether another volume,
+`volumes_from`, `configs` or `secrets`.
 
 With the sync configured, it fails a `STANDBY_ADGUARD_CERT` that is unset,
 relative, unreadable or not readable by all, since the tool reads it as the
@@ -2369,12 +2455,10 @@ places, `make validate`, this Pi's `standby_forward` and the standby's
 
 The password opens only the standby's AdGuard. `make validate` and every sync
 refuse it if it equals `ADGUARD_PASSWORD`, because the standby holds it and the
-Pi's own password never leaves the Pi. On the Pi, both passwords are exposed
-while each sync runs. They sit in `gw-adguardhome-sync`'s environment as plain
-text, readable through container inspect, which the socket proxies serve
-Traefik, Dozzle and Vector, the class `PG_PASS` and `WG_ADMIN_PASSWORD` are in.
-Reading them from files instead would put both on the Pi's disk behind mounts
-`make validate` refuses, a decision of its own.
+Pi's own password never leaves the Pi. Both reach the sync's container as files
+(Secrets reach their containers as files, below). `standby-sync.sh` writes them
+from `.env` at each run, so a password changed there is the one the next push
+sends, reloaded or not.
 
 The password's blast radius is the resolver the LAN uses during a takeover. A
 change made with it to a section the divergence guard compares, or to the
@@ -2425,8 +2509,8 @@ The Zero checks out `standby/` alone, and parity is checked from here.
 or its scripts. Everything the two must agree on is compared by this directory's
 `validate.sh`, against `standby/` beside it (`STANDBY_REPO` overrides). It
 compares the AdGuard and Unbound pins and, byte for byte, `gateway.conf` against
-`unbound.conf` and `dns-health.sh`. Then it compares `lib.sh`, and `render.sh`
-apart from `VARS` and `is_secret`.
+`unbound.conf`, and the two `dns-health.sh`, `lib.sh` and `render.sh`, the last
+a link on each to `tools/render-pi.sh`.
 
 It compares keepalived's `vrrp_version`, VRID, `advert_int`, VIP block and
 scripts, and the priority order docs/07-standby.md §3 sets out: each instance's
@@ -2615,23 +2699,28 @@ so" restores a dependency the identity provider cannot see.
 
 ### Secrets reach their containers as files (2026-11-06)
 
-Authentik's secret key, database password and mail token, and the ACME token,
-reach their containers as files, never through their environment.
-`scripts/secret-files.sh`
-writes each from `.env` under `/etc/selfhost-gateway/secrets/<consumer>/`, owned
-by root and readable by that container's group alone: 1000 for Authentik, 70 for
-its Postgres and root for Traefik. The host step runs it, and so does everything
-else that starts one of the four, `make up` among them. Each consumer binds its
+Authentik's secret key, database password and mail token, the ACME token, ntfy's
+two passwords, the DDNS updater's token and the standby sync's two AdGuard
+passwords reach their containers as files, never through their environment.
+`scripts/secret-files.sh` writes each from `.env` under
+`/etc/selfhost-gateway/secrets/<consumer>/`, owned by root and readable by that
+container's group alone: 1000 for Authentik, 70 for its Postgres, root for
+Traefik, and for ntfy, the updater and the sync 2586, 2587 and 2588, which
+nothing else uses. The host step runs it, and so does everything else that
+starts one of them, `make up` and each sync among them. Each consumer binds its
 directory read-only at `/run/secrets` and reads it through its own setting:
-Authentik's `file://`, `POSTGRES_PASSWORD_FILE` and lego's
-`CF_DNS_API_TOKEN_FILE`. Authentik reads its mail token again for each message
-it sends (stages/email/models.py at 2026.11.1), so a new one needs no restart.
+Authentik's `file://`, `POSTGRES_PASSWORD_FILE`, lego's `CF_DNS_API_TOKEN_FILE`,
+ntfy's start script, the updater's `CLOUDFLARE_API_TOKEN_FILE` and the sync's
+`ORIGIN_PASSWORD_FILE` and `REPLICA1_PASSWORD_FILE`. Authentik reads its mail
+token again for each message it sends (stages/email/models.py at 2026.11.1), so
+a new one needs no restart.
 
 **Why.** Container inspect returns a container's environment to whatever reads
-Podman's socket through a proxy that allows it, Traefik's provider, Vector and
-Dozzle here. Traefik, which faces the internet, could otherwise read the key
-every Authentik session is signed with. A directory, not a file, is bound, since
-a rename leaves a file bind on the old inode.
+Podman's socket through a proxy that allows it, Vector and Dozzle here. Either
+could otherwise read the key every Authentik session is signed with, the token
+that edits `${WG_HOST}`'s zone and the password of the AdGuard that answers
+every name in the house. A directory, not a file, is bound, since a rename
+leaves a file bind on the old inode.
 
 `make validate` fails an environment that carries any of them, and
 `make smoke` a running container that does. The stacks expand a `$` in `.env`,
@@ -2645,9 +2734,19 @@ Postgres keeps the password its role was made with.
 reaches every socket reader through inspect. A bound file rather than its
 directory leaves the container the old value after a rotation. Leaving the
 writing to the host step alone means `make up` after a pull creates none of the
-four, and starts Authentik and Traefik on a value `.env` no longer holds. The
-other secrets stay in environments because their applications read them nowhere
-else (docs/secrets.md).
+directories, and starts Authentik and Traefik on a value `.env` no longer holds.
+A group shared with another service, or `nogroup`, which apt's downloads run as,
+lets that read the files too.
+
+The other secrets stay in environments because their applications read them
+nowhere else (docs/secrets.md), but for each client's secret and each
+provider's, which Authentik's blueprints could read from files. An empty file
+would leave a client with an empty secret, and Authentik then takes a token
+request that carries none, where an empty variable stops the stack and the
+apply. The server, which every browser reaches, shares the worker's directory
+and is never given them, so they would need one of the worker's own. None opens
+anything alone: a client trades only a code Authentik sent to its own address,
+and a provider's secret only a code sent to Authentik.
 
 ### `akadmin` comes from the bootstrap password, and is deactivated, never deleted (2026-10-03)
 
@@ -2680,11 +2779,15 @@ Its user entry is `state: created`, so an account still named `akadmin` is left
 alone whatever it holds. Deactivated, it signs nobody in and keeps the name
 taken. The converge and `--check` name any active account that can sign in as a
 superuser and is not in `gateway-admins`, which is what a remade `akadmin` is
-and nothing here makes. `--check` also names one with no device, which an
-install leaves until its first sign-in. `validate.sh` fails a blueprint here
-that applies the bootstrap or the events blueprint, by name or by path, or an
-instance it names any other way. The password and the Jellyfin secret are in the
-worker's environment alone, since the server applies no blueprint.
+and nothing here makes. Both also name one with no device, which an install
+leaves until its first sign-in, and anyone with none in `gateway-admins`,
+`jellyfin-admins` or `personal`: whoever has that account's password would enrol
+the first. A role made in Authentik is named with whoever holds it, since one
+that may reset a password or read every token makes a member an administrator no
+group shows. `validate.sh` fails a blueprint here that applies the bootstrap or
+the events blueprint, by name or by path, or an instance it names any other way.
+The password and the Jellyfin secret are in the worker's environment alone,
+since the server applies no blueprint.
 
 **What a naive change would break.** Generating the value into an existing
 install's `.env` records a password `akadmin` never had, which is harmless while
@@ -2704,16 +2807,16 @@ the terminal that ran it, and puts a random value that opens nothing in
 **Why.** The bootstrap password is `akadmin`'s first, and Authentik never reads
 it again while the account exists. Until it changes, a superuser's password sits
 in `.env`, in every copy of `.env` and in the worker's environment, which
-container inspect shows through the socket proxies, the class `PG_PASS` is in.
-Changed in the interface, it left that copy working until someone also edited
-`.env`, which nothing checked. The command does both at once, through
-`ak shell` in the worker. 2026.11.1 keeps each password in a `PasswordDevice`
-and `User.set_password` raises, so it calls `PasswordDevice.set_password`. The
-password reaches the worker through `podman exec`'s environment, never an
-argument, and is printed only to a terminal, so no redirect or log keeps it.
-`.env` is written only after Authentik has taken the password and confirmed
-that it opens `akadmin`, so a failure leaves `.env` as it was. The old value in
-the worker's environment opens nothing either, until a reload replaces it.
+container inspect shows through the socket proxies. Changed in the interface, it
+left that copy working until someone also edited `.env`, which nothing checked.
+The command does both at once, through `ak shell` in the worker. 2026.11.1 keeps
+each password in a `PasswordDevice` and `User.set_password` raises, so it calls
+`PasswordDevice.set_password`. The password reaches the worker through
+`podman exec`'s environment, never an argument, and is printed only to a
+terminal, so no redirect or log keeps it. `.env` is written only after Authentik
+has taken the password and confirmed that it opens `akadmin`, so a failure
+leaves `.env` as it was. The old value in the worker's environment opens nothing
+either, until a reload replaces it.
 
 A lock Authentik put on the password after failed sign-ins is lifted in the
 same transaction, and the same event is recorded as the API's unlock records.
@@ -2816,11 +2919,11 @@ and runs in the live worker.
 **Why.** Each save of a provider an outpost serves rebuilds that outpost's
 permissions for every provider, and queues the worker another rebuild. Applying
 `access.yaml` with `ak apply_blueprint` took 9½ minutes and then died of a
-deadlock against those queued rebuilds. Detached, the file applies in about a
-minute and the three together in under two. The outpost is never seen empty,
-because `access.yaml` reattaches the providers before the commit. Stopping the
-worker instead avoided the deadlock but lost applies it had queued on a first
-start.
+deadlock against those queued rebuilds. Detached, the file applied in about a
+minute, and the three blueprints there then were in under two together. The
+outpost is never seen empty, because `access.yaml` reattaches the providers
+before the commit. Stopping the worker instead avoided the deadlock but lost
+applies it had queued on a first start.
 
 A deadlock still comes when the worker is busy with the same sections, after its
 file watcher acts on an edit or right after a first start. It is an
@@ -2828,7 +2931,8 @@ file watcher acts on an edit or right after a first start. It is an
 is tried twice more, a minute apart. Each apply is bounded at `APPLY_TIMEOUT`,
 an hour, inside the worker and out, and a paused Postgres ended one in seconds
 past its bound. An `access.yaml` apply took about two and a half minutes on an
-x86 host, and the three 27 minutes on a Pi's first install.
+x86 host, and the three blueprints there then were 27 minutes on a Pi's first
+install.
 
 **What a naive change would break.** Replacing the script's apply with
 `ak apply_blueprint` brings back both the minutes and the deadlock. An unbounded
@@ -2836,7 +2940,7 @@ apply holds the authentik step for ever against a database that stops answering.
 
 ### The `authentik` step waits on progress, not a clock (2026-10-03)
 
-**Why.** A first start runs some 780 migrations, which take minutes on an x86
+**Why.** A first start runs some 800 migrations, which take minutes on an x86
 host and around ten on a Pi 4, so a fixed timeout is too short there and far too
 long for a crash. The step reads the migration count and Authentik's own state
 every ten seconds and reports each minute. It stops, with the log lines that say
@@ -3088,20 +3192,21 @@ has no login of its own. So does giving a household group a parent under
 
 ### `personal` gates the couple's applications and clients (2026-10-09)
 
-`personal` gates every `chain-personal` application and the personal VM's five
-OpenID clients. It is given by hand, never by an invitation, and no
+`personal` gates every `chain-personal` application and each of the personal
+VM's OpenID clients. It is given by hand, never by an invitation, and no
 administrator is in it unless added by hand, as each partner is.
 
-**Why.** The couple's budget, investments, subscriptions, bookmarks and contacts
-are theirs, not the household's. An invitation lands in `jellyfin-users` unless
-it names other groups marked for invitations, so a group of their own is the
-only binding that keeps an invited member out. Unbound, or bound to
-`jellyfin-users`, every invitee passes. An invitation that granted it would open
-the finances to whoever held a leaked or forwarded link, and the couple are two
-accounts that rarely change. Each partner joins by invitation like anyone, then
-is added under Directory, Groups, `personal`. Administering the network is no
-reason to read the budget, so neither `akadmin` nor `gateway-admins` is in it,
-and an administrator who is one of the couple is added like the other partner.
+**Why.** The couple's budget, investments, subscriptions, bookmarks, contacts
+and where they have been are theirs, not the household's. An invitation lands in
+`jellyfin-users` unless it names other groups marked for invitations, so a group
+of their own is the only binding that keeps an invited member out. Unbound, or
+bound to `jellyfin-users`, every invitee passes. An invitation that granted it
+would open the finances to whoever held a leaked or forwarded link, and the
+couple are two accounts that rarely change. Each partner joins by invitation
+like anyone, then is added under Directory, Groups, `personal`. Administering
+the network is no reason to read the budget, so neither `akadmin` nor
+`gateway-admins` is in it, and an administrator who is one of the couple is
+added like the other partner.
 
 The blueprint declares the group with no users, so an apply never changes who is
 in it, and with no parents. It sits under no group and holds none, because a
@@ -3214,7 +3319,17 @@ which Apple never gives Authentik, and needs no password. The second factor is
 asked of a provider's sign-in as of any other, so a stolen Apple, Google or
 GitHub account is not enough. `make validate` refuses a provider with some
 values set and not all, which Authentik would leave off without a word, and
-holds each to its provider's form, Apple's key to P-256.
+holds each to its provider's form, Apple's key to P-256. It refuses a
+`household-source-authentication` with no second factor ahead of the session, or
+one that opens without a provider's sign-in, and `make smoke` compares that flow
+in Authentik with `sources.yaml`, whether or not a provider is on.
+
+Authentik links a new account to its provider after the flow's last stage, which
+someone who closes the page at the second factor never reaches. Their account
+then opened by no provider, password or recovery link, and held a username no
+other invitation could take. So the enrolment links it as soon as it is written,
+in the policy of the stage that turns away an account not written. Their next
+sign-in by the provider asks for the second factor.
 
 **What a naive change would break.** Matching by e-mail address, or a provider's
 own enrolment flow, admits whoever holds a member's address at the provider, or
@@ -3299,7 +3414,9 @@ lets through two names that Python and .NET fold differently.
 A deny stage first in the sign-in flow, `gateway-sign-in-turned-away`, is gated
 by the reputation policy `gateway-sign-in-reputation` on the address alone, and
 judged as each device reaches it. A failure is kept an hour
-(`AUTHENTIK_REPUTATION__EXPIRY` 3600).
+(`AUTHENTIK_REPUTATION__EXPIRY` 3600), and a name's score at one address stays
+between -1000 and 0 (`reputation_lower_limit` and `reputation_upper_limit`, set
+by `authentik-blueprints.sh`).
 
 **Why.** Authentik's hardening guide offers the policy bound to a CAPTCHA or,
 negated, to the flow. A stage rather than the flow's own binding lets the page
@@ -3311,10 +3428,20 @@ not yet signed in, so the stage is judged on reaching it. An hour, where
 Authentik keeps a day, makes a member's own mistyping cost little. A name that
 matches no one scores twice, at the name and at the password.
 
+Authentik's own limits are -5 and +5, and each undid this. The password stage
+ends a sign-in once the name's score has fallen five since that sign-in began,
+so a score already at -5 let one sign-in guess without end. A good sign-in
+scored 1 more each time, for failures under another name to use up. A script
+that opens many password pages before its first failure still has one password
+judged on each, which the second factor and the refusal of breached passwords
+answer.
+
 **What a naive change would break.** A CAPTCHA would put Google's or
 Cloudflare's script on the page and send them every visitor. Judged in the plan,
 the stage would turn away every device or none. Scored by name as well, one
-guesser could lock a member out everywhere. Traefik moved without
+guesser could lock a member out everywhere. The policy bound to the password
+stage or the second factor's instead would open what it guards: Authentik skips
+a stage whose policy fails. Traefik moved without
 `AUTHENTIK_LISTEN__TRUSTED_PROXY_CIDRS` following makes every device one address
 (Authentik trusts `X-Forwarded-For` from loopback and Traefik alone).
 
@@ -3359,11 +3486,13 @@ configuration warnings and expressions that raised.
 Upstream's own rules for the rest name their group by `group`, which Authentik
 renamed `destination_group`, so they tell no one. The transport is its own,
 since the blueprint that makes upstream's applies Authentik's bootstrap
-blueprint first. Nothing is mailed: there is no mail server here, and
-`ALERT_URL`'s service should not hold members' names and addresses.
+blueprint first. Nothing is mailed: Cloudflare's relay is there for password
+resets alone, and neither it nor `ALERT_URL`'s service should hold members'
+names and addresses.
 
-**What a naive change would break.** Upstream's rules alone tell nobody. Mail
-would need a server and an account the household has not chosen.
+**What a naive change would break.** Upstream's rules alone tell nobody. Mailed,
+each would hand a member's name and address to the relay and to every
+administrator's mailbox.
 
 ### Impersonation is off (2026-12-03)
 
@@ -3396,8 +3525,10 @@ avatar from Gravatar, or any other host, would need `img-src` widened past
 ### What runs code inside Authentik is changed on disk alone (2026-12-03)
 
 Traefik's `authentik-refused` answers 418 to every write to the API for
-expression policies, property mappings, prompts, blueprints and CAPTCHA stages,
-in any case, and with an encoded slash wherever a slash can stand.
+expression policies, property mappings, permission checks, prompts, blueprints,
+CAPTCHA stages and redirect stages, in any case, and with an encoded slash
+wherever a slash can stand. `authentik-blueprints.sh` holds the flag
+`rbac_custom_permissions` off and the footer's links to none.
 
 **Why.** The guide advises restricting configuration changes. The gateway's own
 are all in blueprints, which the worker applies from disk through `ak shell`,
@@ -3406,9 +3537,21 @@ Django to decode, so a pattern of plain slashes would let
 `/api/v3/policies%2Fexpression/` through. Reads stay, for the admin interface's
 lists.
 
+The guide names neither permission checks, new in 2026.11, nor redirect stages.
+A permission check is Python the server runs, with its secret key, database
+password and mail token in reach, once the flag is on, for each request to the
+part of the API it is bound to (`authentik/rbac/evaluator.py`). A redirect stage
+hands the browser its target unchecked, `javascript:` included, so one first in
+the sign-in flow runs a script for everyone who opens the page
+(`authentik/stages/redirect/models.py`). A footer link does it for whoever
+follows it. The flag and the links are settings, whose one form holds others an
+administrator may want, so its writes pass, and the script and `make smoke` hold
+the two instead.
+
 **What a naive change would break.** The admin interface's forms for these fail,
 and so do its Apply and Import for blueprints. An emergency change goes through
-`ak shell` on the Pi.
+`ak shell` on the Pi. A release that stores another kind of code is not covered
+until the pattern names it.
 
 ### Authentik trusts `X-Forwarded-For` from loopback and Traefik alone (2026-12-03)
 
@@ -3643,24 +3786,30 @@ reloaded.
 **What a naive change would break.** Lengthening it widens the replay of a
 stolen cookie for every app it is lengthened for.
 
-### No route is carved out of forward auth for a client that is not a browser (2026-11-30)
+### One route alone is carved out of forward auth for a client that is not a browser (2026-12-25)
 
-None for linkding's extension and phone apps, Wallos's iCal feed, Actual's
-desktop app, Ghostfolio's API, Nametag's and openNutrition's phone apps or
-SearXNG's OpenSearch description and suggestions. openNutrition's two routes
+A phone's, to Dawarich (A phone reaches Dawarich by its key, on a list of
+paths). None for linkding's extension and phone apps, Wallos's iCal feed,
+Actual's desktop app, Ghostfolio's API, Nametag's and openNutrition's phone apps
+or SearXNG's OpenSearch description and suggestions. openNutrition's two routes
 for openGym's web app are a browser's, and stand on their own (openNutrition's
 routes for openGym's web app skip forward auth).
 
 **Why.** A carve-out is a router on the same host for some paths on a chain
 without forward auth, so each exempted prefix is trusted to the application and
 drifts with its releases, as No path of the media APIs is exempted from forward
-auth says. What it buys is convenience on a phone or in an address bar. A
-top-level navigation still works, linkding's bookmarklet among them, SearXNG is
-added by hand as `https://search.${DOMAIN}/search?q=%s`, and the household job
-reaches Actual on the VM.
+auth says. For all but Dawarich, what it buys is convenience on a phone or in an
+address bar. A top-level navigation still works, linkding's bookmarklet among
+them, SearXNG is added by hand as `https://search.${DOMAIN}/search?q=%s`, and
+the household job reaches Actual on the VM. A tracker has no such way round: it
+posts from a pocket, and sent to a sign-in it records nothing.
 
 **What a naive change would break.** A carve-out hands its paths to whatever the
-app answers there, to the whole LAN with no session, release after release.
+app answers there, to the whole LAN with no session, release after release. A
+second app given one because Dawarich has it needs what Dawarich's rests on: no
+use at all without it, a credential of its own on every request, a list of exact
+paths that `make validate` holds and a refusal of everything else that carries
+the credential.
 
 ### `chain-admin` uses `admin-only`, narrower than `chain-internal`'s (2026-10-03)
 
@@ -3740,10 +3889,10 @@ down is the house.
 
 ### The VMs are refused the recovery tools (2026-10-06)
 
-`recovery-refused` answers every request `${VM_MEDIA_HOST}`, `${VM_APPS_HOST}`
-or `${VM_PERSONAL_HOST}` sends to `traefik.`, `dns.` or `vpn.${DOMAIN}` with
-Traefik's own 418, on `noop@internal` at priority 500, above the tools' routers
-and below the outpost's 1000.
+`recovery-refused` answers every request a VM that `.env` names in a `VM_*_HOST`
+sends to `traefik.`, `dns.` or `vpn.${DOMAIN}` with Traefik's own 418, on
+`noop@internal` at priority 500, above the tools' routers and below the
+outpost's 1000.
 
 **Why.** `home-only` admits the VMs, which are on the LAN, and they run what
 answers the internet, the media VM's download clients above all. None needs a
@@ -3825,44 +3974,58 @@ group, they leave out every member `make invite` adds.
 ### The couple's apps are on `chain-personal` (2026-10-09)
 
 `chain-personal` is a chain of its own with `chain-household`'s composition,
-rather than `chain-household` with bindings.
+rather than `chain-household` with bindings. Dawarich's pages are on
+`chain-personal-map`, `chain-personal`'s with a policy behind it, held the same
+way (Dawarich, and what its pages may ask of others).
 
 **Why.** The two chains admit the same range in the same way, and only the
 binding to `personal` sets the couple's apps apart (§4). A distinct name is what
 lets `validate.sh` hold every route on it to that binding, and every route to
-`${VM_PERSONAL_HOST}` to it or `chain-admin` (invariant 14), as invariant 12
-does for `chain-admin`. On `chain-household`, a personal app that had lost its
-binding would read exactly like Homarr's, unbound by design. `validate.sh` holds
-the two compositions equal, so a fix to one cannot leave the other judged under
-a range or a limit it was never meant to have. Each was planted, a rate limit
-added, forward auth removed, an application unbound or bound to another group
-and a router moved, and each failed it.
+`${VM_PERSONAL_HOST}` to it or `chain-admin`, but the three on `chain-internal`
+that invariant 14 names, as invariant 12 does for `chain-admin`. On
+`chain-household`, a personal app that had lost its binding would read exactly
+like Homarr's, unbound by design. `validate.sh` holds the two compositions
+equal, so a fix to one cannot leave the other judged under a range or a limit it
+was never meant to have. Each was planted, a rate limit added, forward auth
+removed, an application unbound or bound to another group and a router moved,
+and each failed it.
 
 **What a naive change would break.** On `chain-household`, the couple's routes
 stay safe only while every binding survives every edit, with nothing to fail the
 one that does not. A narrower range on `chain-personal`, `admin-only` say,
 refuses the couple from their own phones.
 
-### `security-headers` empties `CF-Connecting-IP` (2026-12-08)
+### `security-headers` empties `CF-Connecting-IP` and `Forwarded` (2026-12-25)
 
 `security-headers`, and so `security-headers-sameorigin`, sets
-`CF-Connecting-IP` to an empty value on every request, which Traefik takes as
-removing it.
+`CF-Connecting-IP` and `Forwarded` to an empty value on every request, which
+Traefik takes as removing them.
 
 **Why.** Traefik replaces `X-Forwarded-For` and `X-Real-Ip` with the address it
 was reached from, since no entry point trusts another's, but passes any other
-header as sent. openNutrition, behind `TRUST_PROXY`, reads `CF-Connecting-IP`
-before either (`clientIp` in `src/server/http.ts` at 0.3.2), so a caller naming
-a new address each time passed its throttles on sign-in, sign-up and the
-pairing code. No Cloudflare stands in front of this gateway, so no request
-carries the header honestly. Through Traefik v3.8.1, with the header emptied,
-ten wrong pairing codes answered 401 and the eleventh 429, and without it twelve
-with new values each answered 401 (docs/records.md). `make validate` fails a
-`security-headers` that keeps it, or a chain of openNutrition's without it.
+header as sent. No Cloudflare stands in front of this gateway, and nothing here
+sends `Forwarded`, RFC 7239's one header for what the `X-Forwarded-` ones say,
+so no request carries either honestly.
 
-**What a naive change would break.** Without it anyone on the LAN or the tunnel
-guesses pairing codes without limit, and whoever passes forward auth
-openNutrition's passwords.
+- openNutrition, behind `TRUST_PROXY`, reads `CF-Connecting-IP` before either of
+  Traefik's (`clientIp` in `src/server/http.ts` at 0.3.2), so a caller naming a
+  new address each time passed its throttles on sign-in, sign-up and the pairing
+  code. Through Traefik v3.8.1, with the header emptied, ten wrong pairing codes
+  answered 401 and the eleventh 429, and without it twelve with new values each
+  answered 401 (docs/records.md).
+- Rack, under Dawarich, reads `Forwarded` before Traefik's (`forwarded_priority`
+  in `lib/rack/request.rb` at 3.2.9), and takes the client's address, the host
+  and the scheme from it. Dawarich counts its limits by that address.
+
+Every chain carries one of the two middlewares, so no app here is told either
+header. `make validate` fails a `security-headers` that keeps one, or a chain
+without it.
+
+**What a naive change would break.** Without `CF-Connecting-IP` emptied, anyone
+on the LAN or the tunnel guesses openNutrition's pairing codes without limit,
+and whoever passes forward auth its passwords. Without `Forwarded` emptied, a
+caller names a new address at each try and passes Dawarich's limits on
+sign-ins, codes and the phrases that guard what a partner shared.
 
 ### IT-Tools is framed by its own origin (2026-11-30)
 
@@ -3926,6 +4089,29 @@ sign-in stops on the plugin's page. `make validate` fails Jellyfin on any chain
 but this one, the chain unless it is `chain-internal`'s with the variant in its
 place, and any router on it but `jellyfin`. The media VM's `make smoke` fails a
 gateway that refuses the frame.
+
+### Jellyfin's first run is refused at the gateway (2026-12-25)
+
+`jellyfin-refused`, on Traefik's `noop@internal` and `chain-internal` at
+priority 500, answers 418 at `media.${DOMAIN}` to `/Startup` and everything
+under it, in any case.
+
+**Why.** Until its wizard is complete, Jellyfin's startup API gives the
+administrator's name and password to whoever sets them first
+(`StartupController.cs` at v12.4). The media VM's `jellyfin` step completes the
+wizard on the VM's own port, seconds after the install starts Jellyfin. But a
+Jellyfin whose configuration is lost later starts at its wizard again, and until
+that step runs, the first phone or television to ask would choose the account
+Seerr, Homarr and the plugins trust. No page here needs the wizard, as none
+needs Aurral's onboarding or Audiobookshelf's `/init`.
+
+**What a naive change would break.** Dropping `jellyfin-refused`: as above. A
+rule without `(?i)` or `(/|$)`: a spelling in another case reaches Jellyfin, or
+a path of its own that starts the same is refused. Setting Jellyfin up again
+from a browser cannot work through the gateway: `make jellyfin` on the media VM
+does it. `make validate` walks refused spellings and Jellyfin's own pages, API
+and sign-in against the routers, and `make smoke` asks two spellings from the
+Pi.
 
 ### Homarr is behind forward auth as well as its own sign-in (2026-10-04)
 
@@ -4236,14 +4422,150 @@ summary takes a token with `summary:read` alone, which reads the day's totals,
 protein meals, body weight and fasting timer and is refused on every other
 route. openNutrition answers both for openGym's origin alone
 (`INTEGRATION_ORIGINS` on the VM), and `chain-internal` keeps both to the LAN
-and the tunnel. Unlike the carve-outs No route is carved out of forward auth for
-a client that is not a browser refuses, the caller is a browser, and each path
-is a credential check of openNutrition's own that answers nothing without one.
+and the tunnel. Unlike the carve-outs that One route alone is carved out of
+forward auth for a client that is not a browser refuses, the caller is a
+browser, and each path is a credential check of openNutrition's own that answers
+nothing without one.
 
 **What a naive change would break.** A prefix in its rule hands the rest of
 `/api/v1/integration/`, the link to openGym among it, to whatever openNutrition
 answers there with no session. Moved onto `chain-personal`, the router stops
 every partner's openGym reading their meals, which `make smoke` reports.
+
+### A phone reaches Dawarich by its key, on a list of paths (2026-12-25)
+
+At `places.${DOMAIN}`, `dawarich-api`, on `chain-internal` at priority 600,
+takes a request that carries 64 lower-case hexadecimal characters, the form of
+Dawarich's keys, as `Authorization: Bearer` or in the address as `api_key`. It
+takes `POST` of the uploads its rule names, `GET` and `HEAD` of the reads, and
+`GET` and `HEAD` of `/api/v1/health` with no key. Every other request with a key
+is `dawarich-refused`'s, and every request without one passes forward auth.
+docs/04-services.md, The one API that passes the sign-in, says what this leaves
+an app on a phone without.
+
+**Why.** Dawarich is of no use unless a phone can tell it where it is, with
+nobody there to sign in. Each such request carries a credential of the account's
+own, 256 random bits that Dawarich made and its owner can replace, which
+Dawarich judges before it reads or writes anything. `chain-internal` holds the
+route to the LAN and the tunnel. Three other ways were weighed:
+
+- An app password of Authentik's, sent as Basic credentials. It passes no second
+  factor, so the outpost is never sent `Authorization` here (The outpost is
+  never sent `Authorization`), and that header is where a phone puts Dawarich's
+  key.
+- A secret of the gateway's beside the key, in the path as the bills' calendar
+  has it or in a header of its own. Each phone would hold two secrets for one
+  account, and the second would say nothing that the first does not.
+- The whole of `/api/v1/`, trusted to the key. With it a key deletes points, or
+  the account and its history for good, adds an address that is then told of
+  each place reached and left, or ends the app by a call that reads every
+  position there is. Each release may add to that.
+
+So the rule names exact paths, of which none deletes or changes what is there,
+as the pages do that behind the sign-in. It leaves out
+`countries/visited_cities`, three calls of which over ten years of positions
+ended Dawarich, `maps/hexagons`, which answers for a shared month with no key at
+all, and what no phone's app was found to ask. `/api/v1/health` passes with no
+key because an app asks it before it holds one, and says that the server is up
+and its version.
+
+The router judges the form of the key and Dawarich the key itself, so a wrong
+one of the right form is answered 401 by Dawarich. Nothing counts wrong keys,
+which 256 bits do not need. The router has a service of its own in
+`personal-polled.yaml.tmpl`, since the waker counts by service (A route devices
+poll wakes nothing). `make validate` reads the rules as Traefik does, asks every
+route Dawarich has under `/api/v1` by every method and with the key in each
+place, and fails one that reaches the wrong router. `make smoke` asks for the
+refusals from the Pi. Traefik at the pin was asked all of it too
+(docs/records.md).
+
+**What a naive change would break.** `PathPrefix` in the rule is the third way
+above. A rule without the key's form lets a request pass for saying `Bearer`,
+and forward auth then guards nothing the rule names. The router moved onto
+`chain-personal` ends every upload at a redirect to a page, and nothing on the
+phone says why its history stopped.
+
+### Dawarich's first-run page, and a key anywhere else, are refused (2026-12-25)
+
+At `places.${DOMAIN}`, `dawarich-refused`, on Traefik's `noop@internal` and
+`chain-internal` at priority 500, refuses three things. One is `/setup`, by any
+method, in any case and alone or followed by `/` or `.`. The second is every
+method but `GET` and `HEAD` at `/api/v1/users/me` and under it. The third is any
+request with `api_key` in its address or `Bearer` in its `Authorization` that
+`dawarich-api`, above it at 600, did not take.
+
+**Why.**
+
+- `/setup` makes whoever opens it first Dawarich's administrator, who can open
+  everyone's key. The VM shuts it before its server listens
+  (personal/docs/decisions.md, Dawarich signs in through Authentik alone, its
+  first-run page shut by its own command), and this holds if that ever fails.
+  Rails takes a format on any route, so `/setup.json` is the same page.
+- `DELETE /api/v1/users/me` with a key deletes the account and everything in it,
+  and asks nothing first. Rails also takes a method from a `POST`'s body, and a
+  key from it, so every method but a read is refused there, whatever comes with
+  it.
+- Forward auth answers a request without a session by a redirect to Authentik,
+  whose address holds the address asked for. With a key in that, the log of
+  Authentik's route and the archive would hold the key. Traefik's own refusal
+  holds nothing.
+
+The router writes no access log for the same reason, so a path an app asks for
+in vain shows as a 418 in the app and nowhere else. Its priority is above
+Dawarich's own routers', which is their rule's length, and below the outpost's
+1000. It is `unmonitored`, with nothing behind it.
+
+**What a naive change would break.** Without the third part, an app that asks
+for a path not on the list writes its account's key to the archive. An access
+log on this router does the same. Ranked above `dawarich-api`, it refuses every
+upload.
+
+### Dawarich, and what its pages may ask of others (2026-12-25)
+
+Dawarich's pages are on `chain-personal-map`, `chain-personal`'s middlewares and
+then `dawarich-csp`, a `Content-Security-Policy` that lets a page ask
+`https://tyles.dwri.xyz` and `https://protomaps.github.io` and no other site.
+The page that shows a key, `/settings/api_key`, is `dawarich-key`'s, on plain
+`chain-personal`.
+
+**Why.** The browser draws the map from tiles, and Dawarich ships with its
+authors' own server for them and with Protomaps' pages for the lettering and the
+signs. Elsewhere the estate serves such things itself (the estate's
+docs/decisions.md, Patched upstream images are kept). Tiles take a copy of the
+world's map, a server for it and a job that keeps it current, for two people,
+and a proxy for the authors' server would ask it for the same tiles from the
+same address of the house's. So those two learn that address and which parts of
+the map are looked at, which says much about where the couple have been, and
+nothing of the positions drawn over it (personal/docs/02-install.md, section
+10).
+
+Dawarich's own policy names whole schemes and only reports
+(`content_security_policy.rb` at 1.26.1), and its pages would ask others too:
+`cdn.jsdelivr.net` for the list of emoji a tag is given one from, and
+`my.chibichange.com` for a script of the authors' that shows their news in the
+page. This policy is enforced and names neither. The list of emoji stays empty,
+a tag keeps the one Dawarich gave it, and no script of anyone else's runs beside
+the couple's history. Script written into a page stays allowed, as Dawarich's
+own buttons are written so. The policy therefore bounds where a page that was
+tampered with could send what it reads, and not whether its script runs.
+`form-action` names Authentik, where the button to sign in is sent on to.
+
+A router may name one chain and `wake` (invariant 2), so the policy is in a
+chain of its own rather than beside `chain-personal`. Traefik sets the header
+over any the app sent. Dawarich answers the page that shows a key with a
+stricter one that runs no script at all, so that page keeps its own by a router
+without this. What a phone is answered draws no page and carries none.
+
+A partner who names another source for the tiles, in the map's settings, sees no
+map until `connect-src` in `middlewares.yaml.tmpl` names it too, and
+`MAP_POLICY` in `scripts/validate.sh` with it. `make validate` fails any other
+text, any other difference from `chain-personal` and any router on the chain but
+`dawarich`.
+
+**What a naive change would break.** `https:` in `connect-src`, to save naming a
+source, lets a tampered page send everything it can read to any site. The policy
+on `dawarich-key` as well replaces the stricter one where the key is shown. The
+pages back on `chain-personal` let the authors' script run in them.
 
 ### The API pages at `qbit.${DOMAIN}` and `iptv.${DOMAIN}` are refused (2026-12-01)
 
@@ -4393,9 +4715,8 @@ it with its own tokens, which forward auth would refuse. Its `/init` makes a
 root account for whoever asks while it has none (`server/Server.js` at v3.0.1).
 The media VM makes that account on a one-off before Audiobookshelf serves, so no
 page here needs `/init`, and a database reset there never offers it through the
-gateway. Priority 500 keeps the refusal ahead of every other router on the
-host, `audiobookshelf-token` among them, whose rule is a single character
-shorter than its own, a margin any edit to either would undo.
+gateway. Priority 500 keeps the refusal ahead of every other router on the host,
+`audiobookshelf-token` among them, whose rule is longer than its own.
 
 **What a naive change would break.** Dropping `audiobookshelf-refused`: a reset
 Audiobookshelf hands its root account to the first visitor. A rule without
@@ -4407,26 +4728,29 @@ and `make smoke` asks two spellings from the Pi.
 ### Audiobookshelf's tokens in a query write no access log (2026-12-22)
 
 `audiobookshelf-token` takes every request at `audiobooks.${DOMAIN}` with
-`token` in its query, `QueryRegexp` on that key with any value, for the same
-service and chains as `audiobookshelf`, and writes no access log. Uptime Kuma's
-`audiobookshelf` monitor names both routers.
+`token` or `accessToken` in its query, `QueryRegexp` on each key with any value,
+for the same service and chains as `audiobookshelf`, and writes no access log.
+Uptime Kuma's `audiobookshelf` monitor names both routers.
 
 **Why.** Audiobookshelf's web client and phone apps put the session's token in
 the query of each cover, file and stream they fetch, as `?token=`, which it
-reads beside a bearer header (`server/Auth.js` at v3.0.1). A token signs in as
+reads beside a bearer header, and a sign-in through Authentik sends the browser
+back to `/login?accessToken=` (`server/Auth.js` at v3.0.1). A token signs in as
 its account for an hour, or for an API key's whole life, so an access log would
-hold one for each cover and stream, in the log, its archive and Vector's
-archive on the Pi, where only the off-box copy blanks it. A bearer header is no
-risk there, as the log keeps no header but `User-Agent`. Traefik reads the query as Go does, the key decoded and in its
-own case, and so does Audiobookshelf, so a key spelt otherwise is no token to
-either and is logged and refused 401 as any other request.
+hold one for each cover and stream, in the log, its archive and Vector's archive
+on the Pi, where only the off-box copy blanks it. A bearer header is no risk
+there, as the log keeps no header but `User-Agent`. Traefik reads the query as
+Go does, the key decoded and in its own case, and so does Audiobookshelf, so a
+key spelt otherwise is no token to either and is logged and refused 401 as any
+other request.
 
 **What a naive change would break.** Folding `audiobookshelf-token` into
 `audiobookshelf`, or giving it an access log: every listener's token lands in
 the log and its archives on the Pi. A rule on the key in another case: the
 tokens are logged again. `make validate` sends requests with a token in their
-query, an empty one among them, to `audiobookshelf-token` alone and every other
-request to `audiobookshelf`. It fails the router with an access log.
+query, an empty one and a sign-in's among them, to `audiobookshelf-token` alone
+and every other request to `audiobookshelf`. It fails the router with an access
+log.
 
 ### Audiobookshelf signs in through its own OpenID client (2026-12-22)
 
@@ -4462,11 +4786,11 @@ Authentik's, and every sign-in fails.
 
 ### The personal apps sign in through OpenID clients of their own (2026-12-02)
 
-The personal VM's Actual, Ghostfolio, Wallos, linkding, Nametag, openGym and
-Inbox Zero sit behind forward auth and sign in through OpenID clients of their
-own: `actual`, `ghostfolio`, `wallos`, `linkding`, `nametag`, `opengym` and
-`inbox_zero` (Inbox Zero signs in through its own OpenID client). openNutrition
-has no OpenID sign-in at 0.3.2, so its forward-auth application,
+The personal VM's Actual, Ghostfolio, Wallos, linkding, Nametag, openGym, Inbox
+Zero and Dawarich sit behind forward auth and sign in through OpenID clients of
+their own: `actual`, `ghostfolio`, `wallos`, `linkding`, `nametag`, `opengym`,
+`inbox_zero` (Inbox Zero signs in through its own OpenID client) and `dawarich`.
+openNutrition has no OpenID sign-in at 0.3.2, so its forward-auth application,
 `openNutrition`, shown in the library, is the gateway's only part in its
 sign-in, and behind it each partner keeps an account of openNutrition's own.
 
@@ -4475,10 +4799,12 @@ and each partner needs an account of their own in these apps. Forward auth stays
 in front all the same, bound to `personal` like the client, because what each
 app leaves open to a first visitor is reached only through it: Actual's password
 bootstrap when its first start could not reach Authentik, Wallos's registration
-until it holds an account, which the VM's setup makes at once, and openGym's
-passkey sign-in, which its OpenID-only setting keeps for an administrator.
-Ghostfolio's anonymous sign-up and token sign-in are refused outright
-(Ghostfolio's token sign-in and every route that makes a token are refused).
+until it holds an account, which the VM's setup makes at once, openGym's passkey
+sign-in, which its OpenID-only setting keeps for an administrator, and what
+Dawarich shares by a link, which asks for no account. Ghostfolio's anonymous
+sign-up and token sign-in are refused outright (Ghostfolio's token sign-in and
+every route that makes a token are refused), and so is Dawarich's first-run
+page.
 
 Each forward-auth application is named `<App> forward auth` and hidden from the
 library, as Homarr's is, since provider names are unique and the clients take
@@ -4490,8 +4816,9 @@ trailing slash included, as Ghostfolio and openGym compare it. It offers
 `authorization_code` alone, since each app exchanges one code per sign-in and
 keeps its own session after. It returns to one exact address
 (`/openid/callback`, `/api/auth/oidc/callback`, `/index.php`, `/oidc/callback/`,
-`/api/auth/callback/oidc`, `/api/oidc/callback`), and carries the self-signed
-signing key, since Actual and linkding check the ID token's signature.
+`/api/auth/callback/oidc`, `/api/oidc/callback`,
+`/users/auth/openid_connect/callback`), and carries the self-signed signing key,
+since Actual and linkding check the ID token's signature.
 
 The scopes are upstream's `openid` and `profile` and one e-mail mapping,
 `Personal email`, in place of upstream's, which has sent `email_verified` false
@@ -4511,28 +4838,31 @@ same way, and empty for anyone else. openGym makes a profile at a first sign-in
 only for someone that claim places in one of its `OIDC_ALLOWED_GROUPS`, and
 upstream's profile scope lists only the groups a user is in directly. Since
 linkding finds an existing account by e-mail alone, the binding is what keeps
-out a household account that typed a partner's address.
+out a household account that typed a partner's address. Dawarich finds one by
+the client and the subject, and makes a new account with whatever address it is
+given, so there too the binding decides who has one. Its phones hold a key of
+Dawarich's and not of this client's, which outlives the group (A phone reaches
+Dawarich by its key, on a list of paths).
 
 The secrets are derived from `PERSONAL_SSO_SEED` (Each VM's client secrets are
 derived from one seed). `make validate` holds each to `[A-Za-z0-9._~-]{32,}` and
-requires the four, Nametag's too while `circle` is in `PERSONAL_PROFILES` and
-openGym's while `gym` is. Only the worker is given them, and the personal VM
-derives the same values as its `<APP>_SSO_CLIENT_SECRET`. `make validate` fails
-a client also bound to `jellyfin-users`, one unbound, one offering
-`refresh_token`, one returning by `regex`, one returning to a host no router
-takes and one returning to a `chain-household` route. `make smoke` compares the
-live clients with the declaration, as it does Jellyfin's.
+requires them all. Only the worker is given them, and the personal VM derives
+the same values as its `<APP>_SSO_CLIENT_SECRET`. `make validate` fails a client
+also bound to `jellyfin-users`, one unbound, one offering `refresh_token`, one
+returning by `regex`, one returning to a host no router takes and one returning
+to a `chain-household` route. `make smoke` compares the live clients with the
+declaration, as it does Jellyfin's.
 
 With personal/ beside, `make validate` also holds each client's return path to
 the one its app names in a `*_REDIRECT_URI`, `*_REDIRECT_URL` or
-`*_CALLBACK_URL`, as openGym's does, or else to the one it builds. Actual builds
-`new URL("/openid/callback", ACTUAL_OPENID_SERVER_HOSTNAME)`. Ghostfolio builds
-`ROOT_URL` + `/api/auth/oidc/callback` unless `OIDC_CALLBACK_URL` is set.
-linkding, through mozilla-django-oidc, builds its host + `LD_CONTEXT_PATH` +
-`oidc/callback/`. Each was read in the app's code at its pinned tag. An app the
-comparison does not know is noted, not passed. A route whose front names no
-client is held to the one service it depends on that does, as openGym's web
-container passes `/api` to `opengym-api`.
+`*_CALLBACK_URL`, as openGym's and Dawarich's do, or else to the one it builds.
+Actual builds `new URL("/openid/callback", ACTUAL_OPENID_SERVER_HOSTNAME)`.
+Ghostfolio builds `ROOT_URL` + `/api/auth/oidc/callback` unless
+`OIDC_CALLBACK_URL` is set. linkding, through mozilla-django-oidc, builds its
+host + `LD_CONTEXT_PATH` + `oidc/callback/`. Each was read in the app's code at
+its pinned tag. An app the comparison does not know is noted, not passed. A
+route whose front names no client is held to the one service it depends on that
+does, as openGym's web container passes `/api` to `opengym-api`.
 
 **What a naive change would break.** Dropping forward auth leaves each app's
 first-visitor door open to the whole LAN. Upstream's e-mail scope stops Wallos
@@ -4579,12 +4909,14 @@ fails every sign-in, which `make validate` names with personal/ beside.
 
 ### Every OpenID client's secret is required (2026-12-07)
 
-Nametag's and openGym's secrets are required, as the other personal clients'
-are, and their provider, application and binding in `access.yaml` carry no
-conditions. Every install is a clean one, whose env step derives each secret
-from its VM's seed, so no gateway runs without them. `make nametag` adds
-`circle` to `PERSONAL_PROFILES` and reloads, and `make nametag OFF=1` takes it
-out again, the client staying.
+Nametag's, openGym's and Dawarich's secrets are required, as the other personal
+clients' are, and their provider, application and binding in `access.yaml` carry
+no conditions. An install's env step derives each secret from its VM's seed, and
+`make reload` derives one that an update brought before it checks anything, so
+no gateway runs without them. `make nametag` adds `circle` to
+`PERSONAL_PROFILES` and reloads, and `make nametag OFF=1` takes it out again,
+the client staying. `make places` does the same with `places`, and also reloads
+where `places` is there already and the secret is not.
 
 **What a naive change would break.** A condition on one entry, and not on
 another that names it by `!KeyOf`, fails the whole of `access.yaml`, every
@@ -4608,9 +4940,10 @@ A signed-out browser is sent to
 session is logged once there. The outpost carries that URL, query and all, in
 `rd` (`redirect_to_start` in `src/outpost/proxy/application/handlers/mod.rs`),
 and again in the OAuth state it sends to `auth.${DOMAIN}` (`auth_start`, in the
-same file). The off-box copy blanks `rd` as it blanks `state`, and the local log
-keeps both, as it keeps every query, for CrowdSec. The outpost's router serves
-every host and `auth.${DOMAIN}` takes every sign-in, so both keep their logs.
+same file). The sign-in page then holds it in `next`. The off-box copy blanks
+`rd` and `next` as it blanks `state`, and the local log keeps all three, as it
+keeps every query, for CrowdSec. The outpost's router serves every host and
+`auth.${DOMAIN}` takes every sign-in, so both keep their logs.
 
 **What a naive change would break.** Removing the option puts every search in
 the archive, and on another host when `LOG_REMOTE_URL` is set. Turning the
@@ -4620,7 +4953,8 @@ access log off globally blinds CrowdSec, and loses the record, for every route.
 
 The routers `actual`, `ghostfolio` and `inbox-zero` set
 `observability.accessLogs: false`, as `nametag` (2026-12-02), `opennutrition`
-(2026-12-08) and `aurral-subsonic` (2026-12-08) do.
+(2026-12-08), `aurral-subsonic` (2026-12-08) and Dawarich's four, `dawarich`,
+`dawarich-key`, `dawarich-api` and `dawarich-refused` (2026-12-25), do.
 
 **Why.** Each sign-in to Actual ends at `/openid-cb?token=<session token>`, a
 token that by default never expires, and each to Ghostfolio before 3.104.0
@@ -4635,7 +4969,10 @@ Inbox Zero's paths name the couple's
 senders and threads, and Google's sign-in returns its code through them, so its
 log would be a record of their mail. Nametag's searches name the people the
 couple knows, and openNutrition's paths carry the days of the diary and the
-barcodes and searches of what they eat. CrowdSec loses what it loses at
+barcodes and searches of what they eat. Dawarich's carry the days and places
+looked at. A phone may send its key in one, a page may be left with a key in its
+address, and `/auth/ios/success` carries a token that holds one for five
+minutes. CrowdSec loses what it loses at
 `searxng` (SearXNG's router writes no access log): every caller the routes admit
 is inside `lan-only`, which its whitelist holds.
 
@@ -4646,31 +4983,43 @@ token sign-in and every route that makes a token are refused). The outpost's
 **What a naive change would break.** Removing the option puts a lasting session
 for the couple's budget, or a 180-day one for their portfolio, in the archive at
 every sign-in. Removing it from Inbox Zero's, Nametag's or openNutrition's
-router archives a record of their mail, their people or what they eat.
+router archives a record of their mail, their people or what they eat. From one
+of Dawarich's it archives where they have looked, or a key that opens all of it.
 
-### Traefik logs what it answers itself (2026-10-17)
+### Traefik logs what it answers itself (2026-12-25)
 
-`accessLog.addInternals` is true, and the `ping` entry point sets
+`accessLog.addInternals` is true, and the entry points `ping` and `web` set
 `observability.accessLogs: false`.
 
 **Why.** Traefik writes no access-log line for a router whose service is one of
 its own (`noop@internal`, `api@internal`, a redirect) unless `addInternals` is
 set (`shouldAccessLog` in `pkg/server/middleware/observability.go`). Without it,
-the 418s of `homarr-refused` and `recovery-refused`, every request to the
-dashboard and the redirects to HTTPS would reach neither CrowdSec nor the
-archive. `addInternals` alone logs `ping@internal` as well, which Traefik's
-health check asks every 30 seconds, as do Homepage's status and Uptime Kuma's
-monitor. An entry point's `observability` is the default of every router on it,
-`ping@internal` included (`applyModel` in `pkg/server/aggregator.go`), so the
-`ping` entry point's setting silences the health checks and nothing else. The
-lines carry every field the hub's `crowdsecurity/traefik-logs` parser reads
-except `ServiceAddr`, which it treats as optional.
+the 418s of `homarr-refused` and `recovery-refused` and every request to the
+dashboard would reach neither CrowdSec nor the archive. `addInternals` alone
+logs `ping@internal` as well, which Traefik's own health check asks every two
+minutes, and Homepage's status and Uptime Kuma's monitor ask as well. An entry
+point's `observability` is the default of every router on it, `ping@internal`
+included (`applyModel` in `pkg/server/aggregator.go`), so the `ping` entry
+point's setting silences the health checks and nothing else. The lines carry
+every field the hub's `crowdsecurity/traefik-logs` parser reads except
+`ServiceAddr`, which it treats as optional.
+
+`addInternals` would log the redirect from port 80 too, the whole address in the
+line, whatever the router of that host says on 443. A phone told `http://` for
+`https://` would have its key for Dawarich written to the log at every upload,
+and a search or the bills' calendar's address would go the same way. So `web`
+logs nothing. The address is asked again on 443, where its own router says
+whether it is logged. What goes unseen is a caller on the LAN, the tunnel or the
+DMZ that asks port 80 and follows no redirect, and it is told nothing but the
+address it asked for.
 
 **What a naive change would break.** Dropping `addInternals` loses the probes a
 review looks for: Homarr's MCP and discovery paths, a credential sent to Homarr
 and a VM asking for `traefik.`, `dns.` or `vpn.${DOMAIN}`. Dropping the `ping`
 entry point's setting puts every health check into what CrowdSec parses and
-Vector archives, 120 lines an hour from Traefik's own check alone.
+Vector archives, 30 lines an hour from Traefik's own check alone. Dropping
+`web`'s puts back what every router that writes no log keeps out of it, and
+`make validate` fails.
 
 ## Traefik and CrowdSec
 
@@ -4722,10 +5071,9 @@ them tested against it, so the warning stays, once per start.
 
 Traefik answers some requests before routing, so they reach neither the access
 log nor CrowdSec: a rootless request-target gets 400, a CONNECT 501 and a
-request carrying more than 500 header values 431. An HTTP/3 upload whose body
-takes longer than `readTimeout` (60 s) is cut off, as HTTP/1.1 and HTTP/2 always
-were. The CrowdSec plugin's manifest names no runtime, so Traefik runs it on
-Yaegi v1 (`defaultRuntimeVersion` in `pkg/config/static/experimental.go`).
+request carrying more than 500 header values 431. The CrowdSec plugin's manifest
+names no runtime, so Traefik runs it on Yaegi v1 (`defaultRuntimeVersion` in
+`pkg/config/static/experimental.go`).
 
 **What a naive change would break.** Removing `aliasHeadersStrategy` "because it
 only silences a warning" restores header spoofing past forward auth, and
@@ -4738,6 +5086,23 @@ fixes above and leaves the trailer path closed only by the chains. Raising
 `maxResponseBodySize` costs its whole size in memory on every forward-auth
 request. Setting `encodedCharacters` to `false` for hardening changes behaviour
 for every routed application and needs testing against each first.
+
+### A request may take an hour to arrive (2026-12-25)
+
+`websecure` sets `readTimeout: 1h`, where Traefik's default is a minute.
+
+**Why.** `readTimeout` bounds a whole request, its body included, over every
+version of HTTP. At a minute it cut off a video given to ConvertX, or an ISO
+sent to Proxmox through `pve.${DOMAIN}`, from any device too slow to send it in
+one, as a phone over WireGuard is. On a guest's route the 502 that followed
+became the waking page, as if the host were asleep. The default is there for
+clients that hold connections by sending slowly. No route here is public: the
+LAN, WireGuard's peers and the DMZ hosts alone reach this entry point, and one
+of them that meant harm could open another connection each minute as well.
+
+**What a naive change would break.** Putting the default back cuts off every
+upload of more than a minute. `0` sets no limit, so a client that stops halfway
+holds its connection, and the service's, for as long as it likes.
 
 ### Every router's `tls` block names the wildcard (2026-10-03)
 
@@ -4775,9 +5140,9 @@ and `make smoke` asks the live Traefik for the hybrid alone.
 
 From v3.8.2 Traefik warns at each load of any TLS options or servers transport
 that can still agree a classical exchange. Here those are the `default` options,
-Traefik's own `default@internal` transport and the `insecure` one through which
-Proxmox and Omada are reached. The three warnings are expected, and are the cost
-of this decision.
+Traefik's own `default@internal` transport, the `insecure` one through which
+Omada is reached and the `proxmox` one, rendered once the host's CA is stored.
+The warnings are expected, and are the cost of this decision.
 
 **Why.** A session recorded today, a WireGuard configuration with its preshared
 key among what it carries, could be read once X25519 falls. An explicit list is
@@ -4825,10 +5190,10 @@ every copy of a tag shares. Up to Homepage v2.5.0, that skipped Homepage's
 `Host` check on every path (GHSA-qxcr-4rv3-v23r). Homarr and Seerr are Next.js
 applications too, and no browser sends the header, so Traefik takes it off every
 request, the advisory's own workaround. An empty value deletes it
-(`pkg/middlewares/headers/header.go`), and every router's chain, file and label
-alike, carries `security-headers`. The underscore form never gets that far,
-since `aliasHeadersStrategy: delete` drops it at the entry point (Traefik is
-pinned exactly, with alias headers deleted).
+(`pkg/middlewares/headers/header.go`), and every router's chain carries
+`security-headers`. The underscore form never gets that far, since
+`aliasHeadersStrategy: delete` drops it at the entry point (Traefik is pinned
+exactly, with alias headers deleted).
 
 **What a naive change would break.** Removing it leaves each Next.js
 application's middleware to its own release's fixes. A chain without
@@ -4857,8 +5222,40 @@ Traefik leaves alone: with no `forwardedHeadersTrustedIPs` it trusts every peer,
 so `getIP` takes the header's rightmost value whoever sent it, which the plugin
 warns of at start. `make validate` fails an entry point that sets
 `forwardedHeaders`, and a plugin middleware that sets either option, in every
-file and label Traefik reads. A proxy in front means re-deriving this section,
-not adding `trustedIPs`.
+file Traefik reads. A proxy in front means re-deriving this section, not adding
+`trustedIPs`.
+
+### Traefik's routes come from files alone (2026-12-25)
+
+Every route is a router in a file under `config/templates/traefik/dynamic`.
+Traefik has no Docker provider and is not on `gw_socket`, and it dials the Pi's
+own services by name, at the address its hosts lines give (`stacks/core.yaml`).
+The eight that labels gave until then are in `gateway.yaml.tmpl` and
+`adguard.yaml.tmpl`.
+
+**Why.** An image carries labels of its own, and Podman merges them into its
+container's. The Docker provider reads both alike, so any image here, Homepage's
+or a socket proxy's, could have added a router for `auth.${DOMAIN}` above every
+other, to a server anywhere, and been handed each password under the household's
+own certificate. A container on no network at all did so when tried, its image
+naming a server elsewhere, and `exposedByDefault: false` asked no more than one
+label more (docs/records.md, under Traefik).
+
+The provider also gave Traefik, which reads every client's request, the
+engine's API: each container's environment and logs.
+
+The provider left a container out of its route while it was starting or
+unhealthy, and its name answered 404. It listed the containers again only when
+one started, died or sent a health event, which Podman here never does (the
+estate's docs/decisions.md, Health checks write nothing to the journal), so a
+service that turned healthy last had no route until some container next started.
+The file passes what the service itself answers, or a 502 while nothing does, so
+AdGuard's page can be opened while AdGuard is unhealthy.
+
+**What a naive change would break.** A `providers.docker` put back takes routes
+that no check here reads, so `make validate` fails any provider but the files,
+any service but Vector on `gw_socket` and any `traefik.` label, which would do
+nothing.
 
 ### Traefik waits for CrowdSec to start, not to be healthy (2026-10-03)
 
@@ -5782,8 +6179,9 @@ track publishes and the cost of choosing it.
 Every directive in `gateway.conf.tmpl` is checked against `cf.data.pre`, `aufs`
 is in the binary's configure string, and the image's `squid.conf`, `debian.conf`
 and `rock.conf` leave the directory-level `conf.d` mount load-bearing. The rock
-is chiselled, with no `du`, `sh`, `tail`, `grep` or `awk`. Its entrypoint is
-Pebble, it runs as `_daemon_` (584792) and its binary is `squid-gnutls`.
+is chiselled: it has `sh`, `tail`, `grep` and `awk`, and no `bash`, `du`, `sed`
+or `find`. Its entrypoint is Pebble, it runs as `_daemon_` (584792) and its
+binary is `squid-gnutls`.
 `pinger_enable off` is set because the unprivileged pinger logs
 `FATAL: Unable to open any ICMP sockets` at every start, for a netdb that only
 ranks `cache_peer` candidates, of which there are none.
@@ -5824,8 +6222,13 @@ The off-box sink takes its events through `remote_redacted`, which blanks
 credentials on the way out only. In query strings it blanks `api_key`, `code`,
 `state`, `password`, `secret` and any name holding `token`, `itoken` and
 `id_token_hint` among them. It also blanks the outpost's `rd`, the URL a visitor
-with no session asked for. The access log and the archive keep them, because
-CrowdSec's scenarios read query arguments.
+with no session asked for, and the sign-in page's `next`, which carries it on.
+Authentik's flow pages pass their whole query to `/api/v3/flows/executor/` as
+one value, `query`, percent-encoded, so an invitation's `itoken` and a recovery
+link's `flow_token` are names no pattern sees there, in Traefik's log and in
+Authentik's own. `query` is blanked on those lines alone, since elsewhere it is
+a search's name. The access log and the archive keep them, because CrowdSec's
+scenarios read query arguments.
 
 Traefik keeps every query parameter in `RequestPath` by default
 (`queryParameters` in `pkg/observability/types/logs.go`, copied in
@@ -5916,13 +6319,13 @@ linking. On `gw_logs`, Traefik's route reaches it, and so does Kuma's monitor.
 `gw_logs` is internal, so it is nobody's way out or default route, since
 netavark gives an internal network no gateway for a container to route by.
 `gw_dozzle` is not internal, since Dozzle dials its agents, and it holds Dozzle
-alone. `gateway.nft` lets it reach `${VM_MEDIA_HOST}`, `${VM_APPS_HOST}` and
-`${VM_PERSONAL_HOST}` on 7007 and 2375 and drops the rest: no internet, so no
-Cloud and no notification out, no other LAN host and no DNS, since every address
-it dials is written out. Its output chain drops this host's own traffic to
-Dozzle's port on either bridge. Otherwise wg-easy and any local account, which
-share the host's namespace, would open it at Dozzle's address, past the drops
-between bridges, which cover forwarded traffic alone.
+alone. `gateway.nft` lets it reach every VM `.env` names on 7007 and 2375 and
+drops the rest: no internet, so no Cloud and no notification out, no other LAN
+host and no DNS, since every address it dials is written out. Its output chain
+drops this host's own traffic to Dozzle's port on either bridge. Otherwise
+wg-easy and any local account, which share the host's namespace, would open it
+at Dozzle's address, past the drops between bridges, which cover forwarded
+traffic alone.
 
 `dozzle-socket-proxy` follows the dashboard proxy's pattern:
 docker-socket-proxy's image running this repository's whole policy,
@@ -5930,23 +6333,23 @@ docker-socket-proxy's image running this repository's whole policy,
 policy. It answers on `gw_dozzle_socket`, which Dozzle mounts read-only. It
 allows the container list, events, ping, version, info and a container's `json`,
 `logs` and `stats`. Every write and every other read gets 403. The shared proxy
-then serves Traefik and Vector alone, which call `_ping`, `version`, `events`,
-the list and a container's `json` and `logs`, so `INFO` is 0 and its block keeps
-no `stats`. Homepage's Dozzle tile shows no status, since Homepage is on
-`gw_edge` alone. Its tile in Containers shows Dozzle's health.
+then serves Vector alone, which calls `events`, the list and a container's
+`json` and `logs`, so `INFO` is 0 and its block keeps no `stats`. Homepage's
+Dozzle tile shows no status, since Homepage is on `gw_edge` alone. Its tile in
+Containers shows Dozzle's health.
 
 `make validate` fails any other service on either network, Dozzle on any other
 network, `gw_logs` not internal and `gw_dozzle` internal. It fails a change to
-Dozzle's `DOCKER_HOST`, socket mount or Traefik network, any departure from the
-proxy's shape and policy and an agent or remote host anywhere but a VM's address
-on 7007 or 2375. It fails a `gateway.nft` that lets `gw-dozzle` reach anything
-but those or keeps it from them. It fails one that lets this host reach Dozzle's
-port too. It also fails an Uptime Kuma monitor or Homepage status that asks a
-container on no network it shares, and `INFO` or `stats` back on the shared
-proxy. `make smoke` has throwaway containers on `gw_edge` and `gw_socket` ask
-for Dozzle by name and at its address, which must fail. It also asks the proxy's
-socket for each read and each refusal, never through a link (Root opens the
-containers' volumes without following a link).
+Dozzle's `DOCKER_HOST` or socket mount, any departure from the proxy's shape and
+policy and an agent or remote host anywhere but a VM's address on 7007 or 2375.
+It fails a `gateway.nft` that lets `gw-dozzle` reach anything but those or keeps
+it from them. It fails one that lets this host reach Dozzle's port too. It also
+fails an Uptime Kuma monitor or Homepage status that asks a container on no
+network it shares, and `INFO` or `stats` back on the shared proxy. `make smoke`
+has throwaway containers on `gw_edge` and `gw_socket` ask for Dozzle by name and
+at its address, which must fail. It also asks the proxy's socket for each read
+and each refusal, never through a link (Root opens the containers' volumes
+without following a link).
 
 **What a naive change would break.** Putting Dozzle on `gw_edge` or `gw_socket`
 hands every container there every log, and so does adding any other container to
@@ -5977,10 +6380,10 @@ offers no credential and every call the engine serves, so it stays for a host
 that cannot run an agent. The pair lives in `.env` because the backup carries it
 encrypted.
 
-In Dozzle's environment the key would be read by Traefik and Vector through
-container inspect, so `host-prep.sh` writes it out, root's, the key 0600, by a
-rename and only when it differs, and removes the files when `.env` has no pair.
-The directory is bound with `create_host_path: false`, so on a Pi where
+In Dozzle's environment the key would be read by Vector through container
+inspect, so `host-prep.sh` writes it out, root's, the key 0600, by a rename and
+only when it differs, and removes the files when `.env` has no pair. The
+directory is bound with `create_host_path: false`, so on a Pi where
 `host-prep.sh` never ran, `up` fails, since Podman refuses a bind whose source
 is missing. Dozzle never starts on an empty directory, where it would present
 its image's pair, which no agent here accepts. A new pair changes Dozzle's
@@ -6112,6 +6515,30 @@ checkpoints while the log grows (docs/records.md, under Vector).
 "stability" brings back silent, intermittent loss of the access log, the one
 stream the archive exists to keep (Vector, not Loki or a full log stack).
 
+### Vector looks for a new access log once a minute (2026-12-25)
+
+Vector's `glob_minimum_cooldown_ms` is 60000, so once a minute it looks for a
+new access log and writes its place in the one it reads. The archive keeps the
+default `idle_timeout_secs`, 30.
+
+**Why.** At the default, a second, it wrote its place for each second a line
+came: a new file, synced to the card and renamed over the last
+(`checkpoint_writer` in `lib/file-source/src/file_server.rs`, and
+`checkpointer.rs`, at v0.64.0). A line a second for a minute cost 58 of them and
+692,224 bytes, and costs one and 57,344 now (docs/records.md, under Vector). A
+stop writes the place as well, so only a crash or a power cut has lines archived
+twice, at most a minute of them.
+
+A look also ends the file logrotate renamed: Vector lets go of it at its end,
+while Traefik goes on writing there until the `USR1`. At a look a second a
+rotation often had one between the two, and what Traefik wrote after it reached
+no archive.
+
+**What a naive change would break.** A longer `idle_timeout_secs` would spare a
+sync for each quiet stream. It would also keep open any stream that writes more
+often than that. An open stream's last lines are in memory alone, and a power
+cut loses them: of 41 written in 40 seconds, ten bytes were on the disk.
+
 ### Vector drops a container's line it has already passed (2026-10-22)
 
 Vector's `container_once`, a `dedupe` on the container, stream, stamp and text
@@ -6148,9 +6575,9 @@ between the copy and the truncation (logrotate(8)).
 **What a naive change would break.** Switching to `copytruncate` to drop the
 host dependency copies the day's log on the Pi's storage at every rotation, and
 loses what is written in its window. Dropping the postrotate leaves CrowdSec
-reading an empty file. CrowdSec, unlike Vector, misses what Traefik writes
-between the rename and the `USR1`, since its tail reopens by path at the rename
-and never drains the old file, so keep the postrotate short.
+reading an empty file. CrowdSec misses what Traefik writes between the rename
+and the `USR1`, since its tail reopens by path at the rename and never drains
+the old file, so keep the postrotate short.
 
 ### Failures are reported by `OnFailure=` on the units (2026-10-03)
 
@@ -6186,13 +6613,14 @@ hosted elsewhere takes the same URL.
 
 The ping means healthy, not powered. `heartbeat.sh` sends it only while AdGuard
 answers keepalived's rewrite probe and Unbound its TTL-0 record on
-`${PI_LAN_IP}:53`, Traefik answers HTTPS on `:443`, both bouncers pulled within
-two minutes and Kuma stored a check within five, and, while `ALERT_URL` is the
-Pi's own ntfy, ntfy answers its health check at its address on `gw_edge`
-(Alerts go to the Pi's own ntfy). Kuma publishes no port, so the
-last is read from its SQLite database, whose newest `heartbeat` row every check
-writes (`server/model/monitor.js`), through no link Kuma could put in its
-volume (Root opens the containers' volumes without following a link).
+`${PI_LAN_IP}:53`, NTP has set the clock since the boot, Traefik answers HTTPS
+on `:443`, both bouncers pulled within two minutes and Kuma stored a check
+within five, and, while `ALERT_URL` is the Pi's own ntfy, ntfy answers its
+health check at its address on `gw_edge` (Alerts go to the Pi's own ntfy). Kuma
+publishes no port, so its check is read from its SQLite database, whose newest
+`heartbeat` row every check writes (`server/model/monitor.js`), through no link
+Kuma could put in its volume (Root opens the containers' volumes without
+following a link).
 Otherwise the reasons go to `/fail`, which alerts at once.
 
 The first failed run goes to `/log`, which changes no state
@@ -6377,14 +6805,33 @@ changes and removes only monitors tagged `declared`. One made by hand is left
 alone, and one paused in the UI stays paused. AutoKuma's files provider could
 hold these monitors, but it is a second long-running container keeping Kuma's
 admin password in its environment. Container inspect, served by the socket
-proxy, shows that environment to Traefik, Dozzle and Vector. AutoKuma's Docker
-provider would widen that proxy further. A script run at install, reload and
-smoke keeps the password in `.env`, and its `--check` puts drift in
-`make smoke`.
+proxy, shows that environment to Dozzle and Vector. AutoKuma's Docker provider
+would widen that proxy further. A script run at install, reload and smoke keeps
+the password in `.env`, and its `--check` puts drift in `make smoke`.
 
 **What a naive change would break.** Managing monitors in the UI loses them on a
 rebuild, and every check that ties them to the routes. AutoKuma puts the admin
 password where every socket-proxy reader sees it.
+
+### Uptime Kuma asks a service every two minutes (2026-12-25)
+
+A monitor's `interval` is 120 seconds, its group's too, and its `retryInterval`
+60 with two retries. AdGuard and the two checks of the DNS it answers keep an
+interval of 60.
+
+**Why.** Each check stores a row in Kuma's database, with its indexes and
+running totals: some 47 kB written to the SD card. The 45 monitors of the
+shipped profiles that Kuma asks itself, and their 8 groups, were measured at 3.6
+GB a day asked every minute and 2.0 GB as declared. A monitor reports a service
+down at its third failure, each a minute after the last, so one that stops is
+reported within four minutes, where it was three. DNS is what the whole house
+notices first, so its checks stay as they were.
+
+**What a naive change would break.** The interval back at a minute writes the
+card nearly twice as much for a minute's notice. A shorter `retryInterval`
+reports a container that restarts. The DNS checks past five minutes make the
+heartbeat say Kuma has stopped, as it reads the newest row's age. A group's
+interval changed in the UI is set back at the next `make reload`.
 
 ### A route's monitor asks its backend (2026-10-03)
 
@@ -6482,13 +6929,17 @@ every monitors step and every smoke test at the login.
 The Pi runs ntfy, at `ntfy.${DOMAIN}` on `chain-internal`, and setup's ntfy
 step, which `make reload` repeats, points an empty `ALERT_URL` and
 `HOUSEHOLD_ALERT_URL` at it, `https://estate:<NTFY_PASSWORD>@ntfy.<domain>/`
-then `alerts` or `household`. Two accounts, `estate` to publish and `reader`
-to read, are provisioned at each start from bcrypt hashes ntfy makes of the
-passwords it is handed as files (`config/static/ntfy/start.sh`), and every
-other account and topic is refused. Uptime Kuma posts to it on `gw_edge` with
-a Basic header. Proxmox keeps the user part as a secret and sends the same
-header. iPhones are woken through `NTFY_UPSTREAM`, which is told a message's
-ID and a hash of its topic's URL alone.
+then `alerts` or `household`. Two accounts, `estate` to publish and `reader` to
+read, are provisioned at each start from bcrypt hashes ntfy makes of the
+passwords it is handed as files (`config/static/ntfy/start.sh`), and every other
+account and topic is refused. Uptime Kuma posts to it on `gw_edge` with a Basic
+header, and so do `alert.sh` and `crowdsec-summary.sh` on the Pi, whose
+`alert_url_direct` (`scripts/alert-url.sh`) puts ntfy's address there in the
+URL's place. Proxmox keeps the user part as a secret and sends the same header.
+iPhones are woken through `NTFY_UPSTREAM`, which is told a message's ID and a
+hash of its topic's URL alone. The router `ntfy-token` takes each request with
+`auth` or `authorization` in its query, for the same service and chain as
+`ntfy`, and writes no access log.
 
 **Why.** Every alert went to ntfy.sh, a third party, and the household's rent
 notices left their amounts out for that reason. A failure's text names units,
@@ -6496,24 +6947,33 @@ hosts and the age of backups, and a notice names what is owed. On the Pi, each
 stays in the house, and the rent book can say what it knows
 (personal/docs/decisions.md). ntfy is one small Go binary the phones' apps
 already speak, and it needs no database server. Its own accounts work with apps
-that cannot pass Authentik's forward auth. The password rides in the URL's user
-part because every sender already takes a URL: curl and Proxmox turn it into a
-header, and only Kuma needs it moved into one.
+that cannot pass Authentik's forward auth. By the URL's name the Pi's own alerts
+went through AdGuard's rewrite, Traefik and the wildcard certificate, so with
+any of them down `alert.sh` gave up after four tries and nothing sent the alert
+again. Straight to ntfy, it is stored for 72 hours, and a phone reads it once
+the way back is mended. The password rides in the URL's user part because every
+sender already takes a URL: curl and Proxmox turn it into a header, and only
+Kuma needs it moved into one. ntfy's web app signs in for a token, good for 72
+hours from its last use, and puts it in the query of the WebSocket it opens for
+each topic, which a browser gives no header (`web/src/app/Connection.js` at
+v2.39.0). In the log, its archive and the off-box copy it would read every
+alert.
 
-**What a naive change would break.** A token in `?auth=`, which ntfy's
-documentation offers, lands in Traefik's access log, which keeps the query
-whole and which Vector ships. A route on `chain-admin` locks the phones out,
-as their apps cannot pass Authentik. Hashes written into `.env` or the
-rendered `server.yml` make a password change a two-step edit that drifts, and
-put a credential in a file the config renderer and its readers share. Kuma
-posting to `ntfy.<domain>` fails: its containers resolve no name under
-`DOMAIN`, and through Traefik it would arrive from `gw_edge`, which
-`lan-only` refuses. The standby's `ALERT_URL` on the Pi is an alert that the
-Pi has stopped sent to the Pi, and the Pi refuses the standby on every route
-under `DOMAIN` besides, so the standby's `make validate` fails one under
-`DOMAIN`. Without the heartbeat's probe a stopped ntfy is silent, since every
-alert of it would go through it. Without `NTFY_UPSTREAM` an iPhone shows
-nothing until its app is opened.
+**What a naive change would break.** Folding `ntfy-token` into `ntfy`, or giving
+it an access log: the web app's token lands in the log, which keeps a query
+whole and which Vector ships. `make validate` sends both routers requests with
+and without a credential. A route on `chain-admin` locks the phones out, as
+their apps cannot pass Authentik. An alert of the Pi's sent by the URL's name is
+lost with whichever part of the way it reports. Hashes written into `.env` or
+the rendered `server.yml` make a password change a two-step edit that drifts,
+and put a credential in a file the config renderer and its readers share. Kuma
+posting to `ntfy.<domain>` fails: its containers resolve no name under `DOMAIN`,
+and through Traefik it would arrive from `gw_edge`, which `lan-only` refuses.
+The standby's `ALERT_URL` on the Pi is an alert that the Pi has stopped sent to
+the Pi, and the Pi refuses the standby on every route under `DOMAIN` besides, so
+the standby's `make validate` fails one under `DOMAIN`. Without the heartbeat's
+probe a stopped ntfy is silent, since every alert of it would go through it.
+Without `NTFY_UPSTREAM` an iPhone shows nothing until its app is opened.
 
 ## The admin dashboard
 
@@ -6534,7 +6994,7 @@ peer, Authentik's wants an API token and Traefik's API answers only through
 `dashboard`, on `chain-recovery`, which refuses a container's address. Holding
 them would put the keys to every tool behind one forward-auth route, in a
 configuration Homepage hands to the browser, its settings in the page and its
-tiles from its API. On `docker-socket-proxy`, Homepage would be a fourth reader
+tiles from its API. On `docker-socket-proxy`, Homepage would be one more reader
 of every container's environment. So a tile is a link and a status Homepage
 measures itself, asking what Kuma's monitor of that route asks, or, for Kuma,
 which cannot watch itself, Kuma's backend. The resources widget needs no
@@ -6678,7 +7138,7 @@ read-only.
 
 **Why.** `docker-socket-proxy` serves `GET /containers/{id}/json`, whose
 `Config.Env` is every container's environment, secrets included, so Homepage on
-`gw_socket` would be a fourth reader of every secret here. Homepage needs less:
+`gw_socket` would read every secret here. Homepage needs less:
 `utils/docker/status.js` takes each state from the list endpoint and health from
 its `health` filter, and `utils/docker/stats.js` asks `stats` with
 `stream: false`. Neither inspects. The policy matches on the raw path, so an
@@ -6721,22 +7181,21 @@ container's `json` and `logs`.
 `^(/v[\d\.]+)?/containers` with no end (`haproxy.cfg` at the tag), so it passes
 every GET the engine serves there: `archive`, which tars any path in a container
 with its volumes and bind mounts mounted, `export`, `changes`, `top` and
-`attach/ws`, a websocket onto the container's stdin. Code running in Traefik or
-Vector could then read `wg-easy.db`, with the server key and every peer's,
-Authentik's Postgres files, CrowdSec's LAPI credentials and the host's
-`/var/log`.
+`attach/ws`, a websocket onto the container's stdin. Code running in Vector
+could then read `wg-easy.db`, with the server key and every peer's, Authentik's
+Postgres files, CrowdSec's LAPI credentials and the host's `/var/log`.
 
 `config/static/socket-proxy/haproxy.cfg.template` is mounted over the image's:
 upstream's own file, byte for byte, with one marked `http-request deny` ahead of
 every allow, refusing anything under `/containers` but the list and a
-container's `json` and `logs`. That is all its two readers call. Traefik's
-Docker provider calls `ServerVersion`, `ContainerList`, `ContainerInspect` and
-`Events` (`pkg/provider/docker/pdocker.go`, `shared.go`). Vector's `docker_logs`
-calls `events`, `list_containers`, `inspect_container` and `logs`
-(`src/sources/docker_logs/mod.rs`). `INFO` and `NETWORKS` are therefore 0. What
+container's `json` and `logs`. That is all its one reader calls: Vector's
+`docker_logs` asks for `events`, `list_containers`, `inspect_container` and
+`logs` (`src/sources/docker_logs/mod.rs` at v0.64.0). `INFO` and `NETWORKS` are
+therefore 0. `PING` and `VERSION` stay on, since neither tells anything of a
+container and `make smoke` tells a proxy that takes a `POST` by its ping. What
 `CONTAINERS=1` still exposes is every container's logs and inspect, which
-carries every container's environment: the class `PG_PASS` and
-`WG_ADMIN_PASSWORD` are in.
+carries every container's environment, and each secret that has no file
+(docs/secrets.md).
 
 The entrypoint renders the template into `/tmp/haproxy.cfg` at every start, and
 a restart mounts the file afresh, so a change reaches the proxy at its next
@@ -6999,10 +7458,9 @@ bouncer presents. `$` has its own checks, for the variables where it bites.
 
 **What a naive change would break.** Teaching `load_env` to strip quotes looks
 kinder, but it reimplements that parser a piece at a time: escapes inside double
-quotes, interpolation and multi-line values would still differ, silently.
-`lib.sh` is also compared byte for byte with `standby/scripts/lib.sh`. Relaxing
-the check to a note lets the mismatch reach a first start, which for wg-easy is
-permanent.
+quotes, interpolation and multi-line values would still differ, silently. It is
+also every host's, in `tools/host-lib.sh`. Relaxing the check to a note lets the
+mismatch reach a first start, which for wg-easy is permanent.
 
 ### Required variables carry `:?` in the stack files (2026-11-27)
 
@@ -7135,12 +7593,16 @@ later than the start of a CrowdSec that a reboot or `make restart` began, and
 the first reload after each would recreate CrowdSec for nothing.
 
 Once a `keep` has installed the gateway's ruleset, the firewall step runs only
-when what it would install differs from `/etc/nftables.conf` and the network
-units, or `table inet gateway` is not loaded: in a reload and in an install
-taken again to finish what an earlier one left. It prints the difference before
-asking for `keep`. `bouncer-setup.sh`
-restarts the bouncer only for a changed configuration, a key registered again or
-a bouncer not running, because a restart empties its table.
+where `dmz-setup.sh --check` finds a difference: in a reload and in an install
+taken again to finish what an earlier one left. It compares the files the step
+installs and what `nftables.service` does, then each rule of the gateway's two
+tables as loaded, against the same rules loaded in a network namespace of their
+own. The files and the chains' policies alone would pass a table with an accept
+put ahead of its rules, which lets everything in. The step prints each
+difference before asking for `keep`, and `make smoke` asks the same every day.
+
+`bouncer-setup.sh` restarts the bouncer only for a changed configuration, a key
+registered again or a bouncer not running, because a restart empties its table.
 
 A file a service mounts from `config/static` is read at the service's start, and
 a bind mount's contents are no part of its unit, so a `git pull` that changes
@@ -7461,7 +7923,9 @@ excuse the next release.
 Optional parts of one file are `render.sh` blocks. A block runs from a line
 `# block requires: VAR…`, or `requires-any:`, to a line `# end block`, each mark
 alone on its line. It is kept while every variable it names is set, or with
-`requires-any` one of them. The marks are never rendered.
+`requires-any` one of them. `# block profile: VAR NAME` keeps its block while
+the list in `VAR`, a copy of a VM's `COMPOSE_PROFILES`, holds `NAME`. The marks
+are never rendered.
 
 **Why.** Homepage reads one `services.yaml`, and Uptime Kuma's groups and
 monitors are one declaration however many files hold them. So a tile, a group or
@@ -7482,7 +7946,9 @@ the render refuses an inner block rather than guess which mark closes which.
 
 `MEDIA_PROFILES`, `APPS_PROFILES` and `PERSONAL_PROFILES` copy each VM's
 `COMPOSE_PROFILES`, and each gates the optional monitors of its own VM's group
-alone (`media`, `apps` and `personal`).
+alone (`media`, `apps` and `personal`). Since 2026-12-25 the last two also gate
+Traefik's health check of each route to an optional service, in a block of its
+template (Optional parts of one file are `render.sh` blocks).
 
 **Why.** This repository cannot see which optional services a VM runs. A monitor
 on one switched off is red for good, which teaches everyone to ignore red. A
@@ -7492,16 +7958,25 @@ VM's `paste` would be off for good while `MEDIA_PROFILES` lacked it. So
 refuses a monitor that waits for a profile in a group no VM's variable is read
 for, which could never be told on or off.
 
+Traefik logs a warning for each health check that fails, not for the change
+alone. With the profiles as shipped, six routes' services are off, which made
+17,280 lines a day in the journal, Vector's archive and Dozzle. A route needs no
+check to answer 502 for a service that is off, so a check waits for its profile
+as a monitor does. qui's does not, as the failover to qBittorrent reads it.
+
 `.env.example` ships each variable as that VM's `.env.example` ships
 `COMPOSE_PROFILES`. `validate.sh` notes each variable absent from `.env`. With
 the VM's directory beside it, it also compares each copy with that VM's `.env`,
 every name in it with a profile some service there runs under and each monitor's
-profile with its service's. A monitor's path is compared with that service's
-healthcheck.
+and each health check's profile with its service's. Both paths are compared with
+that service's healthcheck.
 
 **What a naive change would break.** Watching every optional service makes a
 permanent red. Watching none leaves them unwatched. One variable for every VM
-makes a profile name one VM uses decide another's monitors.
+makes a profile name one VM uses decide another's monitors. A health check
+outside its block writes a line every 30 seconds for as long as its service is
+off. One dropped from a service that runs leaves the waking page to Traefik's
+dial of a sleeping host, which takes seconds to fail.
 
 ## Backups
 
@@ -7552,6 +8027,11 @@ volume the image initialises, readiness asked over TCP, the dump replayed with
 
 A real restore also runs the drill's replay first, into a throwaway of its own,
 before it stops anything, so a dump that fails there leaves the gateway running.
+The drill also fails when the archive lacks CrowdSec's or wg-easy's database,
+AdGuard's settings or the certificates, while a real restore warns and goes on
+(2026-12-25). A backup without them passed before, and only the restore that
+needed one would have shown it.
+
 Readiness is asked over TCP because on an empty volume the entrypoint's
 temporary init server listens on the socket alone. `pg_isready` on the socket
 says ready before the database exists, and a query straight after it can fail.
@@ -7658,6 +8138,11 @@ The push uses `copyto`, never `sync`: a sync makes the far side mirror this
 host, so a wrong Pi would erase the copy meant to outlive it. That stops this
 script deleting, and no more, since root on a compromised Pi reads the same
 `rclone.conf`.
+
+It sends every backup made since the newest one already sent, oldest first, and
+waits up to an hour for one still running (2026-12-25). It used to send the
+newest alone, so a backup whose upload failed, or one made after that night's
+push, was never copied. The first push sends the newest alone.
 
 What keeps the copies is a credential that cannot delete, with versioning on and
 retention set by another credential. docs/01-install.md gives B2's capabilities
@@ -7771,10 +8256,10 @@ The apps VM and the personal VM are directories of their own, `apps/` and
 **Why.** Each has an install order, validator, firewall, backups and pins of its
 own, kept in its directory for the media VM's reason (The media VM is a
 directory of its own). A contract split across two trees drifts silently, so
-`validate.sh` runs one `sibling_parity` for each VM (§3, invariant 16). The
-media VM's Jellyfin and Homarr comparison stays a block of its own, since
-Jellyfin's client is configured in its SSO plugin, not in its environment, where
-the generic comparison reads.
+`validate.sh` runs one `sibling_parity` for each VM (§3, invariant 16). What
+Jellyfin and Audiobookshelf sign in with stays a block of its own, since a
+plugin and a script hold it, not an environment, where the generic comparison
+reads.
 
 What the parity reads is what the two sides keep: ports published in short
 syntax on the VM's own variable, monitor keys that are the VM's service names
@@ -7982,6 +8467,34 @@ hold that no login proves could lock the account out unseen. A reinstalled
 host offers no post-quantum key until its script runs again, so the held
 account is refused, as an impostor is (docs/failure-modes.md).
 
+### Traefik holds the Proxmox host to its own CA (2026-12-25)
+
+Traefik takes a certificate as the Proxmox host's only where the host's own CA
+signed it for `${PROXMOX_HOST}`. `make proxmox-host` copies that CA, the public
+half, into `.env` as `PROXMOX_CA` after its run on the host. `proxmox.yaml.tmpl`
+then gives `pve` a transport that trusts it alone. While none is stored, any
+certificate is taken, and `make smoke` says so.
+
+**Why.**
+
+- **Root's password crosses this hop.** With `insecureSkipVerify`, Traefik hands
+  it, or the ticket of an open session, to whatever answers at the address. A
+  device on the LAN can answer for another's by ARP, and the browser shows the
+  gateway's own certificate throughout.
+- **The host has a CA already.** Proxmox makes one as it is installed, and signs
+  the web UI's certificate, which names the host's address, with it. It renews
+  that certificate within two years, and a CA it renews keeps its key, so the
+  copy here vouches for both.
+- **The copy comes over SSH.** The account already takes the host by that
+  session's key. The CA is stored only when the web UI shows a certificate it
+  signed, so one of the operator's own is never refused by surprise.
+
+**What a naive change would break.** Reading the CA or the certificate from port
+8006 itself trusts whoever answers there that day. Pinning the certificate in
+place of the CA ends the route at its next renewal. Omada's controller has no CA
+to hold it to, so it stays on `insecure`, and `make validate` fails any other
+service there, `pve` included once a CA is stored.
+
 ### The Pi restarts the Proxmox host on a new boot ID, and asks first (2026-12-24)
 
 A run of the host's script that needs a restart, as `--gpu` does, prints
@@ -8018,13 +8531,25 @@ SSH (docs/08-proxmox.md §10).
 - **The Pi holds nearly every value.** `make vm-env` carries the shared ones,
   and the operator's own, Mullvad's number, SearXNG's contact, the Omada
   devices and Renovate's token, are asked once before anything changes. A
-  build of an hour then needs nobody watching. A VM made before keeps the key
-  or token it holds unless the operator says it has changed, so a run taken
-  again asks for neither secret.
+  build of an hour then needs nobody watching. So is the operator's password on
+  each VM made before, and on a media VM only reloaded at the end, whose sudo
+  would otherwise wait at a prompt an hour after the go-ahead. A VM made before
+  keeps the key or token it holds unless the operator says it has changed, so a
+  run taken again asks for neither secret.
+- **A value a VM would refuse is settled first.** The personal VM requires
+  `BACKUP_AGE_RECIPIENT`, so it is made only once the Pi or that VM has one,
+  and one the backups refuse stops the run before anything is made
+  (the estate's
+  [docs/decisions.md](../../docs/decisions.md#the-pis-setup-settles-the-backups-key-pair-2026-12-25)).
+  A Pi set up before its packages step built `age-keygen` cannot make a pair, so
+  the run takes that step first, which one resumed at the VMs passes over.
 - **An answer is given only when it is true.** sudo is answered on a prompt
-  the run makes up for the purpose, so no other question gets the password.
-  `keep` and the question after a fresh login are answered only once a fresh
-  login from the Pi passes, the check the operator would make.
+  the run makes up for the purpose, with a new nonce for each command, so no
+  other question gets the password. Text that quotes the prompt gets none
+  either, unless the VM's output ends there. The raw prompt reads as a fault, so
+  the terminal shows a line in its place. `keep` and the question after a fresh
+  login are answered only once a fresh login from the Pi passes, the check the
+  operator would make.
 - **The host's firewall is rendered on the Pi.** It is the one control a VM's
   root cannot reach. Asked for the file, a compromised VM could widen its own
   limits through the Pi on any run after the first. So the Pi runs the VM
@@ -8041,6 +8566,144 @@ the operator out. Taking a VM's host key from `ssh-keyscan` trusts whoever
 answers at the address: it comes from the build's output, or the guest agent,
 over the host's session the Pi already holds.
 
+### A VM is installed once its setup and its firewall are done (2026-12-25)
+
+`make proxmox-vm` counts a VM as installed once its setup has run to its end and
+Proxmox's firewall is around it. What fails after that, or what its setup went
+on without, is named under the VM's line as the run ends, with what tries it
+again, and the run exits 3 (docs/08-proxmox.md §10).
+
+**Why.**
+
+- **A smoke test reports, and undoes nothing.** A VM that serves with one
+  feature missing was once said to have stopped at `make smoke`. The run left
+  out **Start at boot** and the Pi's own smoke test, failed the setup's `vms`
+  step, and the next run did not offer the VM again, since its timer and its
+  firewall were in place. So nothing more was done for it, and nothing said so.
+- **What is left is read last.** A step that failed early in an hour's output is
+  far above the prompt, so each is said again under its VM's line.
+- **What is left is offered again.** Nothing on the host or the VM tells a VM
+  whose smoke test failed, or whose run was cut short, from one with all of it
+  in place. So the run marks each VM it takes, in `.vm-left-<vm>` on the Pi with
+  a line for each thing left, and takes the mark away once nothing is. A run
+  with no VM named, the setup's `vms` step among them, offers each VM marked.
+  The VM's own `.setup-left` is no such mark: each setup or reload there writes
+  it afresh, and neither a smoke test nor a run cut short does.
+- **The VM's own script gives the status.** `make` turns any failure of its
+  recipe into 2, so the run calls the `scripts/setup.sh` that `make setup` and
+  `make reload` call. The media VM's writes each late step it went on without
+  to `.setup-left`, with what tries it again. The run prints the text of those
+  lines and drops any control character, as they are the VM's words on the
+  Pi's terminal.
+- **`make transcode` runs again after a setup that went on without it.** **Start
+  at boot** waits for it, since a VM that hangs the host as it takes the card
+  would hang it at every boot. Nothing after the run sets **Start at boot**, and
+  a second try costs little. Where it fails again, **Start at boot** stays as it
+  was, and the end gives the command that sets it.
+- **A media VM with no card starts at boot at once.** The card is all there is
+  to prove.
+- **A VM that is off is started before anything is asked of it.** Until its card
+  is proved, the media VM stays off whenever its host restarts, which is when
+  its run is most often taken again. The run once asked every question first,
+  then stopped it at its host key, with the command that had just failed as what
+  goes on. It also read a VM it could not ask as one with no Mullvad key, and
+  asked for the account again. Now it waits for each VM's guest agent, and
+  leaves out alone a VM that does not start or never answers.
+- **A media VM made without an NVIDIA card has no `ollama` profile.** Ollama
+  serves on that card alone, so its step would be left at the end of every run.
+  The run takes it out of `MEDIA_PROFILES`, which the VM is given, and says so
+  before the go-ahead. A VM made before keeps its own profiles, as its card may
+  yet be attached, and its `ollama` step says what it lacks.
+
+**What a naive change would break.** Running the smoke test before **Start at
+boot**, and stopping at it, leaves a media VM that serves off after the host's
+next restart. Reading `make setup`'s own status takes a setup that went on for
+one that stopped. Ending with 0 hides what is left from the setup's `vms` step.
+Asking the host and the VM alone whether a VM is installed makes the command a
+failed run ended with do nothing and read as complete.
+
+### Ctrl-C ends the whole run over the LAN VMs, and so does a lost session (2026-12-25)
+
+`make proxmox-vm` stops at what it is at once Ctrl-C is typed or its session
+drops. It puts back a firewall no fresh login has passed through, then ends as
+any other run does, with a line for each VM and the passwords each build showed
+(docs/08-proxmox.md §10).
+
+**Why.**
+
+- **Ctrl-C ended one step, and the run went on.** Bash goes on from a command
+  that takes the signal and then exits of itself, as ssh does. So the operator
+  who stopped a run of hours stopped one step of one VM, and saw the next VM's
+  begin. A trap for each signal that ends a run now ends this one.
+- **A command on another terminal says so by its status.** While a VM's command
+  runs, the Pi's terminal is raw and Ctrl-C reaches the VM alone, so
+  `scripts/vm-drive.py` exits 130 once it was typed, whatever the command there
+  makes of it. sudo gives its command a terminal of its own too, and returns
+  130. This Pi's setup passes that on, so a reload stopped by it ends the run
+  too.
+- **A command there may go on past it.** A script goes on where its own child
+  took the signal and ended by itself, and its next sudo asked again. So after
+  Ctrl-C no prompt is answered, and a command still at work 15 seconds later has
+  its session closed.
+- **Nothing half done is left behind.** A firewall on trial may shut the Pi out
+  of its VM, and the next run would have found the file in place. The clone and
+  the checkout after it run on a terminal in the VM, whose end git takes as a
+  signal and removes what it has made. Without one it went on there, under the
+  next run.
+- **What must be kept is written before a word is said.** A session that drops
+  takes its terminal first, so a line printed then fails, and its signal comes
+  more than once. The VMs' marks and the firewall come first, and the end runs
+  once, with the signals no longer heard.
+
+**What a naive change would break.** Leaving the end to a trap on `EXIT` alone
+lets a second signal cut it short. Taking the VM's own status for a step stopped
+by Ctrl-C reads a command that ends well after it as done, and the run goes on.
+
+### One run over the LAN VMs at a time (2026-12-25)
+
+A second `make proxmox-vm`, or a setup that reaches its `vms` step, does nothing
+while one is under way on the Pi, and names its process.
+
+**Why.** An operator whose session drops types the command again. The first run
+may still be at work, for minutes where nothing told it that its session went.
+Two at once drive the same VM's setup, offer to remove the build the other is
+at, and take a firewall the other has on trial for one in place.
+
+The first run's process is in `.vm-install.run` beside `.env`, and `/proc` says
+whether it is still that script. So a run cut off by a power cut, which leaves
+the file, holds up nobody.
+
+**What a naive change would break.** A lock on an open descriptor is inherited
+by whatever the run starts, and an ssh left behind by a killed run would hold
+it. A file read without asking `/proc` refuses each run after a power cut until
+someone removes it.
+
+### A VM not installed yet is told apart from one that is down (2026-12-25)
+
+The monitors step gives a VM not installed yet one line in place of its
+monitors, and `make proxmox-vm` ends by having Uptime Kuma ask the VMs' monitors
+again (docs/08-proxmox.md §10).
+
+**Why.**
+
+- **On a first install every VM's monitors are down.** The monitors step comes
+  before the VMs', and a timeout named for each service reads as a fault.
+- **The Proxmox host knows which VMs are installed.** A VM's setup enables its
+  daily smoke timer once its services run, which its guest agent sees. The
+  account that runs the setup asks, as its key opens root there. Root on the Pi
+  holds no such key, so `make monitors` and `make smoke` still name each
+  monitor.
+- **The run ends with the real state.** Kuma asks each monitor every two
+  minutes, so its last answer may be from before a VM came up. The look has Kuma
+  ask each that is not up at once, as **Resume** in its UI does, and waits.
+
+**What a naive change would break.** Moving the monitors step after the VMs'
+leaves the Pi without monitors when that step is skipped or stops. Counting a
+silent guest agent as a VM not installed hides one that is off, or one that
+hangs, as `qm` prints the process alone for a command that does not end in its
+time. Giving root on the Pi a key to the host opens it to every script that runs
+as root here.
+
 ### Only a VM whose build did not finish is removed (2026-12-24)
 
 `proxmox-vm.sh` removes a VM that does not start at its first `qm start`, with
@@ -8052,8 +8715,14 @@ its snippets. `--remove <vmid>` removes one whose build did not finish, and
 
 - **The mark is the build's own.** Such a VM's `cicustom` names the script's
   snippets, `estate-<vm>-user.yaml` and `estate-<vm>-network.yaml`, which the
-  build clears once the first boot passes. A VM made by hand, or one made
-  whole, never carries it.
+  build clears once the first boot has passed and its passwords are shown. A VM
+  made by hand, or one made whole, never carries it.
+- **A build is whole once its passwords were shown.** They are nowhere else. The
+  host goes on with a build whose session has gone, up to the next line it
+  prints, so the passwords come straight after the first boot's checks and
+  before anything more is done to the VM. Shown last, a session lost in the
+  first boot left a VM made whole with two passwords nobody had seen, and the
+  next run took it for one made before.
 - **Nothing is on it yet.** Its data disk, library disk and card are attached
   only after the first boot, so `qm destroy` frees the OS, EFI and cloud-init
   disks of a VM nobody used.
@@ -8208,13 +8877,13 @@ a guest's route is asked for (docs/08-proxmox.md §14).
   backups. So the host asks the Pi and adds what it knows. Neither holds a key
   to the other: the question is a route Traefik serves to the host's address
   alone, and the answer carries the hours and one time, never a path or a name.
-- **Traefik's counts, not its access log.** Seven guests' routes keep no access
-  log, for the paths they would record (SearXNG's router writes no access log,
-  and Actual's, Ghostfolio's and Inbox Zero's routers write no access log).
-  Traefik counts every service's requests with no
-  path and no client, theirs included, so the waker sums the guests' counts and
-  reads no log at all. A sum that moved since the host last asked is a request
-  then, five minutes late at most.
+- **Traefik's counts, not its access log.** Several guests' routes keep no
+  access log, for the paths they would record (SearXNG's router writes no access
+  log, and Actual's, Ghostfolio's and Inbox Zero's routers write no access log).
+  Traefik counts every service's requests with no path and no client, theirs
+  included, so the waker sums the guests' counts and reads no log at all. A sum
+  that moved since the host last asked is a request then, five minutes late at
+  most.
 - **Every doubt keeps the host up.** No answer from the Pi, a log too short to
   rule a request out, no measure of the traffic yet and a locked guest each
   hold it up, and the next run asks again five minutes later. A host left up
@@ -8271,16 +8940,18 @@ connection to it, happens to be open. systemd's default start limit on
 wake until the next boot. A refusal left unread keeps the alarm set and, under
 suspend, the media VM shut down until the host next boots.
 
-### A route devices poll wakes nothing (2026-12-22)
+### A route devices poll wakes nothing (2026-12-25)
 
-`config/templates/traefik/dynamic/personal-polled.yaml.tmpl` holds the
-personal VM's routes that the household's devices poll in the background:
-the bills' calendar, `bills` at `bills.${DOMAIN}`, alone for now. It is not
-one of the guests' files, so `make validate` holds its routes to carrying no
-`wake`, and the waker counts none of their requests. While the host sleeps,
-such a route answers 503 once its health check has failed. The calendar's
-rule passes its one secret path on `chain-internal` and writes no access log
-(personal/docs/decisions.md, The bills).
+`config/templates/traefik/dynamic/personal-polled.yaml.tmpl` holds the personal
+VM's routes that the household's devices ask in the background: the bills'
+calendar, `bills` at `bills.${DOMAIN}`, and what a phone sends Dawarich,
+`dawarich-api` at `places.${DOMAIN}`. It is not one of the guests' files, so
+`make validate` holds its routes to carrying no `wake`, and each to a service of
+its own, as the waker counts by service. So it counts none of their requests.
+While the host sleeps, such a route answers 503 once its health check has
+failed, or 502 while its service's profile is off, which leaves it no check.
+Both are on `chain-internal` and write no access log (personal/docs/decisions.md,
+The bills, and here, A phone reaches Dawarich by its key, on a list of paths).
 
 **Why.**
 
@@ -8288,17 +8959,23 @@ rule passes its one secret path on `chain-internal` and writes no access log
   its charger above all. Counted, those refreshes would keep the host up
   through the quiet hours. With `wake`, each would boot a sleeping host for
   a file that changes once a morning.
+- A phone posts where it is all night, from beside a bed. Counted, its uploads
+  would keep the host up too, for positions that say nobody moved.
 - Nobody waits on a background refresh. A calendar that cannot refresh keeps
   the events it has, and the next refresh after the hours brings the
-  morning's.
+  morning's. Dawarich's own app and the trackers keep what they could not send
+  as each one does, which was not tested here (docs/04-services.md, The one API
+  that passes the sign-in).
 - A file of its own makes that structural: the waker's list of files and
   the check's guests stay one list, with no exception kept in two places.
   The comparison with personal/ reads every template named for the VM, so
   its ports are still checked.
 
-**What a naive change would break.** The route in `personal.yaml.tmpl` keeps
-the host up all night, or wakes it at each refresh. A route someone waits
-on, a page or an app's own sync, in this file never wakes the host for them.
+**What a naive change would break.** The route in `personal.yaml.tmpl`, or one
+here sent to a service there, keeps the host up all night, or wakes it at each
+refresh. A route someone waits on, a page or an app's own sync, in this file
+never wakes the host for them. A phone's app opened by hand during the quiet
+hours is one such: it shows what it holds until a page wakes the host.
 
 ### Wi-Fi and Bluetooth off on the Proxmox host (2026-12-14)
 
@@ -8443,13 +9120,14 @@ the Pi routes is defensible, but costs DHCP (nothing here serves it), throughput
 and availability. One the router routes costs auditability.
 
 **What a naive change would break.** A segment the router routes still needs Pi
-rules. Its traffic arrives on `${LAN_IF}`, matches no `iifname "${DMZ_IF}"` rule
-and is accepted by the container-bridge `oifname` accept, so it reaches every
-published container port. It does not reach the DMZ, since
-`iifname "${LAN_IF}" oifname "${DMZ_IF}"` accepts `@lan_nets` alone. Adding its
-subnet to `lan_nets` to let it in widens the anti-publish drop's notion of the
-LAN as well, so give it an accept of its own, and keep the router-side deny for
-`${DMZ_SUBNET}` regardless.
+rules. Its traffic arrives on `${LAN_IF}` and matches no `iifname "${DMZ_IF}"`
+rule, and the container-bridge `oifname` accept takes what no drop above it
+does. Traefik's 80 and 443 and Squid's 3128 have one for every source outside
+`lan_nets`, so it reaches AdGuard's 53 today, and any port published later. It
+does not reach the DMZ, since `iifname "${LAN_IF}" oifname "${DMZ_IF}"` accepts
+`@lan_nets` alone. Adding its subnet to `lan_nets` to let it in widens the
+anti-publish drop's notion of the LAN as well, so give it an accept of its own,
+and keep the router-side deny for `${DMZ_SUBNET}` regardless.
 
 ### No mDNS or SSDP reflector at any routed boundary (2026-10-03)
 

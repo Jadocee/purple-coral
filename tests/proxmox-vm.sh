@@ -26,8 +26,8 @@
 # through QEMU's user network.
 set -uo pipefail
 
-IMAGE="docker.io/library/debian:trixie@sha256:db311a288aef4e4e0a3c2c1de9a948150774c7a16ac449fc117c899faff8902c"
-
+# shellcheck source=tests/lib.sh
+source "$(dirname "$0")/lib.sh"
 if [[ "${1:-}" != --inside ]]; then
   quick=0
   case "${1:-}" in
@@ -35,10 +35,8 @@ if [[ "${1:-}" != --inside ]]; then
     --quick) quick=1 ;;
     *) echo "usage: tests/proxmox-vm.sh [--quick]" >&2; exit 2 ;;
   esac
-  ROOT="$(cd "$(dirname "$0")/.." && pwd)"
   S="${ROOT}/gateway/scripts/proxmox-vm.sh"
-  engine="$(command -v podman || command -v docker)" ||
-    { echo "Neither Podman nor Docker is installed here." >&2; exit 2; }
+  needs_engine
   url="$(sed -n 's/^IMAGE_URL="\(.*\)"$/\1/p' "${S}")"
   sha="$(sed -n 's/^IMAGE_SHA512="\(.*\)"$/\1/p' "${S}")"
   cache="${XDG_CACHE_HOME:-${HOME}/.cache}/estate"
@@ -51,10 +49,7 @@ if [[ "${1:-}" != --inside ]]; then
     pinned "${image}.part" || { rm -f "${image:?}.part"; echo "The image fetched is not the one the script pins." >&2; exit 2; }
     mv -f "${image}.part" "${image}"
   fi
-  "${engine}" run --rm --init --network host --cap-add NET_RAW --cap-add MKNOD -e QUICK="${quick}" -e HTTP_PROXY -e HTTPS_PROXY -e NO_PROXY \
-    -e http_proxy -e https_proxy -e no_proxy -v "${ROOT}:/tree:ro" -v "${cache}:/image:ro" "${IMAGE}" \
-    bash /tree/tests/proxmox-vm.sh --inside
-  exit $?
+  in_debian --init --network host --cap-add NET_RAW --cap-add MKNOD -e QUICK="${quick}" -v "${cache}:/image:ro"
 fi
 
 # --- inside the container, as root -------------------------------------------
@@ -68,28 +63,9 @@ grep -qx "BRIDGE_SYS=${BR}" "${S}" || { echo "proxmox-vm.sh names vmbr0's bridge
 mkdir -p "${BR}"
 echo 1 >"${BR}/vlan_filtering"
 FAKE=/var/lib/fakepve
-passed=0
-failed=0
-section() { printf '\n== %s\n' "$1"; }
-expect() {
-  local what="$1"
-  shift
-  if "$@"; then
-    passed=$((passed + 1)); printf 'PASS  %s\n' "${what}"
-  else
-    failed=$((failed + 1)); printf 'FAIL  %s\n' "${what}"
-    [[ -z "${out:-}" ]] || tail -n 15 <<<"${out}" | sed 's/^/      | /'
-  fi
-}
-has() { grep -qF -- "$2" <<<"$1"; }
-lacks() { ! grep -qF -- "$2" <<<"$1"; }
 # The script as the admin machine sends it: bash -s, the script on stdin.
 apply() { bash -s -- "$@" <"${S}" 2>&1; }
-finish() { printf '\n%d passed, %d failed\n' "${passed}" "${failed}"; (( failed == 0 )); exit $?; }
 
-export DEBIAN_FRONTEND=noninteractive
-printf '#!/bin/sh\nexit 101\n' >/usr/sbin/policy-rc.d
-chmod 0755 /usr/sbin/policy-rc.d
 cat >/etc/apt/sources.list.d/backports.sources <<'EOF'
 Types: deb
 URIs: http://deb.debian.org/debian/
@@ -97,12 +73,11 @@ Suites: trixie-backports
 Components: main
 Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
 EOF
-apt-get update -qq >/dev/null 2>&1 || { echo "apt-get update failed: is Debian's archive reachable?"; exit 2; }
+apt_ready
 pkgs=(openssl iproute2 iputils-ping python3 python3-yaml python3-netplan cloud-init)
 (( QUICK )) || pkgs+=(qemu-system-x86 qemu-utils ovmf genisoimage)
-apt-get install -y -qq --no-install-recommends "${pkgs[@]}" >/dev/null 2>&1 || { echo "apt-get could not install the tools"; exit 2; }
-apt-get install -y -qq --no-install-recommends -t trixie-backports openssh-client >/dev/null 2>&1 ||
-  { echo "apt-get could not install OpenSSH's client from trixie-backports"; exit 2; }
+apt_get "the tools" "${pkgs[@]}"
+apt_get "OpenSSH's client from trixie-backports" -t trixie-backports openssh-client
 
 mkdir -p /keys /root/.ssh
 ssh-keygen -q -t mldsa44-ed25519 -N '' -C admin@pq -f /keys/admin
@@ -214,13 +189,6 @@ FS=/tmp/proxmox-vm-fakesys.sh
 sed 's|^SYS=/sys$|SYS=/fake/sys|' "${S}" >"${FS}"
 grep -qx 'SYS=/fake/sys' "${FS}" || { echo "proxmox-vm.sh no longer sets SYS on a line of its own, which this test replaces."; exit 2; }
 applyf() { bash -s -- "$@" <"${FS}" 2>&1; }
-pci() {
-  local d="/fake/sys/bus/pci/devices/$1"
-  mkdir -p "${d}"
-  echo "$2" >"${d}/class"
-  echo "$3" >"${d}/vendor"
-  [[ -z "${4:-}" ]] || ln -sfn "../../../bus/pci/drivers/$4" "${d}/driver"
-}
 pci 0000:01:00.0 0x030000 0x10de vfio-pci
 pci 0000:01:00.1 0x040300 0x10de vfio-pci
 pci 0000:02:00.0 0x020000 0x8086 igb
@@ -539,6 +507,8 @@ def qm(args):
     if cmd == "disk" and rest and rest[0] == "resize":
         cmd, rest = "disk resize", rest[1:]
     if cmd == "list" and not rest:
+        if os.path.exists(os.path.join(STATE, "list-fails")):
+            die("ipcc_send_rec[1] failed: Connection refused\nUnable to load access control list: Connection refused")
         print("      VMID NAME                 STATUS     MEM(MB)    BOOTDISK(GB) PID       ")
         for v in vmids():
             conf, p = load(v), pid(v)
@@ -862,7 +832,23 @@ disk_is
 printf '{"name": "old-media", "scsi1": "%s,backup=0,iothread=1,size=20G", "net0": "virtio=BC:24:11:00:00:02,bridge=vmbr0"}\n' "${DISK}" >"${FAKE}/107.json"
 out="$(applyf media "${NET[@]}" alex --data-disk "${DISK}")"; rc=$?
 expect "a disk another VM has: refused" has "${out}" "VM 107 has ${DISK} already"
+ln -sfn ../../sdx /dev/disk/by-id/wwn-0xDATA
+printf '{"name": "old-media", "scsi1": "/dev/disk/by-id/wwn-0xDATA,backup=0", "net0": "virtio=BC:24:11:00:00:02,bridge=vmbr0"}\n' >"${FAKE}/107.json"
+out="$(applyf media "${NET[@]}" alex --data-disk "${DISK}")"; rc=$?
+expect "... by another of its names: refused" has "${out}" "VM 107 has ${DISK} already"
+mkdir -p /fake/lsblk/sdx1
+echo sdx >/fake/lsblk/sdx1/PKNAME
+mknod /dev/sdx1 b 8 241 2>/dev/null || true
+printf '{"name": "old-media", "scsi1": "/dev/sdx1,backup=0", "net0": "virtio=BC:24:11:00:00:02,bridge=vmbr0"}\n' >"${FAKE}/107.json"
+out="$(applyf media "${NET[@]}" alex --data-disk "${DISK}")"; rc=$?
+expect "... a partition of it: refused" has "${out}" "VM 107 has ${DISK} already"
 rm -f "${FAKE}/107.json"
+mkdir -p /etc/pve/lxc
+printf 'hostname: files\nmp0: /dev/sdx1,mp=/srv\n[old]\nmp1: /dev/sdy1,mp=/old\n' >/etc/pve/lxc/120.conf
+out="$(applyf media "${NET[@]}" alex --data-disk "${DISK}")"; rc=$?
+expect "... a container's: refused" has "${out}" "VM 120 has ${DISK} already"
+rm -f /etc/pve/lxc/120.conf /dev/disk/by-id/wwn-0xDATA
+rm -rf /fake/lsblk/sdx1
 expect "no VM made by any of them" test "$(pvesh get /cluster/resources --type vm --output-format json)" = "[]"
 
 # What scripts/vm-install.sh asks of the host before it asks the operator
@@ -894,6 +880,11 @@ out="$(bash -s -- --survey <"${FS}" 2>&1)"; rc=$?
 expect "--survey: a VM whose disk is gone from the host, its path resolving to nothing" bash -c '[[ $1 -eq 0 && "$2" == *"$3"* ]]' _ "${rc}" "${out}" \
   "$(printf 'vm\t108\told\t')"
 rm -f "${FAKE}/107.json" "${FAKE}/108.json"
+: >"${FAKE}/list-fails"
+out="$(bash -s -- --survey <"${FS}" 2>/tmp/survey.err)"; rc=$?
+expect "--survey: a host that cannot list its VMs yet, said so rather than surveyed as having none" bash -c '[[ $1 -eq 1 && -z "$2" &&
+  "$3" == *"ipcc_send_rec[1] failed: Connection refused"*"qm list fails on this host, so which VMs it holds, and which disks are theirs, is not known."* ]]' _ "${rc}" "${out}" "$(cat /tmp/survey.err)"
+rm -f "${FAKE}/list-fails"
 printf '%s\n' "" /srv/old >/fake/lsblk/MOUNTPOINT
 out="$(bash -s -- --survey <"${FS}" 2>&1)"; rc=$?
 expect "--survey: a disk the host has mounted, the host's" bash -c 'grep -q "^disk	[^	]*	/dev/sdx	.*	host	-	-\$" <<<"$1"' _ "${out}"
@@ -935,6 +926,10 @@ disk_is
 printf '{"name": "media", "scsi1": "%s,backup=0,iothread=1,size=20G", "net0": "virtio=BC:24:11:00:00:02,bridge=vmbr0,firewall=1"}\n' "/dev/disk/by-id/wwn-0xDATA" >"${FAKE}/107.json"
 wipe "${DISK}"
 expect "... one a VM has, by another of its names: refused" bash -c '[[ $1 -eq 1 && "$2" == *"$3 is VM 107'"'"'s, so it is not wiped."* ]]' _ "${rc}" "${out}" "${DISK}"
+: >"${FAKE}/list-fails"
+wipe "${DISK}"
+expect "... that one while the host cannot list its VMs: refused" bash -c '[[ $1 -eq 1 && "$2" == *"qm list fails on this host"* ]]' _ "${rc}" "${out}"
+rm -f "${FAKE}/list-fails"
 rm -f "${FAKE}/107.json"
 mkdir -p /fake/sys/class/block/sdx1/holders/dm-0
 wipe "${DISK}"
@@ -1022,6 +1017,11 @@ out="$(bash -s -- --remove 1o1 <"${S}" 2>&1)"; rc=$?
 expect "--remove: no VM ID, the usage" bash -c '[[ $1 -eq 2 && "$2" == *"proxmox-vm.sh --remove <vmid>"* ]]' _ "${rc}" "${out}"
 : >"${FAKE}/hdd"
 : >"${FAKE}/hdd-vm-102-disk-0.raw"
+: >"${FAKE}/hdd-vm-131-disk-0.raw"
+: >"${FAKE}/hdd-vm-101-disk-0.raw"
+expect "--survey: a data disk whose VM is gone, and not one whose VM is here" bash -c 'grep -qx "volume	131	-	0" <<<"$1" && ! grep -q "^volume	101" <<<"$1"' \
+  _ "$(bash -s -- --survey <"${S}" 2>&1)"
+rm -f "${FAKE}/hdd-vm-101-disk-0.raw" "${FAKE}/hdd-vm-131-disk-0.raw"
 printf '{"name": "personal", "cicustom": "user=local:snippets/estate-personal-user.yaml,network=local:snippets/estate-personal-network.yaml", "unused0": "hdd:vm-102-disk-0,size=64G", "net0": "virtio=BC:24:11:00:00:07,bridge=vmbr0"}\n' >"${FAKE}/102.json"
 out="$(bash -s -- --remove 102 <"${S}" 2>&1)"; rc=$?
 expect "--remove: one holding a volume on storage hdd, refused, naming it" bash -c '[[ $1 -eq 1 && "$2" == *"$3"* ]]' _ "${rc}" "${out}" \
@@ -1148,7 +1148,7 @@ section "8. the apps VM's data disk"
 D=/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_drive-scsi1 AH=/var/lib/selfhost-apps/podman
 out="$(vm_ssh 100 alex@127.0.0.1 "lsblk -ndbo SIZE ${D}")"
 expect "the data disk in the VM, 64 GiB under the name the step looks for" test "${out}" = 68719476736
-tar -C /tree -cf - apps/scripts/lib.sh tools/podman.sh tools/data-disk.sh | vm_ssh 100 alex@127.0.0.1 'mkdir -p t && tar -C t -xf -'
+tar -C /tree -cf - apps/scripts/lib.sh tools | vm_ssh 100 alex@127.0.0.1 'mkdir -p t && tar -C t -xf -'
 vm_ssh 100 alex@127.0.0.1 'cat >t/apps/.env' </tree/tests/fixtures/apps.env
 # The stack's account with its manager kept running by lingering, as the
 # host step leaves it, and what an image pull leaves in its home.
@@ -1201,7 +1201,7 @@ port="$(cat "${FAKE}/100.port")"
 awk -v p="[127.0.0.1]:${port}" '/for known_hosts:/ {k = 1; next} k && $2 ~ /^ssh-/ {print p, $2, $3; next} {k = 0}' <<<"${out}" >/tmp/known_hosts
 start=${SECONDS}
 until [[ "$(banner "${port}")" == SSH- ]] || (( SECONDS - start >= 600 )); do sleep 5; done
-tar -C /tree -cf - apps/scripts/lib.sh tools/podman.sh tools/data-disk.sh | vm_ssh 100 alex@127.0.0.1 'mkdir -p t && tar -C t -xf -'
+tar -C /tree -cf - apps/scripts/lib.sh tools | vm_ssh 100 alex@127.0.0.1 'mkdir -p t && tar -C t -xf -'
 vm_ssh 100 alex@127.0.0.1 'cat >t/apps/.env' </tree/tests/fixtures/apps.env
 printf '%s\n' "${op_pw}" | vm_ssh 100 alex@127.0.0.1 "sudo -S -p '' sh -c 'groupadd -g 2000 apps && install -d /var/lib/selfhost-apps && useradd -u 2000 -g 2000 -M -d ${AH} -s /usr/sbin/nologin apps && install -d -o 2000 -g 2000 -m 0700 ${AH} && loginctl enable-linger apps && for i in \$(seq 60); do [ -S /run/user/2000/bus ] && break; sleep 1; done'" >/dev/null
 out="$(printf '%s\n' "${op_pw}" | vm_ssh 100 alex@127.0.0.1 "sudo -S -p '' sh -c 't/tools/data-disk.sh t/apps && findmnt -nro TARGET -M ${AH} && findmnt -nro TARGET -M /srv/backup && systemctl is-active user@2000.service && cat ${AH}/.local/share/containers/storage/layer /srv/backup/apps/apps-20261214T020000.tar.gz'")"
@@ -1263,7 +1263,7 @@ expect "Secure Boot off" grep -qx secure-boot-off <<<"${out}"
 expect "the library disk under the name setup's storage step looks for" grep -qxE '/dev/sd[a-z]' <<<"${out}"
 # The guest's own storage step on that disk: udev, the guest's kernel and
 # the cloud image's tools, from the fixture's .env.
-tar -C /tree -cf - media/scripts/storage.sh media/scripts/lib.sh tools/podman.sh | vm_ssh 102 alex@127.0.0.1 'mkdir -p t && tar -C t -xf -'
+tar -C /tree -cf - media/scripts/storage.sh media/scripts/lib.sh tools | vm_ssh 102 alex@127.0.0.1 'mkdir -p t && tar -C t -xf -'
 vm_ssh 102 alex@127.0.0.1 'cat >t/media/.env' </tree/tests/fixtures/media.env
 out="$(printf '%s\n' "${media_pw}" | vm_ssh 102 alex@127.0.0.1 'sudo -S -p "" sh -c "t/media/scripts/storage.sh && t/media/scripts/storage.sh --check && findmnt -nro SOURCE,TARGET,FSTYPE -M /srv/media/data && findmnt -nro SOURCE,TARGET,FSTYPE -M /srv/backup && grep ^LABEL= /etc/fstab"')"
 expect "the storage step partitions and mounts the blank disk" has "${out}" "Partitioning /dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_drive-scsi1, which is blank: 4096 MiB labelled backup"
@@ -1370,11 +1370,34 @@ id="$(sed -n 's/^Creating VM \([0-9]*\), renovate:.*/\1/p' <<<"${out}")"
 expect "exit 1, the VM made but not back" test "${rc}" -eq 1
 expect "... saying so" has "${out}" "VM ${id} started again, but its guest agent did not answer within 1 minutes. Debian is made all the same."
 expect "... not called running" lacks "${out}" "runs Debian 13"
-expect "... its host keys and both passwords shown all the same" bash -c '[[ "$1" == *"Its host keys, for known_hosts:"*" ssh-mldsa44-ed25519 "* &&
-  "$1" =~ "password, for sudo:"\ +[^[:space:]]+ && "$1" =~ "password, for the console alone: "[^[:space:]]+ ]]' _ "${out}"
+expect "... its host keys and both passwords shown before it" bash -c '[[ "$1" == *"Its host keys, for known_hosts:"*" ssh-mldsa44-ed25519 "* &&
+  "$1" =~ "password, for sudo:"\ +[^[:space:]]+ && "$1" =~ "password, for the console alone: "[^[:space:]]+.*"started again, but" ]]' _ "${out}"
 expect "... the VM running, made, with Start at boot" bash -c '[[ "$(qm status "$1")" == "status: running" ]] &&
   ! qm config "$1" | grep -q "^cicustom:" && qm config "$1" | grep -qx "onboot: 1"' _ "${id}"
 qm stop "${id}"
 qm destroy "${id}"
+
+section "16. a build whose session is lost on the first boot"
+# Its reader leaves as the first boot begins, as sshd does with a connection
+# closed. The note after five minutes, which would end the build there, waits.
+sed 's/^note=\$(( started + 300 ))$/note=${deadline}/' "${S}" >/tmp/proxmox-vm-quiet.sh
+grep -qx 'note=${deadline}' /tmp/proxmox-vm-quiet.sh ||
+  { echo "proxmox-vm.sh sets its first note on no line this test can move."; exit 2; }
+start=${SECONDS}
+bash -s -- renovate "${NET[@]}" alex </tmp/proxmox-vm-quiet.sh 2>&1 | sed '/ is on its first boot: /q' >/tmp/lost.out
+rc="${PIPESTATUS[0]}"
+echo "the script took $(( (SECONDS - start) / 60 )) minutes"
+out="$(cat /tmp/lost.out)"
+id="$(sed -n 's/^Creating VM \([0-9]*\), renovate:.*/\1/p' <<<"${out}")"
+expect "it ends without its reader, not 0" test "${rc}" -ne 0
+expect "... once the first boot has passed" has "$(qm guest exec "${id}" -- cloud-init status)" "status: done"
+expect "... the VM as that boot left it, neither turned off nor its cloud-init" bash -c '[[ "$(qm status "$1")" == "status: running" ]] &&
+  qm guest exec "$1" -- test ! -e /etc/cloud/cloud-init.disabled | grep -qE "\"exitcode\" : 0"' _ "${id}"
+expect "... its console's reader stopped with it" bash -c '! grep -qs "IO::Socket::UNI[X]" /proc/[0-9]*/cmdline'
+mac="$(qm config "${id}" | sed -n 's/^net0: virtio=\([0-9A-F:]*\),.*/\1/p')"
+expect "... and still a build that did not finish, as nobody saw its passwords" has "$(bash -s -- --survey <"${S}" 2>&1)" \
+  "$(printf 'vm\t%s\trenovate\trunning\t%s\tunfinished' "${id}" "${mac}")"
+out="$(bash -s -- --remove "${id}" <"${S}" 2>&1)"; rc=$?
+expect "... so --remove takes it for the next build" bash -c '[[ $1 -eq 0 && "$2" == *"Removed VM $3, renovate"* ]]' _ "${rc}" "${out}" "${id}"
 
 finish

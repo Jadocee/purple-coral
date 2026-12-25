@@ -94,6 +94,9 @@ export function pushBody(received, subscription) {
   };
 }
 
+/** A request's signal: its time limit, and the relay's stop where it is given one. */
+const within = (ms, stop) => AbortSignal.any([AbortSignal.timeout(ms), ...(stop ? [stop] : [])]);
+
 /** Access tokens for the service account, each kept until a minute before it ends. */
 export class Tokens {
   constructor(key, fetchImpl = fetch) {
@@ -103,7 +106,8 @@ export class Tokens {
     this.until = 0;
   }
 
-  async get() {
+  /** @param {AbortSignal} [stop] ends the request for a new one */
+  async get(stop) {
     if (this.token && Date.now() < this.until) return this.token;
     const res = await this.fetch(TOKEN_URI, {
       method: "POST",
@@ -112,7 +116,7 @@ export class Tokens {
         grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
         assertion: assertion(this.key, Math.floor(Date.now() / 1000)),
       }),
-      signal: AbortSignal.timeout(30_000),
+      signal: within(30_000, stop),
     });
     const body = await res.json().catch(() => ({}));
     if (!res.ok || !body.access_token) {
@@ -126,18 +130,20 @@ export class Tokens {
 
 /**
  * One pull: the messages waiting, each posted to the webhook, those it took
- * acknowledged. Returns how many were delivered and how many refused.
- * @param {{ tokens: Tokens, subscription: string, webhook: string, fetchImpl?: typeof fetch }} ctx
+ * acknowledged. Returns how many were delivered and how many refused. Told to
+ * stop, it ends the request it waits on and acknowledges what the webhook
+ * took. The rest stay in the subscription and come back.
+ * @param {{ tokens: Tokens, subscription: string, webhook: string, fetchImpl?: typeof fetch, stop?: AbortSignal }} ctx
  */
-export async function pullOnce({ tokens, subscription, webhook, fetchImpl = fetch }) {
-  const auth = { authorization: `Bearer ${await tokens.get()}`, "content-type": "application/json" };
+export async function pullOnce({ tokens, subscription, webhook, fetchImpl = fetch, stop }) {
+  const auth = { authorization: `Bearer ${await tokens.get(stop)}`, "content-type": "application/json" };
   let res;
   try {
     res = await fetchImpl(`${PUBSUB}/${subscription}:pull`, {
       method: "POST",
       headers: auth,
       body: JSON.stringify({ maxMessages: 10 }),
-      signal: AbortSignal.timeout(120_000),
+      signal: within(120_000, stop),
     });
   } catch (e) {
     if (e?.name === "TimeoutError") return { delivered: 0, refused: 0, answered: false };
@@ -149,17 +155,19 @@ export async function pullOnce({ tokens, subscription, webhook, fetchImpl = fetc
   const taken = [];
   let refused = 0;
   for (const r of received) {
+    if (stop?.aborted) break;
     let status = 0;
     try {
       const posted = await fetchImpl(webhook, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(pushBody(r, subscription)),
-        signal: AbortSignal.timeout(60_000),
+        signal: within(60_000, stop),
       });
       status = posted.status;
       await posted.body?.cancel();
     } catch {
+      if (stop?.aborted) break;
       status = 0;
     }
     if (status >= 200 && status < 300) taken.push(r.ackId);
@@ -179,7 +187,18 @@ export async function pullOnce({ tokens, subscription, webhook, fetchImpl = fetc
 }
 
 /**
- * One scheduled call, as upstream's cron makes it.
+ * An error as the log and the state carry it. Node's fetch says only "fetch
+ * failed", and keeps what did in the cause's code, such as ENOTFOUND, which
+ * holds no address and so no token.
+ * @param {Error} e
+ */
+export function reason(e) {
+  return e.cause?.code ? `${e.message} (${e.cause.code})` : e.message;
+}
+
+/**
+ * One scheduled call, as upstream's cron makes it. Five minutes is as long
+ * as Node's fetch waits for an answer to begin, whatever its signal allows.
  * @param {string} app
  * @param {string} path
  * @param {string} secret
@@ -188,7 +207,7 @@ export async function pullOnce({ tokens, subscription, webhook, fetchImpl = fetc
 export async function call(app, path, secret, fetchImpl = fetch) {
   const res = await fetchImpl(`${app}${path}`, {
     headers: { authorization: `Bearer ${secret}` },
-    signal: AbortSignal.timeout(15 * MINUTE),
+    signal: AbortSignal.timeout(5 * MINUTE),
   });
   await res.body?.cancel();
   return res.status;
@@ -239,7 +258,7 @@ async function main() {
       running.add(job.path);
       call(app, job.path, env.CRON_SECRET)
         .then((code) => { if (code !== 200) log(`${job.path} answered ${code}`); })
-        .catch((e) => log(`${job.path} failed: ${e.message}`))
+        .catch((e) => log(`${job.path} failed: ${reason(e)}`))
         .finally(() => running.delete(job.path));
     }
   }, 15_000);
@@ -250,7 +269,7 @@ async function main() {
   let backoff = 5_000;
   while (!stop.signal.aborted) {
     try {
-      const r = await pullOnce({ tokens, subscription, webhook });
+      const r = await pullOnce({ tokens, subscription, webhook, stop: stop.signal });
       if (r.answered) {
         state.pulledAt = new Date().toISOString();
         await writeFile(pulled, "").catch(() => {});
@@ -267,15 +286,18 @@ async function main() {
         backoff = 5_000;
       }
     } catch (e) {
-      state.lastError = e.message;
+      if (stop.signal.aborted) break;
+      state.lastError = reason(e);
       await save();
-      log(e.message);
+      log(state.lastError);
       await sleep(backoff, stop.signal);
       backoff = Math.min(backoff * 2, 5 * MINUTE);
     }
   }
+  // The app finishes a scheduled call it has begun, whoever waits for it.
   clearInterval(timer);
   log("stopped");
+  process.exit(0);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await main();

@@ -75,12 +75,14 @@ nano .env          # RENOVATE_TOKEN, and what the Pi left as the example has it
 make setup
 ```
 
-`setup.sh --list` gives the steps. The firewall step applies
-`table inet renovate` and asks you to type `keep` within 120 seconds, from
-the SSH session it did not cut off. Anything else, or nothing, puts the old
-table back. Then write Proxmox's file around the VM (docs/01-proxmox.md,
-section 5) and run `sudo make smoke`. It fails until that file is in
-force.
+`setup.sh --list` gives the steps. One that fails stops the run and names
+the command that resumes from it, but for `pull`: each timer's run pulls its
+image again, so the setup goes on to the timers, exits 3 and says that `make
+pull` tries it again. The firewall step applies `table inet renovate` and
+asks you to type `keep` within 120 seconds, from the SSH session it did not
+cut off. Anything else, or nothing, puts the old table back. Then write
+Proxmox's file around the VM (docs/01-proxmox.md, section 5) and run `sudo
+make smoke`. It fails until that file is in force.
 
 ## 4. The first run and the first scan
 
@@ -95,6 +97,8 @@ make status     # the next run, and how the last one ended
 The first run with a new token is worth reading whole, `make logs`: it
 opens, or finds, the Dependency Dashboard issue, then proposes each pin
 with a release at least three days old, each as a pull request into `dev`.
+GHCR gives no date, so a move from there is proposed at once and says to look
+its release up.
 Nothing merges by itself.
 
 The first scan of the estate's images is the coming Monday at 05:47 in
@@ -140,7 +144,7 @@ key, which the Pi then refuses until `RENOVATE_HOST_KEY` is the new one.
   accepted. Then revoke the old one in GitHub. Nothing needs a restart: the
   next run reads `.env` afresh.
 - **The run's time**: `RENOVATE_RUN_AT` in `scripts/lib.sh`, which
-  `validate.sh` holds inside Monday's first six hours in Sydney, the hours
+  `validate.sh` holds to Monday in Sydney, the day
   `renovate.json5` gives the week's digest refresh. Move both together, or
   neither.
 - **The scan's time**: `RENOVATE_SCAN_AT` in `scripts/lib.sh`, which

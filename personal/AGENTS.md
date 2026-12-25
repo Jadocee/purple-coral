@@ -16,8 +16,8 @@ that runs gateway/. The Pi terminates TLS, authenticates and routes. This VM
 runs the couple's own apps: Actual Budget, Ghostfolio with its Postgres and
 Valkey, Wallos, linkding and the household ledger's job, which keeps the two
 partners' private budgets agreeing on who owes whom and keeps the rent book.
-openGym, Inbox Zero, Nametag and openNutrition are installs of their own,
-each behind a profile.
+openGym, Inbox Zero, Nametag, openNutrition and Dawarich are installs of
+their own, each behind a profile.
 
 The gateway's design assumes two things about the VM that only the VM can
 enforce: that it answers the Pi and nothing else, and that what runs on it,
@@ -27,15 +27,12 @@ enforced here: by table inet personal on the VM and table inet
 personal_netns inside the network namespace of the account the stack runs
 as, whose models `validate.sh` walks before they are loaded (section 3,
 invariant 16), and by Proxmox's firewall around it. Everything here is the
-household's finances and their history, so a third concern runs through what
-follows: each app's own way round Authentik is shut, and the data leaves the
-VM only encrypted.
+household's finances, what the couple write down and where they have been,
+so a third concern runs through what follows: each app's own way round
+Authentik is shut, and the data leaves the VM only encrypted.
 
-Still open: nothing has run on a Proxmox host or on the VM itself, only
-openGym's sign-in here has run through Authentik itself, neither of Up's
-feeds has run against Up and no rent notice has gone through ntfy (section
-7, items 3, 38, 41, 42 and 53). openGym's backup and restore have not run,
-nor has its memory been measured (item 39).
+What has not been proven is in docs/gaps.md, first how far the install has
+gone on the VM itself (section 7, item 41).
 
 ---
 
@@ -53,9 +50,10 @@ Pi (PI_LAN_IP) ──► VM_PERSONAL_HOST:<port> ──► table inet personal, 
  linkding 172.29.1.11  wallos 172.29.1.12               actual 172.29.2.10
  ghostfolio 172.29.1.13  up-fetch, run only             nametag 172.29.2.16
  inbox-zero 172.29.1.14                                 opengym-api 172.29.2.17
+                 │                                      dawarich 172.29.2.18
                  │                                      opengym
                  │                                                          │
-                 ▼ the internet, DNS_SERVERS,                               ▼ .10, .16, .17: the Pi's 443
+                 ▼ the internet, DNS_SERVERS,                               ▼ .10, .16 to .18: the Pi's 443
    .11 to .13: the Pi's 443, for Authentik            .16: public tcp 465 and 587,
    .14: the Pi's 443, for Ollama                      and DNS_SERVERS, ✗ nothing else
    (no other address at home)
@@ -75,6 +73,8 @@ Pi (PI_LAN_IP) ──► VM_PERSONAL_HOST:<port> ──► table inet personal, 
    opennutrition-db at 172.29.9.10. opennutrition is on personal_direct
    too, from a dynamic address, for Open Food Facts and NIH, and on
    personal_gym at 172.29.6.11, which opens opengym-api's 3000 alone.
+ personal_places (internal): dawarich, dawarich-db at 172.29.10.10 and
+   dawarich-cache at 172.29.10.11.
  the account's own sockets: an ad hoc podman run, and the household job's
    build, through pasta, held by table inet personal's output chain to
    DNS_SERVERS, the Pi's 443 and the internet, and no other address at home.
@@ -83,20 +83,21 @@ Pi (PI_LAN_IP) ──► VM_PERSONAL_HOST:<port> ──► table inet personal, 
 | Network | Bridge | Subnet, dynamic range | Internal | ICC | Egress the firewall allows |
 |---|---|---|---|---|---|
 | `personal_direct` | `pers-direct` | 172.29.1.0/24, .128/25 | no | off | the internet, up-fetch's Up API among it, from a dynamic address while it runs, and DNS to `DNS_SERVERS`. The Pi's 443 from the fixed addresses of linkding, Wallos and Ghostfolio, for Authentik, and of Inbox Zero, for Ollama, alone, and no other address at home |
-| `personal_ingress` | `pers-ingress` | 172.29.2.0/24, .128/25 | no | off | none, but the Pi's 443 from the fixed addresses of Actual, Nametag and openGym's server, and public tcp 465 and 587 and DNS to `DNS_SERVERS` from Nametag's: it exists so a container can publish a port, openGym's nginx's among them |
+| `personal_ingress` | `pers-ingress` | 172.29.2.0/24, .128/25 | no | off | none, but the Pi's 443 from the fixed addresses of Actual, Nametag, openGym's server and Dawarich, and public tcp 465 and 587 and DNS to `DNS_SERVERS` from Nametag's: it exists so a container can publish a port, openGym's nginx's among them |
 | `personal_apps` | `pers-apps` | 172.29.3.0/24, .128/25 | yes | on | none: Actual and the household job |
 | `personal_folio` | `pers-folio` | 172.29.4.0/24, .128/25 | yes | on | none: Ghostfolio, its Postgres and its Valkey |
 | `personal_gym` | `pers-gym` | 172.29.6.0/24, .128/25 | yes | on | none: openGym's nginx and its server, and openNutrition's fixed address to the server's 3000 alone, which nothing there may open |
 | `personal_inbox` | `pers-inbox` | 172.29.7.0/24, .128/25 | yes | on | none: Inbox Zero, its Postgres, its Valkey, the bridge and the relay |
 | `personal_circle` | `pers-circle` | 172.29.8.0/24, .128/25 | yes | on | none: Nametag and its Postgres |
 | `personal_nutrition` | `pers-nutrition` | 172.29.9.0/24, .128/25 | yes | on | none: openNutrition, its seed and its Postgres |
+| `personal_places` | `pers-places` | 172.29.10.0/24, .128/25 | yes | on | none: Dawarich, its Postgres with PostGIS and its Valkey |
 
-The eight rows are `PERSONAL_NETWORKS` in `scripts/lib.sh`, the fixed
-addresses `PERSONAL_FIXED` there, and the ports each app publishes on
+The rows are `PERSONAL_NETWORKS` in `scripts/lib.sh`, the fixed addresses
+`PERSONAL_FIXED` there, and the ports each app publishes on
 `VM_PERSONAL_HOST`, host to container, are Actual's 5006:5006, Ghostfolio's
 3333:3333, Wallos's 8282:80, linkding's 9090:9090, openGym's 8383:8080,
-Inbox Zero's 8484:3000, Nametag's 8585:3000, openNutrition's 8686:3000 and
-the bills' calendar's 8787:8080.
+Inbox Zero's 8484:3000, Nametag's 8585:3000, openNutrition's 8686:3000, the
+bills' calendar's 8787:8080 and Dawarich's 8888:3000.
 
 ---
 
@@ -138,11 +139,11 @@ the bills' calendar's 8787:8080.
    its network's dynamic range, set by the service's `ipv4_address`,
    declared in `PERSONAL_FIXED` and written literally in the namespace's
    template. `validate.sh` ties the three together both ways, reading the
-   template as nft lists it, holds the exception to the Pi's 443 to the
-   seven apps that sign in through Authentik and Inbox Zero's model, and
-   fails any accept towards the LAN, from a network other than
-   `personal_direct`, that names no fixed source address. `smoke.sh` proves
-   each from inside the container that holds it.
+   template as nft lists it, holds the exception to the Pi's 443 to the apps
+   that sign in through Authentik and Inbox Zero's model, and fails any
+   accept towards the LAN, from a network other than `personal_direct`, that
+   names no fixed source address. `smoke.sh` proves each from inside the
+   container that holds it.
 6. **No network has a name service, and the Pi is admitted before the
    relay.** Each network is made with no name service, so each container
    asks `DNS_SERVERS` itself, from its own address, where the namespace's
@@ -162,21 +163,25 @@ the bills' calendar's 8787:8080.
    off and its sign-up on for its sign-in through Authentik, Wallos with no
    password field and its one account keyed to the claim, no linkding
    account with a usable password, openGym offering Authentik alone, its
-   server reaching the Pi's 443 and not the internet, and openNutrition
-   making an account by invite alone and answering openGym's origin alone.
+   server reaching the Pi's 443 and not the internet, openNutrition making
+   an account by invite alone and answering openGym's origin alone, and
+   Dawarich with no password field, its first-run page shut, its API
+   refusing whoever holds no key and no administrator but the one `.env`
+   names.
 8. **Every database is dumped, never tarred.** `PERSONAL_DATABASES` in
    `scripts/lib.sh` names each server, and `EXCLUDES` in `scripts/backup.sh`
    leaves its data directory out of the archive. `validate.sh` ties the list
    to the stack both ways, to `EXCLUDES` and to each server's data directory
-   at `CONFIG_ROOT/<service>`, and requires Postgres pinned at one tag, read
-   from the `image:` lines as the drill reads them. `backup.sh` fails a
-   server that is not running while it has no profile or its profile is on.
+   at `CONFIG_ROOT/<service>`, and requires Postgres pinned at one tag, and
+   Dawarich's image of it with PostGIS at the same major, read from the
+   `image:` lines as the drill reads them. `backup.sh` fails a server that
+   is not running while it has no profile or its profile is on.
 9. **Every tree under `CONFIG_ROOT` has a declared owner**: `PUID:PGID` for
    `personal_dirs`, the image's own account for `PERSONAL_IMAGE_OWNED`
-   (33:33 for linkding). Every bind mount under `CONFIG_ROOT` is
-   one of them, written by a container that runs as its owner, and a
-   restore puts each file's owner back as recorded, never with
-   `chown -R`. `validate.sh` holds each service's `user:` to `RUNS_AS` and
+   (33:33 for linkding, 82:82 for Wallos's database and logos). Every bind
+   mount under `CONFIG_ROOT` is one of them, written by a container that
+   runs as its owner, and a restore puts each file's owner back as
+   recorded, never with `chown -R`. `validate.sh` holds each service's `user:` to `RUNS_AS` and
    each mount to its tree. The drill fails an archive whose `OWNERS` does
    not match its snapshots.
 10. **Actual's server, `@actual-app/api` and the household job's image move
@@ -208,8 +213,8 @@ the bills' calendar's 8787:8080.
     run says so and does not count as a pass.
 15. **Proxmox's firewall around the VM drops by default both ways, ends each
     way in a drop of its own, and lists the internet it grants**, rendered
-    from `.env` by `proxmox_firewall` in `scripts/lib.sh` alone, byte for
-    byte as the media VM's for the same values. `validate.sh` walks it,
+    from `.env` by `proxmox_firewall` in `scripts/lib.sh`, through
+    `tools/vmfirewall.py`, and nowhere else. `validate.sh` walks it,
     at the ports the stacks publish and every port a rule names as well as a
     fixed set, from and to every address a rule names, at its edges and in
     its own family, IPv6 included, as well as a fixed few, a second time
@@ -223,12 +228,16 @@ the bills' calendar's 8787:8080.
     inet personal, the input chain drops by policy. It accepts nothing but
     replies, loopback, the listed ICMP, DHCP's answer, the Pi to the
     published ports and SSH on `LAN_IF` from `@ssh_from`, which holds the Pi
-    and `ADMIN_SUBNET` alone. Nothing is routed. The output chain holds the
+    and `ADMIN_SUBNET` alone. What is left is logged as it is dropped, but
+    for broadcast and multicast. Nothing is routed. The output chain holds the
     account's UID to the Pi's 443, the internet and DNS through `@resolvers`
-    (`DNS_SERVERS`), and nothing else at home. In table inet personal_netns,
+    (`DNS_SERVERS`), and nothing else at home. The table also passes, on
+    `LAN_IF`, the few ICMPv6 types a LAN host needs to answer `smoke.sh`'s
+    ping of `ff02::1` (the estate's docs/decisions.md, A VM's own firewall
+    lets its IPv6 check fail). In table inet personal_netns,
     `personal_direct` reaches `DNS_SERVERS` and the internet, and the Pi's
     443 from the Authentik clients' addresses alone. `personal_ingress`
-    reaches its three exceptions alone, and the internal networks reach
+    reaches what its fixed addresses may alone, and the internal networks reach
     nothing out. Nothing reaches a neighbour on an outward network or
     crosses networks, and an undeclared bridge (Podman's `podman0` among
     them) passes nothing. Invariant 5 holds each exception's source.
@@ -238,11 +247,12 @@ the bills' calendar's 8787:8080.
     here and meet Proxmox's firewall alone.
 17. **The household job changes no transaction but its own, and writes them
     only through the awaited `transactions-batch-update`.** Beside the model
-    `make household` converges (the IOU account, the `Shared` group and
-    rules S, G and T, the accounts `.env` names, made empty, the `Joint`
-    category, the joint budget's `Contributions` and a budget a partner
-    lacks, made and handed to them), it adds, changes and deletes, in an IOU
-    account, only rows whose import ID starts `mirror:`, dated on or after
+    `make household` converges (the IOU account, given its name where it has
+    another and never made beside itself, the `Shared` group and rules S, G
+    and T, the accounts `.env` names, made empty, the `Joint` category, the
+    joint budget's `Contributions` and a budget a partner lacks, made and
+    handed to them), it adds, changes and deletes, in an IOU account, only
+    rows whose import ID starts `mirror:`, dated on or after
     `HOUSEHOLD_SINCE`. In the budget a share comes from, it writes only the
     import IDs of a shared purchase's split lines, and the split rule S or G
     would have made of a whole purchase they never saw: on an account
@@ -255,14 +265,17 @@ the bills' calendar's 8787:8080.
     `HOUSEHOLD_<X>_UP_ACCOUNTS` maps, and the joint budget's, through
     Actual's own import. That import gives a row typed by hand, or a
     transfer's far side, the matching transaction's ID. It also stamps those
-    accounts' split lines (invariant 18), with a starting balance only in an
-    account that holds nothing yet. The rent book changes no transaction.
-    In the budget `HOUSEHOLD_RENT_BUDGET` names, it keeps the one-time
-    schedule `Rent due`, found by its name, and the two cards of the
-    dashboard page `Rent`, each found by its first line. It leaves a
-    repeating schedule of that name and every other card alone. The harness in `tools/household/test` holds
-    each against actual-server 26.12.0, the rows it must leave alone among
-    them (section 5).
+    accounts' split lines and statement rows (invariant 18), gives a
+    starting balance only to an account that holds nothing yet, and joins
+    the two sides of a transfer where one came in before the other's account
+    was fed, neither of them split, deleted or a transfer already. The rent
+    book changes no transaction. In the budget `HOUSEHOLD_RENT_BUDGET`
+    names, it keeps the one-time schedule `Rent due`, found by its name, and
+    the two cards of the dashboard page `Rent`, each found by its first
+    line. It leaves a repeating schedule of that name and every other card
+    alone. The harness in `tools/household/test` holds each against
+    actual-server 26.12.0, the rows it must leave alone among them (section
+    5).
 18. **Up's feed is split by what each half holds, and `validate.sh` holds
     the split.** `up-fetch` is an image of its own, built from
     `tools/up-fetch` and never pulled: the Rust binary alone, FROM scratch,
@@ -273,10 +286,11 @@ the bills' calendar's 8787:8080.
     `up-fetch` that reached Actual or held its token would put both budgets
     one hop from the internet. A job holding an Up token would put that
     token one hop from Actual's compromise. The feed imports settled
-    transactions alone, never one whose Up ID the account already holds,
-    deleted or not, and stamps every split line in a fed account that an
-    import could merge into, first. `tools/household/test/up.test.mjs`
-    holds each.
+    transactions alone, never one whose Up ID any account of the budget
+    already holds, deleted or not, and stamps every split line in a fed
+    account that an import could merge into, first, and every row a
+    statement imported by hand left there without an ID before the cut-over.
+    `tools/household/test/up.test.mjs` holds each.
 
 ---
 
@@ -292,25 +306,29 @@ The contract, all of it:
 - `VM_PERSONAL_HOST`, `PI_LAN_IP`, `ADMIN_SUBNET` and `DOMAIN` mean the same
   thing in both `.env` files, and the gateway's `PERSONAL_PROFILES` is this
   `.env`'s `COMPOSE_PROFILES`, so its Uptime Kuma watches openGym only while
-  `gym` is on, Inbox Zero while `inbox` is, Nametag while `circle` is and
-  openNutrition while `nutrition` is.
-  The router reserves `VM_PERSONAL_HOST`, 192.168.0.23 in the examples,
-  outside its DHCP pool (the gateway's docs/05-router.md).
-- Each port the gateway routes to (5006, 3333, 8282, 9090, 8383, 8484,
-  8585, 8686 and 8787) is published here on `VM_PERSONAL_HOST`, in short
+  `gym` is on, Inbox Zero while `inbox` is, Nametag while `circle` is,
+  openNutrition while `nutrition` is and Dawarich while `places` is. The
+  router reserves `VM_PERSONAL_HOST`, 192.168.0.23 in the examples, outside
+  its DHCP pool (the gateway's docs/05-router.md).
+- Each port the gateway routes to (5006, 3333, 8282, 9090, 8383, 8484, 8585,
+  8686, 8787 and 8888) is published here on `VM_PERSONAL_HOST`, in short
   syntax. Its `personal.yaml.tmpl` has one router per service here, named
   for it: `actual` at `budget.${DOMAIN}`, `ghostfolio` at
   `wealth.${DOMAIN}`, `wallos` at `subs.${DOMAIN}`, `linkding` at
   `links.${DOMAIN}`, `opengym` at `gym.${DOMAIN}`, `inbox-zero` at
-  `inbox.${DOMAIN}`, `nametag` at `circle.${DOMAIN}` and `opennutrition` at
-  `nutrition.${DOMAIN}`, with `opennutrition-integration` beside it. Its
-  `personal-polled.yaml.tmpl` has `bills` at `bills.${DOMAIN}`, which
-  devices poll in the background, so it wakes no sleeping host. Each
-  router's health check, and its Uptime Kuma monitor keyed by the same
-  name, asks the path the service's healthcheck here asks, read from
+  `inbox.${DOMAIN}`, `nametag` at `circle.${DOMAIN}`, `opennutrition` at
+  `nutrition.${DOMAIN}`, with `opennutrition-integration` beside it, and
+  `dawarich` at `places.${DOMAIN}`, with `dawarich-key` beside it for the
+  page that shows a phone's key. Its `personal-polled.yaml.tmpl` has `bills`
+  at `bills.${DOMAIN}` and `dawarich-api` at `places.${DOMAIN}`, which
+  devices ask in the background, so neither wakes a sleeping host. Each
+  router's health check, and its Uptime Kuma monitor keyed by the same name,
+  asks the path the service's healthcheck here asks, read from
   `http://127.0.0.1:<container port><path>`: `/health`, `/api/v1/health`,
   `/health.php`, `/health`, `/api/health`, `/api/health`, `/api/health`,
-  `/api/v1/health` and `/health`. Inbox Zero's webhooks and scheduled
+  `/api/v1/health`, `/health` and `/api/v1/ready`. The last is asked with
+  `Host: places.${DOMAIN}` and `X-Forwarded-Proto: https`, without which
+  Dawarich answers 403 or a redirect. Inbox Zero's webhooks and scheduled
   routes are refused there, 418, as only its relay here calls them, and so
   are Nametag's scheduled calls, which `scripts/circle.sh` makes on the VM,
   its billing and its own password sign-up and reset. Ghostfolio's sign-in
@@ -318,16 +336,22 @@ The contract, all of it:
   are refused there too, so its sign-in through Authentik is the one way to
   an account. openNutrition's AI settings and its sign-in for another device
   are refused there as well, as `AI_PROVIDER=none` here holds only until one
-  save of the first.
-- Every route but `opennutrition-integration` and `bills` is on
-  `chain-personal`, chain-household's composition (security-headers,
-  lan-only, compress, authentik), and every application on it admits the
-  group `personal` alone. `opennutrition-integration` serves openNutrition's
-  pairing redeem and summary to openGym's web app on `chain-internal`, by
-  their exact paths and methods, for the origin `INTEGRATION_ORIGINS` names
-  here. `bills` serves the calendar's one secret path on `chain-internal`,
-  as a phone's calendar passes no forward auth, and `bills-refused` answers
-  the rest of its host with Traefik's 418. Every chain's
+  save of the first. So are Dawarich's first-run page, every change at
+  `/api/v1/users/me`, where a key alone deletes an account, and any request
+  with a key that `dawarich-api` does not name.
+- Every route but `opennutrition-integration`, `bills` and `dawarich-api` is
+  on `chain-personal`, chain-household's composition (security-headers,
+  lan-only, compress, authentik), or, for Dawarich's pages,
+  `chain-personal-map`, the same with a policy of what the page may load,
+  and every application on either admits the group `personal` alone.
+  `opennutrition-integration` serves openNutrition's pairing redeem and
+  summary to openGym's web app on `chain-internal`, by their exact paths and
+  methods, for the origin `INTEGRATION_ORIGINS` names here. `bills` serves
+  the calendar's one secret path on `chain-internal`, as a phone's calendar
+  passes no forward auth, and `bills-refused` answers the rest of its host
+  with Traefik's 418. `dawarich-api` takes what a phone sends Dawarich and
+  its app reads back on `chain-internal`, by path and method, each request
+  with its member's key, for the same reason. Every chain's
   `security-headers` empties `CF-Connecting-IP`, which openNutrition's
   throttles would read first. Membership is given by hand in Authentik,
   never by an invitation, which lands in `jellyfin-users` or another group
@@ -337,42 +361,41 @@ The contract, all of it:
   partner who administers the gateway is added by an everyday account, their
   `gateway-admins` account staying out (docs/02-install.md, section 2),
   which nothing checks.
-- Six OpenID clients are the gateway's: its `access.yaml` declares `actual`,
-  `ghostfolio`, `wallos`, `linkding`, `nametag` and `opengym`, each
-  confidential, `authorization_code` alone, with one strict redirect URI on
-  its route (`/openid/callback`, `/api/auth/oidc/callback`, `/index.php`,
-  `/oidc/callback/`, `/api/auth/callback/oidc` and `/api/oidc/callback`) and
-  the self-signed signing key, bound to `personal` alone. Nametag's and
-  openGym's entries apply only while the gateway's `.env` holds their
-  `<APP>_OIDC_CLIENT_SECRET`, so a gateway without them declares the other
-  four and fails nothing. `<APP>_SSO_CLIENT_ID` here is fixed to the
-  client's ID, and `<APP>_SSO_CLIENT_SECRET` here is its
-  `<APP>_OIDC_CLIENT_SECRET`, which each side derives from the seed the two
-  share, the gateway's `PERSONAL_SSO_SEED` and `SSO_SEED` here, with
-  `../tools/sso-secret.py`, so only the seed is ever copied
-  (docs/decisions.md). Each side's `make reload` derives the secrets its
-  `.env` lacks and keeps one already set, and the gateway's gives each to
-  its client. Each issuer is
+- The OpenID clients are the gateway's: its `access.yaml` declares `actual`,
+  `ghostfolio`, `wallos`, `linkding`, `nametag`, `opengym`, `inbox_zero` and
+  `dawarich`, each confidential, `authorization_code` alone, with one strict
+  redirect URI on its route (`/openid/callback`, `/api/auth/oidc/callback`,
+  `/index.php`, `/oidc/callback/`, `/api/auth/callback/oidc`,
+  `/api/oidc/callback`, `/api/auth/sso/callback/authentik` and
+  `/users/auth/openid_connect/callback`) and the self-signed signing key,
+  bound to `personal` alone. Each is declared whether its app's profile is
+  on here or not. `<APP>_SSO_CLIENT_ID` here is fixed to the client's ID,
+  and `<APP>_SSO_CLIENT_SECRET` here is its `<APP>_OIDC_CLIENT_SECRET`,
+  which each side derives from the seed the two share, the gateway's
+  `PERSONAL_SSO_SEED` and `SSO_SEED` here, with `../tools/sso-secret.py`, so
+  only the seed is ever copied (docs/decisions.md). Each side's
+  `make reload` derives the secrets its `.env` lacks and keeps one already
+  set, and the gateway's gives each to its client. Each issuer is
   `https://auth.${DOMAIN}/application/o/<client ID>/`, trailing slash
-  included. Their scopes are upstream's `openid` and `profile` and the
-  gateway's `Personal email`, whose `email_verified` is the account's own
-  attribute of that name, set by an administrator. Wallos's add `wallos`,
-  whose `wallos_account` is `household` for every member of `personal`, and
-  openGym's add `opengym`, whose `opengym_groups` is `personal` for every
-  member, inherited membership included. The gateway's `validate.sh`
-  compares the IDs, the secrets, the slugs, the issuers and each app's own
-  address with this directory's stacks and `.env`, Nametag's and openGym's
-  while their clients apply. It compares the redirect URI where an app's
-  settings name it, Wallos's and openGym's, and the scopes where they name
-  them, Ghostfolio's, Wallos's, linkding's and openGym's. openGym's client
-  returns to its web container, whose server signs in, so the comparison
-  follows the web container to the one dependency that names a client.
-  Actual's scopes, built in as `openid email profile`, are not read.
+  included, but Inbox Zero's, whose slug is `inbox-zero`. Their scopes are
+  upstream's `openid` and `profile` and the gateway's `Personal email`,
+  whose `email_verified` is the account's own attribute of that name, set by
+  an administrator. Wallos's add `wallos`, whose `wallos_account` is
+  `household` for every member of `personal`, and openGym's add `opengym`,
+  whose `opengym_groups` is `personal` for every member, inherited
+  membership included. The gateway's `validate.sh` compares the IDs, the
+  secrets, the slugs, the issuers and each app's own address with this
+  directory's stacks and `.env`. It compares each redirect URI, as the app's
+  settings name it or as the app builds it, and the scopes where its
+  settings name them. openGym's client returns to its web container, whose
+  server signs in, so the comparison follows the web container to the one
+  dependency that names a client. Actual's scopes, built in as
+  `openid email profile`, are not read.
 - Authentik is at `https://auth.${DOMAIN}`, on `chain-identity`, which
-  admits `VM_PERSONAL_HOST` as a LAN address: the six clients' code
-  exchanges arrive from there, each from its container's fixed address. The
-  gateway requires a second factor on every Authentik login. This repository
-  relies on it and does not repeat it.
+  admits `VM_PERSONAL_HOST` as a LAN address: each client's code exchange
+  arrives from there, from its container's fixed address. The gateway
+  requires a second factor on every Authentik login. This repository relies
+  on it and does not repeat it.
 - The gateway drops WireGuard peers' traffic to `VM_PERSONAL_HOST` on every
   port, SSH included, as to every private address, because from here a peer
   is indistinguishable from Traefik. A peer reaches the stack through
@@ -394,11 +417,13 @@ The contract, all of it:
   returned through `/<language>/auth/<token>` before 3.104.0, so neither
   router writes an access log. Nor do Inbox Zero's, whose paths name the
   senders and threads of the couple's mail, Nametag's, whose searches name
-  the people the couple knows, or openNutrition's, whose paths carry the
-  diary's days and what the couple eats. Wallos's sign-out sends the ID
-  token to Authentik's end-session endpoint as `id_token_hint`, which the
-  gateway's Vector blanks in its off-box copy of the access log. Its local
-  log and that log's archive keep it (the gateway's docs/decisions.md).
+  the people the couple knows, openNutrition's, whose paths carry the
+  diary's days and what the couple eats, or any of Dawarich's, whose
+  addresses carry the days and places looked at and may carry a phone's key.
+  Wallos's sign-out sends the ID token to Authentik's end-session endpoint
+  as `id_token_hint`, which the gateway's Vector blanks in its off-box copy
+  of the access log. Its local log and that log's archive keep it (the
+  gateway's docs/decisions.md).
 
 ---
 

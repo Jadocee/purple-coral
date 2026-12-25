@@ -17,10 +17,11 @@
 # builds that image itself.
 #
 # Homarr's, BentoPDF's and Inbox Zero's images carry the household's own
-# origin, so they are published only once the repository variable
-# ESTATE_DOMAIN holds DOMAIN as the hosts' .env files have it, and only while
-# the repository is private, since a public package would publish the domain.
-# Until then the hosts build those three.
+# origin, so they are published only once the repository secret ESTATE_DOMAIN
+# holds DOMAIN as the hosts' .env files have it, and only while the repository
+# is private, since a public package would publish the domain. It is a secret
+# because a run's log prints a variable. Until then the hosts build those
+# three.
 name: Images
 
 on:
@@ -90,7 +91,7 @@ jobs:
       # packages are public with it, and would publish the domain.
       - name: The fixtures' .env, with the household's domain where it is set and the repository private
         env:
-          ESTATE_DOMAIN: ${{ vars.ESTATE_DOMAIN }}
+          ESTATE_DOMAIN: ${{ secrets.ESTATE_DOMAIN }}
           PRIVATE: ${{ github.event.repository.private }}
           DIR: ${{ matrix.dir }}
         run: |
@@ -151,7 +152,7 @@ jobs:
       # packages are public with it, and would publish the domain.
       - name: The fixtures' .env, with the household's domain where it is set and the repository private
         env:
-          ESTATE_DOMAIN: ${{ vars.ESTATE_DOMAIN }}
+          ESTATE_DOMAIN: ${{ secrets.ESTATE_DOMAIN }}
           PRIVATE: ${{ github.event.repository.private }}
           DIR: ${{ matrix.dir }}
         run: |

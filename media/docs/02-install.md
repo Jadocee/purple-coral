@@ -10,9 +10,10 @@ installs every package the VM runs outside its containers, as
 `../tools/host-packages.txt` lists them and the estate's
 [docs/facts.md](../../docs/facts.md) shows them: Podman with netavark,
 aardvark-dns, crun, conmon and catatonit, then nftables, Python with PyYAML,
-curl, sudo, the guest agent, age, rclone and the rest. All are Debian's own,
-each at least the release the list names and newer as unattended-upgrades
-brings it. `make reload` runs the step again, so a floor raised in the
+curl, sudo, the guest agent, age, rclone and the rest. All but age are
+Debian's own, each at least the release the list names and newer as
+unattended-upgrades brings it, and age is built from its source at the
+list's pin. `make reload` runs the step again, so a floor raised in the
 repository reaches the VM at its next reload, and `make smoke` fails a
 package below its floor. A VM on any release but Debian 13 (trixie) is
 refused, as is one with Docker's engine.
@@ -145,7 +146,8 @@ fails. Leave the secrets empty: the `env` step generates each one. With
 Mullvad, leave `WIREGUARD_PRIVATE_KEY` and `WIREGUARD_ADDRESSES` empty too:
 the `vpn` step asks for the account number and registers this VM as one of
 the account's devices. With another provider, take both from its WireGuard
-configuration generator.
+configuration generator. With no NVIDIA card passed through, take `ollama`
+out of `COMPOSE_PROFILES` (docs/01-proxmox.md, section 3).
 
 ```bash
 make setup
@@ -160,13 +162,13 @@ make setup
 | `validate` | you | `scripts/validate.sh --install`, the same gate as `make validate`, printing only what fails |
 | `storage` | root | the library disk, `MEDIA_DISK`, by default the one `proxmox-vm.sh --data-disk` attached: a blank disk partitioned and formatted, one already holding a filesystem labelled `media` taken as it is, and anything else refused untouched. Both are mounted by label from `/etc/fstab`, media at `DATA_ROOT` and backup at `BACKUP_DEST`'s parent. With no such disk it says so, and both stay on the VM's own disk (docs/01-proxmox.md, section 2) |
 | `gpu` | root | the card passed through, `GPU`, found and written to `.env` when empty: for NVIDIA's, Debian's 550 driver built by DKMS, nouveau kept off it, NVIDIA's container toolkit at `../tools/host-packages.txt`'s pin and its `nvidia-cdi-refresh`, which writes the card's spec for Podman at each boot. For Intel's or AMD's, the firmware and the render node. Then the card's file in `COMPOSE_FILE`, or none with no card (docs/01-proxmox.md, section 3) |
-| `host` | root | the account, the trees, Podman's settings and API socket, the five networks and the secret files containers read: gluetun's key and its server list's folder, qui's session secret with `qui` on and the Dozzle agent's pair with `logs` on. Then the OS baseline, `../tools/host-baseline.sh`: unattended-upgrades for Debian's security suite and point updates, rebooting at `HOST_REBOOT_TIME` when they need it, sudo-rs as sudo once it reads the policy cleanly (`../tools/sudo-rs.sh`), su for the group `sudo` alone, the kernel's settings in `../tools/kernel-hardening.conf` and SSH, installed if missing and held to the estate's keys-only policy once an account that can sudo holds a key, which it asks for on a terminal |
+| `host` | root | the account, the trees, Podman's settings and API socket, AppArmor's empty profile for crun turned off, the five networks and the secret files containers read: gluetun's key and its server list's folder, qui's session secret with `qui` on and the Dozzle agent's pair with `logs` on. Then the OS baseline, `../tools/host-baseline.sh`: unattended-upgrades for Debian's security suite and point updates, rebooting at `HOST_REBOOT_TIME` when they need it, sudo-rs as sudo once it reads the policy cleanly (`../tools/sudo-rs.sh`), su for the group `sudo` alone, the kernel's settings in `../tools/kernel-hardening.conf`, the journal kept on the disk and SSH, installed if missing and held to the estate's keys-only policy once an account that can sudo holds a key, which it asks for on a terminal |
 | `firewall` | root | applies `table inet media`, then waits for you to type `keep` |
 | `seed` | root | qBittorrent's account, key, binding and static forwarded port. Jellyfin's known proxy. With `usenet` on, SABnzbd's port and keys |
-| `stack` | root | pulls the pinned images, and pulls or builds those made here. Before autobrr, Homarr or qui first serves anyone, it makes their accounts and Homarr's key, and it completes Aurral's onboarding before Aurral serves and makes Audiobookshelf's account before Audiobookshelf serves (steps 7, 10, 11, 13 and 14 below). Then it brings the units up, Janitorr's only once every key it reads is in `.env` (step 12 below), waits for every container and makes `AUTOBRR_API_KEY` as autobrr's account (step 11 below). The wait says every 30 seconds what it still waits for, and fails, naming them, once a unit has restarted twice or none has come up for 10 minutes ([docs/podman.md](../../docs/podman.md#running-and-restarting)) |
+| `stack` | root | pulls the pinned images, and pulls or builds those made here. Before autobrr, Homarr or qui first serves anyone, it makes their accounts and Homarr's key, and it completes Aurral's onboarding before Aurral serves and makes Audiobookshelf's account before Audiobookshelf serves (steps 7, 10, 11, 13 and 14 below). Then it brings the units up, Janitorr's only once every key it reads is in `.env` (step 12 below), waits for every container and makes `AUTOBRR_API_KEY` as autobrr's account (step 11 below). The wait says every 30 seconds what it still waits for. A service that does not come up, or whose image cannot be had, is named, with the last lines it has logged, and costs itself alone ([docs/podman.md](../../docs/podman.md#running-and-restarting)) |
 | `jellyfin` | root | Jellyfin's first run (step 4 below): on a Jellyfin whose wizard is not complete, the administrator, the metadata's country and language and the libraries Movies, Shows and Music. Then `JELLYFIN_API_KEY`, made as the administrator where `.env` holds none, Jellyfin refuses it or the step has just completed the wizard, and with `janitorr` on, Janitorr's own Jellyfin account (step 12 below) |
 | `firstrun` | root | Seerr's setup and Jellystat's and Dispatcharr's first accounts, which would otherwise go to whoever opened each app first, and Tdarr's libraries (steps 6, 9 and 11 below). Then `SEERR_API_KEY`, `BAZARR_API_KEY` and `JELLYSTAT_API_KEY`, each adopted or made where `.env` holds none or the app refuses it, and Janitorr, started once every key it reads is in `.env` (step 12 below) |
-| `downloads` | you | the download side from `config/static/downloads/downloads.yaml` (step 1 below): the login of Prowlarr and each \*arr that has none, qBittorrent's categories and working hours, each \*arr's root folder, client and release profiles, then Prowlarr's applications, FlareSolverr proxy and indexers, each tested as it is saved. Each \*arr's Jellyfin connection follows once `JELLYFIN_API_KEY` exists (step 3 below). With their profiles on, it wires Profilarr, Seerr once its setup is done (step 6 below), Bazarr (step 8 below), qui (step 10 below), SABnzbd and slskd as well |
+| `downloads` | you | the download side from `config/static/downloads/downloads.yaml` (step 1 below): the login of Prowlarr and each \*arr that has none, qBittorrent's categories and working hours, each \*arr's root folder, client and release profiles, then Prowlarr's applications and FlareSolverr proxy, each tested as it is saved, and its indexers, each in place whatever its site answers. Each \*arr's Jellyfin connection follows once `JELLYFIN_API_KEY` exists (step 3 below). With their profiles on, it wires Profilarr, Seerr once its setup is done (step 6 below), Bazarr (step 8 below), qui (step 10 below), SABnzbd and slskd as well |
 | `seeding` | you | sets qBittorrent's share limit through its API from `QBITTORRENT_SEED_RATIO`, by default 0, so each torrent stops as it completes, and while `seeding` is false, a queue that holds no completed torrent. It then fails what would break that, in qBittorrent's torrents, Prowlarr's indexers and, with `autobrr` on once `AUTOBRR_API_KEY` exists (step 11 below), autobrr's actions (docs/03-services.md, seeding) |
 | `aurral` | root | with the `aurral` profile on, Aurral's sources through its API by `AURRAL_API_KEY`: qBittorrent and SABnzbd in the category `aurral`, Prowlarr, slskd and its Lidarr plugin, as their profiles allow, each tested through Aurral. Then yt-dlp's source, aurral.org's accounts and the local network bypass off (step 13 below) |
 | `audiobooks` | root | with the `audiobooks` profile on, the library Books on Bookshelf's `/data/media/books`, scanned once as it is made, Audiobookshelf's sign-in through Authentik once `AUDIOBOOKSHELF_SSO_CLIENT_SECRET` is in `.env` and each book's cover and details kept in Audiobookshelf's own folder rather than beside the book (step 14 below) |
@@ -174,11 +176,28 @@ make setup
 | `plugins` | root | Intro Skipper, Jellyfin's other pinned plugin: installed from its release only if it matches its pinned SHA-256, with Jellyfin restarted once, then read back from Jellyfin's API once `JELLYFIN_API_KEY` exists. `JELLYFIN_INTRO_SKIPPER=false` removes it. It fails anything in Jellyfin's plugins directory that is neither a pinned plugin nor Jellyfin's own, and removes none of it. It runs after `sso`, which installs the SSO plugin and replaces its previous version once its pin moves |
 | `dashboard` | root | Homarr's groups, boards, permissions and integrations from `config/static/homarr/dashboard.yaml` (step 7 below). It says it is skipping with the `homarr` profile off. It waits up to `SSO_WAIT`, as `sso` does, for Authentik to answer Homarr |
 | `transcode` | root | with `compose.gpu-nvidia.yaml`, proves every codec `JELLYFIN_HW_DECODE` and `JELLYFIN_HW_ENCODE` name on the card, inside Jellyfin's container, then sets Jellyfin to transcode on it once `JELLYFIN_API_KEY` exists (step 4 below). Without the NVIDIA file it says so and does nothing |
+| `ollama` | root | with the `ollama` profile on, pulls the pinned model for the personal VM's Inbox Zero, 2.5 GB, saying each half minute how much has come. Then it makes `inbox-zero` of it and proves it answers on the card. With the profile off it says so and does nothing |
 | `schedule` | root | the heal, backup, drill, smoke and health timers, once configured the off-box push and its check, and with Jellyfin's sign-in through Authentik on, `media-sso.timer` (step 5 below) |
+| `backup` | root | the first archive, which `make smoke` and its daily timer look for. The timer's first is that night |
 
 At the `firewall` step, open a second SSH session before typing `keep`: if the
 new session cannot connect, let the 120 seconds run out and the previous table
-comes back. A step that fails names the command that resumes from it.
+comes back.
+
+Then write Proxmox's firewall round the VM, as docs/01-proxmox.md section 6
+says: `make proxmox-firewall` here prints the file. `make smoke` fails until it
+is in force. The Pi's `make proxmox-vm` has done it already.
+
+A step that fails stops the run, which exits 1 and names the command that
+resumes from it, or the Pi's `make proxmox-vm` where that ran it. There are two
+exceptions. The `stack` step fails for a service that does not come up or an
+image that cannot be had, and the rest of the stack serves without it. It serves
+without the steps from `jellyfin` to `ollama` as well, and most of those rest on
+something outside the VM, such as Authentik, GitHub or a registry. So each says
+why it failed, and the run goes on without it to the timers and the first
+archive. Such a run exits 3, its bar short of full, and its last lines name each
+step it went on without and what tries it again, such as `make sso`. `sudo make
+smoke` fails until that step passes.
 
 ## 4. First run, app by app
 
@@ -215,17 +234,19 @@ Authentik session first and then for the app's own login.
    is the Internet Archive, a library of films, television, music and books
    mostly in the public domain, which Prowlarr searches through the estate's
    own copy of its definition (docs/03-services.md, the Internet Archive's
-   releases). Add another under `indexers:` by its Prowlarr definition's name,
-   with any account in `.env` as `${NAME}`, then run `make downloads`. Nothing
-   here seeds, by the household's rule (`seeding: false`), so `make validate`
-   refuses a private tracker, where every download would be a hit-and-run.
-   Joining one takes `seeding: true`, `private: true` and a `seed_ratio` or
-   `seed_time` for it. Usenet, with the `usenet` profile on, needs the
-   household's news provider in `.env` (`SABNZBD_SERVER_HOST` and its account)
-   and an indexer with an account, declared with `usenet: true` as the file's
-   own example shows. Soulseek, with the `soulseek` profile on, needs nothing:
-   the `env` step makes slskd's account, and soularr searches for each album
-   Lidarr wants once an artist is added there.
+   releases). One whose site does not answer is in place all the same, and
+   Prowlarr asks it again by itself. Add another under `indexers:` by its
+   Prowlarr definition's name, with any account in `.env` as `${NAME}`, then
+   run `make downloads`. Nothing here seeds, by the household's rule
+   (`seeding: false`), so `make validate` refuses a private tracker, where
+   every download would be a hit-and-run. Joining one takes `seeding: true`,
+   `private: true` and a `seed_ratio` or `seed_time` for it. Usenet, with the
+   `usenet` profile on, needs the household's news provider in `.env`
+   (`SABNZBD_SERVER_HOST` and its account) and an indexer with an account,
+   declared with `usenet: true` as the file's own example shows. Soulseek,
+   with the `soulseek` profile on, needs nothing: the `env` step makes slskd's
+   account, and soularr searches for each album Lidarr wants once an artist is
+   added there.
 3. **Jellyfin in each \*arr** needs nothing by hand: the `jellyfin` step
    puts `JELLYFIN_API_KEY` in `.env` before the `downloads` step, which
    connects Jellyfin to Sonarr, Radarr and Lidarr, each tested against it, so
@@ -290,7 +311,10 @@ Authentik session first and then for the app's own login.
    `downloads.yaml` names under `requests:`, 1080p Balanced as shipped, which
    Profilarr syncs. It then turns Seerr's local sign-in off, so the household
    signs in with Jellyfin by Quick Connect and every account still comes from
-   Authentik. A Seerr set up by hand keeps its owner and settings.
+   Authentik. A Seerr set up by hand at this VM's Jellyfin keeps its owner and
+   settings. One that names another Jellyfin fails the step, which sends it no
+   password, as whoever set that would be sent each one typed at Seerr
+   (docs/05-operations.md).
 7. **Homarr** (`homarr`): add `homarr` to `COMPOSE_PROFILES`, then run
    `make reload`. The `env` step derives `HOMARR_SSO_CLIENT_SECRET` from
    `SSO_SEED` and makes `HOMARR_SECRET_ENCRYPTION_KEY`. The `firewall` step
@@ -426,12 +450,12 @@ nc -vz -w3 192.168.0.22 8989     # must time out: only the Pi reaches the stack
 
 ## 5. Changing things later
 
-Edit `.env`, then run `make reload`. It runs every step but `preflight`, in
-the install's order. It applies the firewall only when what it
-would load differs from what is loaded or from what the next boot would load,
-and restarts each unit the change touched. A change to Podman's settings,
-which a new `DNS_SERVERS` makes, restarts every unit: a container keeps the
-DNS servers it started with.
+Edit `.env`, then run `make reload`. It runs every step but `preflight` and
+`backup`, in the install's order, and ends as the install does. It applies the
+firewall only when what it would load differs from what is loaded or from what
+the next boot would load, and restarts each unit the change touched. A change
+to Podman's settings, which a new `DNS_SERVERS` makes, restarts every unit: a
+container keeps the DNS servers it started with.
 
 After a `git pull` that raises a floor in `../tools/host-packages.txt`,
 `make reload` upgrades the package in its first step. Podman runs no daemon,

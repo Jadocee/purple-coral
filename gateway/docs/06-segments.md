@@ -50,7 +50,7 @@ rendered enumerations name the LAN's addresses:
 |---|---|
 | `gateway.nft` `trusted_admin` | sshd on 22, and wg-easy's UI on 51821, in the host namespace, unless `TRUSTED_ADMIN_NARROW=1` keys it on `${ADMIN_SUBNET}` (§2.1) |
 | `gateway.nft` `lan_nets` | every port on every DMZ host, and Traefik on 80 and 443, forwarded from `${LAN_IF}` |
-| `lan-only` (`middlewares.yaml.tmpl`) | every `chain-internal`, `chain-internal-sameorigin`, `chain-household`, `chain-household-sameorigin`, `chain-personal`, `chain-identity`, `chain-identity-admin` and `chain-authenticated` route: Jellyfin among them. Those on `chain-household`, `chain-household-sameorigin`, `chain-personal` and `chain-authenticated` ask for Authentik first. `chain-personal` admits the group `personal` alone. `chain-proxmox-host` and `chain-personal-vm` admit one address of it each |
+| `lan-only` (`middlewares.yaml.tmpl`) | every `chain-internal`, `chain-internal-sameorigin`, `chain-household`, `chain-household-sameorigin`, `chain-personal`, `chain-personal-map`, `chain-identity`, `chain-identity-admin` and `chain-authenticated` route: Jellyfin among them. Those on `chain-household`, `chain-household-sameorigin`, `chain-personal`, `chain-personal-map` and `chain-authenticated` ask for Authentik first. `chain-personal` and `chain-personal-map` admit the group `personal` alone. `chain-proxmox-host` and `chain-personal-vm` admit one address of it each |
 | `home-only` (`middlewares.yaml.tmpl`) | every `chain-recovery` route: Traefik's dashboard, AdGuard and wg-easy, which ask for no second factor. No WireGuard peer reaches them, and `recovery-refused` answers the VMs 418 |
 | `admin-only` (`middlewares.yaml.tmpl`) | nothing by itself: every `chain-admin` and `chain-status` route is keyed on `${ADMIN_SUBNET}`, and on `WG_ADMIN_SUBNET`'s peers where set |
 | CrowdSec whitelist and its allowlist `gateway` | no decision against the address. The LAPI allowlist holds the same ranges, refusing one added by hand and dropping one from the community blocklist or a console. `make ban` refuses one first |
@@ -65,17 +65,18 @@ point or reading out the Wi-Fi passphrase all add members to that set, and
 
 One member is this deployment's own: the standby resolver at `${STANDBY_LAN_IP}`
 (docs/07-standby.md). It is the exception with written limits. `gateway.nft`
-drops it to 22 and 51821 above the `trusted_admin` accepts, and to everything
-Traefik publishes, so the `lan-only` and `clientTrustedIPs` rows reach nothing
-for it. The standby's own firewall keeps its containers' egress off every
-private address, so what it runs cannot use the rest of this table. The standby
-itself keeps the CrowdSec whitelist and Squid rows, and the `lan_nets` row's
-reach into every DMZ host, which nothing drops for it.
+drops it to 22 and 51821 above the `trusted_admin` accepts, to everything
+Traefik publishes and to every DMZ host, so the `trusted_admin`, `lan_nets`,
+`lan-only` and `clientTrustedIPs` rows reach nothing for it. The standby's own
+firewall keeps its containers' egress off every private address, so what it runs
+cannot use the rest of this table. The standby itself keeps the CrowdSec
+whitelist and Squid rows.
 
-The VMs at `${VM_MEDIA_HOST}`, `${VM_APPS_HOST}` and `${VM_PERSONAL_HOST}` are
-three more. `gateway.nft` drops them to 22 and 51821 above the same accepts, and
-Traefik's `recovery-refused` answers them 418 at the recovery tools. So the
-`trusted_admin` row reaches nothing for them, and `home-only` no tool.
+The VMs are members as well, each at the address `.env` gives it in a
+`VM_*_HOST`. `gateway.nft` drops them to 22 and 51821 above the same accepts and
+to every DMZ host, and Traefik's `recovery-refused` answers them 418 at the
+recovery tools. So the `trusted_admin` row reaches nothing for them, the
+`lan_nets` row Traefik alone and `home-only` no tool.
 
 ### The direction nobody argues
 
@@ -271,15 +272,15 @@ None of them is hypothetical.
    **Do not fix this by adding the segment to `lan-only`**: that one line hands
    the TV every `chain-internal`, `chain-internal-sameorigin`,
    `chain-household`, `chain-household-sameorigin`, `chain-personal`,
-   `chain-identity`, `chain-identity-admin` and `chain-authenticated` route. The
-   recovery tools are on `home-only`, and §2.1's split keeps Dozzle, Proxmox and
-   the \*arr UIs out of it too. That narrows the blast radius without removing
-   the objection. The correct fix is a separate `ipAllowList` on
-   `chain-internal-sameorigin`, which the `jellyfin` router alone is on. Note
-   what that drags with it: `validate.sh`, which holds that chain to
-   `chain-internal`'s composition but for its frame header, README's chain list,
-   AGENTS.md §4's table and docs/02-networking.md's chain tables all change
-   together.
+   `chain-personal-map`, `chain-identity`, `chain-identity-admin` and
+   `chain-authenticated` route. The recovery tools are on `home-only`, and
+   §2.1's split keeps Dozzle, Proxmox and the \*arr UIs out of it too. That
+   narrows the blast radius without removing the objection. The correct fix is a
+   separate `ipAllowList` on `chain-internal-sameorigin`, which the `jellyfin`
+   router alone is on. Note what that drags with it: `validate.sh`, which holds
+   that chain to `chain-internal`'s composition but for its frame header,
+   README's chain list, AGENTS.md §4's table and docs/02-networking.md's chain
+   tables all change together.
 2. **The TV becomes bannable, and the ban takes its DNS with it.** The new
    subnet is outside `whitelists.yaml.tmpl` and outside `clientTrustedIPs`. A
    TV app hammering a 404 can earn a CrowdSec decision. The host bouncer drops
@@ -313,10 +314,10 @@ None of them is hypothetical.
    AdGuard is bridge-networked with only 53/tcp+udp published, and its DHCP
    server requires host networking. That would lose `gw_dns` and its
    `172.28.1.53` upstream. It would move its DNS from `forward` to `input`,
-   where `iifname "${DMZ_IF}" drop` kills the DMZ's DNS. And it would break its
-   Traefik `docker.network` label. The standby is no way round it either: it is
-   bridge-networked the same way and deliberately serves no DHCP. This is the
-   fact that gives the TV and the vacuum different answers.
+   where `iifname "${DMZ_IF}" drop` kills the DMZ's DNS. And it would lose the
+   address on `gw_edge` that Traefik's route to it dials. The standby is no way
+   round it either: it is bridge-networked the same way and deliberately serves
+   no DHCP. This is the fact that gives the TV and the vacuum different answers.
 
 ### 2.5 If you segment it anyway: who routes the segment
 
@@ -358,12 +359,11 @@ before saving.
 
 **The Pi still needs rules even when the router routes the segment.** Traffic
 from a router-routed VLAN arrives on `${LAN_IF}` and matches none of the
-`iifname "${DMZ_IF}"` rules. The container-bridge `oifname` accept takes it, so
-it reaches *every* published container port. Squid's TCP handshake completes and
-`http_access allow lan` refuses at layer 7, which `nc -vz` never sees. Mirror
-the DMZ's shape, above the container-bridge accept. Put it above the drop of
-callers from outside the LAN too, which would otherwise take a subnet it does
-not know for the internet and refuse it Traefik:
+`iifname "${DMZ_IF}"` rules. The drops of 80, 443 and 3128 take what comes from
+outside `lan_nets`, a subnet they do not know among it, and the container-bridge
+`oifname` accept takes the rest: AdGuard's 53 today, and any port published
+later. Mirror the DMZ's shape above those drops, which would otherwise refuse a
+TV Traefik:
 
 ```
 iifname "${LAN_IF}" ip saddr <TV_SUBNET> ip daddr @docker_nets ct status dnat udp dport 53 accept

@@ -7,19 +7,6 @@ docs/decisions.md, a check in the scripts or a run in docs/records.md. The
 closed gaps are in this page's history up to commit 6e0eafe. A new gap takes the
 next number, 61.
 
-### 2. IPv6 can come back on at the router unseen
-
-IPv6 stays off end to end, by decision (docs/decisions.md). Unbound has
-`do-ip6: no` and the bouncer `ipv6.enabled: false`. The firewall writes no IPv6
-ruleset and drops all IPv6 from `wg0`, and `make smoke` fails a kernel that
-forwards IPv6. Off is a router setting no file here renders, and a firmware
-update or an ISP change can turn it on. The Pi cannot see that happen, since it
-ignores the router's advertisements and its input chain drops them.
-`client-check.sh` fails a client with an IPv6 resolver, but between its runs a
-device holds a path nothing here polices. Turning IPv6 on is the project that
-decision describes, not a setting, because a policy for IPv4 alone on a host
-with both is an open door.
-
 ### 4. The copy off the Pi is read back, but decrypted only by hand
 
 `backup-push.sh` encrypts each night's backup to `BACKUP_AGE_RECIPIENT` and
@@ -27,8 +14,8 @@ copies it to `BACKUP_OFFBOX_REMOTE` (docs/01-install.md). On the 1st and the
 15th, `gateway-offbox-verify.timer` reads the newest copy back, every byte,
 against the size and SHA-256 the push recorded. Two things stay open:
 
-- Nothing on the Pi can prove the copy decrypts, as the private key is never
-  there. That drill is the operator's, on a machine that holds the key
+- Nothing on the Pi can prove the copy decrypts, as no host keeps the private
+  key. That drill is the operator's, on a machine that holds the key
   (../docs/operator-checklist.md).
 - A copy fetched onto a new Pi does not prove where it came from. Encryption by
   age to a public recipient says nothing about who encrypted, and the record of
@@ -108,8 +95,11 @@ standby while it holds `${DNS_VIP}`. `make inventory` names it, and
 - Whether this unit's firmware holds the one-way rules statefully, and a rule to
   the WAN scoped by port, is read from TP-Link's FAQs, not seen. docs/09-iot.md
   §10.2 shows the first, and §10.1's `dig @1.1.1.1` the second.
-- That the standby's `.env` names the Pi's `IOT_SUBNET` is checked by neither
-  host, as neither reads the other's `.env`. The Pi's `make validate` says so.
+- That the standby's `.env` names the Pi's `IOT_SUBNET` is checked only through
+  the rules the sync takes there. The standby's `make smoke` fails while they
+  name the vacuum or the television at an address it does not answer. Until the
+  Pi's `.env` names either, neither host can tell, and the Pi's `make validate`
+  says so.
 
 ### 30. The geoblock has not been through a boot on the Pi
 
@@ -306,8 +296,8 @@ Renovate VM's login then timed out at its restart, and each other VM's
 
 Not yet seen: a file written to `/etc/pve/firewall` over SSH, which
 `tests/vm-install.sh` stood in for, and every step after `make setup`. The next
-run from the Pi proves them: each VM installed, or the step it stopped at named
-(docs/08-proxmox.md §10).
+run from the Pi proves them: each VM installed, with whatever is left for it
+named, or the step it stopped at (docs/08-proxmox.md §10).
 
 ### 57. proxmox-host.sh --firewall has not run on a Proxmox host
 

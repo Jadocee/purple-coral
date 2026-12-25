@@ -49,7 +49,7 @@ decide every flow the rules above leave, so a lost policy changes nothing.
 Nothing here writes the file to the host: a VM that could write the host's
 configuration could unwrite it.
 
-`validate.sh` walks the printed file over some 3,400 flows. It visits every
+`validate.sh` walks the printed file over some 3,500 flows. It visits every
 address an IN rule names, at its edges, as a sender and as where it sends.
 It visits every IPv6 block a rule names too, each in its own family. An
 accept keyed on one LAN host, one host inside `ADMIN_SUBNET`, the LAN's
@@ -630,6 +630,20 @@ applied and kept like any other change, prompt and all.
 the check unable to see live drift. Leaving the unit and the drop-in out of
 it passes a VM whose next boot opens every published port to the LAN.
 
+### Networks, accounts, devices and mounts live in `validate.sh`'s tables (2026-12-25)
+
+`NETWORKS`, `AS_ROOT`, `WRITABLE`, `DEVICES`, `GPU`, `MOUNTS` and `NAMED` hold
+what each service has today, and `validate.sh` fails a service that has more.
+A service's own folder in `CONFIG_ROOT`, the data tree and `config/static`
+read-only need no row.
+
+**Why.** The apps VM's checks refused each of these and this VM's did not, so a
+service moved onto `media_direct`, run as root or given another app's folder
+passed. An exception is a row, made here alone.
+
+**What a naive change would break.** An exception made by loosening the check
+covers every service.
+
 ### `validate.sh` reads the firewall's shape, and holds the rendered file to its one table (2026-10-10)
 
 **Why.** Judging only that the template parses, and reading only the
@@ -664,27 +678,6 @@ until `podman network reload --all` wrote it again (observed on Podman
 
 **What a naive change would break.** Removing the drop-in turns a routine
 restart into an outage.
-
-### The input chain accepts ICMPv6 echo replies on `LAN_IF` ahead of `ct state invalid drop` (2026-10-10)
-
-**Why.** `smoke.sh` proves that Proxmox passes no IPv6 by pinging `ff02::1`.
-Each host answers from its own address, which matches no connection
-conntrack keeps for a ping sent to a group, and conntrack starts none for an
-echo reply (`nf_conntrack_icmpv6_packet`,
-`net/netfilter/nf_conntrack_proto_icmpv6.c`), so every answer is invalid.
-Dropped there, before any accept, the check could never fail on a VM with
-table inet media loaded.
-
-The kernel discards an echo reply no ping asked for, so the line opens
-nothing. Its IPv4 analogue, at this line's place, let the router, the Pi and
-a television answer a broadcast echo, and after the invalid drop none did
-(section 8). The line itself has not met IPv6 with this table loaded
-(section 7, item 31). `validate.sh` fails the line missing, after the first
-drop, folded into the chain's ICMPv6 set or widened past `LAN_IF`.
-
-**What a naive change would break.** Folding it into the ICMPv6 set, which
-comes after the invalid drop, or deleting it as an unsolicited accept,
-leaves the IPv6 check passing whatever Proxmox does.
 
 ## Containers and the stack
 
@@ -1219,6 +1212,27 @@ difference still stops the reload until `--converge` with the app stopped.
 **What a naive change would break.** Running `--check` alone at a reload
 again: a newly enabled SABnzbd starts on 8080.
 
+### Setup goes on past a step the stack serves without (2026-12-25)
+
+From `jellyfin` to `ollama`, `setup.sh` names a step that fails and goes on to
+the timers and the first archive (docs/decisions.md at the root, One service
+that cannot start costs itself alone). A reload does the same, but takes no
+archive.
+
+**Why.** Most of these steps rest on something outside the VM: Authentik,
+GitHub, a Usenet indexer, a registry. Stopped at the first that failed, a VM
+the household could already use had no heal, backup, smoke or alert timer, and
+lacked every feature after it as well. The archive ends the setup because
+`make smoke` fails without one from the last 27 hours, and the timer's first
+is that night's. The Pi's `make proxmox-vm` takes 3 as an installed VM and
+repeats what is left at its own end.
+
+**What a naive change would break.** Stopping at `jellyfin`, for the wizard it
+completes, which would hand Jellyfin to whoever opened it first, and for the key
+most of these steps read. A run that stops there leaves the wizard as open, and
+the VM without its timers. Its line at the run's end takes each step after it
+again.
+
 ## Storage and backups
 
 ### One HDD for this VM, with the archives on a partition of their own (2026-11-07)
@@ -1397,12 +1411,15 @@ refuses while it stands.
 
 **Why.** The gateway, the apps VM and the personal VM do the same.
 `restore.sh` writes it before it moves `CONFIG_ROOT` aside, keeping the line
-a failed restore left, and removes it once the stack is back with its
-databases loaded. `make smoke` fails while it stands.
+a failed restore left, and removes it once each database is loaded and the
+stack started, whether or not every service then comes up. `make smoke` fails
+while it stands.
 
 **What a naive change would break.** Without it, the night after a failed
 restore archives the half-restored tree as the newest, which the drill would
-pass and the prune count.
+pass and the prune count. Left in place for a service that does not come up,
+it stops every backup of a tree that is whole, and a second restore, which it
+asks for, ends the same way.
 
 ### The archives go off the host, encrypted, once `BACKUP_OFFBOX_REMOTE` names a remote (2026-11-06)
 
@@ -1744,7 +1761,9 @@ another password is refused before its settings change (docs/records.md).
 (`StartupController.cs`, `Policies.FirstTimeSetupOrElevated`, at v12.4), so
 the first visitor to `media.${DOMAIN}` would choose the administrator.
 Completing it from the step that starts Jellyfin narrows that to seconds and
-takes a person out of the install. It puts the administrator's password in
+takes a person out of the install. The gateway answers that API with 418 as
+well (`jellyfin-refused`), for a Jellyfin that loses its configuration later
+and starts at its wizard again. The step puts the administrator's password in
 `.env`, which was the reason to leave the wizard to a person. But `.env` is
 root's, mode 600, and already holds `JELLYFIN_API_KEY`, which acts as an
 administrator too. The `downloads`, `sso`, `plugins` and `transcode` steps and
@@ -1812,6 +1831,18 @@ rendered file would carry an administrator's password. Deletion off:
 Janitorr's deletions are refused. A name beginning `sso-`, or the
 administrator's: single sign-on or the administrator would take the account
 over, so the step refuses both.
+
+### No container on `media_direct` or `media_ingress` reaches another (2026-12-25)
+
+The table drops what passes within either bridge, and `host-prep.sh` loads
+`br_netfilter` at every boot, without which the bridge switches such a
+packet past the table. `media_apps` and `media_db`, where the containers
+meet, are spared.
+
+**Why.** Nothing on either network calls a neighbour there, by name or by
+address. Before, a compromised Seerr or Tdarr could reach every port of
+Jellyfin, Aurral and Audiobookshelf, past the gateway's sign-in. The apps
+and personal VMs already kept theirs apart.
 
 ### Jellyfin may reach the Pi's 443, from its fixed address (2026-10-08)
 
@@ -2192,11 +2223,13 @@ redirect, not the app, so `homarr.sh` refuses `ping` on such an app.
 
 **What a naive change would break.** A personal VM app on a board for a
 wider group shows it to everyone who views that board, while the route
-(chain-personal) still opens it for the `personal` group alone. Hiding it
-would need a board of its own, viewed by a group Homarr's Authentik
-application admits, which the gateway's `validate.sh` holds to its
-blueprint. `make validate` fails such an app in a board's `apps:`, this
-VM's own in `links:` and a `ping` on any app with `vm:`.
+(chain-personal, or Dawarich's chain-personal-map) still opens it for the
+`personal` group alone. Hiding it would need a board of its own, viewed by a
+group Homarr's Authentik application admits, which the gateway's
+`validate.sh` holds to its blueprint. An app declared and left off every
+board would be made in Homarr and seen by nobody. `make validate` fails that,
+such an app in a board's `apps:`, this VM's own in `links:` and a `ping` on
+any app with `vm:`.
 
 ### One search engine, Jellyfin's, declared (2026-10-08)
 
@@ -2234,9 +2267,10 @@ Who finished the onboarding is not read: a database finished on Homarr's own
 page is left to the converge, which fails on it, naming the remedy. The
 password is generated, used once and never stored. A lost key is replaced
 through Homarr's CLI, `reset-password`, on the same one-off. The stack step,
-`make up`, `make restart`, `make update`, `make dashboard` and
-`make restore` bootstrap before the stack step starts Homarr, and stop
-there, starting no service, when the bootstrap fails.
+which `make up` and `make update` run, bootstraps before it starts Homarr.
+Where that fails it leaves Homarr out, or as it is where it runs, and starts
+the rest. `make restart`, `make dashboard` and `make restore` bootstrap first
+too, and stop there when it fails.
 
 **What a naive change would break.** `credentials` in `AUTH_PROVIDERS` is a
 way in around Authentik. `../tools/stack.sh up` run by hand with the profile
@@ -2717,7 +2751,8 @@ library Jellyfin holds. It makes Jellystat's account, `JELLYSTAT_USER` with
 Jellystat. It adds Tdarr's libraries Movies and Shows while Tdarr holds none,
 and makes Dispatcharr's first administrator, `DISPATCHARR_USER` with
 `DISPATCHARR_PASSWORD`. An app whose setup is complete keeps its account and
-settings, and `make smoke` fails a setup still open.
+settings, and one that cannot be set up fails alone. `make smoke` fails a
+setup still open, and a Seerr that signs people in at another Jellyfin.
 
 **Why.** Seerr's setup answers anyone until it is complete, and makes the
 first Jellyfin administrator to sign in its owner (`server/routes/auth.ts` at
@@ -2743,18 +2778,32 @@ every attempt counted (its `login` rate in `settings.py` at v0.35.0), so a
 call it refuses with 429 waits once for the time Dispatcharr names, at most 65
 seconds.
 
-A setup begun by hand is finished as `.env` says. Seerr's, once it has named
-Jellyfin, takes the administrator's sign-in without the hostname, and
-Jellystat's, with an account and no Jellyfin, takes `JELLYSTAT_USER` in that
-account's place.
+Seerr sends each Jellyfin password typed at it to the one address its settings
+hold, and takes that address from whoever signs in first. A stranger there
+first can name a server of their own, which Seerr then signs everyone in at.
+So the step sends the administrator's password only in a sign-in that names
+this VM's Jellyfin. Seerr refuses to be told an address once it holds one, so
+the password reaches this Jellyfin or none, even where a stranger comes
+between the step's read of the settings and its sign-in. Where they hold
+another address, or a setup begun with Plex, the step sends nothing, fails and
+says how to start Seerr again from nothing (docs/05-operations.md). It looks
+where the setup is complete too, since a stranger could have completed it.
+
+A setup begun by hand is finished. Seerr's, at this VM's Jellyfin, is
+finished by Seerr's own key, which acts as whoever began it, and keeps them as
+its owner. Jellystat's, with an account and no Jellyfin, takes
+`JELLYSTAT_USER` in that account's place.
 
 **What a naive change would break.** Leaving the setups to a person: each app
-goes to whoever opens it first. Hashing Jellystat's password with Python's
-SHA3: the page's sign-in, which sends CryptoJS's, never matches. Adding
-Tdarr's libraries on every run: one removed on purpose comes back. Scanning
-them as they are added: Tdarr's default plugins would queue the whole library
-before anyone chose how. Failing on Dispatcharr's 429: a rerun within a minute
-of three sign-ins fails for nothing.
+goes to whoever opens it first. Signing in to Seerr without an address, as it
+asks once it holds one: the administrator's password goes to the server a
+stranger named. Stopping at the first app that is not running: every other
+setup stays open for as long as that one is down. Hashing Jellystat's password
+with Python's SHA3: the page's sign-in, which sends CryptoJS's, never matches.
+Adding Tdarr's libraries on every run: one removed on purpose comes back.
+Scanning them as they are added: Tdarr's default plugins would queue the whole
+library before anyone chose how. Failing on Dispatcharr's 429: a rerun within
+a minute of three sign-ins fails for nothing.
 
 ### Seerr's and Bazarr's keys adopted, and Jellystat's made, by the `firstrun` step, and a refused one replaced (2026-12-05)
 
@@ -3201,10 +3250,10 @@ change at the next `up`.
 Janitorr reads `JELLYFIN_API_KEY`, and `SEERR_API_KEY` and `JELLYSTAT_API_KEY`
 with `requests` and `stats` on, from its rendered configuration. While one is
 empty, the `stack` step leaves `janitorr` out of the profiles it brings up and
-says so, `make validate` in setup's run notes it rather than failing, and the
-`firstrun` step brings Janitorr up once each is in `.env`. Where Janitorr runs
-already, that `up` restarts it if its render changed after it started (the
-section on renders).
+says so, `make validate` in setup's run notes it and renders the rest rather
+than failing, and the `firstrun` step brings Janitorr up once each is in
+`.env`. Where Janitorr runs already, that `up` restarts it if its render
+changed after it started (the section on renders).
 
 **Why.** Its configuration cannot be rendered without each key, and
 `config-render` fails on an empty one, which would fail the `stack` step of a
@@ -3377,27 +3426,36 @@ converges it, from setup's `downloads` step and `make downloads`, and
 each a chance to miss one: a category left at the \*arr's own default,
 `tv-sonarr`, which files nothing under `/data/torrents/tv`, or a client
 signed in by a password. Each app tests what it is given as it saves it, the
-client against qBittorrent, an application against its \*arr and an indexer
-against its site. So the converge sets nothing that does not work, and a
-save that fails is named and changes nothing.
+client against qBittorrent and an application against its \*arr. So the
+converge sets neither where it does not work, and a save that fails is named
+and changes nothing. What is tested against something outside is kept
+whatever that answers: an indexer, by its site (the section on what a site
+answers), and the FlareSolverr proxy, by a page of Prowlarr's own site, as
+long as FlareSolverr itself answers.
+
+The converge ends 0 with all of it in place, 1 where something on this VM is
+wrong and 3 where all that is missing waits for something outside that did
+not answer, so setup goes on past either, and its last lines name each again.
+Prowlarr's definitions come through the tunnel from Prowlarr's own site, and
+Profilarr's database from GitHub. `--check` ends 0 or 1, and asks nothing
+outside but the household's news server, through SABnzbd's own test.
 
 The API key is what `.env` already holds and every other consumer uses, so
 no \*arr stores the WebUI password. What the file does not name is left
 alone: a category autobrr makes, another client or an indexer made in
 Prowlarr's UI.
 
-Prowlarr's sync to an \*arr can outlast its own wait for that \*arr's test
-of the indexer. The \*arr then holds a copy Prowlarr did not record, which
-Prowlarr's removal misses. So the converge removes each copy synced from an
-indexer Prowlarr no longer has, asks for a sync where one is owed and
-follows that command to its end, since one sync of three indexers to four
-\*arrs took two minutes and 45 seconds.
+Prowlarr can give up waiting for an \*arr as it hands it an indexer. The
+\*arr then holds a copy Prowlarr did not record, which Prowlarr's removal
+misses. So the converge removes each copy synced from an indexer Prowlarr no
+longer has.
 
 **What a naive change would break.** Wiring an \*arr in its UI alone: the
 next `make downloads` puts the file's back, and `make smoke` reports it
 until then. Giving an \*arr qBittorrent's password: it would hold one more
-copy of it. Saving with `forceSave`: a client, an application or an indexer
-that does not work would pass.
+copy of it. Saving a client or an application with `forceSave`: one that does
+not work would pass. Ending 1 for what lies outside: the operator would look
+for a fault on this VM that is not there.
 
 ### Where downloads come from is the household's to declare (2026-12-01)
 
@@ -3539,6 +3597,38 @@ default: V1 reads nothing from V2's layout. Pulling the database from the
 converge: a change upstream would reach the \*arrs unread. Giving Seerr a
 curated profile with the `profilarr` profile off: no \*arr would hold it.
 
+### Profilarr answers one request at a time, and no idle connection holds it (2026-12-25)
+
+`GUNICORN_CMD_ARGS` in `stacks/automation.yaml` gives Profilarr's gunicorn a
+`gthread` worker of one thread, where the image runs a sync worker, and has
+it close each connection once answered, as the sync worker does. Its health
+check asks the page the Pi's monitor and Homarr's status dot ask.
+
+**Why.** The sync worker takes a connection and waits for its request, so
+one that sent nothing kept every other request waiting until it closed, the
+Pi's monitor's among them. `gthread` watches a connection apart from its
+thread until something arrives on it.
+
+It has one thread because Profilarr's code expects one request at a time.
+Saving an \*arr empties its scheduler and fills it again under no lock, a
+custom format is rewritten in place where another request may be reading it,
+and the interface reverts several files by a request each, all sent at once,
+which meet at git's index. With four threads each of these failed, and an
+\*arr's daily sync went missing from the scheduler (docs/records.md,
+Profilarr's worker). A second worker would run each scheduled sync again, as
+every worker starts a scheduler of its own.
+
+A long request still holds the others, as it did. The health check fails at
+its third failure in a row, two minutes apart, and the Pi's monitor at its
+third, a minute apart, so neither reports a request of a minute or two. One
+that never ended would hold Profilarr until its unit restarted, since the
+image's `--timeout 600` ends a sync worker held that long and not a thread.
+
+**What a naive change would break.** More threads or workers, as above. A
+keep-alive: gunicorn closes a kept connection after that many seconds, which
+Traefik may be sending a request on. A check through curl, which the image
+lacks.
+
 ### Jellyfin connected to Sonarr, Radarr and Lidarr, and Seerr to Radarr and Sonarr, by the converge, once each one's own first run is done (2026-11-30)
 
 Each \*arr's Emby / Jellyfin connection, `MediaBrowser`, at `jellyfin:8096`
@@ -3678,34 +3768,68 @@ it completes.
 \*arr would list a download it never asked for, and could import or remove
 it.
 
-### An \*arr that refuses a declared indexer for an empty feed is reported in an OK line, not failed (2026-12-01)
+### An indexer is in place whatever its site answers, in Prowlarr and in every \*arr that can search it (2026-12-25)
 
-`downloads.sh` reads the indexer's Torznab feed from Prowlarr in the
-categories the \*arr would be given, as the \*arr's test does, and fails
-only an indexer the \*arr lacks while that feed holds releases.
+`downloads.sh` makes a declared indexer in Prowlarr switched off, waits until
+each \*arr has its copy, tests it against its site and switches it on with
+`forceSave`, one indexer at a time. It then compares each \*arr's copy with
+what Prowlarr hands it, and puts one that is missing or differs right in the
+\*arr itself, past the \*arr's own test. A site that does not answer is
+named last and leaves the status 0. `--check` asks no site. It notes each
+indexer Prowlarr holds back, since when and until when, and fails one that is
+missing, or not as declared, in Prowlarr or in an \*arr.
 
-**Why.** An \*arr tests each indexer it is handed by the indexer's latest
-releases in its own categories, and refuses one with none, "Query
-successful, but no results in the configured categories". Prowlarr records
-no failure for it and offers the indexer again at each sync. On the pinned
-images Bookshelf refused Nyaa, The Pirate Bay and LimeTorrents, and Radarr
-and Lidarr refused LimeTorrents: the feeds gave 0 releases in their
-categories, against 2 to 148 for those that synced (section 8).
+An account or a setting the site refuses fails the converge. Prowlarr's words
+for a refused account are a 401, a 403, the site's login page again or what
+that page says, and the last three count as one only for an indexer that has
+an account, since a public site that is down gets the same words. Each
+converge asks the site of an indexer with an account, as nothing else tells
+that it stopped working. A list's choice the definition has not got fails too,
+as Prowlarr saves it with `forceSave` and then fails at each search. So does a
+definition Prowlarr cannot read, and one it does not have, with the status 3
+where Prowlarr could not fetch its definitions. What Prowlarr says of a failed
+request ends with the address it asked, which can hold an account's key or
+password, so the converge cuts that off wherever it reads a refusal. A Usenet
+indexer whose site does not answer is 3 as well: Prowlarr asks such a site
+what it carries as it switches the indexer on, whatever it is told, and leaves
+it switched off.
 
-LimeTorrents' definition files every keywordless release but a series' under
-Other, 116 of its latest 150, plainly films, and says so, so those three
-\*arrs refuse it for good. Two remedies were weighed and set aside. Other in
-the \*arrs' sync categories, as that definition suggests, would hand every
-indexer's Other releases to each \*arr, programs and fakes among them. A
-copy of the definition reading each category's own page would be one more
-definition to keep in step.
+**Why.** Nobody here can mend a public site that is down or that Cloudflare
+keeps Prowlarr from, and each is asked from Mullvad's addresses, which a site
+may refuse one day and serve the next. An indexer refused as it is saved
+would be missing until someone ran the converge at a better hour. Prowlarr
+has a back-off of its own for one it holds: a minute after the first failure
+and a day at most after many, ended by the first answer, with the site asked
+at an \*arr's next search or RSS sync. Four sites that failed, then answered,
+were each asked by every \*arr within 23 minutes, with nothing run (section
+8). So the converge has nothing left to do, which is why it ends 0.
 
-**What a naive change would break.** Failing `make smoke` on every refusal:
-a feed's latest releases would fail the check one day and pass it the next.
-Adding Other to an \*arr's categories for LimeTorrents' sake: every
-indexer's Other then reaches it.
+Prowlarr tests an indexer made switched on even with `forceSave`, and tests
+neither one made switched off nor one changed with `forceSave`
+(`ProviderControllerBase.cs`). An \*arr does the same with its copy, whose
+test also refuses an indexer with no release of the \*arr's own categories
+among its latest, "Query successful, but no results in the configured
+categories". LimeTorrents' definition files every latest release but a
+series' under Other, so Radarr, Lidarr and Bookshelf refused it for good,
+though a search of it finds films and albums by category. Held past that
+test, it serves their searches.
 
-### qBittorrent's account seeded before its first start, PBKDF2 as 5.3.1 stores it, in its `[WebUI]` section (2026-10-08)
+One indexer at a time, as Prowlarr fills in two copies for one \*arr at once
+from the same fields. Three made together left Radarr's copy of The Pirate
+Bay with LimeTorrents' address and categories, and nothing in Prowlarr said
+so (section 8).
+
+**What a naive change would break.** Making an indexer switched on: one whose
+site is down is refused and missing. Switching it on before each \*arr has
+its copy: Prowlarr offers that \*arr another, which it refuses, and the first
+stays switched off. Making several at once: an \*arr's copy of one searches
+another. Failing `make smoke` over a site: it would fail each day for what
+nobody here can mend. Reading a site's feed in `--check`: one Prowlarr holds
+back answers 429, and one that hangs outlasts the check. Adding Other to the
+\*arrs' categories for LimeTorrents' sake: every indexer's Other would reach
+them, programs and fakes among them.
+
+### qBittorrent's account seeded before its first start, PBKDF2 as 5.3.2 stores it, in its `[WebUI]` section (2026-10-08)
 
 **Why.** Its password otherwise exists only in a log line, and every
 consumer needs it. The hash is `PBKDF2-HMAC-SHA512`, 100000 iterations,
@@ -3742,7 +3866,7 @@ for localhost would hand qBittorrent to anything that browser runs.
 The smoke test reads both bypasses from qBittorrent's live preferences. Its
 own anonymous request reaches qBittorrent from the VM's own address, which
 netavark leaves as it is (observed on Podman 5.4.2), and which the localhost
-bypass does not admit (`isAuthNeeded` in `webapplication.cpp` at 5.3.1).
+bypass does not admit (`isAuthNeeded` in `webapplication.cpp` at 5.3.2).
 
 A forwarded address is believed from the Pi only as far as the nearest hop
 it does not vouch for (`resolveForwardedClientAddress`,
@@ -3784,7 +3908,7 @@ delays the tunnels' replies too. qBittorrent's own scheduler switches its
 limits by the container's clock, which runs in `TZ`, so the cap holds with
 nothing else running.
 
-qBittorrent 5.3.1's scheduler reads the clock every 30 seconds and switches
+qBittorrent 5.3.2's scheduler reads the clock every 30 seconds and switches
 only when its answer changes (`bandwidthscheduler.cpp`), and turning it on
 while it is on does nothing (`sessionimpl.cpp`,
 `setBandwidthSchedulerEnabled`). A request that turns it on and moves its
@@ -3853,7 +3977,7 @@ through qBittorrent's API by `qbittorrent-seeding.sh`. With the queue, it is
 how qBittorrent keeps the household's rule (the sections on nothing seeding
 and on the queue).
 
-**Why.** qBittorrent 5.3.1 applies share limits as a torrent finishes and
+**Why.** qBittorrent 5.3.2 applies share limits as a torrent finishes and
 every ten seconds after, and, matched as any, its default, stops a torrent
 at the first it reaches (`sessionimpl.cpp`, `processTorrentShareLimits`).
 Every finished torrent has reached a ratio of 0. Matched as all, a torrent
@@ -3897,7 +4021,7 @@ torrent completes, and with no place for a seed pauses it, whatever its
 share limits, and drops its peers (`torrent.cpp`, `finished`,
 `session_impl.cpp`, `auto_manage_torrents`). Slow torrents are counted, or a
 seed uploading to no one would take no place and start again for the next
-peer (`torrent.cpp`, `is_inactive`). qBittorrent 5.3.1 hands libtorrent the
+peer (`torrent.cpp`, `is_inactive`). qBittorrent 5.3.2 hands libtorrent the
 three settings as they are, 0 included (`sessionimpl.cpp`,
 `loadLTSettings`). Sonarr 4.0.20 reads a queued seed, `queuedUP`, as
 complete (`QBittorrent.cs`, `GetItems`), so it imports as before, and
@@ -3922,7 +4046,7 @@ tracker's torrent seeding so, and a semi-private indexer's Seed Ratio. With
 `seeding` false, the default, it fails both (the section on nothing
 seeding).
 
-**Why.** Anyone can join a public torrent's swarm. qBittorrent 5.3.1 reports
+**Why.** Anyone can join a public torrent's swarm. qBittorrent 5.3.2 reports
 each torrent's private flag from its metadata and the ratio and time limits
 it answers to: its own, its category's or the global ones. It reports
 whether the torrent super seeds, and its own share limits mode, Default
@@ -4020,7 +4144,7 @@ on nothing seeding).
 its action's are above 0, the ratio to two decimal places
 (`internal/action/run_qbittorrent.go`, go-qbittorrent's `domain.go`), and
 never an inactive limit. A limit sent none comes from the torrent's
-category, its parents, then the global one (qBittorrent 5.3.1,
+category, its parents, then the global one (qBittorrent 5.3.2,
 `torrentimpl.cpp`, `effectiveShareLimits`, `sessionimpl.cpp`,
 `categoryShareLimits`): the 0 its form calls no limit is, here, a stop at
 completion.
@@ -4796,23 +4920,32 @@ each backup carries pieces of whatever was playing.
 ### Ollama on the card through Vulkan (2026-12-15)
 
 Ollama serves the model Inbox Zero reads mail with on the 1070 Ti
-through its Vulkan backend, on Debian's 550 driver and that driver's Vulkan
-ICD, `nvidia-vulkan-icd`, which the `gpu` step installs. The model is Qwen3
-4B Instruct 2507 at Q4_K_M, pinned in `scripts/ollama.sh` by its manifest's
-digest, with 16384 tokens of context.
+through its Vulkan backend, on Debian's 550 driver. Vulkan's loader opens
+that driver by its EGL library, which
+`config/static/ollama/nvidia_icd.json` names. The `gpu` step installs it,
+`libegl-nvidia0`, beside `nvidia-vulkan-icd`. The model is Qwen3 4B Instruct
+2507 at Q4_K_M, pinned in `scripts/ollama.sh` by its manifest's digest, with
+16384 tokens of context.
 
 **Why.** Ollama's CUDA build for Linux is CUDA 12.8, and it sets aside a
 card below compute capability 7.0 while the driver is older than 570
-(`discover/cuda_compat.go` at v0.40.25), with no setting to keep it. Its own
+(`discover/cuda_compat.go` at v0.40.26), with no setting to keep it. Its own
 docs say cards of compute capability 5.0 to 6.2 need driver 570 or newer.
 The 1070 Ti is 6.1, and trixie, its backports and sid carry 550.163.01
 alone. NVIDIA's own repository for Debian 13 starts at 590, which drives no
 Pascal card, and the 580 in its repository for Debian 12 is signed by a key
 whose self-signature is SHA-1, which trixie's apt refuses from 2026-02-01.
 Vulkan needs none of that: the image's Vulkan runner keeps the card CUDA set
-aside, and the toolkit's spec gives a container the ICD and the driver's
-libraries once Debian's package holds them (`internal/discover/graphics.go`
-at v1.20.3).
+aside, and the toolkit's spec gives a container the driver's libraries once
+Debian's packages hold them (`internal/discover/graphics.go` at v1.20.3).
+
+The spec also gives the driver's own ICD file, which names its GLX library.
+That one needs `libXext`, which Ollama's image lacks, so the loader drops
+it, and with `libXext` there it still refuses the loader without GLVND's
+`libEGL` and the driver's EGL library beside it. NVIDIA's README for
+550.163.01 names that EGL library, `libEGL_nvidia.so.0`, as the ICD where
+X11's client libraries are absent. In Ollama's image it loads by itself and
+goes straight to looking for the card.
 
 The model is the largest that leaves the card to Jellyfin as well. With
 16384 tokens of context it took 5.1 GiB, measured on Ollama 0.40.22, and
@@ -4821,17 +4954,51 @@ with tools, and this build calls them without the thinking the hybrid Qwen3
 builds spend before each answer. Qwen3.5 4B adds vision and thinking Inbox
 Zero does not use, in 3.3 GB, and Gemma 4's small models take 4.6 to 6.6 GB
 before any context. The context is four times Ollama's own on a card under
-23 GiB (`server/routes.go` at v0.40.25), which a long mail with Inbox Zero's
+23 GiB (`server/routes.go` at v0.40.26), which a long mail with Inbox Zero's
 rules and tools outgrows.
 
 **What a naive change would break.** CUDA asked for by a setting or a newer
-image: the 550 driver keeps the card from it all the same, and Ollama
-answers on Vulkan, or on the CPU without the ICD. NVIDIA's 580 from its
+image: the 550 driver keeps the card from it all the same. The ICD file or
+`libegl-nvidia0` dropped: the loader finds no driver it can open, and Ollama
+answers on the CPU, its log saying no more than that. NVIDIA's 580 from its
 Debian 12 repository: apt refuses its key. A larger model or context: the
 model no longer fits beside Jellyfin's transcodes, Ollama splits it onto the
 CPU, and the container's 2 GiB stops it there. The pin's digest dropped: a
 tag republished upstream changes the model that reads the mail with no
 change here.
+
+### Ollama's read-only root with the card (2026-12-25)
+
+With the card, `compose.gpu-nvidia.yaml` mounts a tmpfs on four folders of
+`media-ollama`, and its root stays read-only:
+`/usr/lib/x86_64-linux-gnu/nvidia/current`, `/etc`, `/run` and `/dev/dri`.
+Each is root's at 0755, and `/dev/dri` admits devices. `make validate` holds
+any service given the card on a read-only root to the same four.
+
+**Why.** The card's spec has crun run hooks of NVIDIA's toolkit as it makes
+a container. They write into its root the links to the driver's libraries,
+the linker's configuration and cache, a file under `/run` and the links to
+the card's nodes by path. Before 1.26, crun makes a read-only root read-only
+first and runs them after (`libcrun_set_mounts` in `src/libcrun/linux.c`),
+and trixie carries 1.21. A hook then fails, and the unit with it, before
+Ollama starts. Each tmpfs is mounted ahead of both and stays writable to
+root alone, so the hooks can write and Ollama's account cannot. One hides
+the image's `/etc`, and the server needs nothing from it: it opens no
+connection out, and a pull runs in a second container without the card.
+
+crun has no setting for the order, nor the toolkit one for where its hooks
+write. runc runs them first, and would be a second runtime kept for this
+unit alone. A writable root starts as well, and no longer holds the rest of
+the image as it was pulled.
+
+**What a naive change would break.** One of the four dropped, or `read_only`
+set on Jellyfin, Tdarr or Dispatcharr, which have the card on a writable
+root: a hook fails and the unit never starts. `dev` dropped from
+`/dev/dri`'s: nothing can open the card's nodes there. The toolkit's pin
+moved without `../tests/media-vm.sh`, which runs its hooks on each of these
+roots: a hook that writes in a fifth folder stops the unit. The four can go
+once Debian carries crun 1.31. It runs the hooks first, and has the fix of
+CVE-2026-115521, by which an image could leave its read-only root writable.
 
 ### Ollama answers the personal VM alone, and reaches nothing (2026-12-15)
 
@@ -4844,7 +5011,7 @@ forward authentication.
 **Why.** Every mail Inbox Zero reads passes through the model. On
 `media_ingress` the server that holds it has no route out of the VM, and
 with `OLLAMA_NO_CLOUD` it sends nothing to ollama.com's hosted models, its
-search or its recommendations (`envconfig/config.go` at v0.40.25). Only a
+search or its recommendations (`envconfig/config.go` at v0.40.26). Only a
 pull needs the internet, and the second server is up for that pull alone.
 Inbox Zero's client sends no session, so forward authentication would refuse
 it, and Ollama has no login of its own: the personal VM's address is the
@@ -4857,3 +5024,36 @@ server holding each mail reaches the internet. `chain-internal` or another
 model's answers and spend the card. The port opened to the personal VM
 itself: this VM answers a second host, and the forward chain's one way in,
 from the Pi, no longer holds.
+
+### Ollama's pull is asked for again as it stalls, and ends (2026-12-25)
+
+`media-ollama-pull` runs `config/static/ollama/pull.sh`, which asks its
+server for the model through the API and says each half minute how many MB
+have come. Once something came and then nothing for 20 seconds, it closes the
+request and makes it again. So it does where a request fails after some of the
+model came. Five minutes with nothing new end the pull with the reason, as do
+two hours in all, which is 2.5 GB at 3 Mbit/s. Ctrl-C ends it within
+seconds. What came is kept and the next pull goes on from there, unless
+`media-ollama` started in between, which clears parts an hour old.
+
+**Why.** The setup's timers and first archive wait for this step, and most
+runs are followed from the Pi, a line at a time. `ollama pull` draws a bar for
+a terminal, and Ollama 0.40.26 never gives up on a part that stalls
+(`downloadChunk` in `server/download.go`). After 30 seconds it drops all that
+part brought since it was asked for and asks for it again. So a registry that
+stalls each time held the setup for ever, and a connection lost for half a
+minute cost the pull all it had. A request for the pull that is closed is the
+one end at which the server keeps what came, and closing it is what its log
+advises for a part that goes on stalling.
+
+A container's first process is sent each signal, and a shell there takes
+none while it waits for a command, so the shell itself reads the answer.
+
+**What a naive change would break.** `ollama pull` in the script's place:
+Ctrl-C ends nothing, and a stall loses the pull. The wait of 20 seconds
+raised past Ollama's 30: each stall costs what came, as Ollama acts first.
+`OLLAMA_NOPRUNE` dropped from the pull: a server clears parts an hour old as
+it starts, so a pull tried again the next day starts over. The look at the
+part files dropped: a kill or a power cut as Ollama writes one leaves it
+empty, and each pull of the model then fails with "EOF" while that file is
+there.

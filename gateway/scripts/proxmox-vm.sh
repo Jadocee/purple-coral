@@ -58,15 +58,16 @@
 # The disk is Debian 13's cloud image, pinned and checked by its SHA-512.
 # Its first boot takes cloud-init's files from a drive Proxmox builds: the
 # address, the operator in group sudo with the keys, a password for the
-# operator and one for root, both shown once at the end, OpenSSH from
-# trixie-backports as tools/host-packages.sh pins it, and what make setup
-# needs to start. The host then checks the guest through its agent, turns
-# cloud-init off for good, takes the drive away and starts the VM afresh,
-# waiting until its sshd listens. A first boot that cannot start the agent,
-# most often one that never reached Debian's mirror, powers itself off for
-# the host to see. A VM that cannot start at all is removed with its
-# snippets, as nothing is on it yet. One made that then does not come back
-# still shows its host keys and passwords.
+# operator and one for root, OpenSSH from trixie-backports as
+# tools/host-packages.sh pins it, and what make setup needs to start. The host
+# then checks the guest through its agent and shows its host keys and the two
+# passwords, which are nowhere else. Up to there the VM is a build that did
+# not finish, so one whose run was cut off is made afresh and never left with
+# passwords that nobody saw. The host then turns cloud-init off for good,
+# takes the drive away and starts the VM afresh, waiting until its sshd
+# listens. A first boot that cannot start the agent, most often one that never
+# reached Debian's mirror, powers itself off for the host to see. A VM that
+# cannot start at all is removed with its snippets, as nothing is on it yet.
 set -euo pipefail
 
 IMAGE_URL="https://cloud.debian.org/images/cloud/trixie/20261217-2695/debian-13-generic-amd64-20261217-2695.qcow2"
@@ -230,11 +231,47 @@ disk_holds() {
   printf '%s\t%s\n' "${class}" "$(tr -cd '[:print:]' <<<"${text}")"
 }
 
+# The host's VMs, as qm lists them. It fails while /etc/pve is not up yet, soon
+# after the host starts, and no list would read as a host with no VM: each
+# would be offered to be made again, and its disks as free.
+vm_list() {
+  qm list || die "qm list fails on this host, so which VMs it holds, and which disks are theirs, is not known. Run this again once qm list answers."
+}
+
+# Each disk of the host's that a guest's settings name, as the guest's ID, a
+# tab and the whole disk, by whichever of its names and whether the guest has
+# the disk or a partition of it. A disk gone from the host resolves to nothing.
+guest_disks() {
+  local vms id dev real parent
+  vms="$(vm_list)" || return 1
+  {
+    while read -r id _; do
+      [[ "${id}" =~ ^[0-9]+$ ]] || continue
+      qm config "${id}" 2>/dev/null | sed "s/^/${id} /" || true
+    done <<<"${vms}"
+    for dev in /etc/pve/lxc/*.conf; do
+      [[ -e "${dev}" ]] || continue
+      id="${dev##*/}"
+      sed -e '/^\[/,$d' -e "s/^/${id%.conf} /" "${dev}"
+    done
+  } | sed -nE 's#^([0-9]+) [a-z]+[0-9]+: ([a-z]+=)?(/dev/[^,[:space:]]+).*#\1 \3#p' | while read -r id dev; do
+    real="$(readlink -f "${dev}" 2>/dev/null)" && [[ -n "${real}" ]] || continue
+    parent="$(lsblk -ndro PKNAME "${real}" 2>/dev/null)" || parent=""
+    printf '%s\t%s\n' "${id}" "${parent:+/dev/}${parent:-${real}}"
+  done
+}
+# The guest that has the whole disk at $1, if one does.
+guest_of() {
+  local all
+  all="$(guest_disks)" || exit 1
+  awk -F '\t' -v d="$1" '$2 == d { print $1; exit }' <<<"${all}"
+}
+
 # A whole disk neither the host nor any VM holds, wiped of every signature,
 # its partitions' first and then its own, so that storage hdd or the media
 # VM's setup takes it as blank. Refused, with nothing changed, for any other.
 wipe_disk() {
-  local name="$1" real l r about use="" id dev d h i held="" class holds parts=()
+  local name="$1" real l r about use="" id d h i held="" class holds parts=()
   [[ "${name}" == /dev/disk/by-id/* && "${name#/dev/disk/by-id/}" =~ ^[A-Za-z0-9._:-]+$ && "${name}" != *-part[0-9]* ]] ||
     die "'${name}' is not a whole disk by its name under /dev/disk/by-id."
   real="$(readlink -f "${name}")"
@@ -244,12 +281,8 @@ wipe_disk() {
   done < <(host_disks)
   [[ -n "${use}" ]] || die "${name} is no whole disk here."
   [[ "${use}" == free ]] || die "${name} is the host's own, mounted or in use by it, so it is not wiped."
-  while read -r id _; do
-    [[ "${id}" =~ ^[0-9]+$ ]] || continue
-    while read -r dev; do
-      [[ "$(readlink -f "${dev}" 2>/dev/null)" != "${real}" ]] || die "${name} is VM ${id}'s, so it is not wiped."
-    done < <(qm config "${id}" 2>/dev/null | sed -nE 's#^(scsi|sata|virtio|ide)[0-9]+: (/dev/[^,]+).*#\2#p')
-  done < <(qm list 2>/dev/null)
+  id="$(guest_of "${real}")" || exit 1
+  [[ -z "${id}" ]] || die "${name} is VM ${id}'s, so it is not wiped."
   mapfile -t parts < <(lsblk -nrpo NAME "${real}" 2>/dev/null)
   for d in "${parts[@]}"; do
     for h in "${SYS}/class/block/${d##*/}/holders"/*; do [[ ! -e "${h}" ]] || held+=" ${h##*/}"; done
@@ -275,9 +308,12 @@ wipe_disk() {
 #         <blank, table, media or other> <what it holds, in words>, the last
 #         two a lone hyphen each for a disk that is not free
 #   hdd   <yes or no>
+#   volume <vmid> <the VM's name, or a dash for one made before that was kept>
+#         <size>, for each data disk on storage hdd whose VM is gone
 survey() {
-  local id name status conf mac left dev d drv maker l real about use why holds
+  local vms id name status conf mac left d drv maker l real about use why holds taken vol size
   local -A attached=()
+  vms="$(vm_list)" || exit 1
   why="$(no_kvm)"
   if [[ -z "${why}" ]]; then printf 'kvm\tyes\n'; else printf 'kvm\tno\t%s\n' "${why}"; fi
   printf 'bridge\t%s\n' "$(bridge_state)"
@@ -288,12 +324,11 @@ survey() {
     left=-
     ! unfinished "${conf}" || left=unfinished
     printf 'vm\t%s\t%s\t%s\t%s\t%s\n' "${id}" "${name}" "${status}" "${mac:--}" "${left}"
-    # A disk gone from the host resolves to nothing, and names no disk here.
-    while read -r dev; do
-      real="$(readlink -f "${dev}" 2>/dev/null)" || real=""
-      [[ -z "${real}" ]] || attached["${real}"]="${id}"
-    done < <(sed -nE 's#^(scsi|sata|virtio|ide)[0-9]+: (/dev/[^,]+).*#\2#p' <<<"${conf}")
-  done < <(qm list 2>/dev/null)
+  done <<<"${vms}"
+  taken="$(guest_disks)" || exit 1
+  while IFS=$'\t' read -r id real; do
+    [[ -z "${real}" ]] || attached["${real}"]="${id}"
+  done <<<"${taken}"
   for d in "${SYS}"/bus/pci/devices/*.0; do
     [[ "$(cat "${d}/class" 2>/dev/null)" == 0x03* ]] || continue
     case "$(cat "${d}/vendor" 2>/dev/null)" in
@@ -312,6 +347,12 @@ survey() {
     printf 'disk\t%s\t%s\t%s\t%s\t%s\n' "${l}" "${real}" "${about}" "${use}" "${holds}"
   done < <(host_disks)
   if pvesm status --storage hdd >/dev/null 2>&1; then printf 'hdd\tyes\n'; else printf 'hdd\tno\n'; fi
+  while read -r vol size id; do
+    [[ ! -e "/etc/pve/qemu-server/${id}.conf" && ! -e "/etc/pve/lxc/${id}.conf" ]] && ! qm status "${id}" >/dev/null 2>&1 || continue
+    name="$(lvs --noheadings -o lv_tags "hdd/${vol#hdd:}" 2>/dev/null | grep -oE 'estate-[a-z]+' | head -n 1 || true)"
+    name="${name:--}"
+    printf 'volume\t%s\t%s\t%s\n' "${id}" "${name#estate-}" "$(numfmt --to=iec "${size}")"
+  done < <(pvesm list hdd 2>/dev/null | awk 'NR > 1 && $NF ~ /^[0-9]+$/ { print $1, $(NF - 1), $NF }')
 }
 
 if [[ "${1:-}" == --survey ]]; then
@@ -657,8 +698,11 @@ EOF
 }
 
 show_passwords() {
+  local once="They are shown this once"
+  # The Pi's make proxmox-vm shows each build's passwords again as it ends.
+  [[ "${FROM_PI:-}" != 1 ]] || once="They are shown once more, as this run ends"
   echo
-  echo "Keep these in the password manager. They are shown this once:"
+  echo "Keep these in the password manager. ${once}:"
   echo "  ${user}'s password, for sudo:          ${operator_password}"
   echo "  root's password, for the console alone: ${root_password}"
 }
@@ -687,10 +731,20 @@ IFS=$'\t' read -r bridge_now why < <(bridge_state)
 [[ "${bridge_now}" == yes ]] || die "No VM is made: ${why}."
 
 grep -qF "\"name\":\"${vm}\"" < <(pvesh get /cluster/resources --type vm --output-format json 2>/dev/null) &&
-  die "A VM called ${vm} exists already. A VM is installed again from nothing: back it up, then qm destroy <vmid> --purge." \
+  die "A VM called ${vm} exists already. A VM is installed again from nothing: back it up, then see its disks with" \
+    "qm config <vmid>. qm destroy <vmid> --purge deletes every one of them. Where one is on storage hdd, it holds the" \
+    "VM's archives: take its line, scsi1, out of /etc/pve/qemu-server/<vmid>.conf first, then destroy the VM and make it" \
+    "again with --vmid <vmid> --hdd keep (gateway/docs/08-proxmox.md, section 12)." \
     "One whose build did not finish goes by --remove <vmid>."
 if [[ -z "${vmid}" ]]; then
   vmid="$(pvesh get /cluster/nextid)"
+  # Past an ID whose VM is gone and left its data disk, which make proxmox-vm
+  # has asked about. Run by hand, that is refused below for the operator to say.
+  while [[ "${FROM_PI:-}" == 1 ]] && (( vmid < 999999999 )) &&
+    { qm status "${vmid}" >/dev/null 2>&1 || [[ -e "/etc/pve/lxc/${vmid}.conf" ]] ||
+      awk 'NR > 1 { f = 1 } END { exit !f }' < <(pvesm list hdd --vmid "${vmid}" 2>/dev/null); }; do
+    vmid=$(( vmid + 1 ))
+  done
 fi
 [[ "${vmid}" =~ ^[1-9][0-9]{2,8}$ ]] || die "'${vmid}' is no VM ID."
 qm status "${vmid}" >/dev/null 2>&1 && die "VM ${vmid} exists already: name a free one with --vmid."
@@ -732,9 +786,8 @@ if [[ -n "${data_disk}" ]]; then
   [[ -z "${in_use}" ]] || die "${real} holds ${in_use}, which the host takes up at boot. Clear it first, if nothing on it is wanted: wipefs -a ${real}."
   in_use="$(grep -m 1 -vxE 'disk|part' < <(lsblk -nro TYPE "${real}") || true)"
   [[ -z "${in_use}" ]] || die "The host has ${real} open as ${in_use}, so it is not free to give the VM."
-  if other="$(used_by "(^|[ =:,])(${data_disk}|${real})(,|$)")"; then
-    die "VM ${other} has ${data_disk} already."
-  fi
+  other="$(guest_of "${real}")" || exit 1
+  [[ -z "${other}" ]] || die "VM ${other} has ${data_disk} already."
   disk_opts="backup=0,iothread=1"
   [[ "$(lsblk -ndro ROTA "${real}")" != 0 ]] || disk_opts+=",discard=on,ssd=1"
 fi
@@ -980,7 +1033,11 @@ if [[ "${code}" != 0 ]]; then
   grep -v '^ssh-' <<<"${report}" | sed 's/^/  /' >&2
   left_behind; exit 1
 fi
-host_keys="$(grep '^ssh-' <<<"${report}" | awk -v a="${ip}" '{print "  " a, $1, $2}')"
+# A run that lost its reader ends at these words, having changed nothing since
+# the first boot, even where another build has its VM ID by now.
+echo "VM ${vmid}'s first boot passed, and it starts afresh next. ${user} logs in over SSH with ${given}. Its host keys, for known_hosts:"
+grep '^ssh-' <<<"${report}" | awk -v a="${ip}" '{print "  " a, $1, $2}'
+show_passwords
 guest touch /etc/cloud/cloud-init.disabled >/dev/null
 kill "${reader}" 2>/dev/null || true
 wait "${reader}" 2>/dev/null || true
@@ -991,20 +1048,28 @@ qm shutdown "${vmid}" --timeout 300 >/dev/null || { echo "VM ${vmid} did not shu
 qm set "${vmid}" --delete ide2,cicustom,serial0 >/dev/null
 qm set "${vmid}" --onboot "${onboot}" >/dev/null
 rm -f -- "${user_file:?}" "${network_file:?}"
-[[ -z "${data_disk}" ]] || qm set "${vmid}" --scsi1 "${data_disk},${disk_opts}" >/dev/null
+# Debian is made by now, so what cannot be attached is named, with the command
+# that attaches it by hand.
+attach() {
+  local what="$1"
+  shift
+  qm set "${vmid}" "$@" >/dev/null && return 0
+  echo "VM ${vmid} did not get ${what}, for the reason qm gives above. Debian is made all the same, and the VM is off." >&2
+  echo "Once that is put right: qm set ${vmid} $* && qm start ${vmid}" >&2
+  exit 1
+}
+[[ -z "${data_disk}" ]] || attach "its library disk" --scsi1 "${data_disk},${disk_opts}"
 # Discard hands what the guest frees back to the HDD's pool. No SSD
 # emulation: the disk under it turns.
-(( hdd_gib == 0 )) || qm set "${vmid}" --scsi1 "hdd:${hdd_gib},backup=0,iothread=1,discard=on" >/dev/null
-[[ -z "${hdd_kept}" ]] || qm set "${vmid}" --scsi1 "${hdd_kept},backup=0,iothread=1,discard=on" >/dev/null
-[[ -z "${slot}" ]] || qm set "${vmid}" --hostpci0 "${slot},pcie=1" >/dev/null
+(( hdd_gib == 0 )) || attach "its data disk" --scsi1 "hdd:${hdd_gib},backup=0,iothread=1,discard=on"
+[[ -z "${hdd_kept}" ]] || attach "its data disk" --scsi1 "${hdd_kept},backup=0,iothread=1,discard=on"
+# Named on the volume, so that a survey can say whose it was once its VM is gone.
+if (( hdd_gib )) || [[ -n "${hdd_kept}" ]]; then
+  volume="$(qm config "${vmid}" | sed -n 's/^scsi1: hdd:\([^,]*\).*/\1/p')"
+  [[ -z "${volume}" ]] || lvchange --addtag "estate-${vm}" "hdd/${volume}" >/dev/null 2>&1 || true
+fi
+[[ -z "${slot}" ]] || attach "the card at ${slot}" --hostpci0 "${slot},pcie=1"
 
-# Debian is made once the first boot passes, and the passwords are nowhere
-# else, so they are shown however the restart goes.
-keys_and_passwords() {
-  echo "${user} logs in over SSH with ${given}. Its host keys, for known_hosts:"
-  printf '%s\n' "${host_keys}"
-  show_passwords
-}
 start_rc=0
 said="$(qm start "${vmid}" 2>&1)" || start_rc=$?
 [[ -z "${said}" ]] || printf '%s\n' "${said}" >&2
@@ -1017,7 +1082,6 @@ if (( start_rc )); then
     echo "The host's kernel log says why: journalctl -k -b | grep -i vfio. Without the card, it starts by" >&2
     echo "  qm set ${vmid} --delete hostpci0 && qm start ${vmid}" >&2
   fi
-  keys_and_passwords
   exit 1
 fi
 # qemu-server asks the kernel to reset the card before each start, goes on
@@ -1046,18 +1110,16 @@ if (( ! sshd_up )); then
     echo "qm start ${vmid} starts it, and its Console in the web UI then shows how far its boot gets." >&2
   elif (( agent_up )); then
     echo "VM ${vmid} started again, but its sshd did not listen within ${SECOND_BOOT_MINUTES} minutes. Debian is made all the same." >&2
-    echo "Its Console in the web UI shows why, and root's password below opens it." >&2
+    echo "Its Console in the web UI shows why, and root's password above opens it." >&2
   else
     echo "VM ${vmid} started again, but its guest agent did not answer within ${SECOND_BOOT_MINUTES} minutes. Debian is made all the same." >&2
-    echo "Its Console in the web UI shows how far its boot got, and root's password below opens it." >&2
+    echo "Its Console in the web UI shows how far its boot got, and root's password above opens it." >&2
   fi
-  keys_and_passwords
   exit 1
 fi
 
 echo
 echo "VM ${vmid}, ${vm}, runs Debian 13 at ${ip}, with cloud-init off and its drive gone."
-keys_and_passwords
 echo
 # The Pi's make proxmox-vm takes the steps after this itself.
 if [[ "${FROM_PI:-}" == 1 ]]; then

@@ -25,11 +25,13 @@ services:
       context: ../tools/wallos
     pull_policy: never
     container_name: personal-wallos
-    # Its startup script must run as root: it renumbers www-data to PUID and
-    # PGID, chowns the web root, then starts nginx, php-fpm and cron, whose
-    # jobs run as root and write the database www-data owns. Under any other
-    # account it exits at once (startup.sh at 6.2.0). These are the
-    # capabilities that leaves it needing, and no more.
+    # Its startup script must run as root: it chowns the web root, the
+    # database and the logos to www-data, then starts nginx, php-fpm and cron,
+    # whose jobs run as root and write the database www-data owns. Under any
+    # other account it exits at once (startup.sh at 6.2.0). These are the
+    # capabilities that leaves it needing, and no more. With no PUID here
+    # www-data keeps its image's 82, the owner the host step gives both folders
+    # too (scripts/lib.sh, PERSONAL_IMAGE_OWNED).
     cap_drop:
       - ALL
     cap_add:
@@ -41,10 +43,6 @@ services:
       - SETUID
     environment:
       TZ: ${TZ:?TZ must be set in .env}
-      # www-data takes these IDs, so what Wallos writes is the stack's like
-      # every other tree.
-      PUID: ${PUID:?PUID must be set in .env}
-      PGID: ${PGID:?PGID must be set in .env}
       WALLOS_SERVER_URL: https://subs.${DOMAIN:?DOMAIN must be set in .env}
       # Sign-in through Authentik alone, one shared household account. Every
       # setting set here is fixed: the admin page shows it managed and cannot

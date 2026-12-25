@@ -3,7 +3,7 @@
 The gaps still open on the personal VM. Each keeps its number, so a
 reference such as "section 7, item 17" reads here. A gap that closes is
 removed, and its fix is described where it now lives. A new gap takes the
-next number, 55.
+next number, 57.
 
 ### 3. Five apps' sign-ins here have not run through Authentik itself
 
@@ -68,8 +68,8 @@ itself was not reached.
 
 ### 12. Proxmox's firewall was walked, not loaded
 
-`validate.sh` walks the file over 3,869 flows with the example values, and
-`proxmox_firewall` prints byte for byte what the media VM's does, whose
+`validate.sh` walks the file over more than 4,000 flows with the example
+values, and `proxmox_firewall` prints byte for byte what the media VM's does, whose
 output Proxmox's own compiler parsed and compiled (media/docs/records.md).
 No Proxmox host was in reach.
 
@@ -120,6 +120,11 @@ passkey, the link of a profile made before 2026-12-04, `recover.js` and
 
 ### 41. The stack has not run on the VM
 
+On 2026-12-25 the gateway's `make setup` took the install on the VM, which
+it had made on the Proxmox host, through packages, preflight and env.
+Validate then stopped it for want of the backups' recipient, which the Pi's
+setup now settles first.
+
 On 2026-11-28 the whole install ran in a Debian 13 test host under systemd
 257, rootless as on the VM, `setup.sh` step by step on the VM's addressing
 with the Pi on its LAN (docs/records.md):
@@ -132,12 +137,9 @@ with the Pi on its LAN (docs/records.md):
 - a backup and its drill
 - `make smoke`, 35 checks passing
 
-On 2026-12-14 it ran whole again in a sandbox box on its LAN, with no
-gateway, the box's Podman reaching the internet through a relay to its
-machine's proxy (docs/records.md). The household job's image built in the
-account's store, and every unit came up healthy, Inbox Zero and Nametag
-among them, but Inbox Zero's relay, whose fixture key is no key. Not run in
-either:
+On 2026-12-25 it ran whole in a sandbox box as an install from the Pi does,
+on a disk as slow as the VM's, with all 12 units healthy, again after a
+cold start (docs/records.md). Not run in either:
 
 - the single sign-on and egress checks, which want the gateway and the
   internet
@@ -269,3 +271,28 @@ subscribed on an iPhone and in ICSx⁵. A schedule the household made in
 Actual's web app, whose amount or date may take a form the API's own did
 not. The first mornings settle each, with `make bills DRY_RUN=1` read beside
 the Schedules page in Actual.
+
+### 55. Dawarich names no town or street, and its search finds nothing
+
+Dawarich asks a lookup service for the town, the street and the name of each
+place. None is set, as one would learn the coordinates of every position
+(docs/decisions.md, "Dawarich reaches Authentik and nothing else").
+Countries come from the borders in its own database. Its towns, the names it
+would suggest for a place and the map's search stay empty.
+
+A lookup service at home would close it, which upstream calls the safest:
+Photon, over the names in OpenStreetMap. It is a service of its own, with
+its index on a disk, which upstream puts at more than 200 GB for the whole
+world and less for one region. Neither the size nor the memory of an index
+of one country was measured here. It would take a VM with the room, an
+exception for Dawarich's address in table inet personal_netns, and
+`PHOTON_API_HOST`, which `validate.sh` refuses while no such service exists.
+
+### 56. Dawarich has met no phone
+
+A script posted positions in the form of each kind of app (docs/records.md,
+Dawarich): Dawarich's own, whose source is closed, OwnTracks, Overland and
+Traccar. No phone ran one. Not known: whether an app asks for a path that
+the gateway answers 418 to, how it takes a day away from the VPN, and what
+it costs the battery. The first phone settles each, with the gateway's
+access log read beside it for a 418.

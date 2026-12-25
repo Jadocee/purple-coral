@@ -48,9 +48,19 @@
 # client, an indexer made in Prowlarr's UI, another release profile or
 # connection, or another server in Seerr. An indexer tagged declared that the
 # file no longer names is removed. Each app tests what it is given as it saves
-# it, the client against qBittorrent, an application against its *arr, an
-# indexer against its site through the tunnel, Jellyfin's connection against
-# Jellyfin, so a save that fails names what failed and changes nothing.
+# it, the client against qBittorrent, an application against its *arr,
+# Jellyfin's connection against Jellyfin, so a save that fails names what
+# failed and changes nothing.
+#
+# An indexer is tested against its site, through the tunnel, and kept whatever
+# its site answers. Nobody here can mend a site that is down or that Cloudflare
+# keeps Prowlarr from, and Prowlarr asks it again by itself, so it is a note
+# and never a failure. An account or a setting the site refuses is one.
+#
+# Converging exits 0 with all of it in place, 1 where something on this VM is
+# wrong, and 3 where all that is missing waits for something outside that did
+# not answer, such as Profilarr's database on GitHub. The last lines name each
+# again. --check exits 0 or 1.
 #
 #   ./scripts/downloads.sh              converge
 #   ./scripts/downloads.sh --check      compare, change nothing. What make smoke runs
@@ -84,19 +94,21 @@ check = env["MODE"] == "check"
 decl = yaml.safe_load(open(env["DECL"], encoding="utf-8")) or {}
 host = env.get("VM_MEDIA_HOST", "")
 profiles = {p.strip() for p in env.get("COMPOSE_PROFILES", "").split(",") if p.strip()}
-failed = []
+# What is not in place: through a fault here, or for want of an answer from
+# outside. And what is in place, whose site does not answer.
+failed, waiting, silent = [], [], []
 
 ARRS = {
     "sonarr": dict(port=8989, api="v3", key="SONARR_API_KEY", title="Sonarr", kind="Sonarr",
-                   category="tvCategory", imported="tvImportedCategory"),
+                   category="tvCategory", imported="tvImportedCategory", search="tvSearchParams"),
     "radarr": dict(port=7878, api="v3", key="RADARR_API_KEY", title="Radarr", kind="Radarr",
-                   category="movieCategory", imported="movieImportedCategory"),
+                   category="movieCategory", imported="movieImportedCategory", search="movieSearchParams"),
     "lidarr": dict(port=8686, api="v1", key="LIDARR_API_KEY", title="Lidarr", kind="Lidarr",
-                   category="musicCategory", imported="musicImportedCategory"),
+                   category="musicCategory", imported="musicImportedCategory", search="musicSearchParams"),
     # Bookshelf is Readarr's fork, and keeps Readarr's names for its client's
     # fields and for Prowlarr's application.
     "bookshelf": dict(port=8787, api="v1", key="BOOKSHELF_API_KEY", title="Bookshelf", kind="Readarr",
-                      category="musicCategory", imported="musicImportedCategory"),
+                      category="musicCategory", imported="musicImportedCategory", search="bookSearchParams"),
 }
 PROWLARR = dict(port=9696, api="v1", key="PROWLARR_API_KEY", title="Prowlarr")
 CLIENT = "qBittorrent"
@@ -122,7 +134,7 @@ SLSKD = dict(port=5030, title="slskd")
 # Seerr's media server type for Jellyfin (server/constants/server.ts).
 SEERR_JELLYFIN = 2
 # qBittorrent's scheduler days, Scheduler::Days (src/base/preferences.h at
-# 5.3.1), and the ISO weekdays each covers.
+# 5.3.2), and the ISO weekdays each covers.
 DAYS = {"every_day": 0, "weekdays": 1, "weekends": 2, "monday": 3, "tuesday": 4, "wednesday": 5, "thursday": 6,
         "friday": 7, "saturday": 8, "sunday": 9}
 WEEKDAYS = {"every_day": set(range(1, 8)), "weekdays": set(range(1, 6)), "weekends": {6, 7}}
@@ -132,39 +144,51 @@ WORK_LIMITS = {"QBITTORRENT_WORK_UP_LIMIT": "250", "QBITTORRENT_WORK_DOWN_LIMIT"
 work_limit = lambda name: env.get(name, WORK_LIMITS[name])
 
 
-def say(kind, text):
-    print("%-6s%s" % (kind, text))
-    if kind == "FAIL":
-        failed.append(text)
+def say(kind, text, where=None):
+    """A line, shown as it happens, since some of what follows waits minutes. The end names it again under
+    where it is kept, a FAIL among the faults here unless told otherwise."""
+    print("%-6s%s" % (kind, text), flush=True)
+    if where is not None or kind == "FAIL":
+        (failed if where is None else where).append(text)
 
 
 class Refused(Exception):
-    def __init__(self, text, code=None):
+    """An app's refusal, in its own words, and the settings it names as at fault."""
+    def __init__(self, text, code=None, settings=()):
         super().__init__(text)
-        self.code = code
+        self.code, self.settings = code, settings
 
 
-def reason(error):
+def bare(text):
+    """What an app says of a request that failed, without the address it asked, which can hold an account's key or its
+    password."""
+    return re.sub(r" \[[A-Z]+\] at \[.*", "", text)
+
+
+def refusal(error):
+    text, settings = None, ()
     try:
         body = json.loads(error.read() or b"null")
     except ValueError:
-        return "HTTP %d" % error.code
+        body = None
     if isinstance(body, list):
-        return ", ".join(str(x.get("errorMessage") or x) for x in body if isinstance(x, dict)) or "HTTP %d" % error.code
-    if isinstance(body, dict):
-        return str(body.get("message") or body.get("error") or "HTTP %d" % error.code)
-    return "HTTP %d" % error.code
+        found = [x for x in body if isinstance(x, dict)]
+        text = ", ".join(str(x.get("errorMessage") or x) for x in found)
+        settings = [x["propertyName"] for x in found if x.get("propertyName")]
+    elif isinstance(body, dict):
+        text = body.get("message") or body.get("error")
+    return Refused(bare(str(text or "HTTP %d" % error.code)), error.code, settings)
 
 
-def call(app, path, method="GET", body=None):
+def call(app, path, method="GET", body=None, timeout=None):
     url = "http://%s:%d/api/%s%s" % (host, app["port"], app["api"], path)
     request = urllib.request.Request(url, method=method, data=None if body is None else json.dumps(body).encode(),
                                      headers={"X-Api-Key": env[app["key"]], "Content-Type": "application/json"})
     try:
-        with urllib.request.urlopen(request, timeout=300 if method != "GET" else 90) as response:
+        with urllib.request.urlopen(request, timeout=timeout or (300 if method != "GET" else 90)) as response:
             raw = response.read()
     except urllib.error.HTTPError as error:
-        raise Refused(reason(error), error.code) from None
+        raise refusal(error) from None
     except OSError as error:
         raise Refused("%s did not answer at %s:%d: %s" % (app["title"], host, app["port"], error)) from None
     return json.loads(raw) if raw.strip() else None
@@ -250,7 +274,7 @@ def seerr(path, method="GET", body=None, key=True):
         with urllib.request.urlopen(request, timeout=90) as response:
             raw = response.read()
     except urllib.error.HTTPError as error:
-        raise Refused(reason(error), error.code) from None
+        raise refusal(error) from None
     except OSError as error:
         raise Refused("Seerr did not answer at %s:%d: %s" % (host, SEERR["port"], error)) from None
     return json.loads(raw) if raw.strip() else None
@@ -271,7 +295,7 @@ def profilarr(opener, path, method="GET", body=None):
         with opener.open(request, timeout=600) as response:
             raw = response.read()
     except urllib.error.HTTPError as error:
-        raise Refused(reason(error), error.code) from None
+        raise refusal(error) from None
     except OSError as error:
         raise Refused("Profilarr did not answer at %s:%d: %s" % (host, PROFILARR["port"], error)) from None
     return json.loads(raw) if raw.strip() else None
@@ -287,7 +311,7 @@ def bazarr(path, form=None):
         with urllib.request.urlopen(request, timeout=120) as response:
             raw = response.read()
     except urllib.error.HTTPError as error:
-        raise Refused(reason(error), error.code) from None
+        raise refusal(error) from None
     except OSError as error:
         raise Refused("Bazarr did not answer at %s:%d: %s" % (host, BAZARR["port"], error)) from None
     try:
@@ -312,7 +336,7 @@ def qui(cookie, path, method="GET", body=None):
                 cookie[name.strip()] = rest.split(";", 1)[0]
             raw = response.read()
     except urllib.error.HTTPError as error:
-        raise Refused(reason(error), error.code) from None
+        raise refusal(error) from None
     except OSError as error:
         raise Refused("qui did not answer at %s:%d: %s" % (host, QUI["port"], error)) from None
     return json.loads(raw) if raw.strip() else None
@@ -419,9 +443,10 @@ def declaration():
             problems.append("%s in .env is a speed in KiB/s, a whole number up to 2097151, or empty for no limit"
                             % name)
     excluded = decl.get("excluded_files")
-    if excluded is not None and (not isinstance(excluded, list) or not all(
+    if excluded is not None and (not isinstance(excluded, list) or not excluded or not all(
             isinstance(x, str) and x.strip() == x and x and "\n" not in x for x in excluded)):
-        problems.append("excluded_files is a list of file name patterns, none empty, padded or on two lines")
+        problems.append("excluded_files is a list of at least one file name pattern, none empty, padded or on two"
+                        " lines. Left out, qBittorrent keeps its own")
     categories = decl.get("categories") or {}
     for name, path in categories.items():
         if not re.fullmatch(r"[a-z0-9-]+", str(name)) or path != "/data/torrents/%s" % name or path not in dirs:
@@ -598,9 +623,10 @@ def declaration():
     requests = decl.get("requests") or {}
     for name in ("radarr", "sonarr"):
         wanted = ((requests.get(name) or {}) if isinstance(requests.get(name), dict) else {}).get("quality_profile")
-        if wanted in curated and "profilarr" not in profiles:
-            problems.append("requests' %s sends with %s, a profile Profilarr syncs, and the profilarr profile is off"
-                            % (name, wanted))
+        if wanted in curated and "requests" in profiles and "profilarr" not in profiles:
+            problems.append("requests' %s sends with %s, a profile Profilarr syncs, and the profilarr profile is off:"
+                            " add profilarr to COMPOSE_PROFILES, or name another profile under requests in"
+                            " config/static/downloads/downloads.yaml" % (name, wanted))
     subtitles = decl.get("subtitles")
     if subtitles is not None:
         if not isinstance(subtitles, dict) or set(subtitles) != {"languages", "providers"}:
@@ -788,6 +814,31 @@ def sab_misc(misc, key, want):
     return str(have) == str(want)
 
 
+# What SABnzbd says of a news server that did not answer, or that has no
+# connection to spare, as it may while SABnzbd downloads: SABnzbd asks it again
+# by itself. Anything else is the account, a setting or a certificate it does
+# not trust (test_nntp_server_dict in api.py, NNTP.error in newswrapper.py and
+# clues_too_many in downloader.py, at 5.2.0).
+SAB_ABSENT = re.compile(r'(?i)Server address ".*" is not valid|(?!.*certificate).*(?:timed out|closed connection|'
+                        r"connection (?:refused|reset|aborted)|EOF occurred|unreachable)|"
+                        r"\d{3} (?=.*connection)(?=.*(?:too many|max|limit|exceed))")
+
+
+def sab_news(name, values):
+    """Why SABnzbd's own test of a news server it holds fails, or None. Its password is masked, so SABnzbd tests the
+    one it has."""
+    value = sab("config", name="test_server", server=name, password="*" * 10,
+                **{k: str(v) for k, v in values.items()}).get("value") or {}
+    if value.get("result"):
+        return None
+    why = str(value.get("message") or "no reason given")
+    why = re.sub(r"^Could not determine connection result \((.*)\)$", r"\1", why, flags=re.S)
+    why = re.sub(r"\[Errno \d+\] |\[SSL: \w+\] |_ssl\.c:\d+: | \(_ssl\.c:\d+\)", "", why)
+    # Of a certificate, what is wrong with it, and not the advice to check it
+    # less.
+    return re.sub(r" \[(Certificate [^.\]]*).*", lambda m: ": " + m.group(1).lower(), why, flags=re.S).rstrip(".")
+
+
 if sab_on:
     try:
         misc = (sab("get_config", section="misc").get("config") or {}).get("misc") or {}
@@ -864,7 +915,7 @@ if sab_on:
                          for k, v in spec.items()}
                 if not given["host"]:
                     say("note", "SABnzbd's news server %s waits for its host in .env, %s: until then SABnzbd"
-                        " downloads nothing" % (name, spec["host"]))
+                        " downloads nothing" % (name, spec["host"].strip("${}")))
                     continue
                 lacking_fields = [k for k in ("port", "username", "password", "connections") if not given[k]]
                 if lacking_fields:
@@ -877,30 +928,27 @@ if sab_on:
                 wrong = ["missing"] if have is None else [k for k, v in values.items() if str(have.get(k)) != str(v)]
                 what = "SABnzbd downloads from %s:%s over TLS, its certificate checked strictly" % (
                     values["host"], values["port"])
-                broken = None
-                if not wrong:
-                    # The password is masked, so SABnzbd tests the one it holds.
-                    test = sab("config", name="test_server", server=name, password="*" * 10,
-                               **{k: str(v) for k, v in values.items()})
-                    value = test.get("value") or {}
-                    broken = None if value.get("result") else (value.get("message") or "its test failed")
+                broken = None if wrong else sab_news(name, values)
                 if not wrong and not broken:
                     say("OK", what)
-                elif check:
-                    say("FAIL", "SABnzbd's news server %s %s: make downloads" % (
-                        name, "is missing" if have is None else "differs in %s" % ", ".join(wrong) if wrong
-                        else "fails its test: %s" % broken))
-                else:
+                    continue
+                if not check:
                     sab("set_config", section="servers", keyword=name, displayname=name, password=given["password"],
                         **{k: str(v) for k, v in values.items()})
-                    test = sab("config", name="test_server", server=name, password="*" * 10,
-                               **{k: str(v) for k, v in values.items()})
-                    value = test.get("value") or {}
-                    if not value.get("result"):
-                        say("FAIL", "SABnzbd's news server %s was saved, and fails its test: %s" % (
-                            name, value.get("message") or "no reason given"))
-                    else:
+                    broken = sab_news(name, values)
+                    if not broken:
                         say("SET", "%s, its %s" % (what, ", ".join(wrong) if wrong else "credentials"))
+                        continue
+                elif wrong:
+                    say("FAIL", "SABnzbd's news server %s %s: make downloads" % (
+                        name, "is missing" if have is None else "differs in %s" % ", ".join(wrong)))
+                    continue
+                if SAB_ABSENT.match(broken):
+                    say("note", "SABnzbd's news server %s, %s:%s in .env, does not serve it, and SABnzbd asks it again by"
+                        " itself: %s" % (name, values["host"], values["port"], broken), silent)
+                else:
+                    say("FAIL", "SABnzbd's news server %s fails its test: %s%s" % (
+                        name, broken, ": make downloads" if check else ""))
             except Refused as error:
                 say("FAIL", "SABnzbd's news server %s: %s" % (name, error))
     except Refused as error:
@@ -1016,17 +1064,6 @@ def tag(label):
     return call(p, "/tag", "POST", {"label": label})["id"]
 
 
-def run(name, **body):
-    """Runs one of Prowlarr's commands and waits for it to finish, up to ten minutes."""
-    command = call(p, "/command", "POST", dict(body, name=name))
-    for _ in range(120):
-        state = call(p, "/command/%d" % command["id"])
-        if state.get("status") in ("completed", "failed", "aborted", "cancelled", "orphaned"):
-            return state.get("status")
-        time.sleep(5)
-    return "unfinished"
-
-
 def save(path, have, item, what):
     """Creates or replaces one of Prowlarr's providers, which Prowlarr tests as it saves."""
     if have is None:
@@ -1036,8 +1073,7 @@ def save(path, have, item, what):
     say("SET", what)
 
 
-# Each part of Prowlarr's apart, so one that fails, an unreachable site or a
-# FlareSolverr that cannot load its test page, holds up none of the others.
+# Each part of Prowlarr's apart, so one that fails holds up none of the others.
 flaresolverr = None
 try:
     # FlareSolverr shares gluetun's namespace with Prowlarr, so it answers on
@@ -1057,7 +1093,21 @@ try:
         else:
             schema = [s for s in call(p, "/indexerProxy/schema") if s.get("implementation") == "FlareSolverr"][0]
             item = dict(with_fields(have or schema, values), name=FLARESOLVERR, tags=tags)
-            save("/indexerProxy", have, item, "Prowlarr routes each indexer tagged flaresolverr through FlareSolverr")
+            what = "Prowlarr routes each indexer tagged flaresolverr through FlareSolverr"
+            try:
+                save("/indexerProxy", have, item, what)
+            except Refused as error:
+                # FlareSolverr's own 500: it is up, and the page Prowlarr tests
+                # it by did not load. Prowlarr tests no proxy as it makes one
+                # with no tag, nor one it is told to save regardless.
+                if "[500:" not in str(error):
+                    raise
+                if have is None:
+                    have = call(p, "/indexerProxy", "POST", dict(item, tags=[]))
+                call(p, "/indexerProxy/%d?forceSave=true" % have["id"], "PUT", dict(item, id=have["id"]))
+                say("SET", what)
+                say("note", "FlareSolverr could not load the page Prowlarr tests it by, on prowlarr.servarr.com: sudo"
+                    " ../tools/stack.sh . logs flaresolverr says why", silent)
     elif proxies:
         say("note", "Prowlarr has a FlareSolverr proxy, and the flaresolverr profile is off: an indexer tagged for it fails")
 except Refused as error:
@@ -1065,6 +1115,7 @@ except Refused as error:
 
 # One application for each *arr that runs, by the names the hosts lines give
 # them on media_apps, which Prowlarr and the *arrs share with gluetun.
+handing = False
 try:
     held = {a.get("name"): a for a in call(p, "/applications")}
     schemas = {s["implementation"]: s for s in call(p, "/applications/schema")}
@@ -1098,6 +1149,7 @@ for name, spec in (decl.get("arrs") or {}).items() if held is not None else []:
         else:
             item = dict(with_fields(have or schemas[app["kind"]], values), name=app["title"], tags=[], **top)
             save("/applications", have, item, "Prowlarr hands %s every indexer" % app["title"])
+            handing = True
     except Refused as error:
         say("FAIL", "Prowlarr's application %s: %s" % (app["title"], error))
 
@@ -1137,30 +1189,248 @@ if decl.get("prowlarr"):
         except Refused as error:
             say("FAIL", "Prowlarr's download client %s: %s" % (SAB_CLIENT, error))
 
-# The declared indexers, matched by name and tagged declared.
+
+# ---------------------------------------------------- the declared indexers
+# Matched by name and tagged declared. Prowlarr tests an indexer against its
+# site as it saves it, and each *arr tests the copy Prowlarr hands it against
+# that site again, through Prowlarr. The one refuses a site that does not
+# answer, and the other also one whose latest releases hold none in its
+# categories. Neither tests what is made switched off, nor what it is told to
+# save regardless (forceSave, ProviderControllerBase.cs at Prowlarr v3.2.1).
+# So each is made switched off, and Prowlarr hands every *arr a copy that is
+# switched off too. It is then tested, and switched on whatever its site
+# answered. Prowlarr holds one whose site fails back for a while, a day at
+# most, and asks it again at an *arr's next search or RSS sync.
+#
+# One at a time, each once every *arr has the last. Prowlarr fills in two
+# copies for one *arr at once from the same fields, and either may then keep
+# the other's address and categories (BuildRadarrIndexer and its like).
+SWITCHES = ("enableRss", "enableAutomaticSearch", "enableInteractiveSearch")
+
+
+def listed(names):
+    return " and ".join([", ".join(names[:-1]), names[-1]] if len(names) > 1 else names)
+
+
+def fetch_definitions(limit):
+    """Has Prowlarr fetch its definitions and read the estate's own again, and gives why it could not, or None.
+    Its command ends as completed either way, and only its log says that the fetch failed, half a second later
+    at most (IndexerDefinitionUpdateService.cs and DatabaseTarget.cs at v3.2.1)."""
+    command = call(p, "/command", "POST", {"name": "IndexerDefinitionUpdate"})
+    end = time.monotonic() + limit
+    while command.get("status") in ("queued", "started"):
+        if time.monotonic() > end:
+            return "no answer in %d seconds" % limit
+        time.sleep(1)
+        command = call(p, "/command/%d" % command["id"])
+    if command.get("status") != "completed":
+        return "its update is %s" % command.get("status")
+    for _ in range(4):
+        time.sleep(0.5)
+        log = call(p, "/log?page=1&pageSize=20&sortKey=time&sortDirection=descending&level=error") or {}
+        for row in log.get("records") or []:
+            if row["time"] >= command["queued"] and row["message"].startswith("Definition update failed"):
+                return bare(row["message"].partition(": ")[2]).rstrip(".") or "no reason given"
+    return None
+
+
+def no_answer(refused, account):
+    """Why an indexer's site gave Prowlarr nothing, or None where Prowlarr refused the indexer for its account or a
+    setting (HttpIndexerBase.cs, TestConnection, at v3.2.1). It names a setting. Of an account it says what the site
+    did: a 401 or a 403, its login page again, or what the site's own page said at the login, which Prowlarr gives as
+    it gives any error with no request that failed."""
+    text = str(refused)
+    refusing = r"\[401:|\bUnauthorized\b"
+    if account:
+        refusing += (r"|\[403:|\bForbidden\b|login page|"
+                     r"^Unable to connect to indexer, check the log above the ValidationFailure for more details"
+                     r"(?!\. HTTP request failed)")
+    if refused.settings or re.search(refusing, text) or not re.match(
+            r"Unable to connect to indexer|Unable to access .* CloudFlare|Query successful, but no results|"
+            r"Indexer feed is not supported", text):
+        return None
+    # Without its advice on DNS, proxies and its own log.
+    for advice in (r"Unable to connect to indexer.* See: '[^']*' ",
+                   r"Unable to connect to indexer, .*?(?:details|later|settings)\. ",
+                   r"Unable to connect to indexer\.? "):
+        text, found = re.subn("^" + advice, "", text)
+        if found:
+            break
+    return re.sub(r"\. This may be .*", "", text).rstrip(".")
+
+
+def by_clock(utc):
+    """A time Prowlarr gives, on the household's clock."""
+    return datetime.datetime.fromisoformat(utc.replace("Z", "+00:00")).astimezone(
+        zoneinfo.ZoneInfo(env.get("TZ") or "UTC")).strftime("%H:%M on %-d %B")
+
+
+def address(copy):
+    """The indexer of Prowlarr's that an *arr's own is a copy of, by its address, or None."""
+    found = re.fullmatch(r"https?://prowlarr:9696/(\d+)/?", str(fields(copy).get("baseUrl") or ""))
+    return int(found.group(1)) if found else None
+
+
+def handed(app, indexer, synced):
+    """What Prowlarr has an *arr's copy of an indexer hold, from its application for that *arr, or None where the
+    indexer carries none of the *arr's categories or searches nothing it asks for."""
+    given = indexer.get("capabilities") or {}
+    tree = given.get("categories") or []
+    carried = [c["id"] for c in tree] + [c["id"] for top in tree for c in top.get("subCategories") or []]
+    cats, anime = ([c for c in carried if c in (synced.get(k) or [])] for k in ("syncCategories", "animeSyncCategories"))
+    if not (cats or anime) or not (given.get("searchParams") or given.get(app["search"])):
+        return None
+    profile = sync_profiles.get(indexer.get("appProfileId")) or {}
+    base = {k.partition(".")[2]: v for k, v in fields(indexer).items() if k.startswith("torrentBaseSettings.")}
+    seeders = base.get("appMinimumSeeders")
+    top = {"name": "%s (Prowlarr)" % indexer["name"], "priority": indexer["priority"]}
+    top.update((s, bool(indexer.get("enable") and profile.get(s, True))) for s in SWITCHES)
+    return top, {"baseUrl": "http://prowlarr:9696/%d/" % indexer["id"], "apiPath": "/api", "apiKey": env[p["key"]],
+                 "categories": cats, "animeCategories": anime, "seedCriteria.seedRatio": base.get("seedRatio"),
+                 "seedCriteria.seedTime": base.get("seedTime"),
+                 "minimumSeeders": profile.get("minimumSeeders", 1) if seeders is None else seeders}
+
+
+def lacking(new=()):
+    """What is wrong with each running *arr's copies of the declared indexers, by its name: the copy or None, what it
+    should hold, the kind of indexer it is and what differs. An *arr that does not answer gives its refusal, and one
+    Prowlarr has no application for is left out, as that is said above. A copy of an indexer that is switched off is
+    owed of those in new alone, since Prowlarr hands one on only as it makes the indexer."""
+    mine = [i for i in call(p, "/indexer") if declared in (i.get("tags") or [])]
+    applications = {a.get("name"): fields(a) for a in call(p, "/applications")}
+    out = {}
+    for name, spec in (decl.get("arrs") or {}).items():
+        app = ARRS[name]
+        if not enabled(spec) or app["title"] not in applications:
+            continue
+        try:
+            held = call(app, "/indexer")
+        except Refused as error:
+            out[name] = error
+            continue
+        out[name] = []
+        for i in mine:
+            want = handed(app, i, applications[app["title"]])
+            if want is None:
+                continue
+            top, values = want
+            copy = next((c for c in held if c.get("name") == top["name"]), None) \
+                or next((c for c in held if address(c) == i["id"]), None)
+            if copy is None and not i.get("enable") and i["id"] not in new:
+                continue
+            wrong = ["missing"] if copy is None else differs(copy, top, {
+                k: v for k, v in values.items() if k in fields(copy)})
+            if wrong:
+                out[name].append((copy, top, values, "Newznab" if i.get("protocol") == "usenet" else "Torznab", wrong))
+    return out
+
+
+late = set()    # the *arrs a minute brought nothing, which are waited for no more
+
+
+def settled(new=()):
+    """What lacking gives once Prowlarr has handed each *arr what it will, which it does after it has answered."""
+    before, since = None, time.monotonic()
+    while True:
+        wrong = lacking(new)
+        owed = {(name, item[1]["name"]) for name, items in wrong.items()
+                if name not in late and not isinstance(items, Refused) for item in items}
+        if owed and owed == before and time.monotonic() - since >= 60:
+            late.update(name for name, _ in owed)
+        elif owed:
+            if owed != before:
+                before, since = owed, time.monotonic()
+            time.sleep(1)
+            continue
+        return wrong
+
+
+def hand(app, copy, top, values, kind):
+    """Puts an *arr's copy of an indexer right past the *arr's own test, made switched off where it has none. Prowlarr
+    knows it for its own by its address, and keeps it from then on (ApplicationService.cs, SyncIndexers)."""
+    known = lambda item: with_fields(item, {k: v for k, v in values.items() if k in fields(item)})
+    if copy is None:
+        schema = [s for s in call(app, "/indexer/schema") if s.get("implementation") == kind][0]
+        copy = call(app, "/indexer", "POST", dict(known(schema), **dict(top, tags=[], **{s: False for s in SWITCHES})))
+    call(app, "/indexer/%d?forceSave=true" % copy["id"], "PUT", dict(known(copy), **top))
+
+
 declared = None
+sync_profiles = {}
 try:
     declared = tag("declared")
-    defs = {d.get("definitionName"): d for d in call(p, "/indexer/schema")}
-    wanted_defs = {spec["definition"] for spec in (decl.get("indexers") or {}).values()}
-    if not check and (wanted_defs - set(defs) or wanted_defs & set(forks())):
-        # Prowlarr fetches its definitions through the tunnel as it starts,
-        # and again daily, and only then reads its custom ones again. A fresh
-        # install can be asked before, and one of the estate's own may have
-        # changed since.
-        run("IndexerDefinitionUpdate")
-        defs = {d.get("definitionName"): d for d in call(p, "/indexer/schema")}
-    profiles_held = call(p, "/appprofile")
     held = {i.get("name"): i for i in call(p, "/indexer")}
-    names = set()
-    for key, spec in (decl.get("indexers") or {}).items():
-        label = spec["name"]
-        names.add(label)
+    specs = [spec for spec in (decl.get("indexers") or {}).values()]
+    names = {spec["name"] for spec in specs}
+    for label, have in sorted(held.items()):
+        if label in names:
+            continue
+        if declared is not None and declared in (have.get("tags") or []):
+            if check:
+                say("FAIL", "Prowlarr's indexer %s is tagged declared, and the file no longer names it: make downloads"
+                    % label)
+            else:
+                call(p, "/indexer/%d" % have["id"], "DELETE")
+                say("SET", "Prowlarr no longer searches %s, which the file no longer names" % label)
+        else:
+            say("note", "Prowlarr's indexer %s was made in its UI, and is left alone" % label)
+
+    # A copy of an indexer Prowlarr no longer has can only fail, and its name
+    # keeps out the copy Prowlarr would hand the *arr in its place. Prowlarr
+    # leaves one behind where the *arr outlasted its wait as it took it.
+    live = {i["id"] for i in call(p, "/indexer")}
+    for name, spec in (decl.get("arrs") or {}).items():
+        app = ARRS[name]
         try:
-            schema = defs.get(spec["definition"])
-            if schema is None:
-                raise Refused("Prowlarr has no definition %s, which it fetches through the tunnel as it starts" %
-                              spec["definition"])
+            stale = [i for i in call(app, "/indexer") if address(i) not in live | {None}] if enabled(spec) else []
+        except Refused:
+            continue    # named below, among what each *arr holds
+        for item in stale:
+            if check:
+                say("FAIL", "%s holds %s, synced from an indexer Prowlarr no longer has: make downloads removes it"
+                    % (app["title"], item["name"]))
+                continue
+            # Prowlarr removes its copies too, as it removes an indexer, and
+            # may have reached this one first.
+            try:
+                call(app, "/indexer/%d" % item["id"], "DELETE")
+            except Refused as error:
+                if error.code != 404:
+                    raise
+            say("SET", "%s no longer holds %s, synced from an indexer Prowlarr no longer has" % (app["title"], item["name"]))
+
+    # Prowlarr fetches its definitions through the tunnel as it starts, and
+    # again daily, and only then reads its custom ones again. A fresh install
+    # can be asked before, and one of the estate's own may have changed since.
+    # Its list of them, which it asks its own site for each time, is read only
+    # to make an indexer. Prowlarr gives that site five minutes for the
+    # definitions, and 100 seconds for the list before it takes what it holds.
+    moved = {spec["definition"] for spec in specs
+             if (held.get(spec["name"]) or {}).get("definitionName") != spec["definition"]}
+    defs, unfetched = {}, None
+    if not check and (moved or {spec["definition"] for spec in specs} & set(forks())):
+        say("note", "Prowlarr fetches its definitions, up to %s where their site does not answer" % (
+            "seven minutes" if moved else "a minute"))
+        unfetched = fetch_definitions(330 if moved else 60)
+        # One read again just now can have been left unreadable by a change to it.
+        held = {x["name"]: x for x in call(p, "/indexer")}
+        if moved:
+            defs = {d.get("definitionName"): d for d in call(p, "/indexer/schema", timeout=180)}
+        if unfetched and not moved - set(defs):
+            say("note", "Prowlarr could not fetch its definitions: %s. It keeps those it has and tries daily, and a"
+                " change to config/static/prowlarr waits for that" % unfetched, silent)
+
+    sync_profiles = {x["id"]: x for x in call(p, "/appprofile")}
+    if handing:
+        settled()
+    resting = {x["indexerId"]: x for x in call(p, "/indexerstatus") or []}
+    asking, new = [], set()
+    # Whether a site takes its account is known by asking it alone.
+    accounts = {spec["name"] for spec in specs if "${" in str(spec.get("settings"))}
+    for spec in specs:
+        label = spec["name"]
+        what = ("Prowlarr searches %s" if spec.get("enable", True) else "Prowlarr holds %s switched off") % label
+        try:
             values = {k: resolve(v) for k, v in (spec.get("settings") or {}).items()}
             if "seed_ratio" in spec:
                 values["torrentBaseSettings.seedRatio"] = float(spec["seed_ratio"])
@@ -1174,156 +1444,120 @@ try:
             have = held.get(label)
             wrong = ["missing"] if have is None else differs(have, top, values) + (
                 [] if sorted(have.get("tags") or []) == tags else ["tags"])
+            # Prowlarr gives an indexer whose definition it cannot read none of what it carries, and never asks its site.
+            if have and have.get("implementation") == "Cardigann" and spec["definition"] not in moved and not (
+                    have.get("capabilities") or {}).get("categories"):
+                say("FAIL", "Prowlarr cannot read the definition %s of %s: sudo ../tools/stack.sh . logs prowlarr" % (
+                    spec["definition"], label))
+                continue
             if not wrong:
-                say("OK", "Prowlarr searches %s" % label)
-            elif check:
+                say("OK", what)
+                if not have["enable"]:
+                    continue    # nobody asks its site
+                rest = resting.get(have["id"])
+                if rest and check:
+                    say("note", "%s gave Prowlarr nothing at %s, and Prowlarr asks it again by itself from %s%s" % (
+                        label, by_clock(rest["mostRecentFailure"]), by_clock(rest["disabledTill"]),
+                        ". make downloads tells whether it refuses its account" if "${" in str(spec.get("settings")) else ""))
+                elif rest or label in accounts and not check:
+                    asking.append((label, have, None))
+                continue
+            if check:
                 say("FAIL", "Prowlarr's indexer %s %s: make downloads" % (
                     label, "is missing" if have is None else "differs in %s" % ", ".join(wrong)))
-            else:
-                # An indexer moved to another definition takes that one's fields.
-                base = have if have is not None and have.get("definitionName") == spec["definition"] else schema
-                item = dict(with_fields(base, values), name=label, tags=tags, **top)
-                # The template's sync profile is 0, which Prowlarr refuses.
-                if not item.get("appProfileId"):
-                    item["appProfileId"] = profiles_held[0]["id"]
-                save("/indexer", have, item, "Prowlarr searches %s, which it hands every *arr" % label)
+                continue
+            # An indexer moved to another definition takes that one's fields.
+            base = defs.get(spec["definition"]) if spec["definition"] in moved else have
+            if base is None:
+                say("FAIL", "Prowlarr has no definition %s for %s%s" % (spec["definition"], label, (
+                    ", having fetched none: %s" % unfetched) if unfetched else ", among those it fetched just now"),
+                    waiting if unfetched else failed)
+                continue
+            item = dict(with_fields(base, values), name=label, tags=tags, **top)
+            # Prowlarr takes a choice its definition has not got, and then fails at each search.
+            for f in item["fields"]:
+                choices = [x["value"] for x in f.get("selectOptions") or []]
+                if f["name"] in values and choices and f["value"] not in choices:
+                    raise Refused("%s is %s, and the definition has only %s" % (
+                        f["name"], f["value"], ", ".join("%s (%s)" % (x["value"], x["name"]) for x in f["selectOptions"])))
+            # The template's sync profile is 0, which Prowlarr refuses.
+            if not item.get("appProfileId"):
+                item["appProfileId"] = min(sync_profiles)
+            if have is None:
+                have = call(p, "/indexer", "POST", dict(item, enable=False))
+                new.add(have["id"])
+                # Switched on before an *arr has its copy, it would leave that
+                # one switched off.
+                settled(new)
+            asking.append((label, dict(item, id=have["id"]), what))
         except Refused as error:
             say("FAIL", "Prowlarr's indexer %s: %s" % (label, error))
-    for label, have in sorted(held.items()):
-        if label in names:
-            continue
-        if declared is not None and declared in (have.get("tags") or []):
-            if check:
-                say("FAIL", "Prowlarr's indexer %s is tagged declared, and the file no longer names it: make downloads"
-                    % label)
+    sites = [label for label, item, _ in asking if item["enable"]]
+    if sites:
+        say("note", "Prowlarr asks %s, up to two minutes for a site that does not answer" % listed(sites))
+    dumb = []
+    for label, item, what in asking:
+        why = None
+        try:
+            if item["enable"]:
+                try:
+                    call(p, "/indexer/test", "POST", item)
+                except Refused as error:
+                    why = no_answer(error, label in accounts)
+                    if why is None:
+                        raise
+                    dumb.append(label)
+            if what:
+                call(p, "/indexer/%d?forceSave=true" % item["id"], "PUT", item)
+                say("SET", what)
+                settled(new)
+            elif not why:
+                say("OK", "%s answers Prowlarr%s" % (label, " again" if item["id"] in resting else ""))
+            if why:
+                say("note", "%s gave Prowlarr nothing, and Prowlarr asks it again by itself: %s" % (label, why), silent)
+        except Refused as error:
+            if why:
+                # Prowlarr asks a Newznab site what it carries before it
+                # switches it on, whatever it is told (IndexerFactory.cs).
+                say("FAIL", "Prowlarr's indexer %s stays switched off, having had no answer: %s" % (label, why), waiting)
             else:
-                call(p, "/indexer/%d" % have["id"], "DELETE")
-                say("SET", "Prowlarr no longer searches %s, which the file no longer names" % label)
-        else:
-            say("note", "Prowlarr's indexer %s was made in its UI, and is left alone" % label)
+                say("FAIL", "Prowlarr's indexer %s: %s" % (label, error))
+    if len(dumb) > 1 and len(dumb) == len([spec for spec in specs if spec.get("enable", True)]):
+        say("note", "None of the %d sites answered, so look at the tunnel first: sudo ../tools/stack.sh . logs gluetun"
+            % len(dumb), silent)
 except Refused as error:
+    declared = None
     say("FAIL", "Prowlarr: %s" % error)
 
-
-# What reached each *arr. Prowlarr syncs an indexer to every application
-# whose sync categories it carries, as the indexer or the application
-# changes, and an *arr tests each one it is given against Prowlarr. A test
-# that fails, a site slow to answer or an indexer Prowlarr holds back after
-# failures, leaves that *arr without it until Prowlarr's next sync, so one is
-# asked for here.
-def carried(indexer):
-    cats = set()
-    for c in (indexer.get("capabilities") or {}).get("categories") or []:
-        cats.add(c["id"])
-        cats.update(s["id"] for s in c.get("subCategories") or [])
-    return cats
-
-
-def owed():
-    """The declared indexers each running *arr should hold and does not, by the names Prowlarr gives them,
-    each with the indexer and the categories Prowlarr gives the *arr's copy: its sync categories that the
-    indexer carries."""
-    held_ix = [i for i in call(p, "/indexer") if declared in (i.get("tags") or []) and i.get("enable")]
-    apps_held = {a.get("name"): a for a in call(p, "/applications")}
-    missing = {}
-    for name, spec in (decl.get("arrs") or {}).items():
-        app = ARRS[name]
-        application = apps_held.get(app["title"])
-        if not enabled(spec) or application is None:
-            continue
-        wanted = set(fields(application).get("syncCategories") or [])
-        have = {i.get("name") for i in call(app, "/indexer")}
-        owing = {}
-        for i in held_ix:
-            cats = sorted(c for c in wanted if c in carried(i))
-            if cats and "%s (Prowlarr)" % i["name"] not in have:
-                owing["%s (Prowlarr)" % i["name"]] = (i, cats)
-        if owing:
-            missing[app["title"]] = owing
-    return missing
-
-
-latest_held = {}
-
-
-def latest(indexer, cats):
-    """How many of the indexer's latest releases Prowlarr's Torznab feed gives in these categories, as an
-    *arr's test asks it: the *arr refuses an indexer that gives none, and Prowlarr offers it again at each
-    sync."""
-    key = (indexer["id"], tuple(cats))
-    if key not in latest_held:
-        url = "http://%s:%d/%d/api?t=search&extended=1&cat=%s" % (host, p["port"], indexer["id"],
-                                                                 ",".join(str(c) for c in cats))
-        request = urllib.request.Request(url, headers={"X-Api-Key": env[p["key"]]})
-        try:
-            with urllib.request.urlopen(request, timeout=300) as response:
-                latest_held[key] = response.read().count(b"<item>")
-        except urllib.error.HTTPError as error:
-            raise Refused(reason(error), error.code) from None
-        except OSError as error:
-            raise Refused("Prowlarr's feed of %s did not answer: %s" % (indexer["name"], error)) from None
-    return latest_held[key]
-
-
-def lacking(missing):
-    """Of the indexers each *arr lacks, those it would not refuse for an empty feed, by name."""
-    return {title: sorted(label for label, (i, cats) in owing.items() if latest(i, cats))
-            for title, owing in missing.items() if any(latest(i, cats) for i, cats in owing.values())}
-
-
-def stale():
-    """Each *arr's indexers synced from one Prowlarr no longer has: they can only fail, and one keeps its
-    name from the copy Prowlarr would sync in its place. A sync that outlives Prowlarr's own wait for an
-    *arr's test leaves the *arr holding one Prowlarr did not record, which its removal then misses."""
-    live = {i["id"] for i in call(p, "/indexer")}
-    found = []
-    for name, spec in (decl.get("arrs") or {}).items():
-        app = ARRS[name]
-        if not enabled(spec):
-            continue
-        for i in call(app, "/indexer"):
-            m = re.match(r"^https?://prowlarr:9696/(\d+)/?$", str(fields(i).get("baseUrl") or ""))
-            if m and int(m.group(1)) not in live:
-                found.append((app, i))
-    return found
-
-
+# What each *arr holds of them. Prowlarr hands a copy to each whose categories
+# an indexer carries as it is made, and later tries again only past the *arr's
+# test. So a copy that is missing or not as Prowlarr has it is put right in
+# the *arr.
 try:
-    for app, item in stale():
-        if check:
-            say("FAIL", "%s holds %s, synced from an indexer Prowlarr no longer has: make downloads removes it"
-                % (app["title"], item["name"]))
-        else:
-            # Prowlarr removes its copies too, as it removes an indexer, and
-            # may have reached this one first.
-            try:
-                call(app, "/indexer/%d" % item["id"], "DELETE")
-            except Refused as error:
-                if error.code != 404:
-                    raise
-            say("SET", "%s no longer holds %s, synced from an indexer Prowlarr no longer has" % (app["title"], item["name"]))
-    if declared is not None:
-        missing = owed()
-        short = lacking(missing)
-        if short and not check:
-            # Each *arr tests every indexer it is handed, so a sync of a few
-            # indexers to four of them takes minutes.
-            run("ApplicationIndexerSync", forceSync=True)
-            missing = owed()
-            short = lacking(missing)
-        for title in [ARRS[n]["title"] for n, s in (decl.get("arrs") or {}).items() if enabled(s)]:
-            refused = sorted(set(missing.get(title) or {}) - set(short.get(title) or []))
-            if title in short:
-                say("FAIL", "%s lacks %s from Prowlarr, which has not synced it there or which %s refused on its test%s"
-                    % (title, ", ".join(short[title]), title, "" if check else ", even asked again"))
-            elif refused:
-                names = [r[:-len(" (Prowlarr)")] for r in refused]
-                say("OK", "%s holds every declared indexer from Prowlarr but %s, which it refuses on its test while %s"
-                    " latest releases hold none in %s's categories" % (
-                        title, ", ".join(names[:-1]) + " and " + names[-1] if len(names) > 1 else names[0],
-                        "their" if len(names) > 1 else "its", title))
-            else:
-                say("OK", "%s holds every declared indexer it can search, from Prowlarr" % title)
+    took = {}       # each copy put right, by whether the *arr took it
+    if declared is not None and not check:
+        for name, items in lacking().items():
+            for item in items if not isinstance(items, Refused) else []:
+                label = item[1]["name"]
+                try:
+                    hand(ARRS[name], *item[:4])
+                    took[name, label] = True
+                    say("SET", "%s holds %s, past its own test of it" % (ARRS[name]["title"], label))
+                except Refused as error:
+                    took[name, label] = False
+                    say("FAIL", "%s does not take %s: %s" % (ARRS[name]["title"], label, error))
+    for name, items in (lacking() if declared is not None else {}).items():
+        title = ARRS[name]["title"]
+        if isinstance(items, Refused):
+            say("FAIL", "%s's indexers: %s" % (title, items))
+            continue
+        for _, top, _, _, wrong in items:
+            taken = took.get((name, top["name"]))
+            if taken is not False:
+                say("FAIL", "%s's %s %s%s" % (title, top["name"], "is missing" if wrong == ["missing"] else
+                    "differs from Prowlarr's in %s" % ", ".join(wrong), ", even put right" if taken else ": make downloads"))
+        if not items:
+            say("OK", "%s searches every indexer Prowlarr has for it" % title)
 except Refused as error:
     say("FAIL", "the indexers each *arr holds: %s" % error)
 
@@ -1415,22 +1649,18 @@ for name, spec in (decl.get("arrs") or {}).items():
 # repository, whose default branch is now Profilarr V2's, which V1 cannot
 # read, so the declared branch is checked out after the clone. Nothing pulls
 # it after that: a newer profile is the household's to take in its UI.
+awaited = set()     # the profiles no *arr has yet for want of the database
+
+
 def profilarr_quality(quality):
     opener = profilarr_session()
-    # No healthcheck holds the stack step for it, so a first start is given
-    # a minute to answer.
-    for attempt in range(30):
-        try:
-            profilarr(opener, "/auth/setup")
-            unclaimed = True
-            break
-        except Refused as error:
-            if error.code == 400:
-                unclaimed = False
-                break
-            if error.code is not None or attempt == 29:
-                raise
-            time.sleep(2)
+    try:
+        profilarr(opener, "/auth/setup")
+        unclaimed = True
+    except Refused as error:
+        if error.code != 400:
+            raise
+        unclaimed = False
     if unclaimed:
         if check:
             say("FAIL", "Profilarr has no login, so whoever opens it first makes one: make downloads")
@@ -1456,7 +1686,17 @@ def profilarr_quality(quality):
         if check:
             say("FAIL", "Profilarr holds no profile database: make downloads clones %s" % quality["database"])
             return
-        profilarr(opener, "/git/clone", "POST", {"gitRepo": quality["database"]})
+        say("note", "Profilarr clones its profile database, which takes minutes where GitHub does not answer")
+        try:
+            profilarr(opener, "/git/clone", "POST", {"gitRepo": quality["database"]})
+        except Refused as error:
+            # git's own last words, from the middle of Profilarr's.
+            why = (re.findall(r"fatal: (.*)", str(error)) or [str(error)])[-1]
+            if not re.search(r"unable to access|RPC failed|early EOF|unexpected disconnect|hung up|timed out", str(error)):
+                raise Refused("its profile database: %s" % why) from None
+            say("FAIL", "Profilarr has no profile database, so no *arr has its profiles: %s" % why, waiting)
+            awaited.update(quality["profiles"])
+            return
         status = (profilarr(opener, "/git/status") or {}).get("data") or {}
         say("SET", "Profilarr's profile database, %s" % quality["database"])
     if status.get("branch") != quality["branch"]:
@@ -1524,13 +1764,25 @@ def seerr_servers(requests):
         app, spec = ARRS[name], (decl.get("arrs") or {})[name]
         wanted = requests[name]["quality_profile"]
         try:
-            found = seerr("/settings/%s/test" % name, "POST", {"hostname": name, "port": app["port"],
-                                                                "apiKey": env[app["key"]], "useSsl": False, "baseUrl": ""})
-            profile = [x for x in found.get("profiles") or [] if x.get("name") == wanted]
+            # Seerr answers with what it read there up to an hour before, and
+            # reads it again, for its next answer, once that is ten seconds old
+            # (getRolling in externalapi.ts at v3.5.2). So what Profilarr has
+            # just synced there can take it twelve.
+            for look in range(2 if check else 7):
+                time.sleep(2 if look else 0)
+                found = seerr("/settings/%s/test" % name, "POST", {"hostname": name, "port": app["port"], "useSsl": False,
+                                                                    "apiKey": env[app["key"]], "baseUrl": ""})
+                profile = [x for x in found.get("profiles") or [] if x.get("name") == wanted]
+                roots = {str(f.get("path", "")).rstrip("/") for f in found.get("rootFolders") or []}
+                if profile and spec["root"] in roots or wanted in awaited:
+                    break
+            if not profile and wanted in awaited:
+                say("FAIL", "Seerr sends %s no request until Profilarr syncs %s there" % (app["title"], wanted), waiting)
+                continue
             if not profile:
                 raise Refused("%s has no quality profile %s, only %s" % (app["title"], wanted, ", ".join(
                     str(x.get("name")) for x in found.get("profiles") or [])))
-            if spec["root"] not in {str(f.get("path", "")).rstrip("/") for f in found.get("rootFolders") or []}:
+            if spec["root"] not in roots:
                 raise Refused("%s has no root folder %s to send requests to" % (app["title"], spec["root"]))
             want = {"name": app["title"], "hostname": name, "port": app["port"], "apiKey": env[app["key"]],
                     "useSsl": False, "baseUrl": "", "activeProfileId": profile[0]["id"], "activeProfileName": wanted,
@@ -1744,8 +1996,7 @@ def qui_frontend(spec):
         say("OK", what)
     elif check:
         say("FAIL", "qui's instance %s %s: make downloads" % (name, "is missing" if have is None else
-            "differs in %s" % " and ".join([", ".join(wrong[:-1]), wrong[-1]] if len(wrong) > 1 else wrong)
-            if wrong else "fails its test, %s" % broken))
+            "differs in %s" % listed(wrong) if wrong else "fails its test, %s" % broken))
         return
     else:
         body = {"name": name, "host": QUI_HOST, "username": "", "password": "", "apiKey": env["QBITTORRENT_API_KEY"],
@@ -1795,7 +2046,10 @@ if decl.get("qui") and "qui" in profiles:
 # Its configuration is rendered and read-only, so there is nothing to set:
 # what it runs with is read back, signed in as ARR_USER, whose session is
 # its administrator's. Soulseek's server can take a minute to answer a new
-# client, so the converge waits that long before it says so.
+# client, so the converge waits that long before it says so. slskd asks it
+# again by itself for as long as it gives no answer, and stops for good once
+# it refuses the account or signs it in elsewhere (Client_Disconnected in
+# Application.cs at 0.26.2).
 if "soulseek" in profiles:
     try:
         token = (slskd(None, "/session") or {}).get("token")
@@ -1813,19 +2067,33 @@ if "soulseek" in profiles:
             say("FAIL", "slskd lets its web interface change %s: its configuration is not the template's"
                 % " and ".join({"remoteConfiguration": "its settings", "remoteFileManagement": "files on disk"}[k]
                                for k in loose))
-        for _ in range(1 if check else 12):
-            server = slskd(token, "/server") or {}
-            if server.get("isLoggedIn"):
+        for look in range(1 if check else 13):
+            time.sleep(5 if look else 0)
+            state = slskd(token, "/application") or {}
+            signed_in = (state.get("server") or {}).get("isLoggedIn")
+            if signed_in:
                 break
-            time.sleep(5)
-        if server.get("isLoggedIn"):
+        watchdog = state.get("connectionWatchdog") or {}
+        if signed_in:
             say("OK", "slskd is signed in to Soulseek as %s" % ((options.get("soulseek") or {}).get("username") or "its account"))
+        elif watchdog.get("isEnabled") or watchdog.get("isAttemptingConnection"):
+            say("note", "slskd is not signed in to Soulseek, whose server gives it no answer, and asks again by itself",
+                silent)
         else:
-            say("FAIL" if check else "note", "slskd is not signed in to Soulseek: its state is %s. Its log says why: "
-                "sudo ../tools/stack.sh . logs slskd" % (server.get("state") or "unknown"))
+            say("FAIL", "slskd is not signed in to Soulseek and has stopped asking, its account refused or signed in"
+                " elsewhere: sudo ../tools/stack.sh . logs slskd says which")
     except Refused as error:
         say("FAIL", "slskd: %s" % error)
 
-if failed:
-    sys.exit(1)
+# ----------------------------------------------------------------- the end
+# What went by above, named again where it is read last. make smoke shows its
+# own lines of a check.
+if not check:
+    for heading, lines in (
+            ("Not in place, through a fault on this VM. Once it is mended, make downloads:", failed),
+            ("Not in place, for want of an answer from outside this VM. make downloads tries again:", waiting),
+            ("In place, while something outside does not answer. It is asked again by itself, with nothing to run:", silent)):
+        if lines:
+            print("\n%s\n%s" % (heading, "\n".join("  " + line for line in lines)))
+sys.exit(1 if failed else 3 if waiting else 0)
 PY

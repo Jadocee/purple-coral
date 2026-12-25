@@ -77,6 +77,31 @@ holds the run.
 
 Not run: on the Zero, or against healthchecks.io itself.
 
+### keepalived's probes, its restart and a reload it refuses (2026-12-25)
+
+In a box of the sandbox's image (`../docs/sandbox.md`), on Debian 13 with
+keepalived 2.3.3 and AdGuard v1.0.3, on an x86 host at 2.1 GHz, with no internet
+and no NTP. `../tests/pi.sh` repeats the failover step over a refused reload,
+the watch's report of one and the start once a missing `LAN_IF` is there. It
+does not repeat these:
+
+- The clock probe, run as `keepalived_script`, failed with no file of
+  timesyncd's and a kernel that said the clock was not synchronised. It passed
+  with either. A run took 1.2 ms of processor time with the file, and 7.6 ms
+  where it asked `timedatectl`. A run of the AdGuard probe took 17 to 19 ms.
+- The heartbeat, run by its unit under `../tools/unit-sandbox.conf` against a
+  stand-in for healthchecks.io, sent the clock to `/log` and then to `/fail`.
+  With timesyncd's file there it sent the success ping.
+- `make smoke` failed over a refused reload with the line keepalived wrote, and
+  passed that check once keepalived had been restarted.
+- Without `Restart=`, keepalived was still down 44 s after the `LAN_IF` it had
+  started without was there. With it, it was up after 6 s, came back after a
+  SIGSEGV and stayed down after a `systemctl stop`.
+- With no way out, AdGuard answered the first change to its DNS settings after
+  the wizard 19.7 s later, once its look-up of its own default list had ended.
+
+Not run: on the Zero, or with timesyncd itself.
+
 ### Unbound's sizing (2026-10-22)
 
 At 1.26.2, beside 1.26.1, the image's own `unbound-checkconf` passed, and `-o`
@@ -88,36 +113,49 @@ Not run: recursion, for want of upstream DNS on the test host. On the Zero.
 
 ### The stack's wait and its limits (2026-12-25)
 
-On 2026-12-25, `tools/stack.sh up`'s queued start and its wait ran against
-systemd 257.13 in a box of `localhost/estate-sandbox:trixie`, with plain
-services standing in for containers and a line every 2 seconds in place of 30.
-Then the standby ran it for real, in a sandbox box made fresh with `--images`
-(`../docs/sandbox.md`).
+On 2026-12-25, `tools/stack.sh up` ran in boxes of
+`localhost/estate-sandbox:trixie`, on systemd 257.13, Podman 5.4.2 and crun
+1.21 with no network. `tests/stack.sh` repeats what it says of a unit that
+fails, and not these, which ran before `up` exited 3 rather than 1 where a
+service is not up:
 
-- Before the change: a unit whose start never turned healthy, restarted
-  always, and two units ordered after it. `systemctl start` of their target
-  was still waiting at 90 seconds, its job queued, while systemd restarted the
-  first unit 20 times.
-- The same three under the wait: at 0:05 it named the first as restarted
-  once, and at 0:10 it returned 1, naming it as restarted twice with the
-  commands for its log and its unit's journal. One unit after it still had its
-  job queued, and the other was up.
-- A restart queued while both units of another target were up and healthy:
-  the wait returned 0 only once the unit had started again, 5 seconds later,
-  under a new invocation.
-- A start that neither ended nor restarted, with the stall limit at 8
-  seconds: the wait returned 1 at 0:10, naming it. A unit that failed with no
-  restart was named as failed, and the wait returned 1. A chain of three, each
-  healthy 2 seconds after its start, returned 0 with `all 3 up and healthy`.
-- In the box, setup's preflight, validate, host and firewall steps passed.
-  The stack step said every 30 seconds that it waited on 1 of 2,
-  `sb-unbound`, starting until 6:33 and unhealthy from 8:00, as Unbound
-  cannot pass its health check with no internet. At 10:12 it said no unit had
-  come up in the last 10 minutes, named `sb-unbound` and returned 1, and setup
-  stopped there, naming `--from stack` to resume. The packages check then
-  failed `sudo` under its floor, as the run left out the packages step.
-- Not run: the media VM's stack. No real unit ran out gluetun's 300-second
-  start budget twice.
+- Before its starts were queued, with a unit whose start never turned healthy,
+  restarted always, and two units ordered after it: `systemctl start` of their
+  target was still waiting at 90 seconds, its job queued, while systemd
+  restarted the first unit 20 times.
+- Three services, each waiting for the one before it to be healthy, the last
+  alone given to `up`: it returned 0 at 0:17, with `all 3 up and healthy`.
+- A setting of the first one changed while all three were healthy: `up`
+  restarted that one alone, and returned 0 only once it was healthy again.
+- Eight of the estate's images at their pins, each with a fault. Postgres had
+  another cluster's files, Jellystat and Authentik no database, Sonarr a data
+  folder it could not make, Traefik and ntfy a setting they refuse, gluetun no
+  route out and Homepage a script that throws in place of its own. `up` failed
+  for each between 0:06 and 1:12, with the reason in the lines it printed. None
+  of the passwords and keys in their `.env` was in any of them.
+- The standby's own install, in a sandbox box made fresh with `--images`
+  (`../docs/sandbox.md`). Its preflight, validate, host and firewall steps
+  passed. At 10:15 the stack step named `sb-unbound`, which cannot pass its
+  health check with no internet, with `error sending query: Could not send or
+  receive, because of network error` from its last check. Setup stopped there,
+  naming `--from stack` to resume. The packages check then failed `sudo` under
+  its floor, as the run left out the packages step.
+
+In a QEMU guest on Debian's own kernel, 6.12.122, with AppArmor and Debian's
+profile for crun loaded, a stand-in for a database signalled its own process
+every 2 seconds and never turned healthy. `up` was given the one service that
+waits for it.
+
+- With that service alone waited for, `up` ended at 10:02, naming it as queued,
+  with nothing on the database.
+- With those it depends on waited for too, `up` ended at 5:08, at the
+  database's second restart. It printed the end of the database's log, how its
+  starts had ended, its last health check's answer and `The kernel's log holds
+  135 AppArmor denials for it: sh was refused signal usr1 (send) with peer
+  containers-default-0.62.2//&crun.`
+
+Not run: the media VM's stack, or any on a host. No real unit ran out gluetun's
+300-second start budget twice.
 
 ### Unbound's restart after a pull (2026-12-23)
 

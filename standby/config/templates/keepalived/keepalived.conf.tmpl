@@ -26,9 +26,14 @@ global_defs {
 # keepalived's floor of 1 and would only be clamped there. At 10, a standby
 # whose AdGuard has failed still sits below a Pi with any single fault (30 at
 # worst), and the arithmetic says so without relying on the clamp.
+#
+# It is asked every 5 s where the Pi asks every 2, the pace at which the Pi
+# yields. Here it only sets what this host would bid, for months on end, and
+# starts a sh and a dig each time. The cost: a standby that serves while its
+# own AdGuard dies gives DNS_VIP up after 15 s, not 6.
 vrrp_script adguard {
     script "/etc/keepalived/dns-health.sh adguard ${STANDBY_LAN_IP} vrrp-probe.${DOMAIN} ${PI_LAN_IP}"
-    interval 2
+    interval 5
     timeout 3
     fall 3
     rise 5

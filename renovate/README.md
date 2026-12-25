@@ -3,7 +3,8 @@
 Renovate for the estate, on a VM of its own on the Proxmox host. Once a
 week, on Monday morning in Sydney, it reads the repository's
 [renovate.json5](../renovate.json5) and opens or refreshes a pull request
-into `dev` for each pin with a release at least three days old. It merges
+into `dev` for each pin with a release at least three days old. GHCR gives no
+date, so a move from there says to look it up. It merges
 nothing: a person reads each and merges it, and the hosts take it at their
 next `make reload`.
 
@@ -29,9 +30,8 @@ runs cannot differ.
 | `renovate-health.timer` | every five minutes | `../tools/host-health.sh`, as on every host |
 
 The run, the scan, the smoke test and the health check report a failure
-to `ALERT_URL` through `scripts/alert.sh`. The run's time sits inside Monday's
-first six hours in Sydney, where `renovate.json5` schedules the week's
-digest refresh, and `make validate` holds the two together. Every other
+to `ALERT_URL` through `scripts/alert.sh`. The run is on Monday in Sydney,
+the day `renovate.json5` gives the week's digest refresh, and `make validate` holds the two together. Every other
 timer keeps `TZ`'s time ([the estate's decisions](../docs/decisions.md)).
 
 ## How it fits together

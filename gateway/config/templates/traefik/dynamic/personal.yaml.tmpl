@@ -4,27 +4,30 @@
 # of these routes exists (docs/08-proxmox.md §13).
 #
 # The personal VM runs personal/: the couple's budget, investments,
-# subscriptions, bookmarks, workouts, meals, mail and the people in their
-# lives. openGym, Inbox Zero, Nametag and openNutrition are optional there,
-# under the Compose profiles gym, inbox, circle and nutrition, and this file
-# cannot see whether they are on, so their routes are here regardless: off,
-# one answers 502, then 503 once its health check has failed. validate.sh compares these ports with the ones
-# personal/ publishes, beside this directory in the repository. Each router is
-# named for its Compose service there, which is its Uptime Kuma monitor's key
-# too.
+# subscriptions, bookmarks, workouts, meals, mail, the people in their lives
+# and where they have been. openGym, Inbox Zero, Nametag, openNutrition and
+# Dawarich are optional there, under the Compose profiles gym, inbox, circle,
+# nutrition and places. Their routes are here whichever are on: off, one
+# answers 502, with no health check here, as in apps.yaml.tmpl. validate.sh
+# compares these ports with the ones personal/ publishes, beside this
+# directory in the repository. Each router is named for its Compose service
+# there, which is its Uptime Kuma monitor's key too.
 #
-# Every route is on chain-personal, and its application in access.yaml admits
-# the personal group alone: being in the household does not open the couple's
-# finances. Actual, Ghostfolio, Wallos, linkding, Nametag and openGym also sign
-# people in through Authentik themselves, each by its own OpenID client there,
-# so each partner has an identity of their own inside the app. Forward auth
-# stays in front all the same, because what each leaves open to a first
+# Every route but opennutrition-integration and the refusals is on
+# chain-personal, Dawarich's pages on its composition with a policy
+# (chain-personal-map), and its application in access.yaml admits the personal
+# group alone: being in the household does not open the couple's finances.
+# Actual, Ghostfolio, Wallos, linkding, Nametag, openGym and Dawarich also
+# sign people in through Authentik themselves, each by its own OpenID client
+# there, so each partner has an identity of their own inside the app. Forward
+# auth stays in front all the same, because what each leaves open to a first
 # visitor is reached only through it: Actual's password bootstrap when its
 # first start could not reach Authentik, Wallos's registration while it has no
 # account, which its first start fills, openGym's passkey sign-in, which its
 # OpenID-only setting keeps for an administrator, Inbox Zero's sign-up, which
-# Google's sign-in and its list of the couple's addresses alone hold, and
-# Nametag's, which makes an account for any address Authentik vouches for.
+# Google's sign-in and its list of the couple's addresses alone hold,
+# Nametag's, which makes an account for any address Authentik vouches for, and
+# what Dawarich shares by a link, which asks for no account.
 # openNutrition has no OpenID sign-in at all: each partner passes forward auth,
 # then signs in to an account of their own there, the first made its admin
 # and the second by that admin's invite.
@@ -41,7 +44,10 @@
 # through them (decided on 2026-12-01). Nor does Nametag's, whose searches
 # name the people the couple knows (decided on 2026-12-02). Nor does
 # openNutrition's, whose paths carry the days of the couple's food diary and
-# the barcodes and searches of what they eat (decided on 2026-12-08).
+# the barcodes and searches of what they eat (decided on 2026-12-08). Nor does
+# any of Dawarich's, whose addresses carry the days and places looked at, and
+# at /auth/ios/success a token that holds a phone's key for five minutes
+# (decided on 2026-12-25).
 #
 # Each health check asks what the service's own healthcheck asks, at the port
 # the VM publishes, as its Kuma monitor does: Actual's /health, Ghostfolio's
@@ -49,9 +55,12 @@
 # /health.php (the image's own HEALTHCHECK), linkding's /health and openGym's
 # /api/health (through its nginx to its server, 503 while its data cannot be
 # written), Inbox Zero's /api/health (200 while its server runs: the VM's own
-# check, which also asks its database, is a header Traefik's check cannot
-# send), Nametag's /api/health (200 only while its database answers) and
-# openNutrition's /api/v1/health (200 only while its database answers).
+# check sends a header that has it ask its database too), Nametag's
+# /api/health (200 only while its database answers), openNutrition's
+# /api/v1/health (200 only while its database answers) and Dawarich's
+# /api/v1/ready (200 only while its database and cache answer). Dawarich's is
+# asked by the name it answers to, or it says 403, and as if by HTTPS, or it
+# says 301, which Traefik would take for well. So 200 alone passes there.
 http:
   routers:
     actual:
@@ -328,6 +337,78 @@ http:
             sans:
               - '*.${DOMAIN}'
 
+    # Dawarich's pages, each partner's own account behind forward auth, under
+    # the policy of a page that draws a map (middlewares.yaml). A page reads
+    # Dawarich's API by its session and never by a key, so those reads come
+    # this way too. A phone's carry a key, and are personal-polled.yaml's.
+    dawarich:
+      rule: 'Host(`places.${DOMAIN}`)'
+      entryPoints:
+        - websecure
+      service: dawarich
+      middlewares:
+        - chain-personal-map
+        - wake
+      observability:
+        accessLogs: false
+      tls:
+        certResolver: letsencrypt
+        domains:
+          - main: '${DOMAIN}'
+            sans:
+              - '*.${DOMAIN}'
+
+    # The page that shows a partner their phone's key, on plain
+    # chain-personal: Dawarich answers it with a policy of its own that runs
+    # no script at all (app/controllers/settings/api_keys_controller.rb at
+    # 1.26.1), and Traefik would set the pages' over it. Ranked by its rule's
+    # length, above the pages' router and below every refusal.
+    dawarich-key:
+      rule: 'Host(`places.${DOMAIN}`) && PathRegexp(`^/settings/api_key([/.]|$)`)'
+      entryPoints:
+        - websecure
+      service: dawarich
+      middlewares:
+        - chain-personal
+        - wake
+      observability:
+        accessLogs: false
+      tls:
+        certResolver: letsencrypt
+        domains:
+          - main: '${DOMAIN}'
+            sans:
+              - '*.${DOMAIN}'
+
+    # Refused to everyone. /setup, which makes whoever opens it first the
+    # administrator: the VM's start closes it before the server listens, and
+    # this stands if that ever fails. Every change at users/me, where a key
+    # alone deletes the account and its whole history. And any other request
+    # with a key in its address or its header that dawarich-api did not take
+    # (personal-polled.yaml, above this at 600): forward auth would answer it
+    # with a redirect to Authentik that holds the address asked for, the key
+    # with it, and Authentik's route logs what it is asked. Rails takes a
+    # format on any route, so /setup.json is the same page, and a method from
+    # a POST's body, so every method but a read is refused at users/me. Above
+    # Dawarich's own routers, whose priority is their rule's length, and below
+    # the outpost's 1000 (decided on 2026-12-25).
+    dawarich-refused:
+      rule: 'Host(`places.${DOMAIN}`) && (PathRegexp(`(?i)^/setup([/.]|$)`) || (PathRegexp(`(?i)^/api/v1/users/me([/.]|$)`) && !Method(`GET`) && !Method(`HEAD`)) || QueryRegexp(`api_key`, `.*`) || HeaderRegexp(`Authorization`, `(?i)^bearer`))'
+      entryPoints:
+        - websecure
+      service: noop@internal
+      middlewares:
+        - chain-internal
+      observability:
+        accessLogs: false
+      priority: 500
+      tls:
+        certResolver: letsencrypt
+        domains:
+          - main: '${DOMAIN}'
+            sans:
+              - '*.${DOMAIN}'
+
   services:
     actual:
       loadBalancer:
@@ -374,37 +455,61 @@ http:
         passHostHeader: true
         servers:
           - url: 'http://${VM_PERSONAL_HOST}:8383'
+        # block profile: PERSONAL_PROFILES gym
         healthCheck:
           path: /api/health
           interval: 30s
           timeout: 5s
+        # end block
 
     inbox-zero:
       loadBalancer:
         passHostHeader: true
         servers:
           - url: 'http://${VM_PERSONAL_HOST}:8484'
+        # block profile: PERSONAL_PROFILES inbox
         healthCheck:
           path: /api/health
           interval: 30s
           timeout: 5s
+        # end block
 
     nametag:
       loadBalancer:
         passHostHeader: true
         servers:
           - url: 'http://${VM_PERSONAL_HOST}:8585'
+        # block profile: PERSONAL_PROFILES circle
         healthCheck:
           path: /api/health
           interval: 30s
           timeout: 5s
+        # end block
 
     opennutrition:
       loadBalancer:
         passHostHeader: true
         servers:
           - url: 'http://${VM_PERSONAL_HOST}:8686'
+        # block profile: PERSONAL_PROFILES nutrition
         healthCheck:
           path: /api/v1/health
           interval: 30s
           timeout: 5s
+        # end block
+
+    dawarich:
+      loadBalancer:
+        passHostHeader: true
+        servers:
+          - url: 'http://${VM_PERSONAL_HOST}:8888'
+        # block profile: PERSONAL_PROFILES places
+        healthCheck:
+          path: /api/v1/ready
+          hostname: 'places.${DOMAIN}'
+          headers:
+            X-Forwarded-Proto: https
+          status: 200
+          interval: 30s
+          timeout: 5s
+        # end block

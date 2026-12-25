@@ -12,6 +12,10 @@
 # it knows by other kinds of key alone to have changed its key.
 
 PQ_ALG=ssh-mldsa44-ed25519
+# A host that hangs or loses its power ends the session within two minutes,
+# where TCP alone would wait two hours.
+# shellcheck disable=SC2034  # read by the scripts that source this file
+SSH_ALIVE=(-o ServerAliveInterval=15 -o ServerAliveCountMax=8)
 
 pq_client() { grep -qx "${PQ_ALG}" < <(ssh -Q HostKeyAlgorithms 2>/dev/null); }
 

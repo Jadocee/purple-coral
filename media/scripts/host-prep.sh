@@ -1,26 +1,22 @@
 #!/usr/bin/env bash
 # Prepares the VM for the stack: the account, the directory trees, Podman's
-# settings and API socket, the declared networks, and the secrets containers
-# read as root's files: the Dozzle agent's pair, gluetun's key and its server
-# list's folder. Safe to re-run. It changes only what differs, and restarts
-# no container.
+# settings and API socket, AppArmor's empty profile for crun turned off, the
+# declared networks, and the secrets containers read as root's files: the
+# Dozzle agent's pair, gluetun's key and its server list's folder. Safe to
+# re-run. It changes only what differs, and restarts no container.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 # shellcheck source=scripts/lib.sh
 source "${ROOT}/scripts/lib.sh"
+# shellcheck source=../tools/host-prep-lib.sh
+source "${STACK_TOOLS}/host-prep-lib.sh"
 
 require_root
 load_env "${ROOT}/.env"
 
-for tool in podman nft python3; do
-  command -v "${tool}" >/dev/null || { echo "${tool} is missing (docs/02-install.md, section 1)." >&2; exit 1; }
-done
-if ! command -v qemu-ga >/dev/null && ! systemctl is-active --quiet qemu-guest-agent 2>/dev/null; then
-  echo "note: qemu-guest-agent is not installed. Proxmox then cannot shut the VM"
-  echo "      down cleanly or show its address: apt install qemu-guest-agent, and"
-  echo "      enable the agent in the VM's options."
-fi
+needs podman nft python3
+guest_agent_note
 
 # --- the account ------------------------------------------------------------
 # --system only inside the system range, where it is meant. Above it useradd
@@ -156,12 +152,9 @@ if [[ "$(stat -c %d "${DATA_ROOT}")" == "$(stat -c %d /)" ]]; then
   echo "note: DATA_ROOT is on the VM's root filesystem. A full library then fills"
   echo "      the disk the OS and the databases need."
 fi
-# backup.sh makes BACKUP_DEST at its first run. Until then, the nearest
-# directory that exists is the filesystem it will land on.
-backup_on="${BACKUP_DEST}"
-until [[ -d "${backup_on}" ]]; do backup_on="$(dirname "${backup_on}")"; done
-if [[ "$(stat -c %d "${backup_on}")" == "$(stat -c %d "${CONFIG_ROOT}")" ]]; then
-  echo "note: BACKUP_DEST shares CONFIG_ROOT's filesystem, so one disk failure takes"
+if backup_beside_config && [[ -z "${BACKUP_OFFBOX_REMOTE:-}" || -z "${BACKUP_AGE_RECIPIENT:-}" ]]; then
+  echo "note: BACKUP_DEST shares CONFIG_ROOT's filesystem, and no off-box copy is set up"
+  echo "      (BACKUP_OFFBOX_REMOTE and BACKUP_AGE_RECIPIENT), so one disk failure takes"
   echo "      both, leaving the host's weekly dump at best (docs/01-proxmox.md, section 4)."
 fi
 # Lidarr's /config/plugins, refused with anything in it, which Lidarr would
@@ -193,19 +186,19 @@ if [[ "${COMPOSE_FILE:-}" == *gpu-nvidia* ]] && ! grep -qx 'nvidia.com/gpu=all' 
 fi
 
 # --- the networks -----------------------------------------------------------
-# Each as MEDIA_NETWORKS says, and one that exists held to it: Podman changes
-# none of these on a network that has been made (../tools/podman.sh). None
-# has a name service, for the reason scripts/lib.sh gives.
-# Each network's default route ranked by name, so a container on two that
-# are not internal leaves by the first, as it did under Docker
-# (../tools/podman.sh, stack_route_metric).
-names=()
-for entry in "${MEDIA_NETWORKS[@]}"; do names+=("${entry%%|*}"); done
-for entry in "${MEDIA_NETWORKS[@]}"; do
-  IFS='|' read -r name subnet range internal bridge <<<"${entry}"
-  stack_network "${name}" "${subnet}" "${range}" "${internal}" "${bridge}" false \
-    "$(stack_route_metric "${name}" "${names[@]}")"
-done
+# Each as MEDIA_NETWORKS says, and one that exists held to it. None has a name
+# service, for the reason scripts/lib.sh gives.
+# What one container on media_direct or media_ingress sends another is
+# switched by the bridge, and reaches the firewall's drop only through
+# br_netfilter. Loaded at every boot, before the stack starts.
+if [[ "$(cat /etc/modules-load.d/media.conf 2>/dev/null)" != *br_netfilter* ]]; then
+  printf '%s\n' "# media/: the containers' same-bridge drops need it (scripts/host-prep.sh)" br_netfilter |
+    install -D -T -m 0644 /dev/stdin /etc/modules-load.d/media.conf
+  echo "Wrote /etc/modules-load.d/media.conf."
+fi
+modprobe br_netfilter || echo "WARNING: br_netfilter could not be loaded, so containers on media_direct and media_ingress reach their neighbours." >&2
+
+networks_made "${MEDIA_NETWORKS[@]}"
 
 # --- the Dozzle agent's pair --------------------------------------------------
 # The gateway's DOZZLE_AGENT_CERT and DOZZLE_AGENT_KEY, copied into .env, each
@@ -223,41 +216,13 @@ pair_on=0
 profile_on logs && pair_on=1
 # From the environment load_env exported, which only root can read in /proc,
 # never an argument, which every local account can.
-PAIR_ON="${pair_on}" python3 -I - "${pair_dir}" <<'PAIR'
-import base64, os, sys
-folder = sys.argv[1]
-on = os.environ.get("PAIR_ON") == "1"
-cert = os.environ.get("DOZZLE_AGENT_CERT", "") if on else ""
-key = os.environ.get("DOZZLE_AGENT_KEY", "") if on else ""
-modes = {"cert.pem": 0o644, "key.pem": 0o600}
-if not (cert and key):
-    for name in modes:
-        path = os.path.join(folder, name)
-        if os.path.lexists(path):
-            os.unlink(path)
-            print(f"Removed {path}: the logs profile is off, or .env holds no pair.")
-    sys.exit(0)
-def pem(value, kind):
-    body = base64.b64encode(base64.b64decode(value, validate=True)).decode()
-    lines = "\n".join(body[i:i + 64] for i in range(0, len(body), 64))
-    return f"-----BEGIN {kind}-----\n{lines}\n-----END {kind}-----\n".encode()
-want = {"cert.pem": pem(cert, "CERTIFICATE"), "key.pem": pem(key, "PRIVATE KEY")}
-for name, mode in modes.items():
-    path = os.path.join(folder, name)
-    try:
-        with open(path, "rb") as fh:
-            if fh.read() == want[name] and os.lstat(path).st_mode & 0o7777 == mode:
-                continue
-    except OSError:
-        pass
-    staged = path + ".writing"
-    if os.path.lexists(staged):
-        os.unlink(staged)
-    with os.fdopen(os.open(staged, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode), "wb") as fh:
-        fh.write(want[name])
-    os.chmod(staged, mode)
-    os.replace(staged, path)
-    print(f"Wrote {path}.")
+PAIR_ON="${pair_on}" STACK_TOOLS="${STACK_TOOLS}" python3 -I -B - "${pair_dir}" <<'PAIR'
+import os, sys
+sys.path.insert(0, os.environ["STACK_TOOLS"])
+from secretfile import pair
+on = os.environ["PAIR_ON"] == "1"
+pair(sys.argv[1], *(os.environ.get(k, "") if on else "" for k in ("DOZZLE_AGENT_CERT", "DOZZLE_AGENT_KEY")),
+     why="the logs profile is off, or .env holds no pair")
 PAIR
 
 # --- gluetun's WireGuard key --------------------------------------------------
@@ -271,42 +236,19 @@ PAIR
 # The provider's preshared key, WIREGUARD_PRESHARED_KEY, goes the same way to
 # its own file, written empty while .env has none, which gluetun reads as no
 # key: the bind needs the file either way.
-key_file=/etc/selfhost-media/wireguard_private_key
-install -d -o root -g root -m 0755 "$(dirname "${key_file}")"
-for pair in "WIREGUARD_PRIVATE_KEY:${key_file}" "WIREGUARD_PRESHARED_KEY:/etc/selfhost-media/wireguard_preshared_key"; do
+install -d -o root -g root -m 0755 /etc/selfhost-media
 # From the environment load_env exported, never an argument.
-python3 -I - "${pair%%:*}" "${pair#*:}" <<'WGKEY'
+STACK_TOOLS="${STACK_TOOLS}" python3 -I -B - /etc/selfhost-media <<'WGKEY'
 import os, sys
-name, path = sys.argv[1:3]
-key = os.environ.get(name, "").strip()
-if not key and name == "WIREGUARD_PRIVATE_KEY":
-    if os.path.lexists(path):
-        os.unlink(path)
-        print(f"Removed {path}: .env holds no WIREGUARD_PRIVATE_KEY.")
-    sys.exit(0)
-want = (key + "\n").encode() if key else b""
-try:
-    st = os.lstat(path)
-    with open(path, "rb") as fh:
-        same = not os.path.islink(path) and st.st_uid == 0 and fh.read() == want
-except OSError:
-    same = False
-if same:
-    # A mode put back is no new key, so the date stays.
-    if st.st_mode & 0o7777 != 0o600:
-        os.chmod(path, 0o600)
-        print(f"Put {path} back to 0600.")
-    sys.exit(0)
-staged = path + ".writing"
-if os.path.lexists(staged):
-    os.unlink(staged)
-with os.fdopen(os.open(staged, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as fh:
-    fh.write(want)
-os.chmod(staged, 0o600)
-os.replace(staged, path)
-print(f"Wrote {path}.")
+sys.path.insert(0, os.environ["STACK_TOOLS"])
+from secretfile import drop, put
+key, shared = (os.environ.get(k, "").strip() for k in ("WIREGUARD_PRIVATE_KEY", "WIREGUARD_PRESHARED_KEY"))
+if key:
+    put(sys.argv[1] + "/wireguard_private_key", (key + "\n").encode(), 0o600)
+else:
+    drop(sys.argv[1] + "/wireguard_private_key", ".env holds no WIREGUARD_PRIVATE_KEY")
+put(sys.argv[1] + "/wireguard_preshared_key", (shared + "\n").encode() if shared else b"", 0o600)
 WGKEY
-done
 
 # --- gluetun's server list ----------------------------------------------------
 # Where gluetun keeps the provider's servers and their WireGuard keys, which
@@ -328,49 +270,19 @@ qui_file=/etc/selfhost-media/qui_session_secret
 qui_on=0
 profile_on qui && qui_on=1
 # From the environment load_env exported, never an argument.
-QUI_ON="${qui_on}" python3 -I - "${qui_file}" "${PGID}" <<'QUISECRET'
+QUI_ON="${qui_on}" STACK_TOOLS="${STACK_TOOLS}" python3 -I -B - "${qui_file}" "${PGID}" <<'QUISECRET'
 import os, sys
-path, gid = sys.argv[1], int(sys.argv[2])
-secret = os.environ.get("QUI_SESSION_SECRET", "").strip() if os.environ.get("QUI_ON") == "1" else ""
-if not secret:
-    if os.path.lexists(path):
-        os.unlink(path)
-        print(f"Removed {path}: the qui profile is off, or .env holds no QUI_SESSION_SECRET.")
-    sys.exit(0)
-want = (secret + "\n").encode()
-try:
-    st = os.lstat(path)
-    with open(path, "rb") as fh:
-        same = not os.path.islink(path) and st.st_uid == 0 and fh.read() == want
-except OSError:
-    same = False
-if same:
-    # An owner or mode put back is no new secret, so the date stays.
-    if st.st_gid != gid or st.st_mode & 0o7777 != 0o440:
-        os.chown(path, 0, gid)
-        os.chmod(path, 0o440)
-        print(f"Put {path} back to root:{gid}, 0440.")
-    sys.exit(0)
-staged = path + ".writing"
-if os.path.lexists(staged):
-    os.unlink(staged)
-with os.fdopen(os.open(staged, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o440), "wb") as fh:
-    fh.write(want)
-os.chown(staged, 0, gid)
-os.chmod(staged, 0o440)
-os.replace(staged, path)
-print(f"Wrote {path}.")
+sys.path.insert(0, os.environ["STACK_TOOLS"])
+from secretfile import drop, put
+secret = os.environ.get("QUI_SESSION_SECRET", "").strip() if os.environ["QUI_ON"] == "1" else ""
+if secret:
+    put(sys.argv[1], (secret + "\n").encode(), 0o440, int(sys.argv[2]))
+else:
+    drop(sys.argv[1], "the qui profile is off, or .env holds no QUI_SESSION_SECRET")
 QUISECRET
 
 # --- the operating system ----------------------------------------------------
 # Security updates applied unattended, sudo-rs as sudo, and SSH installed if
 # it is not, hardened, and by key alone once an account that can sudo holds
-# one: the estate's tools/host-baseline.sh, which every host runs. A checkout
-# without tools/ beside this directory says so.
-baseline="$(cd "${ROOT}/.." && pwd)/tools/host-baseline.sh"
-if [[ -x "${baseline}" ]]; then
-  "${baseline}" "${ROOT}"
-else
-  echo "note: tools/ is not checked out beside this directory, so the host's baseline is not"
-  echo "      applied: git -C ${ROOT}/.. sparse-checkout add tools, then this step again."
-fi
+# one: the estate's baseline, which every host runs.
+"${STACK_TOOLS}/host-baseline.sh" "${ROOT}"

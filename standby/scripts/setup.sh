@@ -1,13 +1,12 @@
 #!/usr/bin/env bash
 # The standby's install order, in one place.
 #
-# Bringing the standby up means running twelve steps in an order that matters:
-# Podman and the rest of the packages come first, at their floors. Podman's
-# settings and the sb_dns bridge must exist before the firewall names the
-# bridge.
-# The firewall comes BEFORE the stack, the reverse of the gateway's order, so
-# that AdGuard's first-run setup wizard, which hands the resolver to whoever
-# completes it, with no login. Is never reachable from the LAN, and the
+# Bringing the standby up means running the steps below in an order that
+# matters: Podman and the rest of the packages come first, at their floors.
+# Podman's settings and the sb_dns bridge must exist before the firewall names
+# the bridge. The firewall comes BEFORE the stack, the reverse of the gateway's
+# order, so that AdGuard's first-run setup wizard, which hands the resolver to
+# whoever completes it, with no login, is never reachable from the LAN. The
 # adguard step completes it host-locally straight after. keepalived must not
 # advertise for DNS_VIP until this AdGuard carries the rewrite and upstream it
 # will serve, and the schedule watches all of it.
@@ -22,6 +21,10 @@
 #
 # Steps needing root call sudo themselves, so run this as the user who owns
 # the checkout rather than as root.
+#
+# A step that fails stops the run, which exits 1. What a server outside the
+# house did not give, a blocklist or the heartbeat's check, stops nothing: the
+# run takes the rest, exits 3 and ends with what tries each again.
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -29,14 +32,13 @@ cd "${ROOT}" || exit 1
 # shellcheck source=scripts/lib.sh
 source "${ROOT}/scripts/lib.sh"
 # shellcheck source=../tools/progress.sh
-source "${ROOT}/../tools/progress.sh" ||
-  { echo "tools/ is not checked out beside this directory: git -C ${ROOT}/.. sparse-checkout add tools" >&2; exit 1; }
+source "${STACK_TOOLS}/progress.sh"
 
 # name|needs root|description
 STEPS=(
   "packages|yes|Podman and Debian's other packages at their floors (../tools/host-packages.sh)"
   "env|no|Create .env from the example and generate the AdGuard password"
-  "preflight|no|Check for podman, python3, curl and openssl, and warn if nft or dig is missing"
+  "preflight|no|Check for podman, keepalived and each other command the later steps run"
   "validate|no|Check .env and what it makes, printing only what fails (scripts/validate.sh --install)"
   "host|yes|Podman's settings, sysctls, memory cgroup, radios, resolver, sb_dns, the OS baseline (scripts/host-prep.sh)"
   "firewall|yes|Static address and default-drop policy, auto-reverting (scripts/firewall-setup.sh)"
@@ -44,14 +46,15 @@ STEPS=(
   "adguard|no|Close AdGuard's setup wizard and apply the standby's settings and certificate (scripts/adguard-setup.sh)"
   "failover|yes|keepalived: take DNS_VIP whenever the Pi 4 cannot hold it (scripts/failover-setup.sh)"
   "heartbeat|no|The heartbeat's check on healthchecks.io, made from HEALTHCHECKS_API_KEY while HEARTBEAT_URL is empty (../tools/healthchecks.py)"
-  "schedule|yes|Five-minute takeover watch, daily smoke test, alerts, heartbeat (scripts/schedule.sh)"
+  "schedule|yes|Five-minute takeover watch and resource check, daily smoke test, alerts, heartbeat (scripts/schedule.sh)"
 )
 
 DRY_RUN=0
 ONLY=""
 FROM=""
 
-usage() { sed -n '2,22p' "$0" | sed 's/^# \?//'; }
+# The header above. By its full path, as $0 may have been given from elsewhere.
+usage() { sed -n '2,/^[^#]/p' "${ROOT}/scripts/setup.sh" | sed '$d' | sed 's/^# \?//'; }
 
 list_steps() {
   printf '%-10s %-5s %s\n' STEP ROOT DESCRIPTION
@@ -111,15 +114,7 @@ run() {
 
 # First: every later step runs something this installs. A changed pin moves
 # at the next make setup (../tools/host-packages.txt).
-step_packages() {
-  local tool
-  tool="$(cd "${ROOT}/.." && pwd)/tools/host-packages.sh"
-  if [[ ! -x "${tool}" ]]; then
-    echo "    tools/ is not checked out beside this directory: git -C ${ROOT}/.. sparse-checkout add tools" >&2
-    return 1
-  fi
-  run as_root "${tool}" "${ROOT}"
-}
+step_packages() { run as_root "${STACK_TOOLS}/host-packages.sh" "${ROOT}"; }
 
 step_env() {
   if [[ -f .env ]]; then
@@ -182,15 +177,9 @@ NEXT
 
 step_preflight() {
   local missing=0 tool
-  for tool in podman python3 curl openssl; do
+  for tool in podman python3 curl openssl nft keepalived dig arping; do
     command -v "${tool}" >/dev/null || { echo "    missing: ${tool}"; missing=1; }
   done
-  # Needed by later steps rather than this one, so they are reported now
-  # instead of failing halfway through a firewall change.
-  command -v nft >/dev/null ||
-    echo "    WARNING: nft absent. The firewall step needs it: sudo apt install nftables"
-  command -v dig >/dev/null ||
-    echo "    WARNING: dig absent. keepalived's probes need it (the failover step installs bind9-dnsutils)"
   if [[ ${missing} -ne 0 ]]; then
     echo "    Install the missing tools and re-run: ./scripts/setup.sh --only packages installs them." >&2
     return 1
@@ -200,7 +189,23 @@ step_preflight() {
 
 step_validate() { run ./scripts/validate.sh --install; }
 step_host()     { run as_root ./scripts/host-prep.sh; }
-step_firewall() { run as_root ./scripts/firewall-setup.sh; }
+
+# Once /etc/nftables.conf holds this host's table, which only a 'keep' installs,
+# the step runs only where firewall-setup.sh --check says that the host has
+# anything else. Applying it asks twice, the second time for 'keep' within 120
+# seconds, which ends a run nobody is watching, a reinstall's among them.
+# 'make firewall' applies it regardless.
+step_firewall() {
+  local out
+  if [[ ${DRY_RUN} -eq 0 ]] && grep -qs '^table inet standby ' /etc/nftables.conf; then
+    if out="$(as_root ./scripts/firewall-setup.sh --check 2>&1)"; then
+      skip "${out}"
+      return 0
+    fi
+    sed 's/^/    /' <<<"${out}"
+  fi
+  run as_root ./scripts/firewall-setup.sh
+}
 
 # The firewall-first order holds for --only stack and --from stack too: without
 # table inet standby, AdGuard's first start serves its unauthenticated setup
@@ -215,7 +220,18 @@ step_stack() {
     run as_root "${ROOT}/../tools/stack.sh" "${ROOT}" up
 }
 
-step_adguard()  { run ./scripts/adguard-setup.sh; }
+# What the run goes on without: what tries it again, and what it is.
+missed=()
+miss() { missed+=("$(printf '%s\n      %s' "$1" "$2")"); progress_miss; }
+
+step_adguard() {
+  run ./scripts/adguard-setup.sh
+  case $? in
+    0) ;;
+    3) miss "make adguard" "each blocklist the adguard step could not add" ;;
+    *) return 1 ;;
+  esac
+}
 step_failover() { run as_root ./scripts/failover-setup.sh; }
 step_schedule() { run as_root ./scripts/schedule.sh; }
 
@@ -229,8 +245,8 @@ step_heartbeat() {
   fi
   python3 -I ../tools/healthchecks.py .env standby
   case $? in
-    0) return 0 ;;
-    2) echo "    ./scripts/setup.sh --from heartbeat asks again, and installs the timer." >&2; return 0 ;;
+    0) ;;
+    2) miss "./scripts/setup.sh --from heartbeat" "the heartbeat's check, and its timer" ;;
     *) return 1 ;;
   esac
 }
@@ -267,17 +283,20 @@ for entry in "${SELECTED[@]}"; do
   if [[ ${rc} -ne 0 ]]; then
     progress_fail "stopped at ${name}"
     echo "Step '${name}' failed (exit ${rc}). Fix it, then resume with:" >&2
-    echo "  ./scripts/setup.sh --from ${name}" >&2
+    echo "  ./scripts/setup.sh $([[ -n "${ONLY}" ]] && echo --only || echo --from) ${name}" >&2
     status=1
     break
   fi
 done
-[[ ${status} -eq 0 ]] && progress_end "done"
-
 if [[ ${status} -eq 0 ]]; then
+  if (( ${#missed[@]} )); then
+    progress_end "done, but for ${#missed[@]} of its steps"
+  else
+    progress_end "done"
+  fi
   cat <<'DONE'
 
-Setup complete. What is left happens on the gateway and the router:
+What is left happens on the gateway and the router:
 
   1. Gateway   in gateway/.env, set STANDBY_ADGUARD_USER and
                STANDBY_ADGUARD_PASSWORD to this standby's ADGUARD_USER and
@@ -305,5 +324,14 @@ DONE
     echo
     echo "REBOOT NEEDED: the memory cgroup controller is not active yet (sudo reboot)."
   fi
+fi
+if (( ${#missed[@]} )); then
+  (( status )) || status=3
+  {
+    echo
+    echo "The run went on without these, for want of an answer from outside the house. What"
+    echo "tries each again:"
+    printf '  %s\n' "${missed[@]}"
+  } >&2
 fi
 exit "${status}"

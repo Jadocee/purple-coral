@@ -21,9 +21,8 @@ has no path to the internet but a commercial VPN. Both are enforced here,
 each twice: the first by the VM's firewall and Proxmox's, the second by
 gluetun's kill switch and the VM's firewall.
 
-Still open: nothing has run on the VM itself, on its GPU or through its
-tunnel, and the stack has not run whole under Podman (section 7, items 5, 48
-and 49).
+What has not been proven is in docs/gaps.md, first how far the install has
+gone on the VM itself (section 7, item 48).
 
 ---
 
@@ -127,13 +126,12 @@ Pi (PI_LAN_IP) ──► VM_MEDIA_HOST:<port> ──► table inet media, forwar
    fails any table nft makes of the file beside this one, since a flush, or
    a delete of another table, leaves nothing nft lists.
 10. **A check must be able to fail.** Every check in `validate.sh` and
-    `smoke.sh` was made to fail on purpose (section 8), but the ping of
-    `ff02::1` with table inet media loaded, which section 7, item 31,
-    records as read and not run. A check that cannot run says so and does
-    not count as a pass.
+    `smoke.sh` was made to fail on purpose (section 8). A check that cannot
+    run says so and does not count as a pass.
 11. **Proxmox's firewall around the VM drops by default both ways, ends each
     way in a drop of its own, and lists the internet it grants**, rendered
-    from `.env` by `proxmox_firewall` in `scripts/lib.sh` alone.
+    from `.env` by `proxmox_firewall` in `scripts/lib.sh`, through
+    `tools/vmfirewall.py`, and nowhere else.
     `validate.sh` walks it at the ports and protocols its rules name and a
     fixed set, from and to every address a rule names and a fixed few, at
     its edges and in its own family, IPv6 included. It walks it again with
@@ -148,10 +146,13 @@ Pi (PI_LAN_IP) ──► VM_MEDIA_HOST:<port> ──► table inet media, forwar
     an edit that let the LAN or SSH in would pass every other check here and
     meet Proxmox's firewall alone. The shape:
     - The input chain drops by policy. It accepts nothing but replies,
-      loopback, the listed ICMP, DHCP's answer, ICMPv6 echo replies on
-      `LAN_IF` and SSH on `LAN_IF` from `@ssh_from`, which holds the Pi and
-      `ADMIN_SUBNET` alone. The echo replies come ahead of its first drop,
-      without which `smoke.sh`'s IPv6 check could never fail.
+      loopback, the listed ICMP, DHCP's answer, ICMPv6 echo replies and a
+      multicast querier's question on `LAN_IF`, and SSH on `LAN_IF` from
+      `@ssh_from`, which holds the Pi and `ADMIN_SUBNET` alone. The echo
+      replies come ahead of its first drop. Without them or the question,
+      `smoke.sh`'s IPv6 check could never fail (the estate's
+      docs/decisions.md, A VM's own firewall lets its IPv6 check fail). What
+      is left is logged as it is dropped, but for broadcast and multicast.
     - The forward chain accepts the Pi's DNAT'd connections, `@pi` being
       `PI_LAN_IP` alone, then drops everything else from `LAN_IF`, then
       every other DNAT'd connection (invariant 2). No accept ahead of either
@@ -234,7 +235,10 @@ The contract, all of it:
   there, the one value copied (docs/02-install.md, section 2). People join
   those groups by its
   `make invite`, never by an account made here. The gateway's `validate.sh`
-  compares the ID, the secret and the group names with this `.env`.
+  compares the ID, the secret and the group names with this `.env`. Its
+  `jellyfin-refused` answers `/Startup` and all below it with 418 in any case,
+  which its `validate.sh` and `smoke.sh` hold, so `make jellyfin` here is the
+  way through Jellyfin's wizard.
 - Jellyfin knows a single-sign-on account as `sso-<username>`: the gateway's
   Jellyfin profile scope prefixes `preferred_username`, which the plugin
   reads (`defaultUsernameClaim`), so no username an invitee chooses lands on
@@ -342,8 +346,8 @@ same commit.
 - **Secrets** come from `.env` only, never a stack file or template.
 - **Optional services** are Compose profiles, never commented out.
 - **Scripts**: `setup.sh` is the install order and the only place it exists.
-  A script is either a step, a scheduled unit or listed in `validate.sh`'s
-  `outside` array.
+  A script is a step, a unit `schedule.sh` installs or a make target, which
+  `validate.sh` checks of every one but `lib.sh` and `render.sh`.
 - **A name is matched against a list** in the shell or against a
   here-string, never by `printf` piped into `grep -q` under `pipefail`.
   Bash's `printf` writes a line at a time, and `grep -q` leaving at its

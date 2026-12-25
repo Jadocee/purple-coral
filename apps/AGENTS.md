@@ -29,8 +29,8 @@ namespace of the account the stack runs as, where its bridges are. Proxmox's
 firewall around the VM enforces the first again, and the third where it keeps
 the LAN out.
 
-Still open: nothing has run on a Proxmox host or on the VM itself, and the
-stack has not run whole under Podman (section 7, items 17 and 30).
+What has not been proven is in docs/gaps.md, first how far the install has
+gone on the VM itself (section 7, item 17).
 
 ---
 
@@ -197,25 +197,29 @@ VM's forward chain.
     pass.
 13. **Proxmox's firewall around the VM drops by default both ways, ends each
     way in a drop of its own, and lists the internet it grants**, rendered
-    from `.env` by `proxmox_firewall` in `scripts/lib.sh` alone.
+    from `.env` by `proxmox_firewall` in `scripts/lib.sh`, which adds this
+    VM's own rules to `tools/vmfirewall.py`'s, and nowhere else.
     `validate.sh` walks it, at the ports and protocols its rules name as
-    well as a fixed set that includes every published port, a second time
-    with both policies read as ACCEPT, and holds its internet to the
-    complement of table inet apps' private set. `smoke.sh` fails while the
-    host does not enforce it (section 5).
+    well as a fixed set that includes every published port, from and to
+    every address a rule names and a fixed few, IPv6 included. It walks it a
+    second time with both policies read as ACCEPT, and holds its internet to
+    the complement of table inet apps' private set. `smoke.sh` fails while
+    the host does not enforce it (section 5).
 14. **The VM's kernel keeps IPv6, and nothing passes over it.** BentoPDF's,
     IT-Tools' and PrivateBin's nginx listen on `[::]:8080` and stop at start
     without it. Proxmox's firewall for the VM accepts no IPv6 either way.
     `host-prep.sh` refuses a kernel without `/proc/sys/net/ipv6`, and
-    `smoke.sh` fails when a LAN host answers the VM on `ff02::1`, which
-    `ping` hears only because the input chain accepts ICMPv6 echo replies on
-    `LAN_IF` ahead of its drop of what conntrack calls invalid (section 5).
-    That check has not yet run on a host with IPv6 (section 7, item 25).
+    `smoke.sh` fails when a LAN host answers the VM on `ff02::1`. One can
+    answer only because table inet apps passes ICMPv6 echo replies ahead of
+    its drop of what conntrack calls invalid, the kernel's neighbour
+    advertisements and its side of MLD, each on `LAN_IF` alone (the estate's
+    docs/decisions.md, A VM's own firewall lets its IPv6 check fail).
 15. **The input chain drops by default, and admits SSH from `@ssh_from`
     alone, on `LAN_IF`**: the Pi and `ADMIN_SUBNET`. Beyond SSH it accepts
     established connections, loopback, the ICMP types it lists and DHCP's
     answer. Nothing else from the LAN, and nothing from a container, reaches
-    a service on the VM itself. `smoke.sh` cannot see this chain from the
+    a service on the VM itself. What is left is logged as it is dropped,
+    but for broadcast and multicast. `smoke.sh` cannot see this chain from the
     VM, and `firewall.sh` checks only the Pi's accept, so `validate.sh`
     walks it. It fails a chain policy other than drop. It also fails any
     flow from `LAN_IF` (over IPv4 or IPv6) or from a bridge that reaches the
@@ -320,10 +324,10 @@ same commit.
   tag by its date (section 5), the smoke test's probe included, which it
   reads from `scripts/smoke.sh`'s `PROBE=` line. A tag that names only a
   line counts once that line has a release: the personal VM's Valkey
-  `9.2-alpine` was a release candidate's alias. Holds live in `HELD` in <!-- not a pin -->
-  `check-tags.sh`, beside the pin and in section 5. There are none today.
-  A hold names the newest tag it covers, a dated one by its day, so a
-  release after it is reported again. `check-tags.sh --min-age DAYS` counts
+  `9.2-alpine` was a release candidate's alias. Nothing is held today. A <!-- not a pin -->
+  hold would live in `check-tags.sh`, as the media VM's do, beside the pin
+  and in section 5, and name the release line the pin stays in, so a newer
+  release in it is still reported. `check-tags.sh --min-age DAYS` counts
   a release only once it is that old, and `--json` prints one document for
   the Pi's dashboard, which runs both (section 5).
   `validate.sh` refuses a tag that names less than a whole release, three
@@ -338,8 +342,8 @@ same commit.
 - **Exceptions** are made in `validate.sh`'s tables alone, with a section
   in section 5.
 - **Scripts**: `setup.sh` is the install order and the only place it exists.
-  A script is either a step, a scheduled unit or listed in `validate.sh`'s
-  `outside` array.
+  A script is a step, a unit `schedule.sh` installs or a make target, which
+  `validate.sh` checks of every one but `lib.sh` and `render.sh`.
 
 ### Workflow for any change
 

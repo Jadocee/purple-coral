@@ -105,7 +105,7 @@ What the segment can reach, and how many layers stand in the way, with
 | AdGuard, 53 on `${DNS_VIP}` or `${PI_LAN_IP}` | permitted, rule 1 | accepted: a published port, DNAT'd and admitted by `iot_forward` | none, by design: the appliances need DNS |
 | the Pi's 22 and 51821 | denied, rule 2 | dropped: `trusted_admin` holds `${LAN_SUBNET}` at most | two |
 | the Pi's 80 and 443 | denied | dropped by `iot_forward`, and callers from outside `lan_nets` never reach Traefik | two |
-| the Pi's 3128 | denied | dropped by `iot_forward`. Without `IOT_SUBNET` the handshake completes, and Squid's `allow lan` refuses at layer 7 | two |
+| the Pi's 3128 | denied | dropped by `iot_forward`, and callers from outside `lan_nets` never reach Squid | two |
 | `${PROXMOX_HOST}`, its UI and SSH | denied | its firewall admits `${ADMIN_SUBNET}` and `${PI_LAN_IP}` alone (08-proxmox.md §8) | two |
 | the standby | denied | its firewall answers nothing outside `${LAN_SUBNET}` but the segment's DNS, and that only once its own `.env` names `IOT_SUBNET` (§7) | two, and one for DNS at `${STANDBY_LAN_IP}` |
 | the DMZ | denied, rule 3 | dropped by `iot_forward`, and only `lan_nets` is let into `${DMZ_IF}` | two |
@@ -409,9 +409,10 @@ the Pi for anything else.
 
 **`IOT_SUBNET` names the segment, and confines it** (docs/decisions.md,
 `IOT_SUBNET` names the IoT network and confines it on the Pi). That accept
-admits every port published on the Pi, now or later, so while nothing names the
-segment Squid's 3128 completes a handshake with an appliance and refuses it only
-at layer 7. Name it in the Pi's `.env`:
+admits every port published on the Pi but those the drops above it keep to the
+LAN: Traefik's 80 and 443 and Squid's 3128. So while nothing names the segment
+it reaches AdGuard alone today, and any port published later as well. Name it in
+the Pi's `.env`:
 
 ```bash
 IOT_SUBNET=192.168.30.0/24
@@ -449,9 +450,11 @@ declare the network dead, which is indistinguishable from a real fault
 `IOT_SUBNET`, the segment as well. Its `make validate` holds the grant to
 exactly those, and its `make firewall` loads it. The Pi's `make validate`
 checks that the standby's checkout can take the range, but it cannot see
-the standby's `.env`, so it reminds you rather than proving it. Left empty
-there, the segment resolves nothing while the standby holds `${DNS_VIP}`,
-and its appliances lose their cloud until the Pi takes the address back.
+the standby's `.env`, so it reminds you rather than proving it. The standby's
+`make smoke` fails once the sync has brought it the vacuum's or the
+television's rules for an address it does not answer. Left empty there, the
+segment resolves nothing while the standby holds `${DNS_VIP}`, and its
+appliances lose their cloud until the Pi takes the address back.
 
 **What the tools say about it:**
 
@@ -654,9 +657,6 @@ Disable rules 2 and 3 for a minute and re-run §10.1's failures:
 
 - still failing: the Pi's 22, 51821, 80, 443 and 3128, Proxmox's 8006, the DMZ
   host and the standby, each of which has a second layer of its own.
-- with `IOT_SUBNET` empty, Squid's 3128 instead connects and refuses:
-  `curl -s -o /dev/null -w '%{http_code}\n' -x http://${PI_LAN_IP}:3128 http://example.com`
-  prints 403.
 - the LAN laptop's listener now answers. The router is the only layer there.
 
 Enable the rules and run §10.1 again. If this step is skipped, record the

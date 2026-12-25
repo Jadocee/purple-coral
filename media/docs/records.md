@@ -4,8 +4,8 @@ The latest run of each part of the media VM that no automated check repeats:
 when it ran, what ran, what it showed and what it did not run. A new run
 replaces its part's entry. Earlier runs, each pin's earlier releases among
 them, are in this page's history up to commit 6e0eafe. `make validate` and
-`../tests/validate.sh` repeat the rest on every change. Nothing here has run
-on the VM itself (docs/gaps.md, item 48).
+`../tests/validate.sh` repeat the rest on every change. How far the install
+has gone on the VM itself is in docs/gaps.md, item 48.
 
 Runs dated before 2026-11-27 used Docker, before the estate moved to Podman
 (the estate's docs/podman.md). Later runs name their engine.
@@ -38,6 +38,57 @@ test host under systemd.
 Not run: the stack's own services on their units, heal's repair of a member
 stranded otherwise, the GPU and gluetun's tunnel with its health check
 (docs/gaps.md, item 48).
+
+### AppArmor under Debian's kernel (2026-12-25)
+
+In QEMU guests made from the sandbox's box image, their CPU emulated, with
+Debian's kernel 6.12.122, apparmor 4.1.0-1, Podman 5.4.2 and crun 1.21.
+
+- `../tests/kernel.sh` on this tree: each of its 47 cases held, in 663
+  seconds beside other work, and again with the day's other changes merged
+  in. In the shell it leaves, `make purge YES=1` put Debian's profile for
+  crun back and took its link away.
+- The same script on the tree before the host step turned that profile off:
+  9 of 15 cases failed, and it ended after its third section. Each container
+  ran as `containers-default-0.62.2//&crun`, a program at Chromium's path ran
+  under Debian's profile for Chromium as well, and signals were refused.
+  jellystat's Postgres was stopped at its start's limit of 300 seconds, never
+  healthy, and took 92 seconds to stop.
+- What this VM met. From an empty folder on that older tree, jellystat's
+  Postgres hung in its first start, its unit still starting after 150
+  seconds. The host step and the stack step then ran from the changed tree,
+  with the `start.sh` of the same day, which sets an unfinished cluster
+  aside. They made its container again, and it turned healthy under Podman's
+  profile alone. Hung once more under both, with no unit changed, it was
+  made again for its label and turned healthy.
+- Ten of the stack's services, with their units' own options but no network,
+  under Podman's profile alone: jellystat's Postgres, Dispatcharr's Valkey,
+  gluetun, qBittorrent, Sonarr, autobrr, qui, Dozzle's agent and its socket
+  proxy, and FlareSolverr. Each of their processes had that label, and the
+  kernel logged no refusal between their starts and their stops. gluetun ended
+  for want of a tunnel, and FlareSolverr once its test of its browser ran out
+  of time. Its Chromium, started by hand under the same options, ran as 12
+  processes with that label. qui and Dozzle's agent stayed unhealthy there,
+  which was not looked into.
+- With the profile off, a new container's label was right and its processes
+  signalled one another after Debian's apparmor was reinstalled, after
+  `systemctl reload apparmor`, after crun went from Debian 12's 1.8.1 to 1.21
+  and after a reboot.
+- The step in each of its cases: a profile that confines was left as it was,
+  with a note. A parser that failed stopped the step with its reason. A second
+  run, AppArmor off, no parser and no such profile each did nothing, in
+  silence. A purge left a link that `aa-disable` had made.
+- The health check's read named a container under both profiles, one whose
+  other half was `unconfined` once crun's profile had gone, and one started
+  with no `apparmor_parser` on the host. It passed over a privileged container
+  and one run with `apparmor=unconfined`, and named none wrongly in 20 reads
+  beside a constant `podman exec`.
+- Rootless, a container had no profile of Podman's. Its processes signalled
+  one another and programs at Chromium's and pasta's paths ran, with Debian's
+  profile for crun on or off.
+
+Not run: this VM itself, a guest under KVM, the gateway's or the standby's
+purge with AppArmor on, or a Raspberry Pi started with it on.
 
 ### Renders and their readers (2026-12-05)
 
@@ -92,35 +143,55 @@ fixture's `.env` and the run's own Ed25519 key set over it as
   passed again.
 - Not run: the stack and the steps after it, which the next entry ran.
 
-### The whole install in a box (2026-12-14)
+### Setup past a step that fails (2026-12-25)
 
-In the sandbox's media box, `--isolated --images`, on Ubuntu 24.04.5 with
-cgroup v1, with no internet and no gateway. The images were pulled on that
-machine, FlareSolverr's built there, and Aurral's and Bazarr's in the box.
-Each one-off run of a service with a PID limit had the test's own override
-of it (`../docs/sandbox.md`, "On a cgroup v1 machine").
+`../tests/setup-vm.sh` ran this VM's `setup.sh`, and the other three's, in a
+Debian 13 container, with a stand-in for each script their steps run.
 
-- The stack step made qui's and autobrr's accounts and Dispatcharr's secret,
-  then waited out its 600 seconds. gluetun, with no provider to reach, never
-  connected, so the 11 services in its namespace never started. Every other
-  unit came up healthy.
-- jellyfin, dashboard, transcode and schedule passed. firstrun stopped on
-  Bazarr, and downloads, seeding and aurral on the services behind gluetun.
-- With both plugins' archives served at their pins by `serve`, the plugins
-  step installed them and Jellyfin ran both. The sso step then waited for the
-  gateway's Authentik, which was not there, and was stopped after 15 minutes.
-- `make smoke` passed 51 checks. Each FAIL left came of gluetun's tunnel, the
-  gateway's absence, the firstrun step it stopped or the backup never pushed.
-- Found and fixed: `stack.sh run` added a one-off's arguments to the
-  service's own command, so qui's `serve` took `create-user`'s flags,
-  refused them as unknown and left qui's account unmade, as it would on the
-  VM. A run given arguments now runs them in place of the command
-  (`tools/quadlet.py run-args --no-command`).
-- Found and fixed in the sandbox: every build in the box stopped at its first
-  step, crun refusing Buildah's open-files and process limits, which the
-  box's root could not raise.
-- Not run: gluetun's tunnel and the services behind it, a sign-in through
-  Authentik, the GPU or the VM itself (docs/gaps.md, item 48).
+- Before the change, a failing `sso` ended the run there, before the timers.
+- Each of the eleven late steps, failing alone and all at once, left every
+  step after it run, the timers and the archive among them. The run exited 3,
+  and its last lines named each with what tries it again. A step before them
+  that exits 3 stopped the run, which exited 1.
+- With an image that could not be had, or `up` exiting 3, the run took every
+  step after `stack` and exited 3. With `up` exiting 1 it stopped there.
+- With one of the scripts that come before a unit's start failing, `up` was
+  told to leave out that script's app and no other.
+- Under Debian's sudo on a terminal, Ctrl-C stopped the run in `sso`, which
+  sudo runs, and in `downloads`, which the operator's account runs.
+- `../tools/reinstall.sh --restore` from the oldest of fourteen archives, with
+  the prune of `backup.sh` itself, came to the restore with that archive
+  already deleted by the backup setup ends with. So it did from the newest
+  with `BACKUP_KEEP` at 1. Both are now refused before anything is removed,
+  and each was restored with the number the refusal gives.
+
+Not run: the steps themselves, which the other entries hold.
+
+### The whole install in a box (2026-12-25)
+
+`setup.sh` ran as the Pi calls it, in the sandbox's media box, with the `.env`
+and profiles that an install from the Pi leaves and the real images at their
+pins. A WireGuard relay for gluetun, Mullvad's API, Authentik's discovery
+document, five torrent sites and what the steps download were answered there.
+
+- From nothing, before the mends below, every step passed in five minutes but
+  `ollama`, which had no card. A second run changed no container.
+- From a first install stopped at `stack` (commit 57d02e42), with Jellystat's
+  database half made and hung and Ollama failed, all 24 services were healthy
+  after 2:22, 90 seconds of it the hung database's stop. The run took 5:38,
+  with `ollama` alone left to do. A second restarted no container.
+- `make validate` and each timer's service but smoke's passed, and all came
+  back healthy from a reboot. `make smoke` failed on the missing card and the
+  test machine's full disk, and twice on a service restarted in the last five
+  minutes, which passed later.
+- Found and fixed: as it starts, Jellyfin 12.4.0 answers its health check from
+  a setup server, then nothing listens for some seconds. The `jellyfin` step
+  failed in 13 of 16 tries, and in none of ten with the check mended.
+- Found and fixed: Bazarr 1.6.3 drops one provider `downloads.yaml` declared
+  and renames another, so smoke failed from Bazarr's next start on.
+- Found and fixed: `start.sh` kept a half-made cluster that autovacuum had
+  analysed, a minute after its start, as its next OID was past 16384.
+- Not run: a card, AppArmor, the library disk, the real sites or the VM.
 
 ### A clean install (2026-12-01)
 
@@ -141,7 +212,7 @@ Not run: the whole of this VM's `setup.sh` after a purge.
 
 `tests/media-vm.sh` ran the `storage` and `gpu` steps in a privileged
 container of the pinned `debian:trixie` image, with trixie's own archive, on
-kernel 6.18: 93 passed, 0 failed, 0 skipped. The container's sources were
+kernel 6.18: 109 passed, 0 failed, 0 skipped. The container's sources were
 the cloud image's, naming the archive in mirror lists.
 
 - `storage`, on loop disks. With no disk it changed nothing and said so. A
@@ -168,10 +239,11 @@ the cloud image's, naming the archive in mirror lists.
 - Intel's card: `non-free-firmware` joined `main` in each of the release's
   stanzas, the original kept, and `firmware-intel-graphics` 20250410-2 was
   installed. With no render node it asked for a reboot, and with one it
-  named `compose.gpu-intel.yaml`.
+  named `compose.gpu-intel.yaml`. Another process held dpkg's and apt's locks
+  for eight seconds as the step began, which named it, waited and went on.
 - NVIDIA's card: `contrib` and `non-free` joined the sources, and the
   driver's packages were installed at 550.163.01-2. DKMS 3.2.2 built the
-  module for `linux-headers-amd64` 6.12.121-1. With Secure Boot on, DKMS's
+  module for `linux-headers-amd64` 6.12.122-1. With Secure Boot on, DKMS's
   key was queued with a one-time password given twice and printed, and the
   step stopped. `nouveau` holding the card and a module that would not load
   were each refused, the second showing what DKMS built. NVIDIA's
@@ -181,15 +253,30 @@ the cloud image's, naming the archive in mirror lists.
   ran. A second run installed and changed nothing. `--check` failed a
   missing spec and a refresh disabled, and the step refused a refresh that
   failed.
+- The driver's install failing three ways first. With `nvidia-smi` held back
+  from apt, the step stopped on apt's own words. With a `make` that fails it
+  named the log DKMS left, which held why. With apt then failing for another
+  reason, that log stayed there and was not named. The run after built the
+  module.
+- `gpu.sh` as it was before gave up at once on the held lock, and blamed DKMS
+  for each of the three failures.
+- The toolkit wrote its own spec from those packages, and Debian's Podman
+  5.4.2 and crun 1.21 made a container on it with the root options of each
+  unit given the card. NVIDIA's hooks did their work on each: the writable
+  roots of Jellyfin, Tdarr and Dispatcharr, and Ollama's read-only one.
+  Without any one of Ollama's four tmpfs, a hook was refused by the
+  read-only root and crun made no container. Without `dev` on `/dev/dri`'s,
+  nothing could open the card's nodes. `libEGL_nvidia.so.0` answered
+  Vulkan's loader with no library of X11's.
 - On 2026-12-15, `nvidia-container-toolkit-base` 1.20.3-1, taken before the
   three days the estate waits, installed in a Debian 13 container from
   NVIDIA's repository with the key kept here. It gave its version, 1.20.3,
   and holds the same refresh units. Its changes fix CDI's refresh for a
   device group other than 0 and an iGPU's device beside a card, and limit
   the GDS udev mount to the device database.
-- Not run: a card. `modprobe`, `nvidia-smi`, `mokutil` and the refresh
-  were stood in for, the last writing a spec `nvidia-ctk` listed as
-  `nvidia.com/gpu=all` (docs/gaps.md, item 5).
+- Not run: a card. `modprobe`, `nvidia-smi`, `mokutil` and systemd were
+  stood in for, and so were the card's nodes and NVML's answers, from which
+  `nvidia-ctk` wrote the spec (docs/gaps.md, item 5).
 
 ### The card at the VM's start (2026-12-24)
 
@@ -224,8 +311,50 @@ host's restart.
   the daemon's source). The step now starts it once `nvidia-smi` names the
   card, and `--check` fails while it is stopped. The test started it once
   over two runs, and refused a start that failed.
-- Not run: the card's driver in the VM and `make transcode`, which the
-  install takes next (docs/gaps.md, item 5).
+- A run later that day passed the `gpu` step on the card and brought
+  Jellyfin up from the spec. `media-ollama` failed five times within three
+  seconds, each with crun's ``error executing hook
+  `/usr/bin/nvidia-cdi-hook` `` and status 126, and systemd stopped
+  restarting it. Ollama's unit on the card's spec, below, finds the cause.
+- Not run: `make transcode` and `make ollama` on the card, which the install
+  takes next (docs/gaps.md, item 5).
+
+### Jellystat's Postgres, left unfinished (2026-12-25)
+
+`tools/stack.sh`'s `up` over the stats stack, with Jellystat 1.1.12 and
+Postgres 19.0 at their pins, in boxes of the sandbox's image
+(`../docs/sandbox.md`) on Podman 5.4.2, with no internet. The database's
+first start had been killed in the image's temporary server, which left
+`base/1`, `base/4` and `base/5` alone. Its unit then ran from the stacks as
+they were before `start.sh` knew such a cluster, its server stopped by
+SIGSTOP in place of AppArmor's refusals, and `up` ran from this tree.
+
+- The unit went round as it had on the VM, 300 seconds starting and 90
+  stopping, and Jellystat's started as the first round failed. Jellystat
+  crashed where the database refused its connection, and waited where the
+  database took the connection and never answered.
+- `up` then returned 0 after 102 and 103 seconds, 90 of them the old
+  container's stop. The cluster was set aside as `docker.unfinished`, the new
+  container's health check asked over TCP, `jfstat` held Jellystat's 19
+  tables and Jellystat answered 200 on 3000.
+- The same held after 103 and 104 seconds where `up` ran 20 seconds into the
+  unit's first start. A second `up` restarted nothing.
+- It held too where `up` met the unit as it stopped, in its first round and
+  in its second, with its start budget cut to 40 seconds until then. systemd's
+  own restart took the new definition, `up` returned 0 after 79 and 90
+  seconds, and Jellystat answered 3 and 8 seconds later.
+- With `tools/stack.sh` as it was before, an `up` 20 seconds into the first
+  start joined that start. Where the old server went on 25 seconds later,
+  `up` returned 0 after 37 seconds with the old container still up: its
+  health check passed over the socket, `jfstat` did not exist and Jellystat
+  answered nothing. A second `up` changed nothing. Where the server never
+  went on, `up` took 380 seconds.
+- systemd started Jellystat again behind the database's start. On Podman
+  4.9.3 its container was gone half a second after a crash where DNS
+  answered, and 9 seconds after one where it did not, held by npm's lookup of
+  its own newest release.
+
+Not run: on the VM, under AppArmor or beside the other stacks.
 
 ### sudo-rs in sudo's place (2026-11-23)
 
@@ -586,14 +715,28 @@ In scratch network namespaces with `/etc` overlaid, and nft 1.0.9.
   one timed out. The default bridge reached the internet's 80 and 443 and
   the Pi's 53, and nothing else. `firewall.sh` refused the drop removed,
   moved above the Pi's accept, narrowed or made an accept.
-- The input chain's echo-reply line, by its IPv4 analogue, the test kernel
-  having no IPv6: placed before `ct state invalid drop`, it let the router,
-  the Pi and the television answer a broadcast echo. After it, none answered
-  (docs/gaps.md, item 31).
 - The same readings with nft 1.1.3, Debian 13's, passed the tree and failed
   each crafted change, naming it.
 
 Not run: on the VM, or under Podman, whose default bridge is `podman0`.
+
+### The IPv6 check through the VM's own firewall (2026-12-25)
+
+This VM's table and `smoke.sh`'s lines, in the guest and beside the stand-ins
+that the apps VM's docs/records.md describes under the same title.
+
+- With Proxmox's firewall off, the check failed under the table as it was
+  before 2026-12-25, naming `vmbr0` and the LAN host, and passed with it on.
+  Under the table as it is it does the same.
+- On a LAN with a multicast querier, with Proxmox's firewall off, it passed
+  under the table as it was, which left the querier unheard. Under the table
+  as it is it fails there too, and passes with that firewall on.
+- `validate.sh` failed the table as it was, and six of seven faults planted
+  in its input chain: the echo reply's or the querier's line missing, widened
+  or moved. It passed the seventh, `ct state invalid drop` gone, which the
+  chain's policy makes good.
+
+Not run: on the VM, or behind Proxmox's own firewall.
 
 ### Proxmox's firewall around the VM (2026-10-08)
 
@@ -751,15 +894,13 @@ and empty stand-ins for Sonarr and Radarr.
   was noted and the app's own adopted, exit 0. A refused `JELLYSTAT_API_KEY`
   was replaced, the older key `estate` removed and Janitorr restarted, its
   render changed. With that key empty and `JELLYSTAT_PASSWORD` wrong, it
-  failed, and Janitorr waited. With `JELLYSTAT_PASSWORD` missing, it failed
-  before any app. Bazarr stopped failed at once.
+  failed, and Janitorr waited.
 - A changed Dispatcharr password met its limit of three sign-ins a minute: the
   step waited the 27 seconds Dispatcharr named, then noted that `.env`'s no
   longer signed in, exit 0.
 - A fresh Seerr with the administrator's password wrong failed and was left
   uninitialised. With it right, Seerr was set up, its old key noted and its
-  own adopted, and Janitorr restarted. A Seerr setup begun by hand, Jellyfin
-  named and not completed, was finished as `.env` says, with one user.
+  own adopted, and Janitorr restarted.
 - A Jellystat whose account another had made, with no Jellyfin, took
   `JELLYSTAT_USER` in its place, and the other account's sign-in was then
   refused. Jellystat started before its fresh database answered exited, as the
@@ -772,6 +913,40 @@ and empty stand-ins for Sonarr and Radarr.
 
 Not run: these under the stack's units, Janitorr deleting anything, or this
 VM.
+
+### Seerr's setup with a stranger there first, and an app not running (2026-12-25)
+
+`firstrun.sh` against Seerr v3.5.2 and Jellyfin 12.4.0 on their pinned images,
+in one network namespace with no way out, Podman stood in for. A server that
+says yes to every sign-in stood for a stranger's Jellyfin, and logged what it
+was sent.
+
+- Before this, with the stranger's sign-in first and the setup left open, the
+  step had Seerr send that server `JELLYFIN_ADMIN_USER` with its password. It
+  said the setup was owned by that account, adopted Seerr's key and exited 0.
+  With the setup completed by the stranger it said all was well, and so did
+  the smoke test.
+- Now each exits 1 and names the address, and the stranger's server was sent
+  nothing by the step. The same with the stranger's sign-in made between the
+  step's read of Seerr's settings and its own, which Seerr then refused, and
+  with a setup its settings marked as begun with Plex. The smoke test fails a
+  Seerr complete at that address, and one whose key `.env` does not hold.
+- With nobody there first the setup was done, its owner `admin` and Movies
+  enabled, and the smoke test passed it. A second run changed nothing. A
+  refused `SEERR_API_KEY` was replaced by Seerr's own, and a password Jellyfin
+  refused left the setup open.
+- A setup begun by hand by Jellyfin's second administrator, at
+  `jellyfin:8096`, was finished by Seerr's own key with that owner, and one at
+  the VM's own address the same way. Neither run sent a password.
+- A stranger who then gave Seerr the address `jellyfin:8096` was refused, as
+  Seerr first asks the new address with the key it holds.
+- `tests/media-firstrun.sh`, the same against stand-ins, passed 24 of 24, and
+  16 of them failed on the scripts as they were. Among them is Jellystat not
+  running, or its hash of the password failing: it is named and the run exits
+  1, with Seerr set up and Bazarr's key adopted all the same. Before, the step
+  ended there and left Seerr's setup open.
+
+Not run: this VM, or Jellystat down under its unit.
 
 ### Jellyfin's sign-in through Authentik (2026-12-05)
 
@@ -935,22 +1110,30 @@ with no card and no library.
 Not run: trickplay's task on a card, so neither the time saved nor the
 pictures themselves were seen (docs/gaps.md, item 5).
 
-### Ollama's step, on the CPU (2026-12-22)
+### Ollama's step, on the CPU (2026-12-25)
 
-On 2026-12-22, 0.40.25, read at its tag, commit 8a71c43b, against 0.40.24.
-It reads a message's text that spells a control token as text, adds two
-models and moves llama.cpp to b13494. `discover/cuda_compat.go` and
-`envconfig/config.go` are as they were, and so is the default context by the
-card's memory in `server/routes.go`. Under Podman 4.9.3 as the stack runs
-it, `/api/version` answered 0.40.25 within a second. It logged Ollama's
-cloud as disabled, listened on `0.0.0.0:11434` and found the CPU alone, and
-`ollama list` answered, as `PUID` with no capability.
+On 2026-12-25, 0.40.26, read at its tag, commit e26e8ad7, against 0.40.25,
+and taken before the three days the estate waits. The server's routes,
+`envconfig/config.go`, `discover/cuda_compat.go` and the default context by
+the card's memory in `server/routes.go` are as they were. What changed in
+its chat handler concerns hosted models and parsers the pinned model does not
+use, and its new agent runs from the command line alone.
 
-On 2026-12-18, 0.40.24, taken before the three days the estate waits, from
-empty on Podman 4.9.3 as the stack runs it: `PUID`, read-only, no
-capability, 2 GB and `OLLAMA_NO_CLOUD` set. `/api/version` answered 0.40.24
-within 4 seconds, it listened on `0.0.0.0:11434` and found the CPU alone,
-and `ollama list`, the health check, answered. The step was not run again.
+It moves llama.cpp to b13665, and 28 of the 171 commits between change the
+Vulkan backend the card runs on. On NVIDIA's driver it no longer optimises
+the shaders it compiles (`GGML_VK_SPIRV_OPT=1` has it do so), and on every
+card it replays the commands it recorded for a graph it has met before
+(`GGML_VK_DISABLE_GRAPH_REPLAY=1` stops it).
+
+Under Podman 4.9.3 as the stack runs it, as `PUID` with no capability, it
+gave 0.40.26 at `/api/version`, logged the same 30 settings as 0.40.25 with
+Ollama's cloud disabled, listened on `0.0.0.0:11434` and found the CPU
+alone. `ollama list`, the health check, answered. `scripts/ollama.sh` ran
+against it with a model of 92 MB in place of the pinned one. `--check` named
+the model as missing. The converge pulled it through the second server, held
+it to its digest, made `inbox-zero` with the context asked for and had an
+answer from it, then failed for want of a card, as it must. A chat, a reply
+held to a JSON schema and a `keep_alive` of 0 went as on 0.40.25.
 
 On 2026-12-15, Ollama 0.40.22's image under rootful Podman on a test host
 with no card, run as `PUID` on a read-only root with no capability and
@@ -973,8 +1156,81 @@ with no card, run as `PUID` on a read-only root with no capability and
   Ollama's count, which reads the CPU's share wrongly. A second `--check`
   passed the model and the alias. Each run left the model unloaded.
 
-Not run: the card, so neither Vulkan nor the answer's speed was seen, the
-gateway's route, and Inbox Zero against it (docs/gaps.md, items 5 and 59).
+Not run: the gateway's route, Inbox Zero against it and the card, so neither
+what 0.40.26 changes in Vulkan nor the answer's speed was seen
+(docs/gaps.md, items 5 and 59).
+
+### Ollama's unit on the card's spec (2026-12-25)
+
+The real unit ran in the sandbox's media box (`../docs/sandbox.md`), on
+Podman 5.4.2 and crun 1.21. The toolkit, at 1.20.3, wrote the spec from
+Debian's packages of the driver, 550.163.01-2. NVML's answers, the card's
+nodes, the module's file under `/proc/driver` and the socket of
+`nvidia-persistenced` were stood in for.
+
+- With its read-only root and no tmpfs but `/tmp`, the unit failed as the
+  operator's had, to the same lines of the journal.
+- Each of the spec's six hooks was run alone on a read-only root. Three
+  failed with "read-only file system": `create-symlinks`, `update-ldcache`
+  and `disable-device-node-modification`. On a writable root all six ended
+  well, the last of those three only with the module's file there.
+- crun's source at 1.21 makes the root read-only at the end of
+  `libcrun_set_mounts` and runs the createContainer hooks next. On the same
+  options, crun 1.31 and runc 1.1.15 made the container.
+- With the four tmpfs, `../tools/stack.sh . up ollama` took the unit from
+  failed to healthy in 13 seconds. Its root was read-only, `PUID` could
+  write files in `/tmp` and `/ollama` alone, and it held no capability. With
+  the VM's firewall loaded, its port answered the Pi's address and dropped
+  another on the LAN.
+- As the server started, the loader dropped the driver's own ICD,
+  "libXext.so.6: cannot open shared object file", and opened the EGL library
+  the estate's names. Called by a small program in the same image, that
+  library looked for the module and for a card on the PCI bus, and gave up
+  for want of both. The server ran on the CPU.
+- `scripts/ollama.sh`, with a model of 270 MB pinned in `.env`, passed the
+  model, made the alias and failed the answer, as it must with no card. On a
+  container made before the VM had the EGL library, it stopped at once and
+  named `make gpu`.
+- Without `compose.gpu-nvidia.yaml`, or with Intel's file, every unit
+  rendered as before. Without either, Ollama's was healthy, had no node of
+  the card's and answered on the CPU.
+- `make validate` failed each fault planted: the four tmpfs taken out, one
+  of them, its mode or `dev`, and `read_only` set on Jellyfin.
+
+Not run: the card, so neither Vulkan finding it nor the model in its memory
+was seen (docs/gaps.md, item 5). The box's kernel has no AppArmor, which the
+VM's has.
+
+### Ollama's pull over a registry that stalls (2026-12-25)
+
+`scripts/ollama.sh`'s pull on Ollama's pinned image under Podman 4.9.3, from
+a stand-in registry with one model of 52 MB, the two in a network namespace
+with no way out, driven on a terminal of its own.
+
+- As it was, a registry that sent 1 MiB of the model and then nothing left
+  the terminal at the pull's first line. Ollama asked for the same bytes
+  again every 31 seconds. Ctrl-C at 100 and 110 seconds ended nothing, and
+  the container, killed, had kept nothing.
+- Now the same registry was asked again each 20 seconds, from the MiB that
+  came before, with a line for each half minute. Whole, slow at 4 MB/s or
+  with every connection frozen for 70 seconds in the middle, the pull ended
+  with 0. Frozen, it went on from the 17 MB that had come, where the pull as
+  it was asked for all of it again.
+- With the registry gone for 40 seconds it waited and went on. Gone for
+  good, it ended with 1, the last failure and how much was there, and the
+  next pull went on from there. A refusal ended it after 30 seconds, Ollama's
+  own limit, with "403: no" from the server's log, and a killed server at
+  once.
+- Ctrl-C at five moments, `podman stop` and the terminal's loss each ended
+  it with 130 within three seconds, the part file saying how much came.
+- A part file cut short, left by a container killed as Ollama wrote it,
+  failed each pull with "EOF" as it was. Now the model's parts were cleared
+  and it was pulled afresh.
+
+The limits of five minutes and two hours were cut to seconds here.
+`../tests/media-ollama.sh` repeats the rest against a stand-in for the server.
+
+Not run: ollama.com's registry or the pinned model, and nothing on the VM.
 
 ### Jellyfin moved across a release (2026-10-08)
 
@@ -1270,11 +1526,34 @@ Radarr each holding one finished download, on a test host's Docker.
 
 Not run: against the real Starr apps.
 
-### The \*arrs and qBittorrent (2026-12-24)
+### The \*arrs and qBittorrent (2026-12-25)
 
 Each from an empty `/config`, with the stack's capabilities, account and Forms
 authentication, on a test host's Docker unless a line names Podman.
 
+- On 2026-12-25, qBittorrent 5.3.2's build ls496, read against 5.3.1 and run
+  beside it under Podman 4.9.3, taken before the three days the estate
+  waits. Three of its 2,815 regular files changed: `qbittorrent-nox`, the
+  build's version and the package manager's log. Its 71 packages are the
+  same. From an empty `/config` it was healthy in under 2 seconds, and
+  `seed.sh`, `downloads.sh` and `qbittorrent-seeding.sh` each set what is
+  qBittorrent's and passed `--check` on it.
+  Over 5.3.1's `/config`, with one torrent finished and one waiting for
+  peers, it changed none of 241 preferences and left the converge nothing to
+  do. 5.3.1 then took the same files back, both torrents as they were. On
+  each, the seeded password signed in and a wrong one was refused with 401.
+  Behind the trusted proxy, the fifth wrong password banned the client the
+  proxy named and no other. A LAN address that named a new client with each
+  password was banned by its own address. 5.3.1 did the same.
+- On 2026-12-25, what 5.3.2 changes for Decluttarr v2.2.0. In its Web API
+  `completed`, `amount_left` and `progress` now count whole pieces alone.
+  Decluttarr's slow-download job takes a torrent's speed from `completed`
+  every ten minutes and removes the torrent at its fourth cycle in a row
+  under 100 KB/s. Peers held both versions to a set speed, with cycles and
+  pieces at a sixteenth of the real ones, and the speed was worked out as
+  that job does. At 123 KB/s, with pieces standing for 16 MiB, 5.3.2 gave no
+  strike in nine cycles. At 111 KB/s it gave one in nine with 32 MiB and two
+  in ten with 64 MiB, never two in a row. 5.3.1 gave none.
 - On 2026-12-24, Radarr 7.1.2's build ls332, read at its tag, commit
   20851c9c, against 7.0.3 under Podman 4.9.3 with no network, taken before
   the three days the estate waits.
@@ -1307,10 +1586,6 @@ authentication, on a test host's Docker unless a line names Podman.
   `images/bazarr`'s rewrite, which applied. It served its page with 200 and
   refused its API without a key with 401. Its errors were its asks of GitHub,
   for want of a network, and a bind to IPv6, after which it listened on IPv4.
-- On 2026-12-22, qBittorrent 5.3.1's build ls495, under Podman 4.9.3. Of
-  3,775 regular files, 11 changed and none is qBittorrent's: apk-tools
-  3.0.13, BusyBox's r35 and SQLite's package r1. It started, and its web
-  interface answered 401 without a session.
 - On 2026-12-19, Sonarr 4.0.20's build ls10, under Podman 4.9.3 with no
   network, taken before the three days the estate waits. It changes
   apk-tools to 3.0.12, krb5's libraries to 1.22.4 and SQLite's package to
@@ -1325,9 +1600,6 @@ authentication, on a test host's Docker unless a line names Podman.
   estate waits. It changes apk-tools to 3.0.12 and SQLite's library to 3.54.1,
   and its `lsiown` now changes a link's own owner, not its target's
   (`chown -h`). It was not run.
-- On 2026-12-14, qBittorrent 5.3.1's build ls494, under Podman 4.9.3, taken
-  before the three days the estate waits. It changes apk-tools to 3.0.12
-  alone, and gave its version, v5.3.1.
 - On 2026-12-14, Bazarr 1.6.3's build ls377, built under `images/bazarr`'s
   rewrite with Podman 4.9.3, taken before the three days the estate waits.
   The rewrite applied and left no Python naming jsDelivr. From an empty
@@ -1337,13 +1609,9 @@ authentication, on a test host's Docker unless a line names Podman.
   any host and takes `X-Forwarded-Proto` from any client, as before. Read,
   not run: its sign-in by OpenID, its new translation services and its
   backup upload, none of which the estate sets.
-- On 2026-12-12, qBittorrent 5.3.1's build ls493 and Sonarr 4.0.20's ls9,
-  under Podman 4.9.3, taken before the three days the estate waits.
-  Sonarr's changes SQLite's library to 3.54.1 and xz to 5.8.5 alone, and
-  answered `/ping` with 200. qBittorrent's changes libffi to 3.8.3, Python
-  to 3.14.11 and SQLite's library to 3.54.1, and its readiness check now
-  reads `[WebUI]`'s `Address`, which the estate seeds as `*` and the check
-  takes as `localhost`, as before. Its web interface answered 200.
+- On 2026-12-12, Sonarr 4.0.20's build ls9, under Podman 4.9.3, taken before
+  the three days the estate waits. It changes SQLite's library to 3.54.1 and
+  xz to 5.8.5 alone, and answered `/ping` with 200.
 - On 2026-12-11, Prowlarr 3.1.0's build ls172 and SABnzbd 5.1.3's ls285,
   under Podman 4.9.3 with no network and the stack's capabilities, taken
   before the three days the estate waits. Each changes Alpine's packages:
@@ -1365,12 +1633,11 @@ authentication, on a test host's Docker unless a line names Podman.
   sent to `/login`, an XHR without a session was answered 401, and it logged
   no error. `PUID` owned all of `/config` but the read-only plugins
   directory, which stayed empty.
-- On 2026-12-07, Radarr 7.0.3's and qBittorrent 5.3.1's builds of
-  2026-12-06, under Podman 4.9.3 with no network, which change Alpine's
-  packages alone: OpenSSL 3.5.10, apk-tools 3.0.11, BusyBox 1.37.0-r32 and
-  xz 5.8.5. Radarr answered `/ping` in 5 seconds. Its status was 401
-  without the key and with a wrong one, and 200 with it, and `PUID` owned
-  all of `/config`. qBittorrent's web interface answered 200 in 3 seconds.
+- On 2026-12-07, Radarr 7.0.3's build of 2026-12-06, under Podman 4.9.3 with
+  no network, which changes Alpine's packages alone: OpenSSL 3.5.10,
+  apk-tools 3.0.11, BusyBox 1.37.0-r32 and xz 5.8.5. It answered `/ping` in
+  5 seconds. Its status was 401 without the key and with a wrong one, and
+  200 with it, and `PUID` owned all of `/config`.
 - Sonarr 4.0.20's build of 2026-12-05, under Podman 4.9.3 with no network,
   answered `/ping` in 4 seconds. Its status was 401 without the key and with a
   wrong one, and 200 with it, and `PUID` owned all of `/config`. It logged no
@@ -1383,7 +1650,8 @@ authentication, on a test host's Docker unless a line names Podman.
   Prowlarr, and 10 CRITICAL and 165 HIGH in Lidarr's .NET runtime
   (docs/gaps.md, item 46).
 
-Not run: against real indexers or a real library, nor through the tunnel.
+Not run: against real indexers or a real library, nor through the tunnel,
+and Decluttarr against 5.3.2.
 
 ### FlareSolverr (2026-12-22)
 
@@ -1981,15 +2249,11 @@ internet through the test host's proxy.
 - With Forms required and no account, each app sent a browser to its login
   and refused a sign-in with any name. Each took a login through
   `config/host` with its API key.
-- From empty, the converge set every login, the four categories, each root
-  folder and client, Prowlarr's four applications and the indexer, each
-  tested as it saved. `--check` then passed 35 checks.
 - Faults planted through each app's API as a hand in its UI would make them
   were each reported and put back. A login changed in Lidarr and an indexer
   made in Prowlarr's UI were noted and left alone.
 - An indexer dropped from the file was removed from Prowlarr and every
-  \*arr. The converge follows Prowlarr's sync to its end, which took 2
-  minutes 45 seconds for three indexers and four \*arrs.
+  \*arr.
 - Radarr searched Night of the Living Dead, 1968, through the Internet
   Archive and grabbed a 1080p release, which qBittorrent held in `movies`.
 - `downloads.sh --expected` refused twelve faults planted in the file, each
@@ -2029,13 +2293,14 @@ The same holder, with Profilarr and Bazarr.
   Downloads and Uindex were refused.
 - An \*arr refused a declared indexer whose feed gave nothing in its
   categories, "Query successful, but no results in the configured
-  categories". The check reports such a refusal in its OK line.
+  categories".
 - Profilarr v1.1.5 cloned Dictionarry's database and checked out `stable`.
   In 8 seconds it gave Radarr 152 custom formats and the three profiles,
   which score Banned Groups at -999999.
 - Bazarr 1.6.2 took the login, Sonarr and Radarr, an English profile and
   five providers from one converge.
-- qBittorrent 5.3.1 kept the 19 excluded names as set.
+- qBittorrent 5.3.1 kept the 19 excluded names as set, as 5.3.2 did on
+  2026-12-25.
 - Faults planted were each reported by `--check` and put back by the
   converge, and `--expected` refused twelve faults planted in the file and
   `.env`.
@@ -2046,6 +2311,98 @@ Not run: the indexers through Mullvad's addresses, Decluttarr acting on a
 download, a torrent whose excluded file qBittorrent skipped, a subtitle
 Bazarr fetched and Profilarr's daily sync firing on its own (docs/gaps.md,
 item 49).
+
+### With what lies outside not answering (2026-12-25)
+
+`downloads.sh` against Prowlarr 3.2.1, Sonarr, Radarr, Lidarr, Bookshelf,
+qBittorrent, SABnzbd, FlareSolverr, Profilarr, Bazarr, qui, slskd and Seerr
+at their pins, and Jellyfin in one run, in one network namespace with no way
+out. What lies outside was stood in for over TLS under a test authority: the
+five indexers' sites, Prowlarr's definitions, the page its FlareSolverr proxy
+is tested by, Dictionarry's database, a Newznab site, a news server and
+Soulseek's server, each answering or failing as told.
+
+- The script as it was before exited 1 with two sites on Cloudflare's page,
+  the first time and the next, as did `--check`, and lacked both indexers.
+  With one indexer's feed on 429 it exited 1 and said nothing of what any
+  \*arr holds. With a site that hung, `--check` took 93 seconds and said that
+  Prowlarr did not answer. With Prowlarr's definitions on a 503 it exited 0
+  and said nothing.
+- From nothing, with all of it answering, the converge took 2 minutes 24
+  seconds and exited 0, with every indexer in every \*arr. The next set
+  nothing, and `--check` passed 80 checks in 5.5 seconds, then 83 with
+  Jellyfin and its key.
+- From nothing, with none of it answering, the converge exited 3. It named
+  Prowlarr's definitions of Nyaa, The Pirate Bay and LimeTorrents,
+  Profilarr's database and Seerr's two servers, which wait for its profiles.
+  Knaben and the Internet Archive, whose definitions Prowlarr holds without
+  fetching any, were in place and switched on, as was all that asks nothing
+  outside. `--check` failed for those six alone.
+- With all of it answering after that, the next converge exited 0, the one
+  after it set nothing and `--check` passed the same 80 checks.
+- Seerr answered with the profiles it had read in an \*arr up to an hour
+  before. With one renamed and named back, the script as it was failed on
+  that answer, and this one passed.
+- With sites that hung, that showed Cloudflare's page or its challenge and
+  that answered 503, 429, nothing or garbage, in several mixes, the converge
+  exited 0 with every indexer switched on in Prowlarr and every \*arr. It
+  named each it asked and why, and `--check` exited 0 in 2 to 3 seconds. With
+  every site on 503 from the start it took 38 seconds and pointed at the
+  tunnel.
+- Four sites held back were brought back and nothing was run. Prowlarr's hold
+  ended within a minute, and by their own RSS syncs Bookshelf and Lidarr had
+  asked all four after 8 minutes, Sonarr after 9 and Radarr after 23.
+- An early version of the script made three indexers together. Radarr's copy
+  of The Pirate Bay then held LimeTorrents' address and categories, and
+  Prowlarr's log named nothing. Copies mixed up, deleted by hand or never
+  taken failed `--check`, and the converge put each right past the \*arr's
+  own test.
+- A search through Prowlarr's feed of LimeTorrents, in Radarr's categories
+  and in Lidarr's, gave the stand-in's film and album, which its latest list
+  files under Other.
+- Prowlarr's definitions on a 503, or their site dropping every packet: with
+  each definition held, a note and an exit of 0, after 4 and 65 seconds. With
+  none held and the packets dropped, 3 after 6 minutes 33 seconds.
+- A Newznab site on 503 left its indexer switched off and exited 3, and one
+  that refused the key exited 1. With the right key it exited 0.
+- SABnzbd's news server full, closed, dropping packets, mute or answering
+  garbage was a note. A refused login, an untrusted certificate, another
+  host's certificate and no TLS each exited 1.
+- Soulseek's server silent or out of reach was a note, and slskd went on
+  asking it. An account it refused or signed in elsewhere failed, and slskd
+  had stopped asking.
+
+`../tests/media-downloads.sh` repeats most of these against stand-ins that
+answer as the real programs did. The script as it was before fails all but
+six of its cases.
+
+Not run: on the VM, through gluetun's tunnel or against any real site from
+Mullvad's addresses.
+
+### Profilarr's worker (2026-12-25)
+
+Profilarr v1.1.5 at its pin, with the stack's four capabilities, no network
+and Dictionarry's `stable` branch as its database, asked from inside its
+container.
+
+- With the image's own sync worker, one connection that sent nothing made
+  `GET /`, `HEAD /` and `GET /api/auth/setup` each time out after 8 seconds
+  and the stack's health check fail. All of them passed once it had closed.
+- With the stack's `GUNICORN_CMD_ARGS` and 20 such connections held open,
+  each was answered within 0.02 seconds, with `Connection: close`, and the
+  health check passed.
+- 564 requests were sent one at a time, then by eight clients of which one
+  wrote, then by four that wrote. The sync worker and the one thread
+  answered them all. Four threads failed 2 of the 423 beside one writer and
+  8 of the 72 from four, with "Job identifier (1) conflicts with an existing
+  job" and with a custom format read or saved while another request rewrote
+  it. The scheduler then held 45 of the 46 tasks.
+- Nine files were reverted by nine requests at once, as the interface sends
+  them. The sync worker took 55 seconds over them. The one thread had
+  answered eight when the test's 60 seconds ran out, and failed none. Four
+  threads failed two, refused by git's index lock.
+
+Not run: on the VM, through Traefik or from a browser.
 
 ### The seeding check (2026-10-22)
 
@@ -2066,45 +2423,51 @@ from their tags, with stand-ins for Prowlarr.
 
 Not run: a private tracker, or a download through the tunnel.
 
-### Working hours and the queue (2026-12-21)
+### Working hours and the queue (2026-12-25)
 
-Against qBittorrent 5.3.1 on libtorrent 2.1.3, the pinned image, under
-Podman: one container seeding a 64 MiB public torrent, one with the
-estate's settings and one more peer. Prowlarr and autobrr were stand-ins
-serving their APIs from a file. The scripts ran from a copy of this
-directory with the fixture's `.env` and `TZ` at Australia/Sydney, on a
-Monday.
+Against qBittorrent 5.3.2 on libtorrent 2.1.3, the pinned image, under
+Podman 4.9.3: one container as its unit runs it, with the estate's settings,
+and two peers on 5.3.1, one of them seeding a 64 MiB public torrent. The
+scripts ran from a copy of this directory with the fixture's `.env` and `TZ`
+at Australia/Sydney, on a Friday. Prowlarr and autobrr were stand-ins serving
+their APIs from a file, so `downloads.sh --check` is judged here by
+qBittorrent's lines alone.
 
 - `downloads.sh` set the hours and the limits, and qBittorrent took its
   alternative limits at once. `--check` passed. Switched off by hand, they
   were noted, and the converge switched them back on.
 - With the hours moved to begin a minute on, the converge set the limits
-  off, and the scheduler switched them on 13 seconds after the hours began.
-- In Europe/London at 00:24 on a Monday and in Pago Pago at 13:25 on a
-  Sunday, the converge left the limits off and `--check` passed.
+  off, and the scheduler had them on within 3 seconds of the hours'
+  beginning.
+- Started at 17:10 on that Friday in Asia/Tokyo, qBittorrent had the limits
+  on. At 21:12 on the Thursday in Pago Pago and at 19:14 on the Friday in
+  Sydney it had them off. The converge left each as it was and `--check`
+  passed.
 - An empty `QBITTORRENT_WORK_DOWN_LIMIT` was set as no limit, with the
   upload's kept.
 - `downloads.sh --expected` refused unquoted times, a `from` after its
   `to`, an unknown day, a list of days, an unknown key, a limit of 2.5 and
   one of 2097152.
 - Within the hours, the estate's container fetched the torrent at about
-  2.5 MB/s, its limit being 2,560,000 bytes a second. It showed `queuedUP`
-  1.5 seconds after it completed and `stoppedUP` 1.4 seconds later, having
-  uploaded nothing. The third peer, with the seeder stopped, stayed at 0%
-  for 30 seconds.
+  2.6 MB/s, its limit being 2,560,000 bytes a second. It showed `queuedUP`
+  as it completed and `stoppedUP` 1.5 seconds later, having uploaded
+  nothing. The third peer, with the seeder stopped, stayed at 0% for 30
+  seconds.
 - With the share limit off, the queue alone held the torrent at `queuedUP`
-  and the third peer at 0% for 30 seconds. Given three places for seeds,
-  it seeded at once, and `--check` failed the preferences. The converge
-  paused it within two seconds, and the share limit stopped it 11 seconds
-  after the converge.
-- Force-started, it seeded, and `--check` failed it.
-- Against a Prowlarr with an enabled private indexer and a Seed Ratio on a
-  public and a semi-private one, and an autobrr with a Ratio limit on one
-  action and two actions for the private tracker, `--check` failed all
-  four. With `seeding: true`, it failed the private indexer's missing Seed
-  Ratio, the public one's ratio and the private tracker's qBittorrent
-  action, and noted the semi-private one and the action outside
-  qBittorrent. The converge then gave the queue its three places back.
+  and the third peer at 0% for 30 seconds. Given three places for seeds, it
+  went to `stalledUP`, seeding with no peer asking, within about a second,
+  and `--check` failed the preferences. The converge paused it within about a
+  second, and the share limit stopped it 10 seconds after the converge.
+- Force-started, or with a ratio limit of its own, it failed `--check`.
+
+On 2026-12-21, at 5.3.1 and not repeated since: against a Prowlarr with an
+enabled private indexer and a Seed Ratio on a public and a semi-private one,
+and an autobrr with a Ratio limit on one action and two actions for the
+private tracker, `--check` failed all four. With `seeding: true`, it failed
+the private indexer's missing Seed Ratio, the public one's ratio and the
+private tracker's qBittorrent action, and noted the semi-private one and the
+action outside qBittorrent. The converge then gave the queue its three
+places back.
 
 Not run: a whole working day, Sonarr importing a queued torrent, the VM's
 own line or a private tracker.

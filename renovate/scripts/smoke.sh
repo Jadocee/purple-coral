@@ -19,22 +19,14 @@ source "${ROOT}/scripts/lib.sh"
 require_root
 load_env "${ROOT}/.env"
 cd "${ROOT}" || exit 1
-# Every request below means to arrive directly: a proxy in the caller's
-# environment (the Pi's Squid, say, set for apt) would answer in their
-# place, and Renovate's container uses none.
-unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY all_proxy ALL_PROXY
+# shellcheck source=../tools/smoke-lib.sh
+source "${STACK_TOOLS}/smoke-lib.sh"
 
 # 1.1.1.1 answers HTTPS and DNS to anyone, which makes it the control for
 # HTTPS and the canary for every other port. GitHub's API is what Renovate
 # asks first. Overridable only to test this script against stand-ins.
 INTERNET="${SMOKE_INTERNET:-1.1.1.1}"
 GITHUB_API="${SMOKE_GITHUB_API:-https://api.github.com}"
-
-fail=0
-pass() { printf 'OK    %s\n' "$1"; }
-bad()  { printf 'FAIL  %s\n' "$1"; fail=1; }
-note() { printf 'note  %s\n' "$1"; }
-host_connect() { timeout 6 bash -c 'exec 3<>"/dev/tcp/$1/$2"' _ "$1" "$2" 2>/dev/null; echo $?; }
 
 # --- Podman ------------------------------------------------------------------
 # Renovate's Podman is the account renovate's, in a session that lingers so
@@ -81,11 +73,7 @@ elif (( podman_up )); then
 fi
 
 # --- the VM's firewall ----------------------------------------------------------
-if ./scripts/firewall.sh --check >/dev/null 2>&1; then
-  pass "table inet renovate is loaded as .env renders it, and loads at boot"
-else
-  bad "table inet renovate differs from what .env renders, or does not load at boot: make firewall-check says how"
-fi
+firewall_loaded "the account is refused nothing at home"
 
 # What Renovate's container reaches through pasta, whose every connection is
 # the account's own, as the output chain allows it: the resolvers' 53, then
@@ -124,19 +112,7 @@ if (( podman_ok )); then
 fi
 
 # --- Proxmox's firewall around the VM ------------------------------------------
-# Nothing on this VM filters what the host itself sends, so from here only
-# Proxmox's file refuses the Pi's 80, which Traefik answers, while its 443
-# stays open: the other VMs' canary and control (docs/01-proxmox.md, section
-# 5).
-if [[ "$(host_connect "${PI_LAN_IP}" 443)" == 0 ]]; then
-  if [[ "$(host_connect "${PI_LAN_IP}" 80)" == 0 ]]; then
-    bad "this VM reached the Pi's 80, which Proxmox's firewall refuses it: make proxmox-firewall, then write the file (docs/01-proxmox.md, section 5)"
-  else
-    pass "Proxmox's firewall refuses this VM the Pi's 80 and passes its 443"
-  fi
-else
-  bad "this VM cannot reach the Pi's 443, the control for Proxmox's firewall, so the canary was NOT checked"
-fi
+proxmox_confines "${VM_RENOVATE_HOST}" 5
 
 # --- the token -------------------------------------------------------------------
 # GitHub is asked as Renovate would ask it: the token in a header on curl's
@@ -304,27 +280,9 @@ print("OK status.sh, as renovate-status, says the last run %s and %d proposals a
 fi
 
 # --- the operating system, the packages and the resources -----------------------
-tools="$(cd "${ROOT}/.." && pwd)/tools"
-# Each prints OK, FAIL and note lines. A line of no kind, or none at all, is
-# a check that did not finish, as on every VM.
-for check in host-baseline.sh host-packages.sh host-health.sh; do
-  if [[ ! -x "${tools}/${check}" ]]; then
-    bad "tools/${check} is not checked out beside this directory, so it was NOT checked: git -C ${ROOT}/.. sparse-checkout add tools"
-    continue
-  fi
-  checked=0
-  while IFS= read -r line; do
-    checked=1
-    case "${line}" in
-      "OK    "*) pass "${line#OK    }" ;;
-      "FAIL  "*) bad "${line#FAIL  }" ;;
-      "note  "*) note "${line#note  }" ;;
-      *) bad "tools/${check} --check: ${line}" ;;
-    esac
-  done < <("${tools}/${check}" "${ROOT}" --check 2>&1)
-  (( checked )) || bad "tools/${check} --check printed nothing, so it was NOT checked"
-done
+host_checks host-baseline.sh host-packages.sh host-health.sh
 
+# shellcheck disable=SC2154  # set by ../tools/smoke-lib.sh
 if (( fail )); then
   echo "Smoke test FAILED."
   exit 1

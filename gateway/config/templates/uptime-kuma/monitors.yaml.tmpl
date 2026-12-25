@@ -6,7 +6,8 @@
 # Every Traefik router appears under a monitor's routers, or under unmonitored
 # with its reason. make validate fails a router in neither, a router named here
 # that does not exist, and a route monitor whose address is not where Traefik
-# forwards: a route added without its monitor is one nobody hears fail.
+# forwards or whose path is not the one its health check there asks: a route
+# added without its monitor is one nobody hears fail.
 #
 # A route monitor asks the backend, not the route. From the Pi every route
 # answers 403, because its own connections arrive from a bridge address that
@@ -26,8 +27,13 @@
 # group, monitors and refusals sit in blocks render.sh keeps only while the
 # address they ask is set, so a Pi with no VM watches none, and a VM set later
 # is watched from the next make reload.
+#
+# Each check is a row in Kuma's database on the card, so a service and its
+# group are asked every two minutes, and a service that fails twice more, a
+# minute apart: one that stops is reported in some four minutes at most. The
+# DNS the house resolves by, and AdGuard with it, is asked each minute.
 defaults:
-  interval: 60
+  interval: 120
   retryInterval: 60
   maxretries: 2
   timeout: 30
@@ -72,6 +78,7 @@ unmonitored:
   adguard-theme: AdGuard's two stylesheets, which fall back to AdGuard itself whenever the theme does not answer, so its outage costs only the look. make smoke checks the theme is current
   # block requires: VM_MEDIA_HOST
   homarr-refused: Traefik answers it itself, 418 from noop@internal, with nothing behind it to watch
+  jellyfin-refused: Traefik answers it itself, 418 from noop@internal, with nothing behind it to watch
   aurral-refused: Traefik answers it itself, 418 from noop@internal, with nothing behind it to watch
   audiobookshelf-refused: Traefik answers it itself, 418 from noop@internal, with nothing behind it to watch
   dispatcharr-refused: Traefik answers it itself, 418 from noop@internal, with nothing behind it to watch
@@ -86,6 +93,7 @@ unmonitored:
   nametag-refused: Traefik answers it itself, 418 from noop@internal, with nothing behind it to watch
   opennutrition-refused: Traefik answers it itself, 418 from noop@internal, with nothing behind it to watch
   bills-refused: Traefik answers it itself, 418 from noop@internal, with nothing behind it to watch
+  dawarich-refused: Traefik answers it itself, 418 from noop@internal, with nothing behind it to watch
   # end block
 
 # The status page the admin dashboard's Uptime Kuma tile reads its tally from:
@@ -131,6 +139,7 @@ monitors:
     name: AdGuard Home
     group: gateway
     url: http://adguardhome:3000/login.html
+    interval: 60
     routers: [adguard]
   dns-rewrite:
     name: DNS, the private zone
@@ -139,6 +148,7 @@ monitors:
     hostname: auth.${DOMAIN}
     server: ${PI_LAN_IP}
     expect: ${PI_LAN_IP}
+    interval: 60
   # A public name through AdGuard and Unbound, which Unbound's cache answers
   # for up to an hour after recursion stops: AdGuard's upstream, not the WAN.
   dns-recursion:
@@ -147,6 +157,7 @@ monitors:
     type: dns
     hostname: example.com
     server: ${PI_LAN_IP}
+    interval: 60
   # Recursion now, by a name no cache holds, asked of Unbound every five
   # minutes by gateway-recursion.timer (scripts/recursion.sh), whose success
   # alone reports here. Three runs silent, past a blip, is down. In this
@@ -191,7 +202,7 @@ monitors:
     name: ntfy
     group: gateway
     url: http://ntfy:8080/v1/health
-    routers: [ntfy]
+    routers: [ntfy, ntfy-token]
   # The page a guest's route shows while the guest does not answer, which
   # also asks the Pi to wake the Proxmox host (docs/08-proxmox.md §14), at the
   # address Traefik's waker service dials. Its one route is the host's
@@ -210,8 +221,8 @@ monitors:
     name: Proxmox VE
     group: proxmox
     url: https://${PROXMOX_HOST}:8006/
-    # Proxmox serves its own self-signed certificate, as Traefik's insecure
-    # transport to it already accepts.
+    # The host signs its certificate itself. Traefik holds it to the host's CA,
+    # and this, which sends no credential, takes any.
     ignore_tls: true
     routers: [pve]
 
@@ -248,7 +259,7 @@ monitors:
     name: Seerr
     group: media
     profile: requests
-    url: http://${VM_MEDIA_HOST}:5055/api/v1/status
+    url: http://${VM_MEDIA_HOST}:5055/api/v1/settings/public
     routers: [seerr]
   homarr:
     name: Homarr
@@ -457,6 +468,18 @@ monitors:
     profile: bills
     url: http://${VM_PERSONAL_HOST}:8787/health
     routers: [bills]
+  dawarich:
+    name: Dawarich
+    group: personal
+    profile: places
+    url: http://${VM_PERSONAL_HOST}:8888/api/v1/ready
+    # Dawarich answers to one name, any other getting 403, and sends whoever
+    # did not come by HTTPS there. Traefik's health check says the same two
+    # (personal.yaml).
+    headers:
+      Host: places.${DOMAIN}
+      X-Forwarded-Proto: https
+    routers: [dawarich, dawarich-key, dawarich-api]
 
   # end block
   # The Renovate VM serves nothing, so its SSH is what is asked: it answers
@@ -483,7 +506,7 @@ monitors:
   dmz-api:
     name: DMZ API
     group: dmz
-    url: http://${DMZ_API_HOST}:8080/
+    url: http://${DMZ_API_HOST}:8080/healthz
     routers: [dmz-api]
   # end block
 

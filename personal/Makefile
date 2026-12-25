@@ -3,10 +3,10 @@ SHELL := /bin/bash
 # estate's one tool for them, which asks for sudo itself (../tools/stack.sh).
 STACK := ../tools/stack.sh .
 
-.PHONY: help setup env-import purge reinstall packages reload validate up down restart pull update logs ps smoke storage \
+.PHONY: help setup env-import purge reinstall packages reload validate up down restart pull build update logs ps smoke storage \
         backup backup-push backup-verify drill restore firewall firewall-check proxmox-firewall \
         check-tags household household-check settle mirror feeds rent bills bills-calendar inbox \
-        inbox-google circle nutrition
+        inbox-google circle nutrition places
 
 help:
 	@grep -E '^[a-z-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2}'
@@ -26,8 +26,10 @@ reload: ## Apply a changed .env: secrets, host, firewall, containers, timers
 validate: ## Pre-flight checks: .env, rendering, firewall, the stacks, invariants
 	@./scripts/validate.sh
 
+# Setup's stack step, which is where all that comes before the units and after
+# them is said.
 up: validate ## Start everything COMPOSE_PROFILES enables, stop what it no longer does, restart what changed
-	$(STACK) up
+	@./scripts/setup.sh --only stack
 
 down: ## Stop the stack, keeping all state
 	$(STACK) down
@@ -42,8 +44,8 @@ pull: ## Pull the pinned images
 build: ## Pull the images made here, Wallos's and the household job's when jobs is on, from the estate's registry, or build them
 	@sudo ../tools/images.sh .
 
-update: validate pull build ## Pull and build, then recreate whatever changed
-	$(STACK) up
+update: up ## Pull and build what the checkout now pins, recreate whatever changed, then remove the images it replaced
+	$(STACK) prune
 
 logs: ## Follow every container's logs in the journal
 	@$(STACK) logs
@@ -62,7 +64,7 @@ storage: ## Partition a blank data disk, or take one labelled podman, and mount 
 backup: ## Back up CONFIG_ROOT now
 	@sudo ./scripts/backup.sh
 
-backup-push: ## Copy the newest backup off the VM, encrypted (needs BACKUP_OFFBOX_REMOTE)
+backup-push: ## Copy each new backup off the VM, encrypted (needs BACKUP_OFFBOX_REMOTE)
 	@sudo ./scripts/backup-push.sh
 
 backup-verify: ## Read the newest off-box copy back and check it is what left
@@ -156,6 +158,13 @@ circle: ## Turn Nametag on and reload, its sign-in secret derived from SSO_SEED 
 # OFF=1 removes its containers and keeps its data.
 nutrition: ## Turn openNutrition on and reload, which loads its food data (OFF=1 turns it off)
 	@./scripts/nutrition.sh $(if $(filter 1,$(OFF)),--off)
+
+# Dawarich needs nothing from you, as Nametag does. It has no administrator
+# until ADMIN names one, by the address that person signs in with, and one can
+# open the other's key, and so all their phone has recorded. ADMIN=none takes
+# it back. OFF=1 removes its containers and keeps its data.
+places: ## Turn Dawarich on and reload, its sign-in secret derived from SSO_SEED (OFF=1 turns it off, ADMIN=address names its administrator)
+	@./scripts/places.sh $(if $(filter 1,$(OFF)),--off,$(if $(ADMIN),--admin "$(ADMIN)"))
 
 # Inbox Zero's Pub/Sub topic, subscription and the relay's service account,
 # made with gcloud in the household's Google project. Run where gcloud is

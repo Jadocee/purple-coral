@@ -166,9 +166,10 @@ services:
     <<: *hardening
     image: docker.io/library/postgres:19.0-alpine@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8
     container_name: personal-inbox-zero-db
-    # start.sh first: it refuses an empty cluster beside an older major's
-    # and sizes the server to the VM, then runs the image's entrypoint
-    # (config/static/postgres/start.sh, tools/estate.py postgres).
+    # start.sh first: it refuses an empty cluster beside an older major's,
+    # sets aside one that was never finished and sizes the server to the VM,
+    # then runs the image's entrypoint (config/static/postgres/start.sh,
+    # tools/estate.py postgres).
     entrypoint: ["/bin/sh", "/estate/start.sh"]
     command: ["postgres"]
     profiles: [inbox]
@@ -193,8 +194,10 @@ services:
     networks:
       inbox:
         ipv4_address: 172.29.7.10
+    # Over TCP, which the image's temporary server during initdb never
+    # listens on, so only the real server passes.
     healthcheck:
-      test: ["CMD", "pg_isready", "-U", "inboxzero", "-d", "inboxzero"]
+      test: ["CMD", "pg_isready", "-q", "-h", "127.0.0.1", "-U", "inboxzero", "-d", "inboxzero"]
       interval: 120s
       start_interval: 5s
       timeout: 10s
@@ -225,7 +228,7 @@ services:
       inbox:
         ipv4_address: 172.29.7.11
     healthcheck:
-      test: ["CMD-SHELL", "valkey-cli ping | grep -qx PONG"]
+      test: ["CMD-SHELL", "timeout 8 valkey-cli ping | grep -qx PONG"]
       interval: 120s
       start_interval: 5s
       timeout: 10s

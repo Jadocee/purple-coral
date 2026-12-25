@@ -3,3 +3,4 @@
 *.tmp
 *.rendering
 *.seeding
+/.setup-left

@@ -9,20 +9,24 @@
 #   ./scripts/setup.sh --only STEP     run one step
 #   ./scripts/setup.sh --dry-run       print what would run
 #   ./scripts/setup.sh --reload        apply a changed .env to the running stack
+#
+# Exits 0 with every step done, 1 where a step stopped the run, 2 for an
+# option or a step it does not know, and 3 where it went on past the stack
+# step, or one of the late steps below, which its last lines name with what
+# tries each again (../tools/setup-vm.sh).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "${ROOT}"
 # shellcheck source=scripts/lib.sh
 source "${ROOT}/scripts/lib.sh"
-# shellcheck source=../tools/progress.sh
-source "${ROOT}/../tools/progress.sh" ||
-  { echo "tools/ is not checked out beside this directory: git -C ${ROOT}/.. sparse-checkout add tools" >&2; exit 1; }
+# shellcheck source=../tools/setup-vm.sh
+source "${STACK_TOOLS}/setup-vm.sh"
 
 # sso comes before plugins: the plugins step fails anything in Jellyfin's
 # plugins directory but the pins, and the sso step is what replaces the SSO
 # plugin's previous version once its pin moves.
-STEPS=(packages preflight env vpn validate storage gpu host firewall seed stack jellyfin firstrun downloads seeding aurral audiobooks sso plugins dashboard transcode ollama schedule)
+STEPS=(packages preflight env vpn validate storage gpu host firewall seed stack jellyfin firstrun downloads seeding aurral audiobooks sso plugins dashboard transcode ollama schedule backup)
 declare -A WHAT=(
   [packages]="Podman and Debian's other packages at their floors (root)"
   [preflight]="the tools, and that .env describes this host"
@@ -45,72 +49,30 @@ declare -A WHAT=(
   [plugins]="Jellyfin's pinned plugins: Intro Skipper, and no other in its plugins directory (root)"
   [dashboard]="Homarr's groups, permissions, boards and integrations from config/static/homarr/dashboard.yaml, with the homarr profile on (root)"
   [transcode]="prove the NVIDIA card inside Jellyfin, then set Jellyfin to transcode on it (root)"
-  [ollama]="with the ollama profile on, pull the pinned model for Inbox Zero, make inbox-zero of it and prove it answers on the card (root)"
+  [ollama]="with the ollama profile on, pull the pinned model for Inbox Zero, 2.5 GB, make inbox-zero of it and prove it answers on the card (root)"
   [schedule]="the heal, backup, drill and smoke timers, and the off-box push once configured (root)"
+  [backup]="the first archive, which make smoke and its daily timer look for (root)"
 )
 RELOAD_STEPS=(packages env vpn validate storage gpu host firewall seed stack jellyfin firstrun downloads seeding aurral audiobooks sso plugins dashboard transcode ollama schedule)
-
-mode=all from="" only="" dry=false
-while (( $# )); do
-  case "$1" in
-    --list) for s in "${STEPS[@]}"; do printf '  %-10s %s\n' "${s}" "${WHAT[${s}]}"; done; exit 0 ;;
-    --from) from="${2:?--from needs a step}"; shift ;;
-    --only) only="${2:?--only needs a step}"; shift ;;
-    --dry-run) dry=true ;;
-    --reload) mode=reload ;;
-    *) echo "unknown option: $1 (see --list)" >&2; exit 2 ;;
-  esac
-  shift
-done
-
-if [[ $EUID -eq 0 ]]; then
-  echo "Run this as the operator, not with sudo: .env must stay yours, and the" >&2
-  echo "steps that need root ask for it themselves." >&2
-  exit 1
-fi
-
-as_root() { sudo "$@"; }
+# The stack serves without each of these, and most rest on something outside
+# the VM: Authentik, GitHub, a Usenet indexer, a registry. jellyfin is one as
+# well: a run that stopped there would leave its wizard as open, and cost the
+# timers too. Most of the others read the key it makes, so its line takes each
+# again.
+LATE=(jellyfin firstrun downloads seeding aurral audiobooks sso plugins dashboard transcode ollama backup)
+AGAIN[jellyfin]="./scripts/setup.sh --from jellyfin   # most steps after it read the key it makes"
+# While firstrun's keys are missing, downloads and dashboard pass without what
+# reads them. With -k, make runs dashboard though downloads ends with 3.
+AGAIN[firstrun]="make -k firstrun downloads dashboard   # the last two read the keys it makes"
 
 # --- steps ------------------------------------------------------------------
 # First: every later step runs something this installs. A changed pin moves
 # at the next make reload (../tools/host-packages.txt).
-step_packages() {
-  local tool
-  tool="$(cd "${ROOT}/.." && pwd)/tools/host-packages.sh"
-  if [[ ! -x "${tool}" ]]; then
-    echo "tools/ is not checked out beside this directory: git -C ${ROOT}/.. sparse-checkout add tools" >&2
-    return 1
-  fi
-  as_root "${tool}" "${ROOT}"
-}
+step_packages() { as_root "${STACK_TOOLS}/host-packages.sh" "${ROOT}"; }
 
 step_preflight() {
-  local missing=()
-  for tool in podman nft python3 curl sudo ip; do
-    command -v "${tool}" >/dev/null || missing+=("${tool}")
-  done
-  if (( ${#missing[@]} )); then
-    echo "Missing: ${missing[*]}. The packages step installs them: ./scripts/setup.sh --only packages" >&2
-    return 1
-  fi
-  if [[ ! -f .env ]]; then
-    cp .env.example .env
-    chmod 600 .env
-    echo "Created .env from .env.example. Fill it in, then run this again." >&2
-    return 1
-  fi
-  load_env .env
-  # A file that agrees with itself can still describe another network.
-  # Matched in the shell, not by ip into grep -q: under pipefail, grep leaving
-  # at its first match can cost ip a SIGPIPE, which would refuse a sound host.
-  if [[ "$(ip -4 -o addr show dev "${LAN_IF}" 2>/dev/null)" != *" ${VM_MEDIA_HOST}/"* ]]; then
-    echo "${LAN_IF} does not hold ${VM_MEDIA_HOST} on this host:" >&2
-    ip -4 -br addr >&2
-    echo "Every port binds to VM_MEDIA_HOST and the firewall filters LAN_IF, so both must be this VM's." >&2
-    return 1
-  fi
   [[ -c /dev/net/tun ]] || { echo "/dev/net/tun is missing. gluetun needs it." >&2; return 1; }
-  echo "Preflight passed: $(podman --version), ${LAN_IF} holds ${VM_MEDIA_HOST}."
+  preflight podman nft python3 curl sudo ip
 }
 
 # A secret bound to state an app has already written is never replaced: the
@@ -119,61 +81,6 @@ step_preflight() {
 step_env() {
   load_env .env
   local changed=0
-  gen() {
-    python3 - "$1" <<'GEN'
-import secrets, string, sys
-kind = sys.argv[1]
-alnum = string.ascii_letters + string.digits
-if kind == "hex":
-    print(secrets.token_hex(16))
-elif kind == "hex32":
-    print(secrets.token_hex(32))
-elif kind == "qbt":
-    print("qbt_" + "".join(secrets.choice(alnum) for _ in range(28)))
-elif kind == "tdarr":
-    print("tapi_" + secrets.token_hex(16))
-elif kind == "user":
-    print(secrets.choice(string.ascii_lowercase) +
-          "".join(secrets.choice(string.ascii_lowercase + string.digits) for _ in range(11)))
-else:
-    print("".join(secrets.choice(alnum) for _ in range(int(kind))))
-GEN
-  }
-  put() {
-    local key="$1" value="$2"
-    # In the environment, which /proc shows only to this account and root. As
-    # an argument, every local account could read it while python ran.
-    PUT_VALUE="${value}" python3 - .env "${key}" <<'PUT'
-import os, sys
-path, key = sys.argv[1:]
-value = os.environ["PUT_VALUE"]
-lines = open(path).read().splitlines()
-for i, line in enumerate(lines):
-    if line.startswith(key + "="):
-        lines[i] = f"{key}={value}"
-        break
-else:
-    lines.append(f"{key}={value}")
-open(path, "w").write("\n".join(lines) + "\n")
-PUT
-    # load_env exported the empty value, and the model a later step reads in
-    # this process, validate.sh's, takes its environment over .env, as
-    # Compose did.
-    export "${key}=${value}"
-    changed=1
-  }
-  # Whether an app has left state at the path, asked as root and answered in
-  # words: sudo exits 1 when it cannot authenticate, as test does for a
-  # missing path, so no answer stops the step.
-  state() {
-    local answer
-    answer="$(as_root sh -c "if $1; then echo yes; else echo no; fi" sh "$2")" || true
-    case "${answer}" in
-      yes|no) echo "${answer}" ;;
-      *) echo "sudo failed, so whether $2 holds state is unknown. Nothing was generated over it." >&2
-         return 1 ;;
-    esac
-  }
   # A file below CONFIG_ROOT, as root reads it. An app's account owns all
   # below its folder, so it could put a link or a FIFO there: the file is read
   # as ../tools/nofollow.py reads a container's.
@@ -252,7 +159,7 @@ print(key if re.fullmatch(r"qbt_[A-Za-z0-9]{28}", key) else "")')" || return 1
       put QBITTORRENT_API_KEY "${existing}"
       echo "adopted QBITTORRENT_API_KEY from ${file}"
     else
-      put QBITTORRENT_API_KEY "$(gen qbt)"
+      put QBITTORRENT_API_KEY "qbt_$(gen 28)"
       echo "generated QBITTORRENT_API_KEY"
     fi
   fi
@@ -322,7 +229,7 @@ print(key if re.fullmatch(r"qbt_[A-Za-z0-9]{28}", key) else "")')" || return 1
   [[ -n "${JANITORR_JELLYFIN_USER:-}" ]] || { put JANITORR_JELLYFIN_USER janitorr; echo "set JANITORR_JELLYFIN_USER to janitorr"; }
   [[ -n "${JANITORR_JELLYFIN_PASSWORD:-}" ]] || { put JANITORR_JELLYFIN_PASSWORD "$(gen 32)"; echo "generated JANITORR_JELLYFIN_PASSWORD"; }
   # Seeded into Tdarr's configuration once. A later one is simply a new key.
-  [[ -n "${TDARR_API_KEY:-}" ]] || { put TDARR_API_KEY "$(gen tdarr)"; echo "generated TDARR_API_KEY"; }
+  [[ -n "${TDARR_API_KEY:-}" ]] || { put TDARR_API_KEY "tapi_$(gen hex)"; echo "generated TDARR_API_KEY"; }
   # Tdarr's admin password, seeded as the server first starts, and given by
   # the firstrun step to an admin whose password is still the key.
   [[ -n "${TDARR_ADMIN_PASSWORD:-}" ]] || { put TDARR_ADMIN_PASSWORD "$(gen 24)"; echo "generated TDARR_ADMIN_PASSWORD"; }
@@ -371,10 +278,18 @@ print(m.group(1) if m else "")' "${app}")" || return 1
   [[ -n "${AUDIOBOOKSHELF_ADMIN_USER:-}" ]] || { put AUDIOBOOKSHELF_ADMIN_USER admin; echo "set AUDIOBOOKSHELF_ADMIN_USER to admin"; }
   [[ -n "${AUDIOBOOKSHELF_ADMIN_PASSWORD:-}" ]] || { put AUDIOBOOKSHELF_ADMIN_PASSWORD "$(gen 24)"; echo "generated AUDIOBOOKSHELF_ADMIN_PASSWORD"; }
   [[ -n "${AUDIOBOOKSHELF_SSO_CLIENT_ID:-}" ]] || { put AUDIOBOOKSHELF_SSO_CLIENT_ID audiobookshelf; echo "set AUDIOBOOKSHELF_SSO_CLIENT_ID to audiobookshelf"; }
+  # qui's client ID, for the same reason.
+  [[ -n "${QUI_SSO_CLIENT_ID:-}" ]] || { put QUI_SSO_CLIENT_ID qui; echo "set QUI_SSO_CLIENT_ID to qui"; }
   # Soulseek makes an account at its first login, with whatever password
   # that login gives, and slskd sends it to Soulseek's server unencrypted,
   # so it is one used nowhere else. A new pair is simply a new account.
-  [[ -n "${SLSKD_SOULSEEK_USERNAME:-}" ]] || { put SLSKD_SOULSEEK_USERNAME "$(gen user)"; echo "generated SLSKD_SOULSEEK_USERNAME"; }
+  # A letter, then eleven letters and digits, all in lower case.
+  [[ -n "${SLSKD_SOULSEEK_USERNAME:-}" ]] || {
+    put SLSKD_SOULSEEK_USERNAME "$(python3 -I -c 'import secrets, string
+print(secrets.choice(string.ascii_lowercase) +
+      "".join(secrets.choice(string.ascii_lowercase + string.digits) for _ in range(11)))')"
+    echo "generated SLSKD_SOULSEEK_USERNAME"
+  }
   [[ -n "${SLSKD_SOULSEEK_PASSWORD:-}" ]] || { put SLSKD_SOULSEEK_PASSWORD "$(gen 24)"; echo "generated SLSKD_SOULSEEK_PASSWORD"; }
   # Seerr and Bazarr make their keys as they first start, and the firstrun
   # step adopts each from its settings: one made here would be neither's.
@@ -418,31 +333,15 @@ print(m.group(1) if m else "")' "${app}")" || return 1
   (( changed )) || echo "Every secret is already set."
 }
 
-# The keys Janitorr's configuration needs and .env does not hold yet, one a
-# line: the jellyfin and firstrun steps make them, after the stack step.
-janitorr_waits() {
-  local k
-  profile_on janitorr || return 0
-  for k in JELLYFIN_API_KEY SEERR_API_KEY JELLYSTAT_API_KEY; do
-    [[ "${k}" != SEERR_API_KEY ]] || profile_on requests || continue
-    [[ "${k}" != JELLYSTAT_API_KEY ]] || profile_on stats || continue
-    [[ -n "${!k:-}" ]] || echo "${k}"
-  done
-}
 # mullvad.sh writes .env, and the steps after read this process's
 # environment over it, as validate.sh does.
 step_vpn() { ./scripts/mullvad.sh; load_env .env; }
-# Those keys may still be empty here: the steps after this make them.
+# Janitorr's keys may still be empty here: the steps after this make them.
 step_validate() { FIRSTRUN_AHEAD=1 ./scripts/validate.sh --install; }
 step_storage() { as_root ./scripts/storage.sh; }
 step_gpu() { as_root ./scripts/gpu.sh; }
 step_host() { as_root ./scripts/host-prep.sh; }
-step_firewall() {
-  if [[ "${mode}" == reload ]] && as_root ./scripts/firewall.sh --check; then
-    return 0
-  fi
-  as_root ./scripts/firewall.sh
-}
+step_firewall() { unless_in_force ./scripts/firewall.sh; }
 # The same at a reload: a file that exists is only compared, and one an app
 # has not written yet is seeded, since the stack step then starts the app.
 # A profile turned on since the last run, usenet's SABnzbd among them, needs
@@ -451,28 +350,26 @@ step_seed() { as_root ./scripts/seed.sh; }
 step_stack() {
   # Resumed with --from, no earlier step has read .env into this process.
   load_env .env
-  local stack="${ROOT}/../tools/stack.sh"
-  as_root "${stack}" "${ROOT}" pull
+  local stack="${ROOT}/../tools/stack.sh" rc=0
+  # An image that cannot be had, or a service that does not come up, costs
+  # itself alone (tools/stack.sh): the step does all it can, then exits 3.
+  setup_try as_root "${stack}" "${ROOT}" pull || rc=3
   # The images made here over upstream's (images/): pulled from the estate's
   # registry where CI published them for exactly these files and this
   # .env's DOMAIN, else built here (tools/images.sh). The pull above passes
   # over them. Every time, not once: a tag names the upstream release, not
   # the icons it was built with, and a pull or a build that nothing changed
   # takes seconds.
-  as_root "${ROOT}/../tools/images.sh" "${ROOT}"
-  # Homarr and Aurral offer their onboarding, and Audiobookshelf its root
-  # account, to whoever claims it first on a database without their account,
-  # so each is done before its unit starts it (homarr.sh, aurral.sh,
-  # audiobookshelf.sh).
-  as_root ./scripts/homarr.sh --bootstrap
-  as_root ./scripts/qui-account.sh
-  as_root ./scripts/autobrr-account.sh
-  as_root ./scripts/aurral.sh --onboard
-  as_root ./scripts/audiobookshelf.sh --init
+  setup_try as_root "${ROOT}/../tools/images.sh" "${ROOT}" || rc=3
+  # Before the units start (scripts/lib.sh).
+  local without=()
+  first_accounts setup_try as_root
   # Dispatcharr's Postgres starts only once its directory exists, which this
   # makes, the all-in-one image's database carried into it first
   # (scripts/dispatcharr-db.sh).
-  as_root ./scripts/dispatcharr-db.sh
+  setup_try as_root ./scripts/dispatcharr-db.sh ||
+    without+=(media-dispatcharr-db media-dispatcharr-cache media-dispatcharr media-dispatcharr-celery)
+  (( ${#without[@]} == 0 )) || rc=3
   # The units, rendered from the stacks and .env: those of services
   # COMPOSE_PROFILES no longer enables stopped and removed, the rest started,
   # each restarted whose unit or environment changed, or that started before
@@ -488,10 +385,12 @@ step_stack() {
     profiles="$(tr -d ' ' <<<",${profiles}," | sed 's/,janitorr,/,/g; s/^,//; s/,$//')"
     echo "Janitorr waits for $(paste -sd ' ' <<<"${waits}"), which the jellyfin and firstrun steps make: firstrun starts it."
   fi
-  as_root env COMPOSE_PROFILES="${profiles}" "${stack}" "${ROOT}" up
+  setup_try as_root env COMPOSE_PROFILES="${profiles}" STACK_WITHOUT="${without[*]}" "${stack}" "${ROOT}" up ||
+    { (( $? == 3 )) || return 1; rc=3; }
   # autobrr makes its keys only once it serves, as its account: before
   # seeding and dashboard, which read autobrr with this one.
-  as_root ./scripts/autobrr-account.sh --key
+  [[ " ${without[*]} " == *" media-autobrr "* ]] || setup_try as_root ./scripts/autobrr-account.sh --key || rc=3
+  return "${rc}"
 }
 # Before downloads, which connects Jellyfin to each *arr by the key this
 # makes, and sso, which configures the plugin with it.
@@ -512,38 +411,10 @@ step_dashboard() { as_root ./scripts/homarr.sh; }
 step_transcode() { as_root ./scripts/jellyfin-transcode.sh; }
 step_ollama() { as_root ./scripts/ollama.sh; }
 step_schedule() { as_root ./scripts/schedule.sh; }
+# smoke.sh fails while BACKUP_DEST holds no archive from the last 27 hours,
+# and the timer's first is tonight's. Not a reload step: a running stack has
+# one.
+step_backup() { as_root ./scripts/backup.sh; }
 
 # --- run --------------------------------------------------------------------
-if [[ "${mode}" == reload ]]; then
-  run=("${RELOAD_STEPS[@]}")
-else
-  run=("${STEPS[@]}")
-fi
-# Each name is looked for in a here-string, not piped from printf: grep -q
-# leaving at its first match can cost printf a SIGPIPE, and under pipefail a
-# step that exists would then read as unknown, now and then.
-steps="$(printf '%s\n' "${run[@]}")"
-if [[ -n "${only}" ]]; then
-  grep -qxF -- "${only}" <<<"${steps}" || { echo "No step '${only}' (see --list)." >&2; exit 2; }
-  run=("${only}")
-elif [[ -n "${from}" ]]; then
-  grep -qxF -- "${from}" <<<"${steps}" || { echo "No step '${from}' (see --list)." >&2; exit 2; }
-  while [[ "${run[0]}" != "${from}" ]]; do run=("${run[@]:1}"); done
-fi
-
-step_failed() {
-  progress_fail "stopped at ${s}"
-  echo "Step '${s}' failed. Fix it, then: ./scripts/setup.sh --from ${s}$([[ "${mode}" == reload ]] && echo ' --reload')" >&2
-}
-progress_start "${#run[@]}"
-for s in "${run[@]}"; do
-  progress_step "${s}" "${WHAT[${s}]}"
-  ${dry} && continue
-  # Called bare: as a condition, set -e would be off for the whole step, and
-  # a command failing part-way through it would pass unnoticed.
-  trap step_failed EXIT
-  "step_${s}"
-  trap - EXIT
-done
-progress_end "done"
-[[ -n "${only}" ]] || ${dry} || echo "Next: sudo make smoke proves the result, and its daily timer runs it from now on."
+setup_run "$@"

@@ -100,16 +100,6 @@ services:
       - ALL
     cap_add:
       - NET_BIND_SERVICE
-    labels:
-      traefik.enable: "true"
-      traefik.docker.network: gw_edge
-      traefik.http.routers.adguard.rule: Host(`dns.${DOMAIN}`)
-      traefik.http.routers.adguard.entrypoints: websecure
-      traefik.http.routers.adguard.middlewares: chain-recovery@file
-      traefik.http.routers.adguard.tls.certresolver: letsencrypt
-      traefik.http.routers.adguard.tls.domains[0].main: ${DOMAIN}
-      traefik.http.routers.adguard.tls.domains[0].sans: "*.${DOMAIN}"
-      traefik.http.services.adguard.loadbalancer.server.port: "3000"
 
   # AdGuard's look, config/static/adguard/theme/adguard-theme.css, under the
   # names of AdGuard's own two stylesheets, which scripts/adguard-setup.sh
@@ -118,14 +108,15 @@ services:
   # here, and to AdGuard whenever this lacks one or does not answer
   # (config/templates/traefik/dynamic/adguard.yaml.tmpl). busybox's httpd as
   # nobody, on a read-only root with no capability, from the mounted
-  # directory alone, as security-txt. Its one write, to its tmpfs at each
-  # start, maps .css to text/css.
+  # directory alone, under an init, as security-txt. Its one write, to its
+  # tmpfs at each start, maps .css to text/css.
   adguard-theme:
     image: docker.io/library/busybox:1.38.0-musl@sha256:d08c8fa1bd2ff48a2e28bab531d5076edf66eed42730a526557206210ebe529c
     container_name: gw-adguard-theme
     restart: unless-stopped
     user: "65534:65534"
-    command: ["sh", "-c", "echo '.css:text/css; charset=utf-8' > /tmp/httpd.conf && exec httpd -f -v -p 8080 -h /www -c /tmp/httpd.conf"]
+    init: true
+    command: ["sh", "-c", "echo '.css:text/css; charset=utf-8' > /tmp/httpd.conf && exec httpd -f -p 8080 -h /www -c /tmp/httpd.conf"]
     volumes:
       - type: bind
         source: /var/lib/gateway-adguard-theme
@@ -172,16 +163,18 @@ services:
   # (crypto/x509 root.go L153-L204). An unset STANDBY_ADGUARD_CERT mounts an
   # empty file, so the push fails rather than trusting anything.
   adguardhome-sync:
-    image: ghcr.io/bakito/adguardhome-sync:v0.10.3@sha256:7a4c1d65b513089767adffa44d9f2bc98ebcd33c2d9518510fe21d72b7d1b9ab
+    image: ghcr.io/bakito/adguardhome-sync:v0.10.4@sha256:9d75a47a977f45f19602ceb6a0c739541100d4c9d33b2663f8b0609a84b21d73
     container_name: gw-adguardhome-sync
     profiles: ["standby-sync"]
+    # The image's 1001, with a group of its own for the passwords' files.
+    user: "1001:2588"
     environment:
       ORIGIN_URL: http://adguardhome:3000
       ORIGIN_USERNAME: ${ADGUARD_USER:-}
-      ORIGIN_PASSWORD: ${ADGUARD_PASSWORD:-}
+      ORIGIN_PASSWORD_FILE: /run/secrets/origin_password
       REPLICA1_URL: https://${STANDBY_LAN_IP:-}:3443
       REPLICA1_USERNAME: ${STANDBY_ADGUARD_USER:-}
-      REPLICA1_PASSWORD: ${STANDBY_ADGUARD_PASSWORD:-}
+      REPLICA1_PASSWORD_FILE: /run/secrets/replica1_password
       SSL_CERT_FILE: /etc/standby-adguard/adguard.crt
       SSL_CERT_DIR: /etc/standby-adguard
       API_PORT: "0"
@@ -201,13 +194,21 @@ services:
         read_only: true
         bind:
           create_host_path: false
+      # Both passwords, as files secret-files.sh writes from .env before each
+      # run (docs/secrets.md).
+      - type: bind
+        source: /etc/selfhost-gateway/secrets/sync
+        target: /run/secrets
+        read_only: true
+        bind:
+          create_host_path: false
     networks:
       - dns
     extra_hosts:
       - "adguardhome:172.28.1.10"
-    # At v0.10.3, as at v0.9.6 and up to v0.9.4, the image is scratch: the
+    # At v0.10.4, as at v0.9.6 and up to v0.9.4, the image is scratch: the
     # binary, its CA bundle and zoneinfo alone, as user 1001 (Dockerfile
-    # L43-L61 at v0.10.3), where v0.9.5's carried golang:1.27-alpine's shell,
+    # L43-L61 at v0.10.4), where v0.9.5's carried golang:1.27-alpine's shell,
     # apk and Go's toolchain. It writes nothing and needs no capability, so it runs
     # read-only with none, whichever image it is.
     read_only: true

@@ -18,12 +18,13 @@ make update        # validate, pull, restart what changed
 make smoke
 ```
 
-Nothing is held on purpose today (`HELD` in `scripts/check-tags.sh` is
-empty). A hold there names the newest tag it covers, so it never hides a
-release made after it. One pin is not in a stack file: the smoke test's probe,
-`docker.io/library/alpine:3.25.1`, on the `PROBE=` line of
-`scripts/smoke.sh`, which `make check-tags` reads and reports with the
-rest. Move it there.
+Nothing is held on purpose today. A hold would go in
+`scripts/check-tags.sh`, as the media VM's do there, and name the release
+line its pin stays in: a newer release in the line is reported as any other,
+and one beyond it is shown and not counted. One pin is not in a stack file:
+the smoke test's probe, `docker.io/library/alpine:3.25.1`, on the `PROBE=`
+line of `scripts/smoke.sh`, which `make check-tags` reads and reports with
+the rest. Move it there.
 
 `scripts/check-tags.sh` takes two options. With `--min-age DAYS` a newer
 release counts only once it was published that many days ago, by its
@@ -56,10 +57,11 @@ was made under is set, so a change of password signs every member out, and a
 notification that fails is tried again over two hours, then kept 15 days
 among its failed notifications for a retry.
 
-An image a pin moved away from stays on the data disk, and ConvertX's alone
-is 5.6 GB. Once `make smoke` passes, with the stack up,
+`make update` ends by removing the images earlier pins named, ConvertX's
+alone being 5.6 GB. After a `make reload`, `../tools/stack.sh . prune` does
+the same. For the rest, once `make smoke` passes, with the stack up,
 `../tools/stack.sh . podman image prune -a` removes every image no
-container uses, the replaced ones among them. An image still pinned that it
+container uses. An image still pinned that it
 removes, an optional service's switched off or the smoke test's probe, comes
 back with the next `make reload` or `make update`, which pull and build
 what is enabled, and the probe with the next `make smoke`. Never run it with
@@ -99,9 +101,15 @@ never comes, and that run is the backup. Each archive holds:
   `PUID:PGID`, and names any other's.
 - `.env` encrypted to `BACKUP_AGE_RECIPIENT`, or only its variable names when
   there is none: an archive is a weaker place for the stack's credentials
-  than the VM. With a recipient set and `age` not installed, the backup
-  fails rather than leave `.env` out.
+  than the VM. With a recipient that cannot be used, as `age` is missing or
+  refuses it, the archive is written with the names, and the backup then
+  fails and says why.
 - a `MANIFEST` of checksums over all of it.
+
+A database that cannot be copied costs the archive that one alone. The rest
+is written as `apps-<date>-<time>.incomplete.tar.gz`, whose `LACKS` names what
+is missing, and the backup fails. Such an archive counts as no backup, prunes
+no whole one, is not copied off the VM and is restored only by name.
 
 It writes `BACKUP_DEST/apps-<date>-<time>.tar.gz`, readable by root alone,
 and keeps the newest `BACKUP_KEEP`, the one it has just written always among
@@ -155,14 +163,16 @@ as the gateway's own does for the Pi (`../tools/reinstall.sh`).
 
 1. It validates `.env`, then takes a backup and drills it, and stops before
    it changes anything if either fails. `FROM=<archive>` uses that archive
-   instead, and `NO_BACKUP=1` takes none.
+   instead, and `NO_BACKUP=1` takes none. It refuses an archive that the
+   backup at the install's end would delete, as the oldest of `BACKUP_KEEP`,
+   and says how far to raise that.
 2. It asks you to type `reinstall`, then stops the timers and the stack, and
    removes every `apps-` container and `apps_` volume and network, the
    stack's units, environment files and target, the schedule's units, the
    failure counters and `CONFIG_ROOT`, every app's data with it.
 3. It runs `setup.sh` from the start, so every app starts empty, as on a
    first install. With `RESTORE=1` it then restores the archive over the new
-   install.
+   install. A step that setup went on without does not hold that back.
 
 It keeps `.env`, the backups, the keys in `/etc/selfhost-apps` beside the
 stack's environment, the firewall, the service account with its images and
@@ -188,7 +198,8 @@ naming where it went, when, its size and its checksum: `sudo ls -a` over
 `BACKUP_DEST` shows which archives are off the VM, and the backup's prune
 removes each marker with its archive. An upload that fails stops the run
 there, before any newer archive, and leaves no marker, so the next run
-starts from it again. A run that sends them all, or finds nothing new, then
+starts from it again. A run that finds the backup still running waits up to
+an hour for it. A run that sends them all, or finds nothing new, then
 writes a small probe beside the copies and fails if its key can delete it.
 
 The push is ordered after the backup only while both are queued at once.
@@ -222,9 +233,9 @@ backup, never a log line, as the logs hold addresses, the pages watched and
 the names of files converted. A unit that never started is reported as one,
 with how its start job ended and each unit it needs that is not active, as
 media/docs/05-operations.md, Alerts, describes. An answer from
-`ALERT_URL` other than 2xx counts as not delivered. One failed push alerts at
-once: the gateway's alert waits for a second night, this one does not. The
-next night's push sends what the failed one left.
+`ALERT_URL` other than 2xx counts as not delivered. A failed push is reported
+from its second night in a row: one night is most often a blip in the home's
+upstream, and the next night's push sends what it left.
 
 `apps-health.timer` runs `../tools/host-health.sh` every five minutes. It
 checks each filesystem's space and inodes against `HEALTH_DISK_PCT`, which
@@ -259,7 +270,7 @@ same figures, and fails while the timer is not running.
 | `host-prep.sh` says the account is another UID on this host | An account of that name was made by hand, before this repository made it, and the firewall and the files are kept by `PUID`. `usermod -u` and `groupmod -g` it to `PUID` and `PGID`, as the message says, then run it again |
 | `make validate` says table inet apps decides some walked flows against its model, or cannot read a rule | `config/templates/nftables/apps.nft.tmpl` lets through, or drops, what AGENTS.md section 3 says it must not: each line names the part of the model broken, how many flows break it, and one of them. A rule the walk cannot read, such as a mark or a rate limit, fails by name rather than passing unread |
 | A container run by hand on the VM, or a build, cannot reach a LAN host, the Pi or a published port here | By design: what the account starts outside the declared networks leaves as its own sockets, which the VM's output chain holds to `DNS_SERVERS`' 53 and the web on 80 and 443, nothing at home, and root's Podman runs nothing here (docs/04-security.md). Test the LAN from the VM itself |
-| A route answers 502, then 503 | Its service is not running here: its profile is off in `COMPOSE_PROFILES`, or its container is down (`make ps`, `make logs`) |
+| A route answers 502 or 503 | Its service is not running here: its profile is off in `COMPOSE_PROFILES`, or its container is down (`make ps`, `make logs`) |
 | An optional service is down for good in Uptime Kuma, or one that runs is not watched | The gateway's `APPS_PROFILES` differs from `COMPOSE_PROFILES` here: copy it there and `make reload` on the Pi |
 | SearXNG returns few or no results, or `/stats` shows an engine suspended | A search site refused the home's address or asked for a CAPTCHA, and SearXNG suspended that engine for an hour, a week or fifteen days. Often a SearXNG release has fixed it: `make check-tags`, and move the pin. An engine listed with "SSL error: certificate validation has failed" sent a certificate chain SearXNG does not trust: it trusts the roots Mozilla trusts for TLS and no others (docs/decisions.md), and only the site can mend its chain |
 | SearXNG stops at start with `PermissionError` | `config/static/searxng/settings.yml` is unreadable by 977: `chmod 644` it, as git checks it out |
@@ -289,6 +300,7 @@ same figures, and fails while the timer is not running.
 | `backup.sh` or `make smoke` says the Omada controller has written no backup | **Backup Schedule** is off, or has not run since it was turned on. It writes to `CONFIG_ROOT/omada/data/autobackup` (docs/03-services.md, The Omada controller) |
 | The Omada controller stops at its start after its pin moved, its log saying the upgrade precheck failed | It was not run on the release before long enough to write `CONFIG_ROOT/omada/data/db/upgrade_precheck.json`, or that file counts devices whose firmware the new release drops. Move the pin back, start it, update those devices' firmware from it, then move the pin again. Its data is left as it was |
 | Stopping the Omada controller takes the whole minute | Its own scheduler holds the stop after its database has closed, and Podman kills it at the grace period. Its MongoDB logs its shutdown in `CONFIG_ROOT/omada/logs/mongod.log` first (docs/records.md) |
-| The disk fills | Superseded images (`../tools/stack.sh . podman image prune -a`, under Updating), a day of ConvertX's uploads and results, or `BACKUP_KEEP` archives that have grown. `df -h /`, `../tools/stack.sh . podman system df` and `sudo du -sh CONFIG_ROOT BACKUP_DEST` say which |
+| The disk fills | Superseded images (`../tools/stack.sh . prune`, under Updating), a day of ConvertX's uploads and results, or `BACKUP_KEEP` archives that have grown. `df -h /`, `../tools/stack.sh . podman system df` and `sudo du -sh CONFIG_ROOT BACKUP_DEST` say which |
+| `make up` or the `stack` step says a service is left out, or stays as it is, as its image is not here | The registry refused the image, holds none or did not answer: the lines above say which. Docker Hub limits anonymous pulls by address, and a pull tried again later passes. `make up` tries each again, and builds one made here (docs/registry.md at the root) |
 | Every command that renders the stacks stops with `required variable ... is missing a value` | `.env` lacks a variable a newer stack requires: `make reload` generates the secrets. Anything else, copy from `.env.example` |
 | `sudo nft list tables` names no `inet apps` after firewall work | Something flushed the whole ruleset, and the VM's own table went with it: the hold on what reaches the published ports and on the account's egress. The containers run on, as their rules are in the account's own namespace. `sudo systemctl restart nftables` loads it again. `firewall.sh` never flushes, and its drop-in stops `systemctl restart nftables` doing it |

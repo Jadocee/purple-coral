@@ -14,6 +14,8 @@
 # only when all of these hold, each bounded and none needing the WAN:
 #   - AdGuard answers the *.DOMAIN rewrite on PI_LAN_IP:53, and Unbound its
 #     TTL-0 alive.gw-health behind it, asked with keepalived's probe script,
+#   - NTP has set the clock since the Pi booted, asked with the same script, as
+#     Unbound refuses signed names against a clock that is wrong,
 #   - Traefik answers HTTPS on PI_LAN_IP:443,
 #   - Traefik's CrowdSec plugin and the host bouncer pulled decisions within
 #     the last two minutes,
@@ -38,6 +40,8 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "${ROOT}" || exit 1
 # shellcheck source=scripts/lib.sh
 source "${ROOT}/scripts/lib.sh"
+# shellcheck source=scripts/alert-url.sh
+source "${ROOT}/scripts/alert-url.sh"
 
 require_root
 load_env "${ROOT}/.env"
@@ -67,6 +71,9 @@ elif ! timeout 10 sh "${HEALTH}" adguard "${PI_LAN_IP}" "vrrp-probe.${DOMAIN}" "
 elif ! timeout 10 sh "${HEALTH}" unbound "${PI_LAN_IP}"; then
   reasons+=("Unbound does not answer alive.gw-health behind AdGuard on PI_LAN_IP:53")
 fi
+
+timeout 10 sh "${HEALTH}" clock ||
+  reasons+=("NTP has not set the Pi's clock since it booted, so Unbound may refuse signed names")
 
 # Any status will do: what answers is Traefik, whatever its middlewares make
 # of this host's own address. curl writes 000 when nothing answered, so there
@@ -115,10 +122,10 @@ fi
 # newest heartbeat is read from its database, which the stack pins to SQLite
 # (stacks/observability.yaml). Every check stores a row stamped in UTC as
 # 'YYYY-MM-DD HH:mm:ss.SSS' (uptime-kuma 2.5.13 server/model/monitor.js
-# L459-L461 and L1070, redbean-node 0.3.3 isoDateTimeMillis), and its monitors
-# check every minute, so a newest row five minutes old is a Kuma that stopped
-# checking: wedged, stopped, or with every monitor paused. Kuma writes the
-# volume, so the database is opened as ../tools/nofollow.py opens a
+# L459-L461 and L1070, redbean-node 0.3.3 isoDateTimeMillis), and each monitor
+# checks every minute or two, so a newest row five minutes old is a Kuma that
+# stopped checking: wedged, stopped, or with every monitor paused. Kuma writes
+# the volume, so the database is opened as ../tools/nofollow.py opens a
 # container's file, through no link it could put there.
 KUMA_PY="$(cat <<'PY'
 import sys
@@ -149,11 +156,11 @@ elif (( age > 300 )); then
 fi
 
 # While ALERT_URL is the Pi's own ntfy, every other alert goes through it,
-# Kuma's that it is down among them, so only this ping can say so. Asked at
-# its address on gw_edge, as Kuma asks it, so Traefik's answer above does not
-# stand in for it.
-if [[ "${ALERT_URL:-}" =~ ^https://([^/@]*@)?ntfy\.([^/:@]+)(:443)?/ && "${BASH_REMATCH[2]}" == "${DOMAIN}" ]]; then
-  health="$(curl -s --max-time 10 http://172.28.0.19:8080/v1/health 2>/dev/null)"
+# Kuma's that it is down among them, so only this ping can say so. Asked where
+# this Pi's alerts are posted, so Traefik's answer above does not stand in for
+# it.
+if alert_url_direct; then
+  health="$(curl -s --max-time 10 "http://${OWN_NTFY}/v1/health" 2>/dev/null)"
   [[ "${health}" =~ \"healthy\":true ]] || reasons+=("ntfy, where ALERT_URL sends every alert, does not answer its health check")
 fi
 
@@ -172,7 +179,7 @@ send() {  # send ENDPOINT BODY
 if [[ ${#reasons[@]} -eq 0 ]]; then
   rm -f "${counter}"
   if send "" ""; then
-    echo "OK: AdGuard, Unbound, Traefik, both bouncers and Uptime Kuma answered. HEARTBEAT_URL told"
+    echo "OK: AdGuard, Unbound, Traefik, both bouncers and Uptime Kuma answered, and the clock is set. HEARTBEAT_URL told"
     exit 0
   fi
   echo "healthy, but HEARTBEAT_URL could not be told" >&2

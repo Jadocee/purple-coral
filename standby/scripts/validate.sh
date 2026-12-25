@@ -286,21 +286,22 @@ else
   note "ip_nonlocal_bind and keepalived -t not checked: this is not the standby (${STANDBY_LAN_IP:-STANDBY_LAN_IP} is not assigned here)"
 fi
 
-# The stacks strip a trailing ' # comment' and surrounding quotes from an
-# unquoted value, as Compose did (tools/quadlet.py). load_env deliberately
-# does not, so that secrets survive intact. A value where the two would
-# disagree is rejected rather than silently meaning different things to the
-# validator and to the containers.
-while IFS= read -r line; do
-  [[ "${line}" =~ ^[[:space:]]*(#|$) ]] && continue
-  [[ "${line}" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]] || continue
-  value="${line#*=}"
-  case "${value}" in
-    *' #'*)  bad "${line%%=*} contains ' #': the stacks would truncate it there" ;;
-    '"'*'"') bad "${line%%=*} is double-quoted: the stacks strip the quotes, the scripts do not" ;;
-    "'"*"'") bad "${line%%=*} is single-quoted: the stacks strip the quotes, the scripts do not" ;;
-  esac
-done < .env
+# The stacks read more of .env than load_env does, which keeps a secret whole.
+# A line the two would read differently is refused (../tools/envcheck.py).
+if ! lines="$(STACK_TOOLS="${STACK_TOOLS}" python3 -I -B - .env <<'LINES'
+import os, sys
+sys.path.insert(0, os.environ["STACK_TOOLS"])
+from envcheck import lines
+print("\n".join(lines(sys.argv[1])))
+LINES
+)"; then
+  bad "the check of .env's lines stopped on the error above, so they were NOT checked"
+elif [[ -z "${lines}" ]]; then
+  pass ".env is plain KEY=value throughout, so the stacks and the scripts read the same values"
+else
+  bad ".env has lines the stacks and the scripts read differently: write each as KEY=value, unquoted:"
+  sed 's/^/      /' <<<"${lines}"
+fi
 
 # ---------------------------------------------------------------------------
 # The stacks, as tools/quadlet.py reads compose.yaml, as Compose did, and the
@@ -1058,7 +1059,7 @@ if [[ ! -s "${KA_CONF}" ]]; then
 elif [[ ${ON_TARGET} -ne 1 ]]; then
   note "keepalived.conf NOT tested with keepalived -t: that runs only on the standby itself"
 elif ! command -v keepalived >/dev/null; then
-  note "keepalived.conf NOT tested: keepalived is not installed yet (make failover installs it)"
+  note "keepalived.conf NOT tested: keepalived is not installed yet (make packages installs it)"
 elif [[ ! -f /etc/keepalived/dns-health.sh ]]; then
   note "keepalived.conf NOT tested: keepalived -t needs /etc/keepalived/dns-health.sh (make failover installs it)"
 else
@@ -1076,13 +1077,6 @@ else
     *)   bad "keepalived rejects the rendered keepalived.conf (exit ${ka_rc}):"
          printf '%s\n' "${ka_out}" | sed 's/^/      /' | head -n 20 ;;
   esac
-  # The installed probe is the one keepalived runs. The checkout's is the one
-  # the gateway proves identical to its own.
-  if cmp -s config/static/keepalived/dns-health.sh /etc/keepalived/dns-health.sh; then
-    pass "the installed dns-health.sh is the checkout's"
-  else
-    bad "/etc/keepalived/dns-health.sh differs from the checkout's: run make failover"
-  fi
 fi
 
 NETWORKD="${RENDERED}/network/12-lan.network"
@@ -1224,58 +1218,20 @@ elif [[ -r config/static/unbound/gateway.conf ]]; then
 fi
 
 # ---------------------------------------------------------------------------
-# ALERT_URL usually carries its own credential: an ntfy topic is the password.
-# Over http that is readable by anything on the path, and the alert exists for
-# the moment the Pi 4 is already down. So it is never a name under DOMAIN,
-# such as the Pi's own ntfy: the Pi answers every such name, and its firewall
-# answers this standby on none of its routes, so the alert that the Pi has
-# stopped could never arrive (the gateway's docs/07-standby.md).
+# ALERT_URL and HEARTBEAT_URL speak for this host when the Pi, or the house, is
+# down, so neither's host may be in it (invariant 4). A name under DOMAIN is
+# AdGuard's rewrite to the gateway, whose firewall answers this host on none of
+# its routes, and the gateway and every address on LAN_SUBNET go down with the
+# power and the WAN. home says what is wrong with the host and no more of the
+# URL, as what follows it is the credential.
 # ---------------------------------------------------------------------------
-if [[ -n "${ALERT_URL:-}" ]]; then
-  alert_host="${ALERT_URL#*://}"
-  alert_host="${alert_host%%[/?#]*}"
-  alert_host="${alert_host##*@}"
-  alert_host="${alert_host%%:*}"
-  alert_host="${alert_host,,}"
-  case "${ALERT_URL}" in
-    https://*)
-      if [[ -n "${DOMAIN:-}" && ( "${alert_host}" == "${DOMAIN,,}" || "${alert_host}" == *".${DOMAIN,,}" ) ]]; then
-        bad "ALERT_URL is under DOMAIN, the Pi's to answer, so the standby's alert that the Pi stopped could"
-        printf '      never arrive: give it a topic of its own on a service outside the house, such as ntfy.sh\n'
-      else
-        pass "ALERT_URL is https, outside the house"
-      fi ;;
-    *) bad "ALERT_URL is not https: it usually carries a topic or token, which"
-       printf '      would be sent in clear\n' ;;
-  esac
-else
-  note "ALERT_URL unset: a takeover of DNS_VIP, and a failed smoke test, tell nobody"
-fi
-
-# ---------------------------------------------------------------------------
-# HEARTBEAT_URL is a healthchecks ping URL, and the UUID or ping key in it is
-# the credential: anyone holding it can report this standby healthy.
-# heartbeat.sh adds /fail and /log to it, so it must end at the check itself
-# (healthchecks v4.4 hc/api/urls.py), and hands it to curl's config on stdin
-# inside quotes, where a quote or '#' in the host sends every ping to the
-# server's root instead. An '@' is refused only before the path, where it
-# would make what follows it the host. In the path curl sends it as path.
-#
-# It is the alert that does not depend on the house, so its host must not be in
-# it (invariant 4): a name under DOMAIN is AdGuard's rewrite to the gateway,
-# whose Traefik drops this host, and the gateway and every address on
-# LAN_SUBNET go down with the power and the WAN the check is there to watch.
-# ---------------------------------------------------------------------------
-heartbeat_shape='^https://[^/?#@[:space:]"\]+(/[^/?#[:space:]"\]+)+/?$'
-heartbeat_home=""
-if [[ "${HEARTBEAT_URL:-}" =~ ${heartbeat_shape} ]]; then
-  heartbeat_home="$(HEARTBEAT_URL="${HEARTBEAT_URL}" DOMAIN="${DOMAIN:-}" PI_LAN_IP="${PI_LAN_IP:-}" \
-                    STANDBY_LAN_IP="${STANDBY_LAN_IP:-}" DNS_VIP="${DNS_VIP:-}" LAN_SUBNET="${LAN_SUBNET:-}" \
-                    python3 - 2>/dev/null <<'HOMEPY'
+outside() {  # outside URL  its host is in no way this house's, or home says how
+  home="$(URL="$1" DOMAIN="${DOMAIN:-}" PI_LAN_IP="${PI_LAN_IP:-}" STANDBY_LAN_IP="${STANDBY_LAN_IP:-}" \
+          DNS_VIP="${DNS_VIP:-}" LAN_SUBNET="${LAN_SUBNET:-}" python3 -I - 2>/dev/null <<'HOMEPY'
 import ipaddress, os, urllib.parse
 
 env = os.environ
-host = (urllib.parse.urlsplit(env["HEARTBEAT_URL"]).hostname or "").rstrip(".")
+host = (urllib.parse.urlsplit(env["URL"]).hostname or "").rstrip(".")
 domain = env.get("DOMAIN", "").lower().rstrip(".")
 try:
     addr = ipaddress.ip_address(host)
@@ -1308,8 +1264,38 @@ elif where:
 else:
     print("outside")
 HOMEPY
-)"
+  )"
+  [[ "${home}" == outside ]]
+}
+
+# alert.sh hands ALERT_URL to curl's config inside quotes, where a blank, a
+# quote or a backslash ends in "URL rejected" on the night the alert is needed.
+alert_shape='^https://[^/?#[:space:]"\]+/[^[:space:]"\]+$'
+if [[ -z "${ALERT_URL:-}" ]]; then
+  note "ALERT_URL unset: a takeover of DNS_VIP, and a failed smoke test, tell nobody"
+elif [[ "${ALERT_URL}" != https://* ]]; then
+  bad "ALERT_URL is not https: it usually carries a topic or token, which"
+  printf '      would be sent in clear\n'
+elif [[ ! "${ALERT_URL}" =~ ${alert_shape} ]]; then
+  bad "ALERT_URL is not one curl can send to: it needs a host and a topic (https://ntfy.sh/<topic>),"
+  printf '      and no space, quote or backslash\n'
+elif ! outside "${ALERT_URL}"; then
+  bad "ALERT_URL's host ${home:-could not be read}, so the alert that the Pi stopped could"
+  printf '      never arrive: give it a topic of its own on a service outside the house, such as ntfy.sh\n'
+else
+  pass "ALERT_URL is https, outside the house"
 fi
+
+# ---------------------------------------------------------------------------
+# HEARTBEAT_URL is a healthchecks ping URL, and the UUID or ping key in it is
+# the credential: anyone holding it can report this standby healthy.
+# heartbeat.sh adds /fail and /log to it, so it must end at the check itself
+# (healthchecks v4.4 hc/api/urls.py), and hands it to curl's config on stdin
+# inside quotes, where a quote or '#' in the host sends every ping to the
+# server's root instead. An '@' is refused only before the path, where it
+# would make what follows it the host. In the path curl sends it as path.
+# ---------------------------------------------------------------------------
+heartbeat_shape='^https://[^/?#@[:space:]"\]+(/[^/?#[:space:]"\]+)+/?$'
 # HEALTHCHECKS_API_KEY is read once, by setup's heartbeat step while
 # HEARTBEAT_URL is empty (../tools/healthchecks.py). healthchecks reads a key of
 # 32 characters alone, and its write API refuses a read-only one, hcr_
@@ -1340,8 +1326,8 @@ elif [[ ! "${HEARTBEAT_URL}" =~ ${heartbeat_shape} ]]; then
 elif [[ "${HEARTBEAT_URL%/}" =~ /(fail|start|log|[0-9]+)$ ]]; then
   bad "HEARTBEAT_URL ends in /${BASH_REMATCH[1]}, a healthchecks endpoint: give the check's own URL,"
   printf '      to which heartbeat.sh adds /fail and /log itself\n'
-elif [[ "${heartbeat_home}" != outside ]]; then
-  bad "HEARTBEAT_URL's host ${heartbeat_home:-could not be read}: a check in the house goes"
+elif ! outside "${HEARTBEAT_URL}"; then
+  bad "HEARTBEAT_URL's host ${home:-could not be read}: a check in the house goes"
   printf '      down with the gateway, the power and the WAN it is there to report (invariant 4)\n'
 else
   pass "HEARTBEAT_URL is an https ping URL, which standby-heartbeat.timer pings every five minutes"

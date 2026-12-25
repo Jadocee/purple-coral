@@ -83,8 +83,8 @@ The run of 2026-12-11 passed all 19 steps in 5 minutes 37 seconds, from
   - 18 containers up, none restarted or unhealthy, each within 75% of its PID
     limit
   - AdGuard answering a public name through Unbound, and split horizon
-  - ACME's wildcard for `purplecoral.net`, served on 443 and alone in
-    `acme.json`, and Traefik agreeing X25519MLKEM768
+  - ACME's wildcard for `DOMAIN`, served on 443 and alone in `acme.json`,
+    and Traefik agreeing X25519MLKEM768
   - a ban dropping a forged datagram on the input rule
   - `table inet gateway` at policy drop, loaded at boot by `nftables.service`
   - sudo-rs as sudo, the original not setuid, and SSH's policy
@@ -197,7 +197,8 @@ On the machine of the entry above.
 
 - `build` installed shellcheck-py 0.11.0.1, the pin `.github/workflows/ci.yml`
   gives, and its ShellCheck 0.11.0 ran in the box. The box also held `chattr`
-  and age-keygen 1.4.0, the latter off `PATH`.
+  and age-keygen 1.4.0, which since 2026-12-25 is beside age in
+  `/usr/local/bin`.
 - `check shellcheck estate` ran `tests/shellcheck.sh` over every script and
   `tools/estate.py check`. Its first run failed on two semicolons in the
   Containerfile's new comment, since reworded.
@@ -218,6 +219,10 @@ On the machine of the entry above.
   copy verified.
 - `offbox --off` put the fixture's values back and took the remote, the key and
   the mount away.
+- Run again on 2026-12-25 in a box from the image with that change,
+  `offbox gateway` made its key pair, and the push and `make backup-verify`
+  passed. The copy opened to its archive, and the `env.age` in that to `.env`'s
+  own bytes.
 - Not run: against B2, or a key scoped by prefix as `../docs/backups.md` §3
   gives one.
 
@@ -335,6 +340,60 @@ set.
 - Not run: the step within a whole setup, a token on a real account or a
   host pulling from GHCR.
 
+### The backups' key pair (2026-12-25)
+
+On 2026-12-25 `tests/age-key.sh` ran `make age-key` and the setup's `agekey`
+step as an account of the Pi's on tmux's terminal, in a Debian 13 container,
+with the age and age-keygen 1.4.0 `tests/age.sh` had built: 81 of 81.
+
+- Before the step was added, `tests/validate.sh` with `BACKUP_AGE_RECIPIENT`
+  emptied failed the personal VM's run, naming it, while the gateway's passed
+  with 131 checks OK and never named it.
+- Off a terminal the step said what an empty recipient costs and went on,
+  leaving `.env` as it was. So it did for an X25519 one, saying why
+  `make validate` refuses it. One with a carriage return after it, as Windows
+  ends a line, did not count as set.
+- An X25519 recipient given at the prompt was refused with the reason, as was
+  a private key, which was not shown. A post-quantum one was taken with its
+  label and two line breaks pasted in it, Enter pressed a second later.
+- A pair made: the test read the private half off the screen, as the operator
+  does, and it opened what age encrypted to the recipient then in `.env`. Once
+  off the screen it was in no file, in no process's arguments or environment and
+  nowhere in the scrollback, at 40 columns on a terminal with no alternate
+  screen as well.
+- Given back, a part of it was refused: the second of the two lines it takes in
+  60 columns, and the key without its beginning, which a double click copies
+  where a terminal ends a word at a hyphen. The check before took either.
+- With the script's own names exported by the shell, no command it ran was handed
+  the private half. Before it unset them, the `stty`, `cat` and Python it ran
+  were.
+- Ctrl-C, Ctrl-\, Enter, a closed terminal and an `.env` that could not be
+  written, each with the pair made and not yet given back, left `.env` as it
+  was. Seven characters of the key, or twelve that were not its end, did not
+  pass for it.
+- Four faults planted in the script were each caught: the key's cells not
+  overwritten, the pair put through a file, the recipient written before the
+  key was given back and the terminal's modes not put back.
+
+The same day, in the sandbox's gateway box, isolated, with the same two
+commands:
+
+- `setup.sh --from env`, over an `.env` already there, asked for the recipient,
+  made a pair and went on through `validate`, which passed with no remote set.
+  A whole `make setup` in a new box, whose `env` step skipped that `.env`,
+  asked too, at its sixth step of 25, and went on to `validate`.
+- strace of the script and its children, from that question to the end: two
+  system calls alone wrote the private half, or any eight characters of it,
+  age-keygen's to its pipe and the script's to the terminal. The one file
+  written was `.env`, replaced whole.
+- The box's journal, files and processes held it nowhere afterwards. The same
+  search found a line planted in each.
+- `make backup` wrote `env.age`, which the key read off the screen opened to
+  `.env`'s own bytes, by the two commands docs/01-install.md gives.
+  `schedule.sh` installed the backup's timer and none for a copy out of the
+  house.
+- Not run: any of it on the Pi, or in another terminal than tmux's.
+
 ### The whole install in an isolated box (2026-12-14)
 
 In the sandbox's gateway box, `--isolated --images`, on the machine of the
@@ -390,15 +449,16 @@ They also cover either sudo's removal refused by apt and dpkg, `--undo` and
   original, kept as `sudo.ws`, not setuid (The Pi's install under Podman).
 - Not run: on a VM over SSH.
 
-### SSH on every host (2026-12-07)
+### SSH on every host (2026-12-25)
 
 `tests/ssh.sh` in a Debian 13 container, with OpenSSH from trixie-backports at
 1:10.6p2-1~bpo13+1 through the source and pin `tools/host-packages.sh --sources`
-writes: 123 of 123 checks.
+writes: 124 of 124 checks.
 
-- On a host with no server, the step installed 10.6 with the policy in place
-  before dpkg unpacked it, and the package made the ML-DSA-44 and Ed25519 host
-  keys alone.
+- On a host with no server, another process held dpkg's and apt's locks for
+  eight seconds. The step named it and waited, then installed 10.6 with the
+  policy in place before dpkg unpacked it, and the package made the ML-DSA-44
+  and Ed25519 host keys alone. The baseline as it was before gave up at once.
 - From `ADMIN_SSH_KEYS`, RSA of 2048 bits and unreadable lines were refused.
   ML-DSA-44 with Ed25519, Ed25519, ECDSA and RSA of 3072 bits were added, once
   each, and each logged in.
@@ -492,33 +552,94 @@ sandbox's image under systemd 257 with no network. The script's wait was cut to
 - Not run: a Pi with keepalived and the standby, a real login or SSH session,
   or the router's own reboot.
 
-### The kernel's settings on every host (2026-12-11)
+### The kernel's settings on every host (2026-12-25)
 
-`tools/host-baseline.sh` in a privileged Debian 13 container with systemd 257,
-on the build machine's kernel, 6.18, which lacks Yama, kexec and IPv6.
+On 2026-12-25 Debian 13 booted under QEMU on its own kernel, 6.12.122, with
+systemd 257.13 and procps 4.0.4, and took the estate's host steps. Each reboot
+was a real one, and the 23 settings and each host's own were read back in
+`/proc/sys`, 35 values of the file's with its patterns spread.
 
-- As a container, the apply wrote nothing and said the kernel was left to the
-  machine, and `--check` noted the same.
-- With `systemd-detect-virt` answering that it was no container, in a network
-  namespace of its own: the apply wrote
-  `/etc/sysctl.d/60-selfhost-hardening.conf`, `systemd-sysctl` applied it and
-  the run said the settings were in force. `--check` passed 18 of the 22,
-  noting the four the kernel lacked there, `net.core.bpf_jit_harden` among them
-  outside the machine's first network namespace.
-- Two values set back by hand, `kernel.kptr_restrict` 1 and
-  `fs.protected_regular` 1, failed `--check` by name. A comment added to the
-  file failed it too. The next apply put both right, and `--check` passed.
+- With the file still `60-selfhost-hardening.conf`, beside the `98-rpi.conf`
+  Raspberry Pi OS ships (raspberrypi-sys-mods), the baseline ran and all 35
+  held. A reboot left `kernel.printk` at `3 4 1 3`, and `--check` failed it as
+  `kernel.printk 3 4 1 3, not 4 4 1 7`.
+- The baseline as it is wrote `zz-selfhost-hardening.conf`, removed the old
+  file, and `--check` passed.
+- After a reboot, and again after `sysctl --system`, every value was the
+  estate's: 41 on the gateway with its own `99-gateway.conf` and 41 on the
+  standby with its `99-standby.conf`, each beside `98-rpi.conf`, and 35 beside
+  the three files Proxmox VE 9 ships. So were 32 with the apps VM's
+  `90-apps.conf`, on a fresh kernel after `systemd-modules-load` and
+  `systemd-sysctl`, as a boot runs them.
+- With `kernel.printk = 7 4 1 7` added to Proxmox's `pve-firewall.conf`, a boot
+  took that value over the estate's file under the name
+  `99-selfhost-hardening.conf`, and the estate's under `zz-`.
+- Three files planted, one read after the estate's, one before it with a full
+  name for a setting the estate gives by pattern, and one in `/run/sysctl.d`
+  that keeps the pattern off a setting, each failed `--check` by name. The
+  boot's own unit then undid just those three settings.
+- Read for the name: every file in a `sysctl.d` that Debian 13's and Raspberry
+  Pi OS's archives list, and those of the 139 packages of a Proxmox VE 9
+  install. Of those a host here installs, `98-rpi.conf` alone gave a setting of
+  the estate's another value after `60-`.
+- The Proxmox host's script did the same against a stand-in for
+  `systemd-sysctl` (The Proxmox host's script, below).
+
+Earlier runs, whose findings stand:
+
+- Before the file was applied, a line of the firewall's log, an AppArmor denial
+  and an error each reached the console. After, the error alone did, and the
+  kernel's own log held all three each time. A panic then printed whole, its
+  call trace included.
+- In a privileged container the apply wrote nothing and said the kernel was
+  left to the machine, and `--check` noted the same.
 - `systemd-sysctl` passed over a setting the kernel lacked, silently with the
-  leading `-` and with a line of its own without it, and applied the interface
-  patterns to `all`, `default` and every interface. procps's `sysctl -p` 4.0.4
+  leading `-` and with a line of its own without it. procps's `sysctl -p` 4.0.4
   refused a missing setting despite the `-`, which is why the scripts apply
   the file with `systemd-sysctl`.
-- `tests/sudo-rs.sh`, which runs the apply and `--check` in its container:
-  81 of 81. The apply left the container's kernel alone and said so.
 - `tools/estate.py check` failed a line added to the file alone, naming
   `kernel_text` in `scripts/proxmox-host.sh`.
-- Not run: on the Pi, the standby or a VM. Raspberry Pi's kernel may lack
-  some settings, which `--check` then notes rather than fails.
+- Not run: on the Pi, the standby, a VM or a Proxmox host. Raspberry Pi's
+  kernel may lack some settings, which `--check` then notes rather than fails.
+
+### The journal kept across a boot (2026-12-25)
+
+Debian 13 (kernel 6.12.122, systemd 257.13) under QEMU, with the
+`40-rpi-volatile-storage.conf` Raspberry Pi OS ships (raspberrypi-sys-mods).
+The gateway's whole host step ran on it, then the standby's on a second one,
+with real reboots between.
+
+- As the host steps were, journald wrote to `/run/log/journal` after the
+  gateway's as before it, and after a reboot the journal held one boot, the
+  current one.
+- As they are, `--check` failed that state first. After the gateway's host step
+  journald wrote to `/var/log/journal`, with the lines since the boot, and the
+  check passed. After a reboot `journalctl -b -1` held 1295 lines of the boot
+  before, one logged ahead of the host step and one after it among them.
+- The standby's whole host step on the same settings moved the journal from
+  `/run/log/journal` to `/var/log/journal`, the line logged before it kept. A
+  second one left it there. After a reboot `journalctl -b -1` read the lines
+  logged before the first, after it and after the second.
+- 150,000 lines of some 150 bytes under the standby's cap of 32 MB left 30.6 MB
+  of journals, which held the last 27,165.
+- The guest reset by sysrq, with nothing synced, 100 seconds into a line a
+  second: the journal kept the first 71.
+- `--check` passed beside a file of raspi-config's own that asks for a volatile
+  journal, which a boot reads first. It failed one read after the estate's, and
+  a `/var/log` on a tmpfs.
+- What lines cost, by the disk's own count of what it was given to write, the
+  journal alone on an ext4 file system mounted `noatime`:
+
+| Lines a minute | Bytes a line | Written in a day |
+|----------------|--------------|------------------|
+| 5              | 76,868       | 0.5 GB           |
+| 60             | 15,781       | 1.2 GB           |
+| 600            | 7,364        | 5.7 GB           |
+
+- Read, not run: Debian's and Proxmox's builds of systemd 257.13 make
+  `/var/log/journal` on a new install by the same script, and the VMs' pinned
+  cloud image has it.
+- Not run: Raspberry Pi OS itself, a card's own wear, or log2ram.
 
 ### su for the group sudo alone (2026-12-12)
 
@@ -577,11 +698,12 @@ file its own package's script writes into, 34 of 34.
 - Not run: on the Pi, the standby or a VM, where a card reads far slower than
   the build machine's disk.
 
-### age built from source (2026-12-07)
+### age built from source (2026-12-25)
 
 `tests/age.sh` built age and age-keygen with `tools/go/Containerfile` at the
-pin, v1.4.0, through Debian's golang-1.27-go 1.27.4-1~bpo13+1 from
-trixie-backports, Go's module proxy and its checksum database: 17 of 17.
+pin, v1.4.0, with Debian's Go 1.27.5 from trixie-backports, through Go's module
+proxy and its checksum database: 23 of 23, `tests/age-key.sh`
+([above](#the-backups-key-pair-2026-12-25)) the last of them.
 
 - The result held the two commands and nothing else, each static.
   `age --version` said v1.4.0, as `tools/host-packages.sh` reads it.
@@ -589,14 +711,19 @@ trixie-backports, Go's module proxy and its checksum database: 17 of 17.
   `tools/age_recipient.py` took. An archive encrypted to it had one header
   stanza, `mlkem768x25519`, and opened again with the key.
 - `tools/age_recipient.py` refused an X25519 recipient, a post-quantum one with
-  a character changed or its last one gone, a private key's line and a plugin's
-  recipient, each with its reason.
+  a character changed, its last one gone or a carriage return after it, a
+  private key's line and a plugin's recipient, each with its reason, and any
+  argument, as it reads its standard input alone.
 - `tools/host-packages.sh media --check` in Debian 13 failed age missing and age
   at v1.3.0, naming `make packages` and the module, and passed the build in
-  `/usr/local/bin`.
-- Not run: `make packages` building it on a host. The test machine reached Go's
-  module proxy through a proxy of its own, whose certificate its Podman settings
-  gave the build.
+  `/usr/local/bin`. For the gateway it failed age-keygen missing too, and passed
+  both.
+- `tools/host-packages.sh`, as `make packages` runs it, took the gateway's own
+  list in the sandbox's box image, with age at its pin and age-keygen taken
+  away, as on a Pi installed before. It built age-keygen alone, left age
+  untouched and no image or container behind, and built nothing when run again.
+- Not run: the same on a host. The test machine reached Go's module proxy
+  through a proxy of its own, whose certificate each build was given.
 
 ### The tests' Debian image (2026-12-22)
 
@@ -772,9 +899,7 @@ commands stand-ins that logged each call and exited as each case set:
   that day had printed the words and offered nothing. The check now prints a
   line alone.
 - Not run: the step against a live wg-easy and Authentik, whose checks ran
-  apart from it (`akadmin`'s password by command). Nor the blueprint check
-  naming a superuser with no second factor apart from the blueprints, or the
-  apply's note of it, against a live Authentik.
+  apart from it (`akadmin`'s password by command).
 
 ### Every host's health checks at two minutes, and the Pi's radios (2026-12-12)
 
@@ -817,6 +942,53 @@ then with `healthcheck_events = false` in a drop-in under `[engine]`.
 - Not run: a host's whole stack under the new file, the apps VM's rootless
   host step, which the sandbox skips on this machine's kernel, and any real
   host.
+
+### Health checks at a server that never answers (2026-12-25)
+
+A server that takes each connection and says nothing, as an app that has hung
+does, and the checks' own command lines against it.
+
+- Podman 5.4.2 in a box, with checks every 2 seconds and a timeout of 3, by
+  curl, GNU's wget and busybox's. Without a limit of its own each check hung
+  and its container read healthy, 0 failed in a row, for the 960 seconds
+  watched, though busybox's gave up once, at its own 900. With the limit the
+  units now give, each read unhealthy within 20 seconds and its failures went
+  on being counted.
+- Each check that hung held a `podman healthcheck run` of 45 MB, a conmon of
+  2 MB and the client. Its container stopped as fast as one whose check ended.
+- Started while the server was mute, and the server then let answer: with the
+  limit the container read healthy 5 seconds later, and without it still
+  starting after 60, its first check waiting on the old connection.
+- `tests/stack.sh`, with a service whose check asks a socket that never answers:
+  44 of 44, up naming it unhealthy with curl's own message. With
+  `tools/quadlet.py` as it was, both of that service's cases failed, up naming
+  it as starting. There a third failed too, of a service this leaves as it was,
+  still stopping after 90 seconds on a machine under load.
+- The clients, each in its own image on the build machine. With the limit
+  `tools/quadlet.py` now gives, 2 seconds here, wget ended within 3.5 seconds
+  in 12 images, busybox's on musl and GNU's among them, and curl within 2.5 in
+  10. GNU wget's `-T` alone did not end it, as it tries 20 times, hence the
+  `-t 1`.
+- Clients that end by themselves: gluetun's in 4 seconds, `pg_isready` in 5,
+  Traefik's in 11, `drill` in 18 and Uptime Kuma's in 29.
+- Clients that do not: `valkey-cli ping`, 651 seconds and ended only with the
+  server, `cscli lapi status`, over 5 minutes, `ollama list` and Dozzle's, both
+  still running after 130 seconds. Node's `fetch` gave up at 307.
+  `valkey-cli` and `ollama` now run under `timeout` and each `fetch` under a
+  signal of its own. Dozzle's image holds nothing that could end its check.
+- `timeout` in CrowdSec's container, whose PID 1 is CrowdSec: ten checks left
+  ten processes named `timeout` in state Z. With `pids.max` lowered to 34, the
+  third check failed as it could start no thread, the ninth left no room for
+  another exec, and a burst of requests then ended CrowdSec with SIGABRT.
+  Through wget at `/health` ten checks left none. Ten checks beside Valkey's
+  `tini` and five beside Ollama, whose `timeout` is not BusyBox's, left none
+  either.
+- `tools/estate.py check` failed the ten lines of the stacks before the change
+  that could wait for ever, by name, and passed the tree.
+- Rendered from the fixtures before and after, 39 units differ, each in its
+  health command alone.
+- Not run: the clients of 14 images that were not at hand, among them janitorr,
+  Linkding and Ghostfolio, and any host.
 
 ### Health checks at two minutes (2026-12-09)
 
@@ -872,17 +1044,69 @@ on the fixtures' rendered `gateway.nft`:
   and a chain's policy turned to accept. Eight of them failed it.
 - Not run: on the Pi.
 
-### The rendered firewall, walked in namespaces (2026-12-03)
+### The rendered firewall, walked in namespaces (2026-12-25)
 
-`gateway.nft`, rendered from the fixtures, was loaded into network namespaces
-standing for the Pi, a LAN device, a VM, an internet address arriving on the LAN
-interface, a DMZ host, a WireGuard peer and the containers, with stand-in rules
-for netavark's forwarding and masquerade.
+`gateway.nft` with failover on, rendered from the fixtures, was loaded into
+network namespaces standing for the Pi, the LAN and what the router routes, a
+DMZ host, a WireGuard peer and each container on its bridge, with stand-in rules
+for netavark's translation and masquerade. From 29 sources, each VM, the standby
+and a container on each bridge among them, 816 connections were opened before
+the last change to the rules and after it.
 
-- Of 57 connections, 56 went as wanted before the change and all 57 after it.
-  The internet's had reached Squid on 3128, which `forward` now drops.
-- `validate.sh` on the tree without that drop failed once, at the walk for 3128.
-- Not run: on the Pi, with the router, a real DMZ host or a household peer.
+- The four VMs and the standby lost a DMZ host's 22 and 8080. LAN devices, the
+  admin range and Proxmox kept them.
+- AdGuard, Unbound and CrowdSec lost Proxmox, the media VM, a television, an
+  appliance on the IoT network, a work laptop, the standby's 53 and the DMZ
+  host. AdGuard and Unbound lost the standby's 3443, which the sync kept. A
+  socket AdGuard bound to its `gw_edge` interface had reached all of them but
+  3443, and was refused them as well.
+- A container on `podman0` lost the router, at its LAN address and its shared
+  one.
+- Nothing else changed: the internet, the published ports, Traefik by `gw_edge`,
+  Dozzle, the DDNS updater, the IoT, work and guest networks and the peer.
+- Of 29 faults planted in the rules, among them a drop removed, moved below the
+  accept, narrowed to a protocol, a range, an interface or one of AdGuard's
+  addresses, and the sync's grant widened to its bridge, each failed the walk in
+  `validate.sh`.
+- Not run: IPv6 from the DMZ, on the Pi, with the router, a real DMZ host or a
+  household peer.
+
+### Broadcast and multicast unlogged on every host (2026-12-25)
+
+Each of the six hosts' tables, rendered from its fixture, was loaded with nft
+1.1.3 into a network namespace of its own, with a second one standing for the
+LAN. That sent each 13 packets as discovery does, to 255.255.255.255, the
+subnet's broadcast address and 224.0.0.1, an IGMP query among them, then opened
+a connection to a port nothing serves.
+
+- As the chains were, the 13 took all five lines the log's limit lets through
+  at once, and the connection was dropped with none.
+- As they are, the 13 were dropped with no line and the connection was logged,
+  on all six.
+- A DHCP answer sent by broadcast reached port 68 on the four VMs both times.
+- `tools/estate.py check` failed each of 11 faults planted in the apps VM's and
+  the Pi's templates: the drop missing, an accept between the last three rules
+  or after them, and eight with some of the ending inside a render guard. It
+  passed seven of those eight before it read the guards.
+- Not run: IPv6 at the Pi's, the standby's and the runner's tables, which the
+  build machine's kernel lacks, so neighbour discovery above the drop is read
+  there. The other three VMs' met it in a guest (`apps/docs/records.md`, The
+  IPv6 check through the VM's own firewall). No table was loaded on a host.
+
+### The client check from the work network (2026-12-25)
+
+`client-check.sh` run from a client in a network namespace, with AdGuard Home
+v1.0.3 holding what `adguard-filters.sh` gives it for `WORK_SUBNET`, a listener
+at every port the script tries and a firewall that refused them all.
+
+- From the work network it passed, where before it failed as behind a box still
+  NATting. Then each of these failed by name: a lease from another server,
+  another gateway, Squid's port and the router's page open, and AdGuard without
+  the network's rules. With no `work.txt` beside the script, the names it
+  refuses were counted as not checked.
+- From the IoT network it said what it had, but for the wording of three lines,
+  and from the LAN exactly what it had.
+- Not run: from a device on the work network, which is not built.
 
 ### AdGuard's 53 from outside the private ranges (2026-12-02)
 
@@ -951,6 +1175,29 @@ network namespace outlived it and whose `src_valid_mark` was 1, as
   with IPv6 or with a peer away from home. The cleared fwmark should cut such a
   peer off.
 
+### wg-easy's first start (2026-12-25)
+
+In an isolated box of Debian 13 with the whole gateway up, wg-easy's volume was
+made anew and `setup.sh` went on from the stack step. The seeded hooks fail
+there as on the Pi. This kernel has legacy iptables, which the unit's
+`NET_ADMIN` alone does not open, and the Pi's has none.
+
+- As it stood, the step failed after 96 seconds with all else up. wg-easy had
+  exited at each of six starts, at the seeded hooks' iptables, and `up` gave it
+  up. The steps after it, the vpn step that empties the hooks among them, never
+  ran.
+- With `wg-easy-config.sh --first-start` ahead of `up`, over the hooks that run
+  had left, the step passed. On a new volume it passed too: 23 seconds after
+  wg-easy's first start its hooks were empty, its routing table was `off` and it
+  was starting again, with `wg0` up from then on. No other container was started
+  again for it.
+- Once more, it said nothing of wg-easy and started nothing.
+- From a new volume, each of the 16 steps from the stack step on passed, with
+  wg-easy's TOTP turned on in the accounts step, and `--check` was clean.
+- `tests/wg-easy.sh` passed its 25 cases on wg-easy 15.5.0, and each of six
+  faults planted in the script or the step failed it.
+- Not run: on the Pi, or after a restore onto a new card.
+
 ### The endpoint's address, `make wan` (2026-12-11)
 
 On a Debian 13 test host behind a provider's NAT, with no `.env`:
@@ -972,7 +1219,7 @@ On a Debian 13 test host behind a provider's NAT, with no `.env`:
 ### `${WG_HOST}`'s record held DNS-only (2026-12-25)
 
 `tests/wg-record.sh` against a stand-in for Cloudflare's API on a loopback
-port: 18 of 18. The stand-in held two zones, one inside the other, and refused
+port: 19 of 19. The stand-in held two zones, one inside the other, and refused
 any token but the one it knew.
 
 - A proxied record and its duplicate, one named in capitals, were set
@@ -984,9 +1231,10 @@ any token but the one it knew.
   already was said to be, and a name with no record yet left to the updater.
 - With no token nothing was sent. The token travelled in the header alone and
   was never printed.
-- A token refused, a name in no zone the token reads and an empty `WG_HOST`
-  each exited 1. Answers of 429 and 500 exited 2 with nothing written. A
-  redirect was not followed. An API in clear off the host was refused before
+- A CNAME holding the name exited 1 with its target named, where the updater can
+  make no A record. So did a token refused, a name in no zone the token reads
+  and an empty `WG_HOST`. Answers of 429 and 500 exited 2 with nothing written.
+  A redirect was not followed. An API in clear off the host was refused before
   anything was sent, and an API out of reach exited 2.
 - Not run: against Cloudflare itself, or in the vpn step on the Pi.
 
@@ -1111,6 +1359,26 @@ v2.39.0 once more. Under each the passwords were taken from their files,
 a read (403), `reader` read both and was refused a publish (403), and an
 anonymous publish was refused (403) and a wrong password (401). No line of the
 last start's log held a password or a hash.
+
+On 2026-12-25, ntfy v2.39.0 behind Traefik v3.8.3 on the rendered routes. A
+token made as `reader`, sent as its web app sends it in `?auth=`, opened a
+WebSocket on `/alerts/ws` through `ntfy-token`, which carried a message `estate`
+then published, and neither Traefik's access log nor ntfy's own held the token.
+`?authorization=` and a percent-encoded key wrote no line either, and `?Auth=`,
+which ntfy does not read, was logged as on any route. `validate.sh` failed by
+name the router with its access log on, its rule on `auth` alone and its monitor
+without it. Not run: a browser's web app itself.
+
+On 2026-12-25, the Pi's own alerts with Traefik, AdGuard and every resolver
+gone: the scripts on Debian trixie beside ntfy v2.39.0 alone on a network of its
+own, with the fixture's `ALERT_URL`. Sent to its name, `alert.sh` could not
+resolve it at any of four tries, exited 1 and left ntfy nothing. Sent as
+`scripts/alert-url.sh` has it, `alert.sh` exited 0 and `reader` read the message
+with its title, priority and tag, and so did `crowdsec-summary.sh` for a ban,
+with a stand-in for `podman`. No command line of curl's held the password.
+`heartbeat.sh` named ntfy once it was stopped and not before. `validate.sh`
+failed by name an address that is not ntfy's, planted in the script and in the
+stack. Not run: on a Pi.
 
 ### The email aliases' routing and sending (2026-12-23)
 
@@ -1492,13 +1760,13 @@ An address outside the estate at 62% passed the router's line, with a note
 naming it as a likely relay. With 300 queries counted, and with none, it
 wrote no line. Not run: against a live AdGuard, or on the Pi.
 
-### The LAN's DHCP and the VMs' addresses, from the Pi (2026-12-25)
+### The LAN's DHCP, its IPv6 and the VMs' addresses, from the Pi (2026-12-25)
 
 `tests/lan-smoke.sh` in a privileged Debian 13 container, with dnsmasq
-2.91-1+deb13u2 and iputils-arping 20240905-3: 19 of 19. Network namespaces stood
-in for the Pi, the LAN's switch, two DHCP servers, two VMs with Proxmox's MAC
-prefix and a device. The Pi's input chain dropped at its policy, and counted
-what it dropped on port 68.
+2.91-1+deb13u2 and iputils-arping 20240905-3: 29 of 29. Network namespaces stood
+in for the Pi, the LAN's switch, two servers, two VMs with Proxmox's MAC prefix
+and a device. The Pi's input chain dropped at its policy, and counted what it
+dropped on port 68.
 
 - `tools/dhcp-offers.py` printed the one server's address, its MAC and the
   DNS server it handed out. Its packet socket saw the offer the Pi's input
@@ -1511,6 +1779,15 @@ what it dropped on port 68.
   `DNS_VIP` alone. A second resolver failed, naming both and docs/05-router.md
   §2. A second server failed by its address and MAC, while the router's offer
   passed.
+- A stand-in router answered `tools/router-adverts.py` only once its
+  solicitation passed the checks a router makes of one (RFC 4861 §6.1.1), sent
+  from no address. The tool printed the router's lifetime, prefixes and DNS
+  servers, left out those offered for no time, printed two routers once each,
+  and passed over an advertisement in another VLAN and one with 64 hops, which
+  it printed with either of those filters taken out.
+- The smoke failed a router that offered a way out, a public prefix and a DNS
+  server, naming each with its MAC, and noted one that advertised a private
+  prefix alone. With none it passed.
 - With no DHCP server it noted so. A VM alone at its address passed. A device
   at a VM's address failed as not a Proxmox guest, and a device beside a VM
   failed, naming both MACs. An address nothing answered for was noted.
@@ -1519,21 +1796,22 @@ what it dropped on port 68.
   smoke fails under `--strict`. The packages step now installs
   `iputils-arping` on every Pi. ShellCheck 0.12.0 named a race in the test's
   own wait for each server.
-- Not run: on the Pi, against the router and the household's devices.
+- Not run: on the Pi, against the router and the household's devices, or against
+  the Pi's input chain with IPv6, which the test machine's kernel is without.
 
-### The Proxmox host's script (2026-12-24)
+### The Proxmox host's script (2026-12-25)
 
 `tests/proxmox-host.sh` ran `scripts/proxmox-host.sh` in a Debian 13 container
 dressed as a fresh Proxmox VE 9 host, its enterprise repositories on, trixie's
 OpenSSH running, root's `authorized_keys` a link into `/etc/pve` holding
 Proxmox's own key for root and the node's name its address in `/etc/hosts`. Then
 an account of the Pi's ran `make proxmox-host` and the gateway setup's `env` and
-`proxmox` steps against it: 405 of 405. Earlier the same day, before
-`root@pam`'s second factors were read, 398 of 398, before the resolvers and the
-firewall came from `.env`, 373 of 373, before `vmbr0` was made VLAN-aware, 364
-of 364, before the check for `/dev/kvm`, 359 of 359,
-before a restart still due was offered again, 357
-of 357, before the restart and ssh's failures told apart, 344 of 344, before
+`proxmox` steps against it: 412 of 412. On 2026-12-24, before the kernel's
+settings ran against a stand-in, 405 of 405, before `root@pam`'s second factors
+were read, 398 of 398, before the resolvers and the firewall came from `.env`,
+373 of 373, before `vmbr0` was made VLAN-aware, 364 of 364, before the check for
+`/dev/kvm`, 359 of 359, before a restart still due was offered again, 357 of
+357, before the restart and ssh's failures told apart, 344 of 344, before
 those steps, 289 of 289, and before Proxmox's own key was set aside, 288 of 288.
 On 2026-12-22, before a fetch apt could not make stopped the install, 281 of
 281, and earlier that day, before the disks were watched, 249 of 249. On
@@ -1724,12 +2002,11 @@ on 2026-12-14, before the quiet hours' new holds and the refusal below,
   Beside an AMD iGPU the host booted on it took the card again. With neither
   booted on it exited 1, naming both and asking for an address.
 - In the container, the kernel's settings were neither written nor read, and
-  `--check` noted it. Outside the test, its kernel code ran in a privileged
-  Debian 13 container with systemd 257 and its own network namespace, the
-  container check stood aside: it wrote
-  `/etc/sysctl.d/60-selfhost-hardening.conf` equal to
-  `tools/kernel-hardening.conf`, `systemd-sysctl` applied it and `--check`'s
-  lines passed, noting the settings the machine's kernel lacked.
+  `--check` noted it. Run as on the host itself, with a stand-in for
+  `systemd-sysctl`, the script wrote `tools/kernel-hardening.conf` as
+  `/etc/sysctl.d/zz-selfhost-hardening.conf`, applied it, removed the file of
+  its earlier name and changed nothing when run again. `--check` passed it
+  beside what Proxmox ships and failed a file a boot reads after it.
 - `--quiet-hours` against a sysfs of stand-ins: a bridge port, a guest's tap
   port and the clock's alarm, with VM 101 holding a card and VM 102 holding
   one in a snapshot alone. Refused with nothing written: `--sleep` alone and
@@ -1824,13 +2101,14 @@ on 2026-12-14, before the quiet hours' new holds and the refusal below,
   The files follow Proxmox's own writer (proxmox-section-config), which
   writes each property as a tab, its name and its value, in order of name.
 
-### The LAN VMs' script (2026-12-24)
+### The LAN VMs' script (2026-12-25)
 
 `tests/proxmox-vm.sh` ran `scripts/proxmox-vm.sh` against stand-ins for `qm`,
 `pvesh` and `pvesm` that booted the pinned cloud image,
 debian-13-generic-amd64-20261217-2695, under QEMU on q35 with OVMF and Secure
-Boot's keys enrolled, but for the media VM with its card: 287 of 287. Earlier
-the same day, before the restart's wait and the card's warning, 280 of 280, and
+Boot's keys enrolled, but for the media VM with its card: 293 of 293. On
+2026-12-24, before the passwords came ahead of the restart, 287 of 287. Earlier
+that day, before the restart's wait and the card's warning, 280 of 280, and
 `--quick` alone, 136 of 136. Before the bridge's check, the disks' contents and
 the first boot's console, 237 of 237, and `--quick` alone, 110 of 110. Before
 builds that did not finish and hosts without KVM, `--quick` alone, 86 of 86,
@@ -1982,8 +2260,16 @@ there.
   host is on, as `vmbr0` is VLAN-aware. `--remove` then removed it.
 - A restart whose guest agent never answered, given one minute: the script
   exited 1, saying the agent did not answer and that Debian is made all the
-  same. It showed the host keys and both passwords, and did not call the VM
-  running. The VM ran on, made, with no `cicustom` left and Start at boot on.
+  same. It had shown the host keys and both passwords by then, and did not call
+  the VM running. The VM ran on, made, with no `cicustom` left and Start at boot
+  on.
+- A build whose reader left as the first boot began, as sshd leaves with a
+  session that drops: the script ended at its first words after that boot had
+  passed, and nobody saw the passwords. It had changed nothing since. The VM ran
+  on with cloud-init still on, the console's reader had stopped, `--survey`
+  marked it as a build that did not finish, and `--remove` removed it. The
+  script as it was went on past that boot: it turned cloud-init off, cleared the
+  mark and started the VM afresh, so the next run took it for one made before.
 - A first boot given one minute: the script exited 1 soon after, with the
   console's last lines, and named its copy. The reader had stopped with the
   script, the VM ran on, and `--remove` stopped and removed it.
@@ -2002,23 +2288,13 @@ there.
 
 ### The LAN VMs made and installed from the Pi (2026-12-25)
 
-`tests/vm-install.sh` ran `make proxmox-vm` and the gateway setup's `vms` step
-as an account of the Pi's in a Debian 13 container: 116 of 116. Earlier that
-day, before a VM made before was asked whether Mullvad's account or Renovate's
-token had changed, 107 of 107, and before installs that did not finish were
-offered again, the dashboard's summary and the order of the driver's lines,
-103 of 103. On 2026-12-24,
-without the sentence naming the operator's values, 102 of 102. Earlier that
-day, before the checkouts' fast-forward, the restart that did not come back and
-the missing token, 92 of 92, before and after setup gained its `accounts` step.
-Before the bridge, the disks' contents and the first boot's diagnosis, 68 of 68,
-and before builds that did not finish and hosts without KVM, 55 of 55.
-A stand-in Proxmox host answered root's SSH with stand-ins for `qm`, `pvesm`
-and `pve-firewall`. Four stand-in VMs answered the operator's, each an sshd in
-a mount namespace of its own offering ML-DSA-44 and Ed25519 host keys. The
-host's `proxmox-vm.sh` printed what the real script prints and made nothing.
-Each VM's `make setup` asked its questions through sudo, or sudo-rs on the
-personal VM.
+`tests/vm-install.sh` ran `make proxmox-vm` and the gateway setup's `vms` and
+`monitors` steps as an account of the Pi's in a Debian 13 container: 209 of 209.
+A stand-in Proxmox host answered root's SSH with stand-ins for `qm`, `pvesm` and
+`pve-firewall`. Four stand-in VMs answered the operator's, each an sshd in a
+mount namespace of its own offering ML-DSA-44 and Ed25519 host keys. The host's
+`proxmox-vm.sh` printed what the real script prints and made nothing. Each VM's
+`make setup` asked its questions through sudo, or sudo-rs on the personal VM.
 
 - A host that could start no VM stopped the run before any question. It said
   why and that `make proxmox-host CHECK=1` passes once it can, and made
@@ -2034,15 +2310,27 @@ personal VM.
   alone. The checkout held `media/` and `tools/` alone, the operator's, and
   `.env` the Pi's values at mode 600.
 - sudo was answered on the run's own prompt,
-  `[estate-<16 hex digits>] password: `, and Mullvad's number without its
-  spaces, shown nowhere. `keep` and the question after it were answered once a
-  fresh login passed, the driver's line on the line after each answer. The
-  firewall, printed on the Pi, was kept after a fresh login through it. Then
-  `make smoke` and `make transcode` as root, Start at boot, the router's
-  reservation with the VM's MAC, the passwords again and the Pi's
-  `make smoke`, with no summary of the pins run first, as no Renovate VM was
-  installed.
-- The apps, Renovate and personal VMs in one run: each build took its own
+  `[estate-<16 hex digits>] password: `, which no run's terminal showed, whole
+  or in part. Mullvad's number was sent without its spaces and shown nowhere.
+  `keep` and the question after it were answered once a fresh login passed, the
+  driver's line on the line after each answer. The firewall, printed on the Pi,
+  was kept after a fresh login through it. Then `make transcode` as root, Start
+  at boot, `make smoke` as root and the Pi's `make smoke`, with no summary of
+  the pins run first, as no Renovate VM was installed. The run ended with what
+  Uptime Kuma finds, the router's reservation with the VM's MAC and the
+  passwords again.
+- The personal VM named while the Pi's `.env` held no `BACKUP_AGE_RECIPIENT`, on
+  a Pi with no `age-keygen`: its packages step ran, then the recipient was asked
+  for before anything else. Where that step failed, Enter left the VM out, and
+  the line that says so named `make packages` before `make age-key`. No VM was
+  left to make, and the run exited 3. Where it passed, the question made a pair,
+  up to a terminal that could not take a key off its screen. The apps VM named
+  with it went on, the run's last lines saying again what was left out. Ctrl-C
+  at the question ended the run, and an X25519 recipient stopped it for any VM.
+  None of these made anything or touched `.env`. One in the personal VM's own
+  `.env` was enough for a VM made before.
+- The apps, Renovate and personal VMs in one run, the recipient given at that
+  question and then in both VMs' `.env` that take one: each build took its own
   options, `--convert --omada` for the apps VM. The apps VM's `.env` took
   SearXNG's contact and the Omada devices, which a sentence after the Pi's
   values named. Its firewall admitted the devices to the controller's ports
@@ -2053,9 +2341,15 @@ personal VM.
 - sudo-rs wrapped the prompt as `[sudo: <prompt>] Password: `, which was
   answered. Given a wrong password from the build, sudo-rs said
   `Authentication failed`, and the run left the password to the operator,
-  who typed it. A fresh login refused through the personal VM's firewall took
-  the file away again. The media VM, outside the run, was given the apps VM
-  to link. No Pi smoke followed the failures, and `make` exited 2.
+  who typed it at a prompt naming the account and the VM. A fresh login refused
+  through the personal VM's firewall took the file away again. The media VM,
+  outside the run, was given the apps VM to link and reloaded, its sudo answered
+  with the password asked for before the go-ahead. No Pi smoke followed the
+  failures. The run ended with where each of the two stopped and the command
+  that goes on, and `make` exited 2.
+- Enter for that password: the go-ahead said that the VMs would ask for what was
+  left to type, and the media VM's sudo was typed at the end. While its own
+  setup had not finished, it was neither asked about nor reloaded.
 - Run again over the Renovate and apps VMs, once a pull on the Pi had taken a
   new commit: nothing was made and the Renovate VM's host key came from the
   guest agent. Asked whether its token had changed, Enter said no, and no
@@ -2105,13 +2399,105 @@ personal VM.
   `make setup`, which asked for none, as the key was held. The number was
   shown nowhere. Run again with the account unchanged, Enter at the question:
   no number was asked for, and `mullvad.sh` did not run.
-- `vm-drive.py` against a closed port showed ssh's own error and its 255.
-- The `vms` step: a dry run said what it would offer, off a terminal and with
-  no host it left the VMs, and a host taking no key of the account's was left
-  alone. With one that did, it ran the installer, and the real survey found
-  each VM made. A VM whose smoke timer was not yet enabled, as an install that
-  did not finish leaves it, was offered again and its steps taken again once
-  taken up. One whose guest agent was silent was named and left alone.
+- `vm-drive.py` alone, on a terminal, its `ssh` a stand-in. sudo's prompt and
+  sudo-rs's, cut at every byte with a wait there longer than the driver's own,
+  and sent a byte at a time, showed one line in their place and were answered
+  once whole. Quoted in other text, neither was answered, and the ordinary
+  prompt showed instead. With no password given, and with the one given refused,
+  the prompt named the account and the VM and took what the operator typed. A
+  database's refused password, quoted by the command just after sudo took its
+  own, was not read as sudo's. Every other byte passed on as it came, a bracket
+  at the end of the output within a second. Ctrl-C reached the command, and the
+  driver exited 130 though the command then ended with 0. Against a closed port
+  it showed ssh's own error and its 255.
+- The `vms` step: a dry run said what it would offer, off a terminal and with no
+  host it left the VMs, and a host taking no key of the account's was left
+  alone. With one that did, it ran the installer, and the real survey found each
+  VM made. A VM whose smoke timer was not yet enabled, as an install that did
+  not finish leaves it, was offered again and its steps taken again once taken
+  up. One whose guest agent was silent was named and left alone. An installer
+  that ended with 3, every VM installed and something left, passed the step, and
+  the setup ended pointing back at what the installer had named. One that ended
+  with 1 failed it, naming `make proxmox-vm` alone. Each VM's `make setup` and
+  `make reload` ran the very command the installer runs for its status.
+- The `monitors` step gave `uptime-kuma.sh` no VM while each was installed. With
+  the media VM a build that did not finish, the apps VM not on the host and the
+  personal VM's own setup not finished, it gave those three, and left out the
+  Renovate VM, whose guest agent was silent. With a host that did not answer it
+  gave none, and went on. Nor did it give any while `qm` printed the process
+  alone, as it does for a command that does not end in its time. The script as
+  it was gave an installed media VM then, and offered to take its install up
+  again.
+- Each VM's own setup, stopped at preflight, named the Pi's `make proxmox-vm`
+  where the Pi ran it, and its own command where it did not.
+- The Pi's reload failing before the Renovate VM's install stopped that VM with
+  nothing run on it. The next run repeated the reload, though `.env` no longer
+  changed, and the one after it did not. One run by hand settled it as well.
+- The media VM again, the Pi's `make smoke` failing: the VM was installed, its
+  first run named, and the script's exit was 3.
+- The media VM's setup going on without `sso` and `transcode`, `make transcode`
+  failing again, then its smoke test and the apps VM's failing too: each VM was
+  installed with its firewall, the Pi's `make smoke` ran, and the exit was 3.
+  Under the media VM's line came each late step with what tries it again, Start
+  at boot, which stayed off, with the command that sets it, and its smoke test.
+  Under the apps VM's came its smoke test alone. An escape character planted in
+  the lines the VM's setup had written never reached the terminal.
+- `make transcode` passing at that second try: Start at boot was set and the end
+  no longer named `transcode`. In the same run the apps VM's setup ended with 3
+  and had written no late step, so it was taken as stopped there, with no
+  firewall written, and the exit was 1.
+- The media VM with no card had Start at boot set at once, and `make transcode`
+  was not run. One whose card failed `make transcode` with Start at boot on
+  already kept it on, and only `transcode` was named.
+- The apps VM alone, the media VM's reload for it going on without `plugins`:
+  the end said the dashboard links the new VMs and named that step, and the exit
+  was 3.
+- The scripts as they were before this failed 13 of the same cases: a VM that
+  served and failed its smoke test, or whose setup had gone on past a step, was
+  said to have stopped, and the media VM was left with Start at boot off.
+- With no VM named after those runs, the media VM was offered again under the
+  lines its own last run and its reload had left. The apps VM, with all of it in
+  place, was not. Taken again, the media VM passed, and the next run asked
+  nothing about it.
+- Before the runs marked what they left, five faults were each followed by
+  `./scripts/setup.sh --from vms`, then a plain `make proxmox-vm`: a smoke test
+  that failed, `make transcode` failing, a late step, the Pi's own smoke test
+  failing and a session lost in `make transcode`. Both commands said the VM was
+  installed and did nothing, the first ending with "Setup complete.", and
+  **Start at boot** stayed off where the card had not been proven. With the
+  marks, the VM was offered each time, taken and passed, and **Start at boot**
+  came on. The Pi's own smoke test alone leaves no VM to offer, and the run it
+  failed names `sudo make smoke`.
+- Ctrl-C ended the run in the media VM's setup, in the Renovate VM's clone, once
+  the personal VM's build had shown its passwords, with a firewall on trial, at
+  the Pi's smoke test and at a hidden question. Its last words said where each
+  VM stood, or that none was changed. No VM after it was touched, nor the Pi's
+  smoke test run. The setup in the VM ended too, and the clone left nothing, so
+  a run at once after it installed the VM. The build's passwords were shown
+  again. The firewall on trial was taken away where there had been none. Where a
+  session dropped instead, the one before was put back. The next run offered the
+  VMs taken. No terminal was left changed, no work folder and no command at
+  work.
+- Before that, Ctrl-C in a VM's `make env-import`, clone, setup or smoke test
+  ended that step alone, and the next VM's began. A clone went on in the VM, and
+  a run at once after it stopped there. A firewall on trial that shut the Pi out
+  stayed on the host, as it did after a lost session. The next run for that VM
+  could not log in, and one with no VM named said it was installed.
+- 25 sessions dropped at a hidden question left no work folder. Where the end
+  was left to the trap on `EXIT` alone, 6 of 25 had.
+- Ctrl-C in the `vms` step of the gateway's own `setup.sh` ended with the same
+  words, then with this Pi's own steps done and `make proxmox-vm` to go on.
+- The media VM made afresh with its card kept back: `ollama` left
+  `MEDIA_PROFILES` on the Pi before the reload, and so never reached the VM's
+  profiles, the rest as they were. The run said so before the go-ahead, named
+  nothing as left and exited 0.
+- The same VM with its card given and still on the host's driver after the
+  restart: it was made without the card and without `ollama`. The end named
+  both, with what attaches the card, and the exit was 3.
+- The installer as it was before those two failed four of their cases: both VMs
+  were given `ollama`, and the second run named the card and exited 0.
+- The host lost once the go-ahead was given: the run ended with a line for the
+  VM it had not finished, and the command that goes on.
 - The first runs found five faults, each fixed. `tee /dev/stderr` could not open
   another account's terminal. The apps VM's printer reads its ports through the
   whole model, which needs secrets only the VM holds, so the Pi gives those
@@ -2147,8 +2533,16 @@ personal VM.
   preflight. The Pi's smoke read the Renovate VM's tiles from the summary the
   reload had run, before the VM held the Pi's key. The driver's line came
   before the answer the VM echoed. Each is fixed as above.
-- Not run: a VM installed whole on the host (docs/gaps.md, item 56), or
-  Mullvad's own account.
+- The operator's next run took up the three VMs not installed, and each
+  `make setup` stopped again: the media VM's at its stack, for Jellystat's
+  Postgres and Ollama (media/docs/records.md), the apps VM's at `validate`,
+  which wanted the Omada devices of a profile that was off, and the personal
+  VM's there too, for a `BACKUP_AGE_RECIPIENT` nothing had asked for. The Pi's
+  `monitors` step, run before them, counted three of the media VM's as down.
+  Each is fixed, and `tests/install-env.sh` makes each VM's `.env` as an install
+  from the Pi leaves it and holds it to that VM's own checks.
+- Not run: a VM installed whole on the host (docs/gaps.md, item 56), and a run
+  ended there by Ctrl-C or a lost session.
 
 ### The Proxmox pages (2026-11-07)
 
@@ -2215,6 +2609,79 @@ converge found Authentik matching.
   hosts to sign in: with no session, with the cookie's signature altered and
   with the cookie as issued.
 - Not run: on the Pi.
+
+### A check that changes nothing (2026-12-25)
+
+Authentik 2026.11.1's server, worker and Postgres at the pins, in one pod under
+Podman 4.9.3, converged with the fixture's `.env` and the gateway's blueprints.
+
+- With the MFA stage set by hand to skip, `authentik-blueprints.sh --check`
+  named it and exited 1 in 19 seconds. The stage still said skip, and
+  `require-mfa.yaml`'s last apply kept its time. Before the check ended where it
+  reports, the same run went on into the apply, put the stage back and exited 0,
+  after which `make smoke` passed it.
+- With the stage as declared and `akadmin` without a device, it printed the
+  account's line alone and exited 3. `smoke.sh`'s own lines then passed what the
+  blueprints declare and failed the account. The converge before it had printed
+  the same account as a note.
+- `tests/authentik.sh` found the fault where the check went on, and held it to
+  one read of the worker once it ended.
+
+### What the check names (2026-12-25)
+
+On the same Authentik 2026.11.1, with what an administrator's session could
+leave behind planted by hand, `authentik-blueprints.sh --check` named every one,
+exited 1 in 42 seconds and changed nothing.
+
+- **Code and scripts.** A permission check, permission checks turned on, a
+  redirect stage bound to the sign-out flow and a footer link whose address was
+  a script. The converge set the flag and the links back itself.
+- **The providers' sign-in.** With no provider on, the second factor's stage
+  taken from `household-source-authentication` and a policy bound to its login,
+  neither of which the check before had named.
+- **Accounts and roles.** Beside `akadmin`, an account made by hand in
+  `gateway-admins` with a password and no device, and a role with the right to
+  reset a password, held by two members. An account in `personal` with no way to
+  sign in was not named, nor a role no one held.
+- **Tokens.** One of a member's that never expired, and two of `akadmin`'s, one
+  of which did. A member's with an expiry was not named, nor were the
+  outpost's own.
+- **The converge after it** put the second factor's stage back as well, left the
+  permission check, the redirect stage and the policy for a person, named them
+  again and exited 1. The command it prints removed the permission check. With
+  the rest put right by hand, `--check` named `akadmin` alone and exited 3.
+
+### Each failed sign-in counted (2026-12-25)
+
+On the same Authentik 2026.11.1, through its own server from addresses of the
+run's own, each case with every score cleared first.
+
+- With Authentik's own limits on a name's score, -5 and 5, a device that failed
+  once and loaded the page again had 100 wrong passwords judged in 205 seconds,
+  and the right one then went on to the second factor. A member who had signed
+  in had 37 judged at another's name over five sign-ins, 8 in each after the
+  first, where the run stopped trying. Their own sign-in had left a score of 1
+  for the failures to use up.
+- The converge named the limits and set them to -1000 and 0. The first device
+  then had 5 judged after its reload and the member 5 in all, and every sign-in
+  either opened next was turned away before a name was asked.
+- With eight sign-ins open at the password page before the first failure, 12
+  were judged under either pair of limits, since each still had its first try.
+- Not run: through Traefik, whose own rate limit does not cover the sign-in.
+
+### A client's secret from a file (2026-12-25)
+
+On the same Authentik 2026.11.1, with a client made for the run whose secret its
+blueprint read by `!File`:
+
+- The file's text, without its line break, became the client's secret, and a
+  changed file the new one. With the file gone the apply was refused and the old
+  secret stayed.
+- An empty file was applied and left the client an empty secret. A token request
+  with a made-up code and no secret then failed on the code alone
+  (`invalid_grant`). With a secret set again, the same request was refused as
+  from no client (`invalid_client`).
+- An empty variable, read by `!Env`, was refused.
 
 ### The personal VM's clients, as an upgrade (2026-12-04)
 
@@ -2339,6 +2806,13 @@ the run, GitHub at Authentik 2026.11.0:
   authenticator app. Apple's client secret, signed by Authentik, verified as
   ES256. An account at Google holding a member's address was refused without an
   invitation. Authentik's Apple and Google sources did not change by 2026.11.0.
+- On 2026-12-25, at 2026.11.1 with a stand-in for GitHub, `olive` joined and
+  left at the second factor. The account had no link and no password, and the
+  next sign-in by GitHub was refused. With the link kept as the account is
+  written, `peter` did the same, and the next sign-in by GitHub asked for an
+  authenticator app, then opened a session. `quinn` joined in one go, `sam` by a
+  password, and `rosa`, whose invitation's group lost its mark meanwhile, was
+  told so and had no account made.
 - Found and fixed: a removed binding broke `sources.yaml`'s apply, which a
   `!Find` now guards. An identification stage with no user fields was refused
   whole, so the entry states upstream's two.
@@ -2381,12 +2855,18 @@ rendered configuration, CrowdSec's plugin left out:
   tried, a method in lower case among them. Reads answered 200, and a write
   elsewhere still reached Authentik. Straight to the server, a write spelt with
   an encoded slash made a policy, so the spellings reach Authentik's routes.
+- On 2026-12-25, at Traefik v3.8.3 on its own, 13 writes to a permission check
+  or a redirect stage answered 418: by each method that writes, in capitals,
+  with every slash encoded and with a letter encoded. The rule before had let
+  all 13 by. The five it refused still answered 418. Reads of the two, and
+  writes to a role, a prompt stage, a login stage, the system settings and the
+  sign-in, went by.
 - A failed sign-in naming another address in `X-Forwarded-For` was scored
   against the caller's own.
 - Read back after each step, a wrong password scored -1, a wrong code -2 and a
   name that matches no one -2. A sign-in set its name's score to 0 from below,
-  then added 1. Each score kept the time of the failure or sign-in that first
-  set it, and an expiry an hour after it.
+  then added 1, which the limits held since keep at 0. Each score kept the time
+  of the failure or sign-in that first set it, and an expiry an hour after it.
 - When the address's scores summed to -5, it was turned away before a name was
   asked, while `pat` signed in from elsewhere. Once its scores were deleted, it
   was let in again.
@@ -2531,6 +3011,12 @@ Beside it:
   reach. `members` printed each active account's address, the deactivated one
   left out, and refused a terminal. `test` sent Authentik's test message, and
   with the token refused gave the worker's timeout and the relay's answer.
+- On 2026-12-25, `scripts/recovery-mail.sh relay` met relays that were not
+  Cloudflare's, by their certificates. One that signed itself, and one from a CA
+  the worker trusted for another name, each failed it, saying which, and was
+  sent nothing. One from that CA for the relay's own name passed. Before the
+  command checked the certificate, the first was sent `api_token` and the token,
+  and the command passed.
 
 Not run: Cloudflare's relay and Email Sending themselves, a real mailbox, a
 phone's browser and the Pi.
@@ -2563,6 +3049,34 @@ hashed to the sum the `ADD` pins. Its own checks in the build passed.
   which the log keeps, as it keeps every field but the headers.
 - Not run: the 59 routers' comparison with the release before, HTTP/3, an arm64
   build, the sandbox or the Pi.
+- On 2026-12-25, what an image's labels could do through the Docker provider.
+  `auth.` answered 403 from a file's router on an allowlist. A container then
+  ran with no network and no `traefik.` label of its own, its image's labels
+  naming a router at a higher priority and a server's address. The same request
+  answered 200 with that server's page until the container stopped.
+- The same day, the routes the labels gave against the same in files, on the
+  tree rendered for the tests, with a stand-in for the engine's API: 70 routers
+  each way, alike in rule, priority, entry point, TLS and middlewares, and alike
+  in each service's address, strategy and forwarded host. By label, `ntfy.`
+  answered 404 while its container was starting or unhealthy, though it served.
+  From the file it answered 200 throughout.
+- The same day, a body that took 75 seconds to send, on the rendered static
+  configuration. At `readTimeout: 60s` Traefik stopped at 1,245,184 of its
+  1,500,000 bytes, with 499 over HTTP/1.1 and 502 over HTTP/2. At `1h` both
+  arrived whole and answered 200. An answer that took 75 seconds to send came
+  whole over both at either setting. Not run: HTTP/3, or an hour.
+- The same day, the routes of `.env.example`'s profiles for 95 seconds, with
+  every guest unreachable. With each health check always there, 16 of the
+  warnings `Health check failed.` were for the six services whose profiles are
+  off, and with each in a block on its profile none was. A check every 30
+  seconds that fails writes 2,880 of them a day, so the six wrote 17,280, some
+  256 bytes each. mawk and Alpine's busybox awk kept the same blocks.
+  `validate.sh` failed by name a check on another profile, in no block and on
+  another path, qui's in a block, and `config-render` without
+  `PERSONAL_PROFILES`, the `ntfy` tree or `ADMIN_PEERS` as the host derives it.
+- The same day, by label, in a box with every service at work: eleven minutes
+  after a restore, `traefik.`, `admin.`, `status.` and `logs.` still answered
+  404, each container healthy since 8 to 38 seconds after Traefik's start.
 
 ### The CrowdSec plugin built into Traefik's image (2026-12-09)
 
@@ -2703,6 +3217,14 @@ now adds, beside a run with the engine's set:
   `NET_BIND_SERVICE` answered its 25 probes as with Docker's default set, and
   the socket proxy v0.5.0 answered alike with none, on a read-only root once
   `/tmp` and `/run` were tmpfs.
+- On 2026-12-25, with the same sets, Traefik v3.8.3, Vector 0.64.0 and
+  `config-render` on a writable root and then a read-only one. On the writable
+  one `podman diff` showed no change but the mount points in either of the first
+  two. On the read-only one Traefik loaded the CrowdSec plugin, passed its
+  health check and gave the same answers, a 3 MB body among them, Vector
+  archived 60 lines and answered its health check, and `config-render` rendered
+  the same 32 files byte for byte. Without a tmpfs at `/tmp` it stopped at
+  `mktemp` and rendered none.
 - `validate.sh` failed a model with a capability taken from Unbound,
   `SYS_ADMIN` added to Vector, CrowdSec back on the engine's set and
   `SYS_MODULE` added to wg-easy, each by name.
@@ -2796,6 +3318,125 @@ made for it, which curl verified on every request:
 Not run: through the Pi, or from a phone on the LAN and the VPN
 (personal/docs/gaps.md, item 54).
 
+### Who may read ntfy (2026-12-25)
+
+`smoke.sh`'s check on ntfy, against ntfy 2.39.0 with the settings of
+`config/templates/ntfy/server.yml` and both accounts.
+
+- It passed as they ship: reader read the topic, and got 403 for sending, as
+  did estate for reading and a caller with no account for either.
+- With `auth-default-access` at `read-write` and no grants it failed, naming
+  all four. With a wrong reader password it failed on the 401.
+- Not run: on the Pi.
+
+### Dawarich's routes (2026-12-25)
+
+Traefik v3.8.3 on the estate's whole configuration as rendered, its access log
+and the CrowdSec plugin with it, in two network namespaces holding the estate's
+addresses. A program stood in for Authentik's outpost, the waker, CrowdSec and
+every app, and kept what each was sent. Only the TLS was the test's own, a
+certificate made for it, which each request verified:
+
+- Each of 3,408 requests at `places.` went where it should. The 74 pairs of path
+  and method a phone may ask reached the app by a key in the header or the
+  address, from the LAN and from WireGuard, and the app answered a wrong one
+  401. With no key each met the sign-in. Upstream's other routes under
+  `/api/v1`, and every other method on each, answered a key with 418, as did a
+  key of another form. A key in the body alone, or sent as a password, met the
+  sign-in.
+- `/setup` in 18 spellings by six methods, and every change at
+  `/api/v1/users/me` in ten, answered 418, with a session, with a key and with
+  neither. 203.0.113.9, the DMZ and a container got 403 from each router, also
+  while claiming a LAN address.
+- `Forwarded` was sent to all 46 hosts. 39 reached a backend and none was told
+  it.
+- The access log held no line of the four routers. Neither it nor Traefik's own
+  log, at `INFO` and at `DEBUG`, held a key, with the app up, unwell and
+  stopped, and the outpost was told none. The redirect on port 80 logged a key
+  in an `http://` address in full until its entry point's log was turned off,
+  and a host no router takes still does.
+- With the app unwell an upload was answered 503 within 23 s, and with it
+  stopped 502. A request that took longer than a minute to send was cut at 60 s,
+  over HTTP/1.1 and HTTP/2 alike.
+- Traefik's health check took the app for down without `hostname` or without
+  `X-Forwarded-Proto`. Without `status` it took the redirect for well.
+
+The same Traefik in front of Dawarich 1.26.1 itself, with PostGIS and Valkey,
+each as personal/stacks/places.yaml describes it, and the program as its OpenID
+issuer:
+
+- A point in the form each of Dawarich's app, OwnTracks, Overland and Traccar
+  Client sends was answered 200 or 201, with the key in the header and in the
+  address, and drawn on the map. Each got 401 for a key Dawarich never made. Of
+  the reads, 23 were asked with the key, and Dawarich answered each.
+- `countries/borders`, on the list until then, took over a minute on the loaded
+  test host. Dawarich answered nobody else in that time, and Traefik took it for
+  down.
+- Six spellings that pass the refusal behind a sign-in, `/setup%2Fnew`,
+  `/%2Fsetup`, `/setup%00`, `/setup%5Cnew`, `/setup;x` and `/setup%20`, answered
+  404, as did a change at `/api/v1/users%2Fme`.
+- Chrome 158 signed in by the page's own button, opened 40 pages, turned on the
+  map's layers and sent a GPX file through the page. The map's tiles, its
+  lettering and its live updates came. The policy refused nothing but the list
+  of emoji. The page that shows the key kept its own policy, and gave its
+  addresses with `https://`.
+- Uptime Kuma 2.5.13, given its monitors by `uptime-kuma.sh`, sent the two
+  headers for Dawarich alone and found it up, and `--check` then found nothing
+  to change. With Dawarich's headers emptied or changed in Kuma's database, and
+  one given to Wallos, `--check` named each and the next run put it back.
+- `smoke.sh`'s two lines on Dawarich's routes passed, and each failed by name
+  with its router taken out. Its check of the library's icons passed all 39
+  against the style sheet of the pinned Authentik image, and failed a name the
+  sheet lacks and a sheet not served.
+
+`make validate`, with both checkouts beside each other, failed each of 51 faults
+planted one at a time, by name: in the four routers, their order, chains and
+logs, in the policy, in `Forwarded`, in the health check on each side, in the
+client's secret on each side and in the monitor, the binding and the redirect.
+
+Not run: the blueprint applied to Authentik and a sign-in completed through it,
+the routes through the Pi, the map's poster and video, or any app on a phone
+(personal/docs/gaps.md, item 56).
+
+### Jellyfin's first-run API at the gateway (2026-12-25)
+
+Traefik v3.8.3 on the tree rendered for the tests, with nothing behind
+`media.${DOMAIN}`. `/Startup/User`, `/startup/configuration/`,
+`/%53tartup/User`, `//Startup/User`, `/x/../Startup/User` and
+`/./startup/Complete` each answered 418 from `jellyfin-refused`. `/`, `/web/`,
+`/System/Info/Public`, `/StartupX`, `/sso/OID/redirect/authentik` and
+`/Startup%2FUser`, one segment to Jellyfin, reached `jellyfin`.
+
+`make validate`'s walk of the routes passed, and failed by name with the router
+on another host, its rule without `(?i)` and its priority at 1. `make smoke`'s
+three first runs passed against that Traefik, and named each router when it was
+gone.
+
+Not run: a Jellyfin without its configuration behind it, or `make smoke` on the
+Pi itself.
+
+### The Proxmox host held to its own CA (2026-12-25)
+
+Traefik v3.8.3 on the tree rendered for the tests, and a stand-in for the host,
+whose certificates came from the commands Proxmox runs
+(`src/PVE/Cluster/Setup.pm` in pve-cluster). A request carried a session's
+cookie:
+
+- On `insecure`, a device in the host's place, under another CA's certificate,
+  was handed the request with its cookie.
+- On `proxmox`, the host's own certificate got a 200. Another CA's, and one the
+  host's CA signed for another address, got no request. The route answered 500,
+  then 503 from the first health check on.
+- A CA renewed as Proxmox renews one, under the same key and name, changed
+  nothing: the copy from before vouched for the certificate the new one signed.
+- `make smoke`'s check passed for the host and for the renewed CA, and named the
+  other two by what OpenSSL said of them.
+
+`tests/proxmox-host.sh` has `make proxmox-host` store the CA, and leave `.env`
+alone for each of the other two and with nothing on 8006.
+
+Not run: against a Proxmox host.
+
 ### Audiobookshelf's routes and client (2026-12-22)
 
 Traefik v3.8.3 on `media.yaml.tmpl` as rendered, without `wake`, in front of
@@ -2811,6 +3452,10 @@ a certificate made for it:
   line. An empty one answered 401 and wrote none. `TOKEN`, `tokenx` and `x`
   reached `audiobookshelf`, wrote a line each and answered 401. `/status` and
   `/login` were logged as on any route.
+- On 2026-12-25, `/login?accessToken=`, where a sign-in through Authentik ends,
+  wrote a line with the token whole. With `accessToken` in the rule it wrote
+  none, the key first, last or percent-encoded, and `/init` with it answered
+  418.
 - Its Authentik button, asked through Traefik, returned to
   `/auth/openid/callback` on the host it was asked at, and the phone apps'
   request to `/auth/openid/mobile-redirect`.
@@ -2856,20 +3501,27 @@ end-session page. `make validate` failed Aurral's sign-out page emptied and
 pointed at another client's (the media VM's docs/records.md, Aurral's sign-in
 through Authentik).
 
-### What the off-box log blanks (2026-12-08)
+### What the off-box log blanks (2026-12-25)
 
 Read at Aurral v3.3.0: a Subsonic client signs each call to `/rest/` with `p=`
-or with `t=` and `s=` in the query string, which Traefik's access log keeps and
-`remote_redacted` shipped whole. `p` and `t` are now blanked on lines holding
-`/rest/`.
+or with `t=` and `s=` in the query string, which Traefik's access log keeps. At
+Authentik 2026.11.1, a flow's page passes its whole query to
+`/api/v3/flows/executor/` as `query=`, percent-encoded, and Authentik logs that
+address itself as Traefik does.
 
-- `../tests/validate.sh gateway` ran the program in Vector 0.63.0 over fifteen
-  sample lines, and passed. `p`, `t`, `apiKey`, `api_key`, `itoken`, `code`,
-  `state`, `token`, `id_token_hint`, `rd` and a Ghostfolio `/auth/` JWT came
-  out `REDACTED`. `p=2`, `t=week` and `p=3` off `/rest/`, `q=tokenomics`,
-  `ard=1` and `/api/v1/auth/anonymous` came out whole.
-- With `t` dropped from the `/rest/` rule it failed, naming the `t=` line. With
-  a brace missing from the program it failed, saying Vector refused it.
+- `validate.sh`'s nineteen sample lines went through the program in Vector
+  0.64.0, and each came back as it should. `p`, `t`, `apiKey`, `api_key`,
+  `itoken`, `code`, `state`, `token`, `id_token_hint`, `rd`, `next`, the flow
+  executor's `query` and a Ghostfolio `/auth/` JWT came out `REDACTED`. `p=2`,
+  `t=week` and `p=3` off `/rest/`, `q=tokenomics`, `ard=1`, `query=` on another
+  path and `/api/v1/auth/anonymous` came out whole. The program before it let
+  the executor's lines through with an invitation's and a recovery link's
+  tokens in them, and `next` whole.
+- Lines as Authentik logs them, an invitation's and a recovery link's, came out
+  `REDACTED` too.
+- On 2026-12-08, with `t` dropped from the `/rest/` rule,
+  `../tests/validate.sh gateway` failed, naming the `t=` line. With a brace
+  missing from the program it failed, saying Vector refused it.
 
 ### The access log's rotation under logrotate's unit (2026-12-09)
 
@@ -2975,6 +3627,15 @@ the standby's ran side by side, each set up by its own scripts.
 - Not run: on the Pi or the Zero, on arm64, with the real blocklists or with
   Unbound behind AdGuard.
 
+On 2026-12-25, v1.0.3's image restarted with a list of 1.9 million planted
+rules, on four processors under a heavy load. Its login page, and so its health
+check, answered 2.5 seconds after the start, and DNS after 39. Until then
+`/control/rewrite/*` and `/control/filtering/*` gave 404, `/control/status` said
+it was not running and a change of the DNS settings timed out, so
+`adguard-setup.sh` failed at its first question. Both hosts' scripts now wait
+for the lists first. With a million rules each waited 5 to 15 seconds and went
+on, and a first install, its wizard open, waited for nothing.
+
 ### AdGuard's menu in liquid glass (2026-12-25)
 
 AdGuard Home v1.0.3 at its pinned digest in a scratch container, its wizard
@@ -3030,18 +3691,114 @@ and the names AdGuard's query log held a second later.
 - Not run: on the Pi, with a browser's own page loads or over TCP, which AdGuard
   never limits.
 
-### adguardhome-sync (2026-12-14)
+### AdGuard's lookups of private addresses (2026-12-25)
 
-- On 2026-12-14, v0.10.3, read against v0.10.2 and taken before the three days
-  the estate waits for a release. It updates DHCP static leases before adding
-  new ones and reads `--api-dark-mode` as a switch. Its Dockerfile is
-  v0.10.2's. Under Podman 4.9.3, read-only with no capability, it ran its sync
-  at start against an origin that refused it and logged the refusal.
-- On 2026-12-02, between two AdGuard Home v1.0.0s, each push judged by
-  `standby-sync.sh`'s own check: v0.10.1 sent the blocked services' schedule on
-  every pass over a standby already matching, and v0.10.2 sent nothing. To a
-  standby rebuilt from nothing it sent all five settings, then nothing again. A
-  wrong password failed the check.
+AdGuard Home v1.0.3 with a stand-in at Unbound's address and at each of its
+container's resolvers, `1.1.1.1` and `9.9.9.9`, writing down what it was asked.
+
+- As AdGuard ships, the first question from a device it had not met made it ask
+  `1.1.1.1` for the name of that device's address, and a device's own reverse
+  lookup of another private address went to `9.9.9.9`.
+- Once `adguard-setup.sh` had run, neither was asked anything, by a device met
+  before or a new one. The reverse lookup was answered NXDOMAIN, as it had been,
+  and that of a public address went to Unbound.
+- Not run: on the Pi.
+
+### AdGuard's filters in one process (2026-12-25)
+
+AdGuard Home v1.0.3 past its wizard, with every block's address set, the names
+files as they stand and stand-ins for the 24 lists: 113 rules of its own and
+1,333,796 of the lists. On four cores that other work was using too, a run of
+`adguard-filters.sh` took, with a curl and a python3 for each question before,
+and in one python3 since:
+
+| Run | Before | Since |
+|---|---|---|
+| All of it, on a fresh AdGuard | 482 s, 377 processes, 14.0 s of CPU and 31.7 s of AdGuard's | 26 s, 0.2 s of CPU and 6.6 s of AdGuard's |
+| All of it again | 118 s, 377 processes, 9.8 s of CPU | 0.3 s, 0.1 s of CPU |
+| `--rules`, nothing to change | 294 s, 373 processes, 10.2 s of CPU | 0.3 s, 0.2 s of CPU |
+| `--check` | 97 s, 365 processes, 9.3 s of CPU | 3.9 s, 0.2 s of CPU |
+
+- The time is mostly the machine's: before, a run waited for hundreds of
+  processes to be given a turn. The CPU is the run's own.
+- It asks AdGuard as much as it did, 171 requests on a run with nothing to
+  change where it made 176. A fresh AdGuard is spared five of its six
+  `set_rules`, each of which loads every list again.
+- Over one AdGuard in 26 states, with three names to each file, the two said the
+  same line for line in every mode, but for one name of the work network's,
+  which is now singular. Among the states were a block without its END mark, an
+  exception that lifted a topic, a schedule that paused the services, a list
+  disabled, the client edited, its range held by another, a filterless client
+  over the vacuum's address, a word nobody knows, everything emptied and a wrong
+  password.
+- Over 40 values of `.env` and names files, most of them faulty, `--print-rules`
+  and `--print-topics` printed the same and exited alike.
+- Not run: on the Pi.
+
+### adguardhome-sync (2026-12-25)
+
+v0.10.4, read against v0.10.3 and taken before the three days the estate waits
+for a release. No setting, flag or default changed. `standby-sync.sh` ran it as
+its service does, read-only with no capability, under Podman 4.9.3 on amd64,
+between two AdGuard Home v1.0.3s set up by each host's `adguard-setup.sh`, and
+judged every push by its own check.
+
+- To a standby fresh from its setup it sent the DNS settings, a rewrite, two
+  allowlists, the rules, the blocked services and two clients. The next push
+  sent nothing.
+- An allowlist switched off on the Pi arrived switched off. v0.10.3 left it on
+  until its next pass, so the first push failed the check.
+- A rule moved out of a comment line reached the standby. v0.10.3 compared the
+  rules as one line, never sent it and failed the check at every push after.
+- With either AdGuard's password wrong, or another certificate at the standby's
+  address, the tool logged the refusal, exited 0 and failed the check.
+
+Not run: arm64, or the Pi.
+
+### The sync while nothing has changed (2026-12-25)
+
+Two AdGuard Home v1.0.3s, the second behind a certificate of its own, and
+adguardhome-sync v0.10.3 with `stacks/dns.yaml`'s settings, every request
+counted on its way:
+
+| A run of `standby-sync.sh` | Requests | Password checks | CPU of the two AdGuards |
+|---|---|---|---|
+| Before, with nothing changed: it pushed | 58 | 58 | 4.2 s |
+| Since, with nothing changed: it does not | 28 | 2 | 0.2 s |
+| Since, with a push | 82 | 30 | 2.3 s |
+
+- The tool read of each side the paths `standby-sync.sh` now reads, and the
+  settings of the query log and statistics of this Pi besides, which it never
+  sends.
+- A rule added on this Pi, and a client's own setting, safe browsing and private
+  reverse lookups changed on the standby each brought one push, after which the
+  two agreed.
+- After 80 lookups from two addresses and a refresh that found nothing new, an
+  AdGuard's answers were as before. A restart changed its start time and turned
+  three nulls into empty lists, which brings one push.
+- Not run: on the Pi or a Pi Zero 2 W, and in the tool's own container, whose
+  start a run with nothing to push is spared too.
+
+### The DDNS updater's and the sync's secrets as files (2026-12-25)
+
+Under Podman 4.9.3, read-only with every capability dropped, on the files
+`scripts/secret-files.sh` wrote on Debian trixie: `sync` alone made its
+directory where none was, a run without a name wrote the rest, and one more
+wrote nothing.
+
+- adguardhome-sync v0.10.3, with the arguments the stack gives it, ran as
+  1001:2588 between two AdGuard Home v1.0.3s, the standby's over HTTPS on a
+  certificate of its own. It carried a rewrite over, and `standby-sync.sh`'s
+  check of its log passed. Neither its environment nor its log held a password.
+  As another group it could not read them, said so and exited 1.
+- cloudflare-ddns 1.18.0, with no network, took its token as 65534:2587. As
+  65534:65534 it could not read the file, and on an empty one it found no token.
+  Both times it said so and stopped.
+- `validate.sh` failed each by name: a password or the token in the environment,
+  a group the script does not give the directory to, a directory of another
+  service's, root as the user, one more mount and a `*_FILE` variable that
+  switches verification off.
+- Not run: on a Pi, or the updater against Cloudflare.
 
 ### Unbound 1.26.3 (2026-12-22)
 
@@ -3061,12 +3818,12 @@ capability, logged no error and answered `alive.gw-health`, and the health
 check's lookup returned. It was taken before the three days the estate waits for
 a release. Not run: recursion, which the test host could not reach, or the Pi.
 
-### Unbound's recursion (2026-12-23)
+### Unbound's recursion (2026-12-25)
 
 Unbound 1.26.3 at its pinned digest, in pairs: one with `unbound.conf` as it
 was, one as it is, each with root hints naming a stand-in that answered for
-the root and a zone `lab.` under it. The validator was off, since the
-stand-in signs nothing, and `drill` asked each from inside its container.
+the root and a zone `lab.` under it. The validator was off for the first two,
+whose stand-in signs nothing, and `drill` asked each from inside its container.
 
 - 0x20. The stand-in answered names under `lb.lab` with one of four addresses
   at random and the question lower-cased, as a load balancer that ignores
@@ -3078,11 +3835,19 @@ stand-in signs nothing, and `drill` asked each from inside its container.
   from the cache, served expired with a TTL of 30 once its 300 s had run.
   Once the stand-in answered again, the new file resolved new names at once,
   and the old one gave SERVFAIL for 446 s more.
+- The referral path. The stand-in held 122 zones, 66 of them signed, the root
+  and the TLDs among them, and answered after 20 ms. Twenty new names, each a
+  CNAME into a CDN's zone, cost 425 questions with `harden-referral-path` on
+  and 179 with it off, a median of 224 ms and 211 ms. Ten names with four
+  nameservers each, under four TLDs, cost 350 and 88, at 180 ms and 104 ms.
+  Every answer was NOERROR, and those of signed names validated. With the
+  referral for a zone forged, then with the one for its TLD, a signed name gave
+  SERVFAIL and an unsigned one the forged address, on and off alike.
 - `scripts/recursion.sh`, pointed at a third Unbound with the new file,
   passed twice with NOERROR. With the stand-in silent it failed twice after
   8 s, naming no answer, while the warmed name still answered with a TTL
   of 280.
-- Not run: on the Pi, against the real root with DNSSEC, or through
+- Not run: on the Pi, against the internet's own servers, or through
   `gateway-recursion.timer` and its push to Uptime Kuma.
 
 ### PostgreSQL 19 on the Pi (2026-12-09)
@@ -3242,45 +4007,52 @@ while no Vector ran were not archived, the limit `docker_logs` has.
 - On 2026-10-22, without `container_once`, a container's last line reached the
   archive once for each of Vector's repeated asks: 85 times at 0.59.0, 128 at
   0.60.0 and 69 in the run that proved the fix. With it, once.
+- On 2026-12-25, 0.64.0 under Podman 4.9.3, on `vector.yaml` without the
+  containers' source, with a line a second for a minute. It wrote its place 58
+  times and 692,224 bytes at the default `glob_minimum_cooldown_ms`, and once
+  and 57,344 bytes at 60000. Each archived the 60 lines once.
+- The same day, with lines still going to the renamed log for three seconds
+  after each rename: at the default, three rotations cost 35 of 86 lines, and
+  at 60000 one rotation cost none of 36. Killed after 41 lines in 40 seconds, it
+  had ten bytes of that stream on the disk, and none of its lines. Stopped and
+  started again at 60000, it archived each of 19 lines once. Killed instead,
+  within a minute of its first line, it archived each and 11 of them twice.
 
-### Squid (2026-12-22)
+### Squid (2026-12-25)
 
-- The tag's build of 2026-12-22 against the pin's of 2026-12-19, under Podman
-  4.9.3. Of 4,763 regular files in the amd64 build, only `.rock/metadata.yaml`
-  changed, and its package list is the same. It is Squid 7.7.
-  `squid-gnutls -k parse` read the `gateway.conf` rendered from
-  `tests/fixtures/gateway.env`, exited 0 and printed the same five warnings.
-  Not run: the arm64 build, which this machine cannot run.
-- In an isolated box (`tests/sandbox.sh up gateway --isolated --images`),
-  Podman 5.4.2 and netavark 1.14.0 with its nftables driver, the box's `eth0`
-  at 192.168.0.2 and the host step's networks: a stand-in DNS server that
-  answers every A query with 10.1.2.3, on `gw_edge` at 172.28.0.12 and
-  `gw_dns` at 172.28.1.10, publishing 192.168.0.2:53, in AdGuard's place. The
-  pinned Squid at 172.28.0.16 with `dns_nameservers 192.168.0.2`, and a second
-  at 172.28.0.17 with `dns_nameservers 172.28.0.12`. Each request for a new
-  name ended in `ERR_CONNECT_FAIL`, the box having no internet, so each lookup
-  was answered. The first Squid's queries arrived from a bridge's gateway at
-  one source port throughout, through netavark's DNAT and masquerade. The
-  second's arrived from 172.28.0.17 itself. Both resolved with the gateway's
-  rendered ruleset loaded, after the stand-in restarted, while `eth0` held no
-  address and after it was put back. So the failure on the Pi of 2026-12-13
-  was not reproduced (The Pi's install under Podman, above).
-- Not run: the firewall step itself under a running Squid, AdGuard loading
-  the filters step's lists while Squid asks it and 172.28.0.12 on the Pi.
-
-- The tag's build of 2026-12-19 against the pin's of 2026-12-17, under Podman
-  4.9.3, taken before the three days the estate waits. Of 5,352 files in the
-  amd64 build and 5,357 in the Pi's arm64 build, 82 changed in each and none
-  was added or removed. They move Perl from 5.40.1-7ubuntu0.6 to
-  5.40.1-7ubuntu0.7, `libtdb1` from 2:1.4.14+samba4.23.6+dfsg-1ubuntu2.4 to
-  2:1.4.14+samba4.23.6+dfsg-1ubuntu2.8 and Pebble from v1.33.4 to v1.33.5. No
-  file of Squid's changed, and both are Squid 7.7.
+- The tag's build of 2026-12-25 against the pin's of 2026-12-21, under Podman
+  4.9.3 and taken before the three days the estate waits. Of 4,631 files in the
+  amd64 build and 4,638 in the Pi's arm64 build, 28 changed in each and none was
+  added or removed. They move glibc from 2.43-2ubuntu2.8 to 2.43-2ubuntu2.9 and
+  krb5 from 1.22.1-2ubuntu4.3 to 1.22.1-2ubuntu4.4, both security updates, and
+  the rock's own lists. No file of Squid's changed, and both are Squid 7.7.
 - In each amd64 build, `squid-gnutls -k parse` read the `gateway.conf`
   rendered from `tests/fixtures/gateway.env`, exited 0 and printed the same
-  five warnings. Under Pebble, with `PEBBLE_VERBOSE`, no capability,
-  `no_new_privs` and 2048 PIDs, the new build started Squid 7.7 as
-  `_daemon_`, accepting on port 3128, and stopped with exit 0. Not run: a
-  request through it, or the arm64 build, which this machine cannot run.
+  five warnings. Under the unit's arguments each ran as `_daemon_` with no
+  capability, on two networks of a test host: one in `DOCKER_SUBNET` with a
+  stand-in resolver at 172.28.0.12 and one at 198.51.100.0/24 with a web
+  server. Each fetched from the server by address and by name, gave 503 for a
+  name that does not exist and served a package again from its memory. Each
+  refused with 403 a LAN host, a container by address, the DMZ, the carrier's
+  shared range and a `CONNECT` to a private address. On TERM the new build
+  logged `Exiting normally` and stopped within 5 seconds. Not run: the arm64
+  build, which this machine cannot run.
+- On 2026-12-13, in the box `tests/sandbox.sh up gateway --isolated --images`
+  makes, Podman 5.4.2 and netavark 1.14.0 with its nftables driver, the box's
+  `eth0` at 192.168.0.2 and the host step's networks: a stand-in DNS server that
+  answers every A query with 10.1.2.3, on `gw_edge` at 172.28.0.12 and `gw_dns`
+  at 172.28.1.10, publishing 192.168.0.2:53, in AdGuard's place. The pinned
+  Squid at 172.28.0.16 with `dns_nameservers 192.168.0.2`, and a second at
+  172.28.0.17 with `dns_nameservers 172.28.0.12`. Each request for a new name
+  ended in `ERR_CONNECT_FAIL`, the box having no internet, so each lookup was
+  answered. The first Squid's queries arrived from a bridge's gateway at one
+  source port throughout, through netavark's DNAT and masquerade. The second's
+  arrived from 172.28.0.17 itself. Both resolved with the gateway's rendered
+  ruleset loaded, after the stand-in restarted, while `eth0` held no address and
+  after it was put back. So the failure on the Pi of 2026-12-13 was not
+  reproduced (The Pi's install under Podman, above).
+- Not run: the firewall step itself under a running Squid, AdGuard loading
+  the filters step's lists while Squid asks it and 172.28.0.12 on the Pi.
 - On 2026-12-02, with its logs on stderr, on Docker 29.9.2, each request's line
   reached the container's log once and Pebble's restart repeated none. Squid's
   stop lines arrived once. `cache-report.sh` read its copy.
@@ -3329,6 +4101,26 @@ rendered unit carries the check at upstream's timings.
   condition, it was named by `--check` and put back. With the variable empty,
   the converge removed it. `make validate` refused a TXT lookup and a suffix
   that is not Cloudflare's.
+- On 2026-12-25, the VMs' monitors, under Podman 4.9.3 with the fixture from an
+  empty database, each VM an address of the container's own loopback with
+  stand-in services. While none answered, the converge named each VM's monitors
+  with the reason, the media VM's 17 timed out in one line. Given each VM as not
+  installed, it said so in one line for each, and the notes on the Pi's own
+  monitors stayed as they were. With seven services up and the media VM given as
+  not installed, `--look` counted the apps VM's 4 of 4 and the personal VM's 3
+  of 7 up in 8 seconds, and named each that was not with its reason. The media
+  VM's services then came up within half a minute, and the look right after
+  found all 17 up in 5 seconds, where Kuma itself asks each once a minute. With
+  every service up it counted all 29, and `--check` found nothing changed.
+  Before the admin account was made it said so and exited 1.
+- On 2026-12-25, two minutes between checks, under Podman 4.9.3 with the shipped
+  profiles, the 45 monitors Kuma asks itself and their 8 groups, a stand-in
+  answering each. Over the same ten minutes the monitors as they were stored 530
+  rows and wrote 24.8 MB, and as declared now 290 rows and 13.7 MB: 3.6 GB and
+  2.0 GB a day. On the database converged before, `--check` named the interval
+  of 42 monitors and the 8 groups and exited 1, the converge set them, and
+  `--check` then found nothing changed. AdGuard's monitor and the two of DNS
+  were not among them.
 - Not run: on the Pi, in Safari or against real targets.
 
 ### Homepage v2.11.0 (2026-12-23)

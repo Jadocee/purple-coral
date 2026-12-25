@@ -1,5 +1,5 @@
-// The lock, in-process and quick: held, refused, released, and taken over
-// from a run killed without releasing it.
+// The lock, in-process and quick: held, refused, released, taken over from a
+// run killed without releasing it, and lost by one that was only held up.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -51,5 +51,27 @@ test('a live holder keeps its lock fresh past the stale period', async () => {
     release();
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a holder that finds its lock taken, or gone, is told once and leaves it alone', async () => {
+  for (const taken of [true, false]) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'household-lock-'));
+    try {
+      const file = path.join(dir, 'household.lock');
+      let lost = 0;
+      const release = await acquireLock(dir, { staleMs: 800, onLost: () => { lost += 1; } });
+      await new Promise((r) => setTimeout(r, 500));
+      assert.equal(lost, 0, 'its own');
+      // Another run took it over, and in the second round has ended since.
+      if (taken) fs.writeFileSync(file, 'the run that took it');
+      else fs.unlinkSync(file);
+      await new Promise((r) => setTimeout(r, 700));
+      assert.equal(lost, 1);
+      release();
+      assert.equal(fs.existsSync(file), taken);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   }
 });

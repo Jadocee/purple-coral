@@ -5,16 +5,17 @@
 #
 #   tools/offbox-verify.sh <dir>     gateway, media, apps or personal
 #
-# Run monthly by each host's <host>-offbox-verify.timer, which its schedule.sh
-# installs beside the push, and by make backup-verify in each directory. The
-# push checks the size the remote reports just after its upload. This asks
-# again weeks later and reads every byte, as only a restore otherwise would.
+# Run twice a month by each host's <host>-offbox-verify.timer, which its
+# schedule.sh installs beside the push, and by make backup-verify in each
+# directory. The push checks the size the remote reports just after its
+# upload. This asks again weeks later and reads every byte, as only a restore
+# otherwise would.
 # An object expired by a lifecycle rule, replaced or truncated, and a key that
 # can no longer read, fail here, not on the day the archive is needed.
 #
-# It cannot prove the copy decrypts. The private key is never on a host, so
-# that drill is the operator's, on a machine that holds it, with the commands
-# each directory's backup page gives.
+# It cannot prove the copy decrypts. No host keeps the private key, so that
+# drill is the operator's, on a machine that holds it, with the commands each
+# directory's backup page gives.
 #
 # The copy is streamed through sha256sum, never written, so it needs no room
 # and leaves nothing behind.
@@ -33,7 +34,7 @@ if [[ -z "$(env_value BACKUP_OFFBOX_REMOTE)" ]]; then
   echo "BACKUP_OFFBOX_REMOTE is unset in ${dir}/.env: nothing is pushed, so nothing can be read back." >&2
   exit 1
 fi
-command -v rclone >/dev/null || { echo "rclone is not installed: apt install rclone" >&2; exit 1; }
+command -v rclone >/dev/null || { echo "rclone is not installed: make packages installs it" >&2; exit 1; }
 [[ -d "${dest}" ]] || { echo "No backup directory at ${dest}." >&2; exit 1; }
 
 # The marker each push writes: beside its archive on a VM, in its

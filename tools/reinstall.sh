@@ -15,18 +15,24 @@
 # purge removes every container, volume and network of the host's project,
 # the stack's units, their environment files and target, the schedule's
 # units, the host's failure counters and state and CONFIG_ROOT, which holds
-# every app's data. It keeps what the checkout cannot make again, or makes
-# again at a cost: .env, BACKUP_DEST, the media VM's DATA_ROOT, the keys under
-# /etc/selfhost-<dir> beside the stack's environment, such as the VPN's and
-# Dozzle's pairing, the standby's certificate, which the Pi's sync trusts, the
-# packages, the firewall and the service account with its images.
+# every app's data. It turns AppArmor's profile for crun back on where the
+# host step turned it off. It keeps what the checkout cannot make again, or
+# makes again at a cost: .env, BACKUP_DEST, the media VM's DATA_ROOT, the
+# keys under /etc/selfhost-<dir> beside the stack's environment, such as the
+# VPN's and Dozzle's pairing, the standby's certificate, which the Pi's sync
+# trusts, with its key, the standby's keepalived, the packages, the firewall and
+# the service account with its images.
 #
 # reinstall takes a backup and drills it before it stops anything, on the
-# hosts that keep backups, so that what it removes can come back. One stopped
+# hosts that keep backups, so that what it removes can come back. It refuses
+# an archive that the backup setup.sh ends with would delete. One stopped
 # part way is recorded, and a second run refuses until it is told which
 # archive to go on with: a new one would hold what the first run left rather
 # than what it removed. The standby and Renovate keep no backup: the Pi's sync
 # makes the standby's settings again, and Renovate's cache is a cache.
+#
+# A setup that ends in 3 took every step and named those that did not pass, so
+# the reinstall goes on to the restore, and ends in 3 as well.
 #
 # Run as the user who owns the checkout: it asks sudo for each step that needs
 # root, and runs setup.sh as that user, as make setup does.
@@ -115,8 +121,29 @@ root_stop() {
   note "$(count "${#ids[@]}" container) stopped and removed"
 }
 
+# The key of the standby's certificate, which AdGuard alone holds, read as
+# nofollow.py reads a container's file.
+root_key() {
+  local conf
+  conf="$(volume_path "${VPREFIX}adguard_conf" 2>/dev/null)" || return 0
+  python3 -I -B - "${TOOLS}" "${conf}" <<'KEY'
+import sys
+import yaml
+sys.path.insert(0, sys.argv[1])
+import nofollow
+try:
+    conf = yaml.safe_load(nofollow.read(sys.argv[2], "AdGuardHome.yaml"))
+except FileNotFoundError:
+    sys.exit()
+except OSError as exc:
+    sys.exit("    AdGuardHome.yaml could not be read: %s.\n"
+             "    The certificate's key goes with it, so the next install makes another pair." % exc.strerror)
+print((conf.get("tls") or {}).get("private_key") or "")
+KEY
+}
+
 root_remove() {
-  local vols=() nets=() config units
+  local vols=() nets=() config units undone
   config="$(config_root)"
   mapfile -t vols < <(pm volume ls -q 2>/dev/null | grep -E "^${VPREFIX}" || true)
   (( ${#vols[@]} == 0 )) || pm volume rm -f "${vols[@]}" >/dev/null
@@ -159,6 +186,14 @@ root_remove() {
   if [[ -d "${ROOT}/config/rendered" ]]; then
     find "${ROOT}/config/rendered" -mindepth 1 ! -type d ! -name .gitkeep -delete
   fi
+
+  # What a rootful host's host step turned off (tools/podman.sh).
+  undone="$(stack_apparmor_undo)"
+  [[ -z "${undone}" ]] || note "${undone}"
+
+  # The tree a restore left half made has gone, and its mark goes with it, as
+  # setup's own backup would refuse for it.
+  rm -f -- "/var/lib/selfhost-${DIR}/restore-unfinished"
 }
 
 # What of the install is left: nothing but what is kept.
@@ -183,13 +218,14 @@ root_leftovers() {
 }
 
 # Refused while a backup, a drill or a restore is running or unfinished,
-# whichever the host keeps.
+# whichever the host keeps. The restore a reinstall itself stopped in is no
+# hindrance: its record says so, and this run makes it again from nothing.
 root_check() {
   local lock="/run/selfhost-${DIR}/backup.lock" marker="/var/lib/selfhost-${DIR}/restore-unfinished"
   if [[ -e "${lock}" ]] && ! flock -n "${lock}" true; then
     refuse "A backup, a drill or a restore is running. Run this once it has finished."
   fi
-  if [[ -f "${marker}" ]]; then
+  if [[ -f "${marker}" ]] && ! grep -qsx 'mode=restore' "${STATE_FILE}"; then
     refuse "A restore has not finished: $(head -n 1 "${marker}")" \
            "Finish it first (docs/05-operations.md, Backups)."
   fi
@@ -206,6 +242,7 @@ if [[ "${ACTION}" == --root ]]; then
   case "${1:-}" in
     check) root_check ;;
     stop) root_stop ;;
+    key) root_key ;;
     remove) root_remove ;;
     leftovers) root_leftovers ;;
     record) install -d -m 0700 "${STATE_FILE%/*}" && printf '%s\n' "$2" > "${STATE_FILE}" ;;
@@ -278,17 +315,28 @@ listed() { fold -s -w 64 <<<"$1" | sed '1!s/^/            /'; }
 removed_data=""
 [[ -z "${CONFIG}" ]] || removed_data="${CONFIG} with every app's data, "
 kept_extra=""
-[[ "${DIR}" != standby ]] || kept_extra=", the certificate in tls/ that the Pi's sync trusts"
+[[ "${DIR}" != standby ]] || kept_extra=", the certificate in tls/ that the Pi's sync trusts, with its key, keepalived"
 images="the images"
 [[ "$(source "${ROOT}/scripts/lib.sh" >/dev/null 2>&1; printf '%s' "${STACK_ROOTLESS:-0}")" != 1 ]] ||
   images="the service account with its images"
 REMOVED="$(listed "${removed_data}every ${CPREFIX} container and ${VPREFIX} volume and network, the stack's units, environment files and target, the schedule's units, the failure counters and state")"
 KEPT="$(listed ".env${DEST:+, the backups in ${DEST}}${DATA:+, the media in ${DATA}}, the keys in /etc/selfhost-${DIR} beside the stack's environment${kept_extra}, the packages, the firewall and ${images}")"
 
+# The standby's certificate stays, and is nothing without its key, which goes
+# with AdGuard's volume. Its adguard-setup.sh hands the next AdGuard the pair,
+# and takes the key from here.
+keep_key() {
+  local key
+  [[ -f "${ROOT}/tls/adguard.crt" ]] || return 0
+  key="$(phase key)" || return 0
+  [[ -z "${key}" ]] || (umask 077 && printf '%s\n' "${key}" >"${ROOT}/tls/adguard.key")
+}
+
 do_stop_and_remove() {
   say "Stopping ${DIR}"
   phase stop
   say "Removing what its install made"
+  [[ "${DIR}" != standby ]] || keep_key
   phase remove
   phase leftovers || refuse "" "Not everything was removed (above)."
 }
@@ -311,6 +359,21 @@ PLAN
 
 newest_archive() {
   as_root find "${DEST}" -maxdepth 1 -type f -name "${DIR}-*.tar.gz" 2>/dev/null | sort | tail -n 1
+}
+
+# setup.sh ends with a backup of its own, which keeps the newest BACKUP_KEEP
+# archives and deletes the others. One it would delete, and so could not be
+# put back, is refused before anything is removed.
+outlasts_setup() {
+  local name="${ARCHIVE##*/}" keep newer
+  [[ "${name}" == "${DIR}"-*.tar.gz ]] && as_root test "${ARCHIVE%/*}" -ef "${DEST}" || return 0
+  keep="$(env_get BACKUP_KEEP)"
+  newer="$(as_root find "${DEST}" -maxdepth 1 -name "${DIR}-*.tar.gz" -printf '%f\n' |
+           awk -v name="${name}" '$0 > name' | wc -l)"
+  (( newer + 1 < keep )) ||
+    refuse "" "Setup ends with a backup, which would delete ${ARCHIVE}: it keeps" \
+           "the newest BACKUP_KEEP=${keep}, its own among them, and ${newer} here are newer. Set it to $((newer + 2)) or" \
+           "more in .env, then run this again. Nothing has been changed."
 }
 
 resume_line() {
@@ -376,6 +439,7 @@ do_reinstall() {
       refuse "backup.sh finished, but no new archive is in ${DEST}. Nothing has been changed."
   fi
   if [[ -n "${ARCHIVE}" ]]; then
+    outlasts_setup
     say "Drilling ${ARCHIVE}"
     as_root "${ROOT}/scripts/restore.sh" --drill "${ARCHIVE}" ||
       refuse "" "${ARCHIVE} does not restore (above), so nothing has been changed."
@@ -404,10 +468,21 @@ PLAN
   do_stop_and_remove
 
   say "Installing ${DIR} again"
-  "${ROOT}/scripts/setup.sh"
+  local ended=0 restored=0
+  "${ROOT}/scripts/setup.sh" || ended=$?
+  (( ended == 0 || ended == 3 )) || exit "${ended}"
   if [[ ${MODE} == restore ]]; then
     say "Restoring ${ARCHIVE}"
-    printf 'restore\n' | as_root "${ROOT}/scripts/restore.sh" "${ARCHIVE}"
+    printf 'restore\n' | as_root "${ROOT}/scripts/restore.sh" "${ARCHIVE}" || restored=$?
+    (( restored == 0 || restored == 3 )) || exit "${restored}"
+    # The install above gave .env the empty apps' keys, and the restored apps
+    # hold their own: every step meets them once more, and takes theirs.
+    if [[ "${DIR}" == @(media|apps|personal) ]]; then
+      say "Setting up what was restored"
+      ended=0
+      "${ROOT}/scripts/setup.sh" --reload || ended=$?
+      (( ended == 0 || ended == 3 )) || exit "${ended}"
+    fi
   fi
 
   phase clear
@@ -415,6 +490,9 @@ PLAN
   echo
   if [[ ${MODE} == restore ]]; then
     echo "Reinstalled, with $(basename "${ARCHIVE}") put back."
+  elif [[ "${DIR}" == standby ]]; then
+    echo "Reinstalled from nothing. The Pi's next sync, within 15 minutes, pushes its settings here again."
+    echo "make standby-sync on the Pi does so now."
   else
     echo "Reinstalled from nothing: every app starts empty, as on a first install (docs/02-install.md)."
     if [[ -n "${ARCHIVE}" ]]; then
@@ -422,6 +500,9 @@ PLAN
       echo "To go back to it: make restore ARCHIVE=${ARCHIVE}"
     fi
   fi
+  (( restored == 0 )) || echo "The restore is whole, but for the services it named as not up: make up tries them again."
+  (( ended == 0 )) || echo "Setup went on without the steps it named at its end, each there with what tries it again."
+  (( ended == 0 && restored == 0 )) || exit 3
 }
 
 case "${ACTION}" in

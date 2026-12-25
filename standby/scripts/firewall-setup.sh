@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Gives ${LAN_IF} its static address under systemd-networkd and loads
 # standby.nft: default-drop input and forward, admitting VRRP from the gateway,
-# DNS from the LAN and any IoT network, the gateway's sync on :3443 and SSH
-# from the admin range.
+# DNS from the LAN and any IoT or work network, the gateway's sync on :3443 and
+# SSH from the admin range.
 # setup.sh runs it before the stack, so AdGuard's unauthenticated setup wizard
 # is never reachable from the LAN.
 #
@@ -12,6 +12,11 @@
 # netavark's rules live beside it, in table inet netavark, which Podman writes
 # as each container starts, and a flush would take its DNAT and masquerade
 # with it.
+#
+# --check changes nothing and asks nothing. It exits 0 where the host has all of
+# it as .env and this checkout give it, and otherwise says what differs and
+# exits 1. setup.sh asks it whether there is anything to apply, and smoke.sh
+# whether this host would filter a takeover as the repository says.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -19,6 +24,8 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 source "${ROOT}/scripts/lib.sh"
 # shellcheck source=scripts/dns-clients.sh
 source "${ROOT}/scripts/dns-clients.sh"
+# shellcheck source=../tools/in-force.sh
+source "${STACK_TOOLS}/in-force.sh"
 
 require_root
 load_env "${ROOT}/.env"
@@ -26,12 +33,71 @@ load_env "${ROOT}/.env"
 for var in LAN_IF STANDBY_LAN_IP ROUTER_IP PI_LAN_IP LAN_SUBNET ADMIN_SUBNET; do
   [[ -n "${!var:-}" ]] || { echo "${var} is unset in .env." >&2; exit 1; }
 done
-command -v nft >/dev/null || { echo "Install nftables: apt install nftables" >&2; exit 1; }
+command -v nft >/dev/null || { echo "nft is missing: make packages installs it." >&2; exit 1; }
 command -v networkctl >/dev/null ||
   { echo "networkctl is missing. systemd-networkd is needed for the static address." >&2; exit 1; }
 ip link show dev "${LAN_IF}" >/dev/null 2>&1 ||
   { echo "There is no interface ${LAN_IF}: set LAN_IF in .env (ip -br link)." >&2; exit 1; }
 dns_clients || { echo "Correct IOT_SUBNET or WORK_SUBNET ('make validate' checks them) and retry." >&2; exit 1; }
+
+# Everything it installs, made before anything changes.
+STAGE="$(mktemp -d)"
+trap 'rm -rf "${STAGE}"' EXIT
+render_trees "${ROOT}" "${STAGE}" nftables network >/dev/null
+[[ -s "${STAGE}/nftables/standby.nft" && -s "${STAGE}/network/12-lan.network" ]] ||
+  { echo "The nftables or network template rendered nothing." >&2; exit 1; }
+# A ruleset nft rejects is a mistake in .env, found before anything changes
+# rather than inside the revert window.
+nft -c -f "${STAGE}/nftables/standby.nft"
+
+# Raspberry Pi OS runs NetworkManager. Left managing ${LAN_IF} beside networkd,
+# the two fight over its addresses, and NetworkManager's reapply deletes any
+# address it did not add: DNS_VIP among them.
+NM_CONF=/etc/NetworkManager/conf.d/90-standby-unmanaged.conf
+NM_PRESENT=0
+[[ -d /etc/NetworkManager ]] && NM_PRESENT=1
+printf '[keyfile]\nunmanaged-devices=interface-name:%s\n' "${LAN_IF}" >"${STAGE}/nm.conf"
+
+# cloud-init turns the imager's network-config into netplan, and netplan into
+# a NetworkManager profile, at every boot. This file stops the regeneration.
+CLOUD_CONF=/etc/cloud/cloud.cfg.d/99-standby-network.cfg
+CLOUD_PRESENT=0
+[[ -d /etc/cloud/cloud.cfg.d ]] && CLOUD_PRESENT=1
+printf 'network: {config: disabled}\n' >"${STAGE}/cloud.cfg"
+
+# Debian's unit stops by flushing the whole ruleset, so `systemctl restart
+# nftables` would remove netavark's rules with no error. Stopping it removes
+# this table instead.
+STOP_CONF=/etc/systemd/system/nftables.service.d/60-standby.conf
+cat >"${STAGE}/stop.conf" <<'DROPIN'
+# Written by scripts/firewall-setup.sh. Podman's netavark owns the rest of the
+# ruleset.
+[Service]
+ExecStop=
+ExecStop=-/usr/sbin/nft delete table inet standby
+DROPIN
+
+# networkd's own address has an infinite lifetime. One still left from a DHCP
+# lease does not.
+static_address() {
+  grep -q 'valid_lft forever' < <(ip -4 -o addr show dev "${LAN_IF}" to "${STANDBY_LAN_IP}/32" 2>/dev/null)
+}
+
+if [[ "${1:-}" == --check ]]; then
+  rc=0
+  same_file "${STAGE}/nftables/standby.nft" /etc/nftables.conf || rc=1
+  for unit in "${STAGE}"/network/*; do
+    same_file "${unit}" "/etc/systemd/network/${unit##*/}" || rc=1
+  done
+  ((NM_PRESENT == 0)) || same_file "${STAGE}/nm.conf" "${NM_CONF}" || rc=1
+  ((CLOUD_PRESENT == 0)) || same_file "${STAGE}/cloud.cfg" "${CLOUD_CONF}" || rc=1
+  same_file "${STAGE}/stop.conf" "${STOP_CONF}" || rc=1
+  own_nftables "nft delete table inet standby" || rc=1
+  static_address || { echo "${LAN_IF} does not hold ${STANDBY_LAN_IP} as networkd's own, static address."; rc=1; }
+  same_table "${STAGE}/nftables/standby.nft" inet standby || rc=1
+  ((rc)) || echo "every rule of the firewall, as loaded and as the next boot loads it, and ${LAN_IF}'s static address are as .env gives them"
+  exit "${rc}"
+fi
 
 # Another host already answering at STANDBY_LAN_IP would share it with this one
 # once the switch is made. The neighbour entry is flushed first, so only an
@@ -121,15 +187,8 @@ fi
 read -r -p "Proceed? [y/N] " reply
 [[ "${reply}" == "y" || "${reply}" == "Y" ]] || { echo "Aborted."; exit 1; }
 
-STAGE="$(mktemp -d)"
 BACKUP="$(mktemp -d)"
 trap 'rm -rf "${STAGE}" "${BACKUP}"' EXIT
-render_trees "${ROOT}" "${STAGE}" nftables network >/dev/null
-[[ -s "${STAGE}/nftables/standby.nft" && -s "${STAGE}/network/12-lan.network" ]] ||
-  { echo "The nftables or network template rendered nothing." >&2; exit 1; }
-# A ruleset nft rejects is a mistake in .env, found before anything changes
-# rather than inside the revert window.
-nft -c -f "${STAGE}/nftables/standby.nft"
 
 # Snapshot BEFORE touching anything: this table if it exists, and every file
 # that decides who owns ${LAN_IF}'s address. The snapshot is proven loadable
@@ -156,30 +215,18 @@ networkd_sockets() {
 }
 NETWORKD_SOCKETS="$(networkd_sockets)"
 
-# Raspberry Pi OS runs NetworkManager. Left managing ${LAN_IF} beside networkd,
-# the two fight over its addresses, and NetworkManager's reapply deletes any
-# address it did not add: DNS_VIP among them.
-NM_CONF=/etc/NetworkManager/conf.d/90-standby-unmanaged.conf
-NM_PRESENT=0
-[[ -d /etc/NetworkManager ]] && NM_PRESENT=1
 NM_HAD_CONF=0
 if [[ -f "${NM_CONF}" ]]; then
   cp -a "${NM_CONF}" "${BACKUP}/nm-unmanaged.conf"
   NM_HAD_CONF=1
 fi
-
-# cloud-init turns the imager's network-config into netplan, and netplan into
-# a NetworkManager profile, at every boot. This file stops the regeneration.
-# netplan's own files are not edited here, but they are what that profile is
-# made from, so they are part of the state a revert returns to.
-CLOUD_CONF=/etc/cloud/cloud.cfg.d/99-standby-network.cfg
-CLOUD_PRESENT=0
-[[ -d /etc/cloud/cloud.cfg.d ]] && CLOUD_PRESENT=1
 CLOUD_HAD_CONF=0
 if [[ -f "${CLOUD_CONF}" ]]; then
   cp -a "${CLOUD_CONF}" "${BACKUP}/cloud-network.cfg"
   CLOUD_HAD_CONF=1
 fi
+# netplan's own files are not edited here, but they are what cloud-init's
+# profile is made from, so they are part of the state a revert returns to.
 NETPLAN_PRESENT=0
 if [[ -d /etc/netplan ]]; then
   NETPLAN_PRESENT=1
@@ -254,14 +301,13 @@ trap 'revert; exit 1' ERR INT TERM HUP
 # applies if someone starts it again. Only a running one is reloaded, and a
 # reload that fails there still reverts.
 if [[ "${NM_PRESENT}" -eq 1 ]]; then
-  mkdir -p /etc/NetworkManager/conf.d
-  printf '[keyfile]\nunmanaged-devices=interface-name:%s\n' "${LAN_IF}" >"${NM_CONF}"
+  install -D -m 0644 "${STAGE}/nm.conf" "${NM_CONF}"
   if systemctl is-active --quiet NetworkManager; then
     systemctl reload NetworkManager
   fi
 fi
 if [[ "${CLOUD_PRESENT}" -eq 1 ]]; then
-  printf 'network: {config: disabled}\n' >"${CLOUD_CONF}"
+  install -m 0644 "${STAGE}/cloud.cfg" "${CLOUD_CONF}"
 fi
 
 for unit in "${STAGE}"/network/*; do
@@ -272,13 +318,12 @@ systemctl enable --now systemd-networkd
 # applies changed ones (KeepConfiguration among them) inside the 120 s window.
 networkctl reload
 
-# networkd's own address has an infinite lifetime. One still left from a DHCP
-# lease does not. A file that lost to another .network for ${LAN_IF} (netplan
-# renders them too) would leave the lease in place, so this waits for the
-# static address and route rather than trusting the reload.
+# A file that lost to another .network for ${LAN_IF} (netplan renders them too)
+# would leave a DHCP lease in place, so this waits for the static address and
+# route rather than trusting the reload.
 applied=0
 for _ in $(seq 1 20); do
-  if grep -q 'valid_lft forever' < <(ip -4 -o addr show dev "${LAN_IF}" to "${STANDBY_LAN_IP}/32" 2>/dev/null) &&
+  if static_address &&
      ip -4 route show default dev "${LAN_IF}" 2>/dev/null |
        awk -v r="${ROUTER_IP}" '$2 == "via" && $3 == r { found = 1 } END { exit !found }'; then
     applied=1
@@ -320,17 +365,7 @@ if read -r -t 120 -p "Type 'keep' within 120s to make it permanent: " answer &&
   # Debian's stock first line, so loading it at boot or on reload never
   # touches netavark's table.
   install -m 0644 "${CANDIDATE}" /etc/nftables.conf
-  # Debian's unit stops by flushing the whole ruleset, so `systemctl restart
-  # nftables` would remove netavark's rules with no error. Stopping it
-  # removes this table instead.
-  mkdir -p /etc/systemd/system/nftables.service.d
-  cat >/etc/systemd/system/nftables.service.d/60-standby.conf <<'DROPIN'
-# Written by scripts/firewall-setup.sh. Podman's netavark owns the rest of the
-# ruleset.
-[Service]
-ExecStop=
-ExecStop=-/usr/sbin/nft delete table inet standby
-DROPIN
+  install -D -m 0644 "${STAGE}/stop.conf" "${STOP_CONF}"
   systemctl daemon-reload
   systemctl enable nftables
   rm -f "${CANDIDATE}"

@@ -8,7 +8,7 @@
 | Ghostfolio | `personal-ghostfolio` | 3333 | internet only, and Authentik on the Pi's 443 from `172.29.1.13` | `PUID:PGID` | none |
 | Ghostfolio's Postgres | `personal-ghostfolio-db` | none | none, `personal_folio` only | `PUID:PGID` | `ghostfolio-db/` |
 | Ghostfolio's Valkey | `personal-ghostfolio-cache` | none | none, `personal_folio` only | `PUID:PGID` | nothing: it keeps no file |
-| Wallos | `personal-wallos` | 8282, its nginx's 80 | internet only, and Authentik on the Pi's 443 from `172.29.1.12` | root at start. PHP as `PUID:PGID` | `wallos/db/`, `wallos/logos/` |
+| Wallos | `personal-wallos` | 8282, its nginx's 80 | internet only, and Authentik on the Pi's 443 from `172.29.1.12` | root at start. PHP as 82 | `wallos/db/`, `wallos/logos/` |
 | linkding | `personal-linkding` | 9090 | internet only, and Authentik on the Pi's 443 from `172.29.1.11` | root at start. Its servers as 33 | `linkding/` |
 | openGym | `personal-opengym` | 8383, its nginx's 8080 | none: `personal_ingress`, and its server on `personal_gym` | `PUID:PGID` | nothing: it keeps no file |
 | openGym's server | `personal-opengym-api` | none | Authentik alone, on the Pi's 443 from `172.29.2.17`. Its web container on `personal_gym` | `PUID:PGID` | `opengym/` |
@@ -21,6 +21,9 @@
 | Nametag's Postgres | `personal-nametag-db` | none | none, `personal_circle` only | `PUID:PGID` | `nametag-db/` |
 | openNutrition | `personal-opennutrition` | 8686, its server's 3000 | internet only: Open Food Facts and NIH's supplement labels. openGym's server on `personal_gym`, from `172.29.6.11`, and its Postgres on `personal_nutrition` | `PUID:PGID` | `opennutrition/uploads/` |
 | openNutrition's Postgres | `personal-opennutrition-db` | none | none, `personal_nutrition` only | `PUID:PGID` | `opennutrition-db/` |
+| Dawarich | `personal-dawarich` | 8888, its server's 3000 | Authentik alone, on the Pi's 443 from `172.29.2.18`. Its Postgres and its Valkey on `personal_places` | `PUID:PGID` | `dawarich/storage/`, and `dawarich/tmp/` in no archive |
+| Dawarich's Postgres with PostGIS | `personal-dawarich-db` | none | none, `personal_places` only | `PUID:PGID` | `dawarich-db/` |
+| Dawarich's Valkey | `personal-dawarich-cache` | none | none, `personal_places` only | `PUID:PGID` | `dawarich-cache/`, the queue of jobs it had at its last stop or save, in no archive |
 | openNutrition's food data load | `personal-opennutrition-seed`, while it runs | none | none: its Postgres alone, on `personal_nutrition` | `PUID:PGID` | nothing |
 | The household job | `personal-household-run-<id>`, while it runs | none | none: Actual alone, on `personal_apps` | `PUID:PGID` | `household/` |
 | Up's fetch | `personal-up-fetch-run-<id>`, while it runs | none | internet only: `api.up.com.au` | `PUID:PGID` | `household/feeds/` |
@@ -62,6 +65,11 @@ by name on an internal network of its own, and Authentik through the Pi.
 | openNutrition | its Postgres | `opennutrition-db:5432`, in `DATABASE_URL`, with `OPENNUTRITION_DB_PASSWORD` |
 | openNutrition | openGym's server, for each linked partner's training | `http://172.29.6.10:3000`, its `OPENGYM_URL`, from `172.29.6.11` on `personal_gym`, with the openGym session that partner's pairing gave it |
 | openNutrition | Open Food Facts | each barcode lookup, its user agent naming `OPENNUTRITION_CONTACT`, found through `DNS_SERVERS` |
+| Dawarich | its Postgres | `dawarich-db:5432`, with `DAWARICH_DB_PASSWORD` |
+| Dawarich | its Valkey | `dawarich-cache:6379`, in `REDIS_URL`, with `DAWARICH_CACHE_PASSWORD` |
+| Dawarich | Authentik, for sign-in | `https://auth.${DOMAIN}/application/o/dawarich/.well-known/openid-configuration`, through the Pi, at each sign-in, then `/application/o/token/`, `/userinfo/` and the keys at `/application/o/dawarich/jwks/` |
+| A partner's phone | Dawarich | `https://places.${DOMAIN}/api/v1/`, through the Pi with no sign-in, each request with that partner's key |
+| Dawarich's pages, in a partner's browser | the authors' map server | `https://tyles.dwri.xyz` for the tiles and `https://protomaps.github.io` for the lettering, from the browser and never from the VM |
 | openGym's web app, in a partner's browser | openNutrition | `https://nutrition.${DOMAIN}/api/v1/integration/summary` through the Pi, with the token that partner's pairing gave it, which reads nothing else |
 | Nametag | itself, for its two daily calls | `http://127.0.0.1:3000/api/cron/send-reminders` and `/purge-deleted`, with `NAMETAG_CRON_SECRET`, asked inside its container by `personal-circle.timer` |
 | The household job | Actual | `http://actual:5006`, with `HOUSEHOLD_TOKEN`: neither Traefik nor Authentik is in the way |
@@ -74,8 +82,8 @@ by name on an internal network of its own, and Authentik through the Pi.
 | Nametag | its mail server | `NAMETAG_MAIL_HOST` on `NAMETAG_MAIL_PORT`, found through `DNS_SERVERS` |
 | openGym's server | Authentik, for sign-in | `https://auth.${DOMAIN}/application/o/opengym/.well-known/openid-configuration`, through the Pi, then `/application/o/token/`, the keys at `/application/o/opengym/jwks/` and `/userinfo/` |
 
-Each of the six that sign in through Authentik has `auth.${DOMAIN}` pinned
-to `PI_LAN_IP` by `extra_hosts`, so its server-side requests go to the Pi
+Each app that signs in through Authentik has `auth.${DOMAIN}` pinned to
+`PI_LAN_IP` by `extra_hosts`, so its server-side requests go to the Pi
 whatever answers DNS, and reach it only from the fixed address the
 firewall's exception names. The browser is sent to
 `/application/o/authorize/`. Only the code exchange, the user's details and
@@ -358,6 +366,51 @@ account, at its fixed address on `personal_nutrition`, which reaches
 nothing, its data in `CONFIG_ROOT/opennutrition-db`, dumped nightly and
 never archived as files. openNutrition's migrations add the `pg_trgm`
 extension, for its food search.
+
+**Dawarich.** Where each partner has been: a map of every day, the trips,
+and the countries and distances of each month, from the positions their
+phones send. Upstream's 1.26.1 image, a Rails server run as the stack's
+account on a read-only root with no capability, its pages and its jobs in
+the one process, one job at a time. Its entrypoint migrates the database at
+every start, forward and never back, after which `/api/v1/ready` answers 200
+only while its database and its cache do. It answers to `places.${DOMAIN}`
+alone and only as if by HTTPS, so its own healthcheck, the gateway's and the
+smoke test's send both headers. Sign-in is Authentik's alone, by the client
+`dawarich`: each partner's first sign-in makes their account, keyed on their
+Authentik identity, and password sign-in and sign-up are off in its settings
+and in the switch its cache keeps, which each start sets. Its `/setup` makes
+whoever opens it first the administrator until a mark in its database says
+that is done, so its command makes the mark before its server listens. Its
+administrator is the account `DAWARICH_ADMIN_EMAIL` names, or nobody
+(`scripts/places.sh`). Files imported and exported, and each route video,
+are in `CONFIG_ROOT/dawarich/storage`, the one state outside its database.
+`CONFIG_ROOT/dawarich/tmp` holds its compiled code and what it stages, in no
+archive. At 1 GiB it ends itself, and its jobs run again (docs/decisions.md,
+"Dawarich alone has a memory limit").
+
+It reaches Authentik and nothing else, so it looks up no address: a position
+sent to a lookup service would tell it everywhere the two of you go. It
+names the countries from the borders its database holds, the search box of
+its map finds nothing, and what is typed there goes to its own log. A poster
+drawn by the server fails too, as it asks for tiles itself. A phone's
+requests carry a key and no sign-in, so the gateway passes them on a route
+of their own, by path and method, and keeps no access log of any of its
+routes (the gateway's docs/decisions.md). docs/02-install.md, section 10,
+sets it up, and `make places OFF=1` turns it off.
+
+**Dawarich's Postgres.** Postgres 19 as the others here, in PostGIS's own
+image of it, which brings PostGIS 3.7, <!-- not a pin --> as the stack's
+account at its fixed address on `personal_places`, which reaches nothing,
+its data in `CONFIG_ROOT/dawarich-db`, dumped nightly and never archived as
+files. A newer build of the image brings a newer PostGIS library and leaves
+the functions in the database as they were, so `scripts/places.sh --settle`,
+in the `stack` step, updates them, and the smoke test compares the two.
+
+**Dawarich's Valkey.** Its cache and its queue of jobs. The one Valkey here
+that writes to disk, as an import cut by a stop would otherwise be lost
+while Dawarich calls it completed: it saves as it stops, and once an hour
+while anything has changed. It is in no archive, so a restored database
+starts with an empty one.
 
 **The household job.** Not a service that runs: `scripts/household.sh`, its
 `make` targets, `personal-household.timer` and `personal-rent.timer` run it

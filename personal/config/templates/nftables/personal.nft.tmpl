@@ -44,12 +44,19 @@ table inet personal {
     type filter hook input priority filter; policy drop;
 
     ct state established,related accept
+    # The answers to smoke.sh's ping of ff02::1, its proof that Proxmox
+    # passes no IPv6. Each host answers from its own address, which matches
+    # no connection conntrack keeps for a ping sent to a group, and an echo
+    # reply cannot start one, so every answer is invalid: dropped below, the
+    # check could never fail. The kernel discards a reply no ping asked for.
+    iifname "${LAN_IF}" icmpv6 type echo-reply accept comment "answers to smoke.sh's ping of ff02::1"
     ct state invalid drop
     iif lo accept
 
     ip protocol icmp icmp type { echo-request, destination-unreachable, time-exceeded } accept
     icmpv6 type { destination-unreachable, packet-too-big, time-exceeded, parameter-problem,
                   echo-request, nd-router-advert, nd-neighbor-solicit, nd-neighbor-advert } accept
+    iifname "${LAN_IF}" icmpv6 type mld-listener-query accept comment "the LAN's querier asks which multicast groups this VM hears"
     udp sport 67 udp dport 68 accept comment "DHCP, while the address is a lease"
 
     iifname "${LAN_IF}" ip saddr @ssh_from tcp dport 22 accept comment "SSH, from the Pi and the admin range"
@@ -65,6 +72,11 @@ table inet personal {
     # own sign-in behind it (AGENTS.md section 5).
     iifname "${LAN_IF}" ip saddr @pi ip daddr ${VM_PERSONAL_HOST} tcp dport { ${PERSONAL_PORTS} } accept comment "Traefik on the Pi"
 
+    # Broadcast and multicast that no rule above admits, mostly the LAN's
+    # discovery, is dropped without a line: it would take every line the
+    # limit below allows. DHCP's answer and IPv6's neighbours arrive this way
+    # too, so this stays below every accept.
+    meta pkttype { broadcast, multicast } counter drop comment "broadcast and multicast, unlogged"
     limit rate 5/minute log prefix "personal-input-drop " level info
     counter comment "dropped-input"
   }
@@ -89,7 +101,16 @@ table inet personal {
     meta skuid != ${PUID} accept
     oifname "${LAN_IF}" ip daddr @resolvers meta l4proto { tcp, udp } th dport 53 accept comment "DNS through the resolvers"
     oifname "${LAN_IF}" ip daddr @pi tcp dport 443 accept comment "Authentik through Traefik, for the apps' single sign-on"
-    meta nfproto ipv6 counter drop comment "the account has no IPv6"
+    meta skuid ${PUID} meta nfproto ipv6 counter drop comment "the account has no IPv6"
+    # What is left of IPv6 no account sent: it is the kernel's own, with no
+    # socket and so no UID for a rule above to match. Of it pass its answers
+    # to who holds this VM's address and to which multicast groups it hears.
+    # A host that hears smoke.sh's ping of ff02::1 needs the first before it
+    # can answer. A bridge that snoops, on a LAN with a multicast querier,
+    # needs the second before it passes that host's question on. With either
+    # dropped here, the check could never fail.
+    oifname "${LAN_IF}" icmpv6 type { nd-neighbor-advert, mld-listener-report, mld2-listener-report } accept comment "the kernel's answers to its neighbours"
+    meta nfproto ipv6 counter drop comment "no other IPv6"
     ip daddr @private counter drop comment "the account's egress is the internet and never home"
     counter accept comment "the internet, as direct's egress and Nametag's mail need it"
   }

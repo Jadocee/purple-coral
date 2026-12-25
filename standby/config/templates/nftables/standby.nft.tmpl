@@ -10,9 +10,9 @@ table inet standby
 delete table inet standby
 
 table inet standby {
-  # Whom AdGuard answers: the LAN, and the gateway's IoT network when there is
-  # one, whose queries the router routes here with their sources intact while
-  # this host holds DNS_VIP. scripts/dns-clients.sh derives it.
+  # Whom AdGuard answers: the LAN, and the gateway's IoT and work networks when
+  # there are any, whose queries the router routes here with their sources
+  # intact while this host holds DNS_VIP. scripts/dns-clients.sh derives it.
   set dns_clients {
     type ipv4_addr
     flags interval
@@ -52,6 +52,10 @@ table inet standby {
     iifname "${LAN_IF}" ip saddr @admin_nets tcp dport 22 accept comment "SSH from the admin range"
     iifname "${LAN_IF}" ip saddr ${PI_LAN_IP} ip daddr ${STANDBY_LAN_IP} tcp dport 22 accept comment "SSH jumped through the gateway"
 
+    # Broadcast and multicast, mostly the LAN's discovery, is dropped without
+    # a line: it would take every line the limit below allows. No accept above
+    # needs any of it, as the two Pis' VRRP is unicast.
+    meta pkttype { broadcast, multicast } counter drop comment "broadcast and multicast, unlogged"
     limit rate 5/minute log prefix "nft-input-drop " level info
     counter comment "dropped-input"
   }
@@ -67,7 +71,7 @@ table inet standby {
     # port from a packet routed straight at the bridge's subnet. That one shape
     # covers STANDBY_LAN_IP and DNS_VIP alike. A rule naming `ip daddr` of
     # either would never match.
-    iifname "${LAN_IF}" oifname "sb-dns" ct status dnat meta l4proto { tcp, udp } th dport 53 ip saddr @dns_clients accept comment "the LAN, and any IoT network, resolve through AdGuard"
+    iifname "${LAN_IF}" oifname "sb-dns" ct status dnat meta l4proto { tcp, udp } th dport 53 ip saddr @dns_clients accept comment "the LAN, and any IoT or work network, resolve through AdGuard"
     # PI_LAN_IP is also every VPN peer and container the gateway masquerades.
     # The gateway forwards nothing to this port but gw_dns traffic, where its
     # sync runs, so here the source is that network or the gateway host. HTTPS

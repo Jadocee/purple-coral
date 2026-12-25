@@ -51,8 +51,8 @@ mailed through Cloudflare Email Sending, and reset it with their second factor
 
 Every Authentik login presents a second factor. Authentik itself is declared
 rather than clicked together: its blueprints say which group reaches each route
-and declare the OpenID clients of Jellyfin, Homarr, qui, Actual, Ghostfolio,
-Wallos, linkding and Nametag. Sign-up is by single-use invitation alone.
+and declare an OpenID client for each app that signs people in through it.
+Sign-up is by single-use invitation alone.
 
 To install, start with [docs/01-install.md](docs/01-install.md). Before changing
 anything, read [AGENTS.md](AGENTS.md).
@@ -96,8 +96,8 @@ flowchart TB
   GW -->|"input: VRRP from ${STANDBY_LAN_IP} only,<br/>TTL 255, ahead of conntrack"| KA
   KA <-->|"VRRP, unicast: whichever outbids the other<br/>holds ${DNS_VIP}"| SBY
   AG -->|"upstream 172.28.1.53:53"| UB --> ROOT
-  AG -.->|"its rewrites, rules and clients, copied every<br/>15 minutes by gateway-standby-sync.timer"| SBY
-  TFK --> BACK(["local containers via the docker provider,<br/>Proxmox VMs and DMZ hosts via the file provider"])
+  AG -.->|"its rewrites, rules and clients, copied within<br/>15 minutes by gateway-standby-sync.timer"| SBY
+  TFK --> BACK(["local containers, Proxmox VMs and DMZ hosts,<br/>each route from a file"])
 ```
 
 Order is what the diagram's boxes cannot show: it decides what each table sees,
@@ -139,10 +139,10 @@ rules for one. Nothing covers DNS while the Pi's AdGuard is down.
 | Network | Purpose | Internal |
 |---|---|---|
 | `gw_edge` | Traefik to any routed service | no |
-| `gw_dns` | AdGuard to Unbound (at `172.28.1.53`), and the standby sync's run container | no |
+| `gw_dns` | AdGuard to Unbound (at `172.28.1.53`), and the standby sync's run container. `gateway.nft` lets it reach public addresses, and the sync the standby | no |
 | `gw_identity` | Authentik to Postgres | yes |
-| `gw_socket` | Traefik and Vector to docker-socket-proxy | yes |
-| `gw_security` | Traefik to CrowdSec's LAPI and AppSec | no |
+| `gw_socket` | Vector to docker-socket-proxy | yes |
+| `gw_security` | Traefik to CrowdSec's LAPI and AppSec. `gateway.nft` lets it reach public addresses alone | no |
 | `gw_ddns` | the DDNS updater alone. `gateway.nft` lets it reach public addresses on 443 and 53 and nothing else | no |
 | `gw_logs` | Traefik and Uptime Kuma to Dozzle, which asks no one to sign in, so nothing else is on it | yes |
 | `gw_dozzle` | Dozzle alone, to its agents and remote hosts on the VMs on 7007 and 2375, and to nothing else | no |
@@ -154,7 +154,7 @@ and drawing the full membership graph on top of them only produces crossings:
 flowchart LR
   SOCK[("/run/podman/podman.sock")] --> DSP["docker-socket-proxy<br/>POST=0"]
   DSP --- NS{{"gw_socket, internal"}}
-  NS --- USERS["traefik, vector<br/>read Podman's API and cannot create a container"]
+  NS --- USERS["vector<br/>reads Podman's API and cannot create a container"]
   SOCK --> DASH["dashboard-socket-proxy<br/>no network, the container list and stats alone"]
   DASH --- VOL[("gw_dashboard_socket<br/>a Unix socket")]
   VOL --- HP["homepage<br/>never sees an environment"]
@@ -184,13 +184,14 @@ matches the resolved address.
 ## Design decisions
 
 1. **No raw API socket.** Podman's API socket, which speaks Docker's API, is
-   root's. Traefik reaches `tcp://docker-socket-proxy:2375` with `POST=0`, so a
-   Traefik compromise cannot create containers. The admin dashboard has a proxy
-   of its own, with no network, that serves the container list and one-shot
-   stats and refuses inspect, so the dashboard never sees a container's
-   environment. Dozzle has one too, which serves the reads Dozzle makes and
-   refuses every write. Dozzle itself sits on a network only Traefik and Uptime
-   Kuma share, since it asks no one to sign in.
+   root's. Traefik does not read it at all: its routes come from files, never
+   from a container's labels. Vector reaches `tcp://docker-socket-proxy:2375`
+   with `POST=0`, so it can read the containers' logs and create nothing. The
+   admin dashboard has a proxy of its own, with no network, that serves the
+   container list and one-shot stats and refuses inspect, so the dashboard
+   never sees a container's environment. Dozzle has one too, which serves the
+   reads Dozzle makes and refuses every write. Dozzle itself sits on a network
+   only Traefik and Uptime Kuma share, since it asks no one to sign in.
 2. **Templated configuration.** Traefik's static and dynamic configuration and
    Squid's cannot interpolate environment variables natively, so a throwaway
    `config-render` init container renders `config/templates/**/*.tmpl` into
@@ -229,6 +230,8 @@ matches the resolved address.
    - `chain-personal`: `chain-household` with its applications bound to the
      group `personal` alone, the couple, which is given by hand and never by
      invitation.
+   - `chain-personal-map`: `chain-personal` with a policy that lets a page draw
+     its map from two sites and ask no other, for Dawarich.
    - `chain-identity`: Authentik's own routes.
    - `chain-identity-admin`: the same, for the admin interface's page, without
      Apple's script, which only the sign-in loads.
@@ -345,15 +348,16 @@ matches the resolved address.
 │   ├── authentik-password.sh  akadmin's password, new and shown once, and a dead value in .env. --check: whether the bootstrap password still opens it
 │   ├── recovery-mail.sh      password recovery's mail: the members' addresses for make email, the relay's login for make smoke, make test-mail
 │   ├── wg-easy-totp.sh       TOTP on for wg-easy's admin, from a QR code, with a new password shown once
-│   ├── personal-profile.sh   Nametag or openNutrition on this side: its profile in PERSONAL_PROFILES, then a reload
-│   ├── uptime-kuma.sh        Uptime Kuma compared with its declared monitors, and converged on them
+│   ├── age-key.sh            make age-key and setup's agekey step: BACKUP_AGE_RECIPIENT asked for, or its key pair made and the private half shown once
+│   ├── personal-profile.sh   Nametag, openNutrition or Dawarich on this side: its profile in PERSONAL_PROFILES, then a reload
+│   ├── uptime-kuma.sh        Uptime Kuma compared with its declared monitors, and converged on them. --look: what it finds on the VMs now
 │   ├── lib.sh                shared .env parsing and rendering helpers
 │   ├── pg-lib.sh             Authentik's Postgres helpers, for restore.sh, pg-upgrade.sh and smoke.sh
 │   ├── pg-upgrade.sh         Authentik's database carried to the Postgres major the stack pins
 │   ├── render.sh             the one substitution list, host and container
 │   ├── trusted-admin.sh      trusted_admin's LAN half, for every script that renders the firewall
 │   ├── host-prep.sh          networks, volumes, sysctls and Podman's settings
-│   ├── secret-files.sh       the secrets Authentik, its Postgres, Traefik and ntfy read from files, not their environment
+│   ├── secret-files.sh       the secrets containers read from files, not their environment
 │   ├── dmz-setup.sh          VLAN and firewall, with 120 s auto-revert
 │   ├── geo-allow.sh          GEO_ALLOW's countries into the WireGuard geoblock, from DB-IP's monthly list
 │   ├── bouncer-setup.sh      host CrowdSec firewall bouncer
@@ -369,16 +373,17 @@ matches the resolved address.
 │   ├── client-check.sh       run on a LAN client: is THIS device using AdGuard, and does the chain split hold
 │   ├── lan-inventory.sh      who is on the LAN, what it grants them and what is new
 │   ├── alert.sh              reports a failed unit to ALERT_URL, via systemd OnFailure=
+│   ├── alert-url.sh          ntfy's own address, which the Pi's alerts go straight to while ALERT_URL is that one
 │   ├── heartbeat.sh          tells HEARTBEAT_URL, off-site, every 5 minutes that this Pi is healthy, or why not
 │   ├── crowdsec-summary.sh   CrowdSec's last day and active decisions, every 2 minutes, for the dashboard's Security group
 │   ├── hardware-summary.sh   the Pi's temperature over the last day and its throttling, every 2 minutes, for the dashboard's Hardware group
 │   ├── updates-summary.sh    every checkout's pins with a release 3 days old, every 6 hours, for the dashboard's Updates group
 │   ├── renovate-key.sh       the key this Pi reads the Renovate VM's state with, for the dashboard
 │   ├── proxmox-host.sh       the Proxmox host's resolvers, repositories, OpenSSH, updates, kernel settings, SSH policy, VLAN-aware bridge and firewall, sent over SSH
-│   ├── proxmox-ssh.sh        make proxmox-host: proxmox-host.sh sent with .env's ALERT_URL, resolvers and firewall, this account's ssh held to the host's post-quantum key, and the restart a run needs
+│   ├── proxmox-ssh.sh        make proxmox-host: proxmox-host.sh sent with .env's ALERT_URL, resolvers and firewall, this account's ssh held to the host's post-quantum key, the host's CA kept for Traefik, and the restart a run needs
 │   ├── ssh-hold.sh           sourced: an account's ssh held to one host's post-quantum key alone, proven by a fresh login
 │   ├── proxmox-vm.sh         a LAN VM made on the Proxmox host from Debian's cloud image, sent over SSH. --survey prints the host's bridge, VMs, cards and disks, --remove removes a build that did not finish, and --wipe a free disk's signatures
-│   ├── vm-install.sh         make proxmox-vm and setup's vms step: each LAN VM made and installed from the Pi, its host firewall rendered here
+│   ├── vm-install.sh         make proxmox-vm and setup's vms step: each LAN VM made and installed from the Pi, its host firewall rendered here. --not-installed names the VMs in .env not installed yet
 │   ├── vm-drive.py           a VM's make target run over SSH, its sudo, Mullvad's number, keep and the fresh login's question answered
 │   ├── dozzle-pair.sh        the certificate pair Dozzle and its agents authenticate with, into .env
 │   ├── check-tags.sh         registry drift for every pinned image, with --min-age DAYS and --json
@@ -386,8 +391,10 @@ matches the resolved address.
 │   ├── wan.sh                the WAN address, whether a forward can reach the Pi through it, and WG_HOST's record
 │   ├── adguard-setup.sh      AdGuard's wizard completed from the host, its settings and look held
 │   ├── adguard-filters.sh    apply the default blocklists, ADGUARD_BLOCK's topics and the vacuum's, television's and work network's rules, idempotently
+│   ├── adguard-filters.py    what adguard-filters.sh runs: each write made once, then judged by what AdGuard answers
+│   ├── adguard.py            AdGuard's API, signed in to once, over one connection
 │   ├── backup.sh             volumes, Postgres dump, SQLite snapshots and manifest
-│   ├── backup-push.sh        encrypted off-box copy of the newest backup
+│   ├── backup-push.sh        encrypted off-box copy of each new backup
 │   └── restore.sh            restore, and --drill to prove one works
 ├── images/                   traefik/: upstream's image with the CrowdSec plugin inside. uptime-kuma/: serving its flag font itself
 ├── AGENTS.md                 the briefing: what the gateway is and what must hold
@@ -411,7 +418,7 @@ here, each from a file of its own under `config/templates/traefik/dynamic/`:
 |---|---|---|---|
 | media, `${VM_MEDIA_HOST}` | [media/](../media): Jellyfin, Seerr, Homarr, the \*arr apps and their helpers | `media.yaml.tmpl` | `../media`, or `MEDIA_REPO` |
 | apps, `${VM_APPS_HOST}` | [apps/](../apps): the household's utilities SearXNG, BentoPDF, IT-Tools and CyberChef, with PrivateBin, ConvertX and changedetection.io optional, and the Omada controller | `apps.yaml.tmpl`, on `chain-household`, the controller on `chain-admin` | `../apps`, or `APPS_REPO` |
-| personal, `${VM_PERSONAL_HOST}` | [personal/](../personal): the couple's Actual Budget, Ghostfolio, Wallos, linkding and, optionally, openGym, Inbox Zero and Nametag | `personal.yaml.tmpl`, on `chain-personal`, for the group `personal` alone, and `personal-polled.yaml.tmpl`, the bills' calendar by its secret address on `chain-internal`, which wakes nothing | `../personal`, or `PERSONAL_REPO` |
+| personal, `${VM_PERSONAL_HOST}` | [personal/](../personal): the couple's Actual Budget, Ghostfolio, Wallos, linkding and, optionally, openGym, Inbox Zero, Nametag, openNutrition and Dawarich | `personal.yaml.tmpl`, on `chain-personal`, for the group `personal` alone, and `personal-polled.yaml.tmpl`, the bills' calendar by its secret address and what a phone sends Dawarich by its key, on `chain-internal`, which wake nothing | `../personal`, or `PERSONAL_REPO` |
 
 For each of the three, `make validate` compares:
 
@@ -423,8 +430,8 @@ For each of the three, `make validate` compares:
 - the VM's `COMPOSE_PROFILES` with its copy here, `MEDIA_PROFILES`,
   `APPS_PROFILES` or `PERSONAL_PROFILES`
 - Jellyfin's, Homarr's and qui's OpenID clients with what media/ configures
-- each OpenID client that returns to a personal VM route, Nametag's included,
-  with the ID, secret, issuer, return address and scopes its app there is given
+- each OpenID client that returns to a personal VM route with the ID, secret,
+  issuer, return address and scopes its app there is given
 
 A Dozzle agent a VM runs, as the media VM does under its `logs` profile, must be
 named in `DOZZLE_REMOTE_AGENTS` exactly while it runs. It must also have a port
@@ -447,11 +454,10 @@ here routes to it, watches it or compares its directory. Setting it, then
 
 The fifth neighbour is the standby, [standby/](../standby), deployed to the
 Pi Zero 2 W. Its AdGuard and Unbound pins and its VRRP parameters must match
-these, as must its copies of `unbound.conf`, `dns-health.sh`, `lib.sh` and
-`render.sh`. `make validate` compares them against `standby/` beside this
-directory, or `STANDBY_REPO`. Each comparison says "not checked" when its
-directory is absent, and a VM's names what it could not compare when that
-directory has no `.env`.
+these, as must its copies of `unbound.conf`, `dns-health.sh` and `lib.sh`.
+`make validate` compares them against `standby/` beside this directory, or
+`STANDBY_REPO`. Each comparison says "not checked" when its directory is absent,
+and a VM's names what it could not compare when that directory has no `.env`.
 
 ## Documentation
 

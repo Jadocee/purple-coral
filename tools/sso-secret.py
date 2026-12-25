@@ -24,7 +24,7 @@ from envfile import load, save
 
 CLIENTS = {
     "media": ("jellyfin", "homarr", "qui", "aurral", "audiobookshelf"),
-    "personal": ("actual", "ghostfolio", "wallos", "linkding", "nametag", "opengym", "inbox_zero"),
+    "personal": ("actual", "ghostfolio", "wallos", "linkding", "nametag", "opengym", "inbox_zero", "dawarich"),
 }
 LABEL = b"estate-sso-v1/"
 

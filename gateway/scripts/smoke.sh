@@ -38,7 +38,6 @@ set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "${ROOT}" || exit 1
-fail=0
 skipped=()
 # Unattended, a check that could not run is a failure: scheduled on a host
 # without dig or openssl, a lenient run would succeed forever while checking a
@@ -46,9 +45,10 @@ skipped=()
 STRICT=0
 [[ "${1:-}" == "--strict" ]] && STRICT=1
 
-pass() { printf 'OK    %s\n' "$1"; }
-bad()  { printf 'FAIL  %s\n' "$1"; fail=1; }
-note() { printf 'note  %s\n' "$1"; }
+# What .env leaves out is not a check that did not run: said, and never failing
+# --strict, which runs every morning.
+note() { printf 'NOTE  %s\n' "$1"; }
+
 # A check that did not run is not a check that passed.
 skip() {
   printf 'SKIP  %s\n' "$1"
@@ -59,8 +59,12 @@ skip() {
 
 # shellcheck source=scripts/lib.sh
 source "${ROOT}/scripts/lib.sh"
+# shellcheck source=../tools/smoke-lib.sh
+source "${STACK_TOOLS}/smoke-lib.sh"
 # shellcheck source=scripts/pg-lib.sh
 source "${ROOT}/scripts/pg-lib.sh"
+# shellcheck source=../tools/keepalived-log.sh
+source "${STACK_TOOLS}/keepalived-log.sh"
 require_root
 load_env "${ROOT}/.env"
 # timeout runs a program, never a shell function, so under it this names
@@ -109,35 +113,6 @@ refused_probes() {
     *)   why="not Traefik's 418: ${router} is not loaded, or not ahead of ${app}'s route" ;;
   esac
   bad "${host} answered ${unrefused[*]}: ${why}"
-}
-
-# Asks SERVER for NAME's A record, in this shell, leaving the first address in
-# the answer in dns_addr and the reply's own status in dns_status: NOERROR,
-# NXDOMAIN, SERVFAIL, REFUSED and so on, or "no reply". Only NOERROR and
-# NXDOMAIN say anything about the name, so only they return 0, and an empty
-# dns_addr with either means it has no address. 9 is dig's own: nothing
-# replied at all, which is a different repair from a wrong answer. Any other
-# reply is 1. dig +short printed nothing and exited 0 for SERVFAIL and REFUSED
-# alike (9.18.39, observed), which read as a name without an address. The
-# status is the ->>HEADER<<- comment line, printed alike by 9.18.39 and 9.20.18
-# (bin/dig/dig.c:841 and :881). -r keeps out the operator's ~/.digrc, which dig
-# reads before its command line (preparse_args, dig.c:2580-2586 and
-# :2949-2955): a +nottlid there drops the column the address is read from, and
-# a +short the status line.
-ask() {  # ask NAME SERVER
-  local out rc
-  dns_addr=""; dns_status="no reply"
-  out="$(dig -r +noall +comments +answer +time=3 +tries=1 A "$1" "@$2" 2>/dev/null)"; rc=$?
-  if [[ ${rc} -ne 0 ]]; then
-    [[ ${rc} -eq 9 ]] || dns_status="dig exit ${rc}"
-    return "${rc}"
-  fi
-  dns_status="$(sed -n 's/^;; ->>HEADER<<-.* status: \([A-Z0-9]*\),.*/\1/p' <<<"${out}" | tail -n1)"
-  case "${dns_status}" in
-    NOERROR|NXDOMAIN) ;;
-    *) dns_status="${dns_status:-a reply without a status line}"; return 1 ;;
-  esac
-  dns_addr="$(awk '$4 == "A" && $5 ~ /^[0-9.]+$/ { print $5; exit }' <<<"${out}")"
 }
 
 need podman || { echo "podman is not installed: run this on the Pi, after 'make up'." >&2; exit 1; }
@@ -349,6 +324,8 @@ else
   skip "DNS checks: dig is not installed (apt install dnsutils)"
 fi
 
+clock_kept
+
 # ---------------------------------------------------------------------------
 # DNS_VIP and the standby, when failover is on. DHCP then advertises DNS_VIP
 # alone, so this is the path every LAN client takes. PI_LAN_IP above is the
@@ -379,7 +356,7 @@ else
     bad "this Pi's traffic to the internet leaves from ${src:-nowhere (no route)}, not ${PI_LAN_IP}"
   fi
   if [[ "${LAN_IF}" == wl* ]]; then
-    skip "Wi-Fi: LAN_IF is ${LAN_IF}, so the radio stays on"
+    note "Wi-Fi: LAN_IF is ${LAN_IF}, so the radio stays on"
   elif ! ip -o link show wlan0 >/dev/null 2>&1; then
     pass "wlan0 is absent (the radio is disabled)"
   elif grep -qE '<([^>]*,)?UP(,[^>]*)?>' < <(ip -o link show wlan0 2>/dev/null); then
@@ -390,13 +367,9 @@ else
 fi
 
 # IPv6 is off end to end, and nothing here filters or resolves it (AGENTS.md
-# §5). Whether the router keeps it off cannot be seen from here: on LAN_IF
-# neither networkd (IPv6AcceptRA=no in 12-lan.network) nor the kernel
-# (networkd sets its accept_ra to 0) acts on the router's advertisements, and
-# gateway.nft's input chain drops them besides, so from make dmz on the Pi
-# takes no address or route from it. client-check.sh looks from a client. What
-# the Pi can check is that it routes none. The kernel forwards on any non-zero
-# value (ip6_forward, Linux 6.12).
+# §5). This Pi routes none, and whether a router offers the LAN any is asked
+# below, with what the LAN's DHCP hands out. The kernel forwards on any
+# non-zero value (ip6_forward, Linux 6.12).
 v6fwd="$(cat /proc/sys/net/ipv6/conf/all/forwarding 2>/dev/null)"
 if [[ ! -d /proc/sys/net/ipv6 ]]; then
   pass "this kernel has no IPv6, so the Pi forwards none"
@@ -443,17 +416,6 @@ if [[ ${FAILOVER} -eq 1 ]]; then
   fi
 fi
 
-# Lines keepalived writes when it drops part of its configuration and carries on.
-KA_DROPPED='Disabling track script|track script .* not found|SECURITY VIOLATION|Unsafe permissions'
-KA_DROPPED+='|Unable to set default user|Unable to set uid|not executable for uid|Cannot find script'
-KA_DROPPED+='|Permissions failure for script|Unable to access script|[Tt]rack file directory .* does not exist'
-KA_DROPPED+='| - removing'
-# The line keepalived's parent writes when a reload would change one of seven
-# settings only a restart can. It then signals no child, so the VRRP process
-# runs on with what it read before, whatever the file now says (keepalived
-# 2.3.3 keepalived/core/main.c:784-827 and :937-938, 2.2.7 :792-835 and
-# :945-946, observed with 2.3.3 built from its tag).
-KA_REFUSED='Cannot change .* at a reload'
 if [[ ${FAILOVER} -eq 0 ]]; then
   if [[ -n "${DNS_VIP:-}${STANDBY_LAN_IP:-}" ]]; then
     bad "only one of DNS_VIP and STANDBY_LAN_IP is set: failover needs both, or neither (make validate)"
@@ -470,30 +432,15 @@ elif ! systemctl cat keepalived.service >/dev/null 2>&1; then
 elif ! systemctl is-active --quiet keepalived; then
   bad "keepalived is installed but not active: this Pi cannot hold DNS_VIP. make failover"
 else
-  # Only the running process counts: a line from before the last restart
-  # describes a configuration that is no longer loaded.
-  inv="$(systemctl show -p InvocationID --value keepalived 2>/dev/null)"
-  ka_log=""
-  [[ -n "${inv}" ]] &&
-    ka_log="$(journalctl -q -o cat --no-pager "_SYSTEMD_INVOCATION_ID=${inv}" 2>/dev/null)"
-  # Nor does a line from before the last reload, which keeps the invocation:
-  # `make failover` reloads, so a complaint it has since fixed would otherwise
-  # fail every run until a restart. The VRRP child logs a bare "Reloading" and
-  # then reads the whole configuration again (keepalived 2.3.3
-  # keepalived/vrrp/vrrp_daemon.c:824, 2.2.7 :785). The parent's own
-  # "Reloading ..." is no boundary: when it refuses a change it signals no
-  # child, and they run on as before (KA_REFUSED, above), which fails below.
-  # The template starts no checker or BFD child, whose reloads log the same
-  # word. The state is kept across a reload, so it is read from the whole run.
-  # The lines are kept by index: appending each to one string is quadratic
-  # under mawk, Debian's awk. Over 100,000 lines that took about two minutes
-  # on an x86 host, where this takes under a fifth of a second. The Pi was not
-  # timed.
-  ka_loaded="${ka_log}"; ka_reloaded=0
-  if grep -qx 'Reloading' <<<"${ka_log}"; then
-    ka_reloaded=1
-    ka_loaded="$(awk '$0 == "Reloading" { n = 0 } { kept[++n] = $0 } END { for (i = 1; i <= n; i++) print kept[i] }' <<<"${ka_log}")"
+  # A git pull, or a value changed in .env, reaches keepalived only through the
+  # step that installs it.
+  if installed="$("${ROOT}/scripts/failover-setup.sh" --check 2>&1)"; then
+    pass "${installed}"
+  else
+    bad "what keepalived runs is not as .env and this checkout give it. make failover applies it:"
+    sed 's/^/      /' <<<"${installed}"
   fi
+  keepalived_log
   # PID 1's lines are readable only with the whole system journal. On a long
   # run the journal's size cap rotates away keepalived's start-up lines, and
   # the checks on them could not run. That is not an unreadable journal.
@@ -631,6 +578,35 @@ else
   done <<<"${offers}"
 fi
 
+# Whether a router offers the LAN IPv6, asked from the Pi with a solicitation
+# that no router keeps (../tools/router-adverts.py). The Pi itself takes
+# nothing from an advertisement: networkd and the kernel ignore it, and
+# gateway.nft drops it. A device takes a way out and often a resolver that
+# nothing here filters, while everything at home keeps working
+# (docs/05-router.md §1). A Thread border router, such as a smart speaker,
+# advertises a private prefix for its own mesh and no more.
+if [[ "${EUID}" -ne 0 ]]; then
+  skip "whether a router offers the LAN IPv6: a solicitation needs root, as make smoke has"
+elif ! adverts="$(python3 -I "${ROOT}/../tools/router-adverts.py" "${LAN_IF}" 4 2>&1)"; then
+  skip "whether a router offers the LAN IPv6: ${adverts}"
+elif [[ -z "${adverts}" ]]; then
+  pass "no router offers the LAN IPv6"
+else
+  while read -r ra_from ra_mac ra_life ra_nets ra_dns; do
+    ra_from="${ra_from#router=} (${ra_mac#mac=})" ra_offer=""
+    [[ "${ra_life}" == lifetime=0 ]] || ra_offer+=", a way out"
+    ra_nets="$(tr ',' '\n' <<<"${ra_nets#prefixes=}" | grep -vE '^(f[cd]..:.*)?$' | paste -sd,)"
+    [[ -z "${ra_nets}" ]] || ra_offer+=", addresses in ${ra_nets}"
+    [[ "${ra_dns}" == dns= ]] || ra_offer+=", DNS ${ra_dns#dns=}"
+    if [[ -z "${ra_offer}" ]]; then
+      note "${ra_from} advertises IPv6 on the LAN for a private network alone, with no way out and no DNS server"
+    else
+      bad "${ra_from} offers the LAN IPv6: ${ra_offer#, }."
+      printf '      Nothing here filters or resolves it: turn it off on that device (docs/05-router.md §1)\n'
+    fi
+  done <<<"${adverts}"
+fi
+
 # Each VM's address held by that VM alone. A device leased one answers ARP for
 # it too, so the Pi reaches whichever answered last, and the device itself is
 # refused traefik., dns., vpn. and the Pi's sshd, as a VM is
@@ -669,6 +645,30 @@ elif [[ -n "${vm_addrs}" ]]; then
       pass "${vm_ip}, the ${vm} VM's address, is held by one Proxmox guest, ${vm_macs}"
     fi
   done <<<"${vm_addrs}"
+fi
+
+# Root's password is typed at whatever answers as the Proxmox host. Once make
+# proxmox-host has stored the host's own CA and Traefik has read it, Traefik
+# takes no certificate there but one it signed for that address, asked for here
+# as Traefik does.
+if [[ -n "${PROXMOX_HOST:-}" && -z "${PROXMOX_CA:-}" ]]; then
+  note "PROXMOX_CA is empty, so Traefik takes any certificate as the Proxmox host's: make proxmox-host stores the host's CA, then make reload"
+elif [[ -n "${PROXMOX_HOST:-}" ]]; then
+  if [[ "$(pm exec gw-traefik grep -c 'serversTransport: proxmox' /etc/traefik/dynamic/proxmox.yaml 2>/dev/null)" == 0 ]]; then
+    bad "Traefik has not read PROXMOX_CA, so it takes any certificate as the Proxmox host's: make reload"
+  elif ! need openssl; then
+    skip "the Proxmox host's certificate: openssl is not installed"
+  elif ! timeout 5 bash -c 'exec 3<>"/dev/tcp/$1/8006"' _ "${PROXMOX_HOST}" 2>/dev/null; then
+    note "nothing answers on ${PROXMOX_HOST}:8006, so the Proxmox host's certificate was not checked: it is off or asleep"
+  elif pve_tls="$(timeout 10 openssl s_client -connect "${PROXMOX_HOST}:8006" -verify_ip "${PROXMOX_HOST}" -verify_return_error \
+                    -CAfile <(printf -- '-----BEGIN CERTIFICATE-----\n%s\n-----END CERTIFICATE-----\n' "${PROXMOX_CA}") \
+                    </dev/null 2>&1)"; then
+    pass "the Proxmox host shows a certificate PROXMOX_CA signed for ${PROXMOX_HOST}, and Traefik takes no other there"
+  else
+    pve_tls="$(sed -n 's/^verify error:num=[0-9]*://p' <<<"${pve_tls}" | head -n 1)"
+    bad "${PROXMOX_HOST}:8006 shows no certificate PROXMOX_CA signed for it${pve_tls:+ (${pve_tls})}, so Traefik refuses it:"
+    printf '      it was reinstalled or has a new address, or another device answers in its place (docs/failure-modes.md)\n'
+  fi
 fi
 
 # ---------------------------------------------------------------------------
@@ -814,9 +814,22 @@ check(dns.get("upstream_dns") == ["172.28.1.53:53"],
       "upstream_dns is %s, not [\"172.28.1.53:53\"]: AdGuard resolves an upstream name through "
       "its public bootstrap servers, never its container's resolvers, and the sync copies this to the standby"
       % json.dumps(dns.get("upstream_dns")))
+check(dns.get("use_private_ptr_resolvers") is False,
+      "use_private_ptr_resolvers is off, so no private address is looked up outside the house",
+      "use_private_ptr_resolvers is %s: AdGuard asks 1.1.1.1 and 9.9.9.9, its container's resolvers, for the "
+      "name of each private address it meets: make adguard" % json.dumps(dns.get("use_private_ptr_resolvers")))
 check(filtering.get("enabled") is True,
       "filtering is enabled",
       "filtering is disabled: nothing is blocked, and the *.%s rewrite is switched off with it" % domain)
+check(dns.get("protection_enabled") is True,
+      "AdGuard's protection is on",
+      "AdGuard's protection is off, so its blocklists block nothing: turn it on under the admin UI's dashboard, "
+      "and where Disable protection was given a time, it returns by itself")
+empty = [str(f.get("name") or f.get("url")) for f in filtering.get("filters") or []
+         if f.get("enabled") and not f.get("rules_count")]
+check(not empty, "every blocklist that is on holds rules",
+      "no rule is held from %s: its download failed or came empty, and AdGuard tries it again at its next "
+      "update: Filters, DNS blocklists, Check for updates" % ", ".join(empty))
 check(rewrites.get("enabled") is True,
       "DNS rewrites are enabled",
       "DNS rewrites are disabled: *.%s resolves to the public record" % domain)
@@ -976,7 +989,7 @@ fi
 # address.
 # ---------------------------------------------------------------------------
 if [[ -z "${VM_MEDIA_HOST:-}" ]]; then
-  skip "Homarr's refused endpoints: VM_MEDIA_HOST is empty, so no media route is rendered"
+  note "Homarr's refused endpoints: VM_MEDIA_HOST is empty, so no media route is rendered"
 elif need curl; then
   hr_pin=(--resolve "mediahub.${DOMAIN}:443:${PI_LAN_IP}")
   hr_asked=0
@@ -1004,46 +1017,21 @@ elif need curl; then
   fi
 fi
 
-# Aurral's onboarding, which makes an administrator for whoever finishes it
-# while Aurral has none, is Traefik's to answer, 418 from aurral-refused,
-# whatever its case and whether or not Aurral runs: the media VM onboards it
-# on its own port before it serves anyone.
+# The first run of Jellyfin, Aurral and Audiobookshelf, which makes an
+# administrator for whoever asks first while the application has none, is
+# Traefik's to answer, 418 from a router of its own, whatever its case and
+# whether or not the application runs: the media VM completes each itself, on
+# its own side of the gateway.
 if [[ -z "${VM_MEDIA_HOST:-}" ]]; then
-  skip "Aurral's refused onboarding: VM_MEDIA_HOST is empty, so no media route is rendered"
+  note "the refused first runs of Jellyfin, Aurral and Audiobookshelf: VM_MEDIA_HOST is empty, so no media route is rendered"
 elif need curl; then
-  au_wrong=()
-  for au_probe in "POST /api/onboarding/complete" "GET /API/Onboarding/"; do
-    read -r au_method au_path <<<"${au_probe}"
-    au_args=(-X "${au_method}")
-    [[ "${au_method}" == POST ]] && au_args+=(-H 'Content-Type: application/json' -d '{}')
-    code="$(http 8 -k --resolve "music.${DOMAIN}:443:${PI_LAN_IP}" "${au_args[@]}" "https://music.${DOMAIN}${au_path}")"
-    [[ "${code}" == 418 ]] || au_wrong+=("${au_method} ${au_path} -> ${code}")
-  done
-  if (( ${#au_wrong[@]} == 0 )); then
-    pass "Traefik refuses Aurral's onboarding at music.${DOMAIN} in any case (418, asked from ${PI_LAN_IP})"
-  else
-    bad "music.${DOMAIN} answered ${au_wrong[*]}, not Traefik's 418: aurral-refused is not loaded, or not ahead of Aurral's route"
-  fi
-fi
-
-# Audiobookshelf's /init, which makes a root account for whoever asks while it
-# has none, is Traefik's to answer, 418 from audiobookshelf-refused, whatever
-# its case and whether or not Audiobookshelf runs: the media VM makes that
-# account on a one-off that publishes no port, before it serves anyone.
-if [[ -z "${VM_MEDIA_HOST:-}" ]]; then
-  skip "Audiobookshelf's refused /init: VM_MEDIA_HOST is empty, so no media route is rendered"
-elif need curl; then
-  ab_wrong=()
-  for ab_path in /init /INIT/; do
-    code="$(http 8 -k --resolve "audiobooks.${DOMAIN}:443:${PI_LAN_IP}" -X POST -H 'Content-Type: application/json' \
-      -d '{}' "https://audiobooks.${DOMAIN}${ab_path}")"
-    [[ "${code}" == 418 ]] || ab_wrong+=("POST ${ab_path} -> ${code}")
-  done
-  if (( ${#ab_wrong[@]} == 0 )); then
-    pass "Traefik refuses Audiobookshelf's /init at audiobooks.${DOMAIN} in any case (418, asked from ${PI_LAN_IP})"
-  else
-    bad "audiobooks.${DOMAIN} answered ${ab_wrong[*]}, not Traefik's 418: audiobookshelf-refused is not loaded, or not ahead of Audiobookshelf's routes"
-  fi
+  first="whoever asks first makes the administrator while there is none"
+  refused_probes "media.${DOMAIN}" jellyfin-refused Jellyfin "Jellyfin's first-run API" "${first}" \
+    "POST /Startup/User" "GET /startup/configuration/"
+  refused_probes "music.${DOMAIN}" aurral-refused Aurral "Aurral's onboarding" "${first}" \
+    "POST /api/onboarding/complete" "GET /API/Onboarding/"
+  refused_probes "audiobooks.${DOMAIN}" audiobookshelf-refused Audiobookshelf "Audiobookshelf's /init" "${first}" \
+    "POST /init" "POST /INIT/"
 fi
 
 # Ghostfolio's token sign-in, POST /api/v1/auth/anonymous, signs in as any
@@ -1056,7 +1044,7 @@ fi
 # The probes carry no session, so were the refusal gone, forward auth would
 # stop them before Ghostfolio.
 if [[ -z "${VM_PERSONAL_HOST:-}" ]]; then
-  skip "Ghostfolio's refused token sign-in: VM_PERSONAL_HOST is empty, so no personal route is rendered"
+  note "Ghostfolio's refused token sign-in: VM_PERSONAL_HOST is empty, so no personal route is rendered"
 elif need curl; then
   refused_probes "wealth.${DOMAIN}" ghostfolio-refused Ghostfolio "Ghostfolio's token sign-in and sign-up" \
     "a signed-in household member can make a token, or sign in as any account whose token they hold" \
@@ -1070,7 +1058,7 @@ fi
 # personal.yaml.tmpl). The probes carry no session, so were the refusal
 # gone, forward auth would stop them before Inbox Zero.
 if [[ -z "${VM_PERSONAL_HOST:-}" ]]; then
-  skip "Inbox Zero's refused webhooks: VM_PERSONAL_HOST is empty, so no personal route is rendered"
+  note "Inbox Zero's refused webhooks: VM_PERSONAL_HOST is empty, so no personal route is rendered"
 elif need curl; then
   refused_probes "inbox.${DOMAIN}" inbox-zero-refused "Inbox Zero" "Inbox Zero's webhooks and scheduled calls" \
     "a signed-in session reaches what only the relay should call" \
@@ -1084,7 +1072,7 @@ fi
 # probes carry no session, so were the refusal gone, forward auth would stop
 # them before Nametag.
 if [[ -z "${VM_PERSONAL_HOST:-}" ]]; then
-  skip "Nametag's refused routes: VM_PERSONAL_HOST is empty, so no personal route is rendered"
+  note "Nametag's refused routes: VM_PERSONAL_HOST is empty, so no personal route is rendered"
 elif need curl; then
   refused_probes "circle.${DOMAIN}" nametag-refused Nametag "Nametag's scheduled calls and unused sign-ins" \
     "a signed-in session reaches what only the VM's timer should call" \
@@ -1099,7 +1087,7 @@ fi
 # preflight must reach openNutrition, never forward auth's redirect, which no
 # fetch follows (config/templates/traefik/dynamic/personal.yaml.tmpl).
 if [[ -z "${VM_PERSONAL_HOST:-}" ]]; then
-  skip "openNutrition's routes: VM_PERSONAL_HOST is empty, so no personal route is rendered"
+  note "openNutrition's routes: VM_PERSONAL_HOST is empty, so no personal route is rendered"
 elif need curl; then
   refused_probes "nutrition.${DOMAIN}" opennutrition-refused openNutrition "openNutrition's AI settings and device sign-in" \
     "a signed-in admin could send the couple's meals to an outside provider" \
@@ -1113,6 +1101,35 @@ elif need curl; then
       302) bad "forward auth answered openGym's preflight to openNutrition's summary: opennutrition-integration is not loaded, so no partner's openGym can read their meals" ;;
       502 | 503) note "openNutrition answered openGym's preflight ${code}: it is off or not yet healthy on the personal VM" ;;
       *) bad "openGym's preflight to openNutrition's summary answered ${code}, not 204" ;;
+    esac
+  fi
+fi
+
+# Dawarich's first-run page makes whoever opens it first the administrator,
+# and a change at users/me takes the account away. Traefik answers both itself,
+# 418 from dawarich-refused on chain-internal, as it does a request that
+# carries a key anywhere but where a phone here sends one. A phone's upload
+# passes the sign-in on its key, so one with a key that was never made must
+# reach Dawarich and be refused there (config/templates/traefik/dynamic/
+# personal-polled.yaml.tmpl).
+if [[ -z "${VM_PERSONAL_HOST:-}" ]]; then
+  note "Dawarich's routes: VM_PERSONAL_HOST is empty, so no personal route is rendered"
+elif need curl; then
+  printf -v unmade '%064d' 0
+  refused_probes "places.${DOMAIN}" dawarich-refused Dawarich "Dawarich's first-run page and a key off the phones' list" \
+    "a signed-in session reaches the page that makes an administrator, and a key sent there reaches Authentik's logs" \
+    "GET /setup" "GET /SETUP/new" "GET /setup.json" "DELETE /api/v1/users/me" "GET /api/v1/imports?api_key=${unmade}" \
+    "POST /api/v1/owntracks/points?api_key=smoke"
+  if [[ ",${PERSONAL_PROFILES:-}," == *,places,* ]]; then
+    code="$(http 8 -k --resolve "places.${DOMAIN}:443:${PI_LAN_IP}" -X POST -H "Authorization: Bearer ${unmade}" \
+      -H 'Content-Type: application/json' -d '{}' "https://places.${DOMAIN}/api/v1/owntracks/points")"
+    case "${code}" in
+      401) pass "a phone's upload to Dawarich passes the sign-in, and Dawarich refuses a key it never made (401)" ;;
+      302) bad "forward auth answered a phone's upload to Dawarich: dawarich-api is not loaded, so no phone reports where it is" ;;
+      418) bad "Traefik refused a phone's upload to Dawarich: dawarich-refused is ahead of dawarich-api, so no phone reports where it is" ;;
+      2??) bad "Dawarich took an upload with a key it never made (${code})" ;;
+      502 | 503 | 504) note "Dawarich answered a phone's upload ${code}: it is off or not yet healthy on the personal VM" ;;
+      *) bad "a phone's upload to Dawarich with a key it never made answered ${code}, not 401" ;;
     esac
   fi
 fi
@@ -1297,13 +1314,13 @@ if need curl; then
 fi
 
 # ---------------------------------------------------------------------------
-# The socket proxy, as Traefik and Vector see it. CONTAINERS=1 alone also
+# The socket proxy, as Vector sees it. CONTAINERS=1 alone also
 # serves archive, export and attach/ws: any file in any container, volumes
 # included, and a stdin into one, and stats, which only Dozzle read and which
 # its own proxy serves it now. The mounted template refuses them, but a
 # container started before it was mounted, or a template that lost its block,
 # still answers. So a throwaway container on gw_socket asks for each, and for
-# the three reads its readers need, which a deny that went too far would
+# the three reads Vector needs, which a deny that went too far would
 # break. Unconfined, Podman 5.4.2's API answers the first five 200 and
 # attach/ws 404, where Docker's answered 200 and 400 (observed), so a 403 is
 # the template's. It also POSTs to /_ping, which only POST=0 refuses: with
@@ -1312,7 +1329,7 @@ fi
 # ---------------------------------------------------------------------------
 proxy_image="$(pm inspect -f '{{.Image}}' gw-docker-socket-proxy 2>/dev/null)"
 if [[ -z "${proxy_image}" ]]; then
-  bad "gw-docker-socket-proxy does not exist: Traefik and Vector have no API to read"
+  bad "gw-docker-socket-proxy does not exist: Vector has no API to read"
 else
   # The entrypoint renders the template into /tmp/haproxy.cfg at each start,
   # so a block tightened since, by a pull or an edit no 'make reload' has
@@ -1375,9 +1392,9 @@ else
       printf '      any file in any container, WireGuard keys included: make validate names what is wrong. sudo ../tools/stack.sh . restart docker-socket-proxy applies the template\n'
     elif [[ "${post}" != 403 ]]; then
       bad "the socket proxy answered a POST to /_ping ${post}, not 403, so it passes writes to Podman: every gw_socket member may create a network and join a container to it"
-      printf '      make validate names a variable that turns it on. sudo ../tools/stack.sh . restart docker-socket-proxy applies stacks/core.yaml\n'
+      printf '      make validate names a variable that turns it on. sudo ../tools/stack.sh . up docker-socket-proxy applies stacks/core.yaml\n'
     elif [[ -n "${refused}" ]]; then
-      bad "the socket proxy refuses what Traefik or Vector need: ${refused% }"
+      bad "the socket proxy refuses what Vector needs: ${refused% }"
     else
       pass "the socket proxy refuses a POST, container archive, export, changes, top, attach and stats, info and networks, and serves the list, json and logs"
     fi
@@ -1404,9 +1421,41 @@ else
   if [[ "${dz_setup}" == *'"windowOpen":false'* && "${dz_setup}" == *'"canWrite":false'* ]]; then
     pass "Dozzle's setup wizard is shut: /api/setup reports no window and nothing writable"
   elif [[ "${dz_setup}" == *'"windowOpen":true'* || "${dz_setup}" == *'"canWrite":true'* ]]; then
-    bad "Dozzle's setup wizard is open to anyone who reaches it: gw-dozzle runs without /data/dozzle.yml: sudo ../tools/stack.sh . restart dozzle"
+    bad "Dozzle's setup wizard is open to anyone who reaches it: gw-dozzle runs without /data/dozzle.yml: make validate names what its definition lacks, and once that is right, sudo ../tools/stack.sh . up dozzle, or restart in place of up where nothing was wrong with it"
   else
     skip "whether Dozzle's setup window is shut: /api/setup answered nothing readable: $(tail -n 1 <<<"${dz_setup}")"
+  fi
+fi
+
+# ---------------------------------------------------------------------------
+# ntfy's topics name what is down or out of date, so nobody reads one without
+# signing in, estate cannot read what the hosts send and reader cannot send.
+# Asked of ntfy itself, as its database holds the grants and outlives the
+# settings validate.sh reads. The passwords reach curl on a pipe.
+# ---------------------------------------------------------------------------
+ntfy_ip="$(stack_fixed_address ntfy gw_edge 2>/dev/null)"
+# ntfy_ask NAME PASSWORD CURL_ARGS...: the status, signed in where NAME is given.
+ntfy_ask() {
+  local name="$1" pass="${2//\\/\\\\}"
+  shift 2
+  { [[ -z "${name}" ]] || printf 'user = "%s:%s"\n' "${name}" "${pass//\"/\\\"}"; } |
+    curl -sS -K - -o /dev/null -w '%{http_code}' --max-time 10 "$@" 2>/dev/null
+}
+if ! need curl || [[ -z "${ntfy_ip}" || -z "${NTFY_PASSWORD:-}" || -z "${NTFY_READER_PASSWORD:-}" ]]; then
+  skip "who may read and send ntfy's alerts: curl, ntfy's address and both its passwords are needed"
+else
+  ntfy_url="http://${ntfy_ip}:8080/alerts" ntfy_wrong=()
+  ntfy_own="$(ntfy_ask reader "${NTFY_READER_PASSWORD}" "${ntfy_url}/json?poll=1&since=1s")"
+  [[ "$(ntfy_ask "" "" "${ntfy_url}/json?poll=1&since=1s")" == 403 ]] || ntfy_wrong+=("anyone may read them")
+  [[ "$(ntfy_ask "" "" -d "A smoke test's, which ntfy was to refuse" "${ntfy_url}")" == 403 ]] || ntfy_wrong+=("anyone may send one")
+  [[ "$(ntfy_ask reader "${NTFY_READER_PASSWORD}" -d "A smoke test's, which ntfy was to refuse" "${ntfy_url}")" == 403 ]] || ntfy_wrong+=("reader may send one")
+  [[ "$(ntfy_ask estate "${NTFY_PASSWORD}" "${ntfy_url}/json?poll=1&since=1s")" == 403 ]] || ntfy_wrong+=("estate may read them")
+  if [[ "${ntfy_own}" != 200 ]]; then
+    bad "ntfy answered reader ${ntfy_own:-000} on its alerts, so no phone reads them. 401 means NTFY_READER_PASSWORD is not its password: make reload sets it"
+  elif [[ ${#ntfy_wrong[@]} -gt 0 ]]; then
+    bad "ntfy's alerts are open wider than config/templates/ntfy/server.yml has them: $(IFS=,; echo "${ntfy_wrong[*]}" | sed "s/,/, /g"). sudo ../tools/stack.sh . restart ntfy grants them again"
+  else
+    pass "ntfy's alerts: reader alone reads them, and neither it nor a caller with no account sends one"
   fi
 fi
 
@@ -1872,7 +1921,8 @@ esac
 # as unreachable, which crowdsecAppsecUnreachableBlock "false" lets through. A
 # load error in either ends the agent instead, which the restart check catches.
 # Traefik's log is read from its end at each start, so a CrowdSec that started
-# minutes ago may not have seen a line yet. Uptime Kuma writes one a minute.
+# minutes ago may not have seen a line yet. Uptime Kuma's certificate monitor
+# writes one every two minutes.
 if ! need python3; then
   skip "whether CrowdSec parses Traefik's log and AppSec answers: python3 is not installed"
 else
@@ -2267,57 +2317,23 @@ elif [[ -e "${bouncer_conf}" ]]; then
   pass "no .yaml.local overrides the host bouncer's rendered configuration"
 fi
 
-# Debian's nftables.service stops with `nft flush ruleset`, and its package
-# try-restarts the unit on every upgrade: unless dmz-setup.sh's drop-in replaced
-# that stop, an apt run takes netavark's table and every ban above with it, and
-# nothing says so until a route is found dead.
-if ! need systemctl; then
-  skip "nftables.service's stop: systemctl is not available"
-else
-  nftstop="$(systemctl show -p ExecStop --value nftables.service 2>/dev/null)"
-  if [[ "${nftstop}" == *"flush ruleset"* ]]; then
-    bad "nftables.service still stops by flushing the whole ruleset, so an nftables upgrade takes netavark's table and the bouncer's bans with it"
-    printf '      sudo ./scripts/dmz-setup.sh installs the drop-in that stops it on the gateway'"'"'s tables alone\n'
-  elif [[ "${nftstop}" == *"/etc/nftables-gateway-stop.nft"* ]] &&
-       cmp -s "${ROOT}/config/static/nftables/gateway-stop.nft" /etc/nftables-gateway-stop.nft; then
-    pass "nftables.service stops on the gateway's own tables, not the whole ruleset"
-  else
-    bad "nftables.service's stop is not the gateway's, or /etc/nftables-gateway-stop.nft differs from config/static/nftables/gateway-stop.nft: sudo ./scripts/dmz-setup.sh"
-  fi
-fi
-
 # Everything above reads files, containers and the bouncer's table. This is
-# what says the gateway's own ruleset is in force. dmz-setup.sh loads it and
-# enables nftables.service without starting it, so the unit reads inactive
-# until the first boot after an install, and only enabled, or failed, says
-# anything about the next one.
-at_boot=""
-if ! need systemctl; then
-  skip "whether nftables.service loads the gateway's ruleset at boot: systemctl is not available"
-elif ! systemctl is-enabled --quiet nftables.service 2>/dev/null; then
-  bad "nftables.service is not enabled, so the gateway's ruleset is not loaded at the next boot: sudo ./scripts/dmz-setup.sh"
-elif [[ "$(systemctl is-active nftables.service 2>/dev/null)" == failed ]]; then
-  bad "nftables.service failed, so the gateway's ruleset did not load at boot: journalctl -u nftables.service says why"
+# what says the gateway's own ruleset is in force, by each rule as it is loaded
+# and not the chains' policies alone, since one accept put ahead of the others
+# lets everything in. It also says that the next boot brings it back, and that
+# an upgrade of nftables, whose package restarts the unit, removes the gateway's
+# tables alone, where Debian's own stop takes netavark's and every ban above.
+if firewall="$("${ROOT}/scripts/dmz-setup.sh" --check 2>&1)"; then
+  pass "${firewall}"
 else
-  at_boot=", and nftables.service, enabled, loads it at boot"
+  bad "the firewall is not as .env gives it. make dmz applies it, and asks for keep:"
+  sed 's/^/      /' <<<"${firewall}"
 fi
-if ! need nft; then
-  skip "the gateway's ruleset: nft is not installed"
-else
-  if ! gw_table="$(nft list table inet gateway 2>/dev/null)"; then
-    bad "table inet gateway is not loaded, so nothing but netavark's rules filters this host: sudo ./scripts/dmz-setup.sh"
-  else
-    accepting=""
-    for chain in input forward; do
-      hook="$(awk -v c="${chain}" '$1 == "chain" && $2 == c { f = 1; next } f && / hook / { print; exit }' <<<"${gw_table}")"
-      [[ "${hook}" == *"hook ${chain} "*"policy drop;"* ]] || accepting+="${chain} "
-    done
-    if [[ -n "${accepting}" ]]; then
-      bad "in table inet gateway, not at policy drop: ${accepting% }. What no rule names passes there: sudo ./scripts/dmz-setup.sh"
-    else
-      pass "table inet gateway is loaded, its input and forward chains at policy drop${at_boot}"
-    fi
-  fi
+# dmz-setup.sh loads the ruleset and enables nftables.service without starting
+# it, so the unit reads inactive until the first boot after an install, and
+# failed is the one state of it that says anything.
+if need systemctl && [[ "$(systemctl is-active nftables.service 2>/dev/null)" == failed ]]; then
+  bad "nftables.service failed, so the gateway's ruleset did not load at boot: journalctl -u nftables.service says why"
 fi
 
 # Anything that sets iptables' FORWARD policy to DROP, as Docker's engine
@@ -2469,7 +2485,10 @@ esac
 # Homarr's clients, the invitation flow, and the second factor. Every account
 # that can sign in as a superuser must be in gateway-admins and have a device
 # enrolled: Authentik makes akadmin again, with neither, whenever its bootstrap
-# blueprint runs and no account has that name.
+# blueprint runs and no account has that name. So must everyone in a group no
+# invitation may name, as whoever has their password would enrol the first. No
+# role made in Authentik may be anyone's, and no token made there a superuser's
+# or one that never ends.
 # ---------------------------------------------------------------------------
 akcheck="$("${ROOT}/scripts/authentik-blueprints.sh" --check 2>&1)"
 akrc=$?
@@ -2661,6 +2680,27 @@ else
     bad "Authentik does not serve the household's brand as config/static/authentik/brand holds it: ${misserved% }. Check authentik-server's mount of it in stacks/identity.yaml"
   else
     pass "Authentik serves all ${files} files of the household's brand as config/static/authentik/brand holds them"
+  fi
+fi
+
+# Each tile's icon is a name in the style sheet Authentik serves its pages
+# with, whose version is the pin's. A name it lacks draws nothing, and its
+# tile looks broken to whoever opens the library.
+if need curl && [[ -n "${ak_ip}" ]]; then
+  ak_version="$(sed -nE 's#^[[:space:]]+image:[[:space:]]+ghcr\.io/goauthentik/server:([^@[:space:]]+).*#\1#p' "${ROOT}/stacks/identity.yaml" | head -n 1)"
+  got="$(curl -sS --max-time 8 -o "${brand_body}" -w '%{http_code}' \
+           "http://${ak_ip}:9000/static/dist/styles/interface-${ak_version}.css" 2>/dev/null)"
+  mapfile -t glyphs < <(sed -nE 's#.*meta_icon: fa://(fa-[a-z0-9-]+).*#\1#p' "${ROOT}/config/static/authentik/blueprints/access.yaml" | sort -u)
+  undrawn=""
+  for glyph in "${glyphs[@]}"; do
+    grep -qE "\.${glyph}:before[,{]" "${brand_body}" || undrawn+="${glyph} "
+  done
+  if [[ "${got}" != 200 ]]; then
+    bad "Authentik does not serve its style sheet interface-${ak_version}.css (${got}), so whether it draws each tile's icon could not be read"
+  elif [[ -n "${undrawn}" ]]; then
+    bad "Authentik's style sheet draws no ${undrawn% }, which access.yaml gives a tile of the library: that tile wears nothing"
+  else
+    pass "Authentik's style sheet draws each of the ${#glyphs[@]} icons access.yaml gives the library's tiles"
   fi
 fi
 rm -f "${brand_body}"
@@ -3112,20 +3152,23 @@ fi
 leaked=()
 for c in $(pm ps --format '{{.Names}}' --filter name='^gw-' 2>/dev/null); do
   env_dump="$(pm inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "${c}" 2>/dev/null)"
-  for key in AUTHENTIK_SECRET_KEY PG_PASS CF_DNS_API_TOKEN CF_EMAIL_SEND_TOKEN; do
+  for key in AUTHENTIK_SECRET_KEY PG_PASS CF_DNS_API_TOKEN CF_EMAIL_SEND_TOKEN NTFY_PASSWORD NTFY_READER_PASSWORD \
+             CF_DDNS_API_TOKEN ADGUARD_PASSWORD STANDBY_ADGUARD_PASSWORD; do
     [[ -n "${!key:-}" ]] && grep -qF -- "${!key}" <<<"${env_dump}" && leaked+=("${c} holds ${key}")
   done
 done
 if (( ${#leaked[@]} )); then
   bad "a secret is in a running container's environment, which inspect shows: ${leaked[*]}. make reload, which writes the files and recreates them"
 else
-  pass "no running container's environment holds AUTHENTIK_SECRET_KEY, PG_PASS, CF_DNS_API_TOKEN or CF_EMAIL_SEND_TOKEN"
+  pass "no running container's environment holds a secret that has a file"
 fi
 {
   wrong=()
   for spec in "authentik/secret_key root 1000 440" "authentik/pg_pass root 1000 440" \
               "authentik/email_token root 1000 440" \
-              "postgres/pg_pass root 70 440" "traefik/cf_dns_api_token root 0 400"; do
+              "postgres/pg_pass root 70 440" "traefik/cf_dns_api_token root 0 400" \
+              "ntfy/estate root 2586 440" "ntfy/reader root 2586 440" "ddns/api_token root 2587 440" \
+              "sync/origin_password root 2588 440" "sync/replica1_password root 2588 440"; do
     read -r rel user gid mode <<<"${spec}"
     got="$(stat -c '%U %g %a' "/etc/selfhost-gateway/secrets/${rel}" 2>/dev/null)"
     [[ "${got}" == "${user} ${gid} ${mode}" ]] || wrong+=("${rel} (${got:-missing})")
@@ -3161,37 +3204,9 @@ fi
 # --- the operating system -----------------------------------------------------
 # The system, security updates, sudo and SSH's policy, as
 # tools/host-baseline.sh holds every host to them: Debian 13, sshd -T, the
-# upgrades' last run, a reboot left waiting, and sudo-rs as sudo.
-baseline="$(cd "${ROOT}/.." && pwd)/tools/host-baseline.sh"
-if [[ ! -x "${baseline}" ]]; then
-  bad "tools/ is not checked out beside this directory, so the host's baseline is unchecked: git -C ${ROOT}/.. sparse-checkout add tools"
-else
-  checked=0
-  while IFS= read -r line; do
-    checked=1
-    case "${line}" in
-      "OK    "*) pass "${line#OK    }" ;;
-      "FAIL  "*) bad "${line#FAIL  }" ;;
-      "note  "*) note "${line#note  }" ;;
-      *) bad "tools/host-baseline.sh --check: ${line}" ;;
-    esac
-  done < <("${baseline}" "${ROOT}" --check 2>&1)
-  (( checked )) || bad "tools/host-baseline.sh --check printed nothing, so the host's baseline is unchecked"
-  # The resources the timer checks, and that the timer runs.
-  if [[ -x "${baseline%/*}/host-health.sh" ]]; then
-    checked=0
-    while IFS= read -r line; do
-      checked=1
-      case "${line}" in
-        "OK    "*) pass "${line#OK    }" ;;
-        "FAIL  "*) bad "${line#FAIL  }" ;;
-        "note  "*) note "${line#note  }" ;;
-        *) bad "tools/host-health.sh --check: ${line}" ;;
-      esac
-    done < <("${baseline%/*}/host-health.sh" "${ROOT}" --check 2>&1)
-    (( checked )) || bad "tools/host-health.sh --check printed nothing, so the host's resources are unchecked"
-  fi
-fi
+# upgrades' last run, a reboot left waiting, and sudo-rs as sudo. Then the
+# resources the timer checks, and that the timer runs.
+host_checks host-baseline.sh host-health.sh
 
 # The weekly reboot (scripts/weekly-reboot.sh): its timer, and a Pi that has
 # gone without it. A week held, by a login or an outage, is a note, as it is
@@ -3220,19 +3235,7 @@ fi
 # The packages under the stack, at ../tools/host-packages.txt's versions: the
 # bouncer at its pin and held there, and Debian's, Podman's among them, at
 # their floors, which unattended-upgrades keeps them above.
-pkgcheck="$(cd "${ROOT}/.." && pwd)/tools/host-packages.sh"
-if [[ -x "${pkgcheck}" ]]; then
-  checked=0
-  while IFS= read -r line; do
-    checked=1
-    case "${line}" in
-      "OK    "*) pass "${line#OK    }" ;;
-      "FAIL  "*) bad "${line#FAIL  }" ;;
-      *) bad "tools/host-packages.sh --check: ${line}" ;;
-    esac
-  done < <("${pkgcheck}" "${ROOT}" --check 2>&1)
-  (( checked )) || bad "tools/host-packages.sh --check printed nothing, so the host's packages are unchecked"
-fi
+host_checks host-packages.sh
 
 echo
 if [[ "${#skipped[@]}" -gt 0 ]]; then

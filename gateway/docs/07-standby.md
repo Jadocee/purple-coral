@@ -108,7 +108,7 @@ flowchart TB
   PKA <-->|"ENFORCED: VRRP v2, unicast, protocol 112, TTL 255,<br/>admitted from the peer's own address only, ahead of conntrack,<br/>in table inet gateway and table inet standby"| SKA
   PKA -.->|"adds or removes"| VIP
   SKA -.->|"adds or removes"| VIP
-  PSY ==>|"ENFORCED: HTTPS to :3443, pinning ${STANDBY_ADGUARD_CERT}.<br/>This Pi forwards only gw_dns traffic there, none to :3000"| SAG
+  PSY ==>|"ENFORCED: HTTPS to :3443, pinning ${STANDBY_ADGUARD_CERT}.<br/>This Pi forwards the sync alone there, nothing to :3000"| SAG
   SWT -.->|"OnFailure, through standby-alert@.service,<br/>to the standby's own ntfy topic"| OPS(["the operator"])
 ```
 
@@ -118,8 +118,8 @@ make a LAN device use it. The VRRP edge is *enforced* at both ends, and it is
 the only thing that decides where `${DNS_VIP}` sits. The sync edge is
 *enforced* too, by rules at both ends. The port it reaches is an
 administrative API, spoken over HTTPS with the standby's own certificate
-pinned here, and those rules keep everything off it but the Pi and its
-`gw_dns` containers (§7).
+pinned here, and those rules keep everything off it but the Pi and the sync
+(§7).
 
 The two AdGuards never talk to each other at query time. Each serves from its
 own Unbound, at the same address on its own host, and neither forwards to the
@@ -140,9 +140,9 @@ nowhere to move it.
 
 | Script | What it asks | Every, timeout / fall, rise | Pi | Standby |
 |---|---|---|---|---|
-| `adguard` | the node's own AdGuard, over TCP: `vrrp-probe.${DOMAIN}` must answer `${PI_LAN_IP}`. That is the rewrite, AdGuard's own answer | 2 s, 3 s / 3, 5 | −120 | −90 |
+| `adguard` | the node's own AdGuard, over TCP: `vrrp-probe.${DOMAIN}` must answer `${PI_LAN_IP}`. That is the rewrite, AdGuard's own answer | 2 s on the Pi and 5 s on the standby, 3 s / 3, 5 | −120 | −90 |
 | `unbound` | Unbound directly at `172.28.1.53`: `alive.gw-health` must answer `127.0.0.53`. That is a TTL-0 `local-data` record, never cached and independent of the WAN | 5 s, 3 s / 3, 3 | −60 | −60 |
-| `clock` | `timedatectl show -p NTPSynchronized` is `yes`. It stands in for DNSSEC, which fails against a stale clock | 10 s, 3 s / 3, 3 | −60 | −60 |
+| `clock` | NTP has set the clock since the boot: timesyncd's `/run/systemd/timesync/synchronized`, or `NTPSynchronized` where a restart of timesyncd has taken that file. It stands in for DNSSEC, which fails against a stale clock | 10 s, 3 s / 3, 3 | −60 | −60 |
 | `handover` | `track_file /etc/keepalived/handover`: 1 means handed over | read when it changes | −100 | none |
 
 Every script is `init_fail`. At start each probe counts as failed until it has
@@ -175,13 +175,18 @@ The order that follows:
   against 40.
 - **The WAN is never probed.** An outage fails both nodes alike, and a probe
   of a public name would pass or fail on each node's cache at a different
-  moment, moving the VIP to the lean-list standby and back for nothing.
-  `make smoke` reports the WAN instead.
+  moment, moving the VIP to the lean-list standby and back for nothing. The
+  clock probe asks whether NTP has set the clock, not whether it still answers,
+  as `NTPSynchronized` lapses 32,000 s after each node's own last poll and a day
+  without the internet would move the VIP too. `make smoke` reports the WAN, and
+  a clock that NTP no longer keeps, instead.
 
 The standby's AdGuard weight is −90 rather than the Pi's −120 for arithmetic,
 not policy: 100 − 120 is below the floor and would only be clamped there. At
 10, a standby with a failing AdGuard still sits below a Pi with any single
-fault, and the table says so without relying on the clamp.
+fault, and the table says so without relying on the clamp. The probe runs every
+2 s on the Pi, as that is how soon it yields. The standby asks every 5 s, since
+it waits for months and the answer only sets what it would bid.
 
 ---
 
@@ -199,7 +204,7 @@ out, and takes over on the same timer.
 | keepalived stops cleanly on the Pi | at once: it sends a priority-0 advert, and the standby takes over after its skew, about 0.6 s | well under a second |
 | The Pi's AdGuard dies | 3 failed probes 2 s apart take the Pi to 30, then about 3.6 s | about 10 s of unanswered queries on `${DNS_VIP}` |
 | The Pi's Unbound dies | 3 failed probes 5 s apart, then about 3.6 s | up to about 20 s of SERVFAIL for names AdGuard has not cached |
-| The Pi's clock loses sync | 3 failed probes 10 s apart, then about 3.6 s | signed names failing validation meanwhile |
+| The Pi's timesyncd dies | 32,000 s after its last poll, 3 failed probes 10 s apart, then about 3.6 s | nothing: the clock has drifted by a few seconds |
 | `make handover` | keepalived reads the flag at once, and the standby takes over about 3.6 s later | nothing: both nodes answer throughout |
 | The Pi recovers, or `make reclaim` | the probes rise first (AdGuard 10 s, Unbound 15 s, clock 30 s), then `preempt_delay` 30 s, then about 3.4 s | nothing: both answer throughout |
 | A booting Pi, with the standby serving | it starts at the floor, hears the standby at 100 and stays BACKUP, then reclaims as for recovery | nothing |
@@ -233,9 +238,9 @@ and adguardhome-sync's feature switches in `stacks/dns.yaml` draw the line.
 | Custom filtering rules | **Pi** | mirrored whole |
 | Allowlists | **Pi** | mirrored. An allowlist present only on the standby is deleted |
 | Persistent clients, blocked services, access lists | **Pi** | mirrored. The blocked services are what the Pi's `ADGUARD_BLOCK` gives, and its topics' lists are not mirrored, so the standby blocks a topic of a list by its services alone. A topic of names is Custom filtering rules, mirrored with the rest |
-| DNS server settings: upstream `172.28.1.53:53`, bootstrap, `ratelimit` 1000 and `ratelimit_subnet_len_ipv4` 32, cache size, `cache_ttl_min` 0, `cache_optimistic` off, blocking mode, DNSSEC, protection | **Pi** | mirrored as one object whenever anything in it differs |
+| DNS server settings: upstream `172.28.1.53:53`, bootstrap, `ratelimit` 1000 and `ratelimit_subnet_len_ipv4` 32, cache size, `cache_ttl_min` 0, `cache_optimistic` and `use_private_ptr_resolvers` off, blocking mode, DNSSEC, protection | **Pi** | mirrored as one object whenever anything in it differs |
 | The global filtering switch and the list-update interval | **Pi** | mirrored with the rules. The standby's lean lists refresh at the Pi's interval |
-| Parental control, safe browsing, safe search | **Pi** | mirrored, but **not read back** by `standby-sync.sh`, so neither its guard nor its post-verify sees them |
+| Parental control, safe browsing, safe search | **Pi** | mirrored, but **not compared** by `standby-sync.sh`, so neither its guard nor its check after a push names a difference |
 | Blocklists | **standby** | its own `config/static/adguard/filters.tsv`, through its `adguard-setup.sh`. AdGuard's default filter is switched off there. Never pushed, but the sync records them and refuses while they differ from that record (§6) |
 | Query log (6 h) and statistics (24 h), and their ignore lists | **standby** | its `adguard-setup.sh`. The Pi's query log and statistics are the Pi's |
 | DHCP | nobody | off on both. Never mirrored |
@@ -281,12 +286,10 @@ touches the network, when `STANDBY_ADGUARD_PASSWORD` equals `ADGUARD_PASSWORD`.
 (docs/decisions.md, The standby's AdGuard is pushed from the Pi). A push needs
 the standby's account on the Pi. A pull would need the Pi's admin account on the
 Zero, a lesser box that runs the same internet-facing parsers. The Pi's AdGuard
-password never leaves the Pi, but on the Pi it is exposed while each sync runs.
-`ADGUARD_PASSWORD` and `STANDBY_ADGUARD_PASSWORD` then sit in
-`gw-adguardhome-sync`'s environment as plain text, readable by Traefik, Dozzle
-and Vector through container inspect, which their socket proxies serve them.
-That is the class `PG_PASS` and `WG_ADMIN_PASSWORD` are already in
-(docs/decisions.md, The standby's AdGuard API is HTTPS on 3443).
+password never leaves the Pi. `standby-sync.sh` writes both passwords from
+`.env` to files the sync's container alone reads, never into its environment,
+which container inspect would show Dozzle and Vector (docs/decisions.md, Secrets
+reach their containers as files).
 
 **The tool cannot report its own failure.** adguardhome-sync exits 0 when it
 could not log in to the origin, when the standby was off and when it abandoned
@@ -301,15 +304,15 @@ never starts, with these settings:
   `SSL_CERT_DIR` both on `/etc/standby-adguard`. The file `STANDBY_ADGUARD_CERT`
   names is mounted there read-only, so the tool trusts the standby's own
   certificate and nothing else (§7).
-- no other mount, and the image's own command. A file at
-  `/config/adguardhome-sync.yaml` or a `--replica-insecure-skip-verify` flag
-  would switch verification off, so `make validate` fails a `command`, an
+- no other mount but the passwords' directory, and the image's own command. A
+  file at `/config/adguardhome-sync.yaml` or a `--replica-insecure-skip-verify`
+  flag would switch verification off, so `make validate` fails a `command`, an
   `entrypoint` and any other volume, config or secret.
-- no `*_FILE` variable but `SSL_CERT_FILE`, which is Go's. The tool reads
-  `NAME_FILE`, the content of the file it names, as any setting `NAME` it knows.
-  A file holding `1` in `/proc` turned verification off that way, so
-  `make validate` fails every other `*_FILE` variable (docs/decisions.md, The
-  standby's AdGuard is pushed from the Pi).
+- no `*_FILE` variable but `SSL_CERT_FILE`, which is Go's, and the two
+  passwords'. The tool reads `NAME_FILE`, the content of the file it names, as
+  any setting `NAME` it knows. A file holding `1` in `/proc` turned verification
+  off that way, so `make validate` fails every other `*_FILE` variable
+  (docs/decisions.md, The standby's AdGuard is pushed from the Pi).
 - every feature switch set globally, as a literal `"false"`. Any
   `REPLICA1_FEATURES_*` variable, even an empty one, turns every feature back on
   for that replica, the Pi's full blocklists included. The doubled names in the
@@ -346,13 +349,20 @@ trust that file alone. Each step can fail the unit:
      against the Pi's, and the freshly built exception does not cover them.
    - **`make standby-sync FORCE=1`** overrides this step alone, and records the
      blocklists as they are.
-3. **The run.** `../tools/stack.sh . run adguardhome-sync`, named
+3. **Whether to push.** Both sides have been read whole by now: every setting
+   the tool would read, over one session each. While both are as the last push
+   that passed left them, there is nothing for the tool to write, so the script
+   says when that push was and goes on to step 6. It pushes all the same once a
+   day, with `FORCE=1`, and after a change to `.env`, `stacks/dns.yaml` or the
+   script itself. `/var/lib/gateway-standby-sync/pushed` holds a digest of each
+   side, and its time is the push's.
+4. **The run.** `../tools/stack.sh . run adguardhome-sync`, named
    `gw-adguardhome-sync`, runs under `env -i`, so the credentials reach the
    container through the stacks' own interpolation of `.env`
    (`tools/quadlet.py`). The log fails the run on any line at `ERROR`, `DPANIC`,
    `PANIC` or `FATAL` and on any `Versions do not match`. It also fails when no
    `Sync done` appears at `INFO`.
-4. **Record.** The standby is read back straight after the run, before anything
+5. **Record.** The standby is read back straight after the run, before anything
    is judged. Its state, blocklists included, goes to `last.json` at mode 0600,
    written atomically. A push that wrote and then failed a later check is
    recorded as well. Otherwise the record would still describe the push before
@@ -360,11 +370,11 @@ trust that file alone. Each step can fail the unit:
    until `FORCE=1`. Before the run the guard accepted everything the standby
    held, or `FORCE=1` overrode it, so what it holds now is this push's doing. An
    edit made on the standby during those seconds is the exception, and the next
-   push overwrites it. When the read-back itself fails, the script says so, and
-   the record still describes the push before.
-5. **Post-verify.** Both AdGuards are read back and compared, whatever the tool
-   said: the AdGuard version, and every section the guard compares (§5) but the
-   blocklists, which each side owns. Then the standby must answer
+   push overwrites it, a day later at most. When the read-back itself fails, the
+   script says so, and the record still describes the push before.
+6. **Verify.** Both AdGuards, read back after a push, are compared, whatever the
+   tool said: the AdGuard version, and every section the guard compares (§5) but
+   the blocklists, which each side owns. Then the standby must answer
    `vrrp-probe.${DOMAIN}` and `alive.gw-health` through its own AdGuard.
 
 The unit sets `TimeoutStartSec=5min`, and `ExecStopPost` removes a run container
@@ -433,8 +443,7 @@ Pi's `forward` chain drops:
 
 - anything it would route to port 22 at `${STANDBY_LAN_IP}`, or at `${DNS_VIP}`,
   which is the standby's address too while it holds it
-- port 3443 at `${STANDBY_LAN_IP}`, unless the packet came in on `gw-dns`, the
-  bridge the sync runs on
+- port 3443 at `${STANDBY_LAN_IP}`, from all but the sync
 - port 3000 there, from everything
 
 All four drops sit above the `wg0` rules and the bridge accepts, and
@@ -447,15 +456,13 @@ internet alone).
 
 At the standby, `${PI_LAN_IP}` on port 22 therefore means the Pi host itself: an
 `ssh -J` hop, or any host-network process on the Pi, wg-easy among them. On port
-3443 it means the Pi host or a container on `gw_dns`. That is the sync, and also
-`gw-adguardhome` and `gw-unbound`, which share the bridge. This is a **residual
-risk, recorded rather than closed.** A compromised Unbound, which parses answers
-from arbitrary servers on the internet, or a compromised AdGuard on the Pi can
-reach the standby's admin API. It could lock the sync out with bad logins, or
-reach the setup wizard during a standby rebuild before `adguard-setup.sh` does.
-Closing it would take a pinned address for the sync on `gw_dns` and a drop for
-every other source. The pinned address needs an `--ip-range` there, and so a
-recreated network.
+3443 it means the Pi host or the sync. The rule knows the sync by its address:
+of `gw_dns`, it alone takes one from the range Podman gives them out of
+(`172.28.1.128/25`, `scripts/host-prep.sh`), and AdGuard's and Unbound's are
+fixed below it. So an Unbound taken over, which parses answers from arbitrary
+servers on the internet, or an AdGuard, cannot lock the sync out with bad
+logins, nor reach the setup wizard during a standby rebuild before
+`adguard-setup.sh` does.
 
 **The standby is not an administrator here.** Its address is inside `lan-only`,
 and inside `trusted_admin` unless `TRUSTED_ADMIN_NARROW=1`. The Pi's `input`
@@ -466,13 +473,13 @@ Traefik publishes, TCP 80 and 443 and UDP 443. Without the second, it would
 reach wg-easy's login through `https://vpn.${DOMAIN}`, which `chain-recovery`
 admits from the LAN, and that login is root on the Pi's host network namespace
 (docs/decisions.md, wg-easy's admin account has its TOTP on). So no `${DOMAIN}`
-route answers the standby: `dns.`, `auth.` and `vpn.` alike. Its DNS at
-`${PI_LAN_IP}:53`, Squid on :3128 and every DMZ host, which `lan_nets` admits it
-to, are unaffected. One consequence: the standby's `ALERT_URL` must not be a
-service published through this Pi's Traefik. Use ntfy.sh or another outside
-service. Its containers' egress is internet-only, plus the router's :53, so a
-compromised AdGuard or Unbound on the Zero cannot reach the Pi or any LAN host
-from an address the Pi trusts.
+route answers the standby: `dns.`, `auth.` and `vpn.` alike. The same chain
+drops it to every DMZ host, which `lan_nets` would admit it to. Its DNS at
+`${PI_LAN_IP}:53` and Squid on :3128 are unaffected. One consequence: the
+standby's `ALERT_URL` must not be a service published through this Pi's Traefik.
+Use ntfy.sh or another outside service. Its containers' egress is internet-only,
+plus the router's :53, so a compromised AdGuard or Unbound on the Zero cannot
+reach the Pi or any LAN host from an address the Pi trusts.
 
 **The admin API is HTTPS, and the sync trusts the standby's own certificate
 alone.** The sync authenticates with HTTP Basic on every request, so the
@@ -567,14 +574,15 @@ through it. What surrounds it:
    [README](../../standby#readme). Its `setup.sh` installs the packages and
    stops once it has created `.env`. In that `.env`:
    - `DOMAIN`, `LAN_SUBNET`, `ROUTER_IP`, `PI_LAN_IP`, `STANDBY_LAN_IP`,
-     `DNS_VIP`, `ADMIN_SUBNET` and `IOT_SUBNET` match this Pi's exactly.
-     `IOT_SUBNET` stays empty while this Pi has no IoT network. Copy `TZ` too.
+     `DNS_VIP`, `ADMIN_SUBNET`, `IOT_SUBNET` and `WORK_SUBNET` match this Pi's
+     exactly. `IOT_SUBNET` stays empty while this Pi has no IoT network, and
+     `WORK_SUBNET` while it has no work network. Copy `TZ` too.
    - `LAN_IF` is the Zero's USB adapter (`ip -br link`). `ADGUARD_USER` and
      `ADGUARD_PASSWORD` are the account `setup.sh` generated, never this Pi's.
    - `ALERT_URL` is the standby's own ntfy topic, never a service published
      through this Pi's Traefik, which drops the standby's traffic (§7), so
      never this Pi's own ntfy either. The standby's `make validate` fails a
-     URL under `DOMAIN`.
+     URL under `DOMAIN` or on `LAN_SUBNET`.
    - `HEARTBEAT_URL` is optional: a healthchecks check of the Zero's own, never
      this Pi's, since a check pinged by both stays up while either lives. A
      read-write key of the project in `HEALTHCHECKS_API_KEY` has the Zero's
@@ -583,14 +591,14 @@ through it. What surrounds it:
      ([01-install.md](01-install.md#being-told-when-the-pi-goes-quiet)). Made
      by hand, it takes a 5-minute period and a 10-minute grace. The Zero pings
      it at a minute past every fifth minute while its AdGuard answers the
-     rewrite on `${STANDBY_LAN_IP}`, its Unbound answers behind it and
-     keepalived is active. Holding `${DNS_VIP}` is not a failure there: the
-     watch reports that. Its `make validate` refuses a URL under `DOMAIN` or
-     on `LAN_SUBNET`. The standby has no `make reload`, so either one set
-     later takes a step on the Zero: `./scripts/setup.sh --from heartbeat`
-     for the key, which makes the check, installs the timer and runs the
-     smoke test, or `make schedule` for a URL, which installs
-     `standby-heartbeat.timer`.
+     rewrite on `${STANDBY_LAN_IP}`, its Unbound answers behind it, NTP has set
+     its clock and keepalived is active. Holding `${DNS_VIP}` is not a failure
+     there: the watch reports that. Its `make validate` refuses a URL under
+     `DOMAIN` or on `LAN_SUBNET`. The standby has no `make reload`, so either
+     one set later takes a step on the Zero:
+     `./scripts/setup.sh --from heartbeat` for the key, which makes the check,
+     installs the timer and runs the smoke test, or `make schedule` for a URL,
+     which installs `standby-heartbeat.timer`.
 
    The firewall step asks for `keep` within 120 s. Over SSH to any address but
    `${STANDBY_LAN_IP}`, run setup inside tmux, or the step refuses, since the
@@ -638,6 +646,12 @@ through it. What surrounds it:
    reports "standby parity NOT checked", not a pass. With failover off it
    compares nothing and says the comparison is not needed, which is why step 1's
    `make validate` comes after both addresses are set.
+
+   It reads the standby's checkout, never its `.env`. Of the values the two
+   share, only `IOT_SUBNET` and `WORK_SUBNET` break nothing when they differ
+   until a takeover leaves that network with no DNS. The standby's `make smoke`
+   fails once the sync has brought it a rule for an address it does not answer:
+   the work network's, the vacuum's or the television's.
 6. **Switch the LAN over.** Lower the DHCP lease time at least one lease
    period ahead, then advertise `${DNS_VIP}` alone (docs/05-router.md §2).
    Run `client-check.sh` from a wired and a wireless client.
@@ -745,10 +759,11 @@ standby. That is expected, and it is the same alert a real outage sends.
   minutes apart, pages from the standby.
 - **The standby.** While the Pi holds `${DNS_VIP}`, the standby can be
   restarted, updated or rebooted freely. The only cost is having no failover
-  while it is away. Its `make restart`, `make update` and `make down` refuse
-  while it holds `${DNS_VIP}`, unless `FORCE=1`, because at that point it is
-  the LAN's only resolver. Its `make up`, `make restart` and `make update`
-  also refuse while `table inet standby` is not loaded (§7).
+  while it is away. Its `make restart`, `make update`, `make down`,
+  `make purge` and `make reinstall` refuse while it holds `${DNS_VIP}`, unless
+  `FORCE=1`, because at that point it is the LAN's only resolver. Its `make up`,
+  `make restart` and `make update` also refuse while `table inet standby` is not
+  loaded (§7).
 
 ### 9.3 Editing AdGuard
 
@@ -782,9 +797,9 @@ comment it out in that file and delete or disable it in the standby's UI (§9.5)
 because the script only ever adds. Either way, then run
 `make standby-sync FORCE=1` on this Pi: the sync compares the standby's
 blocklists with the last push, and refuses every run until `FORCE=1` records the
-new set. The standby's `make smoke` fails on an enabled list its `filters.tsv`
-does not name, on AdGuard's default filter switched back on and on more than
-380,000 rules.
+new set. The standby's `make smoke` fails on a list its `filters.tsv` names and
+AdGuard does not hold, on an enabled one it does not name, on AdGuard's default
+filter switched back on and on more than 380,000 rules.
 
 If an AdGuard account's password ever changes, change the `.env` that names it
 too. Until then the sync fails at its first login, loudly and on purpose.
@@ -798,11 +813,13 @@ the same sitting**:
 
 1. On this Pi, `make failover-status`: the Pi is healthy and holds
    `${DNS_VIP}`.
-2. In `standby/`, change the tag in `compose.yaml`. On the Zero, run
-   `make update`. Only the standby's availability as a fallback is spent.
-3. In this directory, change the same tag in `stacks/dns.yaml`, then run
-   `make validate` with the sibling directory, so the pins agree. Then
-   `make update` on the Pi hands `${DNS_VIP}` to the already-updated standby,
+2. One commit moves the tag and the digest in `standby/compose.yaml` and
+   `stacks/dns.yaml` together, as Renovate's pull request does. Podman goes by
+   the digest, so a changed tag alone moves nothing. Once it is merged, run
+   `git pull` and `make update` on the Zero. Only the standby's availability
+   as a fallback is spent.
+3. On the Pi, `git pull`, then `make validate`, which holds the two pins to
+   each other. Then `make update` hands `${DNS_VIP}` to the already-updated standby,
    recreates AdGuard and Unbound and reclaims.
 4. `make standby-sync`. The versions now match.
 
@@ -813,9 +830,9 @@ version reports a setting differently from the value the last push recorded.
 Leave it and move the Pi: the next sync passes, because the standby then holds
 what the Pi sends. `FORCE=1` in between would push the old version's value,
 which the new one may refuse. The same order holds for everything else the
-parity check compares (§8, step 5). For Unbound's file, that is `git pull` and
-`make up` on the Zero, which restarts `sb-unbound` once `gateway.conf` has
-changed, then `make reload` here, which restarts `gw-unbound`.
+parity check compares (§8, step 5): `git pull` and `make setup` on the Zero,
+which installs a changed probe, keepalived's configuration and the firewall, and
+restarts `sb-unbound` once `gateway.conf` has changed, then `make reload` here.
 
 adguardhome-sync's own pin exists only here. `make pull` fetches it, through
 the profile.
@@ -861,8 +878,8 @@ runs, and that read says `CERTIFICATE_VERIFY_FAILED` with
 failure alerts through the unit, and nothing falls back to plain HTTP.
 `make validate` passes a replaced certificate that is still valid and names
 `${STANDBY_LAN_IP}`. Only its fingerprint, against the standby's, tells them
-apart. A standby rebuilt from nothing makes a new certificate too, and so does a
-changed `${STANDBY_LAN_IP}`.
+apart. A standby rebuilt on a new card makes a new certificate too, and so does
+a changed `${STANDBY_LAN_IP}`. `make reinstall` there keeps the one it has.
 
 An expired certificate is only a note in `make validate`, never a failure. So it
 never holds up `make up`, `make restart` or `make update` here, before a renewal

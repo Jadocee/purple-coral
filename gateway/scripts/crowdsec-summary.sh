@@ -28,6 +28,8 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 # shellcheck source=scripts/lib.sh
 source "${ROOT}/scripts/lib.sh"
+# shellcheck source=scripts/alert-url.sh
+source "${ROOT}/scripts/alert-url.sh"
 
 require_root
 load_env "${ROOT}/.env"
@@ -160,6 +162,7 @@ python3 -I -c "${SUMMARY_PY}" summary "${FILE}" "${work}/alerts.json" "${work}/m
 # one whose sending fails is tried again at the next run.
 STATE=/var/lib/gateway-alert/crowdsec-bans.json
 [[ -n "${ALERT_URL:-}" ]] || exit 0
+alert_url_direct || true
 mkdir -p "${STATE%/*}"
 told="$(python3 -I - "${work}/alerts.json" "${STATE}" "${work}/told.json" <<'TOLD'
 import ipaddress, json, os, re, sys

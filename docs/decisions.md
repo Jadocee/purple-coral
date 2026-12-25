@@ -34,6 +34,43 @@ another's configuration, and none should hold it.
 **Do not** give a VM a full clone to save a step. It would carry the Pi's and
 the other VMs' configuration for nothing.
 
+### What the hosts do alike is one file in tools/ (2026-12-25)
+
+A script that several directories need keeps its path in each, since units,
+Makefiles and pages name it there, and holds what is that host's own: its lists,
+its paths, its reasons. The rest is in `tools/`, which every checkout holds. A
+shell script sources it, by the `STACK_TOOLS` its `lib.sh` sets. Python imports
+it, with `python3 -I -B` and `tools/` put first on its path, so root writes no
+bytecode into the checkout. A script a container mounts by itself,
+`scripts/render.sh` and Postgres's `start.sh`, is a link to the file in
+`tools/`, as a container sees nothing beside what is mounted.
+
+**Why.** Each directory held its own copy of the same thirteen scripts, about
+6,000 lines alike. A fix made in one did not reach the others: by 2026-12-25
+more than forty faults were differences between copies.
+
+These stay copies, for a reason each:
+
+- `gateway/scripts/proxmox-host.sh` and `proxmox-vm.sh` travel over SSH to a
+  host with no checkout.
+- The two Pis' `lib.sh`, `dns-health.sh` and Unbound's configuration, which is
+  `unbound.conf` on the gateway and `gateway.conf` on the standby. The gateway's
+  `validate.sh` compares each pair byte for byte, and keepalived and Unbound read
+  the last two where they stand.
+- The two Pis' `setup.sh`, `schedule.sh`, `alert.sh`, `heartbeat.sh` and
+  `failover-setup.sh`, and the gateway's backup and restore, share a shape with
+  the VMs' and little text.
+- Each VM's model of its own firewall is the rule its ruleset is held to.
+
+**Do not:**
+
+- Add an argument to a shared function for one host's sake. A host that differs
+  does its part in its own file.
+- Name an image in a `.py` file. Renovate and `tools/estate.py` read pins in
+  shell scripts, stacks, Dockerfiles and workflows.
+- Give a unit a path in `tools/` that a directory's own script stood at. An
+  installed unit keeps its path between a pull and the next reload.
+
 ## Images
 
 ### Every image pinned by tag and digest (2026-11-06)
@@ -70,9 +107,9 @@ token. They were private while the repository was.
   classic token with `read:packages` alone, as the gateway setup's `registry`
   step holds it.
 - Homarr's, BentoPDF's and Inbox Zero's images carry the household's domain,
-  so the workflow builds them for `ESTATE_DOMAIN` only while the repository is
-  private. Otherwise the hosts build those three, and the domain is never
-  published.
+  so the workflow builds them for the secret `ESTATE_DOMAIN` only while the
+  repository is private. Otherwise the hosts build those three, and the domain
+  is never published.
 - CI publishes on a push to `main` alone, with the workflow's own token and no
   stored secret. A release candidate builds the same images and publishes
   nothing.
@@ -86,6 +123,8 @@ token. They were private while the repository was.
 
 - Publish an image built for the household's domain while the packages are
   public. Anyone could read the domain from it.
+- Give a workflow a repository variable. A run's log prints it, and the logs are
+  public with the repository.
 - Pull by tag alone. A host could run an image built from other files.
 - Drop the local build. A host with the registry down, or meeting an image it
   has not published, could not deploy.
@@ -159,15 +198,21 @@ and its build asserts what it changes ([upstream.md](upstream.md)).
   changedetection.io and BentoPDF. Each patch is small, and its build fails
   when upstream moves what it changes, so a release cannot silently undo it.
 
+One app's pages do ask third parties, and its image is not patched for it: a map
+of the world is more than this estate can serve, so a browser fetches Dawarich's
+from two sites. They serve it pictures and lettering, and no script. The policy
+its route sends names those two and lets the page ask no other
+(gateway/docs/decisions.md, Dawarich, and what its pages may ask of others).
+
 **Do not** drop a patch's assertion to make a build pass. The patch would
 then do nothing, unnoticed.
 
 ### Every Postgres starts through one start script (2026-12-09)
 
-The seven Postgres servers, Authentik's on the Pi and six on the VMs,
-start through `config/static/postgres/start.sh`, the same file on each host,
-mounted read-only and run ahead of the image's own entrypoint. It does two
-things the image does not.
+The eight Postgres servers, Authentik's on the Pi and seven on the VMs,
+start through `config/static/postgres/start.sh`, on each host a link to
+`tools/postgres-start.sh`, mounted read-only and run ahead of the image's own
+entrypoint. It does three things the image does not.
 
 It refuses a start that would make an empty cluster beside a full one. From
 18 the image keeps its cluster in `/var/lib/postgresql/<major>/docker`, so a
@@ -178,6 +223,36 @@ it would serve the data as it stood before the upgrade, and so is an image
 older than 18, whose `PGDATA` is elsewhere. A directory below
 `/var/lib/postgresql` that is not a major's number is not looked at, so a
 cluster set aside is renamed out of the way.
+
+It serves a cluster only once it is finished. The image runs initdb in
+`PGDATA`, then makes the app's database in a temporary server, and at every
+later start takes any `PG_VERSION` it finds there for a finished cluster. A
+first start cut short between the two leaves a server without its app's
+database, and one cut short sooner a server that never starts. So the script
+has the image's own `docker-ensure-initdb.sh` make the cluster beside
+`PGDATA`, in `docker.making`, and gives it the name `docker` once it is
+finished. Whenever a start is killed, the next one finds a finished cluster or
+none.
+
+A cluster in `PGDATA` that was never finished, as the image alone leaves one,
+is renamed `docker.unfinished`, in place of any before it, and a new one is
+made. It has no `PG_VERSION`, no `global/pg_control` or, unless `POSTGRES_DB`
+is `postgres`, no database of its own. Postgres numbers what is made after
+initdb from 16384. A cluster that holds a database, a tablespace, a table or a
+shared catalog's file of such a number, or whose `pg_database` names the app's
+database, is never set aside, whatever it lacks, nor is one the server's
+account cannot read whole. So where a damaged filesystem has lost the app's
+database, the app fails in plain sight rather than start on an empty one. The
+control file's next number is no such sign: a server left without its app's
+database takes numbers past 16384 within a minute, for autovacuum's statistics
+of the catalogs. What is set aside holds nothing an app wrote and can be
+removed. A cluster that an earlier copy of the script left part way through
+`CREATE DATABASE` holds `base/16384` and no database, and is taken for a full
+one: its log says the database does not exist, and it is renamed by hand.
+
+Each server's health check asks `pg_isready` over TCP. The image's temporary
+server listens on its socket alone, and over the socket it would pass before
+the app's database exists.
 
 It sizes the server to its host. `PG_MEMORY_PERCENT`, set in each stack, is
 the share of the host's memory, or of the container's limit where that is
@@ -198,8 +273,16 @@ writes are the wear. The queries are an app's short ones, where JIT's compile
 costs more than it saves, and flash makes a random read nearly as cheap as a
 sequential one. Planning by share keeps each server inside what its host
 has, and `tools/estate.py postgres` fails a server that does not start
-through the script or names no share, and a host whose shares pass half its
-memory.
+through the script, names no share or has its health asked otherwise, and a
+host whose shares pass half its memory.
+
+A name that only a finished cluster takes cannot be out of date. A marker
+written before initdb and removed after it can: a start by the image alone, or
+by a copy of the script from before the marker, finishes the cluster and leaves
+the marker, and the next would set aside a cluster in use.
+`tests/postgres.sh` kills a first start at six moments and tries each case above
+on the pinned images, PostGIS's among them (personal/docs/records.md, Postgres's
+start script).
 
 A major moves with its data carried across: on the Pi by `pg-upgrade.sh`
 (gateway/docs/decisions.md, Postgres 19, carried between majors by
@@ -209,7 +292,9 @@ new before its tag moves.
 **Do not** mount a server's volume anywhere but `/var/lib/postgresql`, or
 set `PGDATA`: the guard looks only there. Do not take the script out to get
 past a refusal. The refusal is all that stands between a new tag and an
-empty database that looks like a working one.
+empty database that looks like a working one. Do not count more as unfinished
+to repair more: a cluster in use that is set aside gives its app an empty
+database just as quietly.
 
 ## Hosts
 
@@ -392,7 +477,8 @@ which reaches both over SSH (`tools/vm-env.py`).
 **Why.** Each VM's install had a dozen values copied by hand from the Pi's
 `.env`, three of them secrets, and a seed mistyped by a character showed only
 as `invalid_client` at the first sign-in. The admin machine already reaches
-both hosts, and the Pi admits SSH from `ADMIN_SUBNET` alone, so the pipe opens
+both hosts, and the Pi's sshd answers the LAN, or `ADMIN_SUBNET` alone once
+  `TRUSTED_ADMIN_NARROW=1`, so the pipe opens
 nothing new. No value lands on a disk on the way, in an argument or in a
 terminal's scrollback: the export refuses a terminal, and the import reads
 standard input. The import refuses input meant for another VM, cut short or
@@ -428,8 +514,8 @@ reads it with `--check`. It sets:
   operator's choice on the Pi, which also reboots once a week by its own
   timer (gateway/docs/decisions.md, The Pi reboots once a week, after the
   router)
-- the SSH policy, sudo-rs, su for the group `sudo` and the kernel's settings,
-  each a section below
+- the SSH policy, sudo-rs, su for the group `sudo`, the kernel's settings and
+  the journal kept on the disk, each a section below
 
 **Why.** The containers were pinned and read release by release, while the
 systems under them were patched when someone remembered. On 2026-11-05 an
@@ -470,7 +556,8 @@ reads them.
   `floors --write` raises the floors (2026-11-20).
 - **age**, where Debian builds no release the estate needs, is built from
   its Go module's source at an exact version and installed in
-  `/usr/local/bin` (2026-12-07). Renovate proposes each release.
+  `/usr/local/bin` (2026-12-07), and age-keygen, the module's other command,
+  beside it on the Pi alone (2026-12-25). Renovate proposes each release.
 
 **Why.**
 
@@ -561,10 +648,28 @@ run, queues the target's start and each restart with `systemctl --no-block`,
 then waits itself (`stack_wait`, tools/podman.sh). Every 5 seconds it reads
 each unit's state, its queued job and its restarts in one `systemctl show`, and
 its container's health from Podman. Every 30 seconds it says what it still
-waits for. It fails, naming what is not up, once systemd has restarted a unit
-twice or no unit has come up for 10 minutes, and an hour bounds the whole. A
-unit restarted twice is named with the commands that show its container's log
-and its unit's journal.
+waits for. A unit systemd has restarted twice is given up, and with it each
+that has not started and waits for it. The rest are waited for until each is
+up, no unit has come up for 10 minutes or an hour has passed. A unit without a
+health check is up once its container has run for 45 seconds, and is given up
+at its fifth restart. A service named to `up` is waited for with those it
+depends on, and a unit the operator masked is not waited for. Whatever is not
+up at the end is named, and `up` exits 3 (the next section).
+
+Each unit that keeps failing, has failed, is unhealthy or has been starting for
+a minute is then named with the commands that show its logs, and with why, as
+`tools/stack-why.py` finds it:
+
+- the last ten lines of its container's log, and of its unit's journal, where
+  Podman and crun say why a container never started
+- what its container's last failed health check said
+- one line on what AppArmor refused its container's processes, where the
+  kernel's log holds any refusal of theirs
+
+A line that repeats is shown once, with how often, and a long one loses its
+middle. Every value that the units' environment files and `.env` hold under a
+secret's name is printed as `[hidden]`, plain or escaped, and so is whatever
+has the shape of a secret.
 
 **Why.**
 
@@ -579,6 +684,10 @@ and its unit's journal.
 - A restart queued finds its unit active until the job runs, so a unit with a
   job queued counts as not up. Otherwise the wait could end before a changed
   unit restarted.
+- A changed unit that is still starting is restarted too. systemd joins a
+  start queued for it to the one under way, so the container of its old
+  definition would run on, and the next `up` would find nothing changed. One
+  that is stopping starts again from the new definition without that.
 - Every unit's start budget is 300 seconds but one on the personal VM, at 420.
   The longest chain of starts, each ordered after the one before, is also the
   personal VM's, at 1,320 seconds. Ten minutes with no unit coming up is longer
@@ -587,6 +696,31 @@ and its unit's journal.
 - Twice rather than once, so that a single failed start is retried before the
   step gives up. gluetun's second restart comes about 10 minutes after the step
   starts it.
+- A service without a health check that dies seconds after each start is
+  running at most looks, so the wait took it for up. The 45 seconds count from
+  when its container runs, and outlast the 30 that Decluttarr sleeps before it
+  exits with every key refused. It has five restarts
+  rather than two, as one that dies until its database answers is on its way
+  up. They are counted whatever a look finds. Counted only where it found the
+  unit running, a unit that would have lasted from its third start was given up
+  when a look fell between two starts.
+- The wait once ended at the first unit it gave up. What was still starting
+  then went unwaited for and unnamed, and each setup stopped there, with no
+  timer and no archive, on a VM whose other services were all up.
+- A service named to `up` stays queued for one it depends on that keeps
+  failing, or starts without it after a failed start. Waited for alone, it
+  ended the wait after 10 minutes in the first case, with nothing on the
+  failure, and passed it in the second.
+- The operator of a failed step has its transcript, and shares that. The
+  commands alone left the reason on the host.
+- A service may log its own password, or its database's address with the
+  password in it. The names in `.env` say which values are secret. The shapes
+  cover what `.env` never held, such as a password an application makes up at
+  its first start. The reader opens those files itself, so no value is on a
+  command line.
+- Podman removes a container as it fails, and its health log with it. So each
+  look keeps the failed health checks of the units not yet up, and their
+  processes, as AppArmor's lines name a process and not its container.
 
 **Weighed and set aside:**
 
@@ -604,8 +738,92 @@ and its unit's journal.
   `systemctl start`. Its job waits for every start ordered before it, which
   one unit that never turns healthy holds for good.
 - Count a unit with a job queued as up, whatever its state.
+- Have the wait print a line of a log but through `tools/stack-why.py`, which
+  hides the secrets in it.
 - Set the stall limit below the longest one unit's start budget, which that
   unit's own start would then trip.
+
+### One service that cannot start costs itself alone (2026-12-25)
+
+`tools/stack.sh up` exits 0 with every service up, 3 where all are but those it
+names and 1 where it could put nothing in place, as when the stacks do not
+render. It looks for each new image before it changes a unit. A service in
+place whose new image cannot be pulled or built goes on as it was. A new one is
+left out, and with it each that requires it. So is each container
+`STACK_WITHOUT` names, or it goes on as it was where it runs. The media VM's
+`stack` step names there each app whose first account it could not make. One
+that `STACK_KEEP` names keeps the image it has. The personal VM's names there
+each service about to move to another while it could make no archive first
+(personal/docs/decisions.md, An archive comes before any service in place moves
+to another image). `up` says which it left and exits 3. Those it names stay out of each later `up`, one
+of another service included, until a run that sets it again. A service in place
+that would newly wait for one left out goes on as it was, and a new one starts
+without it. A service renamed counts as a new one, so the old one goes even
+where the new one is left out.
+
+An `up` of named services takes those and what they wait for. It leaves any
+other's change alone, for the next whole `up` to take and restart.
+
+One `install` or `up` of a stack runs at a time. A second says that it waits,
+and goes on once the first has put its units in place and queued their starts,
+not once they are up. What a run changed and was stopped before it restarted,
+the next `up` restarts: a unit whose own files are newer than its container.
+
+`tools/setup-vm.sh` drives each VM's `scripts/setup.sh`. A `stack` step that
+exits 3 does not stop the run. Nor does a step in the directory's `LATE`, one
+the timers do not rest on: the media VM's from `jellyfin` to `ollama`, the
+personal VM's `household`, Renovate's `pull` and each VM's first archive. The
+run names each as it fails, takes the rest, exits 3 and ends with a line for
+each, saying what tries it again. Any other step that fails stops it, and it
+exits 1. `tools/reinstall.sh` goes on from a 3 to the restore, and exits 3 too.
+
+**Why.**
+
+- The VMs' services are separate tools for separate people. A media VM's
+  install was seen to stop at its stack step with 21 of its 24 units healthy.
+  It had no archive, no alert and no timer for its backup, its healer or its
+  smoke test, all for three services nobody had used yet.
+- Podman pulls a missing image as its unit starts, for no longer than the
+  unit's start budget, and systemd tries again for good. Left to that, one
+  image a registry refuses holds the wait to its limit, and a service moved to
+  an image it cannot have is stopped for nothing.
+- A registry that refuses one image for its limit on pulls refuses the next as
+  well, each after two minutes of Podman's own tries. So it is asked for no
+  other in the same run, nor is one that does not answer, and no image twice.
+- A pull never ends where the registry takes the request and then says nothing
+  (observed, Podman 5.4.2), nor does a build whose base image comes from it.
+  Each is ended at two hours.
+- An `up` of one service once put every changed unit in place and restarted
+  that one alone. The rest ran on under their old definitions, with nothing left
+  to tell the next `up`.
+- A run makes its units before it pulls. Two at once, and one that waited long
+  for an image put its older units over those the other had just put there.
+- An image made here can take 41 files from npm and GitHub, one by one. Podman
+  asks again after a lost connection, and never after a 429 or a 503 (observed,
+  buildah 1.39.4). So a build is tried three times, 10 and 30 seconds apart,
+  and one that fails keeps none of the others from being made.
+- The gateway's and the standby's setups still stop at their stack step. The
+  steps after it configure the services it starts, and the household's DNS,
+  tunnel and sign-in rest on them.
+
+**Weighed and set aside:** the timers installed before the stack. A backup, a
+healer and a smoke test would then run against a stack that is not there, and
+alert on each run until it was.
+
+**Do not:**
+
+- Read a 3 as success where the caller goes on to use one of the services.
+  `make` turns any of these into its own 2, so what needs the status calls the
+  script.
+- Start an app whose first account could not be made. It would give the account
+  to its first visitor, and at the next boot too, so `up` takes away the unit of
+  one that does not run.
+- Keep a step out of `LATE` for the account it claims or the key it makes. A run
+  that stops there leaves the account as open, and costs the timers too. `AGAIN`
+  names what to run again for each step that reads the key.
+- Call a step as a condition, in an `if` or before `||`. `set -e` is then off
+  for the whole of it, so a command that fails part way through passes
+  unnoticed. A late step runs in a shell of its own instead.
 
 ### sudo is sudo-rs on every host (2026-11-23)
 
@@ -715,8 +933,9 @@ works, and is put back otherwise or at a hang-up
 
 **Why.**
 
-- The firewalls admit SSH from the admin range alone. The policy guards what
-  they cannot: a key copied off a laptop, a session recorded now and
+- Each VM's and the standby's firewall admits SSH from the admin range and the
+  Pi alone. The Pi's own admits the LAN until `TRUSTED_ADMIN_NARROW=1` (the
+  gateway's docs/gaps.md, item 10). The policy guards what they cannot: a key copied off a laptop, a session recorded now and
   decrypted later, and a LAN device's guesses.
 - Post-quantum key exchange protects a recorded session from a later quantum
   computer. Every client the household uses speaks it: OpenSSH from 9.0 and
@@ -738,8 +957,8 @@ works, and is put back otherwise or at a hang-up
 - curve25519-sha256 as a fallback. A recorded session would not survive it.
 - An SSH certificate authority. It is a signing key to guard, for six hosts
   and one operator.
-- A second factor through PAM. It is a second lock on a door the firewall
-  already keeps to the admin range.
+- A second factor through PAM. It is a second lock on a door that
+  already takes a key alone.
 - CrowdSec on `auth.log`. Every source that reaches sshd is whitelisted.
 - Another port. It hides nothing on the LAN.
 
@@ -799,13 +1018,18 @@ security suite.
 ### The kernel hardened on every host (2026-12-11)
 
 Every host's kernel takes the settings in `tools/kernel-hardening.conf`. The
-baseline writes the file as `/etc/sysctl.d/60-selfhost-hardening.conf` and
-applies it with `systemd-sysctl`, the program that applies it at every boot.
-The Proxmox host's script carries a copy, which `tools/estate.py check` holds
-equal to the file. The settings:
+baseline writes the file as `/etc/sysctl.d/zz-selfhost-hardening.conf` and
+applies it with `systemd-sysctl`, the program that applies it at every boot. A
+boot reads the files of every `sysctl.d` in the order of their names and keeps
+the last value a setting is given. The name puts the estate's after each file
+Debian 13, Raspberry Pi OS and Proxmox VE 9 ship. The Proxmox host's script
+carries a copy, which `tools/estate.py check` holds equal to the file. The
+settings:
 
 - Kernel addresses hidden from every account, root's included, and the
   kernel's log from accounts without `CAP_SYSLOG`.
+- Only errors and worse on the console, where an operator logs in. The journal
+  keeps every line.
 - ptrace of a process's own descendants alone (Yama's scope 1).
 - No BPF without `CAP_BPF` until the next boot, its compiler hardened for
   every caller, and no perf events without `CAP_PERFMON`.
@@ -819,8 +1043,12 @@ equal to the file. The settings:
 
 `make smoke` reads each value back where the kernel keeps it. It fails one
 that differs and notes one the kernel lacks, as Raspberry Pi's build of the
-kernel may. A container shares its machine's kernel, so the sandbox's boxes
-and the tests' containers neither write nor read the settings.
+kernel may. It also reads the files as a boot does and fails a setting another
+one sets otherwise, naming the file, before a boot undoes it. A container
+shares its machine's kernel, so the sandbox's boxes and the tests' containers
+neither write nor read the settings. `tests/kernel.sh` reads each back in a
+guest with a kernel of its own, Debian's, after the media VM's host step and
+after a reboot, beside the file Raspberry Pi OS ships.
 
 **Why.**
 
@@ -838,12 +1066,28 @@ and the tests' containers neither write nor read the settings.
 - Debian's defaults leave several of these open: kernel addresses shown to
   root, Yama's scope 0, redirects accepted and `protected_fifos` and
   `protected_regular` at 1.
-- The values are the Kernel Self Protection Project's recommended settings
-  (`https://kspp.github.io/Recommended_Settings`, read on 2026-12-11), less
-  those set aside below.
+- The kernel prints its notices on the console too, each line the firewall logs
+  and each AppArmor denial among them. On a VM they scrolled over the command
+  and the password being typed there.
+- No fault is hidden with them. A disk's errors still reach the console, and a
+  kernel that panics or oopses raises the console's level itself, so all of it
+  prints. A VM's first boot, whose console `gateway/scripts/proxmox-vm.sh`
+  reads when it fails, comes before the host step that writes the file.
+- Raspberry Pi OS sets the console's level too, in `98-rpi.conf`. Until
+  2026-12-25 the estate's file was `60-selfhost-hardening.conf`, so each boot
+  of a Pi undid that one setting and `make smoke` failed until the next host
+  step. Of all the `sysctl.d` files the three systems ship, no other gave one
+  of these settings another value after the estate's. The files the Pi's, the
+  standby's and the apps VM's host steps write, which a boot reads before it
+  too, give none of them.
+- The values but the console's are the Kernel Self Protection Project's
+  recommended settings (`https://kspp.github.io/Recommended_Settings`, read on
+  2026-12-11), less those set aside below.
 
 **Weighed and set aside:**
 
+- The name `99-selfhost-hardening.conf`. Letters sort after digits, so a boot
+  would read Proxmox's `pve-firewall.conf` after it.
 - KSPP's `user.max_user_namespaces` 0. Rootless Podman on the apps, personal
   and Renovate VMs runs in user namespaces.
 - KSPP's Yama scope 3, which blocks every attach. Scope 1 already keeps a
@@ -858,13 +1102,82 @@ and the tests' containers neither write nor read the settings.
 
 **Do not:**
 
-- Change a value in `/etc/sysctl.d` by hand. The next host step writes the
-  file again, and `make smoke` fails until it does.
+- Change a value in `/etc/sysctl.d` by hand, or give one of these settings
+  another value in a file of any other name. The next host step writes the
+  estate's file again and leaves the other, and `make smoke` fails while either
+  differs.
 - Write or apply the settings from a container, the sandbox's boxes
   included. A privileged container's kernel is its machine's, and the BPF and
   kexec settings hold there until that machine's next boot.
 - Change the file without the Proxmox host's copy in `kernel_text`, or the
   copy without the file. `tools/estate.py check` fails until both agree.
+
+### Broadcast and multicast are dropped unlogged on every host (2026-12-25)
+
+Each host's input chain ends by dropping the broadcast and multicast that no
+rule above it accepted, without a line in the log. Only then does it log what
+is left, at 5 lines a minute. `tools/estate.py check` fails a template whose
+chain ends otherwise, or could once a render leaves a guarded block out
+(`# block requires:` on the Pis, `#% if` on the VMs).
+
+**Why.** The limit counts lines, whatever they say. A LAN's televisions,
+phones and network devices announce themselves to every host at once, and those
+packets took every line, so a connection refused at a port was not in the log.
+A host needs none of them but those a rule above accepts.
+
+**Do not** move the rule above an accept, or match a packet's type in one.
+DHCP's answer and IPv6's neighbour discovery arrive by broadcast and multicast,
+and the VMs accept both above it.
+
+### A VM's own firewall lets its IPv6 check fail (2026-12-25)
+
+Every VM's `smoke.sh` pings `ff02::1`, every host on the LAN, and fails if one
+answers, which proves that Proxmox's firewall passes no IPv6. It can only fail
+where the VM's own table lets an answer through. So each table passes three
+things, on `LAN_IF` alone:
+
+- in, an ICMPv6 echo reply, ahead of the drop of what conntrack calls invalid
+- out, the kernel's neighbour advertisement
+- in, a multicast querier's question, and out, the kernel's reports of the
+  groups it hears (MLD)
+
+The media VM's table drops nothing the VM sends, so there the two outward need
+no rule. Each `validate.sh` fails a table that lacks one of them or widens it.
+
+Little else opened, and that only while Proxmox's firewall is off. A LAN host
+can ping the VM over IPv6, and root on the VM can open a connection to a host
+that has just asked for its address, as root can over IPv4 at any time. The
+account that runs any other VM's containers still sends no IPv6, and no VM
+takes an address or a route from a router (`accept-ra: false`,
+`gateway/scripts/proxmox-vm.sh`).
+
+**Why.** Without any one of the three, the check passes whatever Proxmox does.
+
+- Each host answers the ping from its own address. conntrack keeps no
+  connection for a ping sent to a group, and starts none for an echo reply
+  (`nf_conntrack_icmpv6_packet`, `nf_conntrack_proto_icmpv6.c`), so every
+  answer is invalid. The kernel discards one that no ping asked for, so the
+  rule opens nothing.
+- A host that hears the ping asks for the VM's MAC address before it can answer,
+  and the VM's kernel tells it. No socket sends that, so it has no UID, and no
+  rule on a UID matches it, `meta skuid !=` included. Until 2026-12-25 the apps
+  and personal VMs' tables accepted other accounts by such a rule and dropped
+  all IPv6 below it. That took the kernel's answer, and the check could not
+  fail on either.
+- The host asks in a multicast group of the VM's. A bridge that snoops, as
+  Proxmox's does, sends a group to every port until the LAN has a querier, and
+  from then on only to a port that has answered it for the group.
+
+**Weighed and set aside:** letting the kernel's neighbour solicitations out as
+well. The VM needs none to be answered, and with them root on it could open a
+connection over IPv6 to a LAN host that never asked for it
+(apps/docs/records.md, The IPv6 check through the VM's own firewall).
+
+**Do not:**
+
+- Fold the echo reply into the chain's set of ICMPv6 types, which comes after
+  the drop of what is invalid, or delete it as an accept nothing asked for.
+- Ask for a UID in a rule for what the kernel sends itself. It has none.
 
 ### What was not taken from How To Secure A Linux Server (2026-12-12)
 
@@ -926,6 +1239,76 @@ logwatch's and MSMTP's.
   0 slow every transfer. Its `icmp_echo_ignore_all` 1 hides each host from a
   ping, its `accept_ra` 0 refuses the router's IPv6 advertisements and its
   `vm.mmap_min_addr` 4096 lowers Debian's 65536.
+
+### Root's containers under Podman's AppArmor profile alone (2026-12-25)
+
+Where root's Podman runs the stacks and the kernel has AppArmor on, as the
+media VM's has, the host step turns off Debian's AppArmor profile for crun
+(`stack_apparmor_prepare`, tools/podman.sh). It links the profile in
+`/etc/apparmor.d/disable`, as `aa-disable` does, and takes it out of the
+kernel. The stack step then makes again each container that has a process under
+any other label than the profile Podman gave it, though its unit is still
+starting, and no other container (`stack_stale`). `tools/host-health.sh` reads
+the label of every process of every running container, and one with another
+label is a breach that names the container. Its `--check`, which each smoke test
+reads, also notes what AppArmor refused a container's process in the last hour.
+A purge turns the profile on again.
+
+**Why.**
+
+- Debian's profile for crun confines nothing (`flags=(unconfined)`) and only
+  gives crun a name. crun 1.21 takes any name for confinement. Under
+  `no-new-privileges`, which every service here sets, it then stacks a
+  container's profile on its own name, and the container's label is
+  `containers-default-0.62.2//&crun`.
+- Podman's profile lets a container's processes signal and trace only those
+  under that profile by itself. Under the pair, every signal from one process
+  of a container to another was refused. jellystat's Postgres hung in its first
+  start on the media VM, and was killed at each stop.
+- The half that confines nothing takes up any of the host's profiles that names
+  the path of a program the container starts. FlareSolverr's Chromium ran under
+  Debian's profile for Chromium as well, and could end none of its own
+  processes. One container's processes can so have several labels, and the
+  health check reads each.
+- A running container keeps its second half when the profile goes, and can
+  still take up another at the next program it starts. Only making it again
+  puts it right. One that hung as it started may turn healthy in that state,
+  since its signals then pass, so its unit is restarted without waiting for it.
+- The link holds through a boot, a reinstall of Debian's apparmor and an
+  upgrade of crun, since every load of the profiles passes over one linked
+  there (media/docs/records.md, AppArmor under Debian's kernel).
+- Podman's profile refuses a file or a mount without a line in the kernel's
+  log. A line there is a signal, a trace or the like that a program expected to
+  work. Ten of the media VM's services logged none under that profile alone, so
+  a note of any names a fault that otherwise shows as a hang. It is no breach,
+  as a program may also try what it need not have.
+- Rootless Podman gives a container no AppArmor profile, so crun has nothing to
+  stack, and the apps, personal and Renovate VMs are left as they are.
+  Raspberry Pi builds its kernels with AppArmor off, so nothing is done on the
+  Pis until one is started with it on.
+
+**Weighed and set aside:**
+
+- `no-new-privileges` left out, under which the label is right. A setuid
+  program in an image could then raise a process above its account.
+- `apparmor=unconfined` on the services that fail. It gives up what the
+  profile denies a container, and the next service to fail would be found by
+  its fault.
+- A profile of the estate's own that admits the pair. It would have to follow
+  Podman's at each release, and the half that confines nothing would still take
+  up the host's profiles.
+- Waiting for Debian or crun to change. On 2026-12-25 Debian's testing suite had
+  the same profile, and by its source crun 1.32, the newest release, stacks as
+  1.21 does.
+
+**Do not:**
+
+- Link or remove another of Debian's profiles this way because it confines
+  nothing. Only crun's comes between Podman and a container.
+- Judge a container by its first process. Chromium's label was another than
+  that of the process that started it.
+- Take a sandbox box's pass as proof. A box has no AppArmor, whatever its
+  machine's kernel has. `tests/kernel.sh` runs on Debian's.
 
 ### The scheduled units that run no container are sandboxed (2026-12-11)
 
@@ -1007,10 +1390,10 @@ refused. Then it:
 
 The gateway's `heartbeat.sh`, `backup.sh`, `wg-easy-config.sh`,
 `wg-easy-totp.sh` and `smoke.sh` use it, as do the media VM's `setup.sh` and
-`firstrun.sh`, the apps VM's `setup.sh` and the personal VM's `smoke.sh` and
-`notices.py`. A file root makes in such a folder is made through the folder's
-descriptor, under a name that must not exist, and given its owner and mode
-through its own.
+`firstrun.sh`, the apps VM's `setup.sh`, the personal VM's `smoke.sh` and
+`notices.py` and `tools/reinstall.sh`. A file root makes in such a folder is
+made through the folder's descriptor, under a name that must not exist, and
+given its owner and mode through its own.
 
 **Why.**
 
@@ -1086,6 +1469,89 @@ The media, apps and personal VMs' fail one that reads starting at all.
 - Drop `start_interval`. The service then reads starting for two minutes after
   each start, and what waits on it waits too.
 
+### A VM's nightly jobs wait for its stack after a boot (2026-12-25)
+
+`tools/schedule-vm.sh` has each VM's backup and smoke test run
+`tools/stack.sh settled` first. In a boot's first half hour it waits until
+every service is up or has had its time, 15 minutes at most, and past that it
+returns at once. Its status is always 0, so what is still down is named by the
+job's own check.
+
+**Why.** The host sleeps some nights, and `Persistent=true` starts a missed job
+with the boot, ahead of the stack it dumps or judges. Each then failed and
+alerted, on a VM with nothing wrong.
+
+### A reinstall with its backup put back ends with a reload (2026-12-25)
+
+`make reinstall RESTORE=1` runs `setup.sh --reload` after the restore, on the
+VMs that keep one.
+
+**Why.** The install before the restore gives `.env` the empty apps' keys, and
+the restored apps hold their own. Every step then meets the restored apps and
+adopts or makes each key again.
+
+### A health check ends by itself (2026-12-25)
+
+Every health check has something of its own that ends it when its server takes
+the connection and never answers. `tools/quadlet.py` gives curl and wget the
+check's own `timeout:` as it writes the units, `--max-time` to the one and
+`-t 1 -T` to the other, ahead of the options the stack gives, whose last word
+counts. Any other program has its limit in the stack: `timeout 8` ahead of
+`valkey-cli` and `ollama`, and `AbortSignal.timeout(8000)` in node's `fetch`.
+CrowdSec's asks its LAPI's `/health` through wget. `tools/estate.py check` fails
+a check with a program not known to end, a script whose request names no limit
+and `timeout` ahead of a program not tried with it.
+
+A service whose stack declares no check has none, whatever its image declares:
+Podman reads an image's own from Docker's format alone, and these are OCI's.
+`HEALTH_NONE` in `tools/estate.py` names each with its reason, and a service
+missing from it fails.
+
+Dozzle's alone has nothing to end it. Its `healthcheck` command waits for its answer for
+good, and its image holds nothing else that could end it.
+
+**Why.**
+
+- Podman 5.4.2, Debian 13's, ends no check that hangs. It runs the command,
+  and only once that has ended does it fail a check that took longer than its
+  `timeout:` (`runHealthCheck`, `libpod/healthcheck.go`). The next is due an
+  interval after that, so a check that hangs is the last its container has.
+  Podman ends one itself from 5.6.0 (its release notes, 26086).
+- It hid the fault it was there to show. A container whose server went mute
+  still read healthy 16 minutes later, and that is all `make smoke` asks. One
+  whose server was mute from its start still read starting a minute after the
+  server answered again, and a stack step waits on that. Each check that hung
+  held some 50 MB as well, most of it Podman's own process, a tenth of what the
+  standby has.
+- Each could hang. curl waits for good, and GNU's wget 15 minutes a try for 20
+  tries. Of the clients the stacks run, against a server that never answered
+  (gateway/docs/records.md, Health checks at a server that never answers),
+  `valkey-cli`, `cscli`, `ollama` and Dozzle's were still waiting when the run
+  ended, and node gave up after five minutes. Traefik's, gluetun's, Uptime
+  Kuma's, `pg_isready` and `drill` ended by themselves within 30 seconds.
+
+**Weighed and set aside:**
+
+- A limit for Profilarr's check alone, the one seen to hang. The other checks
+  through curl and wget hung alike, and the renderer's rule holds for one added
+  later too.
+- `timeout` ahead of every command, by the renderer. An image without one, as
+  Dozzle's, would then fail every check.
+- `timeout` ahead of `cscli` for CrowdSec. BusyBox's hands its timer process to
+  the container's PID 1, which there is CrowdSec, and CrowdSec collects none.
+  Ten checks left ten processes, 720 a day, so its `pids_limit` of 2048 would be
+  spent in three days. Every exec into it then fails, and it was seen to abort
+  as it could start no thread (gateway/docs/records.md, Health checks at a
+  server that never answers).
+
+**Do not:**
+
+- Take `-t 1` from wget. GNU's tries 20 times, so `-T` alone let one run on
+  for minutes.
+- Add a program to `HEALTH_ENDS` in `tools/estate.py` before it has been run at
+  a server that takes the connection and says nothing, or to `HEALTH_TIMED`
+  before its container has been read for processes left in state Z.
+
 ### Health checks write nothing to the journal (2026-12-12)
 
 The estate's Podman settings set `healthcheck_events = false` under `[engine]`
@@ -1125,6 +1591,56 @@ read.
 `podman inspect` holds each container's last results, and `make smoke` reads
 them.
 
+### The journal is kept on the disk on every host (2026-12-25)
+
+`tools/host-baseline.sh` sets journald's `Storage=persistent` in
+`/etc/systemd/journald.conf.d/zz-selfhost.conf`, restarts journald where it
+wrote that, and has it flush, which moves the lines since the boot to
+`/var/log/journal`. `--check`, and so each host's `make smoke`, reads which
+file journald has open and fails one in memory. Each Pi's host step caps the
+journal, at 512 MB on the gateway and 32 MB on the standby. The VMs keep
+journald's own cap, a tenth of the disk and at most 4 GB.
+
+**Why.**
+
+- Raspberry Pi OS ships `Storage=volatile` (raspberrypi-sys-mods,
+  `40-rpi-volatile-storage.conf`), which keeps the journal in memory. So a Pi
+  that crashed came back with nothing of what led to it, though
+  gateway/docs/failure-modes.md sends the operator to `journalctl -b -1`.
+- Neither Pi's cap did anything. `SystemMaxUse` counts on the disk alone, and
+  on the standby the journal took its room from 512 MB of memory.
+- The cards can take it. On an ext4 disk of its own the journal wrote some
+  0.5 GB a day at five lines a minute, 1.2 GB at 60 and 5.7 GB at 600
+  (gateway/docs/records.md, The journal kept across a boot). At 60 a year
+  writes some 14 times a 32 GB card. The firewall logs at most five lines a
+  minute from each of its two chains and health checks log none (above), and
+  the gateway's card takes every container's lines already, in Vector's
+  archive.
+- Debian's own default, `auto`, keeps the journal on the disk where
+  `/var/log/journal` exists. Debian's systemd makes that folder on a new
+  install, and Proxmox's build of it does the same, so the VMs and the Proxmox
+  host had theirs. One setting on every host that runs the baseline holds each
+  to it, and one check reads them all.
+
+**Weighed and set aside:**
+
+- `Storage=persistent` in each Pi's own file, beside its cap. The VMs'
+  journals would still rest on a folder that nothing looked for.
+- log2ram, or `/var/log` on a tmpfs, which spares a card by writing the logs
+  out once a day and at a clean shutdown. What led to a crash is just what it
+  loses. The check fails a `/var/log` in memory.
+- A shorter `SyncIntervalSec`. A reset loses about the last half minute
+  (gateway/docs/records.md, The journal kept across a boot), as the kernel
+  holds a written page that long. journald writes one of priority `crit` or
+  above out at once, and doing so for every line would write the card once a
+  line.
+
+**Do not:**
+
+- Take a Pi's cap away. journald would then fill a tenth of the card.
+- Turn to raspi-config's own menu for it (Advanced Options, Logging). Its file
+  is read before the estate's, which wins.
+
 ### Resources checked every five minutes on every host (2026-11-06)
 
 `tools/host-health.sh` runs from each host's `<host>-health.timer` and alerts
@@ -1135,6 +1651,8 @@ through the host's own `alert.sh`. Its thresholds are in `.env`:
 - a container past 75 % of its PID limit (2026-11-16)
 - a Pi's SoC at 80 °C, or throttled by its firmware
 - a filesystem `/etc/fstab` mounts at boot, not mounted (2026-12-15)
+- a container of root's Podman with a process under any AppArmor label but that
+  of Podman's profile alone (2026-12-25)
 
 **Why.** Status was up or down, so a disk filling or memory running out first
 showed as an outage. A host whose disk is mounted with `nofail`, as the media
@@ -1221,8 +1739,8 @@ would otherwise show only on the day the archive is needed. One script serves
 the four hosts that push, since their markers share a format. It streams, so
 it needs no room. Twice a month shows a bad copy within about a fortnight.
 
-It cannot show that a copy decrypts. The private key is never on a host, so
-that drill stays the operator's
+It cannot show that a copy decrypts. No host keeps the private key, so that
+drill stays the operator's
 ([operator-checklist.md](operator-checklist.md)).
 
 **Do not:**
@@ -1263,8 +1781,9 @@ ML-KEM-768 joined to X25519, `age1pq1` and 1952 more characters. Each
 `validate.sh` asks `tools/age_recipient.py`, which refuses an X25519
 recipient, a plugin's, a private key and a mistyped one by its checksum. The
 `packages` step builds age at v1.4.0 from its module's source
-(`tools/host-packages.txt`, `tools/go/Containerfile`), and age alone: keys are
-made on a machine of the operator's own, never on a host.
+(`tools/host-packages.txt`, `tools/go/Containerfile`), and on the Pi
+age-keygen with it, for [the key pair its setup
+makes](#the-pis-setup-settles-the-backups-key-pair-2026-12-25).
 
 **Why.**
 
@@ -1296,6 +1815,69 @@ made on a machine of the operator's own, never on a host.
 - Merge a move of age's pin before `tests/sandbox.sh build` has built it. A
   release whose `go.mod` asks for a newer Go than trixie-backports carries
   fails there first.
+
+### The Pi's setup settles the backups' key pair (2026-12-25)
+
+While the Pi's `.env` holds no `BACKUP_AGE_RECIPIENT` the backups take, the
+gateway setup's `agekey` step asks for one on a terminal, or makes the key
+pair with age-keygen and shows its private half once
+(`gateway/scripts/age-key.sh`, `make age-key`). `make vm-env` carries the
+public half to every VM that backs up, so one pair serves them all.
+`make proxmox-vm` asks again, before its other questions, when the personal VM
+is to be made and neither the Pi nor that VM has one, and leaves that VM out
+without it.
+
+**Why.**
+
+- The personal VM alone requires the recipient, for what its `.env` opens.
+  The Pi, where its value comes from, shipped it empty as optional, never
+  asked for it and passed `make validate` in silence, so an install from the
+  Pi stopped at that VM's validate step, long after its questions.
+- The step comes before every step that reads the value, and apart from the
+  `env` step, which an existing `.env` skips, so a second `make setup` asks
+  too.
+- It blocks nothing. Enter, or a run off a terminal, leaves `.env` as it was
+  and says what that costs. So does an answer the script cannot carry out, as
+  on a terminal that cannot take a key off its screen. age-keygen comes from a
+  registry, Debian's archive and Go's proxy, and where one of them refuses,
+  the `packages` step names it and goes on. `make smoke` fails until it is
+  built.
+- The operator answers everything else on the Pi. Asking for a public half
+  alone would send them off to find an age-keygen new enough, as Debian's
+  makes an X25519 pair, which every `validate.sh` refuses. This one comes from
+  age's own source, pin and build, so it adds nothing to trust, and it holds
+  no secret.
+- The script writes the private half nowhere but the terminal. It comes from
+  age-keygen through a pipe, shows once on the alternate screen, which the
+  scrollback leaves out, and is overwritten there. The public half goes in
+  `.env` only once the operator has given the private half back, so nothing is
+  ever encrypted to a key nobody stored.
+
+Three things it cannot rule out. Until the key is given back, a Pi short of
+memory may swap the script's out to its disk. A session that is recorded or
+shared keeps what it shows, which the script says before it shows the key. And
+tmux keeps what is copied with its own copy mode, which the script says on
+tmux's terminal. It does not empty that buffer itself, as the operator may give
+the key back from there.
+
+**Weighed and set aside:**
+
+- age-keygen run in a container and removed with it. Podman writes a
+  container's output to its log unless told not to, and the run needs root.
+- age-keygen built only when a pair is asked for. The build takes minutes in
+  the middle of a question, and what it left would be outside the list each
+  smoke test holds.
+- A pair for each host. No host holds a private half either way, so more pairs
+  would protect nothing, and each is one more to store and to lose.
+- The personal VM's requirement made a note, as on the other VMs. Its archives
+  would then lack the keys that open Ghostfolio's and Inbox Zero's data.
+
+**Do not:**
+
+- Put the private half in a file, an argument, the environment or a log.
+- Write the recipient to `.env` before the private half has been given back.
+- Replace a recipient that is set without asking. What is encrypted to it
+  opens with its own private key alone.
 
 ### Every timer keeps `TZ`'s time (2026-11-28)
 
@@ -1410,7 +1992,7 @@ fallback. Placement is argued in renovate/docs/decisions.md.
   Renovate moves the Actions' pins.
 - Give the workflow a schedule again. Two Renovates would push over each
   other's branches.
-- Move the VM's run out of Monday's first six hours in Sydney. The week's
+- Move the VM's run off Monday in Sydney. The week's
   digest refresh, scheduled there, would never be proposed.
 - Move it onto another host. The token would sit beside services that fetch
   untrusted content, or beside the boundary.
@@ -1458,6 +2040,46 @@ straight from their branches, a run for every push. `main` is the branch
 
 ## Testing
 
+### Each host's `validate.sh` also runs on the `.env` its install leaves it (2026-12-25)
+
+After the fixtures, `tests/validate.sh` runs each host's `validate.sh --install`
+in the checkout that host has, on the `.env` its install has written by its
+validate step. `tests/install-env.sh` makes each with the programs that write
+it on a host: the Pi's and the standby's `setup.sh`, the Pi's `make vm-env`
+into each VM's `make env-import` and each VM's `setup.sh`. It answers what an
+install requires from the fixtures and presses Enter at every other question.
+One run turns on every profile the media VM has, since later steps make the
+keys some of them read. `tests/sandbox.sh fresh --install` gives a box the same
+`.env` for the steps after validate ([sandbox.md](sandbox.md)).
+
+**Why.** A fixture sets nearly every value, so that each rule has something to
+read, and an install leaves many of them empty. The apps VM's fixture turns the
+`omada` profile on. With it off, as shipped, that VM's install stopped at
+validate over an empty `OMADA_DEVICES`, and would have stopped again at its
+firewall step, while every fixture's run passed.
+
+**Do not:**
+
+- Give an install's `.env` here a value that no program and no operator gives
+  it on a host. The next rule to want one would pass here and stop a host.
+- Take a pass here as proof of the steps after validate. `fresh --install`
+  runs those.
+
+### Each check of a `validate.sh` is proved by a fault it fails (2026-12-25)
+
+`tests/faults.sh` plants a fault in a scratch copy for each of its rows and
+holds that the host's `validate.sh` fails. A new check brings its row.
+
+**Why.** A check that has stopped reading what it guards passes every good
+tree. The gateway's recovery flow read as having no stages while its mail was
+off, and passed so. Only a bad tree shows it. Seventeen faults take about a
+minute and a half, four at a time.
+
+**Do not:**
+
+- Keep a fault as a diff. Its context lines go stale with each edit beside it.
+  A row names one text, and says so when that text has gone.
+
 ### The sandbox: each host a box of root's Podman (2026-12-02)
 
 `tests/sandbox.sh` makes each host a box: Debian 13 with systemd as PID 1,
@@ -1490,8 +2112,8 @@ minute.
 ### The installers' progress bar prints whole lines (2026-11-19)
 
 `tools/progress.sh` gives each step's heading its number among the run's, a
-bar of the steps done and the time taken. The run ends with the bar full, or
-where it stopped.
+bar of the steps done and the time taken. The run ends with the bar full, short
+by each step it went on without, or where it stopped.
 
 **Why.** A footer pinned to the screen's last line, as apt draws one, needs a
 scrolling region. A run killed part way leaves the region set, a pager resets
@@ -1506,6 +2128,26 @@ time left, so the bar shows the time taken.
   rely on may go with it.
 - Estimate the time left from the step count. The gateway's stack step alone
   can take most of a run.
+
+### The media VM under Debian's own kernel, in QEMU (2026-12-25)
+
+`tests/kernel.sh` boots the sandbox's box image in QEMU with Debian's kernel
+and AppArmor added, runs the media VM's host step and two of its units, and
+holds what a container gets of that kernel, again once Debian's apparmor is
+reinstalled and after a reboot ([sandbox.md](sandbox.md), What a box cannot
+show).
+
+**Why.** Every other test runs on its machine's kernel. A fault that needs
+AppArmor passed all of them, then held the media VM's stack at its first start
+(Root's containers under Podman's AppArmor profile alone, above). It is the
+media VM that boots, since it alone runs root's containers on a kernel with
+AppArmor on. The box image serves both tests, so one list of packages does.
+
+**Do not:**
+
+- Give the guest a network. Its units would then reach for what their fixture's
+  `.env` names.
+- Add a case that a box can show. A box shows it in seconds.
 
 ## Looks
 

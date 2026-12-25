@@ -4,6 +4,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { today } from './day.js';
 import { centsOf, weekdayNamed } from './rentbook.js';
 
 /** The category group whose purchases are split between the two. */
@@ -17,20 +18,14 @@ export const CONTRIBUTIONS = 'Contributions';
 /** The Actual account name the household job signs in as, which household.sh makes. */
 export const BOT_USER = 'actual-bot';
 
+/** The variable that says what a partner's Up feed fills, or the joint budget's, by its key. */
+export const upAccountsVariable = (key) => `HOUSEHOLD_${key === 'J' ? 'JOINT' : key}_UP_ACCOUNTS`;
+
 /** A configuration that cannot work, which main.js prints before it exits 2. */
 export class ConfigError extends Error {}
 
 // A real day as YYYY-MM-DD: Date.parse takes 2026-02-30 as 2 March.
 const isDate = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(s)) && new Date(s).toISOString().startsWith(s);
-
-/**
- * Today in the job's time zone (TZ, from .env), as Actual writes dates.
- * @returns {string} YYYY-MM-DD
- */
-export function today() {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-}
 
 // What each command needs. Every command opens both budgets by name with the
 // bot's token. Converge also builds the rules, which name the accounts, the
@@ -248,8 +243,10 @@ function readRent(get, need, problems, budgets) {
   };
   const amount = (name, value, { signed = false, positive = false } = {}) => {
     const cents = value ? centsOf(value, { signed }) : null;
+    // Without the value: the timer's journal keeps this line, and a mistyped
+    // amount is an amount all the same.
     if (value && (cents === null || (positive && cents === 0))) {
-      problems.push(`${name}=${value} is not ${signed ? 'an amount, such as 1234.50 or -80.00 in credit' : 'an amount, such as 455.00'}`);
+      problems.push(`${name} is not ${signed ? 'an amount, such as 1234.50 or -80.00 in credit' : 'an amount, such as 455.00'}`);
     }
     return cents ?? 0;
   };
@@ -394,6 +391,6 @@ export function readCategories(configDir) {
 /**
  * @typedef {object} Bills
  * @property {Array<Partner|object>} budgets the partners' or the joint budget, whose schedules are read
- * @property {number} remind days ahead to tell of a bill, 0 for the day itself
+ * @property {number} remind days ahead to first tell of a bill, 0 for the day itself alone
  * @property {string[]} credit the accounts, by name, whose bills a credit limit covers, never told of as short
  */

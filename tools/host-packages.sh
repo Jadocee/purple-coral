@@ -40,6 +40,7 @@
 #   - each command from a Go module not at its pin, built in a throwaway
 #     container by tools/go/Containerfile and installed in /usr/local/bin,
 #     which comes before /usr/bin on every PATH the hosts' scripts run with.
+#     age-keygen alone may fail to build: it is named and the run goes on.
 #   - on a host whose sources name Raspberry Pi's archive, its keyring at
 #     2025.1+rpt1 or later, the first to bind the archive's key by SHA-512,
 #     which apt 3.0 requires.
@@ -59,6 +60,8 @@
 set -uo pipefail
 
 TOOLS="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck source=tools/apt-lock.sh
+source "${TOOLS}/apt-lock.sh"
 LIST="${TOOLS}/host-packages.txt"
 KEYS="${TOOLS}/apt-keys"
 BACKUPS=/var/backups/selfhost-apt
@@ -198,6 +201,8 @@ go_build() {
   base="$(sed -n 's/^FROM \([^ ]*\) AS build$/\1/p' "${TOOLS}/go/Containerfile")"
   podman image exists "${base}" || had=0
   out="$(mktemp -d)" log="$(mktemp)" iid="$(mktemp)"
+  # Podman ends a build at Ctrl-C with 1, as it ends one that failed.
+  trap 'rm -rf -- "${out:?}" "${log:?}" "${iid:?}"; exit 130' INT
   podman build --network host --layers=false --iidfile "${iid}" --build-arg "GO_PACKAGES=$*" \
     -f "${TOOLS}/go/Containerfile" -o "type=local,dest=${out}" "${TOOLS}/go" >"${log}" 2>&1 || rc=$?
   [[ -s "${iid}" ]] && podman rmi -f "$(cat "${iid}")" >/dev/null 2>&1
@@ -210,6 +215,7 @@ go_build() {
     echo "The build of $* failed. podman build's last lines:" >&2
     tail -n 15 "${log}" | sed 's/^/  /' >&2
   fi
+  trap - INT
   rm -rf -- "${out:?}" "${log:?}" "${iid:?}"
   return "${rc}"
 }
@@ -295,59 +301,6 @@ rpi_keyring_old() {
   [[ -n "$(rpi_sources)" ]] || return 1
   pkg_state "${RPI_KEYRING}"
   [[ -z "${have}" ]] || ! dpkg --compare-versions "${have}" ge "${RPI_KEYRING_MIN}"
-}
-
-# The process holding apt's or dpkg's lock, as "PID (name)", or nothing. apt
-# and dpkg lock by fcntl, which /proc/locks lists by the file's inode.
-LOCK_WAIT=1800
-apt_holder() {
-  local f ino pid
-  for f in /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock /var/lib/apt/lists/lock; do
-    ino="$(stat -c %i "${f}" 2>/dev/null)" || continue
-    pid="$(awk -v ino="${ino}" '$2 == "POSIX" { n = split($6, d, ":"); if (d[n] == ino && $5 > 0) { print $5; exit } }' /proc/locks 2>/dev/null)"
-    [[ -n "${pid}" ]] || continue
-    echo "${pid} ($(cat "/proc/${pid}/comm" 2>/dev/null || echo gone))"
-    return 0
-  done
-  return 0
-}
-# Waits up to LOCK_WAIT seconds for another apt, as the daily update just
-# after a boot runs, saying once what it waits on. One that has held the lock
-# for over an hour, longer than the daily update takes, is not waited for.
-wait_for_apt() {
-  local who pid age cmd hours waited=0
-  who="$(apt_holder)"
-  [[ -n "${who}" ]] || return 0
-  pid="${who%% *}"
-  age="$(ps -o etimes= -p "${pid}" 2>/dev/null | tr -d ' ')"
-  cmd="$(ps -o args= -p "${pid}" 2>/dev/null)"
-  [[ -n "${cmd}" ]] && who="${pid} (${cmd})"
-  if (( ${age:-0} > 3600 )); then
-    hours=$((age / 3600))
-    (( hours == 1 )) && hours="1 hour" || hours="${hours} hours"
-    cat >&2 <<STUCK
-Process ${who} has held apt's lock for ${hours}. The daily update
-takes minutes, so this is an upgrade run by hand or one that is stuck, often
-on a question with no terminal to answer it. Nothing was installed. See what
-it is doing with:
-  ps -o pid,stat,etime,args --ppid ${pid}
-  sudo tail -n 30 /var/log/apt/term.log
-Let it finish, or stop it with sudo kill ${pid} and finish what dpkg began
-with sudo dpkg --configure -a. Then run this again.
-STUCK
-    return 1
-  fi
-  echo "Process ${who} holds apt's lock, as the daily update does just after a boot. Waiting for it to finish, for up to $((LOCK_WAIT / 60)) minutes."
-  while [[ -n "${who}" ]]; do
-    if (( waited >= LOCK_WAIT )); then
-      echo "Process ${who} still holds apt's lock after $((LOCK_WAIT / 60)) minutes. See what it is doing with ps -fp ${who%% *}, then run this again." >&2
-      return 1
-    fi
-    sleep 5
-    waited=$((waited + 5))
-    who="$(apt_holder)"
-  done
-  echo "apt's lock is free after ${waited} seconds."
 }
 
 # The packages dpkg left unpacked or half configured, as an install or an
@@ -821,9 +774,19 @@ if (( ${#vendor_want[@]} )); then
 fi
 (( ${#hold[@]} )) && apt-mark hold "${hold[@]}" >/dev/null
 
+go_left=""
 if (( ${#go_want[@]} )); then
   echo "Built from source, in a container of Podman: ${go_want[*]}"
-  go_build "${go_want[@]}" || { echo "Nothing built was installed in ${GO_BIN}." >&2; exit 1; }
+  if ! go_build "${go_want[@]}"; then
+    echo "Nothing built was installed in ${GO_BIN}." >&2
+    # make age-key alone runs age-keygen, and says so where it is missing. The
+    # build asks a registry, Debian's archive and Go's proxy, so a refusal
+    # there ends no setup. --check fails until it is built.
+    [[ "${#go_want[@]}" == 1 && "${go_want[0]}" == */cmd/age-keygen@* ]] || exit 1
+    go_left="age-keygen"
+    mapfile -t moves < <(printf '%s\n' "${moves[@]}" | grep -v '^age-keygen ')
+    echo "Going on without age-keygen, which make age-key alone needs. make packages builds it." >&2
+  fi
 fi
 
 # What the list asks of this host, read back from dpkg, and from each built
@@ -834,7 +797,7 @@ for e in "${entries[@]}"; do
   [[ -z "${by}" ]] || continue
   if [[ "${src}" == go ]]; then
     have="$(go_version "${pkg}")"
-    [[ "${have}" == "${ver}" ]] || short+=("${pkg} ${have:-not built}, wanted ${ver} from ${mod}")
+    [[ "${have}" == "${ver}" || "${pkg}" == "${go_left}" ]] || short+=("${pkg} ${have:-not built}, wanted ${ver} from ${mod}")
     continue
   fi
   pkg_state "${pkg}"
@@ -859,7 +822,7 @@ pins=0 floors=0 built=0
 for e in "${entries[@]}"; do
   IFS='|' read -r src pkg rel ver by mod <<<"${e}"
   [[ -n "${by}" ]] && continue
-  if [[ "${src}" == go ]]; then built=$((built + 1))
+  if [[ "${src}" == go ]]; then [[ "${pkg}" == "${go_left}" ]] || built=$((built + 1))
   elif [[ "${rel}" == eq ]]; then pins=$((pins + 1))
   else floors=$((floors + 1)); fi
 done

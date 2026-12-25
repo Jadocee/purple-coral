@@ -60,7 +60,18 @@ OLLAMA_NUM_CTX="${OLLAMA_NUM_CTX:-${PIN_CTX}}"
 [[ "${OLLAMA_MODEL}" =~ ^[a-z0-9][a-z0-9._/-]*:[A-Za-z0-9][A-Za-z0-9._-]*$ && "${OLLAMA_NUM_CTX}" =~ ^[0-9]+$ ]] ||
   die "OLLAMA_MODEL or OLLAMA_NUM_CTX is not as make validate holds them: a model and its tag, and a number of tokens"
 [[ "$(pm inspect -f '{{.State.Running}}' media-ollama 2>/dev/null)" == true ]] ||
-  die "media-ollama is not running: sudo ../tools/stack.sh . up ollama"
+  die "media-ollama is not running: make up"
+# What Vulkan reaches the card through. The gpu step brings it to the VM, and
+# the card's spec gives it to a container as that is made, so one made before
+# the spec held it is made again here.
+egl=/usr/lib/x86_64-linux-gnu/nvidia/current/libEGL_nvidia.so.0
+if [[ "${mode}" == converge ]] && ! pm exec media-ollama test -e "${egl}" &&
+    grep -q '/libEGL_nvidia\.so' /var/run/cdi/nvidia.yaml 2>/dev/null; then
+  say again "media-ollama, made before the card's spec held the EGL library of NVIDIA's driver"
+  "${ROOT}/../tools/stack.sh" "${ROOT}" restart ollama
+fi
+pm exec media-ollama test -e "${egl}" ||
+  die "media-ollama lacks the EGL library of NVIDIA's driver, so it would answer on the CPU: make gpu, then make ollama"
 
 # One call to the server, its answer on stdout. A model's first load reads
 # 2.5 GB from disk and hands it to the card, so a generate may take a minute.
@@ -100,24 +111,22 @@ digest_now() {
 
 # The pull, by a second server on media_direct over the same directory, gone
 # once it ends. media-ollama reads each model from disk as it is asked for
-# one, so it lists the pulled model at once.
+# one, so it lists the pulled model at once. OLLAMA_NOPRUNE keeps what a pull
+# that failed brought, which a server otherwise clears as it starts an hour on.
 pull() {
-  local image
+  local image rc=0
   image="$(pm inspect -f '{{.ImageName}}' media-ollama)"
   pm container rm -f media-ollama-pull >/dev/null 2>&1 || true
   say pull "${OLLAMA_MODEL} from ollama.com, through a server on media_direct"
-  # shellcheck disable=SC2016  # expanded by the container's shell
   pm run --rm --quiet --pull never --name media-ollama-pull --network media_direct \
     --user "${PUID}:${PGID}" --read-only --tmpfs /tmp --cap-drop ALL \
     --security-opt no-new-privileges:true --pids-limit 2048 \
     -e HOME=/ollama -e OLLAMA_MODELS=/ollama/models -e OLLAMA_HOST=127.0.0.1:11434 -e OLLAMA_NO_CLOUD=1 \
-    -e MODEL="${OLLAMA_MODEL}" -v "${CONFIG_ROOT}/ollama:/ollama" --entrypoint /bin/bash "${image}" -c '
-      ollama serve >/tmp/serve.log 2>&1 &
-      for _ in $(seq 1 30); do ollama list >/dev/null 2>&1 && break; sleep 1; done
-      if ! ollama pull "${MODEL}" >/tmp/pull.log 2>&1; then
-        tr "\r" "\n" </tmp/pull.log | grep -v "^ *$" | tail -n 3 >&2
-        exit 1
-      fi' || die "the pull of ${OLLAMA_MODEL} failed, as above: ollama.com and its registry are reached from media_direct"
+    -e OLLAMA_NOPRUNE=1 -e MODEL="${OLLAMA_MODEL}" -v "${CONFIG_ROOT}/ollama:/ollama" \
+    -v "${ROOT}/config/static/ollama/pull.sh:/pull.sh:ro" --entrypoint /bin/bash "${image}" /pull.sh || rc=$?
+  # Ctrl-C ends the run this is a step of, where a failure would not.
+  (( rc != 130 )) || exit 130
+  (( rc == 0 )) || die "the pull of ${OLLAMA_MODEL} failed, as above: ollama.com and its registry are reached from media_direct. make ollama tries again"
 }
 
 digest="$(digest_now)"
@@ -141,7 +150,23 @@ shown="$(api show "{\"model\":\"${ALIAS}\"}")" || shown=""
 parent="$(field "${shown}" details.parent_model)"
 params="$(field "${shown}" parameters)"
 ctx="$(awk '$1 == "num_ctx" {print $2}' <<<"${params}")"
-if [[ "${parent}" != "${OLLAMA_MODEL}" || "${ctx}" != "${OLLAMA_NUM_CTX}" ]]; then
+# What else it says to the model is the model's own, but the context: a prompt
+# or a template put into it would answer the household's mail.
+changed=""
+if [[ -n "${parent}" ]]; then
+  changed="$(printf '%s\n%s\n' "$(api show "{\"model\":\"${OLLAMA_MODEL}\"}" | tr -d '\n')" "$(tr -d '\n' <<<"${shown}")" | python3 -I -c '
+import json, sys
+def kept(line):
+    doc = json.loads(line)
+    lines = (doc.get("parameters") or "").splitlines()
+    return dict({k: doc.get(k) or "" for k in ("system", "template", "messages")},
+                parameters=sorted(l.split() for l in lines if l.split()[:1] != ["num_ctx"]))
+model, alias = (kept(line) for line in sys.stdin)
+print(" ".join(k for k in model if model[k] != alias[k]))')" || changed="unknown settings"
+fi
+if [[ "${parent}" != "${OLLAMA_MODEL}" || "${ctx}" != "${OLLAMA_NUM_CTX}" || -n "${changed}" ]]; then
+  [[ "${mode}" != check || -z "${changed}" ]] ||
+    die "${ALIAS} differs from ${OLLAMA_MODEL} in its ${changed}: make ollama makes it again"
   [[ "${mode}" == check ]] &&
     die "${ALIAS} is ${parent:-absent}${ctx:+ with ${ctx} tokens}, not ${OLLAMA_MODEL} with ${OLLAMA_NUM_CTX}: make ollama makes it"
   made="$(api create "{\"model\":\"${ALIAS}\",\"from\":\"${OLLAMA_MODEL}\",\"parameters\":{\"num_ctx\":${OLLAMA_NUM_CTX}},\"stream\":false}" 120)" ||

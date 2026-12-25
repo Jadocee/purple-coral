@@ -16,7 +16,8 @@ use crate::log::Log;
 
 const HOUR: i64 = 3_600_000;
 const DAY: i64 = 24 * HOUR;
-/// Days read on every run: a hold settling late is still within them.
+/// Days read on every run, and before the last read after a silence: a hold
+/// settling late is still within them.
 const WINDOW_DAYS: i64 = 30;
 /// Days read once a day, for a transaction settling later still.
 const LONG_WINDOW_DAYS: i64 = 90;
@@ -44,11 +45,14 @@ impl Failure {
     }
 }
 
-/// The last read's times, as `.state.json` holds them.
+/// The last read, as `.state.json` holds it.
 #[derive(Default)]
 struct State {
     last_ok: Option<Value>,
     last_long: Option<Value>,
+    /// Each partner's own accounts by ID, as their token last listed them.
+    /// The joint feed's alone.
+    partners: BTreeMap<String, Vec<String>>,
 }
 
 fn read_state(dir: &Path) -> State {
@@ -59,6 +63,10 @@ fn read_state(dir: &Path) -> State {
         Ok(Value::Object(state)) => State {
             last_ok: state.get("lastOk").cloned(),
             last_long: state.get("lastLong").cloned(),
+            partners: state
+                .get("partners")
+                .and_then(|p| serde_json::from_value(p.clone()).ok())
+                .unwrap_or_default(),
         },
         _ => State::default(),
     }
@@ -105,7 +113,8 @@ struct Window {
 fn window(state: &State, cut_over: &str, now: i64, tz: &TimeZone) -> Window {
     let long = !time(state.last_long.as_ref()).is_some_and(|t| t > now - DAY);
     let days = if long { LONG_WINDOW_DAYS } else { WINDOW_DAYS };
-    let start = Timestamp::from_millisecond(now - days * DAY)
+    let last = time(state.last_ok.as_ref()).unwrap_or(now);
+    let start = Timestamp::from_millisecond((now - days * DAY).min(last - WINDOW_DAYS * DAY))
         .expect("a time within jiff's range")
         .to_zoned_datetime(tz.clone())
         .date()
@@ -258,7 +267,7 @@ struct JointFeed<'a> {
     fetched_at: &'a str,
     from: &'a str,
     accounts: Vec<FedAccount>,
-    partners: BTreeMap<&'a str, Vec<&'a str>>,
+    partners: &'a BTreeMap<&'a str, Vec<&'a str>>,
 }
 
 #[derive(Serialize)]
@@ -267,6 +276,8 @@ struct NewState<'a> {
     last_ok: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     last_long: Option<&'a Value>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    partners: &'a BTreeMap<&'a str, Vec<&'a str>>,
 }
 
 /// What the named accounts hold: each one's settled transactions from
@@ -334,6 +345,7 @@ fn write_feed(
     fetched_at: &str,
     long: bool,
     state: &State,
+    partners: &BTreeMap<&str, Vec<&str>>,
     feed: &impl Serialize,
 ) -> Result<(), Failure> {
     let stamp = format!("{}Z", &fetched_at[..19]).replace(['-', ':'], "");
@@ -352,6 +364,7 @@ fn write_feed(
         &NewState {
             last_ok: fetched_at,
             last_long,
+            partners,
         },
     )
 }
@@ -410,7 +423,7 @@ fn fetch_partner(
         joint: ids(list, true),
         own: ids(list, false),
     };
-    write_feed(dir, &fetched_at, w.long, state, &feed)?;
+    write_feed(dir, &fetched_at, w.long, state, &BTreeMap::new(), &feed)?;
     log.ok(&format!(
         "{}'s Up: {} read, {} from {}{}, {held} still held for a later run",
         p.name,
@@ -422,9 +435,25 @@ fn fetch_partner(
     Ok(())
 }
 
+/// Each partner's own accounts by ID, by which the job tells whose money
+/// came into a joint one: as their token lists them now, or last did.
+fn owners<'a>(
+    state: &'a State,
+    lists: &'a BTreeMap<&'static str, Vec<Account>>,
+) -> BTreeMap<&'a str, Vec<&'a str>> {
+    let last = state.partners.iter().map(|(key, own)| {
+        let own = own.iter().map(String::as_str).collect();
+        (key.as_str(), own)
+    });
+    let now = lists.iter().map(|(key, list)| (*key, ids(list, false)));
+    last.chain(now).collect()
+}
+
 /// The joint accounts, read once, with the first partner's token that sees
 /// them, A's before B's. Either token is enough, so one revoked holds the
-/// joint feed up for nobody.
+/// joint feed up for nobody. One that does not answer does, while it has
+/// never listed that partner's accounts: the job imports a transaction once,
+/// and would leave their contributions without a name for good.
 fn fetch_joint(
     config: &Config,
     joint: &Joint,
@@ -437,19 +466,25 @@ fn fetch_joint(
     let w = window(state, &joint.since, now, &config.tz);
     let mut refusals = Vec::new();
     for p in &config.partners {
-        let up = client(config, &p.token);
-        if !lists.contains_key(p.key) {
-            match up.accounts() {
-                Ok(list) => {
-                    lists.insert(p.key, list);
-                }
-                Err(e) => {
-                    refusals.push(Failure::Up(e));
-                    continue;
-                }
-            }
+        if lists.contains_key(p.key) {
+            continue;
         }
-        let list = &lists[p.key];
+        match client(config, &p.token).accounts() {
+            Ok(list) => {
+                lists.insert(p.key, list);
+            }
+            Err(e) if e.is_transient() && !state.partners.contains_key(p.key) => {
+                return Err(e.into());
+            }
+            Err(e) => refusals.push(Failure::Up(e)),
+        }
+    }
+    let owners = owners(state, lists);
+    for p in &config.partners {
+        let Some(list) = lists.get(p.key) else {
+            continue;
+        };
+        let up = client(config, &p.token);
         let (named, wrong) = pick(list, &joint.accounts, true);
         if !wrong.is_empty() {
             refusals.push(Failure::Other(format!(
@@ -475,12 +510,9 @@ fn fetch_joint(
             fetched_at: &fetched_at,
             from: &w.from,
             accounts,
-            partners: lists
-                .iter()
-                .map(|(key, list)| (*key, ids(list, false)))
-                .collect(),
+            partners: &owners,
         };
-        write_feed(dir, &fetched_at, w.long, state, &feed)?;
+        write_feed(dir, &fetched_at, w.long, state, &owners, &feed)?;
         log.ok(&format!(
             "The joint accounts, read with {}'s token: {}, {} from {}{}, {held} still held for a later run",
             p.name,
@@ -618,10 +650,11 @@ mod tests {
         assert_eq!(iso(1_797_823_512_345), "2026-12-21T03:25:12.345Z");
     }
 
-    fn state(last_long: Option<&str>) -> State {
+    fn state(last_ok: &str, last_long: &str) -> State {
         State {
-            last_ok: None,
-            last_long: last_long.map(|t| Value::String(t.into())),
+            last_ok: Some(last_ok.into()),
+            last_long: Some(last_long.into()),
+            ..State::default()
         }
     }
 
@@ -633,7 +666,7 @@ mod tests {
             .unwrap()
             .as_millisecond();
 
-        let w = window(&state(None), "2026-01-01", now, &tz);
+        let w = window(&State::default(), "2026-01-01", now, &tz);
         assert!(w.long);
         assert_eq!(w.from, "2026-09-22");
         assert_eq!(
@@ -641,8 +674,9 @@ mod tests {
             "midnight in Sydney, before daylight saving"
         );
 
+        let last_ok = "2026-12-21T02:45:00.000Z";
         let w = window(
-            &state(Some("2026-12-20T05:00:00.000Z")),
+            &state(last_ok, "2026-12-20T05:00:00.000Z"),
             "2026-01-01",
             now,
             &tz,
@@ -655,7 +689,7 @@ mod tests {
         );
 
         let w = window(
-            &state(Some("2026-12-20T02:59:59.999Z")),
+            &state(last_ok, "2026-12-20T02:59:59.999Z"),
             "2026-12-01",
             now,
             &tz,
@@ -663,8 +697,41 @@ mod tests {
         assert!(w.long, "a long read more than a day old comes round again");
         assert_eq!(w.from, "2026-12-01", "never before the cut-over");
 
-        let w = window(&state(Some("not a time")), "2026-12-01", now, &tz);
+        let w = window(&state(last_ok, "not a time"), "2026-12-01", now, &tz);
         assert!(w.long);
+
+        let silent = state("2026-08-23T03:00:00.000Z", "2026-08-23T03:00:00.000Z");
+        let w = window(&silent, "2026-01-01", now, &tz);
+        assert!(w.long);
+        assert_eq!(
+            w.from, "2026-07-24",
+            "silent for 120 days, from 30 before the last read"
+        );
+        let w = window(&silent, "2026-08-01", now, &tz);
+        assert_eq!(w.from, "2026-08-01", "never before the cut-over");
+    }
+
+    #[test]
+    fn a_partner_whose_token_did_not_answer_keeps_the_accounts_it_last_listed() {
+        let state = State {
+            partners: BTreeMap::from([
+                ("A".into(), vec!["a-1".into(), "a-2".into()]),
+                ("B".into(), vec!["b-1".into()]),
+            ]),
+            ..State::default()
+        };
+        let lists = BTreeMap::from([(
+            "B",
+            vec![
+                account("b-1", "Spending", Ownership::Individual),
+                account("b-2", "Saver", Ownership::Individual),
+                account("j-1", "2Up Spending", Ownership::Joint),
+            ],
+        )]);
+        assert_eq!(
+            owners(&state, &lists),
+            BTreeMap::from([("A", vec!["a-1", "a-2"]), ("B", vec!["b-1", "b-2"])])
+        );
     }
 
     #[test]

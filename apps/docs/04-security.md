@@ -15,7 +15,7 @@ does, and this directory declares it.
 
 | Layer | Stops | Proven by |
 |---|---|---|
-| Proxmox's firewall around the VM, from `make proxmox-firewall` (docs/01-proxmox.md, section 6) | root on the VM, which can rewrite every layer below: anything sent into the LAN but `DNS_SERVERS`' 53 and the Pi's 443 and 3128, anything over IPv6, broadcast or multicast, a packet sent as another address or MAC, and every LAN host but the Pi, `ADMIN_SUBNET`'s SSH and ping, and `OMADA_DEVICES` at the controller's ports, reaching the VM at all | `validate.sh` walks the file over some 2,000 flows, at every port and protocol a rule names as well as a fixed set that includes every published port. Smoke test: the Pi's 80, which it answers every LAN host, does not answer the VM while its 443 does, and no IPv6 neighbour answers `ff02::1`, a check never run before release, which docs/01-proxmox.md, section 6, step 5 has the install see fail once |
+| Proxmox's firewall around the VM, from `make proxmox-firewall` (docs/01-proxmox.md, section 6) | root on the VM, which can rewrite every layer below: anything sent into the LAN but `DNS_SERVERS`' 53 and the Pi's 443 and 3128, anything over IPv6, broadcast or multicast, a packet sent as another address or MAC, and every LAN host but the Pi, `ADMIN_SUBNET`'s SSH and ping, and `OMADA_DEVICES` at the controller's ports, reaching the VM at all | `validate.sh` walks the file over some 5,500 flows, at every port and protocol a rule names as well as a fixed set that includes every published port, from and to every address a rule names, each in its own family, IPv6 included. Smoke test: the Pi's 80, which it answers every LAN host, does not answer the VM while its 443 does, and no IPv6 neighbour answers `ff02::1`, as one can through the VM's own table (the estate's docs/decisions.md, A VM's own firewall lets its IPv6 check fail) |
 | Ports bind to `VM_APPS_HOST` | publishing on an address the firewall does not guard | `validate.sh` fails any other binding, and a port with no single number |
 | Input chain: the published ports from `@pi` only, where the account's relay listens, and the Omada controller's from `@omada` | every LAN host but the Pi, at every published port, including ports added later, and every host but the Omada devices at the controller's | the check below, from a LAN client. `validate.sh` walks both tables, as the kernel evaluates them, and fails any other source reaching a published port |
 | Forward chain: nothing forwarded at all | a LAN host routing to container addresses, which are the account's namespace's alone, or through the VM to another LAN host | the same walk |
@@ -39,9 +39,8 @@ does, and this directory declares it.
 
 Each negative "smoke test" row was made to fail on purpose against stand-ins
 for the LAN, the Pi and the internet, but those docs/records.md lists as not
-run, the IPv6 neighbour check among them (docs/gaps.md, item 25).
-docs/decisions.md says what `validate.sh`'s walk of the firewall does not
-see.
+run. docs/decisions.md says what `validate.sh`'s walk of the firewall does
+not see.
 
 ## Why forward authentication is the lock here
 

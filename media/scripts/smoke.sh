@@ -26,18 +26,12 @@ require_root
 load_env "${ROOT}/.env"
 cd "${ROOT}" || exit 1
 
-fail=0
-pass() { printf 'OK    %s\n' "$1"; }
-bad()  { printf 'FAIL  %s\n' "$1"; fail=1; }
-note() { printf 'note  %s\n' "$1"; }
+# shellcheck source=../tools/smoke-lib.sh
+source "${STACK_TOOLS}/smoke-lib.sh"
 
 # Named in no stack file, so check-tags.sh reads its pin from this line. A
 # probe holds no capability, NET_RAW included.
 PROBE=docker.io/library/alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
-# Cloudflare's trace echoes the caller's address as "ip=...". Reached by
-# address, so no resolver is involved in the answer. Overridable only to test
-# this script against a stand-in internet.
-TRACE="${SMOKE_TRACE_URL:-https://1.1.1.1/cdn-cgi/trace}"
 # media_apps' names, as every container there holds them: no network has a
 # name service (scripts/lib.sh), so each probe is given gluetun's lines,
 # which stacks/vpn.yaml explains and validate.sh holds every copy to.
@@ -46,21 +40,6 @@ mapfile -t apps_hosts < <(python3 -I "${STACK_TOOLS}/quadlet.py" config "${ROOT}
 (( ${#apps_hosts[@]} )) || bad "gluetun's hosts lines could not be read from the stacks: every probe by name below fails for want of them"
 probe() { pm run --rm --cap-drop ALL --network "$1" "${apps_hosts[@]}" "${PROBE}" sh -c "$2" >/dev/null 2>&1; }
 probe_out() { pm run --rm --cap-drop ALL --network "$1" "${apps_hosts[@]}" "${PROBE}" sh -c "$2" 2>/dev/null; }
-# A probe that must fail prints its command's status from inside the container,
-# so a container that never started (a missing network, say) is not read as a
-# block.
-no_egress() {
-  local rc
-  rc="$(pm run --rm --cap-drop ALL --network "$1" "${PROBE}" sh -c "wget -q -T 8 -O /dev/null ${TRACE} >/dev/null 2>&1; echo \$?" 2>/dev/null | tail -n 1)"
-  case "${rc}" in
-    0) bad "$2" ;;
-    [1-9]*) pass "$3" ;;
-    *) bad "no probe ran on $1, so whether it has egress is unverified" ;;
-  esac
-}
-trace_ip() { sed -n 's/^ip=//p'; }
-# A connection from the VM itself: 0 when it opened, 124 when it timed out.
-host_connect() { timeout 6 bash -c 'exec 3<>"/dev/tcp/$1/$2"' _ "$1" "$2" 2>/dev/null; echo $?; }
 
 # --- containers -------------------------------------------------------------
 # Each service COMPOSE_PROFILES enables, as the stacks' model gives them.
@@ -72,26 +51,7 @@ if (( ${#services[@]} == 0 )); then
 fi
 for svc in "${services[@]}"; do
   [[ "${svc}" == "config-render" ]] && continue
-  state="$(pm inspect -f '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "media-${svc}" 2>/dev/null)"
-  # systemd restarts a unit whose container exits (Restart=always), each time
-  # a container of its own, so a crash loop slow enough reads as running, and
-  # mostly as healthy: Decluttarr waits thirty seconds before it exits.
-  # NRestarts counts systemd's own restarts. Any other start, by hand, by
-  # make up or at boot, sets it back to 0.
-  restarts="$(pm_ctl show -p NRestarts --value "media-${svc}.service" 2>/dev/null)"
-  started="$(pm inspect -f '{{.State.StartedAt.Unix}}' "media-${svc}" 2>/dev/null)"
-  if [[ "${state}" == running* ]] && (( ${restarts:-0} > 0 )) && [[ "${started}" =~ ^[0-9]+$ ]] \
-     && (( $(date +%s) - started < 300 )); then
-    bad "media-${svc} exited and was restarted within five minutes (restart count ${restarts}): ../tools/stack.sh . logs ${svc}"
-    continue
-  fi
-  case "${state}" in
-    "running healthy") pass "media-${svc} is running and healthy" ;;
-    "running none") pass "media-${svc} is running (no healthcheck)" ;;
-    "running starting") bad "media-${svc} is running but not yet healthy: run this again once it has settled" ;;
-    "") bad "media-${svc} does not exist: make up" ;;
-    *) bad "media-${svc} is ${state}" ;;
-  esac
+  container_up "media-${svc}" "${svc}" unchecked
 done
 # A oneshot: its container is gone once it has finished, and its unit stays
 # active, with how it ended.
@@ -155,7 +115,7 @@ fi
 key_file=/etc/selfhost-media/wireguard_private_key
 key_state="$(stat -c '%U %a' "${key_file}" 2>/dev/null)"
 if [[ "${key_state}" != "root 600" ]]; then
-  bad "gluetun's key in ${key_file} is not root's, 0600 (${key_state:-missing}): sudo make reload, whose host step writes it"
+  bad "gluetun's key in ${key_file} is not root's, 0600 (${key_state:-missing}): make reload, whose host step writes it"
 else
   # .env's key from the environment load_env exported, never an argument.
   # gluetun's image declares WIREGUARD_PRIVATE_KEY empty (its Dockerfile at
@@ -174,11 +134,11 @@ print(", ".join("%s as %s" % (c["Name"].lstrip("/"), name)
 ' "${key_file}")"
   key_started="$(pm inspect -f '{{.State.StartedAt.Unix}}' media-gluetun 2>/dev/null)"
   if [[ "$(head -n1 <<<"${key_seen}")" != same ]]; then
-    bad "${key_file} is not .env's WIREGUARD_PRIVATE_KEY: sudo make reload writes it, and recreates gluetun on it"
+    bad "${key_file} is not .env's WIREGUARD_PRIVATE_KEY: make reload writes it, and recreates gluetun on it"
   elif [[ -n "$(sed -n 2p <<<"${key_seen}")" ]]; then
     bad "the tunnel's key is in a container's environment, which inspect hands to whoever reads the API: $(sed -n 2p <<<"${key_seen}")"
   elif [[ "${key_started}" =~ ^[0-9]+$ ]] && (( key_started < $(stat -c %Y "${key_file}") )); then
-    bad "media-gluetun started before its key last changed, so it holds the old one: sudo make reload recreates it"
+    bad "media-gluetun started before its key last changed, so it holds the old one: make reload recreates it"
   else
     pass "gluetun reads .env's key from ${key_file}, root's and 0600, and no container's environment carries it"
   fi
@@ -196,11 +156,11 @@ except OSError:
 print("same" if held == (key + "\n" if key else "") else "differ")' "${psk_file}")"
 psk_started="$(pm inspect -f '{{.State.StartedAt.Unix}}' media-gluetun 2>/dev/null)"
 if [[ "${psk_state}" != "root 600" ]]; then
-  bad "gluetun's preshared key in ${psk_file} is not root's, 0600 (${psk_state:-missing}): sudo make reload, whose host step writes it"
+  bad "gluetun's preshared key in ${psk_file} is not root's, 0600 (${psk_state:-missing}): make reload, whose host step writes it"
 elif [[ "${psk_same}" != same ]]; then
-  bad "${psk_file} is not .env's WIREGUARD_PRESHARED_KEY: sudo make reload writes it, and recreates gluetun on it"
+  bad "${psk_file} is not .env's WIREGUARD_PRESHARED_KEY: make reload writes it, and recreates gluetun on it"
 elif [[ "${psk_started}" =~ ^[0-9]+$ ]] && (( psk_started < $(stat -c %Y "${psk_file}") )); then
-  bad "media-gluetun started before its preshared key last changed, so it holds the old one: sudo make reload recreates it"
+  bad "media-gluetun started before its preshared key last changed, so it holds the old one: make reload recreates it"
 elif [[ -n "${WIREGUARD_PRESHARED_KEY:-}" ]]; then
   pass "gluetun mixes .env's preshared key into every handshake, from ${psk_file}, root's and 0600"
 else
@@ -268,6 +228,34 @@ else
     fi
   done
 fi
+
+# The Pi's 443 is open to the fixed address of each app that signs in through
+# Authentik, and to no other container.
+if [[ "$(host_connect "${PI_LAN_IP}" 443)" == 0 ]]; then
+  for entry in "${MEDIA_NETWORKS[@]}" "podman||||podman0"; do
+    IFS='|' read -r net _ _ internal _ <<<"${entry}"
+    [[ "${internal}" == true ]] && continue
+    case "$(probe_out "${net}" "nc -z -w 3 ${PI_LAN_IP} 443 && echo open; echo ran")" in
+      ran) pass "a container on ${net} does not reach the Pi's 443" ;;
+      *ran) bad "a container on ${net} opened ${PI_LAN_IP}:443, which only the apps that sign in through Authentik may: table inet media is not in force" ;;
+      *) bad "no probe ran on ${net}, so whether a container there reaches the Pi's 443 is unverified" ;;
+    esac
+  done
+else
+  bad "this VM could not open ${PI_LAN_IP}:443 itself, so whether a container is refused it is unverified"
+fi
+
+# Nor does a container on either of these reach its neighbour, by the drop
+# br_netfilter hands the bridge's own traffic to (scripts/host-prep.sh).
+for entry in "media_direct 172.30.1.96 8096 Jellyfin" "media_ingress 172.30.2.75 7575 Homarr"; do
+  read -r net address port app <<<"${entry}"
+  [[ "$(host_connect "${address}" "${port}")" == 0 ]] || continue
+  case "$(probe_out "${net}" "nc -z -w 3 ${address} ${port} && echo open; echo ran")" in
+    ran) pass "a container on ${net} does not reach its neighbour ${app}" ;;
+    *ran) bad "a container on ${net} opened ${app} at ${address}:${port}: br_netfilter is not loaded, or table inet media lost its drop within ${net} (sudo ./scripts/host-prep.sh)" ;;
+    *) bad "no probe ran on ${net}, so whether a container there reaches its neighbour is unverified" ;;
+  esac
+done
 
 # --- the control server and the service names ---------------------------------
 if probe media_apps "wget -q -T 5 -O /dev/null http://sonarr:8989/ping"; then
@@ -476,6 +464,21 @@ fi
 field() {
   curl -s -m 10 "$1" | python3 -c 'import json, sys; print(json.dumps(json.load(sys.stdin).get(sys.argv[1])))' "$2" 2>/dev/null
 }
+# Seerr sends each Jellyfin password typed at it to the address its settings
+# hold, which whoever reached its setup first gave it.
+seerr_jellyfin() {
+  local at
+  at="$(curl -s -m 10 -H @- "http://${VM_MEDIA_HOST}:5055/api/v1/settings/jellyfin" <<<"X-Api-Key: ${SEERR_API_KEY:-}" | python3 -c '
+import json, sys
+j = json.load(sys.stdin)
+at = "http%s://%s:%s%s" % ("s" if j["useSsl"] else "", j["ip"], j["port"], j["urlBase"])
+print("ours" if at in sys.argv[1:] else ascii(at)[:200])' "http://jellyfin:8096" "http://${VM_MEDIA_HOST}:8096" 2>/dev/null)"
+  case "${at}" in
+    ours) pass "Seerr signs people in at this VM's Jellyfin" ;;
+    "") bad "Seerr did not show SEERR_API_KEY which Jellyfin it signs people in at: make firstrun" ;;
+    *) bad "Seerr sends each Jellyfin password typed at it to ${at}, not this VM's Jellyfin: make firstrun says how to start it again" ;;
+  esac
+}
 for app in requests stats iptv; do
   profile_on "${app}" || continue
   case "${app}" in
@@ -486,6 +489,7 @@ for app in requests stats iptv; do
   got="$(field "${url}" "${key}")"
   if [[ "${got}" == "${want}" ]]; then
     pass "${name}'s setup is done, and open to no one"
+    [[ "${app}" != requests ]] || seerr_jellyfin
   elif [[ -z "${got}" ]]; then
     bad "${name} did not answer its setup's state at ${url}"
   else
@@ -543,7 +547,7 @@ if profile_on autobrr; then
   autobrr_onboard="$(curl -s -m 10 -w ' %{http_code}' "http://${VM_MEDIA_HOST}:7474/api/auth/onboard")" || autobrr_onboard=""
   case "${autobrr_onboard}" in
     *"already registered"*" 503") pass "autobrr has its account, so its onboarding makes no other" ;;
-    *" 204") bad "autobrr offers its onboarding, which makes the account for whoever opens it first: sudo make up makes AUTOBRR_USER's before it starts autobrr" ;;
+    *" 204") bad "autobrr offers its onboarding, which makes the account for whoever opens it first: make up makes AUTOBRR_USER's before it starts autobrr" ;;
     *) bad "autobrr did not answer /api/auth/onboard at ${VM_MEDIA_HOST}:7474: ${autobrr_onboard:-no answer}" ;;
   esac
   if [[ -z "${AUTOBRR_API_KEY:-}" ]]; then
@@ -575,7 +579,7 @@ if profile_on aurral; then
   aurral_boot="$(curl -s -m 10 "http://${VM_MEDIA_HOST}:3001/api/health/bootstrap")" || aurral_boot=""
   case "${aurral_boot}" in
     *'"onboardingRequired":false'*) pass "Aurral's onboarding is done, so it makes no other administrator" ;;
-    *'"onboardingRequired":true'*) bad "Aurral offers its onboarding, which makes an administrator of whoever completes it first: sudo make up completes it before Aurral serves" ;;
+    *'"onboardingRequired":true'*) bad "Aurral offers its onboarding, which makes an administrator of whoever completes it first: make up completes it before Aurral serves" ;;
     *) bad "Aurral did not answer /api/health/bootstrap at ${VM_MEDIA_HOST}:3001: ${aurral_boot:-no answer}" ;;
   esac
   if ! pm container exists media-aurral; then
@@ -613,7 +617,7 @@ if profile_on audiobooks; then
   abs_status="$(curl -s -m 10 "http://${VM_MEDIA_HOST}:13378/status")" || abs_status=""
   case "${abs_status}" in
     *'"isInit":true'*) pass "Audiobookshelf has its root account, so /init makes no other" ;;
-    *'"isInit":false'*) bad "Audiobookshelf has no root account, so /init makes one for whoever asks first: sudo make up makes it before Audiobookshelf serves" ;;
+    *'"isInit":false'*) bad "Audiobookshelf has no root account, so /init makes one for whoever asks first: make up makes it before Audiobookshelf serves" ;;
     *) bad "Audiobookshelf did not answer /status at ${VM_MEDIA_HOST}:13378: ${abs_status:-no answer}" ;;
   esac
   abs_home="$(curl -s -m 10 -o /dev/null -w '%{redirect_url}' "http://${VM_MEDIA_HOST}:13378/")" || abs_home=""
@@ -648,7 +652,7 @@ if profile_on qui; then
   qui_file=/etc/selfhost-media/qui_session_secret
   qui_state="$(stat -c '%U %g %a' "${qui_file}" 2>/dev/null)"
   if [[ "${qui_state}" != "root ${PGID} 440" ]]; then
-    bad "qui's session secret in ${qui_file} is not root's, group ${PGID}, 0440 (${qui_state:-missing}): sudo make reload, whose host step writes it"
+    bad "qui's session secret in ${qui_file} is not root's, group ${PGID}, 0440 (${qui_state:-missing}): make reload, whose host step writes it"
   else
     # .env's secret from the environment load_env exported, never an argument.
     mapfile -t every < <(pm ps -aq --filter name='^media-')
@@ -665,11 +669,11 @@ print(", ".join("%s as %s" % (c["Name"].lstrip("/"), name)
 ' "${qui_file}")"
     qui_started="$(pm inspect -f '{{.State.StartedAt.Unix}}' media-qui 2>/dev/null)"
     if [[ "$(head -n1 <<<"${qui_seen}")" != same ]]; then
-      bad "${qui_file} is not .env's QUI_SESSION_SECRET: sudo make reload writes it, and recreates qui on it"
+      bad "${qui_file} is not .env's QUI_SESSION_SECRET: make reload writes it, and recreates qui on it"
     elif [[ -n "$(sed -n 2p <<<"${qui_seen}")" ]]; then
       bad "qui's session secret is in a container's environment, which inspect hands to whoever reads the API: $(sed -n 2p <<<"${qui_seen}")"
     elif [[ "${qui_started}" =~ ^[0-9]+$ ]] && (( qui_started < $(stat -c %Y "${qui_file}") )); then
-      bad "media-qui started before its session secret last changed, so it holds the old one: sudo make reload recreates it"
+      bad "media-qui started before its session secret last changed, so it holds the old one: make reload recreates it"
     else
       pass "qui reads .env's session secret from ${qui_file}, root's and its group's to read, and no container's environment carries it"
     fi
@@ -816,7 +820,7 @@ POLICY
   pair_dir=/etc/selfhost-media/dozzle-pair
   pair_state="$(stat -c '%U %a' "${pair_dir}" "${pair_dir}/cert.pem" "${pair_dir}/key.pem" 2>/dev/null | tr '\n' ' ')"
   if [[ "${pair_state}" != "root 700 root 644 root 600 " ]]; then
-    bad "the agent's pair in ${pair_dir} is not root's, 0700 with the key 0600 (${pair_state:-missing}): sudo make reload, whose host step writes it"
+    bad "the agent's pair in ${pair_dir} is not root's, 0700 with the key 0600 (${pair_state:-missing}): make reload, whose host step writes it"
   fi
   # The pair from the environment load_env exported, never an argument, which
   # every local account can read in /proc.
@@ -858,12 +862,12 @@ with tempfile.TemporaryDirectory() as tmp:
 TLS
 )"
   if [[ "${tls}" != *"files same"* ]]; then
-    bad "the agent's pair in ${pair_dir} is not .env's DOZZLE_AGENT_CERT and DOZZLE_AGENT_KEY: sudo make reload"
+    bad "the agent's pair in ${pair_dir} is not .env's DOZZLE_AGENT_CERT and DOZZLE_AGENT_KEY: make reload"
   fi
   case "${tls}" in
     *"bare refused"*"paired answered"*) pass "the Dozzle agent on ${VM_MEDIA_HOST}:7007 serves .env's pair, answers a client holding it, and refuses one holding none" ;;
     *"bare answered"*) bad "the Dozzle agent on ${VM_MEDIA_HOST}:7007 answered a client holding no certificate" ;;
-    *foreign*) bad "the Dozzle agent on ${VM_MEDIA_HOST}:7007 serves another pair than .env's. It started before the pair changed, or without its files: sudo make reload" ;;
+    *foreign*) bad "the Dozzle agent on ${VM_MEDIA_HOST}:7007 serves another pair than .env's. It started before the pair changed, or without its files: make reload" ;;
     *) bad "the Dozzle agent on ${VM_MEDIA_HOST}:7007 did not answer as it should: $(tr '\n' ';' <<<"${tls}")" ;;
   esac
 fi
@@ -878,6 +882,8 @@ if [[ "${COMPOSE_FILE:-}" == *compose.gpu-nvidia.yaml* ]]; then
     bad "Jellyfin's transcoding on the NVIDIA card fails its check:"
     printf '%s\n' "${gpu_out}" | grep -Ev '^(OK|note)' | sed 's/^/      /'
   fi
+elif ! gpu_out="$("${ROOT}/scripts/jellyfin-transcode.sh" --check 2>&1)"; then
+  bad "${gpu_out#FAIL  }"
 fi
 
 # Daily, as for Jellyfin: the model Inbox Zero asks for, still the one pinned,
@@ -893,67 +899,8 @@ if profile_on ollama; then
 fi
 
 # --- Proxmox's firewall around the VM -------------------------------------------
-# Nothing on this VM filters what the host itself sends, and the Pi answers
-# every LAN host on 80, so the Pi's 80 is refused this VM by Proxmox alone:
-# it must time out, while the Pi's 443, which the same file grants, answers.
-# The file also passes no IPv6 and no DHCP (docs/01-proxmox.md, section 6).
-held="$(ip -4 -o addr show dev "${LAN_IF}" 2>/dev/null | grep -F " ${VM_MEDIA_HOST}/")"
-if [[ -z "${held}" ]]; then
-  bad "${LAN_IF} does not hold ${VM_MEDIA_HOST}, the address Proxmox's firewall lets this VM send from"
-elif grep -qw dynamic <<<"${held}"; then
-  bad "${VM_MEDIA_HOST} is a DHCP lease on ${LAN_IF}: Proxmox's firewall for this VM passes no DHCP, so it will not renew. Fix the address (docs/01-proxmox.md, section 1)"
-else
-  pass "${VM_MEDIA_HOST} is fixed on ${LAN_IF}, as Proxmox's firewall for this VM requires"
-fi
-control="$(host_connect "${PI_LAN_IP}" 443)"
-canary="$(host_connect "${PI_LAN_IP}" 80)"
-if [[ "${control}" != 0 ]]; then
-  bad "this VM could not open ${PI_LAN_IP}:443, so whether Proxmox confines it is unverified"
-elif [[ "${canary}" == 124 ]]; then
-  pass "Proxmox confines this VM: ${PI_LAN_IP}:443 answers it, and ${PI_LAN_IP}:80, which the Pi answers every LAN host, does not"
-else
-  bad "${PI_LAN_IP}:80 answered this VM, and only Proxmox refuses it that: Proxmox's firewall for this VM is not in force (docs/01-proxmox.md, section 6)"
-fi
-own6="$(ip -6 -o addr show dev "${LAN_IF}" 2>/dev/null | awk '{print $4}' | cut -d/ -f1)"
-# An interface that is not there has no address either, and proves nothing.
-if ! ip link show dev "${LAN_IF}" >/dev/null 2>&1; then
-  bad "this VM has no interface ${LAN_IF}, LAN_IF in .env, so whether IPv6 reaches the LAN from it is unverified"
-elif [[ -z "${own6}" ]]; then
-  pass "${LAN_IF} has no IPv6 address, so this VM sends nothing over IPv6"
-elif ! command -v ping >/dev/null; then
-  bad "ping is not installed, so whether IPv6 reaches the LAN from this VM is unverified: apt install iputils-ping"
-else
-  heard="$(ping -6 -n -c 3 -i 0.5 -w 4 -I "${LAN_IF}" ff02::1 2>/dev/null \
-    | sed -E -n 's/^[0-9]+ bytes from ([^ %]+)(%[^:]*)?: .*/\1/p' | sort -u | grep -vxF "${own6}")"
-  if [[ -n "${heard}" ]]; then
-    bad "IPv6 reaches the LAN from this VM: $(paste -sd ' ' <<<"${heard}") answered ff02::1, so Proxmox's firewall for this VM is not in force"
-  else
-    pass "no LAN host answers this VM over IPv6"
-  fi
-fi
-
-# --- the gateway's recovery tools -----------------------------------------------
-# Traefik's dashboard, AdGuard and wg-easy ask for no second factor, and this VM
-# is on the LAN their chain admits, so the gateway refuses it them by its
-# address, answering 418 itself (gateway/AGENTS.md section 5). The certificate
-# is checked, so a 418 counts only from what holds the gateway's for that name.
-refused=()
-for tool in traefik dns vpn; do
-  rc=0
-  code="$(curl -s -o /dev/null -w '%{http_code}' -m 10 --resolve "${tool}.${DOMAIN}:443:${PI_LAN_IP}" \
-    "https://${tool}.${DOMAIN}/")" || rc=$?
-  case "${code}" in
-    418) refused+=("${tool}.${DOMAIN}") ;;
-    000)
-      if (( rc == 60 )); then
-        bad "${tool}.${DOMAIN} on ${PI_LAN_IP}:443 served this VM a certificate it does not trust for that name (curl exit 60), so what answered is not shown to be the gateway"
-      else
-        bad "${tool}.${DOMAIN} did not answer this VM on ${PI_LAN_IP}:443 (curl exit ${rc}), so whether the gateway refuses it the recovery tools is unverified"
-      fi ;;
-    *)   bad "${tool}.${DOMAIN} answered this VM ${code}, not the gateway's 418: its recovery-refused does not name ${VM_MEDIA_HOST}, or the Pi has not run make reload since it was pulled (gateway/AGENTS.md section 8)" ;;
-  esac
-done
-[[ ${#refused[@]} -eq 3 ]] && pass "the gateway refuses this VM its recovery tools: ${refused[*]} answer 418"
+proxmox_confines "${VM_MEDIA_HOST}" 6
+tools_refused "${VM_MEDIA_HOST}"
 
 # --- the host -----------------------------------------------------------------
 # Rootful Podman publishes a port by netavark's DNAT, which keeps the Pi's
@@ -966,16 +913,7 @@ elif ! grep -qF "${VM_MEDIA_HOST}" < <(nft list table inet netavark 2>/dev/null)
 else
   pass "netavark DNATs the ports published at ${VM_MEDIA_HOST}, and no proxy relays them: they keep the source address"
 fi
-if nft list table inet media >/dev/null 2>&1; then
-  if fw_out="$("${ROOT}/scripts/firewall.sh" --check 2>&1)"; then
-    pass "table inet media is loaded and matches .env, as does /etc/nftables.conf, which nftables.service loads at boot"
-  else
-    bad "the firewall, as loaded or as persisted, is not what .env renders: sudo ./scripts/firewall.sh:"
-    printf '%s\n' "${fw_out}" | sed 's/^/      /'
-  fi
-else
-  bad "table inet media is not loaded: every published port is open to the LAN"
-fi
+firewall_loaded "every published port is open to the LAN"
 [[ "$(stat -c %d "${DATA_ROOT}/torrents")" == "$(stat -c %d "${DATA_ROOT}/media")" ]] \
   && pass "torrents/ and media/ share a filesystem: imports are hardlinks" \
   || bad "torrents/ and media/ are on different filesystems: every import is a copy"
@@ -1006,7 +944,7 @@ for path in sorted(above | apps):
 ')" && [[ -z "${loose}" ]]; then
   pass "CONFIG_ROOT and each folder above an app's are root's, and no app's folder is a link: no container can redirect another's mount"
 else
-  bad "the config tree is not as host-prep.sh leaves it, so a container may redirect another's mount: sudo make reload"
+  bad "the config tree is not as host-prep.sh leaves it, so a container may redirect another's mount: make reload"
   [[ -z "${loose}" ]] || printf '%s\n' "${loose}" | sed 's/^/      /'
 fi
 # DATA_ROOT, each folder below it that holds another and each folder below
@@ -1038,127 +976,28 @@ for path in sorted(want.keys() | made):
 ')" && [[ -z "${loose}" ]]; then
   pass "DATA_ROOT and each folder in it that holds another are root's, and no folder host-prep.sh makes is a link: no container can redirect another's mount"
 else
-  bad "the data tree is not as host-prep.sh leaves it, so a container may redirect another's mount: sudo make reload"
+  bad "the data tree is not as host-prep.sh leaves it, so a container may redirect another's mount: make reload"
   [[ -z "${loose}" ]] || printf '%s\n' "${loose}" | sed 's/^/      /'
 fi
 
 # --- backups ------------------------------------------------------------------
-# A restore that stopped part-way leaves CONFIG_ROOT half restored, and
-# backup.sh refuses every night until it is finished (MEDIA_RESTORE_STATE in
-# lib.sh).
-if [[ -e "${MEDIA_RESTORE_STATE}" ]]; then
-  bad "a restore has not finished, and backup.sh refuses until it has: $(head -n1 "${MEDIA_RESTORE_STATE}"). Run it again (docs/05-operations.md, Backups)"
-else
-  pass "no restore is left unfinished"
-fi
-# The newest of backup.sh's finished archives, by the name it gives one only
-# once it is whole (MEDIA_ARCHIVE in lib.sh). Within 27 hours: the timer
-# fires at 03:15, up to twenty minutes late, and a run may take two hours and
-# a quarter, so one still running when this test starts, by 05:50, leaves
-# the last archive up to 26 and a half hours old. A backup that fails alerts
-# by itself. One that stopped running (a timer disabled, a unit removed)
-# alerts nothing, and this is where it shows.
-newest="$(find "${BACKUP_DEST}" -maxdepth 1 -type f -name "${MEDIA_ARCHIVE}" -printf '%T@ %f\n' 2>/dev/null | sort -n | tail -n 1)"
-if [[ -z "${newest}" ]]; then
-  bad "no backup in ${BACKUP_DEST}: sudo make backup makes one, and media-backup.timer one each night"
-else
-  read -r stamp archive <<<"${newest}"
-  hours=$(( ($(date +%s) - ${stamp%.*}) / 3600 ))
-  if (( $(date +%s) - ${stamp%.*} < 27 * 3600 )); then
-    pass "the newest backup, ${archive}, is ${hours}h old"
-  else
-    bad "the newest backup, ${archive}, is ${hours}h old: none has been made since. systemctl status media-backup.timer media-backup.service"
-  fi
-fi
-# Its copy off the VM, by the marker backup-push.sh writes beside each
-# archive it sent, and that archive's age. The push starts at 04:15, up to
-# twenty minutes late, and may take two hours and a quarter, so 28 hours, as
-# the personal VM allows its own.
-if [[ -z "${BACKUP_OFFBOX_REMOTE:-}" ]]; then
-  note "BACKUP_OFFBOX_REMOTE is empty: every archive is on the Proxmox host's HDD, and goes with the host (docs/01-proxmox.md, section 4)"
-elif [[ -z "${BACKUP_AGE_RECIPIENT:-}" ]]; then
-  bad "BACKUP_OFFBOX_REMOTE is set and BACKUP_AGE_RECIPIENT is not, so no push is installed and nothing leaves the VM: set it, then make reload"
-else
-  marker="$(find "${BACKUP_DEST}" -maxdepth 1 -type f -name "${MEDIA_ARCHIVE}.pushed" -printf '%f\n' 2>/dev/null | sort | tail -n 1)"
-  if [[ -z "${marker}" ]]; then
-    bad "no archive has been copied off the VM: sudo make backup-push"
-  else
-    made="$(stat -c %Y "${BACKUP_DEST}/${marker%.pushed}" 2>/dev/null || stat -c %Y "${BACKUP_DEST}/${marker}")"
-    hours=$(( ($(date +%s) - made) / 3600 ))
-    if (( $(date +%s) - made < 28 * 3600 )); then
-      pass "the newest archive copied off the VM, ${marker%.pushed}, is ${hours}h old"
-    else
-      bad "the newest archive copied off the VM, ${marker%.pushed}, is ${hours}h old: the last push did not run, or failed. systemctl status media-backup-push.timer media-backup-push.service"
-    fi
-  fi
-fi
+restore_finished
+# The timer fires at 03:15, up to twenty minutes late, and a run may take two
+# hours and a quarter, so one still running when this test starts, by 05:50,
+# leaves the last archive up to 26 and a half hours old. The push starts at
+# 04:15, up to twenty minutes late, and may take two hours and a quarter.
+backup_newer_than 27
+copy_newer_than 28 "every archive is on the Proxmox host's HDD, and goes with the host (docs/01-proxmox.md, section 4)"
 
 # --- the operating system -----------------------------------------------------
-# The system, security updates, sudo and SSH's policy, as
-# tools/host-baseline.sh holds every host to them: Debian 13, sshd -T, the
-# upgrades' last run, a reboot left waiting, and sudo-rs as sudo.
-baseline="$(cd "${ROOT}/.." && pwd)/tools/host-baseline.sh"
-if [[ -x "${baseline}" ]]; then
-  checked=0
-  while IFS= read -r line; do
-    checked=1
-    case "${line}" in
-      "OK    "*) pass "${line#OK    }" ;;
-      "FAIL  "*) bad "${line#FAIL  }" ;;
-      "note  "*) note "${line#note  }" ;;
-      *) bad "tools/host-baseline.sh --check: ${line}" ;;
-    esac
-  done < <("${baseline}" "${ROOT}" --check 2>&1)
-  (( checked )) || bad "tools/host-baseline.sh --check printed nothing, so the host's baseline is unchecked"
-  # The resources the timer checks, and that the timer runs.
-  if [[ -x "${baseline%/*}/host-health.sh" ]]; then
-    checked=0
-    while IFS= read -r line; do
-      checked=1
-      case "${line}" in
-        "OK    "*) pass "${line#OK    }" ;;
-        "FAIL  "*) bad "${line#FAIL  }" ;;
-        "note  "*) note "${line#note  }" ;;
-        *) bad "tools/host-health.sh --check: ${line}" ;;
-      esac
-    done < <("${baseline%/*}/host-health.sh" "${ROOT}" --check 2>&1)
-    (( checked )) || bad "tools/host-health.sh --check printed nothing, so the host's resources are unchecked"
-  fi
-else
-  bad "tools/ is not checked out beside this directory, so the host's baseline is unchecked: git -C ${ROOT}/.. sparse-checkout add tools"
-fi
-
-# The packages under the stack, at ../tools/host-packages.txt's versions:
-# Podman's and Debian's others at their floors, which unattended-upgrades
-# keeps them above, and no Docker beside them.
-pkgcheck="$(cd "${ROOT}/.." && pwd)/tools/host-packages.sh"
-if [[ -x "${pkgcheck}" ]]; then
-  checked=0
-  while IFS= read -r line; do
-    checked=1
-    case "${line}" in
-      "OK    "*) pass "${line#OK    }" ;;
-      "FAIL  "*) bad "${line#FAIL  }" ;;
-      *) bad "tools/host-packages.sh --check: ${line}" ;;
-    esac
-  done < <("${pkgcheck}" "${ROOT}" --check 2>&1)
-  (( checked )) || bad "tools/host-packages.sh --check printed nothing, so the host's packages are unchecked"
-fi
-
+# The system, security updates, sudo and SSH's policy. Then the resources its
+# timer checks, and the packages at ../tools/host-packages.txt's versions.
+host_checks host-baseline.sh host-health.sh host-packages.sh
 # The library disk's mounts and the card's driver, as setup's storage and
 # gpu steps left them.
 for step in storage gpu; do
-  checked=0
-  while IFS= read -r line; do
-    checked=1
-    case "${line}" in
-      "OK    "*) pass "${line#OK    }" ;;
-      "FAIL  "*) bad "${line#FAIL  }" ;;
-      "note  "*) note "${line#note  }" ;;
-      *) bad "scripts/${step}.sh --check: ${line}" ;;
-    esac
-  done < <("${ROOT}/scripts/${step}.sh" --check 2>&1)
-  (( checked )) || bad "scripts/${step}.sh --check printed nothing, so its step is unchecked"
+  relay "scripts/${step}.sh --check" "its step is unchecked" "${ROOT}/scripts/${step}.sh" --check
 done
 
+# shellcheck disable=SC2154  # set by ../tools/smoke-lib.sh
 exit "${fail}"

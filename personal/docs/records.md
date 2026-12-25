@@ -5,7 +5,7 @@ repeats: when it ran, what ran, what it showed and what it did not run. A
 new run replaces its part's entry. Earlier runs, the stand-in house of
 2026-10-09 among them, are in this page's history up to commit 6e0eafe.
 `make validate` and `../tests/validate.sh` repeat the rest on every change.
-Nothing here has run on the VM itself (docs/gaps.md, item 41).
+How far the install has gone on the VM itself is in docs/gaps.md, item 41.
 
 Runs dated before 2026-11-27 used Docker, before the estate moved to Podman
 (the estate's docs/podman.md). Later runs name their engine.
@@ -55,71 +55,66 @@ In a Debian 13 test host with systemd 257 as PID 1, `schedule.sh` ran with
 Not run: a calendar timer at its time (docs/gaps.md, item 7). This VM's own
 `backup.sh --nightly`.
 
-### Setup from nothing, and after a purge (2026-12-24)
+### Setup from nothing, and after a purge (2026-12-25)
 
-On 2026-12-24, `fresh` ran preflight, validate, host and firewall again,
-each step as `estate` under the `PATH` OpenSSH's server gives an account
-but root on Debian, without `/usr/sbin`. Each passed, as did the login, the
-baseline's check, the purge and the host step and its check again. Before
-`scripts/lib.sh` added `/usr/sbin` to that `PATH`, preflight on the real VM
-named `nft runuser` as missing. `host-packages.sh --check` failed one line: the
-image's sudo, built before sudo's floor last moved, which the packages
-step, not taken, upgrades. The run of 2026-12-14 follows.
-
-By `tests/sandbox.sh fresh` (`../docs/sandbox.md`), in a new isolated box,
-Debian 13 with OpenSSH 10.6p2 from the backports and Podman 5.4.2, rootless,
-with the fixture's `.env` and the run's own Ed25519 key set over it as
-`ADMIN_SSH_KEYS`.
+By `tests/sandbox.sh fresh --install` (`../docs/sandbox.md`), in a new
+isolated box, Debian 13 with OpenSSH 10.6p2 from the backports and Podman
+5.4.2, rootless. Its `.env` was the one an install from the Pi leaves this
+VM, 66 of its values empty, with the run's own Ed25519 key set over it as
+`ADMIN_SSH_KEYS`. Each step ran as `estate` under the `PATH` OpenSSH's
+server gives an account but root on Debian, without `/usr/sbin`. The box's
+image was older than sudo's floor, so sudo was brought to it beforehand.
 
 - `make purge YES=1` on a box no install had touched found nothing and
   exited 0.
-- `setup.sh` ran packages, preflight, validate, host and firewall from
-  nothing. Preflight found `ens18`, the fixture's `LAN_IF`, holding the VM's
-  address. The host step made the account, the trees and the 7 networks, put
-  sudo-rs in place and applied the SSH policy. The firewall step applied
-  `table inet personal` and kept it.
+- `setup.sh` ran packages, preflight, env, validate, storage, host and
+  firewall from nothing. Preflight found `ens18`, the `.env`'s `LAN_IF`,
+  holding the VM's address. The storage step found no data disk and left
+  the account's images and `BACKUP_DEST` on the VM's own. The host step made
+  the account, the trees and the 8 networks, put sudo-rs in place and
+  applied the SSH policy. The firewall step applied `table inet personal`
+  and kept it.
 - `estate` then logged in over SSH by the key from the admin's address on
   the box's stand-in LAN, through that table, and `host-baseline.sh --check`
   and `host-packages.sh --check` passed with no FAIL line.
-- `make purge YES=1` then removed the 7 networks and `CONFIG_ROOT`, and
+- `make purge YES=1` then removed the 8 networks and `CONFIG_ROOT`, and
   exited 0. The host step ran again from there, and the baseline's check
   passed again.
-- Not run: the stack and the steps after it, which the next entry ran.
+- In an earlier box, given only what the Pi sends, the env step filled the
+  nine secrets its profiles need and validate passed.
+- Not run: a data disk, which its own entry below covers. The stack and the
+  steps after it, which the next entry ran.
 
-### The whole install in a box (2026-12-14)
+### The whole install in a box (2026-12-25)
 
-In the sandbox's personal box on its LAN, on Ubuntu 24.04.5 with cgroup v1,
-with no gateway. That machine reaches the internet only through a proxy on
-its own loopback, so the box's Podman went through a relay to it, trusting
-its certificate, and a rule inserted for the test let the account reach the
-relay, which `table inet personal` refuses as it should. Each one-off run
-of a service with a PID limit had the test's own override of it
-(`../docs/sandbox.md`, "On a cgroup v1 machine").
+`tests/rehearse.sh personal`, in a sandbox box of the VM's size, with 2.9 GB
+of memory, on Debian 13 with Podman 5.4.2 and `crun` 1.21, with Dawarich's
+profile `places` on as `.env.example` ships it. The install went over SSH as
+the Pi's `make setup` does it.
 
-- packages, preflight, validate, host and firewall passed. The stack step
-  pulled the images and built the household job's, Wallos's and Inbox
-  Zero's in the account's store. 16 of the 17 units came up healthy. Inbox
-  Zero's relay never did, since the fixture's service account key holds no
-  key its decoder reads.
-- That stopped the step before Wallos's account, Ghostfolio's set-up and
-  openNutrition's food data were made, and `make smoke` found Wallos open
-  to its first visitor. Run by hand, each did its part: the couple's Wallos
-  account made in AUD and keyed to its claim, and 363 of USDA's foods and 14
-  supplement labels loaded.
-- household, schedule and backup passed, the backup snapshotting 4 SQLite
-  databases.
-- `make smoke` passed 64 checks. Each FAIL left came of the missing gateway
-  and its Authentik, Actual unbootstrapped without it, the relay's key, the
-  missing internet, the test's own rule or the SSH policy, with no key in
-  that box.
-- Found and fixed: the stack step made those three only once every unit was
-  healthy, so a service that never was left Wallos's and Ghostfolio's
-  sign-ups to whoever came first until the fault was found. Each is now
-  made whatever `stack.sh up` found, and the step still fails. Run again,
-  the step waited out the relay, found Wallos's account and the food data
-  in place, and failed.
-- Not run: a sign-in through Authentik, the egress checks with the
-  internet or the VM (docs/gaps.md, item 41).
+- **The install** stopped twice in its stack step, when the test machine's
+  disk was full. Run again, setup went on from there and passed in 75
+  seconds. `make validate` passed.
+- **A second setup** took 34 seconds and changed nothing.
+- **Dawarich:** two people signed in through a stand-in for Authentik, and
+  each had an account of their own, neither an administrator. `make smoke`
+  passed its 14 lines on it. A sign-up, a password and an API call without a
+  key were refused, and its network reached neither the internet, DNS nor the
+  Pi. `make places OFF=1` and `make places` took 79 and 58 seconds.
+- **Actual, Ghostfolio, Wallos, linkding and openGym** each signed the same
+  person in.
+- **A cold start:** all 15 units were up and healthy within 37 seconds, none
+  started twice, on an SSD.
+- **`make drill`** passed. `make reinstall RESTORE=1` backed the VM up, removed
+  it, installed it, put the data back and ran the reload after it, in 263
+  seconds. The two Dawarich accounts were there, and one signed in again.
+- **The nightly jobs** started by systemd passed, each past its
+  `stack.sh settled`.
+- **An earlier run on a data disk as slow as a hard disk,** before Dawarich,
+  passed in 22:41, 21:28 of it the stack step, and all 12 units were up within
+  258 seconds of a cold start.
+- Not run: Authentik itself, what a box lacks, which is IPv6, AppArmor, memory
+  and PID limits, or the VM (docs/gaps.md, item 41).
 
 ### The data disk (2026-12-15)
 
@@ -213,6 +208,25 @@ Not run: the VM's own boot (docs/gaps.md, item 41).
 
 The check is the apps VM's, whose docs/records.md has the copy that failed
 it by the table's name. Here the fixture's files passed.
+
+### The IPv6 check through the VM's own firewall (2026-12-25)
+
+This VM's table and `smoke.sh`'s lines, in the guest and beside the stand-ins
+that the apps VM's docs/records.md describes under the same title.
+
+- Under the table as it was before 2026-12-25 the check passed with Proxmox's
+  firewall off as with it on. Under the table as it is, it fails without it,
+  naming `vmbr0` and the LAN host, and passes with it. On a LAN with a
+  multicast querier it does the same.
+- Nothing else opened, with Proxmox's firewall off and each side told the
+  other's MAC. A router's advertisement left the VM no address but its
+  link-local one, and no default route. The LAN host opened none of the VM's
+  13 ports over TCP and none of its datagrams arrived. The account that runs
+  the stack opened none of the LAN host's, and nothing of its arrived.
+- `validate.sh` failed the table as it was, and each of 17 faults planted in
+  its template.
+
+Not run: on the VM, or behind Proxmox's own firewall.
 
 ### Proxmox's firewall for this VM (2026-10-09)
 
@@ -587,23 +601,45 @@ image against it under Podman 4.9.3.
 
 Not run: on the VM, or a dump from 18 restored into 19.
 
-### Postgres's start script (2026-12-09)
+### Postgres's start script (2026-12-25)
 
-`config/static/postgres/start.sh`, the entrypoint of every Postgres here,
-under 19.0 as the stacks run it: as uid 1000 with no capability, a
-read-only root, tmpfs at `/tmp` and `/var/run/postgresql`, its volume on
-`/var/lib/postgresql` and `PG_MEMORY_PERCENT` 4, under Podman 4.9.3 on a
-16 GB machine.
+`config/static/postgres/start.sh`, the entrypoint of every Postgres here, on
+19.0 (`sha256:6b82e2d3451f`) under Podman 4.9.3 on a 16 GB machine.
+`../tests/postgres.sh` repeats what the script does with a cluster that was
+never finished, a finished one and one it refuses, in each stack's own
+arguments.
 
-- It logged `16087 MiB, 4% planned for: shared_buffers 160MB,
-  effective_cache_size 482MB, maintenance_work_mem 64MB, work_mem 4MB`.
-  Postgres reported each, with `wal_compression` lz4, `checkpoint_timeout`
-  15 minutes, `random_page_cost` 1.1 and `jit` off.
-- It made its cluster in `19/docker`, owned by 1000, and stopped cleanly.
-- The script's refusals and its measurements ran on the gateway's copy,
-  the same file (gateway/docs/records.md, PostgreSQL 19 on the Pi).
+- On the script and the stacks as they were before, 18 of that test's 43
+  checks failed. A first start was killed at five moments, and the next one
+  ended at `could not find the database system` where initdb had written no
+  control file, and refused every connection for want of
+  `global/pg_filenode.map` where it had written little more. Where initdb had
+  ended, and where the image was part way through `CREATE DATABASE`, the
+  server said it was ready and that the app's database does not exist. Six of
+  the seven health checks passed on the image's temporary server, all but
+  Dispatcharr's, which asked over TCP already.
+- Under strace, initdb synced `pg_hba.conf`, and the image then added its last
+  line to it and synced nothing. The script synced that file, renamed
+  `docker.making` and synced the folder above, in that order, before the
+  server started.
+- `pg_controldata` gave 13739 as the next OID of a cluster whose first start
+  was killed in the temporary server, and still did after three more starts
+  and kills and after 15 seconds of an eager autovacuum. It gave 16385 once a
+  database was made. `vacuumdb --all --analyze` run by hand in the unfinished
+  one took it to 16408, so the script leaves such a one where it is.
+- On 2026-12-09, as uid 1000 with no capability, a read-only root, tmpfs at
+  `/tmp` and `/var/run/postgresql`, its volume on `/var/lib/postgresql` and
+  `PG_MEMORY_PERCENT` 4, it logged `16087 MiB, 4% planned for: shared_buffers
+  160MB, effective_cache_size 482MB, maintenance_work_mem 64MB, work_mem
+  4MB`. Postgres reported each, with `wal_compression` lz4,
+  `checkpoint_timeout` 15 minutes, `random_page_cost` 1.1 and `jit` off.
+- Its measurements under load ran on the gateway's copy, the same file
+  (gateway/docs/records.md, PostgreSQL 19 on the Pi), and a stack step's
+  repair of an unfinished cluster on the media VM's (media/docs/records.md,
+  Jellystat's Postgres, left unfinished).
 
-Not run: on the VM, or under a memory limit.
+Not run: on the VM, under a memory limit or through a power cut, for which a
+kill and the trace stand in.
 
 ### openGym (2026-12-24)
 
@@ -742,6 +778,10 @@ domain, as uid 2000 on read-only roots with no capability.
 - Idle, the app took 491 MiB, its Postgres 55 MiB and Valkey 4 MiB. The
   bridge and the relay took 20 MiB each, and no container ran more than 12
   processes.
+- On 2026-12-25, in the image under root's Podman 4.9.3, the bridge answered
+  `GET //` with a 405 and stayed up, where that request had ended it, and
+  the relay ended 0.87 s after `podman stop`, where it had been killed after
+  10.57 s.
 
 Not run: these units under the account's own Podman. Google itself
 (docs/gaps.md, item 45). The gateway's refusal through a running Traefik,
@@ -940,10 +980,17 @@ item 50).
 
 ## The household ledger
 
-### The harness and its lock on Node 26.15.1 (2026-12-22)
+### The harness and its lock on Node 26.15.1 (2026-12-25)
 
 Under root's Podman 4.9.3, the engine the harness runs unless told another.
 
+- On 2026-12-25, with the suites' helpers and the stand-in for Up shared
+  (`test/harness.mjs`, `test/up-api.mjs`), the tree passed 148 of 148 from
+  source on this host's Node 22, in 384 s on a busy machine, with that day's
+  build of `tools/up-fetch` (Up's feed, below). The suites `household`,
+  `up`, `rent` and `bills` passed 83 of 83 more with the job in an image of
+  node:26.15.1-alpine, this host's packages and the tree's `src/`, and with
+  Up's fetch in the image of 2026-12-21.
 - On 2026-12-22, `npm update` in node:26.15.1-alpine, as
   docs/06-household.md, section 9, says, moved lru-cache from 11.6.3 to
   11.6.4 and nothing else, from registry.npmjs.org with a sha512 integrity.
@@ -989,7 +1036,7 @@ The runs below were made on Node 26.14.0.
   there shares the server's network namespace, so its requests count
   against that namespace's loopback, which the harness's wait for Actual's
   limit of 500 requests a minute did not watch. The wait now asks the
-  server's own container too (`headroom()` in `test/household.test.mjs`).
+  server's own container too (`headroom()` in `test/harness.mjs`).
 - On 2026-12-02, P4 (docs/06-household.md, section 7) became a step of the
   harness: the API's edit of a split's line changed that line and that field
   alone and kept its transfer. Its edit and its deletion had each written
@@ -1052,7 +1099,13 @@ The closed account's first run found the mirror would write into it:
 `openIou` now refuses a closed account as converge does. All 56 of the job's
 tests then passed.
 
-### Up's feed (2026-12-22)
+### Up's feed (2026-12-25)
+
+On 2026-12-25, with the days read reaching back past a silence and each
+partner's accounts kept (docs/06-household.md, sections 11 and 12),
+`tools/up-fetch` passed its 10 unit tests, rustfmt and Clippy with warnings
+denied on this host's Rust 1.97.0. The build before it failed the two cases
+of `setup.test.mjs` that hold them.
 
 On 2026-12-22, `up-banking` moved to commit 7cdc7d29, whose two commits
 change the crate's CI alone. `cargo build --release --locked` took 27 s, its
@@ -1244,12 +1297,17 @@ systemd, as an account of UID 2000 on Podman 5.4.2 with actual-server
 
 Not run: the steps in the built image. On this VM.
 
-### The harness's cancellation (2026-10-30)
+### The harness's cancellation (2026-12-25)
 
-On Node 26.13.0, SIGINT to the run's process group after six and after
-twenty tests, npm exiting 130, and SIGTERM after twelve, 143, each left
-neither server nor work directory. Where the handler sits, and why, is in
-docs/decisions.md. Why one run was cancelled whole is docs/gaps.md, item 37.
+On 2026-12-25, with the handler in `test/harness.mjs`, on Node 22 under
+root's Podman 4.9.3, SIGINT to the process group of a run of `rent.test.mjs`
+and SIGTERM to the runner of `bills.test.mjs` alone, each with its server
+up, left neither server nor work directory.
+
+On 2026-10-30, on Node 26.13.0, SIGINT to the run's process group after six
+and after twenty tests, npm exiting 130, and SIGTERM after twelve, 143, had
+done the same. Where the handler sits, and why, is in docs/decisions.md. Why
+one run was cancelled whole is docs/gaps.md, item 37.
 
 ### The guards broken on purpose (2026-10-09)
 
@@ -1268,6 +1326,8 @@ docs/decisions.md. Why one run was cancelled whole is docs/gaps.md, item 37.
   both budgets, "IOU Bob and IOU Alice agree" and the category totals that
   section states. Of two runs at once, the second waited for the lock and
   both exited 0, leaving no lock.
+- On 2026-12-25, a run whose lock another took over ended with 75 after 15
+  seconds. Before that day's change it was still running after 40.
 - No line of the mirror's output carried an amount or a payee.
 
 ## Backups and checks

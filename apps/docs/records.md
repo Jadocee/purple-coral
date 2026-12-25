@@ -4,8 +4,8 @@ The latest run of each part of the apps VM that no automated check repeats:
 when it ran, what ran, what it showed and what it did not run. A new run
 replaces its part's entry. Earlier runs, the stand-in house of 2026-10-09
 among them, are in this page's history up to commit 6e0eafe. `make validate`
-and `../tests/validate.sh` repeat the rest on every change. Nothing here has
-run on the VM itself (docs/gaps.md, item 17).
+and `../tests/validate.sh` repeat the rest on every change. How far the
+install has gone on the VM itself is in docs/gaps.md, item 17.
 
 ## The install
 
@@ -50,64 +50,75 @@ In a Debian 13 test host with systemd 257 as PID 1, `schedule.sh` ran with
 
 Not run: a calendar timer at its time. On the VM.
 
-### Setup from nothing, as far as the test kernel allows (2026-12-24)
+### Setup from nothing, and after a purge (2026-12-25)
 
-On 2026-12-24, each step ran as `estate` under the `PATH` OpenSSH's
-server gives an account but root on Debian, without `/usr/sbin`. With
-`scripts/lib.sh` as it was, preflight failed, "Missing: nft runuser", as
-it had on the real VM. With `/usr/sbin` added to that `PATH` there,
-preflight, validate and firewall passed from nothing, and `fresh` skipped
-the host step as below. The run of 2026-12-14 follows.
-
-By `tests/sandbox.sh fresh` (`../docs/sandbox.md`), in a new isolated box,
-Debian 13 with OpenSSH 10.6p2 from the backports and Podman 5.4.2, rootless,
-with the fixture's `.env` and the run's own Ed25519 key set over it as
-`ADMIN_SSH_KEYS`.
+By `tests/sandbox.sh fresh --install` (`../docs/sandbox.md`), in new
+isolated boxes, Debian 13 with OpenSSH 10.6p2 from the backports and Podman
+5.4.2, rootless. The `.env` was the one an install from the Pi leaves this
+VM, with `omada` off and `OMADA_DEVICES` empty, and the run's own Ed25519
+key set over it as `ADMIN_SSH_KEYS`. Each step ran as `estate` under the
+`PATH` OpenSSH's server gives an account but root on Debian, without
+`/usr/sbin`. The boxes' image was older than sudo's floor, so sudo was
+brought to it beforehand.
 
 - `make purge YES=1` on a box no install had touched found nothing and
   exited 0.
-- `setup.sh` ran packages, preflight, validate and firewall from nothing.
-  Preflight found `ens18`, the fixture's `LAN_IF`, holding the VM's address.
-  The firewall step applied `table inet apps` and kept it. A purge after
-  them exited 0.
+- `setup.sh` ran packages, preflight, env, validate, storage and firewall
+  from nothing. Preflight found `ens18`, the `.env`'s `LAN_IF`, holding the
+  VM's address. The storage step found no data disk and left the account's
+  images and `BACKUP_DEST` on the VM's own. The firewall step applied
+  `table inet apps` and kept it.
 - `fresh` skipped the host step, which stops at its first check on a kernel
   without IPv6 (docs/gaps.md, item 8), and with it the login and the checks
   that judge it, and said why.
-- Not run: the host step and the steps after it, which the next entry ran.
+- A second box ran every step again, its copy of the host step going on past
+  that check. The step made the account, the trees and the 2 networks, put
+  sudo-rs in place and applied the SSH policy. `estate` then logged in over
+  SSH by the key from the admin's address on the box's stand-in LAN, through
+  `table inet apps`, and `host-baseline.sh --check` and
+  `host-packages.sh --check` passed with no FAIL line. After
+  `make purge YES=1` the host step and the baseline's check passed again.
+- In an earlier box, given only what the Pi sends, the env step filled the
+  six values it makes and validate passed.
+- Found and fixed: with `omada` off, the firewall step stopped without a
+  word, since `scripts/lib.sh` lost the controller's empty port lists.
+- Not run: the host step whole, which needs a kernel with IPv6. A data disk,
+  which its own entry below covers. The stack and the steps after it, which
+  the next entry ran.
 
-### The whole install in a box (2026-12-14)
+### The whole install in a box (2026-12-25)
 
-In the sandbox's apps box on its LAN, on Ubuntu 24.04.5 with cgroup v1,
-with no gateway. The box's Podman reached the internet through a relay to
-its machine's proxy, and a rule inserted for the test let the account reach
-the relay, as the personal VM's records give. The kernel has no IPv6, so
-the box's copy of the host step went on past that check.
+In a sandbox box of the VM's size, with two processors and 1.9 GB of
+memory, on Debian 13 with Podman 5.4.2 and `crun` 1.21. Its data disk was
+made as slow as a hard disk, and it reached the internet through a relay
+to its machine's proxy. The install went over SSH as the Pi's
+`make setup` does it, from where a run of the release before had stopped,
+at its validate step.
 
-- packages, preflight, env, validate, host and firewall passed.
-- Buildah fetches an `ADD` URL itself, past any proxy, so each of the 44
-  the images' Dockerfiles name was fetched on that machine and checked
-  against its pinned checksum, and every one matched. The box's copies of
-  the Dockerfiles took each by `COPY` in its place. BentoPDF's,
-  changedetection.io's, IT-Tools' and SearXNG's images then built in the
-  account's store.
-- The Omada controller, changedetection.io, CyberChef and SearXNG came up
-  healthy. BentoPDF, IT-Tools and PrivateBin stopped at start on their
-  `[::]:8080` listens (docs/gaps.md, item 8).
-- With `convert` added to `COMPOSE_PROFILES`, ConvertX came up and
-  `convertx-account.sh` made its account. A second run left it as it was.
-- schedule passed. backup stopped, as docs/03-services.md says it does,
-  since the Omada controller, its wizard unfinished, had written no backup.
-  Run once without `omada`, it archived the one SQLite database, and
-  `make drill` restored that archive and passed.
-- `make smoke` passed 46 checks. Each FAIL left came of the missing IPv6,
-  gateway or internet, the Omada controller's unfinished wizard, the test's
-  own rule or the SSH policy, with no key in that box.
-- Found and fixed: the stack step made ConvertX's account only once every
-  unit was healthy, so a service that never was left ConvertX to whoever
-  opened it first until the fault was found. It is now made whatever
-  `stack.sh up` found, and the step still fails.
-- Not run: the three nginx images with their IPv6 listens, a sign-in
-  through Authentik, the Omada controller's own backup or the VM.
+- All ten steps passed in 6:55, 6:11 of it the stack step. BentoPDF's
+  build took 3:29, and the copies of the four images' files for their
+  accounts about two minutes. The longest silence was the build's, which
+  the step announces.
+- `make smoke` had four notes and no FAIL, `make validate` passed, and a
+  second setup took 22 seconds and changed nothing.
+- After a cold start all four units were active within 7 seconds, and
+  healthy 9 to 22 seconds after it.
+- With the copies left to each unit's own start, the same run took 23:57,
+  and systemd ended three units at their 300 seconds.
+- The box has no IPv6. Its copy of the host step went on past that check,
+  and BentoPDF and IT-Tools ran without their IPv6 listens (docs/gaps.md,
+  item 8).
+- A later run from nothing with `tests/rehearse.sh apps`, on an SSD, passed
+  too. `make reinstall RESTORE=1` backed the VM up, removed it, installed it
+  and put the data back in 61 seconds, and `make smoke` passed after it.
+- With the `omada` profile on, `make reload` brought the controller up. In
+  the 2 GiB of a VM made without `--omada` it left so little that a
+  `make validate` took nine minutes and the controller restarted. In the 4 GiB
+  section 2 of docs/01-proxmox.md gives, it was healthy. The smoke test then
+  failed on the two steps left to its owner, the wizard and the Backup
+  Schedule, and `make reinstall` refused to go on without a backup of it.
+- Not run: ConvertX, PrivateBin, changedetection.io, a sign-in through
+  Authentik, AppArmor and PID limits, which a box also lacks, or the VM.
 
 ### A clean install (2026-12-01)
 
@@ -245,18 +256,40 @@ A copy of the template given `table inet f2b-table`, then
 `delete table inet f2b-table`, which leaves the scratch namespace as it
 found it, failed `validate.sh` by the name, and the template passed.
 
-### The input chain's echo-reply line (2026-10-09)
+### The IPv6 check through the VM's own firewall (2026-12-25)
 
-The template rendered by `render_trees` with a veth as `LAN_IF` passed
-`nft -c`, and the table loaded whole in `unshare --net --mount` listed the
-line between `ct state established,related accept` and
-`ct state invalid drop`. With no IPv6 on the test host, its IPv4 analogue
-stood in: a raw-socket broadcast echo sent to a second namespace with a
-fresh identifier each time. The real table heard no broadcast reply and
-answered a unicast ping. The analogue inserted at the line's place heard the
-replies, and placed after the invalid drop, none.
+Real packets on Debian 13's kernel, 6.12.122, under QEMU, with nft 1.1.3 and
+three network namespaces. One was the VM under its rendered table. One was
+Proxmox: `vmbr0` with IPv6 of its own and the VM's own bridge before it, whose
+nft table stood for the file `make proxmox-firewall` prints. One was a LAN
+host that answers IPv6. The VM ran `smoke.sh`'s own lines.
 
-Not run: with IPv6 (docs/gaps.md, item 25).
+- With no table on the VM, the check failed without Proxmox's firewall, naming
+  `vmbr0` and the LAN host, and passed with it. Under the table as it was
+  before 2026-12-25 it passed both ways. Under the table as it is, it fails
+  and passes as with none.
+- On a LAN with a multicast querier, with Proxmox's firewall off, the table as
+  it was passed the check again, and so did one that let out the kernel's
+  advertisement alone or its solicitations beside it. Under the table as it is
+  the check fails there too.
+- Nothing else opened, with Proxmox's firewall off and each side told the
+  other's MAC. A router's advertisement left the VM no address but its
+  link-local one, and no default route. The LAN host opened none of the VM's
+  21 ports over TCP and none of its datagrams arrived. The account that runs
+  the stack opened none of the LAN host's, no datagram of its arrived, and
+  with `CAP_NET_RAW` lent to it none of its ICMPv6 left.
+- What the VM sent as its link came up and the check ran was its kernel's MLD
+  reports and one advertisement, beside root's echo requests.
+- A LAN host can now ping the VM over IPv6 while Proxmox's firewall is off.
+  Just after one asked for the VM's MAC, root on the VM, whom no rule here
+  binds, could open that host's ports over IPv6 as well: 4 of 4, and none
+  under the table as it was. With the kernel's solicitations let out too, root
+  could at any time.
+- `validate.sh` failed the table as it was, and each of 17 faults planted in
+  its template: each accept missing, narrowed, widened or moved, and each drop
+  beside them gone.
+
+Not run: on the VM, or behind Proxmox's own firewall.
 
 ## The services
 
@@ -287,49 +320,29 @@ ConvertX 8 at rest, and SearXNG 8 once its server was bound to IPv4.
 
 Not run: on this VM, or ConvertX converting.
 
-### SearXNG (2026-12-23)
+### SearXNG (2026-12-25)
 
-The build of 2026-12-23, `bb5d8579f`, read against `7338ddb46` and taken
-before the three days the estate waits. It removes the `command` engine,
-which upstream's `settings.yml` named only in comments, for its security,
-and fixes the cache's check of a table's name and the weather of wttr.in and
-DuckDuckGo. `searx/utils.py`, `tracker_patterns.py`, `webapp.py` and
-Wikipedia's engine are as they were. Built from this tree's Dockerfile on
-Podman 4.9.3 with no network and run as below, `/healthz` answered 200
-within a second of its start and a search page was 200 in 0.04 seconds with
-no engine reachable. Of 259 engines, 80 were on, and none runs a command.
-The five this VM removes were gone. Its errors were the tracker list's fetch
-and Radio Browser's start, which need the network. Python 3.14.8.
+The build of 2026-12-25, `06c57d66c`, read against `bb5d8579f` and taken
+before the three days the estate waits. It undoes a test of the browser's
+age in the `Sec-Fetch` check, which the limiter alone makes, and the limiter
+is off here. It adds a search type to Exa's engine, which this VM does not
+load, and moves markdown-it-py to 4.4.0, the one of its 37 Python packages
+that changed. `searx/utils.py`, `tracker_patterns.py`, `webapp.py`,
+Wikipedia's engine, upstream's `settings.yml` and the limiter's settings and
+trusted proxies are as they were.
 
-On 2026-12-22, the build of 2026-12-20, `7338ddb46`, read against
-`d370bd309`. It adds an engine for Parallel's search API, left inactive in
-upstream's `settings.yml` as it needs a key, and reads Keenable's snippet as
-text. The merged settings, `searx/utils.py`, `tracker_patterns.py`,
-`webapp.py` and Wikipedia's engine are as they were. Built from this tree's
-Dockerfile on Podman 4.9.3 with no network and run as 977:977, read-only
-with no capability, with `settings.yml`, `limiter.toml` and the stack's
-`GRANIAN_HOST`, `/healthz` answered 200 within 2 seconds of its start. A
-search page was 200 in 0.23 seconds with no engine reachable. Of 258
-engines, 80 were on, the new one not among them, and the five this VM
-removes were gone. Its errors were the tracker list's fetch and Radio
-Browser's start, which need the network. Python 3.14.8.
+Built from this tree's Dockerfile on Podman 4.9.3 and run with no network as
+977:977, read-only with no capability, with `settings.yml`, `limiter.toml`
+and the stack's `GRANIAN_HOST`, `/healthz` answered 200 within 5 seconds of
+its start. A search page was 200 in 0.45 seconds with no engine reachable.
+Of 259 engines 80 were on, the same ones as at `bb5d8579f`, and the five
+this VM removes were gone. `/config` gave the limiter as off, and the
+tracker remover's module no longer named jsDelivr. The information pages
+markdown-it-py renders came out as before. Its errors were the tracker
+list's fetch and Radio Browser's start, which need the network. Python
+3.14.8.
 
-On 2026-12-19, the build of 2026-12-18, `d370bd309`, taken before the
-three days the estate waits, moves PyYAML to 6.0.5 and curl_cffi to
-0.17.1. It lets the `xpath` engine ask for a browser's fingerprint and
-fixes Yahoo's results with no text. Upstream's `settings.yml` asks for
-Firefox's fingerprint for `torch` alone, an onion engine this VM's
-settings remove. Built from this tree's Dockerfile on Podman 4.9.3 with no
-network and run as 977:977, read-only with no capability, with
-`settings.yml` and `limiter.toml`, `/healthz` answered 200 within 3
-seconds of its start. A search page was 200 in under half a second with no
-engine reachable, and the tracker list asked GitHub first, then ClearURLs'
-hosts, with no way out to reach them. Its one error was Radio Browser's
-start, which needs the network. Python 3.14.8. `searx/utils.py`,
-`tracker_patterns.py`, `webapp.py`, Wikipedia's engine and the limiter's
-settings and trusted proxies are as they were.
-
-On 2026-12-06, at the pin before, built here from this tree's Dockerfile
+On 2026-12-06, at an earlier pin, built here from this tree's Dockerfile
 and run in the sandbox's media box on Podman 5.4.2, with this stack's flags
 as `tools/quadlet.py` renders them, `settings.yml` and `limiter.toml`. The
 box has no network and cannot apply a PID limit, so neither was there.
@@ -467,16 +480,28 @@ passing, a paste written as the stack's account with its five files owned
 Not run: on its own nginx file (docs/gaps.md, item 8). A paste read back in
 a browser. Trivy, which the weekly scan runs. On this VM.
 
-### IT-Tools (2026-11-23)
+### IT-Tools (2026-12-25)
 
-At its pin, built here, with the stack's flags on a copy of its nginx file
-without the `[::]` listen: serving in 2 seconds, the healthcheck as the
-stack runs it passing, `iplookup.js` asking for its data beside itself, the
-country data and both settings files answering 200, the service worker's
-cache under the build's own name, and no error logged. On its own file,
-nginx stopped at start for want of IPv6.
+At its pin, with the country data of 2026-12-24, built by Podman 4.9.3 from a
+copy of the Dockerfile whose `ADD --checksum` line was a `COPY` of the same
+file, checked against its sum first, since that Podman lacks `--checksum`.
+With the stack's flags and no network, on a copy of its nginx file without
+the `[::]` listen:
 
-Not run: its tools in a browser. On this VM.
+- It served in about 2 seconds, the healthcheck as the stack runs it passed,
+  the country data and both settings files answered 200, the service worker's
+  cache had the build's own name, and no error was logged.
+- In Chromium, My IP showed an address's right country from the data beside
+  the page. It asked no other host but ipify, whose answers the test gave.
+  Eight known IPv4 addresses gave a country each. An IPv6 address gives none,
+  with the data of 2026-11-03 as well: upstream's reader asks for the IPv4
+  index for both.
+- The package holds the same 2,056 files as 2026-11-03's, its reader among
+  them unchanged, and 13 of 3,000 random addresses changed country.
+
+On its own file, nginx stopped at start for want of IPv6.
+
+Not run: its other tools in a browser. On this VM.
 
 ### CyberChef (2026-12-07)
 
@@ -602,43 +627,22 @@ does not match the password, `convert` on without `CONVERTX_EMAIL`, and
 
 Not run: on this VM, and ConvertX's account through the gateway's route.
 
-### The Omada controller (2026-12-24)
+### The Omada controller (2026-12-25)
 
-On 2026-12-24, the tag's build of 2026-12-23 against the pin's of 2026-12-22,
-under Podman 4.9.3 and taken before the three days the estate waits. Its 146
-packages are at the same versions, and no file in it differs from the pin's
-in name or size: the same contents built again. It was not run.
-
-On 2026-12-23, the tag's build of 2026-12-22 against the pin's, whose image
-for amd64 was made on 2026-12-19, under Podman 4.9.3 and taken before the
-three days the estate waits. Of its 4,501 regular files under `/bin`,
-`/etc`, `/lib`, `/opt`, `/sbin`, `/usr` and `/var`, 22 changed: Kerberos's
-libraries from 1.20.1-6ubuntu2.12 to 1.20.1-6ubuntu2.13, Java's trusted
-certificates and the package manager's records. Run as below, with its two
-tmpfs mounts at mode 1777, from an empty data and logs directory with no
-network, it was up in 44 seconds, `configured` false and 6.4.0.53. `/`
-answered 200 with `SAMEORIGIN` and HSTS at `max-age=0`. `CapEff` was 0, and
-Java and MongoDB ran as 1000. It stopped in 9 seconds, exit 143.
-
-On 2026-12-22, the tag's build of that day against the pin's of 2026-12-19,
-under Podman 4.9.3. Of its 5,257 regular files, 24 changed: Perl's base from
-5.38.2-3.2ubuntu0.8 to 5.38.2-3.2ubuntu0.9, and Java's trusted certificates.
-Run as below, but with its two tmpfs mounts at mode 1777, as this Podman
-takes no owner for one, from an empty data and logs directory with no
-network, it was up in 47 seconds, `configured` false and 6.4.0.53. `/`
-answered 200 with `SAMEORIGIN` and HSTS at `max-age=0`. `CapEff` was 0, and
-Java and MongoDB ran as 1000. It stopped in 9 seconds, exit 143.
-
-On 2026-12-19, the tag's build of that day against the pin's of
-2026-12-18, under Podman 4.9.3 and taken before the three days the estate
-waits. It removes `unzip`, which nothing here runs, and compresses the web
-root's archive again, its files the same. Java's trusted certificates are
-the same 112, and `entrypoint.sh`, `healthcheck.sh`, Java 25.0.5.1 and the
-controller's libraries are as they were. Run as below, from an empty data
-and logs directory with no network, it was up in 39 seconds, `configured`
-false and 6.4.0.53. `/` answered 200 with the same three headers, `CapEff`
-was 0, and Java and MongoDB ran as 1000. It stopped in 7 seconds, exit
-143, MongoDB's shutdown logged. Trivy was not run on it.
+On 2026-12-25, the tag's build of 2026-12-24 against the pin's of
+2026-12-23, under Podman 4.9.3 and taken before the three days the estate
+waits. Of its 4,547 regular files 306 changed and none was added or removed.
+They are Ubuntu's security updates to glibc, 2.39-0ubuntu8.14, and Expat,
+2.6.1-2ubuntu0.10, and what a build writes again. `/opt/tplink`,
+`entrypoint.sh`, `healthcheck.sh`, Java 25.0.5.1, MongoDB 8.0.40 and the 112
+certificates Java trusts are as they were. Run as below, but as 2000:2000,
+from an empty data and logs directory with no network and at a low priority
+on a busy host, its health check passed after 127 seconds and `/api/info`
+gave `configured` false and 6.4.0.53 after 177. In between the web server
+answers it with 200 and no body, and a stop then cuts the first start short.
+`/` answered 200 with `SAMEORIGIN` and HSTS at `max-age=0`. `CapEff` was 0,
+Java and MongoDB ran as 2000, and it held 1.77 GB and 168 PIDs. It stopped
+in 8 seconds, MongoDB's shutdown logged. Trivy was not run on it.
 
 On 2026-12-18, 6.4.0.53 over 6.3.0.112's data, under Podman 4.9.3 and
 taken before the three days the estate waits, each as the stack runs it

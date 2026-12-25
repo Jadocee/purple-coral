@@ -32,7 +32,7 @@ change that widens exposure *silently* is not.
 - Authentik declared, not clicked: every route's provider, the administrators'
   group, the couple's group, the OpenID clients of Jellyfin, Homarr, qui,
   Aurral, Audiobookshelf and the personal VM's apps but openNutrition, which has
-  none (Nametag's while its secret is set) and invitation-only sign-up.
+  none, and invitation-only sign-up.
 - Nothing public but WireGuard: every router refuses the internet by itself, and
   the private zone publishes no records.
 - CrowdSec IPS + AppSec, the hub's virtual patches with no CRS, as a ban source
@@ -130,10 +130,10 @@ Raspberry Pi 4 ── eth0    192.168.0.2   LAN
 | Network | Purpose | Internal |
 |---|---|---|
 | `gw_edge` | Traefik ↔ routed services | no |
-| `gw_dns` | AdGuard ↔ Unbound (fixed at 172.28.1.53), and the standby sync's run container | no |
+| `gw_dns` | AdGuard ↔ Unbound (fixed at 172.28.1.53), and the standby sync's run container, to public addresses and the sync's standby alone | no |
 | `gw_identity` | Authentik ↔ Postgres | yes |
-| `gw_socket` | Traefik/Vector ↔ socket proxy | yes |
-| `gw_security` | Traefik ↔ CrowdSec LAPI + AppSec | no |
+| `gw_socket` | Vector ↔ socket proxy | yes |
+| `gw_security` | Traefik ↔ CrowdSec LAPI + AppSec, to public addresses alone | no |
 | `gw_ddns` | the DDNS updater alone, to public HTTPS and DNS and nothing else | no |
 | `gw_logs` | Traefik and Uptime Kuma ↔ Dozzle, and nothing else | yes |
 | `gw_dozzle` | Dozzle alone, to its agents and remote hosts on the VMs on 7007 and 2375, and to nothing else | no |
@@ -160,18 +160,19 @@ judging. Each is installed by a script in `scripts/`, never by hand.
 fronts. The media VM, `${VM_MEDIA_HOST}`, runs media/. The apps VM,
 `${VM_APPS_HOST}`, runs apps/, the household's browser utilities. The personal
 VM, `${VM_PERSONAL_HOST}`, runs personal/, the couple's budget, investments,
-subscriptions, bookmarks and contacts. Each has an install order, a validator,
-backups and pins of its own, so this tree holds only what the Pi does for it:
-its routes under `config/templates/traefik/dynamic/` (`media.yaml.tmpl`,
-`apps.yaml.tmpl`, `personal.yaml.tmpl` and the personal VM's routes that wake
-nothing, `personal-polled.yaml.tmpl`), its forward-auth providers and any
-OpenID clients in `access.yaml`, its monitors, a dashboard tile under Servers
-and another under Updates, and the firewall rules and refusals that name its
-address. The two halves meet in names: the router, the monitor and the sibling's
-service share one, the VM's address and `PI_LAN_IP`, `ADMIN_SUBNET` and
-`DOMAIN` are spelled alike in both `.env` files, and its `COMPOSE_PROFILES`
-comes back here as `MEDIA_PROFILES`, `APPS_PROFILES` or `PERSONAL_PROFILES`.
-`make validate` compares each with its directory beside this one (invariant 16).
+subscriptions, bookmarks, contacts and where they have been. Each has an install
+order, a validator, backups and pins of its own, so this tree holds only what
+the Pi does for it: its routes under `config/templates/traefik/dynamic/`
+(`media.yaml.tmpl`, `apps.yaml.tmpl`, `personal.yaml.tmpl` and the personal VM's
+routes that wake nothing, `personal-polled.yaml.tmpl`), its forward-auth
+providers and any OpenID clients in `access.yaml`, its monitors, a dashboard
+tile under Servers and another under Updates, and the firewall rules and
+refusals that name its address. The two halves meet in names: the router, the
+monitor and the sibling's service share one, the VM's address and `PI_LAN_IP`,
+`ADMIN_SUBNET` and `DOMAIN` are spelled alike in both `.env` files, and its
+`COMPOSE_PROFILES` comes back here as `MEDIA_PROFILES`, `APPS_PROFILES` or
+`PERSONAL_PROFILES`. `make validate` compares each with its directory beside
+this one (invariant 16).
 **The Proxmox host and each of its guests are optional**, the DMZ's two hosts
 included: while an address is empty in `.env`, as `.env.example` ships it, this
 tree leaves out every route, monitor, tile and firewall entry that names it, and
@@ -185,7 +186,7 @@ resolver, `${DNS_VIP}`. keepalived holds it here while AdGuard, Unbound and the
 clock pass their probes, and a Pi Zero 2 W at `${STANDBY_LAN_IP}` takes it when
 they do not. The Zero runs a directory of its own, `standby/`, checked out
 alone: the same AdGuard and Unbound at the same pins, with lean blocklists of
-its own. This Pi pushes its rewrites, rules and clients there every 15 minutes,
+its own. This Pi pushes its rewrites, rules and clients there within 15 minutes,
 over HTTPS, trusting a certificate the Zero made for itself. The standby covers
 DNS and ad-blocking alone. Traefik, WireGuard, the DMZ, Authentik and Squid stop
 with this Pi, and the static consumers (DMZ hosts, VPN peers and Squid) stay on
@@ -200,31 +201,31 @@ directories.
    `/run/podman/podman.sock`, which speaks Docker's API. Everything goes through
    `docker-socket-proxy` with `POST=0`, and its template refuses every container
    path but the list, `json` and `logs` (§5). If a new service needs to read the
-   API, add it to `gw_socket`, give it a hosts line for the proxy and set
-   `DOCKER_HOST`. The exceptions are two proxies of their own, each with no
-   network, answering one reader over a Unix socket on a volume the two alone
-   mount: the admin dashboard's, `dashboard-socket-proxy`, which serves Homepage
-   the container list and one-shot stats and nothing else, and Dozzle's,
+   API, add it to `gw_socket`, name it beside Vector in `validate.sh`'s check of
+   who is there, give it a hosts line for the proxy and set `DOCKER_HOST`. The
+   exceptions are two proxies of their own, each with no network, answering one
+   reader over a Unix socket on a volume the two alone mount: the admin
+   dashboard's, `dashboard-socket-proxy`, which serves Homepage the container
+   list and one-shot stats and nothing else, and Dozzle's,
    `dozzle-socket-proxy`, which serves Dozzle the reads it makes and refuses
    every write (§5). `validate.sh` fails any other service that mounts the
    socket or a directory above it, or that takes a proxy's mounts, Homepage's or
    Dozzle's by `volumes_from`, which hands it the socket all the same, and any
    `volumes_from` on Homepage. It fails a proxy environment that turns on `POST`
-   or any endpoint Traefik and Vector do not call. `make smoke` sends the proxy
-   a `POST`, which must be refused.
+   or any endpoint Vector does not call, and anything else on `gw_socket`.
+   `make smoke` sends the proxy a `POST`, which must be refused.
 2. **Every Traefik HTTP router has exactly one chain.** No HTTP router may be
    defined without a `middlewares:` entry, and that entry is one `chain-*` from
    the file provider. See §4 for which. A route to a guest of the Proxmox host
    adds `wake` after it, last, and no other route carries it: the page a
    sleeping host's guest shows, which grants and refuses nothing
-   (docs/08-proxmox.md §14). A TCP router takes TCP middlewares,
-   which no chain is, and invariant 3 covers it. `validate.sh` enforces this for
-   both file-provider routers and the stacks' labels, read as Traefik reads
-   them. Labels come from the stacks' merged model, every profile and any
-   `compose.override.yaml` included, with keys in any case and the router
-   Traefik makes for an enabled container that names none. Files come from every
-   `.yaml`, `.yml` and `.toml` under the dynamic directory, subdirectories too,
-   a name defined twice failing because Traefik serves only the first.
+   (docs/08-proxmox.md §14). A TCP router takes TCP middlewares, which no chain
+   is, and invariant 3 covers it. `validate.sh` enforces this for every router
+   Traefik has, read as Traefik reads them, from every `.yaml`, `.yml` and
+   `.toml` under the dynamic directory, subdirectories too, a name defined twice
+   failing because Traefik serves only the first. A route comes from a file
+   alone, never from a label: an image carries labels of its own
+   (docs/decisions.md, Traefik's routes come from files alone).
 3. **No router answers the internet.** The router forwards WireGuard alone,
    and every route must refuse the internet by itself as well: each router's
    middlewares, chains expanded, carry `lan-only`, `home-only` or
@@ -242,14 +243,14 @@ directories.
 4. **`config/templates/` is rendered. `config/static/` is not.** `render.sh`
    holds the single list of substitutable variables, and every consumer (the
    `config-render` container, `dmz-setup.sh`, `bouncer-setup.sh`,
-   `failover-setup.sh`, `host-prep.sh` for the CrowdSec whitelist, `setup.sh`'s
-   firewall step, `uptime-kuma.sh`, `lan-inventory.sh` and `validate.sh`) goes
+   `failover-setup.sh`, `host-prep.sh` for the CrowdSec whitelist,
+   `uptime-kuma.sh`, `lan-inventory.sh` and `validate.sh`) goes
    through it. It derives two values itself, never set in `.env`: `VM_HOSTS` and
    `VM_CLIENT_IPS`, from the VMs whose addresses are set. A template part that
-   exists only with a variable sits in a block (§6, optional features). The
-   standby's directory carries a copy of `render.sh` whose `VARS` and
-   `is_secret` are its own, and `validate.sh` fails if anything else in it
-   differs. Adding a `${VAR}` to a template requires adding it to `VARS` in
+   exists only with a variable sits in a block (§6, optional features).
+   `scripts/render.sh` here and in the standby's directory is a link to
+   `tools/render-pi.sh`, so its `VARS` and `is_secret` name both hosts'
+   variables. Adding a `${VAR}` to a template requires adding it to `VARS` in
    `render.sh` *and* to the `config-render` environment if a container-side tree
    uses it. An unset variable fails the render rather than substituting empty.
    `validate.sh` proves both. Do not disable either check.
@@ -327,46 +328,49 @@ directories.
 14. **Every `chain-personal` application admits `personal` alone, and nothing
     else reaches the personal VM.** `chain-personal` is `chain-household`'s
     composition, middleware for middleware, so the bindings are all that keep
-    the household out of the couple's finances (§4). `validate.sh` fails
-    `chain-personal` composed otherwise or missing, and a `chain-personal` route
-    whose application admits anything but the group `personal` alone, an unbound
-    one included. It fails any router that forwards to `${VM_PERSONAL_HOST}` on
-    a chain other than `chain-personal` or `chain-admin`, which invariant 12
-    already holds to `gateway-admins`, but `opennutrition-integration` on
-    `chain-internal`, which it holds to openNutrition's pairing redeem and
-    summary, the two calls openGym's web app makes across origins with no
-    cookie, each taking openNutrition's own credential. For every OpenID client
-    that returns to a `chain-personal` route or to the personal VM, or admits
-    `personal` at all, it also fails an application bound to anything but
-    `personal` alone, a grant other than `authorization_code`, a redirect URI
-    matched by anything but `strict`, or one that no `chain-personal` router
-    takes. `personal` itself is declared in `access.yaml`, is never the
-    invitation's group and sits under no group. No group sits under it either: a
-    binding admits the members of the bound group's descendants too, so either
-    way round some group would pass the other's bindings. A parent can be set in
-    the UI, so `make smoke` names a parent `personal` has there and `personal`
-    among the ancestors of `gateway-admins` or of any group a household binding
-    or the invitation names.
-15. **Every VM is in every list of VMs.** `validate.sh`'s `vms` array
-    (`VM_MEDIA_HOST`, `VM_APPS_HOST`, `VM_PERSONAL_HOST`) feeds every check that
-    judges a VM (the address checks, the firewall walks, the recovery refusal,
-    the CGNAT and `admin-only` checks), so a VM missing from it is one whose
-    drops and refusals nothing proves while every check passes. `validate.sh`
-    fails unless that array is exactly the `VM_*_HOST` variables `.env.example`
-    defines and the VMs `dmz-setup.sh` insists are dotted quads before it loads
-    the drops that name them, and the VMs `render.sh` derives `VM_HOSTS` and
-    `VM_CLIENT_IPS` from. The other places a VM is named are proved by the
-    checks that read them: `render.sh`'s `VARS` and `config-render`'s
-    environment by the render, which fails a template variable missing from
-    either (invariant 4), and, from the array, `gateway.nft`'s drop of
-    `vm_hosts` from sshd and wg-easy's API by the walk of `input`, its accept of
-    Dozzle's bridge to their 7007 and 2375 by the walk of `forward`, and
-    `recovery-refused`'s `ClientIP` list by the access check's probe. A VM's
-    address may be empty, and is then in none of them (docs/08-proxmox.md §13).
-    Each VM whose address is set must also be a host on `LAN_SUBNET` at an
-    address of its own, since `gateway.nft`, `recovery-refused` and `lan-only`
-    meet it there alone, and the parity below finds a VM's monitors by its
-    address.
+    the household out of the couple's finances (§4), and `chain-personal-map` is
+    `chain-personal`'s with Dawarich's policy behind it. `validate.sh` fails
+    either composed otherwise or missing, and a route on either whose
+    application admits anything but the group `personal` alone, an unbound one
+    included. It fails any router that forwards to `${VM_PERSONAL_HOST}` on a
+    chain other than those two or `chain-admin`, which invariant 12 already
+    holds to `gateway-admins`, but three on `chain-internal`, each held to what
+    it is for. `opennutrition-integration` takes openNutrition's pairing redeem
+    and summary, the two calls openGym's web app makes across origins with no
+    cookie, each with openNutrition's own credential. `bills` takes the
+    calendar's one secret address. `dawarich-api` takes what a phone sends
+    Dawarich and reads back, by path and method, each request with that
+    account's key (docs/04-services.md, The one API that passes the sign-in).
+    For every OpenID client that returns to a route on either chain or to the
+    personal VM, or admits `personal` at all, it also fails an application bound
+    to anything but `personal` alone, a grant other than `authorization_code`, a
+    redirect URI matched by anything but `strict`, or one that no router on
+    either chain takes. `personal` itself is declared in `access.yaml`, is never
+    the invitation's group and sits under no group. No group sits under it
+    either: a binding admits the members of the bound group's descendants too,
+    so either way round some group would pass the other's bindings. A parent can
+    be set in the UI, so `make smoke` names a parent `personal` has there and
+    `personal` among the ancestors of `gateway-admins` or of any group a
+    household binding or the invitation names.
+15. **Every VM is in every list of VMs.** `validate.sh`'s `vms` array feeds
+    every check that judges a VM (the address checks, the firewall walks, the
+    recovery refusal, the CGNAT and `admin-only` checks), so a VM missing from
+    it is one whose drops and refusals nothing proves while every check passes.
+    `validate.sh` fails unless that array is exactly the `VM_*_HOST` variables
+    `.env.example` defines and the VMs `dmz-setup.sh` insists are dotted quads
+    before it loads the drops that name them, and the VMs `render.sh` derives
+    `VM_HOSTS` and `VM_CLIENT_IPS` from. The other places a VM is named are
+    proved by the checks that read them: `render.sh`'s `VARS` and
+    `config-render`'s environment by the render, which fails a template variable
+    missing from either (invariant 4), and, from the array, `gateway.nft`'s drop
+    of `vm_hosts` from sshd and wg-easy's API by the walk of `input`, its drop
+    of them into the DMZ and its accept of Dozzle's bridge to their 7007 and
+    2375 by the walk of `forward`, and `recovery-refused`'s `ClientIP` list by
+    the access check's probe. A VM's address may be empty, and is then in none
+    of them (docs/08-proxmox.md §13). Each VM whose address is set must also be
+    a host on `LAN_SUBNET` at an address of its own, since `gateway.nft`,
+    `recovery-refused` and `lan-only` meet it there alone, and the parity below
+    finds a VM's monitors by its address.
 16. **Each VM's routes, monitors, shared values and sign-ins agree with its own
     directory.** The sibling's side of the contract: every port it publishes is
     a short-syntax list item, `${VM_X_HOST}` or `${VM_X_HOST:?msg}` then
@@ -378,18 +382,19 @@ directories.
     profile, the monitor's. The monitor asks a port that service publishes, or
     the one whose network it shares, and the path its healthcheck asks on the
     container port that host port maps to, and so does Traefik's health check of
-    the route, where it has one. Every `https://<label>.${DOMAIN}` in a routed
-    service's environment, Authentik's apart, is a host its router serves.
-    `DOMAIN`, `PI_LAN_IP`, the VM's address and `ADMIN_SUBNET` hold the same
-    values in both `.env` files, and its `COMPOSE_PROFILES` equals the copy
-    here. For the apps and personal VMs, each OpenID client that returns to one
-    of its routes is the one the service there names by `<APP>_SSO_CLIENT_ID`
-    and `_SECRET`, with the client's ID and this `.env`'s secret, endpoints and
-    issuer under the client's own application, and a return address and scopes
-    the client allows. `validate.sh` compares all of it against `../media`,
-    `../apps` and `../personal`, or `MEDIA_REPO`, `APPS_REPO` and
-    `PERSONAL_REPO`. A checkout that is absent, or has no `.env`, is a note
-    saying what was not compared, never a pass.
+    the route, where it has one, in a block on the same profile. Every
+    `https://<label>.${DOMAIN}` in a routed service's environment, Authentik's
+    apart, is a host its router serves. `DOMAIN`, `PI_LAN_IP`, the VM's address
+    and `ADMIN_SUBNET` hold the same values in both `.env` files, and its
+    `COMPOSE_PROFILES` equals the copy here. But for Jellyfin's
+    and Audiobookshelf's, whose sign-ins a plugin and a script hold, each
+    OpenID client that returns to one of its routes is the one the service there
+    names by `<APP>_SSO_CLIENT_ID` and `_SECRET`, with the client's ID and this
+    `.env`'s secret, endpoints and issuer under the client's own application,
+    and a return address and scopes the client allows. `validate.sh` compares
+    all of it against `../media`, `../apps` and `../personal`, or `MEDIA_REPO`,
+    `APPS_REPO` and `PERSONAL_REPO`. A checkout that is absent, or has no
+    `.env`, is a note saying what was not compared, never a pass.
 
 ---
 
@@ -409,6 +414,7 @@ directories.
 | `chain-household` | headers, `lan-only`, compress, Authentik forward auth | the LAN and VPN, **and** a session, for the household's browser apps, each application unbound: Homarr, and the apps VM's utilities |
 | `chain-household-sameorigin` | `chain-household`'s, with `security-headers-sameorigin` for the headers | **IT-Tools only**: `chain-household`'s callers, with a page of its own allowed to frame it (see below) |
 | `chain-personal` | headers, `lan-only`, compress, Authentik forward auth | the LAN and VPN, **and** a session **in the group `personal`**: the personal VM's apps, the couple's alone (see below) |
+| `chain-personal-map` | `chain-personal`'s, and `dawarich-csp` | **Dawarich's pages only**: `chain-personal`'s callers, with a policy that lets a page ask the map's two servers and no other site (see below) |
 | `chain-proxmox-host` | headers, `lan-only`, `proxmox-only` | **one machine**, the Proxmox host's `PROXMOX_HOST`: its question before it sleeps (see below) |
 | `chain-personal-vm` | headers, `lan-only`, `personal-vm-only` | **one machine**, the personal VM's `VM_PERSONAL_HOST`: Ollama on the media VM, the model its Inbox Zero reads mail with (see below) |
 
@@ -423,14 +429,15 @@ flowchart LR
   R -->|"authentik,<br/>authentik-outpost"| CIDT
   R -->|"authentik-admin"| CIDA
   R -->|"jellyfin"| CINS
-  R -->|"dmz-web, seerr, security-txt,<br/>authentik-files, authentik-refused,<br/>homarr-refused, ghostfolio-refused,<br/>inbox-zero-refused, nametag-refused,<br/>opennutrition-refused,<br/>opennutrition-integration"| CINT
+  R -->|"dmz-web, seerr, ntfy, ntfy-token,<br/>security-txt, bills, aurral, aurral-subsonic,<br/>audiobookshelf, audiobookshelf-token,<br/>authentik-files, opennutrition-integration,<br/>dawarich-api, every other -refused router"| CINT
   R -->|"dashboard, adguard, adguard-theme,<br/>adguard-install-refused, wireguard,<br/>recovery-refused"| CREC
   R -->|"pve, dozzle, homepage,<br/>qbittorrent-refused, dispatcharr-refused,<br/>every other media route"| CADM
   R -->|"omada"| CADS
   R -->|"status"| CSTAT
   R -->|"homarr, searxng, bentopdf,<br/>cyberchef, privatebin,<br/>convertx, changedetection"| CHH
   R -->|"it-tools"| CHHS
-  R -->|"actual, ghostfolio, wallos, linkding,<br/>nametag, opengym, inbox-zero,<br/>opennutrition"| CPER
+  R -->|"actual, ghostfolio, wallos, linkding,<br/>nametag, opengym, inbox-zero,<br/>opennutrition, dawarich-key"| CPER
+  R -->|"dawarich"| CPERM
   R -->|"proxmox-quiet"| CPH
   R -->|"ollama"| CPVM
 
@@ -452,6 +459,7 @@ flowchart LR
     CHH["chain-household<br/>security-headers, lan-only, compress, authentik"]
     CHHS["chain-household-sameorigin<br/>the same, its frames SAMEORIGIN"]
     CPER["chain-personal<br/>security-headers, lan-only, compress, authentik.<br/>Each application admits personal alone"]
+    CPERM["chain-personal-map<br/>chain-personal's, and dawarich-csp"]
     CPH["chain-proxmox-host<br/>security-headers, lan-only, proxmox-only"]
     CPVM["chain-personal-vm<br/>security-headers, lan-only, personal-vm-only"]
   end
@@ -464,6 +472,7 @@ flowchart LR
   CHH --> LAN
   CHHS --> LAN
   CPER --> LAN
+  CPERM --> LAN
   CPH --> LAN
   CPVM --> LAN
   CREC --> HOME(["home-only = ${LAN_SUBNET}"])
@@ -543,6 +552,13 @@ judge.
   binding would look like Homarr's, unbound by design. `personal` is given by
   hand, never by invitation (docs/decisions.md, The couple's apps are on
   `chain-personal`).
+- **`chain-personal-map`** is Dawarich's pages' alone: `chain-personal`'s
+  middlewares and `dawarich-csp`, a `Content-Security-Policy` that names the
+  two sites the browser draws the map from and no other. `validate.sh` fails any
+  other difference, any other text in the policy, any router on it but
+  `dawarich` and Dawarich's pages on any other chain, but the one that shows a
+  key, `dawarich-key` on `chain-personal` (docs/decisions.md, Dawarich, and what
+  its pages may ask of others).
 - **`chain-proxmox-host`** and **`chain-personal-vm`** each admit one machine,
   not a person: `lan-only`'s range, then an `ipAllowList` of that machine's
   address alone, `PROXMOX_HOST` or `VM_PERSONAL_HOST`. A server asking cannot
@@ -583,7 +599,7 @@ judge.
 
 [docs/decisions.md](docs/decisions.md) holds each decision in force, one section
 each, so a reference to §5 reads there. Before changing a component, search that
-page for its name and read every section that names it. A change to behaviour a
+page's titles for its name or its route and read each section found. A change to behaviour a
 section describes updates that section in the same commit.
 
 ---
@@ -650,8 +666,10 @@ section describes updates that section in the same commit.
   variable, a guest's dashboard tile or monitors, sits between
   `# block requires: VAR…` (or `requires-any:`) and `# end block`, each mark
   alone on its line, and `render.sh` keeps it only while the variables are set.
-  A block that nests, is left open or names nothing fails the render. An
-  optional long-running service sits behind a Compose profile that `.env`'s
+  `# block profile: APPS_PROFILES paste` keeps what a guest's optional service
+  needs, its route's health check above all, only while that profile is on. A
+  block that nests, is left open or names nothing fails the render. An optional
+  long-running service sits behind a Compose profile that `.env`'s
   `COMPOSE_PROFILES` names together with its variables, `validate.sh` refusing
   one without the other, and the stack step stops and removes its unit when the
   profile is cleared.
@@ -683,7 +701,8 @@ application and binding in `config/static/authentik/blueprints/access.yaml`,
 with the provider in the outpost's list there. `make validate` fails until
 both exist, and `make reload` puts the second into Authentik. The binding
 follows the chain: `gateway-admins` alone on `chain-admin`, `personal` alone
-on `chain-personal`, none on `chain-authenticated` and `chain-household`.
+on `chain-personal` and `chain-personal-map`, none on `chain-authenticated` and
+`chain-household`.
 Authentik's configuration is changed in those files, never in its UI, where
 the next reload or smoke run reports it as drift.
 
@@ -772,8 +791,9 @@ absolute path:
 - `/etc/logrotate.d/gateway-traefik`.
 - `crowdsec-firewall-bouncer`.
 - `keepalived`, when failover is on, whose `/etc/keepalived/keepalived.conf`
-  and `dns-health.sh` are copies rendered and installed from the root, with an
-  `OOMScoreAdjust` drop-in. With failover off `failover-setup.sh` removes them.
+  and `dns-health.sh` are copies rendered and installed from the root, with a
+  drop-in that keeps it from the OOM killer and starts it again when it ends.
+  With failover off `failover-setup.sh` removes them.
 
 Moving the deployment means re-running the installers, not editing the units.
 The file `STANDBY_ADGUARD_CERT` names is outside the backup, which archives

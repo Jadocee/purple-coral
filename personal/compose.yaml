@@ -17,3 +17,5 @@ include:
     env_file: .env
   - path: stacks/nutrition.yaml
     env_file: .env
+  - path: stacks/places.yaml
+    env_file: .env

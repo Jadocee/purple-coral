@@ -14,7 +14,8 @@ source "${ROOT}/scripts/lib.sh"
 require_root
 load_env "${ROOT}/.env"
 
-LINES="${1:-20000}"
+# Not LINES, which bash sets to the terminal's rows.
+TAIL_LINES="${1:-20000}"
 CONTAINER=gw-squid
 
 pm container exists "${CONTAINER}" ||
@@ -30,30 +31,26 @@ trap 'rm -f "${log}" "${raw}" "${served}" "${refused}"' EXIT
 # where Pebble puts a timestamp and "[squid]" before every line: shifting each
 # field this report reads, so a busy proxy would report no requests at all. A
 # read that fails is said so, rather than reported as "nothing used the proxy".
-if ! pm exec "${CONTAINER}" tail -n "${LINES}" /var/log/squid/access-report.log > "${raw}" 2>&1; then
+if ! pm exec "${CONTAINER}" tail -n "${TAIL_LINES}" /var/log/squid/access-report.log > "${raw}" 2>&1; then
   echo "Could not read /var/log/squid/access-report.log inside ${CONTAINER}:" >&2
   sed 's/^/  /' "${raw}" >&2
   exit 1
 fi
 
 # Squid's native format: time elapsed client code/status bytes method url ...
-# No {3}: bookworm ships mawk 1.3.4.20200120, and mawk enabled interval
-# expressions only at 20200724 (its CHANGES). Before that {3} matches itself, so
-# this kept no line of a busy log and advised configuring clients that already
-# worked: observed with Ubuntu's build of the same 20200120 release.
-awk '$4 ~ /^[A-Z_]+\/[0-9][0-9][0-9]$/ && NF >= 7' "${raw}" > "${log}"
+awk '$4 ~ /^[A-Z_]+\/[0-9]{3}$/ && NF >= 7' "${raw}" > "${log}"
 
 total="$(wc -l < "${log}")"
 if [[ "${total}" -eq 0 ]]; then
-  cat <<'EMPTY'
+  cat <<EMPTY
 No requests in the retained log.
 
 Nothing has used the proxy, or the container was recently recreated. Squid is
 opt-in: point a client at it and check again.
 
   Debian/Ubuntu VMs   /etc/apt/apt.conf.d/01proxy:
-                      Acquire::http::Proxy "http://PI_LAN_IP:3128";
-  Shell               export http_proxy=http://PI_LAN_IP:3128
+                      Acquire::http::Proxy "http://${PI_LAN_IP}:3128";
+  Shell               export http_proxy=http://${PI_LAN_IP}:3128
 EMPTY
   exit 0
 fi

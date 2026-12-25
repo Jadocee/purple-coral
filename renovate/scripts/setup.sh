@@ -10,15 +10,19 @@
 #   ./scripts/setup.sh --only STEP     run one step
 #   ./scripts/setup.sh --dry-run       print what would run
 #   ./scripts/setup.sh --reload        apply a changed .env or checkout
+#
+# Exits 0 with every step done, 1 where a step stopped the run, 2 for an
+# option or a step it does not know, and 3 where it went on past the pull
+# step, which its last lines name with what tries it again
+# (../tools/setup-vm.sh).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "${ROOT}"
 # shellcheck source=scripts/lib.sh
 source "${ROOT}/scripts/lib.sh"
-# shellcheck source=../tools/progress.sh
-source "${ROOT}/../tools/progress.sh" ||
-  { echo "tools/ is not checked out beside this directory: git -C ${ROOT}/.. sparse-checkout add tools" >&2; exit 1; }
+# shellcheck source=../tools/setup-vm.sh
+source "${STACK_TOOLS}/setup-vm.sh"
 
 # No stack starts here: Renovate is a job, which the schedule step's timer
 # runs. Nothing is generated either: the one secret is a GitHub token, which
@@ -34,78 +38,19 @@ declare -A WHAT=(
   [schedule]="the weekly run and scan, the resources check and the smoke test's timers (root)"
 )
 RELOAD_STEPS=(packages validate host firewall pull schedule)
-
-mode=all from="" only="" dry=false
-while (( $# )); do
-  case "$1" in
-    --list) for s in "${STEPS[@]}"; do printf '  %-10s %s\n' "${s}" "${WHAT[${s}]}"; done; exit 0 ;;
-    --from) from="${2:?--from needs a step}"; shift ;;
-    --only) only="${2:?--only needs a step}"; shift ;;
-    --dry-run) dry=true ;;
-    --reload) mode=reload ;;
-    *) echo "unknown option: $1 (see --list)" >&2; exit 2 ;;
-  esac
-  shift
-done
-
-if [[ $EUID -eq 0 ]]; then
-  echo "Run this as the operator, not with sudo: .env must stay yours, and the" >&2
-  echo "steps that need root ask for it themselves." >&2
-  exit 1
-fi
-
-as_root() { sudo "$@"; }
+# Each timer's run pulls its image again where it is missing.
+LATE=(pull)
 
 # --- steps ------------------------------------------------------------------
 # First: every later step runs something this installs. A changed pin moves
 # at the next make reload (../tools/host-packages.txt).
-step_packages() {
-  local tool
-  tool="$(cd "${ROOT}/.." && pwd)/tools/host-packages.sh"
-  if [[ ! -x "${tool}" ]]; then
-    echo "tools/ is not checked out beside this directory: git -C ${ROOT}/.. sparse-checkout add tools" >&2
-    return 1
-  fi
-  as_root "${tool}" "${ROOT}"
-}
+step_packages() { as_root "${STACK_TOOLS}/host-packages.sh" "${ROOT}"; }
 
-step_preflight() {
-  local missing=()
-  for tool in podman newuidmap nft python3 curl sudo ip runuser loginctl; do
-    command -v "${tool}" >/dev/null || missing+=("${tool}")
-  done
-  if (( ${#missing[@]} )); then
-    echo "Missing: ${missing[*]}. The packages step installs them: ./scripts/setup.sh --only packages" >&2
-    return 1
-  fi
-  if [[ ! -f .env ]]; then
-    cp .env.example .env
-    chmod 600 .env
-    echo "Created .env from .env.example. Fill it in, then run this again." >&2
-    return 1
-  fi
-  chmod 600 .env
-  load_env .env
-  # A file that agrees with itself can still describe another network.
-  # Matched in the shell, not by ip into grep -q: under pipefail, grep leaving
-  # at its first match can cost ip a SIGPIPE, which would refuse a sound host.
-  if [[ "$(ip -4 -o addr show dev "${LAN_IF}" 2>/dev/null)" != *" ${VM_RENOVATE_HOST}/"* ]]; then
-    echo "${LAN_IF} does not hold ${VM_RENOVATE_HOST} on this host:" >&2
-    ip -4 -br addr >&2
-    echo "The firewall filters LAN_IF, and Proxmox's admits only VM_RENOVATE_HOST, so both must be this VM's." >&2
-    return 1
-  fi
-  echo "Preflight passed: $(podman --version), ${LAN_IF} holds ${VM_RENOVATE_HOST}."
-}
+step_preflight() { preflight podman newuidmap nft python3 curl sudo ip runuser loginctl; }
 
 step_validate() { ./scripts/validate.sh --install; }
 step_host() { as_root ./scripts/host-prep.sh; }
-step_firewall() {
-  if [[ "${mode}" == reload ]] && as_root ./scripts/firewall.sh --check; then
-    return 0
-  fi
-  as_root ./scripts/firewall.sh
-}
+step_firewall() { unless_in_force ./scripts/firewall.sh; }
 # Pulled here, into the account renovate's images, not at the first run, so
 # that a registry or a pin that cannot be had shows now rather than on a
 # Monday morning (../tools/podman.sh). Every image but the pins then goes:
@@ -129,36 +74,4 @@ step_pull() {
 step_schedule() { as_root ./scripts/schedule.sh; }
 
 # --- run --------------------------------------------------------------------
-if [[ "${mode}" == reload ]]; then
-  run=("${RELOAD_STEPS[@]}")
-else
-  run=("${STEPS[@]}")
-fi
-# Each name is looked for in a here-string, not piped from printf: grep -q
-# leaving at its first match can cost printf a SIGPIPE, and under pipefail a
-# step that exists would then read as unknown, now and then.
-steps="$(printf '%s\n' "${run[@]}")"
-if [[ -n "${only}" ]]; then
-  grep -qxF -- "${only}" <<<"${steps}" || { echo "No step '${only}' (see --list)." >&2; exit 2; }
-  run=("${only}")
-elif [[ -n "${from}" ]]; then
-  grep -qxF -- "${from}" <<<"${steps}" || { echo "No step '${from}' (see --list)." >&2; exit 2; }
-  while [[ "${run[0]}" != "${from}" ]]; do run=("${run[@]:1}"); done
-fi
-
-step_failed() {
-  progress_fail "stopped at ${s}"
-  echo "Step '${s}' failed. Fix it, then: ./scripts/setup.sh --from ${s}$([[ "${mode}" == reload ]] && echo ' --reload')" >&2
-}
-progress_start "${#run[@]}"
-for s in "${run[@]}"; do
-  progress_step "${s}" "${WHAT[${s}]}"
-  ${dry} && continue
-  # Called bare: as a condition, set -e would be off for the whole step, and
-  # a command failing part-way through it would pass unnoticed.
-  trap step_failed EXIT
-  "step_${s}"
-  trap - EXIT
-done
-progress_end "done"
-[[ -n "${only}" ]] || ${dry} || echo "Next: sudo make smoke proves the result, and its daily timer runs it from now on."
+setup_run "$@"

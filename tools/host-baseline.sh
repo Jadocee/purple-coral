@@ -30,9 +30,14 @@
 #     group sudo and mode 4750, under a dpkg-statoverride, which dpkg applies
 #     to the su each upgrade of util-linux unpacks (2026-12-12).
 #   - the kernel's settings in tools/kernel-hardening.conf, written to
-#     /etc/sysctl.d/60-selfhost-hardening.conf and applied at once by
-#     systemd-sysctl, which applies the file at every boot (2026-12-11).
-#     --check reads each one back, and notes a setting the kernel lacks.
+#     /etc/sysctl.d/zz-selfhost-hardening.conf and applied at once by
+#     systemd-sysctl, which applies the file at every boot, after every other
+#     by its name (2026-12-25). --check reads each one back, notes a setting
+#     the kernel lacks and fails one that another file has a boot set
+#     otherwise.
+#   - the journal, kept on the disk, where it outlives a crash and a reboot
+#     (2026-12-25). Raspberry Pi OS keeps it in memory. Each Pi's host step
+#     caps its size.
 #   - the SSH server, installed if it is not, with the policy below in place
 #     before its first start, and started.
 #   - the keys ADMIN_SSH_KEYS in <dir>/.env gives, public keys as a .pub file
@@ -61,17 +66,27 @@ mode="${2:-apply}"
 [[ "${mode}" == apply || "${mode}" == --check || "${mode}" == --keys ]] ||
   { echo "usage: tools/host-baseline.sh <dir> [--check | --keys]" >&2; exit 2; }
 [[ "${mode}" == --keys || $EUID -eq 0 ]] || { echo "Run as root: sshd -T and apt need it." >&2; exit 1; }
+# What applies this again. The standby has no reload: its setup does.
+again="make setup"
+! grep -q '^reload:' "${dir}/Makefile" 2>/dev/null || again="make reload"
 
 # The value .env gives a key, the last line's, as each host's load_env reads it.
 env_value() { sed -n "s/^$1=//p" "${dir}/.env" 2>/dev/null | tail -n1; }
 
 TOOLS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=tools/apt-lock.sh
+source "${TOOLS}/apt-lock.sh"
 DROPIN=/etc/ssh/sshd_config.d/00-selfhost.conf
 UUCONF=/etc/apt/apt.conf.d/52selfhost-unattended-upgrades
 STAMP=/var/lib/apt/periodic/upgrade-stamp
+LISTS_STAMP=/var/lib/apt/periodic/update-stamp
 SSHD=/usr/sbin/sshd
-KERNEL_CONF=/etc/sysctl.d/60-selfhost-hardening.conf
+KERNEL_CONF=/etc/sysctl.d/zz-selfhost-hardening.conf
+# Its name before 2026-12-25, which a boot read before Raspberry Pi OS's own
+# 98-rpi.conf.
+KERNEL_WAS=/etc/sysctl.d/60-selfhost-hardening.conf
 SYSCTL_APPLY=/usr/lib/systemd/systemd-sysctl
+JOURNAL_CONF=/etc/systemd/journald.conf.d/zz-selfhost.conf
 SU=/usr/bin/su
 # As dpkg-statoverride --list prints it.
 SU_OVERRIDE="root sudo 4750 ${SU}"
@@ -335,16 +350,17 @@ in_container() {
 # match among them, or "missing key" for one this kernel lacks.
 kernel_wanted() {
   local key value path found
+  local -a words
   while IFS='=' read -r key value; do
     key="${key//[[:space:]]/}"
     key="${key#-}"
     [[ -n "${key}" && "${key}" != \#* ]] || continue
-    value="${value//[[:space:]]/}"
+    read -r -a words <<<"${value}"
     found=0
     for path in /proc/sys/${key//.//}; do
       [[ -e "${path}" ]] || continue
       found=1
-      printf '%s %s\n' "${path}" "${value}"
+      printf '%s %s\n' "${path}" "${words[*]}"
     done
     (( found )) || printf 'missing %s\n' "${key}"
   done <"${TOOLS}/kernel-hardening.conf"
@@ -354,14 +370,69 @@ kernel_wanted() {
 # a line. A file the kernel will not let this read counts as differing.
 kernel_differs() {
   local path want have
+  local -a words
   while read -r path want; do
     [[ "${path}" != missing ]] || continue
-    read -r have <"${path}" 2>/dev/null || have=unreadable
-    have="${have//[[:space:]]/}"
+    read -r -a words <"${path}" 2>/dev/null || words=(unreadable)
+    have="${words[*]}"
     [[ "${have}" == "${want}" ]] && continue
     path="${path#/proc/sys/}"
     printf '%s %s, not %s\n' "${path//\//.}" "${have}" "${want}"
   done < <(kernel_wanted)
+}
+
+# Each setting of the estate's that a boot sets otherwise, as "name value in
+# file", one to a line. systemd-sysctl reads the files of every sysctl.d in the
+# order of their names and keeps the last value a setting is given, and a line
+# that names one in full holds over any pattern, wherever it stands. Such a
+# line with no value keeps the patterns off it.
+kernel_undone() {
+  local file="" line key path want got
+  local -a words
+  local -A named=() matched=()
+  while IFS= read -r line; do
+    case "${line}" in
+      "# /"*) file="${line#\# }"; continue ;;
+      *=*) read -r -a words <<<"${line#*=}" ;;
+      -*) words=("left as it is") ;;
+      *) continue ;;
+    esac
+    key="${line%%=*}"
+    key="${key//[[:space:]]/}"
+    key="${key#-}"
+    for path in /proc/sys/${key//.//}; do
+      if [[ "${key}" == *[*?[]* ]]; then
+        matched["${path}"]="${words[*]} in ${file}"
+      else
+        named["${path}"]="${words[*]} in ${file}"
+      fi
+    done
+  done < <("${SYSCTL_APPLY}" --cat-config --tldr 2>/dev/null)
+  while read -r path want; do
+    [[ "${path}" != missing ]] || continue
+    got="${named["${path}"]:-${matched["${path}"]:-set by no file}}"
+    [[ "${got% in /*}" == "${want}" ]] && continue
+    path="${path#/proc/sys/}"
+    printf '%s %s\n' "${path//\//.}" "${got}"
+  done < <(kernel_wanted)
+}
+
+# The first three lines of a list as one, and how many more there are.
+first_three() {
+  local n
+  n="$(wc -l <<<"$1")"
+  head -n 3 <<<"$1" | paste -sd'|' | sed 's/|/, then /g' | tr -d '\n'
+  (( n <= 3 )) || printf ', and %d more' "$((n - 3))"
+}
+
+# Whether journald writes the journal to the disk, by the file it has open. It
+# falls back to one in memory, under /run/log, where its settings say so or the
+# disk refuses it, and /var/log may be in memory itself.
+journal_kept() {
+  local pid file
+  pid="$(systemctl show -p MainPID --value systemd-journald.service 2>/dev/null)"
+  file="$(find "/proc/${pid:-0}/fd" -lname '*/system.journal' -printf '%l\n' 2>/dev/null | sort | head -n 1)"
+  [[ "${file}" == /var/log/journal/* && ! "$(findmnt -no SOURCE,FSTYPE -T "${file}")" =~ tmpfs|zram ]]
 }
 
 if [[ "${mode}" == --keys ]]; then
@@ -415,7 +486,7 @@ if [[ "${mode}" == --check ]]; then
     if [[ "$(systemctl is-enabled ssh.service 2>/dev/null)" == masked ]]; then
       note "ssh.service is masked, so SSH is off here by choice"
     elif ! ssh_on; then
-      bad "SSH is not running, so this host takes no login over the network: make reload starts it, and systemctl status ssh says why it stopped"
+      bad "SSH is not running, so this host takes no login over the network: ${again} starts it, and systemctl status ssh says why it stopped"
     fi
     # The first three, which make SSH keys alone, then the rest of the
     # policy, each setting as sshd -T reads it against what the drop-in sets.
@@ -433,7 +504,7 @@ if [[ "${mode}" == --check ]]; then
     if (( keys_alone )); then
       ok "SSH takes keys alone: no passwords, no keyboard-interactive logins and no root (sshd -T)"
       [[ -n "${account}" ]] ||
-        bad "nobody can log in over SSH: no account that can sudo holds a key the policy takes. Put yours (ML-DSA-44, Ed25519, ECDSA or RSA of ${RSA_MIN} bits or more) in ADMIN_SSH_KEYS in .env, then run make reload"
+        bad "nobody can log in over SSH: no account that can sudo holds a key the policy takes. Put yours (ML-DSA-44, Ed25519, ECDSA or RSA of ${RSA_MIN} bits or more) in ADMIN_SSH_KEYS in .env, then run ${again}"
     fi
     if [[ -z "${differ}" ]]; then
       keys="Ed25519"
@@ -441,7 +512,7 @@ if [[ "${mode}" == --check ]]; then
       rsa_offered && keys+=" and RSA of $(rsa_host_bits) bits"
       ok "SSH holds the estate's policy: post-quantum key exchange alone, AES-GCM, no compression, host keys ${keys}, logins for the groups sudo and ${SSH_GROUP}, local forwarding alone, three tries and each login's key logged (sshd -T)"
       pq_host_key ||
-        bad "OpenSSH here, $("${SSHD}" -V 2>&1 | sed -n '1s/,.*//p'), has no post-quantum host key, which 10.6 from Debian's backports brings: make packages installs it, then make reload"
+        bad "OpenSSH here, $("${SSHD}" -V 2>&1 | sed -n '1s/,.*//p'), has no post-quantum host key, which 10.6 from Debian's backports brings: make packages installs it, then ${again}"
     else
       # Five settings by name, as sshd -T has them, and the rest counted.
       found=""
@@ -457,13 +528,13 @@ if [[ "${mode}" == --check ]]; then
       (( count > 5 )) && found+=" and $((count - 5)) other settings"
       found="SSH takes ${found}, not the estate's policy"
       if [[ -z "${account}" ]] && (( ! keys_alone )); then
-        bad "${found}: no account that can sudo holds a key it takes, so the host step leaves passwords on. Put yours (ML-DSA-44, Ed25519, ECDSA or RSA of ${RSA_MIN} bits or more) in ADMIN_SSH_KEYS in .env, then run make reload"
+        bad "${found}: no account that can sudo holds a key it takes, so the host step leaves passwords on. Put yours (ML-DSA-44, Ed25519, ECDSA or RSA of ${RSA_MIN} bits or more) in ADMIN_SSH_KEYS in .env, then run ${again}"
       elif cmp -s <(policy) "${DROPIN}"; then
         bad "${found}: another line under /etc/ssh decides it, which grep -rniE '$(paste -sd'|' <<<"${differ}")' /etc/ssh finds"
       elif [[ -z "${account}" ]]; then
         bad "${found}: no account that can sudo holds a key it takes, so the host step has not written it"
       else
-        bad "${found}, which the host step has not written since it changed: make reload writes it"
+        bad "${found}, which the host step has not written since it changed: ${again} writes it"
       fi
     fi
     if [[ -n "${account}" ]] && grep -q '^allowgroups ' <<<"${effective}" && ! admitted "${account}"; then
@@ -481,8 +552,8 @@ if [[ "${mode}" == --check ]]; then
     eval "$(apt-config shell lists APT::Periodic::Update-Package-Lists runs APT::Periodic::Unattended-Upgrade)"
     if [[ "${lists:-0}" == 0 || "${runs:-0}" == 0 ]]; then
       bad "unattended-upgrades is installed and switched off (APT::Periodic::Unattended-Upgrade '${runs:-0}'). Make setup's host step switches it on"
-    elif [[ "$(systemctl is-enabled apt-daily-upgrade.timer 2>/dev/null)" != enabled ]]; then
-      bad "apt-daily-upgrade.timer, which runs unattended-upgrades, is not enabled: systemctl enable --now apt-daily.timer apt-daily-upgrade.timer"
+    elif [[ "$(systemctl is-enabled apt-daily.timer apt-daily-upgrade.timer 2>/dev/null | sort -u)" != enabled ]]; then
+      bad "apt-daily.timer or apt-daily-upgrade.timer, which fetch and install the updates, is not enabled: systemctl enable --now apt-daily.timer apt-daily-upgrade.timer"
     elif [[ ! -e "${STAMP}" ]]; then
       if [[ -e "${UUCONF}" && $(( $(date +%s) - $(stat -c %Y "${UUCONF}") )) -lt 172800 ]]; then
         note "unattended-upgrades has not finished a run yet, and was set up less than two days ago"
@@ -497,6 +568,11 @@ if [[ "${mode}" == --check ]]; then
         ok "unattended-upgrades last finished a run ${hours}h ago"
       else
         bad "unattended-upgrades last finished a run ${hours}h ago: security updates have stopped. journalctl -u apt-daily-upgrade.service says why"
+      fi
+      if [[ -e "${LISTS_STAMP}" ]]; then
+        hours=$(( ($(date +%s) - $(stat -c %Y "${LISTS_STAMP}")) / 3600 ))
+        (( hours < 50 )) ||
+          bad "apt last fetched every package list ${hours}h ago, so no newer update reaches this host: sudo apt-get update says which source fails"
       fi
     fi
   fi
@@ -526,38 +602,59 @@ if [[ "${mode}" == --check ]]; then
     count="all ${total} of the estate's settings"
     (( lacks == 0 )) || count="the estate's settings it has, $((total - lacks)) of ${total}"
     differ="$(kernel_differs)"
+    kept=""
     if ! cmp -s "${TOOLS}/kernel-hardening.conf" "${KERNEL_CONF}"; then
-      bad "${KERNEL_CONF} is not tools/kernel-hardening.conf, so a boot does not apply the estate's kernel settings: make reload writes it"
+      bad "${KERNEL_CONF} is not tools/kernel-hardening.conf, so a boot does not apply the estate's kernel settings: ${again} writes it"
+    else
+      undone="$(kernel_undone)"
+      if [[ -z "${undone}" ]]; then
+        kept=", and a boot keeps them"
+      else
+        bad "a boot sets the kernel otherwise than the estate: $(first_three "${undone}"). Take each line out of its file, as it holds over ${KERNEL_CONF}"
+      fi
     fi
     if [[ -z "${differ}" ]]; then
-      ok "the kernel holds ${count}: its addresses and log hidden, ptrace, BPF, perf, kexec and userfaultfd held to root, no keystroke pushed into a terminal, shared directories protected and no ICMP redirect taken or sent (tools/kernel-hardening.conf)"
+      ok "the kernel holds ${count}${kept}: its addresses and log hidden, errors alone on the console, ptrace, BPF, perf, kexec and userfaultfd held to root, no keystroke pushed into a terminal, shared directories protected and no ICMP redirect taken or sent (tools/kernel-hardening.conf)"
     else
-      n="$(wc -l <<<"${differ}")"
-      found="$(head -n 3 <<<"${differ}" | paste -sd'|' | sed 's/|/, then /g')"
-      (( n > 3 )) && found+=", and $((n - 3)) more"
-      bad "the kernel differs from the estate's settings: ${found}. make reload applies them, and sudo ${SYSCTL_APPLY} ${KERNEL_CONF} says what refuses one"
+      bad "the kernel differs from the estate's settings: $(first_three "${differ}"). ${again} applies them, and sudo ${SYSCTL_APPLY} ${KERNEL_CONF} says what refuses one"
     fi
     while read -r _ key; do
       note "this kernel has no ${key}, so it goes without that setting of tools/kernel-hardening.conf"
     done < <(grep '^missing ' <<<"${wanted}")
   fi
 
+  if in_container; then
+    note "this host is a container, so whether its journal outlives a boot is not read here"
+  elif journal_kept; then
+    ok "the journal is kept on the disk, so journalctl -b -1 reads the boot before, after a crash too"
+  else
+    bad "the journal is in memory alone, so a crash or a reboot loses it: ${again} keeps it on the disk. If it does not, systemd-analyze cat-config systemd/journald.conf, findmnt -T /var/log/journal and systemctl status systemd-journald say why"
+  fi
+
   "${TOOLS}/sudo-rs.sh" --check
   if su_held; then
     ok "su runs for the group sudo alone, and dpkg keeps it so through util-linux's upgrades (dpkg-statoverride)"
   else
-    bad "su is $(stat -c '%U %G %a' "${SU}" 2>/dev/null), not root sudo 4750 under a dpkg-statoverride, so an account outside sudo, a service's among them, can try another's password through it: make reload holds it to the group sudo"
+    bad "su is $(stat -c '%U %G %a' "${SU}" 2>/dev/null), not root sudo 4750 under a dpkg-statoverride, so an account outside sudo, a service's among them, can try another's password through it: ${again} holds it to the group sudo"
   fi
   exit 0
 fi
 
 # --- apply ---------------------------------------------------------------------
+# One package, from the lists apt holds or, where those lack it, from new ones.
+install_package() {
+  local get=(apt-get -y -q -o DPkg::Lock::Timeout=60)
+  export DEBIAN_FRONTEND=noninteractive
+  wait_for_apt || exit 1
+  "${get[@]}" install --no-install-recommends "$1" >/dev/null 2>&1 && return 0
+  wait_for_apt || exit 1
+  "${get[@]}" update >/dev/null && "${get[@]}" install --no-install-recommends "$1" >/dev/null && return 0
+  echo "apt-get could not install $1, as it says above." >&2
+  exit 1
+}
 if ! grep -q 'ok installed' < <(dpkg-query -W -f '${Status}' unattended-upgrades 2>/dev/null); then
   echo "Installing unattended-upgrades"
-  export DEBIAN_FRONTEND=noninteractive
-  apt-get install -y -q --no-install-recommends unattended-upgrades >/dev/null 2>&1 ||
-    { apt-get update -q >/dev/null && apt-get install -y -q --no-install-recommends unattended-upgrades >/dev/null; } ||
-    { echo "Could not install unattended-upgrades: apt-get install unattended-upgrades says why." >&2; exit 1; }
+  install_package unattended-upgrades
 fi
 
 # After the package's 50unattended-upgrades and the 20auto-upgrades its
@@ -571,6 +668,8 @@ tmp="$(mktemp "${UUCONF}.XXXXXX")"
   echo "// run of setup's host step: set HOST_REBOOT_TIME there, not here."
   echo 'APT::Periodic::Update-Package-Lists "1";'
   echo 'APT::Periodic::Unattended-Upgrade "1";'
+  echo "// A source that cannot be fetched fails the update, so its stamp stays old."
+  echo 'APT::Update::Error-Mode "any";'
   echo "Unattended-Upgrade::Automatic-Reboot \"${reboot}\";"
   [[ -z "${reboot_at}" ]] || echo "Unattended-Upgrade::Automatic-Reboot-Time \"${reboot_at}\";"
   echo "// Debian's backports, from which apt takes only what tools/host-packages.sh"
@@ -586,7 +685,13 @@ tmp="$(mktemp "${UUCONF}.XXXXXX")"
   echo '};'
 } >"${tmp}"
 chmod 0644 "${tmp}"
-mv -f "${tmp}" "${UUCONF}"
+if [[ "$(tail -n 1 "${tmp}")" == '};' ]]; then
+  mv -f "${tmp}" "${UUCONF}"
+else
+  rm -f "${tmp}"
+  echo "Could not write ${UUCONF}, so it stays as it was: df -h /etc says whether the disk is full." >&2
+  exit 1
+fi
 systemctl enable --now apt-daily.timer apt-daily-upgrade.timer >/dev/null 2>&1 ||
   echo "note: could not enable apt-daily-upgrade.timer, which runs unattended-upgrades" >&2
 if [[ -n "${reboot_at}" ]]; then
@@ -633,12 +738,35 @@ else
       exit 1
     fi
   fi
+  rm -f "${KERNEL_WAS}"
   [[ -x "${SYSCTL_APPLY}" ]] && "${SYSCTL_APPLY}" "${KERNEL_CONF}"
   refused="$(kernel_differs | wc -l)"
   if (( refused == 0 )); then
     echo "Kernel: the estate's settings in force (tools/kernel-hardening.conf)."
   else
     echo "note: the kernel holds ${refused} of the estate's settings otherwise. make smoke names them, and ${SYSCTL_APPLY} ${KERNEL_CONF} says why" >&2
+  fi
+fi
+
+# --- the journal ---------------------------------------------------------------
+# On the disk. journald takes the setting at a restart and goes on in memory
+# until it is told to move, which moves this boot's lines too. --flush tells it
+# so once a boot, and one still in memory after that, as when its file could
+# not be opened, moves at another restart alone.
+if ! in_container; then
+  if [[ "$(cat "${JOURNAL_CONF}" 2>/dev/null)" != $'[Journal]\nStorage=persistent' ]]; then
+    install -d -m 0755 "${JOURNAL_CONF%/*}"
+    printf '[Journal]\nStorage=persistent\n' >"${JOURNAL_CONF}"
+  fi
+  for _ in 1 2; do
+    journal_kept && break
+    systemctl restart systemd-journald
+    journalctl --flush
+  done
+  if journal_kept; then
+    echo "Journal: kept on the disk across a boot."
+  else
+    echo "WARNING: the journal is still in memory alone, and make smoke fails until it is on the disk: systemctl status systemd-journald may say why." >&2
   fi
 fi
 
@@ -650,13 +778,12 @@ ssh_on && was_on=1
 getent group "${SSH_GROUP}" >/dev/null || groupadd --system "${SSH_GROUP}"
 if [[ ! -x "${SSHD}" ]]; then
   install -d -m 0755 /etc/ssh/sshd_config.d
-  policy >"${DROPIN}"
-  chmod 0644 "${DROPIN}"
+  if ! { policy >"${DROPIN}" && chmod 0644 "${DROPIN}" && cmp -s "${DROPIN}" <(policy); }; then
+    echo "Could not write the SSH policy, so no SSH server is installed: df -h /etc says whether the disk is full." >&2
+    exit 1
+  fi
   echo "Installing the SSH server, which takes keys alone from its first start"
-  export DEBIAN_FRONTEND=noninteractive
-  apt-get install -y -q --no-install-recommends openssh-server >/dev/null 2>&1 ||
-    { apt-get update -q >/dev/null && apt-get install -y -q --no-install-recommends openssh-server >/dev/null; } ||
-    { echo "Could not install openssh-server: apt-get install openssh-server says why." >&2; exit 1; }
+  install_package openssh-server
 fi
 # Debian's package makes the host keys the configuration names, so on a host
 # that had no SSH server, the Ed25519 key alone. One missing is made here.
@@ -750,7 +877,7 @@ if [[ -z "${account}" ]] && (( was_on )); then
   echo "WARNING: no account that can sudo has an SSH key the policy takes, in a" >&2
   echo "         ~/.ssh/authorized_keys that only it can write. Put your public key in" >&2
   echo "         ADMIN_SSH_KEYS in .env, an ML-DSA-44, Ed25519, ECDSA or RSA key of ${RSA_MIN} bits or more," >&2
-  echo "         or ssh-copy-id it, then make reload. make smoke fails until then." >&2
+  echo "         or ssh-copy-id it, then ${again}. make smoke fails until then." >&2
   if [[ -e "${DROPIN}" ]]; then
     echo "         SSH's policy stays as it was rather than lock you out, as the new one refuses" >&2
     echo "         an RSA key under ${RSA_MIN} bits and any key in authorized_keys2." >&2
@@ -776,8 +903,13 @@ put_back() {
 }
 changed=0
 tmp="$(mktemp "${DROPIN}.XXXXXX")"
-policy >"${tmp}"
-chmod 0644 "${tmp}"
+# A full disk cuts what is written, and an empty policy is one sshd takes, with
+# passwords let in again.
+if ! { policy >"${tmp}" && chmod 0644 "${tmp}" && sync "${tmp}" && cmp -s "${tmp}" <(policy); }; then
+  rm -f "${tmp}" "${old}"
+  echo "Could not write the SSH policy, so it stays as it was: df -h /etc says whether the disk is full." >&2
+  exit 1
+fi
 if cmp -s "${tmp}" "${DROPIN}"; then
   rm -f "${tmp}"
 else
@@ -831,7 +963,7 @@ elif (( changed )); then
       echo "Put the earlier SSH policy back. The new one refuses a login for its key exchange," >&2
       echo "which needs OpenSSH 9.0 or later or PuTTY 0.78 or later, its key, which must be Ed25519," >&2
       echo "ECDSA or RSA of ${RSA_MIN} bits or more, or its account, which must be in sudo or ${SSH_GROUP}." >&2
-      echo "The server's log says which: journalctl -u ssh -n 30. Then make reload again." >&2
+      echo "The server's log says which: journalctl -u ssh -n 30. Then ${again} again." >&2
       exit 1
     fi
   fi
@@ -840,7 +972,7 @@ rm -f "${old}"
 
 if [[ -z "${account}" ]]; then
   echo "SSH takes keys alone, and no account that can sudo holds one yet: put yours in"
-  echo "ADMIN_SSH_KEYS in .env, then make reload. make smoke fails until then."
+  echo "ADMIN_SSH_KEYS in .env, then ${again}. make smoke fails until then."
 elif (( changed )); then
   echo "SSH: the estate's policy now. Keys alone, post-quantum key exchange alone, logins for the"
   echo "groups sudo and ${SSH_GROUP}, no root (${account} holds a key)."

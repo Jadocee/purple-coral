@@ -32,8 +32,9 @@ sudo for root when the caller is not.
 
 | Command | What it does |
 |---|---|
-| `make up` | brings the units up to date and starts the target. A unit that changed, or that started before a setting, a secret file it binds or a render it reads changed, restarts. Each is waited for until healthy, with a line every 30 seconds naming those still starting or not yet healthy, so that a first start's minutes of health checks never look like a hang. The wait fails, naming them, once a unit has restarted twice or none has come up for 10 minutes ([Running and restarting](#running-and-restarting)) |
-| `make down`, `make restart` | stops the target, or restarts every unit |
+| `make up` | brings the units up to date and starts the target. A unit that changed, or that started before a setting, a secret file it binds or a render it reads changed, restarts. Each is waited for until healthy, or until its container has run for 45 seconds where it has no health check, with a line every 30 seconds naming those still starting or not yet healthy, so that a first start's minutes of health checks never look like a hang. One that does not come up, or whose image cannot be had, is named and costs itself alone ([Running and restarting](#running-and-restarting)). On the media, apps and personal VMs it is setup's `stack` step, which first pulls or builds what is missing |
+| `make down`, `make restart` | stops every service and returns once each has stopped, or restarts every unit |
+| `../tools/stack.sh . check` | names each unit, environment file and running container that `make up` would change, and exits 1 where there is any. It changes nothing |
 | `make ps` | shows each unit's state and its container's, health included |
 | `make logs` | follows every container's log in the journal |
 | `../tools/stack.sh . logs <service>` | shows one service's log from every container its unit has run. The last 100 lines unless `-n`, `-f` or `--since` say otherwise |
@@ -61,11 +62,31 @@ Debian 13's Podman under systemd.
 - **`make up` queues its starts, and waits itself.** A unit whose start never
   turns healthy is retried for good, and each retry queues again the starts of
   the units ordered after it, so a `systemctl start` of the target would never
-  return. `make up` queues the starts with `--no-block`, says every 30 seconds
-  what it still waits for and fails, naming what is not up, once systemd has
-  restarted a unit twice or no unit has come up for 10 minutes
-  ([decisions.md](decisions.md), A stack's start is queued, and its wait has
-  limits).
+  return. `make up` queues the starts with `--no-block` and says every 30
+  seconds what it still waits for. A unit systemd has restarted twice, or five
+  times where it has no health check, is given up with those that wait for it,
+  and the rest are waited for until none has come up for 10 minutes. It then
+  names what is not up, with the last lines of what each has logged, its
+  secrets hidden, and fails ([decisions.md](decisions.md), A stack's start is
+  queued, and its wait has limits).
+- **An image that cannot be had keeps its service as it is.** `make up` pulls
+  what is missing before it changes a unit. A service in place whose new image
+  cannot be pulled or built goes on as it was, a new one is left out, and both
+  are named at the end. An app of the media VM's whose first account could not
+  be made is held the same way. So is a service of the personal VM's that would
+  move to another image, while no archive can be made before it does, since most
+  of them migrate their data as they start and none goes back
+  ([personal/docs/05-operations.md](../personal/docs/05-operations.md),
+  Updating). A second `make up` waits until the first has queued its starts
+  ([decisions.md](decisions.md), One service that cannot start costs itself
+  alone).
+- **`../tools/stack.sh . up <service>` takes that service alone**, with those it
+  waits for. Any other's change waits for the next `make up`.
+- **A health check that hangs would be the last.** Podman 5.4.2 reads a
+  check's `timeout:` once its command has ended, and starts no other until
+  then. So each ends by itself: the units give curl and wget the `timeout:`,
+  and any other program has a limit in the stack
+  ([decisions.md](decisions.md), A health check ends by itself).
 - **Dependencies.** A dependency the stacks mark `restart: true` restarts its
   dependents with it. Any other is wanted, not required, so one service's
   restart takes no other down. gluetun's members follow it, and
@@ -83,10 +104,12 @@ Debian 13's Podman under systemd.
   missing.
 - **A tmpfs starts empty**, as Docker's did. Podman would otherwise copy into
   it what the image holds at that path, with the image's owners.
-- **Logs go to the journal**, each line tagged with its container's name. The
-  Pi's journal is capped at 512 MB. A health check's run writes nothing there:
-  its result stays in the container's state, which `podman inspect` reads
-  ([decisions.md](decisions.md), Health checks write nothing to the journal).
+- **Logs go to the journal**, each line tagged with its container's name. Every
+  host keeps it on the disk, where `journalctl -b -1` reads the boot before
+  ([decisions.md](decisions.md), The journal is kept on the disk on every
+  host), and the Pi's is capped at 512 MB. A health check's run writes nothing
+  there: its result stays in the container's state, which `podman inspect`
+  reads (Health checks write nothing to the journal, in the same page).
 
 ### Networks
 
@@ -112,11 +135,10 @@ Debian 13's Podman under systemd.
   host's (`stack_route_metric` in [tools/podman.sh](../tools/podman.sh)).
 - **Every network has its gateway**, the subnet's first address, internal
   networks included. Without one, Podman's Docker API reports the gateway as
-  `<nil>`, which Traefik's and Dozzle's Docker client cannot parse: Traefik
-  then built no route from a label, and Dozzle stopped at start. An internal
-  network still gives its containers no default route. The Pi's firewall
-  drops what a container on an internal network sends to its bridge's address
-  for a published port (gateway/docs/decisions.md).
+  `<nil>`, which Dozzle's Docker client cannot parse, so Dozzle stopped at
+  start. An internal network still gives its containers no default route. The
+  Pi's firewall drops what a container on an internal network sends to its
+  bridge's address for a published port (gateway/docs/decisions.md).
 - **Ports below 1024 are open to any account** inside a container's own
   network namespace, as Docker set them. Podman leaves the limit at 1024.
   [tools/podman.sh](../tools/podman.sh) sets it in every host's Podman
@@ -132,6 +154,14 @@ Debian 13's Podman under systemd.
   Podman's defaults leave out `NET_RAW`, `MKNOD` and `AUDIT_WRITE`, which
   Docker's held, and `DAC_READ_SEARCH`, which opens files past a container's
   mounts.
+- **AppArmor.** Where the kernel has it on, as the media VM's has, root's Podman
+  runs each container under a profile of its own, `containers-default-` and a
+  version. Debian's profile for crun, which confines nothing, would come to
+  stand beside it, and a container's processes could then not signal one
+  another. The host step turns that profile off, and the health check fails a
+  container that runs under any label but Podman's own (docs/decisions.md,
+  Root's containers under Podman's AppArmor profile alone). Rootless Podman
+  gives a container no profile.
 - **The API the socket proxies read** is Podman's, from `podman.socket`, on the
   Pi and the media VM. It speaks Docker's. Unconfined, it would answer every
   read the proxies refuse, so each proxy's policy is what stands between a
@@ -151,7 +181,10 @@ Debian 13's Podman under systemd.
 - **NVIDIA's card** reaches Jellyfin through CDI. The toolkit's
   `nvidia-cdi-refresh` writes `/var/run/cdi/nvidia.yaml` at each boot and
   after each driver upgrade, and the unit, started after it, names the
-  device from it.
+  device from it. The spec's hooks write into each container's root, which
+  Debian 13's crun has made read-only by then where the service asks for it,
+  so such a service has a tmpfs wherever they write
+  (media/docs/decisions.md, Ollama's read-only root with the card).
 - **Podman's packages are Debian's**, at floors like the rest
   (`tools/host-packages.txt`). As root, `tools/host-packages.sh --check`,
   which `make smoke` runs, asks `podman info` whether the runtime, conmon,
@@ -163,6 +196,13 @@ Debian 13's Podman under systemd.
 - A service the stacks run as a numeric user runs under `keep-id`, so that
   user is the account outside the container. Any other service runs with root
   as the account, and every other ID in the account's subordinate ranges.
+- Rootless Podman cannot shift the owners of an image's files. So for each
+  user a service runs an image as, it copies all of them once, as the first
+  container starts, and the store holds the image twice. It flushes each file
+  and keeps the store locked meanwhile, which on a hard disk outlasts the 300
+  seconds a unit has to start. So `tools/stack.sh up` makes the copy before it
+  starts any unit, and `stack_run` before a one-off. Each says so
+  (`stack_copy` in `tools/podman.sh`).
 - The host's table holds the account's egress by its UID.
 - Each unit waits for `network-online.target`. Debian reaches it only when
   some unit asks, so the host step has the system ask at every boot.

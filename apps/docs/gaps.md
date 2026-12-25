@@ -22,7 +22,12 @@ test-only copies of their nginx configurations without `listen [::]:8080`,
 never committed. Their own configurations first run on the VM, which keeps
 IPv6 (section 3, item 14).
 
-### 17. Nothing has run on a Proxmox host
+### 17. The install has not finished on the VM
+
+On 2026-12-25 the gateway's `make setup` took the install on the VM, which
+it had made on the Proxmox host, through packages, preflight and env.
+Validate then stopped it for want of the Omada devices' addresses, which it
+now asks for only with the controller on.
 
 The whole install ran in a Debian 13 test host under systemd 257 (item 30).
 The health timer fired there on its own, and a failed drill reached
@@ -30,10 +35,10 @@ The health timer fired there on its own, and a failed drill reached
 (docs/records.md). `validate.sh` walks Proxmox's firewall file, whose
 renderer prints the media VM's file but for one comment. Still not run:
 
+- the steps from host on, on the VM
 - a calendar timer firing at its time
 - `nftables.service` loading the file at a boot
 - Proxmox's firewall file through pve-firewall's own parser and simulator
-- the VM on a Proxmox host
 
 ### 19. The off-box push has not run against B2
 
@@ -45,13 +50,6 @@ passed and each copy decrypted to its archive. A key that could delete
 failed the unit (docs/records.md). Not tried: B2 itself, and AWS, whose IAM
 SeaweedFS stands in for.
 
-### 25. `smoke.sh`'s IPv6 check has not run on a host with IPv6
-
-The test kernels had no IPv6, so only the branch for an interface with no
-IPv6 address ran. The script's side of the ping of `ff02::1`, and both its
-failures, ran against stand-ins for `ip` and `ping`. docs/01-proxmox.md,
-section 6, step 5, has an install see it fail once.
-
 ### 30. The stack has not run whole under Podman
 
 On 2026-11-28 the whole install ran in a Debian 13 test host on Podman,
@@ -62,10 +60,10 @@ healthy. Each published port answered the Pi and no other LAN host, a backup
 and its drill passed, and so did `make smoke` (docs/records.md). BentoPDF,
 IT-Tools and PrivateBin did not run there, since their nginx stops at start
 without IPv6 (item 8), and `smoke.sh`'s egress probes want the internet the
-test host lacked. On 2026-12-14 it ran whole again in a sandbox box, every
-image built in the account's store, the units healthy but those three, and a
-backup and its drill passing. `make setup` then `make smoke` on the VM is the
-proof.
+test host lacked. On 2026-12-25 it ran whole in a sandbox box as an install
+from the Pi does, on a disk as slow as the VM's, with its four services
+healthy and no FAIL in `make smoke`. `make setup` then `make smoke` on the VM
+is the proof.
 
 ### 32. The Omada controller has managed no device
 

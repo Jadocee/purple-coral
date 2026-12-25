@@ -7,9 +7,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   AHEAD_DAYS, LATE_DAYS, PAST_DAYS, amountText, bothBodies, calendar, counts, fold, notices, projected, shortfalls,
-  table, titled, unpaid,
+  skipsMonths, table, titled, unpaid,
 } from '../src/billbook.js';
-import { dateOf, dayOf } from '../src/rentbook.js';
+import { dateOf, dayOf } from '../src/day.js';
 
 const TODAY = '2026-03-10';
 const EVERYDAY = { id: 'acct-everyday', name: 'Everyday' };
@@ -40,6 +40,17 @@ test('the dates still to pay are the next, unless paid, and every one after it',
   assert.deepEqual(unpaid({ ...POWER, paid: true }), ['2026-04-11']);
   assert.deepEqual(unpaid(INSURANCE), []);
   assert.deepEqual(unpaid(INTERNET), ['2026-03-05']);
+});
+
+test('a schedule on a day some months lack is known by how it repeats', () => {
+  const every = (frequency, start, patterns) => ({ start, frequency, interval: 1, patterns, endMode: 'never' });
+  const on = (...values) => values.map((value) => ({ type: 'day', value }));
+  for (const date of [every('monthly', '2026-01-31', []), every('monthly', '2026-01-29'), every('yearly', '2028-02-29'),
+    every('monthly', '2026-01-15', on(15, 30))]) assert.equal(skipsMonths(date), true, JSON.stringify(date));
+  for (const date of [every('monthly', '2026-01-28', []), every('monthly', '2026-01-31', on(-1)), every('monthly', '2026-01-31', on(1)),
+    every('monthly', '2026-01-30', [{ type: 'FR', value: -1 }]), every('yearly', '2026-01-31'), every('weekly', '2026-01-31'), '2026-01-31', null]) {
+    assert.equal(skipsMonths(date), false, JSON.stringify(date));
+  }
 });
 
 test('an amount is one figure, or a range from the least to the most', () => {
@@ -85,6 +96,18 @@ test('an account is short on the first day it cannot cover what leaves it, and o
   assert.deepEqual(shortfalls([WATER], held([EVERYDAY, 11999]), TODAY, '2026-03-11'), [], 'past the last day looked at');
 });
 
+test('a transfer scheduled on the account that receives it leaves the one that pays short', () => {
+  const into = bill('s-into', 'Bills money', '2026-03-12', { account: SAVER, low: 40000, high: 40000, transfer: EVERYDAY.id });
+  const accounts = held([SAVER, 0], [EVERYDAY, 39900]);
+  const found = shortfalls([into], accounts, TODAY, '2026-03-12');
+  assert.deepEqual(found.map((s) => [s.id, s.day, s.left]), [[EVERYDAY.id, '2026-03-12', -100]]);
+  assert.deepEqual(found[0].due.map((s) => s.label), ['Bills money']);
+  const out = { ...into, account: EVERYDAY, low: -40000, high: -40000, transfer: SAVER.id };
+  assert.deepEqual(shortfalls([out], accounts, TODAY, '2026-03-12').map((s) => [s.id, s.left]), [[EVERYDAY.id, -100]], 'as from the other side');
+  const told = notices([into], accounts, { today: TODAY, remind: 2, amounts: true });
+  assert.deepEqual(told.map((n) => [n.key, n.title]), [['short:acct-everyday-20260312', 'Funds low for Bills money']], 'a transfer is no bill, and its account is told of');
+});
+
 test('an account a credit limit covers is never short', () => {
   const streaming = bill('s-stream', 'Streaming', '2026-03-11', { account: CARD, low: -1500, high: -1500 });
   assert.equal(shortfalls([streaming], held([CARD, 0]), TODAY, '2026-03-12').length, 1);
@@ -95,7 +118,7 @@ test('the notices: due, late and short, with and without amounts', () => {
   const accounts = held([EVERYDAY, 100000], [SAVER, 0]);
   const plain = notices(ALL, accounts, { today: TODAY, remind: 2, amounts: false });
   assert.deepEqual(plain.map((n) => n.key), [
-    'due:s-power-20260311', 'due:s-water-20260312', 'late:s-internet-20260305', 'short:acct-everyday-20260311',
+    'last:s-power-20260311', 'due:s-water-20260312', 'late:s-internet-20260305', 'short:acct-everyday-20260311',
   ]);
   const [power, water, late, short] = plain;
   assert.equal(power.title, 'Power due tomorrow');
@@ -131,10 +154,26 @@ test('no notice for money in, a transfer, the rent book, a bill paid or one not 
   assert.deepEqual(old, [], 'a bill long forgotten');
 });
 
+test('a bill is told of days ahead, the day before and on the day, and each once', () => {
+  // What scripts/notices.py sends, over the mornings from four days before
+  // Power's date to the day after it: each key it has not sent.
+  const told = (remind) => {
+    const sent = new Set();
+    return ['2026-03-07', '2026-03-08', '2026-03-09', TODAY, '2026-03-11', '2026-03-12'].map((today) => {
+      const fresh = notices([POWER], new Map(), { today, remind, amounts: false }).filter((n) => !sent.has(n.key));
+      for (const n of fresh) sent.add(n.key);
+      return fresh.map((n) => n.title).join();
+    });
+  };
+  assert.deepEqual(told(3), ['', 'Power due Wed 11 Mar', '', 'Power due tomorrow', 'Power due today', '']);
+  assert.deepEqual(told(1), ['', '', '', 'Power due tomorrow', 'Power due today', '']);
+  assert.deepEqual(told(0), ['', '', '', '', 'Power due today', '']);
+});
+
 test('a reminder of 0 days tells of today alone', () => {
   const today = bill('s-today', 'Rates', TODAY);
   const keys = notices([today, POWER], new Map(), { today: TODAY, remind: 0, amounts: false }).map((n) => n.key);
-  assert.deepEqual(keys, ['due:s-today-20260310']);
+  assert.deepEqual(keys, ['today:s-today-20260310']);
   const [n] = notices([today], new Map(), { today: TODAY, remind: 0, amounts: false });
   assert.equal(n.title, 'Rates due today');
   assert.equal(n.body, 'Rates is due today, Tue 10 Mar 2026.');
@@ -229,7 +268,7 @@ test('a line folds at 75 octets, never inside a character', () => {
 test('the counts name no bill, and --show lists the month ahead, the late and the short', () => {
   const accounts = held([EVERYDAY, 100000], [SAVER, 0]);
   assert.deepEqual(counts(ALL, accounts, { today: TODAY, remind: 2 }),
-    { bills: 7, due: 3, late: 1, short: 1, events: 9, last: '2026-03-12' });
+    { bills: 7, due: 3, late: 1, skips: 0, short: 1, events: 9, last: '2026-03-12' });
   const shown = table(ALL, accounts, { today: TODAY, remind: 2 });
   assert.match(shown, /^Bills due by Fri 10 Apr 2026:\n/);
   for (const label of ['Power', 'Water', 'Phone', 'Rent due']) assert.match(shown, new RegExp(`\\b${label}\\b`));
@@ -237,4 +276,7 @@ test('the counts name no bill, and --show lists the month ahead, the late and th
   assert.match(shown, /Past their date, with no payment linked:\n.*Internet.*, 5 days ago\n.*Gym.*, 2 days ago\n/);
   assert.match(shown, /May be short:\n {2}Everyday holds \$1,000\.00, and may be \$190\.00 short on Wed 11 Mar 2026$/);
   assert.equal(table([], new Map(), { today: TODAY, remind: 2 }), 'No bill is due by Fri 10 Apr 2026.');
+  const loan = bill('s-loan', 'Home loan', '2026-03-31', { skips: true });
+  assert.equal(counts([loan], new Map(), { today: TODAY, remind: 2 }).skips, 1);
+  assert.match(table([loan], new Map(), { today: TODAY, remind: 2 }), /\n\nOn a day some months lack, with no date in those:\n {2}Home loan$/);
 });

@@ -6,13 +6,17 @@
 # disk at 97% until Postgres failed on it, and a container held at its PID
 # limit stays up while it can start nothing. Each filesystem /etc/fstab
 # mounts at boot, mounted: one marked nofail, as the media VM's library is,
-# lets the host boot without its disk and says nothing. Then every file dpkg
+# lets the host boot without its disk and says nothing. Every process of root's
+# containers under Podman's AppArmor profile alone, where the kernel has
+# AppArmor on: under another beside it, a container's processes cannot signal
+# one another, which showed only as a database that hung. Then every file dpkg
 # installed under /usr, read against the checksum dpkg keeps for it once a
 # week, a few packages at each run (2026-12-12).
 #
 #   tools/host-health.sh <dir>            what <host>-health.timer runs
-#   tools/host-health.sh <dir> --check    the same, and the timer itself. Each
-#                                         smoke.sh reads it
+#   tools/host-health.sh <dir> --check    the same, the timer itself and what
+#                                         AppArmor refused root's containers in
+#                                         the last hour. Each smoke.sh reads it
 #
 # The timer runs it every five minutes, and a breach fails the unit, which
 # each alert.sh holds once, so a moment's spike pages nobody, then reports
@@ -71,6 +75,10 @@ breaches=()
 ok()   { printf 'OK    %s\n' "$1"; }
 bad()  { printf 'FAIL  %s\n' "$1"; breaches+=("$1"); }
 note() { printf 'note  %s\n' "$1"; }
+# Lines as a phrase: "a, b and c", or the first three and how many more.
+listed() {
+  awk '{ a[NR] = $0 } END { k = NR > 3 ? 3 : NR; s = a[1]; for (i = 2; i <= k; i++) s = s (i == k && NR <= 3 ? " and " : ", ") a[i]; if (NR > 3) s = s " and " NR - 3 " more"; print s }'
+}
 
 # Every local filesystem that holds files: the root, a backup partition, a
 # library, the Pi's /boot/firmware, which a kernel upgrade writes. Not the
@@ -101,7 +109,19 @@ while read -r mount options; do
   [[ "${mount}" == /* && ",${options}," != *,noauto,* ]] || continue
   mountpoint -q "${mount}" ||
     bad "${mount} is not mounted, though /etc/fstab mounts it at boot: its disk is missing or failed, and what is written there lands on the disk beneath"
+  [[ ",${options}," == *,ro,* || ",$(findmnt -nro OPTIONS --mountpoint "${mount}" 2>/dev/null)," != *,ro,* ]] ||
+    bad "${mount} is read-only, though /etc/fstab does not mount it so: the kernel met an error on its disk. sudo dmesg shows it"
 done < <(findmnt -s -n -l -o TARGET,OPTIONS 2>/dev/null)
+# The kernel stops an ext4 file system after an error it cannot put right, and
+# df goes on giving its size.
+for count in /sys/fs/ext4/*/errors_count; do
+  [[ -r "${count}" ]] || continue
+  errors="$(<"${count}")"
+  (( errors > 0 )) || continue
+  source="${count%/errors_count}"
+  source="/dev/${source##*/}"
+  bad "the file system on ${source}, $(findmnt -nro TARGET --source "${source}" 2>/dev/null | head -n 1), has met ${errors} error(s) since its last full check, and may refuse what is written to it. sudo dmesg shows them: copy off what can still be read, then check it unmounted with e2fsck -f"
+done
 
 total="$(awk '/^MemTotal:/ {print $2}' /proc/meminfo)"
 avail="$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo)"
@@ -139,8 +159,47 @@ if (( stacks )) && command -v podman >/dev/null; then
       fi
     done < <( (( ${#ids[@]} )) && pm stats --no-stream --format '{{.Name}}\t{{.PIDs}}' 2>/dev/null)
     (( near )) || ok "${seen_pids} containers' tasks within ${pids_pct}% of their PID limits"
+
+    # Every process of each container under the AppArmor profile Podman gave
+    # it and that alone, where the kernel has AppArmor on and the stacks are
+    # root's. Under two at once a container's processes cannot signal one
+    # another, so a database hangs and is killed at its stop.
+    if [[ "${STACK_ROOTLESS:-0}" != 1 && -r "${STACK_APPARMOR}" ]]; then
+      if ! mislabelled="$(stack_apparmor_wrong)"; then
+        note "Podman did not list its containers, so none's AppArmor label was read"
+      elif [[ -n "${mislabelled}" ]]; then
+        n="$(wc -l <<<"${mislabelled}")"
+        what="${n} containers run"
+        (( n == 1 )) && what="1 container runs"
+        remedy="make setup puts this right"
+        command -v apparmor_parser >/dev/null ||
+          remedy="Podman gives a container no profile without apparmor_parser, which is missing: sudo apt-get install apparmor, then make setup"
+        key="$(stack_apparmor_key)"
+        [[ -z "${key}" ]] || remedy="${key} sets apparmor_profile so that Podman gives none its profile: take that key out, then make setup"
+        byhand="$(cut -f 1 <<<"${mislabelled}" | grep -vxF -f <(stack_services) | listed)"
+        [[ -z "${byhand}" ]] || remedy+=". No unit of the stack runs ${byhand}, so sudo podman restart it after that"
+        bad "${what} under another AppArmor label than Podman's profile alone: $(sed -E 's/^([^\t]*)\t(.*)$/\1 (\2)/; s/ \([a-z]+\)\)$/)/' <<<"${mislabelled}" | listed). ${remedy}"
+      elif (( ${#ids[@]} )); then
+        ok "${#ids[@]} containers' processes each under Podman's AppArmor profile alone"
+      fi
+      # What it refused their processes in the last hour, by program, and when
+      # it last did, as a fault put right since shows too. Podman's profile
+      # refuses files and mounts without a line in the kernel's log, so a line
+      # is a signal, a trace or the like, and names a fault that otherwise
+      # shows as a hang.
+      if [[ "${mode}" == --check ]]; then
+        refused="$(journalctl -k -q -o short-unix --since -1h 2>/dev/null |
+          sed -nE 's/^([0-9]+)\..*apparmor="DENIED" operation="([^"]+)".* profile="containers-default-.* comm="?([^" ]+).*/\1 \3 (\2)/p')"
+        if [[ -n "${refused}" ]]; then
+          n="$(wc -l <<<"${refused}")"
+          when="once in the last hour, at"
+          (( n == 1 )) || when="${n} times in the last hour, the latest at"
+          note "AppArmor refused containers' processes ${when} $(date -d "@$(tail -n 1 <<<"${refused}" | cut -d ' ' -f 1)" +%H:%M): $(cut -d ' ' -f 2- <<<"${refused}" | sort | uniq -c | sort -rn | sed -E 's/^ *[0-9]+ //' | listed). sudo journalctl -k -g DENIED shows each"
+        fi
+      fi
+    fi
   else
-    note "Podman did not answer, so no container's tasks were read against its PID limit"
+    note "Podman did not answer, so no container's tasks were read against its PID limit, nor its AppArmor label"
   fi
 fi
 
@@ -189,7 +248,7 @@ fi
 # design.
 PKGS=/var/lib/selfhost-health/packages
 SWEEP_EVERY=$(( 7 * 86400 ))
-SWEEP_BUDGET=20
+SWEEP_BUDGET="${SWEEP_BUDGET:-20}"
 
 # Files a package's own maintainer script writes into as it installs, so that
 # dpkg's checksum, taken of the file as shipped, never matches. Each is passed
@@ -226,10 +285,6 @@ read_package() {
   else
     rm -f "${PKGS}/changed/$1"
   fi
-}
-# Lines as a phrase: "a, b and c", or the first three and how many more.
-listed() {
-  awk '{ a[NR] = $0 } END { k = NR > 3 ? 3 : NR; s = a[1]; for (i = 2; i <= k; i++) s = s (i == k && NR <= 3 ? " and " : ", ") a[i]; if (NR > 3) s = s " and " NR - 3 " more"; print s }'
 }
 
 if command -v dpkg >/dev/null; then

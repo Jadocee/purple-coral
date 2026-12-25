@@ -20,16 +20,17 @@
 import { randomUUID } from 'node:crypto';
 import * as log from './log.js';
 import { SHARED_GROUP, THEIRS_TAG } from './config.js';
-import { api, query, sync, writeTransactions } from './actual.js';
+import { accountNamed, api, query, sync, writeTransactions } from './actual.js';
 
 /**
- * Whether notes carry a tag, as rule G's hasTags matches one: in any case,
- * not part of a longer tag, anywhere in the notes.
+ * Whether notes carry a tag: in any case, not part of a longer tag, anywhere
+ * in the notes. Rule G's hasTags wants a space, a # or the end after it, so
+ * no rule splits a purchase tagged `#theirs.` or `(#theirs)`, and this does.
  * @param {string} notes already in lower case
  * @param {string} tag in lower case, with its #
  */
 export function hasTag(notes, tag) {
-  return new RegExp(`(?<!#)${tag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([\\s#]|$)`).test(notes);
+  return new RegExp(`(?<!#)${tag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}_-])`, 'u').test(notes);
 }
 
 /**
@@ -64,7 +65,7 @@ export async function splitLeftovers(p, iouId, { since, dryRun }) {
   const accounts = await api.getAccounts();
   const accountIds = [];
   for (const name of p.accounts) {
-    const real = accounts.find((x) => x.name === name);
+    const real = accountNamed(accounts, name);
     if (real) accountIds.push(real.id);
     else log.fail(`${where} has no account named ${name}, which HOUSEHOLD_${p.key}_ACCOUNTS lists: its purchases were not checked for a missing split (make household-check)`);
   }

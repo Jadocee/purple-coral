@@ -4,11 +4,14 @@
 # and tests/sandbox.sh build do. A key from that age-keygen is post-quantum,
 # an archive encrypted to its recipient opens again, and
 # tools/age_recipient.py takes the recipient and refuses every other kind.
-# Last, tools/host-packages.sh --check, in a Debian 13 container, reports age
-# missing, at another version and at its pin. Each case states what it
-# expects, and the run exits 1 if any does not hold. Run it when age's pin,
-# tools/go/Containerfile or the recipient check changes (the estate's
-# AGENTS.md, section 6).
+# tools/host-packages.sh --check, in a Debian 13 container, reports age on a
+# VM and age-keygen on the Pi missing, at another version and at their pin.
+# Without --check it goes on past an age-keygen that cannot be built, and past
+# no other. Last, tests/age-key.sh runs the Pi's make age-key on the two
+# commands built.
+# Each case states what it expects, and the run exits 1 if any does not hold.
+# Run it when age's pin, tools/go/Containerfile, how tools/host-packages.sh
+# builds or the recipient check changes (the estate's AGENTS.md, section 1).
 #
 #   tests/age.sh             needs Podman, and Debian's archive and Go's
 #                            module proxy
@@ -28,30 +31,16 @@ case "${1:-}" in
   *) echo "usage: $0 [--ca FILE]" >&2; exit 2 ;;
 esac
 
-ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+# shellcheck source=tests/lib.sh
+source "$(dirname "$0")/lib.sh"
 CONTAINERFILE="${ROOT}/tools/go/Containerfile"
 IMAGE="$(sed -n 's/^FROM \([^ ]*\) AS build$/\1/p' "${CONTAINERFILE}")"
 command -v podman >/dev/null || { echo "Podman is not installed here." >&2; exit 2; }
 [[ -n "${IMAGE}" ]] || { echo "${CONTAINERFILE} names no build stage." >&2; exit 2; }
 
-passed=0
-failed=0
-section() { printf '\n== %s\n' "$1"; }
-expect() {
-  local what="$1"
-  shift
-  if "$@"; then
-    passed=$((passed + 1)); printf 'PASS  %s\n' "${what}"
-  else
-    failed=$((failed + 1)); printf 'FAIL  %s\n' "${what}"
-    [[ -z "${out:-}" ]] || tail -n 15 <<<"${out}" | sed 's/^/      | /'
-  fi
-}
-has() { grep -qF -- "$2" <<<"$1"; }
-refused() {
-  out="$(python3 -I "${ROOT}/tools/age_recipient.py" "$1")" && return 1
-  has "${out}" "$2"
-}
+both_said() { has "${out}" "$1" && has "${out}" "$2"; }
+taken() { out="$(printf '%s\n' "$1" | python3 -I "${ROOT}/tools/age_recipient.py")"; }
+refused() { ! taken "$1" && has "${out}" "$2"; }
 
 work="$(mktemp -d)"
 iid="${work}/iid"
@@ -76,7 +65,7 @@ out="$(podman build --network host --layers=false --iidfile "${iid}" "${ca[@]}" 
 expect "tools/go/Containerfile built ${mod} at ${ver}" test -x "${work}/bin/age" -a -x "${work}/bin/age-keygen"
 echo "the build took $(( SECONDS - start )) seconds"
 out=""
-[[ -x "${work}/bin/age" ]] || { printf '\n%d passed, %d failed\n' "${passed}" "${failed}"; exit 1; }
+[[ -x "${work}/bin/age" ]] || finish
 expect "... nothing but the two commands in its result" test "$(find "${work}/bin" -mindepth 1 | wc -l)" = 2
 static() {
   python3 -I - "$1" <<'PY'
@@ -98,7 +87,7 @@ out="$("${work}/bin/age-keygen" -o "${work}/key.txt" 2>&1)"
 pq="$(sed -n 's/^Public key: //p' <<<"${out}")"
 expect "age-keygen makes a post-quantum key by default" test "${pq:0:7}" = age1pq1
 expect "... of 1959 characters, as tools/age_recipient.py holds it" test "${#pq}" = 1959
-expect "... which tools/age_recipient.py takes" python3 -I "${ROOT}/tools/age_recipient.py" "${pq}"
+expect "... which tools/age_recipient.py takes" taken "${pq}"
 head -c 65536 /dev/urandom >"${work}/archive"
 "${work}/bin/age" -r "${pq}" -o "${work}/archive.age" "${work}/archive"
 out="$(head -c 4096 "${work}/archive.age" | LC_ALL=C awk '/^--- /{exit} {print}')"
@@ -131,6 +120,9 @@ print(hrp + "1" + "".join(C[d] for d in data + [(pm >> 5 * (5 - i)) & 31 for i i
 PY
 )"
 expect "a plugin's recipient, by its name" refused "${plugin}" "is a plugin's recipient (age1yubikey)"
+expect "one with a carriage return after it, as Windows ends a line" refused "${pq}"$'\r' "a character is wrong or missing"
+out="$(python3 -I "${ROOT}/tools/age_recipient.py" "${pq}" 2>&1 </dev/null)"
+expect "an argument, which the process list would show" has "${out}" "the recipient on standard input"
 
 section "4. tools/host-packages.sh --check, in Debian 13"
 mkdir "${work}/host" "${work}/old"
@@ -138,17 +130,56 @@ mkdir "${work}/host" "${work}/old"
 printf '#!/bin/sh\necho v1.3.0\n' >"${work}/old/age"
 chmod 755 "${work}/old/age"
 check() {
-  podman run --rm --network none --user 65534:65534 -v "${ROOT}/tools:/tools:ro" -v "${work}/host:/x/media:ro" "$@" \
-    "${IMAGE}" bash /tools/host-packages.sh /x/media --check 2>&1 | grep -E '\bage\b'
+  local host="$1"
+  shift
+  podman run --rm --network none --user 65534:65534 -v "${ROOT}/tools:/tools:ro" -v "${work}/host:/x/${host}:ro" "$@" \
+    "${IMAGE}" bash /tools/host-packages.sh "/x/${host}" --check 2>&1 | grep -E '\bage\b'
 }
-out="$(check)"
+out="$(check media)"
 expect "age missing: FAIL, naming make packages and the module" \
   has "${out}" "FAIL  age is not in /usr/local/bin, and tools/host-packages.txt pins it at ${ver}: make packages builds it from ${mod}"
-out="$(check -v "${work}/old/age:/usr/local/bin/age:ro")"
+out="$(check media -v "${work}/old/age:/usr/local/bin/age:ro")"
 expect "age at another version: FAIL, naming both" \
   has "${out}" "FAIL  age is v1.3.0, and tools/host-packages.txt pins it at ${ver}: make packages builds it from ${mod}"
-out="$(check -v "${work}/bin/age:/usr/local/bin/age:ro")"
+out="$(check media -v "${work}/bin/age:/usr/local/bin/age:ro")"
 expect "the build in /usr/local/bin: OK, at its pin" has "${out}" "OK    age at its pin, ${ver}, built from ${mod}"
+expect "... and no age-keygen asked of a VM" lacks "${out}" age-keygen
+out="$(check gateway -v "${work}/bin/age:/usr/local/bin/age:ro")"
+expect "the Pi without age-keygen: FAIL, naming make packages" \
+  has "${out}" "FAIL  age-keygen is not in /usr/local/bin, and tools/host-packages.txt pins it at ${ver}: make packages builds it from ${mod}"
+out="$(check gateway -v "${work}/bin/age:/usr/local/bin/age:ro" -v "${work}/bin/age-keygen:/usr/local/bin/age-keygen:ro")"
+expect "... and with it: OK, at age's own pin" has "${out}" "OK    age-keygen at its pin, ${ver}, built from ${mod}"
 
-printf '\n%d passed, %d failed\n' "${passed}" "${failed}"
-(( failed == 0 ))
+section "5. a build that a registry refuses, in Debian 13"
+# The two go lines alone, so that nothing is asked of apt, and a podman that
+# answers as Docker Hub's limit is met.
+grep '^go ' "${ROOT}/tools/host-packages.txt" >"${work}/go.txt"
+printf '#!/bin/sh\n[ "$1" = build ] || exit 1\necho "toomanyrequests: planted" >&2\nexit 125\n' >"${work}/podman"
+printf '#!/bin/sh\n[ "$1" = build ] || exit 1\nkill -INT 0\nsleep 1\nexit 1\n' >"${work}/podman-stopped"
+chmod 755 "${work}/podman" "${work}/podman-stopped"
+packages() {
+  local stand="$1"
+  shift
+  out="$(podman run --rm --network none -v "${ROOT}/tools:/tools:ro" -v "${work}/go.txt:/tools/host-packages.txt:ro" \
+    -v "${work}/host:/x/gateway:ro" -v "${work}/${stand}:/usr/local/bin/podman:ro" "$@" \
+    "${IMAGE}" setsid -w bash /tools/host-packages.sh /x/gateway 2>&1)"
+  rc=$?
+}
+packages podman -v "${work}/bin/age:/usr/local/bin/age:ro"
+expect "with age at its pin, age-keygen alone is gone on without" test "${rc}" = 0
+expect "... and it says so, with the registry's words and what builds it" both_said \
+  "toomanyrequests: planted" "Going on without age-keygen, which make age-key alone needs. make packages builds it."
+expect "... and names nothing as moved" lacks "${out}" "Moved:"
+expect "... and counts age alone as built" has "${out}" ", 1 built from source at their pins"
+packages podman
+expect "with age missing too, it fails" test "${rc}" = 1
+expect "... having gone on without nothing" lacks "${out}" "Going on without"
+packages podman-stopped -v "${work}/bin/age:/usr/local/bin/age:ro"
+expect "Ctrl-C at that build ends the run with 130" test "${rc}" = 130
+expect "... and goes on with nothing" lacks "${out}" "Going on without"
+
+section "6. make age-key, on the two commands built"
+out=""
+expect "tests/age-key.sh passes" "${ROOT}/tests/age-key.sh" "${work}/bin"
+
+finish

@@ -3,8 +3,8 @@
 # route that carries forward auth, the embedded outpost that answers for them,
 # and the OpenID clients Jellyfin's SSO plugin, Homarr, qui, Aurral,
 # Audiobookshelf and the personal VM's Actual, Ghostfolio, Wallos, linkding,
-# Nametag, openGym and Inbox Zero sign in through. openNutrition there has
-# forward auth alone.
+# Nametag, openGym, Inbox Zero and Dawarich sign in through. openNutrition
+# there has forward auth alone.
 #
 # Every chain-admin router has an application here bound to gateway-admins,
 # and every chain-personal router one bound to personal. An application with
@@ -1188,6 +1188,53 @@ entries:
       identifiers: {target: !KeyOf app-nutrition, group: !KeyOf personal}
       attrs: {order: 0}
 
+    - model: authentik_providers_proxy.proxyprovider
+      id: provider-places
+      identifiers: {name: Dawarich forward auth}
+      attrs:
+        <<: *forward-auth
+        external_host: !Format [https://places.%s, !Context domain]
+    - model: authentik_core.application
+      id: app-places
+      identifiers: {slug: places}
+      attrs: {name: Dawarich forward auth, group: Personal, provider: !KeyOf provider-places, meta_hide: true}
+    - model: authentik_policies.policybinding
+      identifiers: {target: !KeyOf app-places, group: !KeyOf personal}
+      attrs: {order: 0}
+    # Dawarich asks for openid, email and profile with PKCE (S256) beside its
+    # secret, reads discovery at each sign-in and holds the issuer to the one
+    # the personal VM names, its last slash included. It finds an account by
+    # this provider and sub, never by address alone, and makes one at a first
+    # sign-in, so the binding to personal decides who has one
+    # (app/services/auth/find_or_create_oauth_user.rb at 1.26.1). A phone's
+    # key is Dawarich's own and not this client's: taking someone out of
+    # personal ends their sign-in and leaves their phone reporting
+    # (docs/04-services.md).
+    - model: authentik_providers_oauth2.oauth2provider
+      id: provider-dawarich
+      identifiers: {name: Dawarich}
+      attrs:
+        <<: *provider-flows
+        client_type: confidential
+        client_id: dawarich
+        client_secret: !Env DAWARICH_OIDC_CLIENT_SECRET
+        grant_types: [authorization_code]
+        redirect_uris:
+          - matching_mode: strict
+            url: !Format [https://places.%s/users/auth/openid_connect/callback, !Context domain]
+        signing_key: !Find [authentik_crypto.certificatekeypair, [name, authentik Self-signed Certificate]]
+        property_mappings:
+          - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-openid]]
+          - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-profile]]
+          - !KeyOf scope-personal-email
+    - model: authentik_core.application
+      id: app-dawarich
+      identifiers: {slug: dawarich}
+      attrs: {name: Dawarich, group: Personal, provider: !KeyOf provider-dawarich, meta_icon: fa://fa-map-marker-alt}
+    - model: authentik_policies.policybinding
+      identifiers: {target: !KeyOf app-dawarich, group: !KeyOf personal}
+      attrs: {order: 0}
+
   outpost:
     # authentik_host is where the outpost sends a browser to sign in. Empty,
     # the embedded one sends it to http://localhost. Both attributes are
@@ -1237,3 +1284,4 @@ entries:
           - !KeyOf provider-inbox
           - !KeyOf provider-circle
           - !KeyOf provider-nutrition
+          - !KeyOf provider-places

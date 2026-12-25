@@ -28,6 +28,11 @@ source "${ROOT}/scripts/lib.sh"
 # (../tools/unit-sandbox.conf), its directives alone.
 SANDBOX="$(sed '/^#/d;/^$/d' "$(cd "${ROOT}/.." && pwd)/tools/unit-sandbox.conf")"
 
+# What the blocks below write, enabled together at the end: each reload of
+# systemd's units, and each enable, has systemd read every unit on the host,
+# which one reload does for all of them.
+ENABLE=() RUN_NOW=()
+
 require_root
 load_env "${ROOT}/.env"
 
@@ -73,7 +78,7 @@ fi
 # Clearing the consecutive-failure counter belongs on success. For Type=oneshot
 # ExecStartPost only runs once ExecStart has succeeded, so this is the reset.
 # The .sent time goes with it, so the next outage alerts from its start.
-CLEARCOUNT="ExecStartPost=-/bin/rm -f /var/lib/gateway-alert/%n.failures /var/lib/gateway-alert/%n.sent"
+CLEARCOUNT="ExecStartPost=-/bin/rm -f /var/lib/gateway-alert/%n.failures /var/lib/gateway-alert/%n.sent /run/gateway-alert/%n.failures /run/gateway-alert/%n.sent"
 # The other half: a job that stops running fails nothing, so each also tells
 # its push monitor in Uptime Kuma that it succeeded, and silence past the
 # monitor's interval is the alert. The leading '-' keeps Kuma being down from
@@ -148,8 +153,7 @@ RandomizedDelaySec=1h
 WantedBy=timers.target
 TIMER
 
-systemctl daemon-reload
-systemctl enable --now gateway-log-prune.timer
+ENABLE+=(gateway-log-prune.timer)
 
 # The admin dashboard's Security group: CrowdSec's last day and its active
 # decisions, as the file Homepage serves from gw_dashboard_security
@@ -185,9 +189,8 @@ Persistent=false
 WantedBy=timers.target
 CSSUMMARYTIMER
 
-systemctl daemon-reload
-systemctl enable --now gateway-crowdsec-summary.timer
-systemctl start --no-block gateway-crowdsec-summary.service
+ENABLE+=(gateway-crowdsec-summary.timer)
+RUN_NOW+=(gateway-crowdsec-summary.service)
 
 # The admin dashboard's Hardware group: the Pi's temperature over the last day
 # and its firmware's account of throttling, as the file Homepage serves from
@@ -221,9 +224,8 @@ Persistent=false
 WantedBy=timers.target
 HWSUMMARYTIMER
 
-systemctl daemon-reload
-systemctl enable --now gateway-hardware-summary.timer
-systemctl start --no-block gateway-hardware-summary.service
+ENABLE+=(gateway-hardware-summary.timer)
+RUN_NOW+=(gateway-hardware-summary.service)
 
 # CrowdSec's own upkeep (scripts/crowdsec-setup.sh --hub): the hub's index and
 # every item installed moved to the hub's newest, and a reload when one moved,
@@ -264,8 +266,7 @@ RandomizedDelaySec=30m
 WantedBy=timers.target
 CSHUBTIMER
 
-systemctl daemon-reload
-systemctl enable --now gateway-crowdsec-hub.timer
+ENABLE+=(gateway-crowdsec-hub.timer)
 
 # The admin dashboard's Updates group: the pins with a release at least three
 # days old, from each checkout's own check-tags.sh, as the file Homepage serves
@@ -314,9 +315,8 @@ Persistent=true
 WantedBy=timers.target
 UPSUMMARYTIMER
 
-systemctl daemon-reload
-systemctl enable --now gateway-updates-summary.timer
-systemctl start --no-block gateway-updates-summary.service
+ENABLE+=(gateway-updates-summary.timer)
+RUN_NOW+=(gateway-updates-summary.service)
 
 # Nothing scheduled a backup, so the drill below had nothing to verify and
 # exited "No backup found" every Sunday. Nightly, an hour before the drill.
@@ -350,8 +350,7 @@ RandomizedDelaySec=15m
 WantedBy=timers.target
 BACKUPTIMER
 
-systemctl daemon-reload
-systemctl enable --now gateway-backup.timer
+ENABLE+=(gateway-backup.timer)
 
 # The drill is only worth having if it runs unattended. Weekly is enough to
 # catch a dump that stopped replaying without waiting for a real outage.
@@ -383,8 +382,7 @@ RandomizedDelaySec=30m
 WantedBy=timers.target
 DRILLTIMER
 
-systemctl daemon-reload
-systemctl enable --now gateway-restore-drill.timer
+ENABLE+=(gateway-restore-drill.timer)
 
 # Daily, because it is the only thing that can see a stale public DNS record
 # from inside the house (AGENTS.md §5): certificates keep renewing and
@@ -422,8 +420,7 @@ RandomizedDelaySec=20m
 WantedBy=timers.target
 SMOKETIMER
 
-systemctl daemon-reload
-systemctl enable --now gateway-smoke.timer
+ENABLE+=(gateway-smoke.timer)
 
 # Resources every five minutes, by the estate's tools/host-health.sh: each
 # filesystem's space and inodes, the memory available, the SoC's temperature
@@ -458,8 +455,7 @@ AccuracySec=30s
 WantedBy=timers.target
 HEALTHTIMER
 
-systemctl daemon-reload
-systemctl enable --now gateway-health.timer
+ENABLE+=(gateway-health.timer)
 
 # Recursion every five minutes, by a name no cache holds (scripts/recursion.sh):
 # Unbound serves what it has cached for an hour after recursion stops, so
@@ -493,8 +489,7 @@ AccuracySec=30s
 WantedBy=timers.target
 RECURSIONTIMER
 
-systemctl daemon-reload
-systemctl enable --now gateway-recursion.timer
+ENABLE+=(gateway-recursion.timer)
 
 # The off-box copy, guarded on both variables it needs. AGENTS.md §5: the local backup
 # survives a bad upgrade but not the SD card, and the drill verifies what is
@@ -510,7 +505,7 @@ systemctl enable --now gateway-recursion.timer
 if [[ -n "${BACKUP_OFFBOX_REMOTE:-}" && -n "${BACKUP_AGE_RECIPIENT:-}" ]]; then
   cat >/etc/systemd/system/gateway-backup-push.service <<PUSH
 [Unit]
-Description=Copy the newest gateway backup off the device, encrypted
+Description=Copy each new gateway backup off the device, encrypted
 Wants=network-online.target
 After=network-online.target gateway-backup.service
 StartLimitIntervalSec=3h
@@ -545,8 +540,7 @@ RandomizedDelaySec=20m
 WantedBy=timers.target
 PUSHTIMER
 
-  systemctl daemon-reload
-  systemctl enable --now gateway-backup-push.timer
+  ENABLE+=(gateway-backup-push.timer)
 
   # Read back on the 1st and the 15th by the estate's tools/offbox-verify.sh,
   # which reads every byte of the newest copy and checks it against the
@@ -584,8 +578,7 @@ RandomizedDelaySec=20m
 WantedBy=timers.target
 VERIFYTIMER
 
-  systemctl daemon-reload
-  systemctl enable --now gateway-offbox-verify.timer
+  ENABLE+=(gateway-offbox-verify.timer)
   # Not repeated when it is a connection string, which carries the credential.
   # The push refuses one, and so the unit will fail until it is named.
   offbox_to="${BACKUP_OFFBOX_REMOTE}"
@@ -599,11 +592,10 @@ else
   # nowhere in the configuration.
   systemctl disable --now gateway-backup-push.timer gateway-offbox-verify.timer >/dev/null 2>&1 || true
   rm -f /etc/systemd/system/gateway-backup-push.{service,timer} /etc/systemd/system/gateway-offbox-verify.{service,timer}
-  systemctl daemon-reload
   if [[ -n "${BACKUP_OFFBOX_REMOTE:-}" ]]; then
     OFFBOX="off-box copy NOT installed            BACKUP_OFFBOX_REMOTE is set but BACKUP_AGE_RECIPIENT is not"
   else
-    OFFBOX="off-box copy not configured           set BACKUP_OFFBOX_REMOTE and BACKUP_AGE_RECIPIENT (docs/01-install.md)"
+    OFFBOX="off-box copy not configured           set BACKUP_OFFBOX_REMOTE, with BACKUP_AGE_RECIPIENT (docs/01-install.md)"
   fi
 fi
 
@@ -650,15 +642,13 @@ Persistent=false
 WantedBy=timers.target
 SYNCTIMER
 
-  systemctl daemon-reload
-  systemctl enable --now gateway-standby-sync.timer
+  ENABLE+=(gateway-standby-sync.timer)
   STANDBY_SYNC="gateway-standby-sync.timer            every 15 minutes to ${STANDBY_LAN_IP}, verified"
 else
   # A timer left pushing with credentials the operator has since removed fails
   # every 15 minutes for a reason that is nowhere in the configuration.
   systemctl disable --now gateway-standby-sync.timer >/dev/null 2>&1 || true
   rm -f /etc/systemd/system/gateway-standby-sync.{service,timer}
-  systemctl daemon-reload
   if [[ -z "${STANDBY_LAN_IP:-}" ]]; then
     STANDBY_SYNC="standby sync not installed            failover is off (STANDBY_LAN_IP is empty), so there is no standby"
   elif [[ -n "${STANDBY_ADGUARD_USER:-}" || -n "${STANDBY_ADGUARD_PASSWORD:-}" ]]; then
@@ -708,15 +698,13 @@ Persistent=false
 WantedBy=timers.target
 HEARTBEATTIMER
 
-  systemctl daemon-reload
-  systemctl enable --now gateway-heartbeat.timer
+  ENABLE+=(gateway-heartbeat.timer)
   HEARTBEAT="gateway-heartbeat.timer               every 5 minutes to HEARTBEAT_URL: healthy, or what is wrong"
 else
   # A timer left pinging a check the operator has since deleted fails every
   # five minutes for a reason that is nowhere in the configuration.
   systemctl disable --now gateway-heartbeat.timer >/dev/null 2>&1 || true
   rm -f /etc/systemd/system/gateway-heartbeat.{service,timer}
-  systemctl daemon-reload
   HEARTBEAT="heartbeat not configured              set HEARTBEAT_URL: a Pi that is off, or offline, tells nobody (docs/01-install.md)"
 fi
 
@@ -755,13 +743,11 @@ WantedBy=paths.target
 WAKEPATH
 
   chmod 0644 /etc/systemd/system/gateway-wake.path
-  systemctl daemon-reload
-  systemctl enable --now gateway-wake.path
+  ENABLE+=(gateway-wake.path)
   WAKE="gateway-wake.path                     the Proxmox host's magic packet when a page asks a guest it holds"
 else
   systemctl disable --now gateway-wake.path >/dev/null 2>&1 || true
   rm -f /etc/systemd/system/gateway-wake.{service,path}
-  systemctl daemon-reload
   unset_vars=()
   [[ -n "${PROXMOX_HOST:-}" ]] || unset_vars+=(PROXMOX_HOST)
   [[ -n "${PROXMOX_MAC:-}" ]] || unset_vars+=(PROXMOX_MAC)
@@ -840,24 +826,12 @@ RandomizedDelaySec=30m
 WantedBy=timers.target
 GEOTIMER
 
-  systemctl daemon-reload
-  systemctl enable --now gateway-geo-restore.service
-  systemctl enable --now gateway-geo.timer
-  # Without geo.nft loaded there is no set to fill, and a first run would
-  # alert on the make dmz still to come rather than on anything broken.
-  if ! nft -t list set inet gateway geo_allow >/dev/null 2>&1; then
-    GEO="gateway-geo.timer                     weekly, for ${GEO_ALLOW}, from the first make dmz, which loads geo.nft"
-  elif systemctl start gateway-geo.service; then
-    GEO="gateway-geo.timer                     weekly, Mondays at 04:40, for ${GEO_ALLOW}, and restored after every ruleset load"
-  else
-    GEO="gateway-geo.timer                     its first run FAILED, so every country may reach WireGuard: journalctl -u gateway-geo"
-  fi
+  ENABLE+=(gateway-geo-restore.service gateway-geo.timer)
 else
   # A list left loading at every boot would keep refusing countries .env no
   # longer names, until make dmz removed the set it loads into.
   systemctl disable --now gateway-geo.timer gateway-geo-restore.service >/dev/null 2>&1 || true
   rm -f /etc/systemd/system/gateway-geo.{service,timer} /etc/systemd/system/gateway-geo-restore.service
-  systemctl daemon-reload
   GEO="geoblock not configured               GEO_ALLOW is empty: WireGuard's port takes a handshake from any country"
 fi
 
@@ -902,13 +876,11 @@ Persistent=false
 WantedBy=timers.target
 REBOOTTIMER
 
-  systemctl daemon-reload
-  systemctl enable --now gateway-reboot.timer
+  ENABLE+=(gateway-reboot.timer)
   REBOOT="gateway-reboot.timer                  weekly, ${WEEKLY_REBOOT}, once nothing holds it, DNS_VIP handed over first"
 else
   systemctl disable --now gateway-reboot.timer >/dev/null 2>&1 || true
   rm -f /etc/systemd/system/gateway-reboot.{service,timer}
-  systemctl daemon-reload
   REBOOT="weekly reboot off                     WEEKLY_REBOOT is empty"
 fi
 
@@ -941,6 +913,19 @@ else
 fi
 chmod 0644 /etc/systemd/system/gateway-*.service /etc/systemd/system/gateway-*.timer
 systemctl daemon-reload
+systemctl enable --now "${ENABLE[@]}"
+systemctl start --no-block "${RUN_NOW[@]}"
+if [[ -n "${GEO_ALLOW:-}" ]]; then
+  # Without geo.nft loaded there is no set to fill, and a first run would
+  # alert on the make dmz still to come rather than on anything broken.
+  if ! nft -t list set inet gateway geo_allow >/dev/null 2>&1; then
+    GEO="gateway-geo.timer                     weekly, for ${GEO_ALLOW}, from the first make dmz, which loads geo.nft"
+  elif systemctl start gateway-geo.service; then
+    GEO="gateway-geo.timer                     weekly, Mondays at 04:40, for ${GEO_ALLOW}, and restored after every ruleset load"
+  else
+    GEO="gateway-geo.timer                     its first run FAILED, so every country may reach WireGuard: journalctl -u gateway-geo"
+  fi
+fi
 
 if logrotate -d /etc/logrotate.d/gateway-traefik >/dev/null 2>&1; then
   echo "logrotate configuration parses."

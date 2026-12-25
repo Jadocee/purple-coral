@@ -123,24 +123,33 @@ fi
 # given, each argument as the stacks give it, a doubled $ one $. A rootless
 # account cannot read an operator's checkout, so its context is a copy of its
 # own, made and removed here.
+stage=""
+trap '[[ -z "${stage}" ]] || rm -rf -- "${stage}"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 build_image() {
-  local tag="$1" context="$2" dockerfile="$3" args="$4" stage="" rc=0 build_args=() kv pairs
+  local tag="$1" context="$2" dockerfile="$3" args="$4" rc=0 build_args=() kv pairs
+  why=""
   if [[ -n "${args}" ]]; then
     IFS=$'\t' read -r -a pairs <<<"${args}"
     for kv in "${pairs[@]}"; do build_args+=(--build-arg "${kv//\$\$/\$}"); done
   fi
   if [[ "${STACK_ROOTLESS:-0}" == 1 ]]; then
-    stage="$(mktemp -d)"
-    cp -R "${context}/." "${stage}/"
+    stage="$(mktemp -d)" || return 1
+    # Called as a condition, so nothing here ends it by itself.
+    cp -R "${context}/." "${stage}/" || { rm -rf -- "${stage}"; stage=""; return 1; }
     # By name: chown finds the login group a trailing colon asks for only
     # through a name, and refuses a bare UID's, "invalid spec" (observed).
-    chown -R "$(stack_account):" "${stage}"
-    chmod 0755 "${stage}"
+    { chown -R "$(stack_account):" "${stage}" && chmod 0755 "${stage}"; } || { rm -rf -- "${stage}"; stage=""; return 1; }
     dockerfile="${stage}/${dockerfile#"${context}/"}"
     context="${stage}"
   fi
-  pm build --quiet --platform "${platform}" --tag "${tag}" --file "${dockerfile}" "${build_args[@]}" "${context}" >/dev/null || rc=$?
+  # A base image's registry can take the request and then say nothing for good.
+  why="$(PM_LIMIT="${STACK_PULL_LIMIT}" pm build --quiet --platform "${platform}" --tag "${tag}" --file "${dockerfile}" "${build_args[@]}" "${context}" 2>&1 >/dev/null)" || rc=$?
+  (( rc != 124 )) || why+="nothing came of it in $(( STACK_PULL_LIMIT / 60 )) minutes"
+  [[ -z "${why}" ]] || printf '%s\n' "${why}" >&2
   [[ -z "${stage}" ]] || rm -rf "${stage:?}"
+  stage=""
   return "${rc}"
 }
 
@@ -150,7 +159,7 @@ if [[ "${mode}" == --push || "${mode}" == --build ]]; then
   status=0
   while IFS=$'\t' read -r name local ref context dockerfile args; do
     if [[ "${args}" == *fixture.test* ]]; then
-      echo "skip ${name}: its build arguments name the fixtures' domain. Set ESTATE_DOMAIN to $([[ "${mode}" == --push ]] && echo publish || echo build) it"
+      echo "skip ${name}: its build arguments name the fixtures' domain, so each host builds it with its own"
       continue
     fi
     if skopeo inspect --raw "docker://${ref}" >/dev/null 2>&1; then
@@ -171,22 +180,53 @@ user="$(env_value GHCR_USER)"
 token="$(env_value GHCR_TOKEN)"
 logged_in=0
 if [[ -n "${user}" && -n "${token}" ]] &&
-  pm login "${registry%%/*}" -u "${user}" --password-stdin <<<"${token}" >/dev/null 2>&1; then
+  PM_LIMIT=120 pm login "${registry%%/*}" -u "${user}" --password-stdin <<<"${token}" >/dev/null 2>&1; then
   logged_in=1
 else
   [[ -z "${user}" || -z "${token}" ]] ||
     echo "note: could not log in to ${registry%%/*} as ${user}, so each image is pulled without a token" >&2
-  pm logout "${registry%%/*}" >/dev/null 2>&1 || true
+  # Without a login to forget, Podman asks the registry (observed, 5.4.2).
+  PM_LIMIT=120 pm logout "${registry%%/*}" >/dev/null 2>&1 || true
 fi
+
+# A build is tried again after 10 seconds, then after 30. Some take up to 41
+# files from npm and GitHub, one by one, and Podman asks again after a lost
+# connection, never after a 429 or a 503 (observed, buildah 1.39.4).
+build_again() {
+  local wait
+  for wait in 10 30; do
+    build_image "$@" && return 0
+    # A base image's registry that refuses for its limit, which lifts in
+    # hours, or does not answer.
+    ! stack_unanswered "${why}" || return 1
+    echo "The build failed, as above. It is tried again in ${wait} seconds." >&2
+    sleep "${wait}"
+  done
+  build_image "$@"
+}
+
+# The pull of one image made here. After a refusal for its limit, or none at
+# all, the registry is asked for no other.
+unanswered=""
+pull_made() {
+  why="${unanswered}"
+  [[ -z "${why}" ]] || return 1
+  why="$(PM_LIMIT="${STACK_PULL_LIMIT}" pm pull -q "$1" 2>&1 >/dev/null)" && return 0
+  (( $? != 124 )) || why="nothing came of it in $(( STACK_PULL_LIMIT / 60 )) minutes"
+  ! stack_unanswered "${why}" || unanswered="${why}"
+  return 1
+}
 
 # Podman's words for the refusal: manifest unknown where the package has no
 # such tag, and a 401 or 403 for its token where the package is one this
-# login, or no login, may not read (observed).
+# login, or no login, may not read (observed). An image that cannot be built
+# keeps none of the others from being made.
+status=0
 while IFS=$'\t' read -r name local ref context dockerfile args; do
   if pm image exists "${ref}"; then
     pm tag "${ref}" "${local}"
     echo "${name}: ${local} is ${ref}, already here"
-  elif why="$(pm pull -q "${ref}" 2>&1 >/dev/null)"; then
+  elif pull_made "${ref}"; then
     pm tag "${ref}" "${local}"
     echo "${name}: ${local} pulled as ${ref}"
   else
@@ -197,8 +237,13 @@ while IFS=$'\t' read -r name local ref context dockerfile args; do
         else why="the registry refused it without a token, as it does a private package and one never published"; fi ;;
       *) why="the registry did not answer (${why##*: })" ;;
     esac
-    echo "${name}: building ${local} here, ${why}"
-    build_image "${local}" "${context}" "${dockerfile}" "${args}"
-    pm tag "localhost/${local}" "${ref}"
+    echo "${name}: building ${local} here, ${why}. That takes some minutes, and nothing is said until it ends"
+    if build_again "${local}" "${context}" "${dockerfile}" "${args}"; then
+      pm tag "localhost/${local}" "${ref}"
+    else
+      echo "${name}: ${local} could not be built. make build tries it again" >&2
+      status=1
+    fi
   fi
 done <<<"${plan}"
+exit "${status}"

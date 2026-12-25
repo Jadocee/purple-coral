@@ -82,7 +82,7 @@ services:
     # nowhere the gateway's validate.sh can read the path its monitor must
     # ask. This says it, and fails the same way unless the answer is UP.
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5006/health').then(r => r.json()).then(j => process.exit(j.status === 'UP' ? 0 : 1), () => process.exit(1))"]
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5006/health', { signal: AbortSignal.timeout(8000) }).then(r => r.json()).then(j => process.exit(j.status === 'UP' ? 0 : 1), () => process.exit(1))"]
       interval: 120s
       start_interval: 5s
       timeout: 10s
@@ -230,7 +230,7 @@ services:
     networks:
       - ingress
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/health').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/health', { signal: AbortSignal.timeout(8000) }).then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
       interval: 120s
       start_interval: 5s
       timeout: 10s
