@@ -83,6 +83,7 @@ Type=oneshot
 TimeoutStartSec=${timeout}
 WorkingDirectory=${ROOT}
 ExecStart=${exec}
+ExecStartPost=-/bin/rm -f /var/lib/media-alert/%n.failures /var/lib/media-alert/%n.sent
 UNIT
 }
 

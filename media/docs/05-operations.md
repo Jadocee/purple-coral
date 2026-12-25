@@ -335,8 +335,8 @@ ends only once each unit of the stacks has started or failed to:
 
 With the stacks stopped, by `make down` say, none of them waits: each runs
 at its time, and the smoke test fails naming what is down. Each runs again
-at its next timer, so heal reports again every twenty minutes while the
-stacks hang in their start.
+at its next timer, so heal reports again every hour while the stacks hang in
+their start.
 
 ## When something is wrong
 
