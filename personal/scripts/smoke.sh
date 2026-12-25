@@ -15,9 +15,6 @@
 # authentication bound to the personal group, which the gateway's make
 # validate holds to its blueprint.
 set -uo pipefail
-# Bash goes on from a child that takes Ctrl-C and exits by itself, as podman
-# exec does, and would read it as a failed check.
-trap 'exit 130' INT
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 # shellcheck source=scripts/lib.sh
@@ -27,16 +24,10 @@ require_root
 load_env "${ROOT}/.env"
 cd "${ROOT}" || exit 1
 
-fail=0
-pass() { printf 'OK    %s\n' "$1"; }
-bad()  { printf 'FAIL  %s\n' "$1"; fail=1; }
-note() { printf 'note  %s\n' "$1"; }
+# shellcheck source=../tools/smoke-lib.sh
+source "${STACK_TOOLS}/smoke-lib.sh"
 
 PROBE=docker.io/library/alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
-# Cloudflare's trace echoes the caller's address as "ip=...". Reached by
-# address, so no resolver is involved in the answer. Overridable only to test
-# this script against a stand-in internet.
-TRACE="${SMOKE_TRACE_URL:-https://1.1.1.1/cdn-cgi/trace}"
 trace_host="${TRACE#*://}"
 trace_host="${trace_host%%/*}"
 case "${trace_host}" in
@@ -47,21 +38,21 @@ probe_out() { pm run --rm --cap-drop ALL --network "$1" "${PROBE}" sh -c "$2" 2>
 # Runs every LABEL=COMMAND at once in one probe container on NET and prints
 # "LABEL STATUS" for each as it ends. The status is read inside the
 # container, so a probe that never started (a missing network, say) prints
-# nothing, which no caller reads as a block. Labels hold no space.
+# nothing, which no caller reads as a block. Labels hold no space. "self" is
+# the probe's connection to a listener of its own, on its loopback: busybox's
+# nc answers an option it does not know with its usage and status 1, as it
+# answers a refused connection, so a refusal counts only from a probe whose nc
+# was seen to connect.
 #   probe_each NET LABEL=COMMAND...
 probe_each() {
-  local net="$1" script="" pair
+  local net="$1" script='nc -l -p 18099 >/dev/null 2>&1 & own=$!; sleep 1; pids=""; ' pair
   shift
-  for pair in "$@"; do
-    script+="( ${pair#*=} >/dev/null 2>&1; echo \"${pair%%=*} \$?\" ) & "
+  for pair in "self=nc -z -w 5 127.0.0.1 18099" "$@"; do
+    script+="( ${pair#*=} >/dev/null 2>&1; echo \"${pair%%=*} \$?\" ) & pids=\"\${pids} \$!\"; "
   done
-  pm run --rm --cap-drop ALL --network "${net}" "${PROBE}" sh -c "${script}wait" 2>/dev/null
+  pm run --rm --cap-drop ALL --network "${net}" "${PROBE}" sh -c "${script}wait \${pids}; kill \${own}" 2>/dev/null
 }
-trace_ip() { sed -n 's/^ip=//p'; }
-# 0 when this VM opens ADDRESS:PORT, 1 when it is refused, 124 when nothing
-# answers within six seconds.
-host_connect() { timeout 6 bash -c 'exec 3<>"/dev/tcp/$1/$2"' _ "$1" "$2" 2>/dev/null; echo $?; }
-# The same, from inside the account's network namespace, where the stack's
+# host_connect from inside the account's network namespace, where the stack's
 # bridges are, so a container's own address answers there as it would not on
 # the VM.
 netns_connect() {
@@ -99,25 +90,7 @@ if (( ${#services[@]} == 0 )); then
   exit 1
 fi
 for svc in "${services[@]}"; do
-  state="$(pm inspect -f '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "personal-${svc}" 2>/dev/null)"
-  # systemd restarts a unit whose container exits (Restart=always), each time
-  # a container of its own, so a crash loop slow enough reads as running, and
-  # mostly as healthy. NRestarts counts systemd's own restarts. Any other
-  # start, by hand, by make up or at boot, sets it back to 0.
-  restarts="$(pm_ctl show -p NRestarts --value "personal-${svc}.service" 2>/dev/null)"
-  started="$(pm inspect -f '{{.State.StartedAt.Unix}}' "personal-${svc}" 2>/dev/null)"
-  if [[ "${state}" == running* ]] && (( ${restarts:-0} > 0 )) && [[ "${started}" =~ ^[0-9]+$ ]] \
-     && (( $(date +%s) - started < 300 )); then
-    bad "personal-${svc} exited and was restarted within five minutes (restart count ${restarts}): ../tools/stack.sh . logs ${svc}"
-    continue
-  fi
-  case "${state}" in
-    "running healthy") pass "personal-${svc} is running and healthy" ;;
-    "running none") pass "personal-${svc} is running (no healthcheck)" ;;
-    "running starting") bad "personal-${svc} is running but not yet healthy: run this again once it has settled" ;;
-    "") bad "personal-${svc} does not exist: make up" ;;
-    *) bad "personal-${svc} is ${state}" ;;
-  esac
+  container_up "personal-${svc}" "${svc}" unchecked
 done
 
 # --- egress, network by network ---------------------------------------------
@@ -285,6 +258,9 @@ else
     done < <(probe_each "${net}" "${checks[@]}")
     if (( ${#answers[@]} == 0 )); then
       bad "no probe ran on ${net}, so nothing about what it reaches is verified: podman network inspect ${net}, as the account"
+      continue
+    elif [[ "${answers[self]:-}" != 0 ]]; then
+      bad "a probe on ${net} could not open a connection to itself (status '${answers[self]:-none}'), so no refusal on ${net} is verified"
       continue
     fi
 
@@ -1002,136 +978,19 @@ except (ValueError, KeyError):
   fi
 fi
 
-# --- Proxmox's firewall around the VM -----------------------------------------
-# Nothing on this VM filters what the host itself sends, and the Pi answers
-# every LAN host on 80, so the Pi's 80 is refused this VM by Proxmox alone:
-# it must time out, while the Pi's 443, which the same file grants, answers.
-# The file also passes no IPv6 and no DHCP (docs/01-proxmox.md, section 6).
-held="$(ip -4 -o addr show dev "${LAN_IF}" 2>/dev/null | grep -F " ${VM_PERSONAL_HOST}/")"
-if [[ -z "${held}" ]]; then
-  bad "${LAN_IF} does not hold ${VM_PERSONAL_HOST}, the address Proxmox's firewall lets this VM send from"
-elif grep -qw dynamic <<<"${held}"; then
-  bad "${VM_PERSONAL_HOST} is a DHCP lease on ${LAN_IF}: Proxmox's firewall for this VM passes no DHCP, so it will not renew. Fix the address (docs/01-proxmox.md, section 1)"
-else
-  pass "${VM_PERSONAL_HOST} is fixed on ${LAN_IF}, as Proxmox's firewall for this VM requires"
-fi
-control="$(host_connect "${PI_LAN_IP}" 443)"
-canary="$(host_connect "${PI_LAN_IP}" 80)"
-if [[ "${control}" != 0 ]]; then
-  bad "this VM could not open ${PI_LAN_IP}:443, so whether Proxmox confines it is unverified"
-elif [[ "${canary}" == 124 ]]; then
-  pass "Proxmox confines this VM: ${PI_LAN_IP}:443 answers it, and ${PI_LAN_IP}:80, which the Pi answers every LAN host, does not"
-else
-  bad "${PI_LAN_IP}:80 answered this VM, and only Proxmox refuses it that: Proxmox's firewall for this VM is not in force (docs/01-proxmox.md, section 6)"
-fi
-own6="$(ip -6 -o addr show dev "${LAN_IF}" 2>/dev/null | awk '{print $4}' | cut -d/ -f1)"
-# An interface that is not there has no address either, and proves nothing.
-if ! ip link show dev "${LAN_IF}" >/dev/null 2>&1; then
-  bad "this VM has no interface ${LAN_IF}, LAN_IF in .env, so whether IPv6 reaches the LAN from it is unverified"
-elif [[ -z "${own6}" ]]; then
-  pass "${LAN_IF} has no IPv6 address, so this VM sends nothing over IPv6"
-elif ! command -v ping >/dev/null; then
-  bad "ping is not installed, so whether IPv6 reaches the LAN from this VM is unverified: apt install iputils-ping"
-else
-  heard="$(ping -6 -n -c 3 -i 0.5 -w 4 -I "${LAN_IF}" ff02::1 2>/dev/null \
-    | sed -E -n 's/^[0-9]+ bytes from ([^ %]+)(%[^:]*)?: .*/\1/p' | sort -u | grep -vxF "${own6}")"
-  if [[ -n "${heard}" ]]; then
-    bad "IPv6 reaches the LAN from this VM: $(paste -sd ' ' <<<"${heard}") answered ff02::1, so Proxmox's firewall for this VM is not in force"
-  else
-    pass "no LAN host answers this VM over IPv6"
-  fi
-fi
-
-# --- the gateway's recovery tools -----------------------------------------------
-# Traefik's dashboard, AdGuard and wg-easy ask for no second factor, and this VM
-# is on the LAN their chain admits, so the gateway refuses it them by its
-# address, answering 418 itself (gateway/AGENTS.md section 5). The certificate
-# is checked, so a 418 counts only from what holds the gateway's for that name.
-refused=()
-for tool in traefik dns vpn; do
-  rc=0
-  code="$(curl -s -o /dev/null -w '%{http_code}' -m 10 --resolve "${tool}.${DOMAIN}:443:${PI_LAN_IP}" \
-    "https://${tool}.${DOMAIN}/")" || rc=$?
-  case "${code}" in
-    418) refused+=("${tool}.${DOMAIN}") ;;
-    000)
-      if (( rc == 60 )); then
-        bad "${tool}.${DOMAIN} on ${PI_LAN_IP}:443 served this VM a certificate it does not trust for that name (curl exit 60), so what answered is not shown to be the gateway"
-      else
-        bad "${tool}.${DOMAIN} did not answer this VM on ${PI_LAN_IP}:443 (curl exit ${rc}), so whether the gateway refuses it the recovery tools is unverified"
-      fi ;;
-    *)   bad "${tool}.${DOMAIN} answered this VM ${code}, not the gateway's 418: its recovery-refused does not name ${VM_PERSONAL_HOST}, or the Pi has not run make reload since it was pulled (gateway/AGENTS.md section 8)" ;;
-  esac
-done
-[[ ${#refused[@]} -eq 3 ]] && pass "the gateway refuses this VM its recovery tools: ${refused[*]} answer 418"
-
-# --- the host -----------------------------------------------------------------
-# Each published port is the account's own relay, rootlessport, on
-# VM_PERSONAL_HOST alone, which the input chain admits the Pi to: anything
-# else holding one would answer in the container's place.
-listeners="$(ss -Hltnp 2>/dev/null)"
-held=() wrong=()
-for port in "${published[@]}"; do
-  line="$(awk -v a="${VM_PERSONAL_HOST}:${port}" '$4 == a' <<<"${listeners}")"
-  if [[ "${line}" == *'"rootlessport"'* ]]; then held+=("${port}"); else wrong+=("${port}"); fi
-done
-if (( ${#wrong[@]} )); then
-  bad "VM_PERSONAL_HOST's ports ${wrong[*]} are not the account's relay's: make up, then ss -ltnp names what holds them"
-elif (( ${#held[@]} )); then
-  pass "every published port, ${held[*]}, is the account's own relay on ${VM_PERSONAL_HOST}"
-fi
-if nft list table inet personal >/dev/null 2>&1; then
-  if fw_out="$("${ROOT}/scripts/firewall.sh" --check 2>&1)"; then
-    pass "table inet personal is loaded and matches .env, as does /etc/nftables.conf, which nftables.service loads at boot"
-  else
-    bad "the firewall, as loaded or as persisted, is not what .env renders: sudo ./scripts/firewall.sh:"
-    printf '%s\n' "${fw_out}" | sed 's/^/      /'
-  fi
-else
-  bad "table inet personal is not loaded: every published port is open to the LAN"
-fi
+# --- the host ------------------------------------------------------------------
+proxmox_confines "${VM_PERSONAL_HOST}" 6
+tools_refused "${VM_PERSONAL_HOST}"
+relayed "${VM_PERSONAL_HOST}" "${published[@]}"
+firewall_loaded "every published port is open to the LAN"
 
 # --- backups and timers ---------------------------------------------------------
-# restore.sh leaves this while CONFIG_ROOT is half a restore, and backup.sh
-# refuses every night until it is gone: the archive's age would say so only a
-# day later.
-if [[ -e /var/lib/selfhost-personal/restore-unfinished ]]; then
-  bad "a restore has not finished, and backup.sh refuses until it has: $(head -n1 /var/lib/selfhost-personal/restore-unfinished). Run it again (docs/05-operations.md, Backups)"
-else
-  pass "no restore is left unfinished"
-fi
-# The nightly archive must be from last night: 26 hours allows for the
-# timer's randomised delay and a long run, and still catches one night
-# missed. Its copy off the VM starts an hour and fifty minutes behind it,
-# each with up to twenty minutes' random delay, so the newest pushed archive
-# may be some two hours older before a night is missing.
-newest="$(find "${BACKUP_DEST}" -maxdepth 1 -type f -name 'personal-*.tar.gz' -printf '%T@ %f\n' 2>/dev/null | sort -n | tail -n1)"
-if [[ -z "${newest}" ]]; then
-  bad "${BACKUP_DEST} holds no archive: nothing here has ever been backed up. sudo make backup"
-else
-  hours=$(( ($(date +%s) - ${newest%%.*}) / 3600 ))
-  if (( hours < 26 )); then
-    pass "the newest archive, ${newest#* }, is ${hours}h old"
-  else
-    bad "the newest archive, ${newest#* }, is ${hours}h old: last night's backup did not run, or failed. systemctl status personal-backup.service"
-  fi
-fi
-if [[ -z "${BACKUP_OFFBOX_REMOTE:-}" ]]; then
-  note "BACKUP_OFFBOX_REMOTE is empty: every archive stays on this host and goes with it. The operator's decision (docs/05-operations.md, Backups)"
-else
-  marker="$(find "${BACKUP_DEST}" -maxdepth 1 -type f -name 'personal-*.tar.gz.pushed' -printf '%f\n' 2>/dev/null | sort | tail -n1)"
-  if [[ -z "${marker}" ]]; then
-    bad "no archive has been copied off the VM: sudo make backup-push"
-  else
-    made="$(stat -c %Y "${BACKUP_DEST}/${marker%.pushed}" 2>/dev/null || stat -c %Y "${BACKUP_DEST}/${marker}")"
-    hours=$(( ($(date +%s) - made) / 3600 ))
-    if (( hours < 28 )); then
-      pass "the newest archive copied off the VM, ${marker%.pushed}, is ${hours}h old"
-    else
-      bad "the newest archive copied off the VM, ${marker%.pushed}, is ${hours}h old: the last push did not run, or failed. systemctl status personal-backup-push.service"
-    fi
-  fi
-fi
+restore_finished
+# 26 hours allows for the timer's random delay and a long run, and still
+# catches one night missed. The copy off the VM starts an hour and fifty
+# minutes behind, each with up to twenty minutes' delay of its own.
+backup_newer_than 26
+copy_newer_than 28 "every archive stays on this host and goes with it. The operator's decision (docs/05-operations.md, Backups)"
 
 # The timers .env asks for, enabled and waiting, and none it does not: a
 # household timer left behind writes to a budget after .env turned it off,
@@ -1264,67 +1123,10 @@ AGE
 fi
 
 # --- the operating system -----------------------------------------------------
-# The system, security updates, sudo and SSH's policy, as
-# tools/host-baseline.sh holds every host to them: Debian 13, sshd -T, the
-# upgrades' last run, a reboot left waiting, and sudo-rs as sudo.
-baseline="$(cd "${ROOT}/.." && pwd)/tools/host-baseline.sh"
-if [[ -x "${baseline}" ]]; then
-  checked=0
-  while IFS= read -r line; do
-    checked=1
-    case "${line}" in
-      "OK    "*) pass "${line#OK    }" ;;
-      "FAIL  "*) bad "${line#FAIL  }" ;;
-      "note  "*) note "${line#note  }" ;;
-      *) bad "tools/host-baseline.sh --check: ${line}" ;;
-    esac
-  done < <("${baseline}" "${ROOT}" --check 2>&1)
-  (( checked )) || bad "tools/host-baseline.sh --check printed nothing, so the host's baseline is unchecked"
-  # The resources the timer checks, and that the timer runs.
-  if [[ -x "${baseline%/*}/host-health.sh" ]]; then
-    checked=0
-    while IFS= read -r line; do
-      checked=1
-      case "${line}" in
-        "OK    "*) pass "${line#OK    }" ;;
-        "FAIL  "*) bad "${line#FAIL  }" ;;
-        "note  "*) note "${line#note  }" ;;
-        *) bad "tools/host-health.sh --check: ${line}" ;;
-      esac
-    done < <("${baseline%/*}/host-health.sh" "${ROOT}" --check 2>&1)
-    (( checked )) || bad "tools/host-health.sh --check printed nothing, so the host's resources are unchecked"
-  fi
-  # The data disk's mounts, as setup's storage step left them.
-  checked=0
-  while IFS= read -r line; do
-    checked=1
-    case "${line}" in
-      "OK    "*) pass "${line#OK    }" ;;
-      "FAIL  "*) bad "${line#FAIL  }" ;;
-      "note  "*) note "${line#note  }" ;;
-      *) bad "tools/data-disk.sh --check: ${line}" ;;
-    esac
-  done < <("${baseline%/*}/data-disk.sh" "${ROOT}" --check 2>&1)
-  (( checked )) || bad "tools/data-disk.sh --check printed nothing, so the data disk is unchecked"
-else
-  bad "tools/ is not checked out beside this directory, so the host's baseline is unchecked: git -C ${ROOT}/.. sparse-checkout add tools"
-fi
+# The system, security updates, sudo and SSH's policy. Then the resources its
+# timer checks, the data disk's mounts, as setup's storage step left them, and
+# the packages at ../tools/host-packages.txt's versions.
+host_checks host-baseline.sh host-health.sh data-disk.sh host-packages.sh
 
-# The packages under the stack, at ../tools/host-packages.txt's versions:
-# Podman's and Debian's others at their floors, which unattended-upgrades
-# keeps them above, and no Docker beside them.
-pkgcheck="$(cd "${ROOT}/.." && pwd)/tools/host-packages.sh"
-if [[ -x "${pkgcheck}" ]]; then
-  checked=0
-  while IFS= read -r line; do
-    checked=1
-    case "${line}" in
-      "OK    "*) pass "${line#OK    }" ;;
-      "FAIL  "*) bad "${line#FAIL  }" ;;
-      *) bad "tools/host-packages.sh --check: ${line}" ;;
-    esac
-  done < <("${pkgcheck}" "${ROOT}" --check 2>&1)
-  (( checked )) || bad "tools/host-packages.sh --check printed nothing, so the host's packages are unchecked"
-fi
-
+# shellcheck disable=SC2154  # set by ../tools/smoke-lib.sh
 exit "${fail}"

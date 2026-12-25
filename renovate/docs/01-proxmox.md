@@ -152,4 +152,4 @@ nano /etc/pve/firewall/<vmid>.fw    # paste what make proxmox-firewall printed
 
 Then tick **Firewall** on the VM's network device if it is not, and run
 `sudo make smoke` on the VM: it fails while the VM can still open the Pi's
-80.
+80, or a host of the LAN answers it over IPv6.

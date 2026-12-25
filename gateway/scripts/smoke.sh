@@ -35,13 +35,9 @@
 # quoted as evidence. Anything that could not be run is counted and named at the
 # end rather than passing quietly.
 set -uo pipefail
-# Bash goes on from a child that takes Ctrl-C and exits by itself, as podman
-# exec does, and would read it as a failed check.
-trap 'exit 130' INT
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "${ROOT}" || exit 1
-fail=0
 skipped=()
 # Unattended, a check that could not run is a failure: scheduled on a host
 # without dig or openssl, a lenient run would succeed forever while checking a
@@ -49,9 +45,6 @@ skipped=()
 STRICT=0
 [[ "${1:-}" == "--strict" ]] && STRICT=1
 
-pass() { printf 'OK    %s\n' "$1"; }
-bad()  { printf 'FAIL  %s\n' "$1"; fail=1; }
-note() { printf 'note  %s\n' "$1"; }
 # A check that did not run is not a check that passed.
 skip() {
   printf 'SKIP  %s\n' "$1"
@@ -62,6 +55,8 @@ skip() {
 
 # shellcheck source=scripts/lib.sh
 source "${ROOT}/scripts/lib.sh"
+# shellcheck source=../tools/smoke-lib.sh
+source "${STACK_TOOLS}/smoke-lib.sh"
 # shellcheck source=scripts/pg-lib.sh
 source "${ROOT}/scripts/pg-lib.sh"
 require_root
@@ -112,35 +107,6 @@ refused_probes() {
     *)   why="not Traefik's 418: ${router} is not loaded, or not ahead of ${app}'s route" ;;
   esac
   bad "${host} answered ${unrefused[*]}: ${why}"
-}
-
-# Asks SERVER for NAME's A record, in this shell, leaving the first address in
-# the answer in dns_addr and the reply's own status in dns_status: NOERROR,
-# NXDOMAIN, SERVFAIL, REFUSED and so on, or "no reply". Only NOERROR and
-# NXDOMAIN say anything about the name, so only they return 0, and an empty
-# dns_addr with either means it has no address. 9 is dig's own: nothing
-# replied at all, which is a different repair from a wrong answer. Any other
-# reply is 1. dig +short printed nothing and exited 0 for SERVFAIL and REFUSED
-# alike (9.18.39, observed), which read as a name without an address. The
-# status is the ->>HEADER<<- comment line, printed alike by 9.18.39 and 9.20.18
-# (bin/dig/dig.c:841 and :881). -r keeps out the operator's ~/.digrc, which dig
-# reads before its command line (preparse_args, dig.c:2580-2586 and
-# :2949-2955): a +nottlid there drops the column the address is read from, and
-# a +short the status line.
-ask() {  # ask NAME SERVER
-  local out rc
-  dns_addr=""; dns_status="no reply"
-  out="$(dig -r +noall +comments +answer +time=3 +tries=1 A "$1" "@$2" 2>/dev/null)"; rc=$?
-  if [[ ${rc} -ne 0 ]]; then
-    [[ ${rc} -eq 9 ]] || dns_status="dig exit ${rc}"
-    return "${rc}"
-  fi
-  dns_status="$(sed -n 's/^;; ->>HEADER<<-.* status: \([A-Z0-9]*\),.*/\1/p' <<<"${out}" | tail -n1)"
-  case "${dns_status}" in
-    NOERROR|NXDOMAIN) ;;
-    *) dns_status="${dns_status:-a reply without a status line}"; return 1 ;;
-  esac
-  dns_addr="$(awk '$4 == "A" && $5 ~ /^[0-9.]+$/ { print $5; exit }' <<<"${out}")"
 }
 
 need podman || { echo "podman is not installed: run this on the Pi, after 'make up'." >&2; exit 1; }
@@ -3164,37 +3130,9 @@ fi
 # --- the operating system -----------------------------------------------------
 # The system, security updates, sudo and SSH's policy, as
 # tools/host-baseline.sh holds every host to them: Debian 13, sshd -T, the
-# upgrades' last run, a reboot left waiting, and sudo-rs as sudo.
-baseline="$(cd "${ROOT}/.." && pwd)/tools/host-baseline.sh"
-if [[ ! -x "${baseline}" ]]; then
-  bad "tools/ is not checked out beside this directory, so the host's baseline is unchecked: git -C ${ROOT}/.. sparse-checkout add tools"
-else
-  checked=0
-  while IFS= read -r line; do
-    checked=1
-    case "${line}" in
-      "OK    "*) pass "${line#OK    }" ;;
-      "FAIL  "*) bad "${line#FAIL  }" ;;
-      "note  "*) note "${line#note  }" ;;
-      *) bad "tools/host-baseline.sh --check: ${line}" ;;
-    esac
-  done < <("${baseline}" "${ROOT}" --check 2>&1)
-  (( checked )) || bad "tools/host-baseline.sh --check printed nothing, so the host's baseline is unchecked"
-  # The resources the timer checks, and that the timer runs.
-  if [[ -x "${baseline%/*}/host-health.sh" ]]; then
-    checked=0
-    while IFS= read -r line; do
-      checked=1
-      case "${line}" in
-        "OK    "*) pass "${line#OK    }" ;;
-        "FAIL  "*) bad "${line#FAIL  }" ;;
-        "note  "*) note "${line#note  }" ;;
-        *) bad "tools/host-health.sh --check: ${line}" ;;
-      esac
-    done < <("${baseline%/*}/host-health.sh" "${ROOT}" --check 2>&1)
-    (( checked )) || bad "tools/host-health.sh --check printed nothing, so the host's resources are unchecked"
-  fi
-fi
+# upgrades' last run, a reboot left waiting, and sudo-rs as sudo. Then the
+# resources the timer checks, and that the timer runs.
+host_checks host-baseline.sh host-health.sh
 
 # The weekly reboot (scripts/weekly-reboot.sh): its timer, and a Pi that has
 # gone without it. A week held, by a login or an outage, is a note, as it is
@@ -3223,19 +3161,7 @@ fi
 # The packages under the stack, at ../tools/host-packages.txt's versions: the
 # bouncer at its pin and held there, and Debian's, Podman's among them, at
 # their floors, which unattended-upgrades keeps them above.
-pkgcheck="$(cd "${ROOT}/.." && pwd)/tools/host-packages.sh"
-if [[ -x "${pkgcheck}" ]]; then
-  checked=0
-  while IFS= read -r line; do
-    checked=1
-    case "${line}" in
-      "OK    "*) pass "${line#OK    }" ;;
-      "FAIL  "*) bad "${line#FAIL  }" ;;
-      *) bad "tools/host-packages.sh --check: ${line}" ;;
-    esac
-  done < <("${pkgcheck}" "${ROOT}" --check 2>&1)
-  (( checked )) || bad "tools/host-packages.sh --check printed nothing, so the host's packages are unchecked"
-fi
+host_checks host-packages.sh
 
 echo
 if [[ "${#skipped[@]}" -gt 0 ]]; then

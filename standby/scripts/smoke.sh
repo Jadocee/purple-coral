@@ -17,20 +17,13 @@
 # counted and named at the end rather than passing quietly, and with --strict
 # a skipped check is a failure.
 set -uo pipefail
-# Bash goes on from a child that takes Ctrl-C and exits by itself, as podman
-# exec does, and would read it as a failed check.
-trap 'exit 130' INT
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "${ROOT}" || exit 1
-fail=0
 skipped=()
 STRICT=0
 [[ "${1:-}" == "--strict" ]] && STRICT=1
 
-pass() { printf 'OK    %s\n' "$1"; }
-bad()  { printf 'FAIL  %s\n' "$1"; fail=1; }
-note() { printf 'note  %s\n' "$1"; }
 # A check that did not run is not a check that passed.
 skip() {
   printf 'SKIP  %s\n' "$1"
@@ -41,6 +34,8 @@ skip() {
 
 # shellcheck source=scripts/lib.sh
 source "${ROOT}/scripts/lib.sh"
+# shellcheck source=../tools/smoke-lib.sh
+source "${STACK_TOOLS}/smoke-lib.sh"
 load_env "${ROOT}/.env"
 
 need() { command -v "$1" >/dev/null 2>&1; }
@@ -48,15 +43,6 @@ need() { command -v "$1" >/dev/null 2>&1; }
 # curl writes the status itself, including "000" on a failed transfer, so there
 # must be no `|| echo` fallback here: that once made a dead service read as up.
 http() { curl -sS -o /dev/null -w '%{http_code}' --max-time "$1" "${@:2}" 2>/dev/null; }
-
-# The first A answer from a server, returning dig's own status: 9 means nothing
-# replied at all, which is a different repair from a wrong answer.
-ask() {  # ask NAME SERVER
-  local out rc
-  out="$(dig +short +time=3 +tries=1 A "$1" "@$2" 2>/dev/null)"; rc=$?
-  grep -E '^[0-9.]+$' <<<"${out}" | head -n1
-  return "${rc}"
-}
 
 # keepalived's own probes, from the copy it runs, so "healthy" here means what
 # it means to keepalived. The checkout's copy is byte-identical.
@@ -166,11 +152,14 @@ fi
 # gone can still pass it.
 # ---------------------------------------------------------------------------
 if need dig; then
-  rw="$(ask "${PROBE}" "${STANDBY_LAN_IP}")"; rw_rc=$?
+  ask "${PROBE}" "${STANDBY_LAN_IP}"; rw_rc=$?; rw="${dns_addr}"
   if [[ "${rw}" == "${PI_LAN_IP}" ]]; then
     pass "split horizon: ${PROBE} resolves to ${PI_LAN_IP} through ${STANDBY_LAN_IP}"
   elif [[ ${rw_rc} -eq 9 ]]; then
     bad "nothing answers on ${STANDBY_LAN_IP}:53. sb-adguardhome is down or not published there"
+  elif [[ ${rw_rc} -ne 0 ]]; then
+    bad "${STANDBY_LAN_IP}:53 answers ${PROBE} with ${dns_status}, which says nothing of the name:"
+    printf '      sudo podman logs sb-adguardhome says why\n'
   elif [[ -z "${rw}" ]]; then
     bad "${PROBE} does not resolve through ${STANDBY_LAN_IP}: the *.${DOMAIN} rewrite is missing,"
     printf '      which scripts/adguard-setup.sh adds and the gateway'"'"'s sync keeps\n'
@@ -179,18 +168,19 @@ if need dig; then
     printf '      go to the public record while this standby serves\n'
   fi
 
-  alive="$(ask alive.gw-health "${STANDBY_LAN_IP}")"
+  ask alive.gw-health "${STANDBY_LAN_IP}"; alive="${dns_addr}"
   if [[ "${alive}" == 127.0.0.53 ]]; then
     pass "Unbound answers behind AdGuard on ${STANDBY_LAN_IP} (alive.gw-health, TTL 0, never cached)"
   else
-    bad "alive.gw-health came back as '${alive:-nothing}' through ${STANDBY_LAN_IP}, not 127.0.0.53:"
+    bad "alive.gw-health came back as '${alive:-nothing}' (${dns_status}) through ${STANDBY_LAN_IP}, not 127.0.0.53:"
     printf '      sb-unbound is down, or AdGuard'"'"'s upstream is not 172.28.1.53:53\n'
   fi
 
-  if [[ -n "$(ask example.com "${STANDBY_LAN_IP}")" ]]; then
+  ask example.com "${STANDBY_LAN_IP}"
+  if [[ -n "${dns_addr}" ]]; then
     pass "a public name resolves through ${STANDBY_LAN_IP}, so Unbound can recurse"
   else
-    bad "example.com does not resolve through ${STANDBY_LAN_IP}: the WAN is down, Unbound cannot"
+    bad "example.com does not resolve through ${STANDBY_LAN_IP} (${dns_status}): the WAN is down, Unbound cannot"
     printf '      recurse, or the clock is too stale for DNSSEC. This never moves DNS_VIP, by design:\n'
     printf '      the same fault would fail the Pi 4 too, but LAN clients get no public answers from here\n'
   fi
@@ -708,14 +698,14 @@ else
     note "this standby holds DNS_VIP ${DNS_VIP}: the Pi 4 is down, unhealthy or handed over"
     printf '      (standby-watch.timer alerts on this, the gateway'"'"'s make failover-status says why)\n'
   else
-    vip_rw="$(ask "${PROBE}" "${DNS_VIP}")"; vip_rc=$?
+    ask "${PROBE}" "${DNS_VIP}"; vip_rc=$?; vip_rw="${dns_addr}"
     if [[ "${vip_rw}" == "${PI_LAN_IP}" ]]; then
       pass "DNS_VIP is held elsewhere, and answers the rewrite: the Pi 4 is serving"
     elif [[ ${vip_rc} -eq 9 ]]; then
       bad "nothing answers on DNS_VIP ${DNS_VIP}:53 and this standby does not hold it. Every DHCP"
       printf '      client is without DNS. Compare both nodes'"'"' keepalived journals\n'
     else
-      bad "DNS_VIP answers ${PROBE} with '${vip_rw:-nothing}', not ${PI_LAN_IP}, and is not held here"
+      bad "DNS_VIP answers ${PROBE} with '${vip_rw:-nothing}' (${dns_status}), not ${PI_LAN_IP}, and is not held here"
     fi
   fi
 fi
@@ -740,59 +730,22 @@ fi
 # The system, security updates, sudo and SSH's policy, as
 # tools/host-baseline.sh holds every host to them: Debian 13, sshd -T, the
 # upgrades' last run, a reboot left waiting, and sudo-rs as sudo.
-# sshd -T reads the host keys, so it is root's, as sudo -n allows.
-baseline="$(cd "${ROOT}/.." && pwd)/tools/host-baseline.sh"
-if [[ ! -x "${baseline}" ]]; then
-  bad "tools/ is not checked out beside this directory, so the host's baseline is unchecked: git -C ${ROOT}/.. sparse-checkout add tools"
-elif [[ ${EUID} -ne 0 ]] && ! sudo -n true 2>/dev/null; then
+# sshd -T reads the host keys, so it is root's, as sudo -n allows. Then the
+# resources the timer checks, and that the timer runs.
+as_root=()
+[[ ${EUID} -eq 0 ]] || as_root=(sudo -n)
+if [[ ${EUID} -ne 0 ]] && ! sudo -n true 2>/dev/null; then
   skip "the host's baseline: sshd -T and apt's state are root's. Re-run with sudo"
 else
-  if [[ ${EUID} -eq 0 ]]; then baselineq=("${baseline}"); else baselineq=(sudo -n "${baseline}"); fi
-  checked=0
-  while IFS= read -r line; do
-    checked=1
-    case "${line}" in
-      "OK    "*) pass "${line#OK    }" ;;
-      "FAIL  "*) bad "${line#FAIL  }" ;;
-      "note  "*) note "${line#note  }" ;;
-      *) bad "tools/host-baseline.sh --check: ${line}" ;;
-    esac
-  done < <("${baselineq[@]}" "${ROOT}" --check 2>&1)
-  (( checked )) || bad "tools/host-baseline.sh --check printed nothing, so the host's baseline is unchecked"
-  # The resources the timer checks, and that the timer runs.
-  if [[ -x "${baseline%/*}/host-health.sh" ]]; then
-    healthq=("${baselineq[@]}")
-    healthq[-1]="${baseline%/*}/host-health.sh"
-    checked=0
-    while IFS= read -r line; do
-      checked=1
-      case "${line}" in
-        "OK    "*) pass "${line#OK    }" ;;
-        "FAIL  "*) bad "${line#FAIL  }" ;;
-        "note  "*) note "${line#note  }" ;;
-        *) bad "tools/host-health.sh --check: ${line}" ;;
-      esac
-    done < <("${healthq[@]}" "${ROOT}" --check 2>&1)
-    (( checked )) || bad "tools/host-health.sh --check printed nothing, so the host's resources are unchecked"
-  fi
+  for check in host-baseline.sh host-health.sh; do
+    relay "tools/${check} --check" "it checked nothing" "${as_root[@]}" "${STACK_TOOLS}/${check}" "${ROOT}" --check
+  done
 fi
 
 # The packages under the stack, at ../tools/host-packages.txt's versions:
 # Podman's and Debian's others at their floors, which unattended-upgrades
 # keeps them above, and no Docker beside them.
-pkgcheck="$(cd "${ROOT}/.." && pwd)/tools/host-packages.sh"
-if [[ -x "${pkgcheck}" ]]; then
-  checked=0
-  while IFS= read -r line; do
-    checked=1
-    case "${line}" in
-      "OK    "*) pass "${line#OK    }" ;;
-      "FAIL  "*) bad "${line#FAIL  }" ;;
-      *) bad "tools/host-packages.sh --check: ${line}" ;;
-    esac
-  done < <("${pkgcheck}" "${ROOT}" --check 2>&1)
-  (( checked )) || bad "tools/host-packages.sh --check printed nothing, so the host's packages are unchecked"
-fi
+host_checks host-packages.sh
 
 echo
 if [[ "${#skipped[@]}" -gt 0 ]]; then

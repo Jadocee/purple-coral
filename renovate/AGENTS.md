@@ -94,7 +94,8 @@ memory measured on one, and a scan on the VM (section 7, items 1 to 3).
    the resolvers, the Pi's 443 with its Squid and the public internet,
    listed. `validate.sh` checks its policies, its closing drops and what it
    lets in. It also checks that no range granted as the internet is home.
-   `smoke.sh` fails while the VM can open the Pi's 80.
+   `smoke.sh` fails while the VM can open the Pi's 80, or a host of the LAN
+   answers it over IPv6.
 8. **The estate's baseline, packages and resources check**, as every host
    has them ([../docs/decisions.md](../docs/decisions.md), "Hosts").
    `host-prep.sh` runs `tools/host-baseline.sh`, setup's first step runs
