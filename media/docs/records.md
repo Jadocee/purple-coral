@@ -167,35 +167,31 @@ Debian 13 container, with a stand-in for each script their steps run.
 
 Not run: the steps themselves, which the other entries hold.
 
-### The whole install in a box (2026-12-14)
+### The whole install in a box (2026-12-25)
 
-In the sandbox's media box, `--isolated --images`, on Ubuntu 24.04.5 with
-cgroup v1, with no internet and no gateway. The images were pulled on that
-machine, FlareSolverr's built there, and Aurral's and Bazarr's in the box.
-Each one-off run of a service with a PID limit had the test's own override
-of it (`../docs/sandbox.md`, "On a cgroup v1 machine").
+`setup.sh` ran as the Pi calls it, in the sandbox's media box, with the `.env`
+and profiles that an install from the Pi leaves and the real images at their
+pins. A WireGuard relay for gluetun, Mullvad's API, Authentik's discovery
+document, five torrent sites and what the steps download were answered there.
 
-- The stack step made qui's and autobrr's accounts and Dispatcharr's secret,
-  then waited out its 600 seconds. gluetun, with no provider to reach, never
-  connected, so the 11 services in its namespace never started. Every other
-  unit came up healthy.
-- jellyfin, dashboard, transcode and schedule passed. firstrun stopped on
-  Bazarr, and downloads, seeding and aurral on the services behind gluetun.
-- With both plugins' archives served at their pins by `serve`, the plugins
-  step installed them and Jellyfin ran both. The sso step then waited for the
-  gateway's Authentik, which was not there, and was stopped after 15 minutes.
-- `make smoke` passed 51 checks. Each FAIL left came of gluetun's tunnel, the
-  gateway's absence, the firstrun step it stopped or the backup never pushed.
-- Found and fixed: `stack.sh run` added a one-off's arguments to the
-  service's own command, so qui's `serve` took `create-user`'s flags,
-  refused them as unknown and left qui's account unmade, as it would on the
-  VM. A run given arguments now runs them in place of the command
-  (`tools/quadlet.py run-args --no-command`).
-- Found and fixed in the sandbox: every build in the box stopped at its first
-  step, crun refusing Buildah's open-files and process limits, which the
-  box's root could not raise.
-- Not run: gluetun's tunnel and the services behind it, a sign-in through
-  Authentik, the GPU or the VM itself (docs/gaps.md, item 48).
+- From nothing, before the mends below, every step passed in five minutes but
+  `ollama`, which had no card. A second run changed no container.
+- From a first install stopped at `stack` (commit 57d02e42), with Jellystat's
+  database half made and hung and Ollama failed, all 24 services were healthy
+  after 2:22, 90 seconds of it the hung database's stop. The run took 5:38,
+  with `ollama` alone left to do. A second restarted no container.
+- `make validate` and each timer's service but smoke's passed, and all came
+  back healthy from a reboot. `make smoke` failed on the missing card and the
+  test machine's full disk, and twice on a service restarted in the last five
+  minutes, which passed later.
+- Found and fixed: as it starts, Jellyfin 12.4.0 answers its health check from
+  a setup server, then nothing listens for some seconds. The `jellyfin` step
+  failed in 13 of 16 tries, and in none of ten with the check mended.
+- Found and fixed: Bazarr 1.6.3 drops one provider `downloads.yaml` declared
+  and renames another, so smoke failed from Bazarr's next start on.
+- Found and fixed: `start.sh` kept a half-made cluster that autovacuum had
+  analysed, a minute after its start, as its next OID was past 16384.
+- Not run: a card, AppArmor, the library disk, the real sites or the VM.
 
 ### A clean install (2026-12-01)
 
