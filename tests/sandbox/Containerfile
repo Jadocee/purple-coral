@@ -2,11 +2,13 @@
 # Podman's stack, and every Debian package tools/host-packages.txt names for
 # any host, so a box starts where a host stands after its packages step and a
 # run of that step finds little to do. tests/sandbox.sh builds it, passing
-# that list's packages as PACKAGES and BACKPORTS, the estate's tools/ as the
-# build context tools and the list's Go commands, built at their pins by
-# tools/go/Containerfile, as the build context gobin, which the build needs
-# either way, empty or not, and runs it: docs/sandbox.md. Built with neither
-# list, it is the same box with only Podman's stack and systemd.
+# that list's packages as PACKAGES and BACKPORTS, each with its floor, as
+# curl>=8.14.1-2, the estate's tools/ as the build context tools and the
+# list's Go commands, built at their pins by tools/go/Containerfile, as the
+# build context gobin, which the build needs either way, empty or not, and runs
+# it: docs/sandbox.md. A floor raised makes the packages' layer anew, and the
+# build fails while the archive holds nothing at one. Built with neither list,
+# it is the same box with only Podman's stack and systemd.
 #
 # Beside what a host holds, the box has two things testing needs. One is
 # ShellCheck at the pin CI's workflow installs, passed as SHELLCHECK_PY, in
@@ -27,7 +29,11 @@ RUN printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d && chmod 755 /usr/sbi
       systemd systemd-sysv dbus dbus-user-session libpam-systemd sudo ca-certificates \
       iproute2 iputils-ping procps kmod util-linux nftables curl jq git make openssl \
       python3 python3-yaml python3-venv e2fsprogs podman netavark aardvark-dns passt crun \
-      conmon catatonit uidmap ${PACKAGES} && \
+      conmon catatonit uidmap $(printf '%s ' ${PACKAGES} | sed 's/>=[^ ]*//g') && \
+    for p in ${PACKAGES}; do \
+      dpkg --compare-versions "$(dpkg-query -W -f '${Version}' "${p%%>=*}")" ge "${p#*>=}" || \
+        { echo "${p%%>=*} is under its floor, ${p#*>=}." >&2; exit 1; }; \
+    done && \
     rm -f /usr/sbin/policy-rc.d /etc/ssh/ssh_host_*key* && \
     apt-get clean && rm -rf /var/lib/apt/lists/*
 
@@ -38,7 +44,8 @@ RUN if [ -n "${BACKPORTS}" ]; then \
       printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d && chmod 755 /usr/sbin/policy-rc.d && \
       mkdir -p /tmp/estate-host/media && \
       /tmp/estate-tools/host-packages.sh /tmp/estate-host/media --sources && \
-      DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends ${BACKPORTS} && \
+      DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+        $(printf '%s ' ${BACKPORTS} | sed 's/>=[^ ]*//g') && \
       rm -f /usr/sbin/policy-rc.d /etc/ssh/ssh_host_*key*; \
     fi && \
     rm -rf /tmp/estate-tools /tmp/estate-host && apt-get clean && rm -rf /var/lib/apt/lists/*

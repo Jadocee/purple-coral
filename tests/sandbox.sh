@@ -306,8 +306,8 @@ cmd_build() {
     shift
   done
   old="$(podman image inspect -f '{{.Id}}' "${IMAGE}" 2>/dev/null)"
-  packages="$(awk '$1 == "debian" { print $2 }' "${ROOT}/tools/host-packages.txt" | sort -u | paste -sd ' ')"
-  backports="$(awk '$1 == "backports" { print $2 }' "${ROOT}/tools/host-packages.txt" | sort -u | paste -sd ' ')"
+  packages="$(awk '$1 == "debian" { print $2 $3 }' "${ROOT}/tools/host-packages.txt" | sort -u | paste -sd ' ')"
+  backports="$(awk '$1 == "backports" { print $2 $3 }' "${ROOT}/tools/host-packages.txt" | sort -u | paste -sd ' ')"
   gopkgs="$(awk '$1 == "go" { for (i = 5; i <= NF; i++) if ($i ~ /^mod=/) print substr($i, 5) "/cmd/" $2 "@" substr($3, 2) }' \
     "${ROOT}/tools/host-packages.txt" | sort -u | paste -sd ' ')"
   scpin="$(shellcheck_pin)"
