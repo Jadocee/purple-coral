@@ -791,7 +791,7 @@ leaves each IOU account one-sided.
 
 ### The mirror's own guards (2026-10-09)
 
-The mirror writes only sections whose import ID starts `mirror:`, in the IOU
+The mirror writes only rows whose import ID starts `mirror:`, in the IOU
 account, on or after `HOUSEHOLD_SINCE`, through the awaited
 `transactions-batch-update`. Elsewhere it writes only split lines' import
 IDs and the splits the next section describes (AGENTS.md section 3,
@@ -805,9 +805,9 @@ back. Converge recognises the rules by what they do.
 **Why.** The batch the interface uses is awaited, where the API's
 `updateTransaction` on a split's lines lost the transfer until 26.11.0 and
 answered before its write until 26.12.0 (actualbudget/actual#9104). The
-batch runs no rules on a copy and never merges one into a hand-typed
-section, as `importTransactions` would. Encrypting a budget or resetting its
-sync changes its sync ID, which would otherwise duplicate every copy. Actual
+batch runs no rules on a copy and never merges one into a hand-typed row, as
+`importTransactions` would. Encrypting a budget or resetting its sync
+changes its sync ID, which would otherwise duplicate every copy. Actual
 keeps a category's name unique only within its group, and a share comes from
 the payer's `Shared` group, so its copy belongs in the receiver's.
 
@@ -1082,9 +1082,9 @@ theirs.
 ### An account the feed fills starts where Up's balance did (2026-12-01)
 
 While an account holds nothing and a feed file reaches back to the cut-over,
-the job gives it a `Starting Balance` section the day before, Up's settled
-balance less what the feed brings since. An account with sections is its
-owner's to settle.
+the job gives it a `Starting Balance` row the day before, Up's settled
+balance less what the feed brings since. An account with rows is its owner's
+to settle.
 
 **Why.** An account `make household` makes is empty, and one the feed fills
 from its cut-over would otherwise differ from Up by everything before it,
