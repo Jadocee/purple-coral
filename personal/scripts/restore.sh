@@ -301,7 +301,11 @@ for row in "${PERSONAL_DATABASES[@]}"; do
   restore_db "${container}" "${engine}" "${user}" "${db}" "${name}" "${profile}"
 done
 
-"${ROOT}/../tools/stack.sh" "${ROOT}" up
+# Every app's data is back by now, so a service that up names as not up leaves
+# the restore finished all the same.
+up=0
+"${ROOT}/../tools/stack.sh" "${ROOT}" up || up=$?
+(( up == 0 || up == 3 )) || exit "${up}"
 rm -f "${RESTORE_STATE}"
 # finish starts the household's timers again, as they were.
 restoring=false
@@ -310,3 +314,4 @@ if [[ -n "${earlier}" ]]; then
   echo "An earlier restore that did not finish set aside the tree before it, which holds the stack"
   echo "as it was before either: ${earlier//$'\n'/; }"
 fi
+exit "${up}"

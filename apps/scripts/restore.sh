@@ -217,5 +217,10 @@ while IFS= read -r -d '' f; do
   fi
 done < <(find "${scratch}/static" -type f -print0)
 
-"${ROOT}/../tools/stack.sh" "${ROOT}" up
+# Every app's data is back by now, so a service that up names as not up leaves
+# the restore finished all the same.
+up=0
+"${ROOT}/../tools/stack.sh" "${ROOT}" up || up=$?
+(( up == 0 || up == 3 )) || exit "${up}"
 echo "Restored. Check the apps, then remove ${aside} once satisfied."
+exit "${up}"

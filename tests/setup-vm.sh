@@ -11,9 +11,12 @@
 # run from the Pi leaves it to read. Then, on each: a stack step that gets all
 # up but one service, or cannot get an image, costs no later step, one that
 # puts nothing in place stops the run, and an app whose first account cannot
-# be made is alone left out. Last, make reinstall's restore over a setup that
-# went on without a step, none over one that stopped, and its refusal of an
-# archive that the backup at setup's end would delete before it is restored.
+# be made is alone left out. Then make reinstall's restore over a setup that
+# went on without a step, none over one that stopped, one whose own restore
+# stopped taken again, and its refusal of an archive that the backup at setup's
+# end would delete before it is restored. Last, the end of each VM's restore.sh:
+# whole though a service does not come up, and unfinished where up did not do
+# its work.
 # Each case states what it expects, and the run exits 1 if any does not hold.
 # Run it when a setup.sh's steps or its end, tools/setup-vm.sh,
 # tools/reinstall.sh or tools/progress.sh change (the estate's AGENTS.md,
@@ -367,6 +370,27 @@ mend
 reinstall --restore
 expect "that run again, setup passing: 0, restored, with none left unfinished" bash -c \
   '[[ $1 == 0 && "$2" == "restore $3" && ! -e "$4" ]]' _ "${rc}" "$(tail -n 1 "${RAN}")" "${archive}" "${unfinished}"
+fails "restore ${archive}" 3
+reinstall --restore
+expect "a restore that names a service as not up: 3, with none left unfinished" test "${rc}" = 3 -a ! -e "${unfinished}"
+expect "... and what tries that service again said last" test "$(last)" = \
+  "The restore is whole, but for the services it named as not up: make up tries them again."
+# What restore.sh leaves where it stops once it has moved the tree aside.
+half=/var/lib/selfhost-media/restore-unfinished
+mkdir -p "${half%/*}"
+fails "restore ${archive}" 1
+reinstall --restore
+expect "a restore that stops: 1, and the command that takes the whole again said last" bash -c '[[ $1 == 1 && "$2" == "$3" ]]' \
+  _ "${rc}" "$(last)" "  make reinstall FROM=${archive} RESTORE=1"
+mend
+echo "half" >"${half}"
+reinstall --restore
+expect "... which that command does, past the half-made tree's mark: 0, restored, and neither mark left" bash -c \
+  '[[ $1 == 0 && "$2" == "restore $3" && ! -e "$4" && ! -e "$5" ]]' _ "${rc}" "$(tail -n 1 "${RAN}")" "${archive}" "${unfinished}" "${half}"
+echo "by hand" >"${half}"
+reinstall --restore
+expect "a restore made by hand and not finished: 1, with nothing run" test "${rc}" = 1 -a ! -e "${RAN}" -a -s "${half}"
+rm -f "${half:?}"
 # From here on, one of the archives that the backup at setup's end counts.
 dest="$(sed -n 's/^BACKUP_DEST=//p' "${M}/.env")"
 mkdir -p "${dest:?}"
@@ -396,6 +420,30 @@ keep 1
 archive="${dest}/media-20261224-030000.tar.gz"
 reinstall --restore
 expect "BACKUP_KEEP=1: 1 even for the newest" refused
+
+section "the end of each VM's restore"
+# From the stack's start on, once every app's data is back.
+state=/tmp/restore-state
+restore_end() {
+  touch "${state}"
+  out="$({ printf 'set -euo pipefail\nROOT=%q aside=/tmp/aside earlier="" restoring=true MEDIA_RESTORE_STATE=%q RESTORE_STATE=%q\n' \
+             "${E}/$1" "${state}" "${state}"
+           sed -n '/^up=0$/,$p' "/tree/$1/scripts/restore.sh"; } | bash 2>&1)"
+  rc=$?
+}
+for vm in media apps personal; do
+  mend
+  restore_end "${vm}"
+  expect "${vm}: all up: 0, and restored" bash -c '[[ $1 == 0 && "$2" == *"Restored. Check the apps"* ]]' _ "${rc}" "${out}"
+  fails "stack ${E}/${vm} up" 3
+  restore_end "${vm}"
+  expect "${vm}: a service not up: 3, and restored all the same" bash -c '[[ $1 == 3 && "$2" == *"Restored. Check the apps"* ]]' _ "${rc}" "${out}"
+  [[ "${vm}" == apps ]] || expect "... with no mark of an unfinished one" test ! -e "${state}"
+  fails "stack ${E}/${vm} up" 1
+  restore_end "${vm}"
+  expect "${vm}: up did not do its work: 1, and not restored" bash -c '[[ $1 == 1 && "$2" != *"Restored."* ]]' _ "${rc}" "${out}"
+  [[ "${vm}" == apps ]] || expect "... with the mark in place" test -e "${state}"
+done
 
 printf '\n%d passed, %d failed\n' "${passed}" "${failed}"
 (( failed == 0 ))

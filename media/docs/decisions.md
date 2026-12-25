@@ -1397,12 +1397,15 @@ refuses while it stands.
 
 **Why.** The gateway, the apps VM and the personal VM do the same.
 `restore.sh` writes it before it moves `CONFIG_ROOT` aside, keeping the line
-a failed restore left, and removes it once the stack is back with its
-databases loaded. `make smoke` fails while it stands.
+a failed restore left, and removes it once each database is loaded and the
+stack started, whether or not every service then comes up. `make smoke` fails
+while it stands.
 
 **What a naive change would break.** Without it, the night after a failed
 restore archives the half-restored tree as the newest, which the drill would
-pass and the prune count.
+pass and the prune count. Left in place for a service that does not come up,
+it stops every backup of a tree that is whole, and a second restore, which it
+asks for, ends the same way.
 
 ### The archives go off the host, encrypted, once `BACKUP_OFFBOX_REMOTE` names a remote (2026-11-06)
 

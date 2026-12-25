@@ -2035,12 +2035,13 @@ copies. A key that can delete leaves them to whoever takes root here.
 ### An unfinished restore is recorded, and the backup refuses while it stands (2026-10-09)
 
 `restore.sh` writes `/var/lib/selfhost-personal/restore-unfinished` just
-before it moves `CONFIG_ROOT` aside and removes it once the stack is back,
-and the backup refuses while it stands. A second attempt keeps the first's
-line. The restore refuses at once, changing nothing, while a one-off run of
-the household job holds a mount of the tree. It stops
-`personal-household.timer` and `personal-rent.timer` for its length, each
-keyed on its being enabled so a retry starts it again.
+before it moves `CONFIG_ROOT` aside and removes it once each database is
+loaded and the stack started, whether or not every service then comes up. The
+backup refuses while it stands. A second attempt keeps the first's line. The
+restore refuses at once, changing nothing, while a one-off run of the
+household job holds a mount of the tree. It stops `personal-household.timer`
+and `personal-rent.timer` for its length, each keyed on its being enabled so a
+retry starts it again.
 
 **Why.** A restore that fails after the move leaves half a restore in its
 place, and the next night's archive of it would become the newest and, night

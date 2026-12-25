@@ -250,11 +250,13 @@ unpacks the archive, reloads each Postgres dump into a fresh server in one
 transaction, once its container has settled and with its app still down, and
 starts everything again. The drill runs first. A restore of
 an archive that fails it does not begin. From the moment it moves
-`CONFIG_ROOT` aside until the stack is back, it holds
-`/var/lib/selfhost-media/restore-unfinished`, and while that stands
+`CONFIG_ROOT` aside until every app's data is back and the stack started, it
+holds `/var/lib/selfhost-media/restore-unfinished`, and while that stands
 `backup.sh` refuses and `make smoke` says so: a restore that stopped
 part-way is finished by running it again, and its half-restored tree never
-becomes the newest archive.
+becomes the newest archive. A service that does not come up at the end does
+not leave it unfinished. The restore names it and exits 3, and `make up`
+tries it again.
 
 A dump from before a move restores under the new release. Each loads into
 its database's schema emptied first, in the one transaction with the load,

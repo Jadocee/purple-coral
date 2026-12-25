@@ -168,6 +168,10 @@ root_remove() {
   # What a rootful host's host step turned off (tools/podman.sh).
   undone="$(stack_apparmor_undo)"
   [[ -z "${undone}" ]] || note "${undone}"
+
+  # The tree a restore left half made has gone, and its mark goes with it, as
+  # setup's own backup would refuse for it.
+  rm -f -- "/var/lib/selfhost-${DIR}/restore-unfinished"
 }
 
 # What of the install is left: nothing but what is kept.
@@ -192,13 +196,14 @@ root_leftovers() {
 }
 
 # Refused while a backup, a drill or a restore is running or unfinished,
-# whichever the host keeps.
+# whichever the host keeps. The restore a reinstall itself stopped in is no
+# hindrance: its record says so, and this run makes it again from nothing.
 root_check() {
   local lock="/run/selfhost-${DIR}/backup.lock" marker="/var/lib/selfhost-${DIR}/restore-unfinished"
   if [[ -e "${lock}" ]] && ! flock -n "${lock}" true; then
     refuse "A backup, a drill or a restore is running. Run this once it has finished."
   fi
-  if [[ -f "${marker}" ]]; then
+  if [[ -f "${marker}" ]] && ! grep -qsx 'mode=restore' "${STATE_FILE}"; then
     refuse "A restore has not finished: $(head -n 1 "${marker}")" \
            "Finish it first (docs/05-operations.md, Backups)."
   fi
@@ -429,12 +434,13 @@ PLAN
   do_stop_and_remove
 
   say "Installing ${DIR} again"
-  local ended=0
+  local ended=0 restored=0
   "${ROOT}/scripts/setup.sh" || ended=$?
   (( ended == 0 || ended == 3 )) || exit "${ended}"
   if [[ ${MODE} == restore ]]; then
     say "Restoring ${ARCHIVE}"
-    printf 'restore\n' | as_root "${ROOT}/scripts/restore.sh" "${ARCHIVE}"
+    printf 'restore\n' | as_root "${ROOT}/scripts/restore.sh" "${ARCHIVE}" || restored=$?
+    (( restored == 0 || restored == 3 )) || exit "${restored}"
   fi
 
   phase clear
@@ -449,10 +455,9 @@ PLAN
       echo "To go back to it: make restore ARCHIVE=${ARCHIVE}"
     fi
   fi
-  if (( ended )); then
-    echo "Setup went on without the steps it named at its end, each there with what tries it again."
-    exit "${ended}"
-  fi
+  (( restored == 0 )) || echo "The restore is whole, but for the services it named as not up: make up tries them again."
+  (( ended == 0 )) || echo "Setup went on without the steps it named at its end, each there with what tries it again."
+  (( ended == 0 && restored == 0 )) || exit 3
 }
 
 case "${ACTION}" in
