@@ -54,8 +54,10 @@ services:
       - "homarr:172.30.3.19"
       - "soularr:172.30.3.20"
       - "aurral:172.30.3.21"
+    # Not /api/v1/status, which asks GitHub for Seerr's newest release before it
+    # answers, and waits for it.
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:5055/api/v1/status"]
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:5055/api/v1/settings/public"]
       interval: 120s
       start_interval: 5s
       timeout: 10s
