@@ -9,14 +9,19 @@
 #   ./scripts/setup.sh --only STEP     run one step
 #   ./scripts/setup.sh --dry-run       print what would run
 #   ./scripts/setup.sh --reload        apply a changed .env to the running stack
+#
+# Exits 0 with every step done, 1 where a step stopped the run, 2 for an
+# option or a step it does not know, and 3 where it went on past the stack or
+# backup step, which its last lines name with what tries each again
+# (../tools/setup-vm.sh).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "${ROOT}"
 # shellcheck source=scripts/lib.sh
 source "${ROOT}/scripts/lib.sh"
-# shellcheck source=../tools/progress.sh
-source "${ROOT}/../tools/progress.sh" ||
+# shellcheck source=../tools/setup-vm.sh
+source "${ROOT}/../tools/setup-vm.sh" ||
   { echo "tools/ is not checked out beside this directory: git -C ${ROOT}/.. sparse-checkout add tools" >&2; exit 1; }
 
 # The media VM's order without its VPN and media steps: nothing here is
@@ -35,25 +40,7 @@ declare -A WHAT=(
   [backup]="the first archive, which make smoke and its daily timer look for (root)"
 )
 RELOAD_STEPS=(packages env validate storage host firewall stack schedule)
-
-mode=all from="" only="" dry=false
-while (( $# )); do
-  case "$1" in
-    --list) for s in "${STEPS[@]}"; do printf '  %-10s %s\n' "${s}" "${WHAT[${s}]}"; done; exit 0 ;;
-    --from) from="${2:?--from needs a step}"; shift ;;
-    --only) only="${2:?--only needs a step}"; shift ;;
-    --dry-run) dry=true ;;
-    --reload) mode=reload ;;
-    *) echo "unknown option: $1 (see --list)" >&2; exit 2 ;;
-  esac
-  shift
-done
-
-if [[ $EUID -eq 0 ]]; then
-  echo "Run this as the operator, not with sudo: .env must stay yours, and the" >&2
-  echo "steps that need root ask for it themselves." >&2
-  exit 1
-fi
+LATE=(backup)
 
 as_root() { sudo "$@"; }
 
@@ -240,29 +227,29 @@ step_firewall() {
 step_stack() {
   # Resumed with --from, no earlier step has read .env into this process.
   load_env .env
-  local stack="${ROOT}/../tools/stack.sh"
-  as_root "${stack}" "${ROOT}" pull
+  local stack="${ROOT}/../tools/stack.sh" rc=0
+  # An image that cannot be had, or a service that does not come up, costs
+  # itself alone (tools/stack.sh): the step does all it can, then exits 3.
+  setup_try as_root "${stack}" "${ROOT}" pull || rc=3
   # The images made here over upstream's (images/): pulled from the estate's
   # registry where CI published them for exactly these files and this
   # .env's DOMAIN, else built here (tools/images.sh), into the account's
   # own images. The pull above passes over them. Every time, not once: a tag
   # names the upstream release, not the packages or the origin it was built
   # with, and a pull or a build that nothing changed takes seconds.
-  as_root "${ROOT}/../tools/images.sh" "${ROOT}"
+  setup_try as_root "${ROOT}/../tools/images.sh" "${ROOT}" || rc=3
   # The units, rendered from the stacks and .env into the account's: those of
   # services COMPOSE_PROFILES no longer enables stopped and removed, the rest
   # started, each restarted whose unit or environment changed, or that
   # started before its Podman's settings last did, and each waited for until
   # it is healthy (tools/stack.sh).
-  local failed=0
-  as_root "${stack}" "${ROOT}" up || failed=1
+  setup_try as_root "${stack}" "${ROOT}" up || { (( $? == 3 )) || return 1; rc=3; }
   # ConvertX gives its first account to whoever opens it first and refuses
   # every one after (stacks/extras.yaml), so it is made here the moment
-  # ConvertX serves, even when another service never turned healthy: the
-  # step fails all the same, but the account is not left to a stranger until
-  # the fault is found.
-  ./scripts/convertx-account.sh || failed=1
-  return "${failed}"
+  # ConvertX serves, even when another service never turned healthy, so it is
+  # not left to a stranger until the fault is found.
+  setup_try ./scripts/convertx-account.sh || rc=3
+  return "${rc}"
 }
 step_schedule() { as_root ./scripts/schedule.sh; }
 # smoke.sh fails while BACKUP_DEST holds no archive from the last 26 hours,
@@ -271,41 +258,4 @@ step_schedule() { as_root ./scripts/schedule.sh; }
 step_backup() { as_root ./scripts/backup.sh; }
 
 # --- run --------------------------------------------------------------------
-if [[ "${mode}" == reload ]]; then
-  run=("${RELOAD_STEPS[@]}")
-else
-  run=("${STEPS[@]}")
-fi
-# Each name is looked for in a here-string, not piped from printf: grep -q
-# leaving at its first match can cost printf a SIGPIPE, and under pipefail a
-# step that exists would then read as unknown, now and then.
-steps="$(printf '%s\n' "${run[@]}")"
-if [[ -n "${only}" ]]; then
-  grep -qxF -- "${only}" <<<"${steps}" || { echo "No step '${only}' (see --list)." >&2; exit 2; }
-  run=("${only}")
-elif [[ -n "${from}" ]]; then
-  grep -qxF -- "${from}" <<<"${steps}" || { echo "No step '${from}' (see --list)." >&2; exit 2; }
-  while [[ "${run[0]}" != "${from}" ]]; do run=("${run[@]:1}"); done
-fi
-
-# With FROM_PI=1 the Pi's make proxmox-vm runs this. It is what to run again
-# after a failure, and it runs the smoke test next itself.
-step_failed() {
-  local again="./scripts/setup.sh --from ${s}"
-  [[ "${mode}" != reload ]] || again+=" --reload"
-  [[ "${FROM_PI:-}" != 1 ]] || again="make proxmox-vm VM=apps, on the Pi"
-  progress_fail "stopped at ${s}"
-  echo "Step '${s}' failed. Fix it, then: ${again}" >&2
-}
-progress_start "${#run[@]}"
-for s in "${run[@]}"; do
-  progress_step "${s}" "${WHAT[${s}]}"
-  ${dry} && continue
-  # Called bare: as a condition, set -e would be off for the whole step, and
-  # a command failing part-way through it would pass unnoticed.
-  trap step_failed EXIT
-  "step_${s}"
-  trap - EXIT
-done
-progress_end "done"
-[[ -n "${only}" || "${FROM_PI:-}" == 1 ]] || ${dry} || echo "Next: sudo make smoke proves the result, and its daily timer runs it from now on."
+setup_run "$@"

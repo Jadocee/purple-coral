@@ -1222,9 +1222,9 @@ again: a newly enabled SABnzbd starts on 8080.
 ### Setup goes on past a step the stack serves without (2026-12-25)
 
 From `firstrun` to `ollama`, `setup.sh` names a step that fails and goes on to
-the timers and the first archive. The run then exits 3, and its last lines say
-what tries each such step again. A failure in any other step stops the run,
-which exits 1. A reload does the same, but takes no archive.
+the timers and the first archive (docs/decisions.md at the root, One service
+that cannot start costs itself alone). A reload does the same, but takes no
+archive.
 
 **Why.** Most of these steps rest on something outside the VM: Authentik,
 GitHub, an indexer, a registry. Stopped at the first that failed, a VM the
@@ -1236,9 +1236,7 @@ what is left at its own end.
 
 **What a naive change would break.** Going on past `jellyfin`, which completes
 the wizard that would hand Jellyfin to whoever opened it first and makes the
-key most of these steps read. Calling a step as a condition, in an `if` or
-before `||`: `set -e` is then off for the whole of it, so a command that fails
-part way through passes unnoticed.
+key most of these steps read.
 
 ## Storage and backups
 

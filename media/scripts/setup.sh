@@ -11,16 +11,17 @@
 #   ./scripts/setup.sh --reload        apply a changed .env to the running stack
 #
 # Exits 0 with every step done, 1 where a step stopped the run, 2 for an
-# option or a step it does not know, and 3 where it went on past one of the
-# late steps below, which its last lines name with what tries each again.
+# option or a step it does not know, and 3 where it went on past the stack
+# step, or one of the late steps below, which its last lines name with what
+# tries each again (../tools/setup-vm.sh).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "${ROOT}"
 # shellcheck source=scripts/lib.sh
 source "${ROOT}/scripts/lib.sh"
-# shellcheck source=../tools/progress.sh
-source "${ROOT}/../tools/progress.sh" ||
+# shellcheck source=../tools/setup-vm.sh
+source "${ROOT}/../tools/setup-vm.sh" ||
   { echo "tools/ is not checked out beside this directory: git -C ${ROOT}/.. sparse-checkout add tools" >&2; exit 1; }
 
 # sso comes before plugins: the plugins step fails anything in Jellyfin's
@@ -54,32 +55,14 @@ declare -A WHAT=(
   [backup]="the first archive, which make smoke and its daily timer look for (root)"
 )
 RELOAD_STEPS=(packages env vpn validate storage gpu host firewall seed stack jellyfin firstrun downloads seeding aurral audiobooks sso plugins dashboard transcode ollama schedule)
-# The late steps. The stack serves without each of them, and most rest on
-# something outside the VM: Authentik, GitHub, an indexer, a registry. So one
-# that fails is named and passed over, and never costs the VM its timers or
-# its first archive. jellyfin is not one: it completes the wizard that would
-# hand Jellyfin to whoever opened it first, and makes the key most of these
-# read.
-LATE=(firstrun downloads seeding aurral audiobooks sso plugins dashboard transcode ollama)
-
-mode=all from="" only="" dry=false
-while (( $# )); do
-  case "$1" in
-    --list) for s in "${STEPS[@]}"; do printf '  %-10s %s\n' "${s}" "${WHAT[${s}]}"; done; exit 0 ;;
-    --from) from="${2:?--from needs a step}"; shift ;;
-    --only) only="${2:?--only needs a step}"; shift ;;
-    --dry-run) dry=true ;;
-    --reload) mode=reload ;;
-    *) echo "unknown option: $1 (see --list)" >&2; exit 2 ;;
-  esac
-  shift
-done
-
-if [[ $EUID -eq 0 ]]; then
-  echo "Run this as the operator, not with sudo: .env must stay yours, and the" >&2
-  echo "steps that need root ask for it themselves." >&2
-  exit 1
-fi
+# The stack serves without each of these, and most rest on something outside
+# the VM: Authentik, GitHub, an indexer, a registry. jellyfin is not one: it
+# completes the wizard that would hand Jellyfin to whoever opened it first,
+# and makes the key most of these read.
+LATE=(firstrun downloads seeding aurral audiobooks sso plugins dashboard transcode ollama backup)
+# While firstrun's keys are missing, downloads and dashboard pass without what
+# reads them.
+AGAIN[firstrun]="make firstrun, then make downloads and make dashboard, which read the keys it makes"
 
 as_root() { sudo "$@"; }
 
@@ -454,28 +437,33 @@ step_seed() { as_root ./scripts/seed.sh; }
 step_stack() {
   # Resumed with --from, no earlier step has read .env into this process.
   load_env .env
-  local stack="${ROOT}/../tools/stack.sh"
-  as_root "${stack}" "${ROOT}" pull
+  local stack="${ROOT}/../tools/stack.sh" rc=0
+  # An image that cannot be had, or a service that does not come up, costs
+  # itself alone (tools/stack.sh): the step does all it can, then exits 3.
+  setup_try as_root "${stack}" "${ROOT}" pull || rc=3
   # The images made here over upstream's (images/): pulled from the estate's
   # registry where CI published them for exactly these files and this
   # .env's DOMAIN, else built here (tools/images.sh). The pull above passes
   # over them. Every time, not once: a tag names the upstream release, not
   # the icons it was built with, and a pull or a build that nothing changed
   # takes seconds.
-  as_root "${ROOT}/../tools/images.sh" "${ROOT}"
-  # Homarr and Aurral offer their onboarding, and Audiobookshelf its root
-  # account, to whoever claims it first on a database without their account,
-  # so each is done before its unit starts it (homarr.sh, aurral.sh,
-  # audiobookshelf.sh).
-  as_root ./scripts/homarr.sh --bootstrap
-  as_root ./scripts/qui-account.sh
-  as_root ./scripts/autobrr-account.sh
-  as_root ./scripts/aurral.sh --onboard
-  as_root ./scripts/audiobookshelf.sh --init
+  setup_try as_root "${ROOT}/../tools/images.sh" "${ROOT}" || rc=3
+  # Homarr, qui, autobrr, Aurral and Audiobookshelf each hand their first
+  # account to whoever claims it on a database without one, so each is made
+  # before its unit starts it. One whose account could not be made is left out
+  # of the up below, or as it is where it runs, and so costs itself alone.
+  local without=()
+  setup_try as_root ./scripts/homarr.sh --bootstrap || without+=(media-homarr)
+  setup_try as_root ./scripts/qui-account.sh || without+=(media-qui)
+  setup_try as_root ./scripts/autobrr-account.sh || without+=(media-autobrr)
+  setup_try as_root ./scripts/aurral.sh --onboard || without+=(media-aurral)
+  setup_try as_root ./scripts/audiobookshelf.sh --init || without+=(media-audiobookshelf)
   # Dispatcharr's Postgres starts only once its directory exists, which this
   # makes, the all-in-one image's database carried into it first
   # (scripts/dispatcharr-db.sh).
-  as_root ./scripts/dispatcharr-db.sh
+  setup_try as_root ./scripts/dispatcharr-db.sh ||
+    without+=(media-dispatcharr-db media-dispatcharr-cache media-dispatcharr media-dispatcharr-celery)
+  (( ${#without[@]} == 0 )) || rc=3
   # The units, rendered from the stacks and .env: those of services
   # COMPOSE_PROFILES no longer enables stopped and removed, the rest started,
   # each restarted whose unit or environment changed, or that started before
@@ -491,10 +479,12 @@ step_stack() {
     profiles="$(tr -d ' ' <<<",${profiles}," | sed 's/,janitorr,/,/g; s/^,//; s/,$//')"
     echo "Janitorr waits for $(paste -sd ' ' <<<"${waits}"), which the jellyfin and firstrun steps make: firstrun starts it."
   fi
-  as_root env COMPOSE_PROFILES="${profiles}" "${stack}" "${ROOT}" up
+  setup_try as_root env COMPOSE_PROFILES="${profiles}" STACK_WITHOUT="${without[*]}" "${stack}" "${ROOT}" up ||
+    { (( $? == 3 )) || return 1; rc=3; }
   # autobrr makes its keys only once it serves, as its account: before
   # seeding and dashboard, which read autobrr with this one.
-  as_root ./scripts/autobrr-account.sh --key
+  [[ " ${without[*]} " == *" media-autobrr "* ]] || setup_try as_root ./scripts/autobrr-account.sh --key || rc=3
+  return "${rc}"
 }
 # Before downloads, which connects Jellyfin to each *arr by the key this
 # makes, and sso, which configures the plugin with it.
@@ -521,92 +511,4 @@ step_schedule() { as_root ./scripts/schedule.sh; }
 step_backup() { as_root ./scripts/backup.sh; }
 
 # --- run --------------------------------------------------------------------
-if [[ "${mode}" == reload ]]; then
-  run=("${RELOAD_STEPS[@]}")
-else
-  run=("${STEPS[@]}")
-fi
-# Each name is looked for in a here-string, not piped from printf: grep -q
-# leaving at its first match can cost printf a SIGPIPE, and under pipefail a
-# step that exists would then read as unknown, now and then.
-steps="$(printf '%s\n' "${run[@]}")"
-if [[ -n "${only}" ]]; then
-  grep -qxF -- "${only}" <<<"${steps}" || { echo "No step '${only}' (see --list)." >&2; exit 2; }
-  run=("${only}")
-elif [[ -n "${from}" ]]; then
-  grep -qxF -- "${from}" <<<"${steps}" || { echo "No step '${from}' (see --list)." >&2; exit 2; }
-  while [[ "${run[0]}" != "${from}" ]]; do run=("${run[@]:1}"); done
-fi
-
-# What tries a late step again. While firstrun's keys are missing, downloads
-# and dashboard pass without what reads them.
-tries_again() {
-  case "$1" in
-    firstrun) echo "make firstrun, then make downloads and make dashboard, which read the keys it makes" ;;
-    *) echo "make $1" ;;
-  esac
-}
-is_late() { [[ " ${LATE[*]} " == *" $1 "* ]]; }
-# The status of a command Ctrl-C or the session's end stopped. Under sudo
-# only the command gets the signal, so the shell that ran it sees this alone.
-interrupted() { [[ "$1" =~ ^(129|130|131|143)$ ]]; }
-
-# The late steps this run went on without, a line for each with what tries it
-# again.
-missed=()
-print_missed() {
-  local m
-  for m in "${missed[@]}"; do printf '  %-10s  %s\n' "${m}" "$(tries_again "${m}")"; done
-}
-# With FROM_PI=1 the Pi's make proxmox-vm runs this. It is what to run again
-# after a failure, it runs the smoke test next itself, and it reads those
-# lines from this file, for its own end.
-LEFT=.setup-left
-# The step's own status is not the run's, where 3 is a run that went on.
-step_failed() {
-  local rc=$? again="./scripts/setup.sh --from ${s}"
-  [[ "${mode}" != reload ]] || again+=" --reload"
-  [[ "${FROM_PI:-}" != 1 ]] || again="make proxmox-vm VM=media, on the Pi"
-  progress_fail "stopped at ${s}"
-  echo "Step '${s}' failed. Fix it, then: ${again}" >&2
-  if (( ${#missed[@]} )); then
-    echo "Before it, the run went on without these, and this tries each again:" >&2
-    print_missed >&2
-  fi
-  interrupted "${rc}" || exit 1
-}
-${dry} || rm -f "${LEFT}"
-progress_start "${#run[@]}"
-for s in "${run[@]}"; do
-  progress_step "${s}" "${WHAT[${s}]}"
-  ${dry} && continue
-  trap step_failed EXIT
-  # Called bare: as a condition, set -e would be off for the whole step, and
-  # a command failing part-way through it would pass unnoticed. A late step
-  # is called bare as well, in a shell of its own, which is all it ends.
-  if [[ -n "${only}" ]] || ! is_late "${s}"; then
-    "step_${s}"
-  else
-    set +e
-    (set -e; "step_${s}")
-    rc=$?
-    set -e
-    ! interrupted "${rc}" || exit "${rc}"
-    if (( rc )); then
-      missed+=("${s}")
-      progress_miss
-      echo "Step '${s}' failed, as it says above, and the run goes on without it." >&2
-    fi
-  fi
-  trap - EXIT
-done
-if (( ${#missed[@]} )); then
-  [[ "${FROM_PI:-}" != 1 ]] || print_missed >"${LEFT}"
-  progress_end "done, but for ${#missed[@]} of its steps"
-  echo "The rest is in place, the timers too. Each step that failed says why above, and" >&2
-  echo "sudo make smoke fails until it passes. What tries it again:" >&2
-  print_missed >&2
-  exit 3
-fi
-progress_end "done"
-[[ -n "${only}" || "${FROM_PI:-}" == 1 ]] || ${dry} || echo "Next: sudo make smoke proves the result, and its daily timer runs it from now on."
+setup_run "$@"

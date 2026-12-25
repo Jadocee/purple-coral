@@ -145,14 +145,18 @@ fixture's `.env` and the run's own Ed25519 key set over it as
 
 ### Setup past a step that fails (2026-12-25)
 
-`../tests/media-setup.sh` ran `setup.sh` in a Debian 13 container, with a
-stand-in for each script its steps run.
+`../tests/setup-vm.sh` ran this VM's `setup.sh`, and the other three's, in a
+Debian 13 container, with a stand-in for each script their steps run.
 
 - Before the change, a failing `sso` ended the run there, before the timers.
-- Each of the ten late steps, failing alone and all at once, left every step
-  after it run, the timers and the archive among them. The run exited 3, and
-  its last lines named each with what tries it again. A step before them that
-  exits 3 stopped the run, which exited 1.
+- Each of the eleven late steps, failing alone and all at once, left every
+  step after it run, the timers and the archive among them. The run exited 3,
+  and its last lines named each with what tries it again. A step before them
+  that exits 3 stopped the run, which exited 1.
+- With an image that could not be had, or `up` exiting 3, the run took every
+  step after `stack` and exited 3. With `up` exiting 1 it stopped there.
+- With one of the scripts that come before a unit's start failing, `up` was
+  told to leave out that script's app and no other.
 - Under Debian's sudo on a terminal, Ctrl-C stopped the run in `sso`, which
   sudo runs, and in `downloads`, which the operator's account runs.
 

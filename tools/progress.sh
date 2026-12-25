@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# The progress bar each host's scripts/setup.sh draws: sourced by it, never
-# run. The gateway's vm-install.sh sources it as well, for progress_keep_sudo
-# alone. Each step's heading carries the run's progress, the step's number
-# among those the run selected, a bar of the steps already done, the time
-# since the run began and the step's name, with what it does on the line
-# below. The run ends with the bar again, full when every step passed, short
-# by each step the run went on without, or where it stopped. The bar line
-# fits 80 columns, so the bars of a run line up one above the other.
+# The progress bar each host's scripts/setup.sh draws: sourced by it, or by
+# setup-vm.sh for a VM's, never run. The gateway's vm-install.sh sources it as
+# well, for progress_keep_sudo alone. Each step's heading carries the run's
+# progress, the step's number among those the run selected, a bar of the steps
+# already done, the time since the run began and the step's name, with what it
+# does on the line below. The run ends with the bar again, full when every step
+# passed, short by each step the run went on without, or where it stopped. The
+# bar line fits 80 columns, so the bars of a run line up one above the other.
 #
 # It prints whole lines and nothing else. No cursor moves and no scrolling
 # region is set, so each step's own output, its prompts and the terminal's

@@ -26,8 +26,10 @@ reload: ## Apply a changed .env: secrets, host, firewall, containers, timers
 validate: ## Pre-flight checks: .env, rendering, firewall, the stacks, invariants
 	@./scripts/validate.sh
 
+# Setup's stack step, which is where all that comes before the units and after
+# them is said.
 up: validate ## Start everything COMPOSE_PROFILES enables, stop what it no longer does, restart what changed
-	$(STACK) up
+	@./scripts/setup.sh --only stack
 
 down: ## Stop the stack, keeping all state
 	$(STACK) down
@@ -42,8 +44,7 @@ pull: ## Pull the pinned images
 build: ## Pull the images made here, Wallos's and the household job's when jobs is on, from the estate's registry, or build them
 	@sudo ../tools/images.sh .
 
-update: validate pull build ## Pull and build, then recreate whatever changed
-	$(STACK) up
+update: up ## Pull and build what the checkout now pins, then recreate whatever changed
 
 logs: ## Follow every container's logs in the journal
 	@$(STACK) logs

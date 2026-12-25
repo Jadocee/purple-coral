@@ -164,7 +164,7 @@ make setup
 | `host` | root | the account, the trees, Podman's settings and API socket, AppArmor's empty profile for crun turned off, the five networks and the secret files containers read: gluetun's key and its server list's folder, qui's session secret with `qui` on and the Dozzle agent's pair with `logs` on. Then the OS baseline, `../tools/host-baseline.sh`: unattended-upgrades for Debian's security suite and point updates, rebooting at `HOST_REBOOT_TIME` when they need it, sudo-rs as sudo once it reads the policy cleanly (`../tools/sudo-rs.sh`), su for the group `sudo` alone, the kernel's settings in `../tools/kernel-hardening.conf` and SSH, installed if missing and held to the estate's keys-only policy once an account that can sudo holds a key, which it asks for on a terminal |
 | `firewall` | root | applies `table inet media`, then waits for you to type `keep` |
 | `seed` | root | qBittorrent's account, key, binding and static forwarded port. Jellyfin's known proxy. With `usenet` on, SABnzbd's port and keys |
-| `stack` | root | pulls the pinned images, and pulls or builds those made here. Before autobrr, Homarr or qui first serves anyone, it makes their accounts and Homarr's key, and it completes Aurral's onboarding before Aurral serves and makes Audiobookshelf's account before Audiobookshelf serves (steps 7, 10, 11, 13 and 14 below). Then it brings the units up, Janitorr's only once every key it reads is in `.env` (step 12 below), waits for every container and makes `AUTOBRR_API_KEY` as autobrr's account (step 11 below). The wait says every 30 seconds what it still waits for, and fails, naming them with the last lines each has logged, once a unit has restarted twice or none has come up for 10 minutes ([docs/podman.md](../../docs/podman.md#running-and-restarting)) |
+| `stack` | root | pulls the pinned images, and pulls or builds those made here. Before autobrr, Homarr or qui first serves anyone, it makes their accounts and Homarr's key, and it completes Aurral's onboarding before Aurral serves and makes Audiobookshelf's account before Audiobookshelf serves (steps 7, 10, 11, 13 and 14 below). Then it brings the units up, Janitorr's only once every key it reads is in `.env` (step 12 below), waits for every container and makes `AUTOBRR_API_KEY` as autobrr's account (step 11 below). The wait says every 30 seconds what it still waits for. A service that does not come up, or whose image cannot be had, is named, with the last lines it has logged, and costs itself alone ([docs/podman.md](../../docs/podman.md#running-and-restarting)) |
 | `jellyfin` | root | Jellyfin's first run (step 4 below): on a Jellyfin whose wizard is not complete, the administrator, the metadata's country and language and the libraries Movies, Shows and Music. Then `JELLYFIN_API_KEY`, made as the administrator where `.env` holds none, Jellyfin refuses it or the step has just completed the wizard, and with `janitorr` on, Janitorr's own Jellyfin account (step 12 below) |
 | `firstrun` | root | Seerr's setup and Jellystat's and Dispatcharr's first accounts, which would otherwise go to whoever opened each app first, and Tdarr's libraries (steps 6, 9 and 11 below). Then `SEERR_API_KEY`, `BAZARR_API_KEY` and `JELLYSTAT_API_KEY`, each adopted or made where `.env` holds none or the app refuses it, and Janitorr, started once every key it reads is in `.env` (step 12 below) |
 | `downloads` | you | the download side from `config/static/downloads/downloads.yaml` (step 1 below): the login of Prowlarr and each \*arr that has none, qBittorrent's categories and working hours, each \*arr's root folder, client and release profiles, then Prowlarr's applications, FlareSolverr proxy and indexers, each tested as it is saved. Each \*arr's Jellyfin connection follows once `JELLYFIN_API_KEY` exists (step 3 below). With their profiles on, it wires Profilarr, Seerr once its setup is done (step 6 below), Bazarr (step 8 below), qui (step 10 below), SABnzbd and slskd as well |
@@ -184,13 +184,15 @@ new session cannot connect, let the 120 seconds run out and the previous table
 comes back.
 
 A step that fails stops the run, which exits 1 and names the command that
-resumes from it, or the Pi's `make proxmox-vm` where that ran it. The steps
-from `firstrun` to `ollama` are the exception. The stack serves without each of
-them, and most rest on something outside the VM, such as Authentik, GitHub or
-an indexer. So one that fails says why, and the run goes on without it to the
-timers and the first archive. Such a run exits 3, its bar short of full, and
-its last lines name each step it went on without and what tries it again, such
-as `make sso`. `make smoke` fails until that step passes.
+resumes from it, or the Pi's `make proxmox-vm` where that ran it. There are two
+exceptions. The `stack` step fails for a service that does not come up or an
+image that cannot be had, and the rest of the stack serves without it. It serves
+without the steps from `firstrun` to `ollama` as well, and most of those rest on
+something outside the VM, such as Authentik, GitHub or an indexer. So each says
+why it failed, and the run goes on without it to the timers and the first
+archive. Such a run exits 3, its bar short of full, and its last lines name each
+step it went on without and what tries it again, such as `make sso`. `sudo make
+smoke` fails until that step passes.
 
 ## 4. First run, app by app
 

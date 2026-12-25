@@ -63,8 +63,8 @@ if [[ "${mode}" == init ]]; then
   # keeps a rollback journal, which a reader needs no write to, so the
   # folder is mounted read-only.
   image="$(stack_image audiobookshelf)"
-  # The profile turned on by hand before make reload has built the image and
-  # made the folder, which make up does neither of.
+  # The image could not be had, or the profile was turned on by hand with no
+  # make reload since, whose host step makes the folder.
   if ! pm image exists "${image}" || [[ ! -d "${CONFIG_ROOT}/audiobookshelf/config" ]]; then
     echo "Audiobookshelf is not on this host yet, as its image ${image} or ${CONFIG_ROOT}/audiobookshelf/config is missing: make reload builds the one, makes the other and gives Audiobookshelf its account before it serves" >&2
     exit 1

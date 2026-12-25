@@ -136,14 +136,19 @@ make setup
 | `storage` | root | `../tools/data-disk.sh`: gives a blank data disk from the host's HDD two ext4 partitions, `backup` and `podman`, or takes a disk already labelled so, and mounts them by label at `BACKUP_DEST`'s parent and the `apps` account's home, `/var/lib/selfhost-apps/podman`, moving what each held. It refuses a disk whose `backup` holds another VM's archives, and grows `podman`, the last partition, into a disk grown on the host, while mounted. The account's services then wait for the home's mount, so a disk missing at boot keeps the stack down rather than starting it afresh on the OS disk. A VM without the disk is told so and keeps both on its OS disk (docs/01-proxmox.md, section 1). Again at each `make reload` |
 | `host` | root | refuses a kernel without IPv6, then makes the `apps` account at `PUID`, the trees in `CONFIG_ROOT`, bridge filtering, the account's subordinate IDs, lingering session and Podman settings and the two networks in its Podman. Then the OS baseline, `../tools/host-baseline.sh`: unattended-upgrades for Debian's security suite and point updates, rebooting at `HOST_REBOOT_TIME` when they need it, sudo-rs as sudo once it reads the policy cleanly (`../tools/sudo-rs.sh`), su for the group `sudo` alone, the kernel's settings in `../tools/kernel-hardening.conf` and SSH, installed if missing and held to the estate's keys-only policy once an account that can sudo holds a key, which it asks for on a terminal |
 | `firewall` | root | applies `table inet apps`, then waits for you to type `keep` |
-| `stack` | root | pulls the pinned images and pulls or builds those made here into the account's, renders its units and stops and removes those of a profile switched off, restarts any that changed or started before Podman's settings last did, and waits for every container to be healthy. Then, with `convert` on, it makes ConvertX's account from `.env` (`scripts/convertx-account.sh`) |
+| `stack` | root | pulls the pinned images and pulls or builds those made here into the account's, renders its units and stops and removes those of a profile switched off, restarts any that changed or started before Podman's settings last did, and waits for every container to be healthy. A service that does not come up, or whose image cannot be had, is named, with the last lines it has logged, and costs itself alone. Then, with `convert` on, it makes ConvertX's account from `.env` (`scripts/convertx-account.sh`) |
 | `schedule` | root | the backup, drill and smoke timers, the off-box push with both its variables set, and the failure alert with `ALERT_URL` |
 | `backup` | root | the first archive, which `make smoke` and its daily timer look for. The timer's first is that night |
 
 At the `firewall` step, open a second SSH session before typing `keep`: if the
 new session cannot connect, let the 120 seconds run out and the previous table
-comes back. A step that fails names the command that resumes from it, which is
-the Pi's `make proxmox-vm` where that ran it.
+comes back.
+
+A step that fails stops the run, which exits 1 and names the command that
+resumes from it, or the Pi's `make proxmox-vm` where that ran it. The `stack`
+step does not where only some services are not up, nor does `backup`. The run
+goes on to the timers, exits 3, and its last lines name each step it went on
+without and what tries it again. `sudo make smoke` fails until that passes.
 
 Setup does not run the smoke test. On a first install `sudo make smoke`
 fails on one thing that only you can settle, and says so: **Proxmox's

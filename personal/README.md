@@ -218,11 +218,12 @@ make setup
 
 `make setup` runs `scripts/setup.sh`: preflight, secrets, validation, host
 preparation, the firewall (which reverts after 120 seconds unless you type
-`keep`), the stack, the household check, the timers, the first backup and
-the smoke test, in that order. `./scripts/setup.sh --list` shows the steps
-and `--from STEP` resumes. Then follow docs/02-install.md for each app's
-first run, which decides who owns each one, and docs/06-household.md for
-the ledger.
+`keep`), the stack, the household check, the timers and the first backup, in
+that order. `./scripts/setup.sh --list` shows the steps and `--from STEP`
+resumes. A service that does not come up stops nothing, and the last lines
+say what tries it again. `sudo make smoke` then proves the result. Follow
+docs/02-install.md for each app's first run, which decides who owns each
+one, and docs/06-household.md for the ledger.
 
 ## Day to day
 

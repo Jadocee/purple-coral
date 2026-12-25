@@ -1833,9 +1833,10 @@ bootstrap_undo() {
 }
 bootstrap() {
   local was _
+  # Started again after a failure only where its account exists.
   was=false
-  [[ "$(pm inspect -f '{{.State.Running}}' media-homarr 2>/dev/null)" == true ]] && was=true
-  # shellcheck disable=SC2064  # whether it ran before this stopped it
+  [[ "${step}" == finish && "$(pm inspect -f '{{.State.Running}}' media-homarr 2>/dev/null)" == true ]] && was=true
+  # shellcheck disable=SC2064  # whether it is to run again
   trap "bootstrap_undo ${was}" EXIT
   echo "      making homarr-converge and its key on a one-off Homarr that publishes nothing"
   local out

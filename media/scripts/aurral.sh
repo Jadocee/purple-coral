@@ -65,8 +65,8 @@ if [[ "${mode}" == onboard ]]; then
   # a write-ahead log, which a reader needs to share, so the folder is
   # mounted writable and the database opened read-only.
   image="$(stack_image aurral)"
-  # The profile turned on by hand before make reload has built the image and
-  # made the folder, which make up does neither of.
+  # The image could not be had, or the profile was turned on by hand with no
+  # make reload since, whose host step makes the folder.
   if ! pm image exists "${image}" || [[ ! -d "${CONFIG_ROOT}/aurral" ]]; then
     echo "Aurral is not on this host yet, as its image ${image} or ${CONFIG_ROOT}/aurral is missing: make reload builds the one, makes the other and onboards Aurral before it serves" >&2
     exit 1

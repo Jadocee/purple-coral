@@ -10,14 +10,19 @@
 #   ./scripts/setup.sh --only STEP     run one step
 #   ./scripts/setup.sh --dry-run       print what would run
 #   ./scripts/setup.sh --reload        apply a changed .env or checkout
+#
+# Exits 0 with every step done, 1 where a step stopped the run, 2 for an
+# option or a step it does not know, and 3 where it went on past the pull
+# step, which its last lines name with what tries it again
+# (../tools/setup-vm.sh).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "${ROOT}"
 # shellcheck source=scripts/lib.sh
 source "${ROOT}/scripts/lib.sh"
-# shellcheck source=../tools/progress.sh
-source "${ROOT}/../tools/progress.sh" ||
+# shellcheck source=../tools/setup-vm.sh
+source "${ROOT}/../tools/setup-vm.sh" ||
   { echo "tools/ is not checked out beside this directory: git -C ${ROOT}/.. sparse-checkout add tools" >&2; exit 1; }
 
 # No stack starts here: Renovate is a job, which the schedule step's timer
@@ -34,25 +39,8 @@ declare -A WHAT=(
   [schedule]="the weekly run and scan, the resources check and the smoke test's timers (root)"
 )
 RELOAD_STEPS=(packages validate host firewall pull schedule)
-
-mode=all from="" only="" dry=false
-while (( $# )); do
-  case "$1" in
-    --list) for s in "${STEPS[@]}"; do printf '  %-10s %s\n' "${s}" "${WHAT[${s}]}"; done; exit 0 ;;
-    --from) from="${2:?--from needs a step}"; shift ;;
-    --only) only="${2:?--only needs a step}"; shift ;;
-    --dry-run) dry=true ;;
-    --reload) mode=reload ;;
-    *) echo "unknown option: $1 (see --list)" >&2; exit 2 ;;
-  esac
-  shift
-done
-
-if [[ $EUID -eq 0 ]]; then
-  echo "Run this as the operator, not with sudo: .env must stay yours, and the" >&2
-  echo "steps that need root ask for it themselves." >&2
-  exit 1
-fi
+# Each timer's run pulls its image again where it is missing.
+LATE=(pull)
 
 as_root() { sudo "$@"; }
 
@@ -129,41 +117,4 @@ step_pull() {
 step_schedule() { as_root ./scripts/schedule.sh; }
 
 # --- run --------------------------------------------------------------------
-if [[ "${mode}" == reload ]]; then
-  run=("${RELOAD_STEPS[@]}")
-else
-  run=("${STEPS[@]}")
-fi
-# Each name is looked for in a here-string, not piped from printf: grep -q
-# leaving at its first match can cost printf a SIGPIPE, and under pipefail a
-# step that exists would then read as unknown, now and then.
-steps="$(printf '%s\n' "${run[@]}")"
-if [[ -n "${only}" ]]; then
-  grep -qxF -- "${only}" <<<"${steps}" || { echo "No step '${only}' (see --list)." >&2; exit 2; }
-  run=("${only}")
-elif [[ -n "${from}" ]]; then
-  grep -qxF -- "${from}" <<<"${steps}" || { echo "No step '${from}' (see --list)." >&2; exit 2; }
-  while [[ "${run[0]}" != "${from}" ]]; do run=("${run[@]:1}"); done
-fi
-
-# With FROM_PI=1 the Pi's make proxmox-vm runs this. It is what to run again
-# after a failure, and it runs the smoke test next itself.
-step_failed() {
-  local again="./scripts/setup.sh --from ${s}"
-  [[ "${mode}" != reload ]] || again+=" --reload"
-  [[ "${FROM_PI:-}" != 1 ]] || again="make proxmox-vm VM=renovate, on the Pi"
-  progress_fail "stopped at ${s}"
-  echo "Step '${s}' failed. Fix it, then: ${again}" >&2
-}
-progress_start "${#run[@]}"
-for s in "${run[@]}"; do
-  progress_step "${s}" "${WHAT[${s}]}"
-  ${dry} && continue
-  # Called bare: as a condition, set -e would be off for the whole step, and
-  # a command failing part-way through it would pass unnoticed.
-  trap step_failed EXIT
-  "step_${s}"
-  trap - EXIT
-done
-progress_end "done"
-[[ -n "${only}" || "${FROM_PI:-}" == 1 ]] || ${dry} || echo "Next: sudo make smoke proves the result, and its daily timer runs it from now on."
+setup_run "$@"

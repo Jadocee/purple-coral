@@ -9,14 +9,19 @@
 #   ./scripts/setup.sh --only STEP     run one step
 #   ./scripts/setup.sh --dry-run       print what would run
 #   ./scripts/setup.sh --reload        apply a changed .env to the running stack
+#
+# Exits 0 with every step done, 1 where a step stopped the run, 2 for an
+# option or a step it does not know, and 3 where it went on past the stack,
+# household or backup step, which its last lines name with what tries each
+# again (../tools/setup-vm.sh).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "${ROOT}"
 # shellcheck source=scripts/lib.sh
 source "${ROOT}/scripts/lib.sh"
-# shellcheck source=../tools/progress.sh
-source "${ROOT}/../tools/progress.sh" ||
+# shellcheck source=../tools/setup-vm.sh
+source "${ROOT}/../tools/setup-vm.sh" ||
   { echo "tools/ is not checked out beside this directory: git -C ${ROOT}/.. sparse-checkout add tools" >&2; exit 1; }
 
 STEPS=(packages preflight env validate storage host firewall stack household schedule backup)
@@ -34,25 +39,7 @@ declare -A WHAT=(
   [backup]="an archive now, which smoke requires and the first drill reads (root)"
 )
 RELOAD_STEPS=(packages env validate storage host firewall stack household schedule)
-
-mode=all from="" only="" dry=false
-while (( $# )); do
-  case "$1" in
-    --list) for s in "${STEPS[@]}"; do printf '  %-10s %s\n' "${s}" "${WHAT[${s}]}"; done; exit 0 ;;
-    --from) from="${2:?--from needs a step}"; shift ;;
-    --only) only="${2:?--only needs a step}"; shift ;;
-    --dry-run) dry=true ;;
-    --reload) mode=reload ;;
-    *) echo "unknown option: $1 (see --list)" >&2; exit 2 ;;
-  esac
-  shift
-done
-
-if [[ $EUID -eq 0 ]]; then
-  echo "Run this as the operator, not with sudo: .env must stay yours, and the" >&2
-  echo "steps that need root ask for it themselves." >&2
-  exit 1
-fi
+LATE=(household backup)
 
 as_root() { sudo "$@"; }
 
@@ -276,8 +263,10 @@ step_firewall() {
   as_root ./scripts/firewall.sh
 }
 step_stack() {
-  local stack="${ROOT}/../tools/stack.sh"
-  as_root "${stack}" "${ROOT}" pull
+  local stack="${ROOT}/../tools/stack.sh" rc=0
+  # An image that cannot be had, or a service that does not come up, costs
+  # itself alone (tools/stack.sh): the step does all it can, then exits 3.
+  setup_try as_root "${stack}" "${ROOT}" pull || rc=3
   # The household job's, up-fetch's and Wallos's images, pulled from the
   # estate's registry where CI published them for exactly these files, else
   # built here (tools/images.sh), into the account's own images. No pin
@@ -286,27 +275,25 @@ step_stack() {
   # and a cached build that nothing changed takes seconds. Otherwise the
   # timer would build them in the middle of a run, or run code older than
   # the checkout.
-  as_root ./scripts/household.sh build
-  as_root "${ROOT}/../tools/images.sh" "${ROOT}"
+  setup_try as_root ./scripts/household.sh build || rc=3
+  setup_try as_root "${ROOT}/../tools/images.sh" "${ROOT}" || rc=3
   # The units, rendered from the stacks and .env into the account's: those of
   # services COMPOSE_PROFILES no longer enables stopped and removed, the rest
   # started, each restarted whose unit or environment changed, or that
   # started before its Podman's settings last did, and each waited for until
   # it is healthy (tools/stack.sh). A run of the household job is a one-off,
   # no unit's, and left to finish.
-  local failed=0
-  as_root "${stack}" "${ROOT}" up || failed=1
+  setup_try as_root "${stack}" "${ROOT}" up || { (( $? == 3 )) || return 1; rc=3; }
   # What each app would otherwise ask its first visitor for: Wallos's one
   # account, Ghostfolio's currency and sign-up, and openNutrition's food
   # data, while its profile is on (scripts/wallos.sh, scripts/wealth.sh and
   # scripts/nutrition.sh). Each is made even when another service never
-  # turned healthy, or one of the others failed: the step fails all the
-  # same, but a sign-up left open until the fault is found is one a stranger
-  # can take.
-  as_root ./scripts/wallos.sh || failed=1
-  as_root ./scripts/wealth.sh || failed=1
-  as_root ./scripts/nutrition.sh --seed || failed=1
-  return "${failed}"
+  # turned healthy, or one of the others failed, as a sign-up left open until
+  # the fault is found is one a stranger can take.
+  setup_try as_root ./scripts/wallos.sh || rc=3
+  setup_try as_root ./scripts/wealth.sh || rc=3
+  setup_try as_root ./scripts/nutrition.sh --seed || rc=3
+  return "${rc}"
 }
 # The mirror copies each partner's shares through rules and accounts the
 # converge made. On budgets without them it has nothing right to copy. The
@@ -319,7 +306,7 @@ step_household() {
     return 0
   fi
   local rc=0
-  as_root ./scripts/household.sh check || rc=$?
+  setup_try as_root ./scripts/household.sh check || rc=$?
   case "${rc}" in
     0) ;;
     2) echo "HOUSEHOLD_MIRROR is true, and .env lacks what the line above names (docs/06-household.md)." >&2
@@ -337,41 +324,4 @@ step_schedule() { as_root ./scripts/schedule.sh; }
 step_backup() { as_root ./scripts/backup.sh; }
 
 # --- run --------------------------------------------------------------------
-if [[ "${mode}" == reload ]]; then
-  run=("${RELOAD_STEPS[@]}")
-else
-  run=("${STEPS[@]}")
-fi
-# Each name is looked for in a here-string, not piped from printf: grep -q
-# leaving at its first match can cost printf a SIGPIPE, and under pipefail a
-# step that exists would then read as unknown, now and then.
-steps="$(printf '%s\n' "${run[@]}")"
-if [[ -n "${only}" ]]; then
-  grep -qxF -- "${only}" <<<"${steps}" || { echo "No step '${only}' (see --list)." >&2; exit 2; }
-  run=("${only}")
-elif [[ -n "${from}" ]]; then
-  grep -qxF -- "${from}" <<<"${steps}" || { echo "No step '${from}' (see --list)." >&2; exit 2; }
-  while [[ "${run[0]}" != "${from}" ]]; do run=("${run[@]:1}"); done
-fi
-
-# With FROM_PI=1 the Pi's make proxmox-vm runs this. It is what to run again
-# after a failure, and it runs the smoke test next itself.
-step_failed() {
-  local again="./scripts/setup.sh --from ${s}"
-  [[ "${mode}" != reload ]] || again+=" --reload"
-  [[ "${FROM_PI:-}" != 1 ]] || again="make proxmox-vm VM=personal, on the Pi"
-  progress_fail "stopped at ${s}"
-  echo "Step '${s}' failed. Fix it, then: ${again}" >&2
-}
-progress_start "${#run[@]}"
-for s in "${run[@]}"; do
-  progress_step "${s}" "${WHAT[${s}]}"
-  ${dry} && continue
-  # Called bare: as a condition, set -e would be off for the whole step, and
-  # a command failing part-way through it would pass unnoticed.
-  trap step_failed EXIT
-  "step_${s}"
-  trap - EXIT
-done
-progress_end "done"
-[[ -n "${only}" || "${FROM_PI:-}" == 1 ]] || ${dry} || echo "Next: sudo make smoke proves the result, and its daily timer runs it from now on."
+setup_run "$@"

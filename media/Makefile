@@ -26,14 +26,12 @@ reload: ## Apply a changed .env: secrets, host, firewall, containers, timers
 validate: ## Pre-flight checks: .env, rendering, firewall, the stacks, invariants
 	@./scripts/validate.sh
 
+# Setup's stack step, which is where all that comes before the units and after
+# them is said. As in setup's own run, a key Janitorr waits for is noted and
+# not failed: that step holds Janitorr back until each is made.
+up: export FIRSTRUN_AHEAD := 1
 up: validate tunnel-key ## Start everything COMPOSE_PROFILES enables, stop what it no longer does, restart what changed
-	@sudo ./scripts/homarr.sh --bootstrap
-	@sudo ./scripts/qui-account.sh
-	@sudo ./scripts/autobrr-account.sh
-	@sudo ./scripts/aurral.sh --onboard
-	@sudo ./scripts/audiobookshelf.sh --init
-	@sudo ./scripts/dispatcharr-db.sh
-	$(STACK) up
+	@./scripts/setup.sh --only stack
 
 down: ## Stop the stack, keeping all state
 	$(STACK) down
@@ -62,14 +60,7 @@ pull: ## Pull the pinned images
 build: ## Pull the images made here (images/) from the estate's registry, or build them
 	@sudo ../tools/images.sh .
 
-update: validate tunnel-key pull build ## Pull and build, then recreate whatever changed
-	@sudo ./scripts/homarr.sh --bootstrap
-	@sudo ./scripts/qui-account.sh
-	@sudo ./scripts/autobrr-account.sh
-	@sudo ./scripts/aurral.sh --onboard
-	@sudo ./scripts/audiobookshelf.sh --init
-	@sudo ./scripts/dispatcharr-db.sh
-	$(STACK) up
+update: up ## Pull and build what the checkout now pins, then recreate whatever changed
 
 # gluetun reads its key from the file host-prep.sh writes, and keeps its
 # server list in the folder it makes, which the host step of make setup and

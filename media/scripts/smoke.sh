@@ -543,7 +543,7 @@ if profile_on autobrr; then
   autobrr_onboard="$(curl -s -m 10 -w ' %{http_code}' "http://${VM_MEDIA_HOST}:7474/api/auth/onboard")" || autobrr_onboard=""
   case "${autobrr_onboard}" in
     *"already registered"*" 503") pass "autobrr has its account, so its onboarding makes no other" ;;
-    *" 204") bad "autobrr offers its onboarding, which makes the account for whoever opens it first: sudo make up makes AUTOBRR_USER's before it starts autobrr" ;;
+    *" 204") bad "autobrr offers its onboarding, which makes the account for whoever opens it first: make up makes AUTOBRR_USER's before it starts autobrr" ;;
     *) bad "autobrr did not answer /api/auth/onboard at ${VM_MEDIA_HOST}:7474: ${autobrr_onboard:-no answer}" ;;
   esac
   if [[ -z "${AUTOBRR_API_KEY:-}" ]]; then
@@ -575,7 +575,7 @@ if profile_on aurral; then
   aurral_boot="$(curl -s -m 10 "http://${VM_MEDIA_HOST}:3001/api/health/bootstrap")" || aurral_boot=""
   case "${aurral_boot}" in
     *'"onboardingRequired":false'*) pass "Aurral's onboarding is done, so it makes no other administrator" ;;
-    *'"onboardingRequired":true'*) bad "Aurral offers its onboarding, which makes an administrator of whoever completes it first: sudo make up completes it before Aurral serves" ;;
+    *'"onboardingRequired":true'*) bad "Aurral offers its onboarding, which makes an administrator of whoever completes it first: make up completes it before Aurral serves" ;;
     *) bad "Aurral did not answer /api/health/bootstrap at ${VM_MEDIA_HOST}:3001: ${aurral_boot:-no answer}" ;;
   esac
   if ! pm container exists media-aurral; then
@@ -613,7 +613,7 @@ if profile_on audiobooks; then
   abs_status="$(curl -s -m 10 "http://${VM_MEDIA_HOST}:13378/status")" || abs_status=""
   case "${abs_status}" in
     *'"isInit":true'*) pass "Audiobookshelf has its root account, so /init makes no other" ;;
-    *'"isInit":false'*) bad "Audiobookshelf has no root account, so /init makes one for whoever asks first: sudo make up makes it before Audiobookshelf serves" ;;
+    *'"isInit":false'*) bad "Audiobookshelf has no root account, so /init makes one for whoever asks first: make up makes it before Audiobookshelf serves" ;;
     *) bad "Audiobookshelf did not answer /status at ${VM_MEDIA_HOST}:13378: ${abs_status:-no answer}" ;;
   esac
   abs_home="$(curl -s -m 10 -o /dev/null -w '%{redirect_url}' "http://${VM_MEDIA_HOST}:13378/")" || abs_home=""

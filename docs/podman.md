@@ -32,7 +32,7 @@ sudo for root when the caller is not.
 
 | Command | What it does |
 |---|---|
-| `make up` | brings the units up to date and starts the target. A unit that changed, or that started before a setting, a secret file it binds or a render it reads changed, restarts. Each is waited for until healthy, or until 30 seconds after its start where it has no health check, with a line every 30 seconds naming those still starting or not yet healthy, so that a first start's minutes of health checks never look like a hang. One that does not come up, or whose image cannot be had, is named and costs itself alone ([Running and restarting](#running-and-restarting)) |
+| `make up` | brings the units up to date and starts the target. A unit that changed, or that started before a setting, a secret file it binds or a render it reads changed, restarts. Each is waited for until healthy, or until 30 seconds after its start where it has no health check, with a line every 30 seconds naming those still starting or not yet healthy, so that a first start's minutes of health checks never look like a hang. One that does not come up, or whose image cannot be had, is named and costs itself alone ([Running and restarting](#running-and-restarting)). On the media, apps and personal VMs it is setup's `stack` step, which first pulls or builds what is missing |
 | `make down`, `make restart` | stops the target, or restarts every unit |
 | `make ps` | shows each unit's state and its container's, health included |
 | `make logs` | follows every container's log in the journal |
@@ -71,8 +71,9 @@ Debian 13's Podman under systemd.
 - **An image that cannot be had keeps its service as it is.** `make up` pulls
   what is missing before it changes a unit. A service in place whose new image
   cannot be pulled or built goes on as it was, a new one is left out, and both
-  are named at the end ([decisions.md](decisions.md), One service that cannot
-  start costs itself alone).
+  are named at the end. An app of the media VM's whose first account could not
+  be made is held the same way ([decisions.md](decisions.md), One service that
+  cannot start costs itself alone).
 - **Dependencies.** A dependency the stacks mark `restart: true` restarts its
   dependents with it. Any other is wanted, not required, so one service's
   restart takes no other down. gluetun's members follow it, and

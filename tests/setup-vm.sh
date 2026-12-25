@@ -1,0 +1,314 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016  # expanded in the operator's shell, not here
+# tools/setup-vm.sh and the four VMs' scripts/setup.sh it drives: the order of
+# their steps and how a run ends, in a Debian 13 container on no network. A
+# stand-in takes the place of each script the steps run: it logs that it ran,
+# then passes, exits as the case says or dies as Ctrl-C under sudo kills it.
+# Proved on the media VM's: a run whose steps all pass, a step that stops the
+# run with what everything after rests on, each late step failing alone and all
+# of them at once, with the timers in place all the same, a stop after a late
+# step failed, a reload, one step alone, a run from a later step, and what a
+# run from the Pi leaves it to read. Then, on each: a stack step that gets all
+# up but one service, or cannot get an image, costs no later step, one that
+# puts nothing in place stops the run, and an app whose first account cannot
+# be made is alone left out. Each case states what it expects, and the run
+# exits 1 if any does not hold. Run it when a setup.sh's steps or its end,
+# tools/setup-vm.sh or tools/progress.sh change (the estate's AGENTS.md,
+# section 6).
+#
+#   tests/setup-vm.sh     needs Podman, or Docker, and no network
+set -uo pipefail
+
+IMAGE="docker.io/library/debian:trixie@sha256:db311a288aef4e4e0a3c2c1de9a948150774c7a16ac449fc117c899faff8902c"
+
+if [[ "${1:-}" != --inside ]]; then
+  ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+  engine="$(command -v podman || command -v docker)" ||
+    { echo "Neither Podman nor Docker is installed here." >&2; exit 2; }
+  exec "${engine}" run --rm --network none -v "${ROOT}:/tree:ro" "${IMAGE}" \
+    bash /tree/tests/setup-vm.sh --inside
+fi
+
+# --- inside the container, as root -------------------------------------------
+E=/opt/selfhost
+M="${E}/media"
+RAN=/tmp/ran
+FAILS=/tmp/fails
+passed=0
+failed=0
+section() { printf '\n== %s\n' "$1"; }
+expect() {
+  local what="$1"
+  shift
+  if "$@"; then
+    passed=$((passed + 1)); printf 'PASS  %s\n' "${what}"
+  else
+    failed=$((failed + 1)); printf 'FAIL  %s\n' "${what}"
+    [[ -z "${out:-}" ]] || tail -n 25 <<<"${out}" | sed 's/^/      | /'
+  fi
+}
+has() { grep -qF -- "$2" <<<"$1"; }
+lacks() { ! grep -qF -- "$2" <<<"$1"; }
+
+# The media VM's late steps, each with the script it runs, in the order they
+# come.
+LATE=(firstrun:firstrun downloads:downloads seeding:qbittorrent-seeding aurral:aurral audiobooks:audiobookshelf
+      sso:jellyfin-sso plugins:jellyfin-plugins dashboard:homarr transcode:jellyfin-transcode ollama:ollama backup:backup)
+
+useradd -m -s /bin/bash op
+mkdir -p "${E}/tools"
+cp /tree/tools/podman.sh /tree/tools/progress.sh /tree/tools/setup-vm.sh "${E}/tools/"
+cat >/usr/local/bin/stand-in <<'STANDIN'
+#!/usr/bin/env bash
+ran="$(basename "$0" .sh)${*:+ $*}"
+echo "${ran}${STACK_WITHOUT:+ without ${STACK_WITHOUT}}" >>/tmp/ran
+echo "${ran} says what it did."
+fault="/tmp/fails/${ran//\//_}"
+[[ -e "${fault}" ]] || exit 0
+how="$(<"${fault}")"
+[[ "${how}" != INT ]] || kill -INT $$
+echo "FAIL  ${ran}, for the reason it gives here" >&2
+exit "${how}"
+STANDIN
+# A failure is the step's own from the first command that fails: sudo -k, say.
+cat >/usr/local/bin/sudo <<'SUDO'
+#!/bin/sh
+[ "$1" != -n ] || exit 0
+exec "$@"
+SUDO
+chmod 0755 /usr/local/bin/stand-in /usr/local/bin/sudo
+for vm in media apps personal renovate; do
+  mkdir -p "${E}/${vm}/scripts"
+  cp /tree/${vm}/Makefile "${E}/${vm}/"
+  cp /tree/${vm}/scripts/setup.sh /tree/${vm}/scripts/lib.sh "${E}/${vm}/scripts/"
+  install -m 600 "/tree/tests/fixtures/${vm}.env" "${E}/${vm}/.env"
+  for f in /tree/${vm}/scripts/*.sh; do
+    [[ -e "${E}/${vm}/scripts/${f##*/}" ]] || ln -s /usr/local/bin/stand-in "${E}/${vm}/scripts/${f##*/}"
+  done
+done
+# Renovate's pull step is made of functions, and Podman is not here.
+cat >>"${E}/renovate/scripts/lib.sh" <<'LIB'
+stack_pull() { /usr/local/bin/pull; }
+LIB
+ln -s stand-in /usr/local/bin/pull
+for f in host-packages data-disk stack images; do ln -s /usr/local/bin/stand-in "${E}/tools/${f}.sh"; done
+chown -R op "${E}"
+
+# setup WHAT...: a run as op with those options, of the media VM's or, with
+# VM set, another's. A case that runs the steps starts at vpn, or at validate
+# where there is none, as those before it ask the host itself. fails SCRIPT
+# STATUS plants a fault, and mend takes every one out again.
+setup() {
+  rm -f "${RAN}"
+  out="$(cd "${E}/${VM:-media}" && runuser -u op -- env HOME=/home/op FROM_PI="${PI:-}" ./scripts/setup.sh "$@" 2>&1)"
+  rc=$?
+}
+fails() { printf '%s\n' "$2" >"${FAILS}/${1//\//_}"; }
+mend() { rm -rf "${FAILS:?}"; mkdir -p "${FAILS}"; }
+# The scripts run once the stack is up, in the order they ran.
+order() { sed -n '/^jellyfin-setup$/,$p' "${RAN}" | paste -sd ' '; }
+last() { tail -n 1 <<<"${out}"; }
+bar() { grep '==> ' <<<"${out}" | tail -n 1; }
+mend
+
+# --- the order ---------------------------------------------------------------
+section "the order"
+setup --list
+expect "--list names backup last, after schedule" test "$(awk '{print $1}' <<<"${out}" | tail -n 2 | paste -sd ' ')" = "schedule backup"
+setup --dry-run
+expect "--dry-run runs nothing and exits 0" test "${rc}" = 0 -a ! -e "${RAN}"
+expect "... every step named" test "$(grep -c '==> ' <<<"${out}")" = "$(( $(setup --list; wc -l <<<"${out}") + 1 ))"
+setup --dry-run --reload
+expect "a reload takes no archive, since a running stack has one" lacks "${out}" "  backup"
+for pair in "${LATE[@]}"; do
+  expect "make ${pair%%:*} is a target of media/Makefile" grep -q "^${pair%%:*}:" "${M}/Makefile"
+done
+
+section "every step passes"
+whole="jellyfin-setup firstrun downloads qbittorrent-seeding aurral audiobookshelf jellyfin-sso jellyfin-plugins homarr jellyfin-transcode ollama schedule backup"
+setup --from vpn
+expect "the run exits 0" test "${rc}" = 0
+expect "... each late step's script in its order, then the timers' and the archive's" test "$(order)" = "${whole}"
+expect "... the bar full" has "$(bar)" "100%"
+expect "... and what comes next said last" test "$(last)" = \
+  "Next: sudo make smoke proves the result, and its daily timer runs it from now on."
+
+section "a step with everything after resting on it"
+fails "stack ${M} up" 7
+setup --from vpn
+expect "the run stops there with 1, whatever the step's own status" test "${rc}" = 1
+expect "... nothing after it run" test "$(tail -n 1 "${RAN}")" = "stack ${M} up"
+expect "... and what goes on from there said" test "$(last)" = "Step 'stack' failed. Fix it, then: ./scripts/setup.sh --from stack"
+mend
+fails jellyfin-setup 3
+setup --from vpn
+expect "a step before the late ones that exits 3 stops the run with 1" test "${rc}" = 1
+expect "... no late step run after it" bash -c '! grep -qx firstrun "$1"' _ "${RAN}"
+mend
+
+section "a late step that fails"
+for pair in "${LATE[@]}"; do
+  step="${pair%%:*}" script="${pair#*:}"
+  mend
+  fails "${script}" 1
+  setup --from vpn
+  expect "${step}: the run exits 3" test "${rc}" = 3
+  expect "... every step after it run, the timers and the archive among them" test "$(order)" = "${whole}"
+  expect "... said as it happened" has "${out}" "Step '${step}' failed, as it says above, and the run goes on without it."
+  expect "... the last bar short of full" bash -c '[[ "$1" == *"done, but for 1 of its steps" && "$1" != *"100%"* ]]' _ "$(bar)"
+  expect "... and the last line it alone, with what tries it again" bash -c '[[ "$1" == "  $2 "*" make $2"* && "$3" == *"What tries it again:" ]]' _ \
+    "$(last)" "${step}" "$(tail -n 2 <<<"${out}" | head -n 1)"
+done
+mend
+fails downloads 3
+setup --from vpn
+expect "downloads, only something outside not answering: the same, by 3" bash -c '[[ $1 == 3 && "$2" == "  downloads   make downloads" ]]' _ "${rc}" "$(last)"
+mend
+for pair in "${LATE[@]}"; do fails "${pair#*:}" 1; done
+setup --from vpn
+expect "all eleven at once: 3, with every step run, the timers' among them" bash -c '[[ $1 == 3 && "$2" == "$3" ]]' _ "${rc}" "$(order)" "${whole}"
+expect "... each named at the end, in the order to try them" test "$(tail -n 11 <<<"${out}" | awk '{print $1}' | paste -sd ' ')" = \
+  "firstrun downloads seeding aurral audiobooks sso plugins dashboard transcode ollama backup"
+mend
+
+section "a stop after a late step failed"
+fails jellyfin-sso 1
+fails schedule 1
+setup --from vpn
+expect "the timers failing: the run exits 1" test "${rc}" = 1
+expect "... saying where it stopped" has "${out}" "Step 'schedule' failed. Fix it, then: ./scripts/setup.sh --from schedule"
+expect "... with the late step named after it" test "$(last)" = "  sso         make sso"
+mend
+fails jellyfin-sso INT
+setup --from vpn
+expect "Ctrl-C in a late step stops the run, which counts it as no failure of the step's" bash -c '[[ $1 == 130 && "$2" == *"stopped at sso"* ]]' _ "${rc}" "$(bar)"
+expect "... nothing after it run" test "$(tail -n 1 "${RAN}")" = jellyfin-sso
+mend
+
+section "a reload"
+setup --reload --from vpn
+expect "all passing: 0, the timers written again and no archive made" bash -c '[[ $1 == 0 && "$2 backup" == "$3" ]]' _ "${rc}" "$(order)" "${whole}"
+fails jellyfin-sso 1
+setup --reload --from vpn
+expect "a late step failing: 3, with the timers written again" bash -c '[[ $1 == 3 && "$2 backup" == "$3" ]]' _ "${rc}" "$(order)" "${whole}"
+mend
+
+section "one step alone, or from one"
+fails jellyfin-sso 1
+setup --only sso
+expect "--only sso failing: a plain failure, 1" test "${rc}" = 1
+expect "... nothing said of a run that goes on" lacks "${out}" "goes on without it"
+mend
+fails downloads 3
+setup --only downloads
+expect "--only downloads exiting 3: 1, as nothing else was in place by it" test "${rc}" = 1
+mend
+fails ollama 1
+setup --from sso
+expect "--from sso: the steps from it alone, and 3 for one that failed" bash -c '[[ $1 == 3 && "$2" == "jellyfin-sso ${3#*jellyfin-sso }" ]]' _ "${rc}" "$(paste -sd ' ' "${RAN}")" "${whole}"
+mend
+
+section "run by the Pi's make proxmox-vm"
+PI=1
+fails jellyfin-sso 1
+fails firstrun 1
+setup --from vpn
+expect "the run exits 3" test "${rc}" = 3
+expect "... and leaves the Pi what to try again" test "$(cat "${M}/.setup-left" 2>/dev/null)" = \
+"  firstrun    make firstrun, then make downloads and make dashboard, which read the keys it makes
+  sso         make sso"
+mend
+setup --from vpn
+expect "a run whose steps all pass leaves nothing" test "${rc}" = 0 -a ! -e "${M}/.setup-left"
+fails storage 1
+setup --from vpn
+expect "a step that stops the run names the Pi's command" test "$(last)" = "Step 'storage' failed. Fix it, then: make proxmox-vm VM=media, on the Pi"
+PI=""
+mend
+
+section "a stack step that does not get all up"
+# The scripts each VM's run takes after the units are up, or were tried.
+declare -A after=(
+  [media]="autobrr-account --key ${whole}"
+  [apps]="convertx-account schedule backup"
+  [personal]="wallos wealth nutrition --seed schedule backup"
+)
+for VM in media apps personal; do
+  stack="stack ${E}/${VM}"
+  from=validate
+  tail_of() { sed "1,/^stack .* up\$/d" "${RAN}" | paste -sd ' '; }
+  mend
+  setup --from "${from}"
+  expect "${VM}: every step passing, the run exits 0" test "${rc}" = 0
+  expect "... each script after the stack in its order" test "$(tail_of)" = "${after[${VM}]}"
+  for fault in "${stack} pull:1" "images ${E}/${VM}:1" "${stack} up:3"; do
+    mend
+    fails "${fault%:*}" "${fault##*:}"
+    setup --from "${from}"
+    expect "${VM}: ${fault%:*} exiting ${fault##*:}: the run exits 3" test "${rc}" = 3
+    expect "... every script after the stack run" test "$(tail_of)" = "${after[${VM}]}"
+    expect "... said as it happened" has "${out}" "Step 'stack' says above what is not in place, and the run goes on with the rest."
+    expect "... and the last line stack alone, with what tries it again" bash -c '[[ "$1" == "  stack       ./scripts/setup.sh --only stack" && "$2" == *"What tries it again:" ]]' _ \
+      "$(last)" "$(tail -n 2 <<<"${out}" | head -n 1)"
+  done
+  mend
+  fails "${stack} up" 1
+  setup --from "${from}"
+  expect "${VM}: units that cannot be put in place stop the run with 1" test "${rc}" = 1
+  expect "... nothing after it run" test "$(tail -n 1 "${RAN}")" = "${stack} up"
+  mend
+  fails "images ${E}/${VM}" INT
+  setup --from "${from}"
+  expect "${VM}: Ctrl-C in a script of the stack step's stops the run" bash -c '[[ $1 == 130 && "$2" == *"stopped at stack"* ]]' _ "${rc}" "$(bar)"
+  expect "... nothing after it run" test "$(tail -n 1 "${RAN}")" = "images ${E}/${VM}"
+  mend
+  fails backup 1
+  setup --from "${from}"
+  expect "${VM}: no archive made: the run exits 3, and says what makes one" bash -c '[[ $1 == 3 && "$2" == "  backup      make backup" ]]' _ "${rc}" "$(last)"
+done
+mend
+# What comes before each app's start, and the containers up leaves out where
+# that fails, by the names the stacks give them.
+declare -A before=(
+  ["homarr --bootstrap"]="media-homarr"
+  [qui-account]="media-qui"
+  [autobrr-account]="media-autobrr"
+  ["aurral --onboard"]="media-aurral"
+  ["audiobookshelf --init"]="media-audiobookshelf"
+  [dispatcharr-db]="media-dispatcharr-db media-dispatcharr-cache media-dispatcharr media-dispatcharr-celery"
+)
+VM=media
+for script in "${!before[@]}"; do
+  mend
+  fails "${script}" 1
+  setup --from vpn
+  expect "media: ${script} failing: the run exits 3" test "${rc}" = 3
+  expect "... up told to leave its app out, and no other" grep -qxF "stack ${M} up without ${before[${script}]}" "${RAN}"
+  key="autobrr-account --key "
+  [[ "${script}" != autobrr-account ]] || key=""
+  expect "... and every script after the stack run" test "$(sed "1,/^stack .* up without /d" "${RAN}" | paste -sd ' ')" = "${key}${whole}"
+done
+mend
+for script in "${!before[@]}"; do fails "${script}" 1; done
+setup --from vpn
+expect "media: all six at once: 3, up run once with each left out" bash -c '[[ $1 == 3 && "$(grep -c "^stack .* up without " "$2")" == 1 ]]' _ "${rc}" "${RAN}"
+missing=""
+while IFS= read -r one; do
+  grep -qrx "    container_name: ${one}" /tree/media/stacks || missing+=" ${one}"
+done < <(tr ' ' '\n' <<<"${before[*]}")
+expect "... each a container of the stacks'" test -z "${missing}"
+mend
+sed -i 's/^HOUSEHOLD_MIRROR=.*/HOUSEHOLD_MIRROR=true/' "${E}/personal/.env"
+fails "household check" 1
+VM=personal setup --from validate
+expect "personal: the budgets not ready for the mirror: 3, with the timers and the archive" bash -c \
+  '[[ $1 == 3 && "$2" == "  household   make household" && "$3" == *" schedule backup" ]]' _ "${rc}" "$(last)" "$(paste -sd ' ' "${RAN}")"
+mend
+fails pull 1
+VM=renovate setup --from validate
+expect "renovate: no image pulled: 3, with the timers" bash -c \
+  '[[ $1 == 3 && "$2" == "  pull        make pull" && "$3" == schedule ]]' _ "${rc}" "$(last)" "$(tail -n 1 "${RAN}")"
+VM=""
+
+printf '\n%d passed, %d failed\n' "${passed}" "${failed}"
+(( failed == 0 ))

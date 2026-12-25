@@ -700,8 +700,17 @@ names and 1 where it could put nothing in place, as when the stacks do not
 render. It looks for each new image before it changes a unit. A service in
 place whose new image cannot be pulled or built goes on as it was. A new one is
 left out, and with it each that requires it. So is each container
-`STACK_WITHOUT` names, or it goes on as it was where it runs. `up` says which
-it left and exits 3.
+`STACK_WITHOUT` names, or it goes on as it was where it runs. The media VM's
+`stack` step names there each app whose first account it could not make. `up`
+says which it left and exits 3.
+
+`tools/setup-vm.sh` drives each VM's `scripts/setup.sh`. A `stack` step that
+exits 3 does not stop the run. Nor does a step in the directory's `LATE`, one
+that no later step rests on: the media VM's from `firstrun` to `ollama`, the
+personal VM's `household`, Renovate's `pull` and each VM's first archive. The
+run names each as it fails, takes the rest, exits 3 and ends with a line for
+each, saying what tries it again. Any other step that fails stops it, and it
+exits 1.
 
 **Why.**
 
@@ -720,12 +729,27 @@ it left and exits 3.
   asks again after a lost connection, and never after a 429 or a 503 (observed,
   buildah 1.39.4). So a build is tried three times, 10 and 30 seconds apart,
   and one that fails keeps none of the others from being made.
+- The gateway's and the standby's setups still stop at their stack step. The
+  steps after it configure the services it starts, and the household's DNS,
+  tunnel and sign-in rest on them.
+
+**Weighed and set aside:** the timers installed before the stack. A backup, a
+healer and a smoke test would then run against a stack that is not there, and
+alert on each run until it was.
 
 **Do not:**
 
 - Read a 3 as success where the caller goes on to use one of the services.
   `make` turns any of these into its own 2, so what needs the status calls the
   script.
+- Start an app whose first account could not be made. It would give the account
+  to its first visitor, and at the next boot too, so `up` takes away the unit of
+  one that does not run.
+- Put in `LATE` a step that claims an account a stranger could take first, or
+  one that a later step reads a key from.
+- Call a step as a condition, in an `if` or before `||`. `set -e` is then off
+  for the whole of it, so a command that fails part way through passes
+  unnoticed. A late step runs in a shell of its own instead.
 
 ### sudo is sudo-rs on every host (2026-11-23)
 

@@ -75,12 +75,14 @@ nano .env          # RENOVATE_TOKEN, and what the Pi left as the example has it
 make setup
 ```
 
-`setup.sh --list` gives the steps. The firewall step applies
-`table inet renovate` and asks you to type `keep` within 120 seconds, from
-the SSH session it did not cut off. Anything else, or nothing, puts the old
-table back. Then write Proxmox's file around the VM (docs/01-proxmox.md,
-section 5) and run `sudo make smoke`. It fails until that file is in
-force.
+`setup.sh --list` gives the steps. One that fails stops the run and names
+the command that resumes from it, but for `pull`: each timer's run pulls its
+image again, so the setup goes on to the timers, exits 3 and says that `make
+pull` tries it again. The firewall step applies `table inet renovate` and
+asks you to type `keep` within 120 seconds, from the SSH session it did not
+cut off. Anything else, or nothing, puts the old table back. Then write
+Proxmox's file around the VM (docs/01-proxmox.md, section 5) and run `sudo
+make smoke`. It fails until that file is in force.
 
 ## 4. The first run and the first scan
 
