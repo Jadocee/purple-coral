@@ -60,10 +60,10 @@ healthy. Each published port answered the Pi and no other LAN host, a backup
 and its drill passed, and so did `make smoke` (docs/records.md). BentoPDF,
 IT-Tools and PrivateBin did not run there, since their nginx stops at start
 without IPv6 (item 8), and `smoke.sh`'s egress probes want the internet the
-test host lacked. On 2026-12-14 it ran whole again in a sandbox box, every
-image built in the account's store, the units healthy but those three, and a
-backup and its drill passing. `make setup` then `make smoke` on the VM is the
-proof.
+test host lacked. On 2026-12-25 it ran whole in a sandbox box as an install
+from the Pi does, on a disk as slow as the VM's, with its four services
+healthy and no FAIL in `make smoke`. `make setup` then `make smoke` on the VM
+is the proof.
 
 ### 32. The Omada controller has managed no device
 

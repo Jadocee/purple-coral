@@ -86,39 +86,31 @@ brought to it beforehand.
   which its own entry below covers. The stack and the steps after it, which
   the next entry ran.
 
-### The whole install in a box (2026-12-14)
+### The whole install in a box (2026-12-25)
 
-In the sandbox's apps box on its LAN, on Ubuntu 24.04.5 with cgroup v1,
-with no gateway. The box's Podman reached the internet through a relay to
-its machine's proxy, and a rule inserted for the test let the account reach
-the relay, as the personal VM's records give. The kernel has no IPv6, so
-the box's copy of the host step went on past that check.
+In a sandbox box of the VM's size, with two processors and 1.9 GB of
+memory, on Debian 13 with Podman 5.4.2 and `crun` 1.21. Its data disk was
+made as slow as a hard disk, and it reached the internet through a relay
+to its machine's proxy. The install went over SSH as the Pi's
+`make setup` does it, from where a run of the release before had stopped,
+at its validate step.
 
-- packages, preflight, env, validate, host and firewall passed.
-- Buildah fetches an `ADD` URL itself, past any proxy, so each of the 44
-  the images' Dockerfiles name was fetched on that machine and checked
-  against its pinned checksum, and every one matched. The box's copies of
-  the Dockerfiles took each by `COPY` in its place. BentoPDF's,
-  changedetection.io's, IT-Tools' and SearXNG's images then built in the
-  account's store.
-- The Omada controller, changedetection.io, CyberChef and SearXNG came up
-  healthy. BentoPDF, IT-Tools and PrivateBin stopped at start on their
-  `[::]:8080` listens (docs/gaps.md, item 8).
-- With `convert` added to `COMPOSE_PROFILES`, ConvertX came up and
-  `convertx-account.sh` made its account. A second run left it as it was.
-- schedule passed. backup stopped, as docs/03-services.md says it does,
-  since the Omada controller, its wizard unfinished, had written no backup.
-  Run once without `omada`, it archived the one SQLite database, and
-  `make drill` restored that archive and passed.
-- `make smoke` passed 46 checks. Each FAIL left came of the missing IPv6,
-  gateway or internet, the Omada controller's unfinished wizard, the test's
-  own rule or the SSH policy, with no key in that box.
-- Found and fixed: the stack step made ConvertX's account only once every
-  unit was healthy, so a service that never was left ConvertX to whoever
-  opened it first until the fault was found. It is now made whatever
-  `stack.sh up` found, and the step still fails.
-- Not run: the three nginx images with their IPv6 listens, a sign-in
-  through Authentik, the Omada controller's own backup or the VM.
+- All ten steps passed in 6:55, 6:11 of it the stack step. BentoPDF's
+  build took 3:29, and the copies of the four images' files for their
+  accounts about two minutes. The longest silence was the build's, which
+  the step announces.
+- `make smoke` had four notes and no FAIL, `make validate` passed, and a
+  second setup took 22 seconds and changed nothing.
+- After a cold start all four units were active within 7 seconds, and
+  healthy 9 to 22 seconds after it.
+- With the copies left to each unit's own start, the same run took 23:57,
+  and systemd ended three units at their 300 seconds.
+- The box has no IPv6. Its copy of the host step went on past that check,
+  and BentoPDF and IT-Tools ran without their IPv6 listens (docs/gaps.md,
+  item 8).
+- Not run: ConvertX, PrivateBin, changedetection.io, the Omada controller,
+  a sign-in through Authentik, AppArmor and PID limits, which a box also
+  lacks, or the VM.
 
 ### A clean install (2026-12-01)
 

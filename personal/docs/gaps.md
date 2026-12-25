@@ -137,12 +137,9 @@ with the Pi on its LAN (docs/records.md):
 - a backup and its drill
 - `make smoke`, 35 checks passing
 
-On 2026-12-14 it ran whole again in a sandbox box on its LAN, with no
-gateway, the box's Podman reaching the internet through a relay to its
-machine's proxy (docs/records.md). The household job's image built in the
-account's store, and every unit came up healthy, Inbox Zero and Nametag
-among them, but Inbox Zero's relay, whose fixture key is no key. Not run in
-either:
+On 2026-12-25 it ran whole in a sandbox box as an install from the Pi does,
+on a disk as slow as the VM's, with all 12 units healthy, again after a
+cold start (docs/records.md). Not run in either:
 
 - the single sign-on and egress checks, which want the gateway and the
   internet

@@ -85,40 +85,25 @@ image was older than sudo's floor, so sudo was brought to it beforehand.
 - Not run: a data disk, which its own entry below covers. The stack and the
   steps after it, which the next entry ran.
 
-### The whole install in a box (2026-12-14)
+### The whole install in a box (2026-12-25)
 
-In the sandbox's personal box on its LAN, on Ubuntu 24.04.5 with cgroup v1,
-with no gateway. That machine reaches the internet only through a proxy on
-its own loopback, so the box's Podman went through a relay to it, trusting
-its certificate, and a rule inserted for the test let the account reach the
-relay, which `table inet personal` refuses as it should. Each one-off run
-of a service with a PID limit had the test's own override of it
-(`../docs/sandbox.md`, "On a cgroup v1 machine").
+In a sandbox box of the VM's size, with 2.9 GB of memory, on Debian 13 with
+Podman 5.4.2 and `crun` 1.21. Its data disk was made as slow as a hard
+disk, and it reached the internet through a relay to its machine's proxy.
+The install went over SSH as the Pi's `make setup` does it, from where a run
+of the release before had stopped, at its validate step.
 
-- packages, preflight, validate, host and firewall passed. The stack step
-  pulled the images and built the household job's, Wallos's and Inbox
-  Zero's in the account's store. 16 of the 17 units came up healthy. Inbox
-  Zero's relay never did, since the fixture's service account key holds no
-  key its decoder reads.
-- That stopped the step before Wallos's account, Ghostfolio's set-up and
-  openNutrition's food data were made, and `make smoke` found Wallos open
-  to its first visitor. Run by hand, each did its part: the couple's Wallos
-  account made in AUD and keyed to its claim, and 363 of USDA's foods and 14
-  supplement labels loaded.
-- household, schedule and backup passed, the backup snapshotting 4 SQLite
-  databases.
-- `make smoke` passed 64 checks. Each FAIL left came of the missing gateway
-  and its Authentik, Actual unbootstrapped without it, the relay's key, the
-  missing internet, the test's own rule or the SSH policy, with no key in
-  that box.
-- Found and fixed: the stack step made those three only once every unit was
-  healthy, so a service that never was left Wallos's and Ghostfolio's
-  sign-ups to whoever came first until the fault was found. Each is now
-  made whatever `stack.sh up` found, and the step still fails. Run again,
-  the step waited out the relay, found Wallos's account and the food data
-  in place, and failed.
-- Not run: a sign-in through Authentik, the egress checks with the
-  internet or the VM (docs/gaps.md, item 41).
+- All eleven steps passed in 22:41, 21:28 of it the stack step. The copies
+  of the images' files for their accounts and the food data's load took
+  most of it, and each is announced.
+- `make smoke` failed once, on `/home` 86% full, which is the test disk's
+  size. `make validate` passed.
+- A second setup took 45 seconds and set two of Wallos's folders to 750,
+  which its image opens to 755 as it starts. A third changed nothing.
+- After a cold start all 12 units were up and healthy within 258 seconds,
+  none started twice.
+- Not run: a sign-in through Authentik, what a box lacks, which is IPv6,
+  AppArmor and PID limits, or the VM (docs/gaps.md, item 41).
 
 ### The data disk (2026-12-15)
 
