@@ -7649,6 +7649,15 @@ for name, env in (("authentik-server", server), ("authentik-worker", worker)):
         problems.append("%s keeps a failed sign-in against its device for %s seconds, not 3600, and require-mfa.yaml "
                         "tells a device it turns away that it can try again within the hour"
                         % (name, env.get("AUTHENTIK_REPUTATION__EXPIRY") or "Authentik's default of 86400"))
+# What Authentik would send its maker of this install: its errors, a daily ask
+# for the newest version and, from the server alone, a page view at each start.
+quiet = {"AUTHENTIK_ERROR_REPORTING__ENABLED": "false", "AUTHENTIK_DISABLE_UPDATE_CHECK": "true"}
+for name, env, want in (("authentik-server", server, dict(quiet, AUTHENTIK_DISABLE_STARTUP_ANALYTICS="true")),
+                        ("authentik-worker", worker, quiet)):
+    for key in sorted(want):
+        if str(env.get(key, "")).lower() != want[key]:
+            problems.append("%s's %s is %s, not %s, so Authentik tells its maker of this install"
+                            % (name, key, env.get(key) or "unset", want[key]))
 hardening_said = ("Authentik turns away a device after %d failed sign-ins in an hour, its sign-in page tells no one "
                   "which names have accounts, a chosen password found in a breach is refused, and gateway-admins are "
                   "told of failed sign-ins and suspicious requests. At auth.%s Traefik refuses every write to what "

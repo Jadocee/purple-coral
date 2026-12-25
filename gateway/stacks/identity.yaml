@@ -99,6 +99,10 @@ services:
       AUTHENTIK_POSTGRESQL__PASSWORD: file:///run/secrets/pg_pass
       AUTHENTIK_ERROR_REPORTING__ENABLED: "false"
       AUTHENTIK_DISABLE_UPDATE_CHECK: "true"
+      # Each start of the server would otherwise post a page view to
+      # goauthentik.io, with its version and a hash of the install's ID
+      # (lifecycle/gunicorn.conf.py at 2026.11.1, which the worker never runs).
+      AUTHENTIK_DISABLE_STARTUP_ANALYTICS: "true"
       AUTHENTIK_LOG_LEVEL: info
       # gw_edge and gw_identity carry IPv4 alone. Authentik's own listeners are
       # [::]:9000, [::]:9443 and [::]:9300 (authentik/lib/default.yml at

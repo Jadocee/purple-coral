@@ -1050,7 +1050,10 @@ guide and PurpleCoral's look).
   sent `Authorization`).
 
 In place before the guide was read: the secret key from a file, the trusted
-proxies narrowed to Traefik, the log at `info` and error reporting off.
+proxies narrowed to Traefik, the log at `info` and error reporting off. The
+other two calls Authentik makes to its maker are off as well, a daily check for
+a new version and a page view with a hash of the install's ID at each start of
+the server. `make validate` fails a stack that turns any of the three back on.
 `security-headers` already sent HSTS, a referrer policy and `nosniff`.
 
 **`make smoke` names each token or app password that is a superuser's or never
