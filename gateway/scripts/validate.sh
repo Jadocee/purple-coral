@@ -2583,6 +2583,11 @@ CASES = [
     ("/rest/ping.view?apiKey=abc123\\u0026v=1.16.1", "/rest/ping.view?apiKey=REDACTED\\u0026v=1.16.1"),
     ("/socket?api_key=deadbeef\\u0026deviceId=1", "/socket?api_key=REDACTED\\u0026deviceId=1"),
     ("/if/flow/enrol/?itoken=0f1e2d", "/if/flow/enrol/?itoken=REDACTED"),
+    ("/api/v3/flows/executor/enrol/?query=itoken%3D0f1e2d", "/api/v3/flows/executor/enrol/?query=REDACTED"),
+    ("/api/v3/flows/executor/recover/?lang=en\\u0026query=flow_token%3DT0k3n",
+     "/api/v3/flows/executor/recover/?lang=en\\u0026query=REDACTED"),
+    ("/if/flow/sign-in/?client_id=web\\u0026next=%2Fsearch%3Fq%3Dprivate",
+     "/if/flow/sign-in/?client_id=web\\u0026next=REDACTED"),
     ("/callback?code=abc\\u0026state=xyz", "/callback?code=REDACTED\\u0026state=REDACTED"),
     ("/openid-cb?token=s3ss10n", "/openid-cb?token=REDACTED"),
     ("/logout?id_token_hint=eyJx.eyJy.z", "/logout?id_token_hint=REDACTED"),
@@ -2592,6 +2597,7 @@ CASES = [
     ("/search?q=hello\\u0026p=2\\u0026t=week", "/search?q=hello\\u0026p=2\\u0026t=week"),
     ("/web/index.html?p=3\\u0026theme=dark", "/web/index.html?p=3\\u0026theme=dark"),
     ("/search?q=tokenomics\\u0026ard=1", "/search?q=tokenomics\\u0026ard=1"),
+    ("/api/graph?query=itoken%3Dhow", "/api/graph?query=itoken%3Dhow"),
     ("/api/v1/auth/anonymous", "/api/v1/auth/anonymous"),
 ]
 line = '{"RequestHost":"music.example.org","RequestPath":"%s","DownstreamStatus":200}'

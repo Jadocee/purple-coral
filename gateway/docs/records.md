@@ -3270,20 +3270,27 @@ end-session page. `make validate` failed Aurral's sign-out page emptied and
 pointed at another client's (the media VM's docs/records.md, Aurral's sign-in
 through Authentik).
 
-### What the off-box log blanks (2026-12-08)
+### What the off-box log blanks (2026-12-25)
 
 Read at Aurral v3.3.0: a Subsonic client signs each call to `/rest/` with `p=`
-or with `t=` and `s=` in the query string, which Traefik's access log keeps and
-`remote_redacted` shipped whole. `p` and `t` are now blanked on lines holding
-`/rest/`.
+or with `t=` and `s=` in the query string, which Traefik's access log keeps. At
+Authentik 2026.11.1, a flow's page passes its whole query to
+`/api/v3/flows/executor/` as `query=`, percent-encoded, and Authentik logs that
+address itself as Traefik does.
 
-- `../tests/validate.sh gateway` ran the program in Vector 0.63.0 over fifteen
-  sample lines, and passed. `p`, `t`, `apiKey`, `api_key`, `itoken`, `code`,
-  `state`, `token`, `id_token_hint`, `rd` and a Ghostfolio `/auth/` JWT came
-  out `REDACTED`. `p=2`, `t=week` and `p=3` off `/rest/`, `q=tokenomics`,
-  `ard=1` and `/api/v1/auth/anonymous` came out whole.
-- With `t` dropped from the `/rest/` rule it failed, naming the `t=` line. With
-  a brace missing from the program it failed, saying Vector refused it.
+- `validate.sh`'s nineteen sample lines went through the program in Vector
+  0.64.0, and each came back as it should. `p`, `t`, `apiKey`, `api_key`,
+  `itoken`, `code`, `state`, `token`, `id_token_hint`, `rd`, `next`, the flow
+  executor's `query` and a Ghostfolio `/auth/` JWT came out `REDACTED`. `p=2`,
+  `t=week` and `p=3` off `/rest/`, `q=tokenomics`, `ard=1`, `query=` on another
+  path and `/api/v1/auth/anonymous` came out whole. The program before it let
+  the executor's lines through with an invitation's and a recovery link's
+  tokens in them, and `next` whole.
+- Lines as Authentik logs them, an invitation's and a recovery link's, came out
+  `REDACTED` too.
+- On 2026-12-08, with `t` dropped from the `/rest/` rule,
+  `../tests/validate.sh gateway` failed, naming the `t=` line. With a brace
+  missing from the program it failed, saying Vector refused it.
 
 ### The access log's rotation under logrotate's unit (2026-12-09)
 

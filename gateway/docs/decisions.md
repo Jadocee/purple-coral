@@ -4653,9 +4653,10 @@ A signed-out browser is sent to
 session is logged once there. The outpost carries that URL, query and all, in
 `rd` (`redirect_to_start` in `src/outpost/proxy/application/handlers/mod.rs`),
 and again in the OAuth state it sends to `auth.${DOMAIN}` (`auth_start`, in the
-same file). The off-box copy blanks `rd` as it blanks `state`, and the local log
-keeps both, as it keeps every query, for CrowdSec. The outpost's router serves
-every host and `auth.${DOMAIN}` takes every sign-in, so both keep their logs.
+same file). The sign-in page then holds it in `next`. The off-box copy blanks
+`rd` and `next` as it blanks `state`, and the local log keeps all three, as it
+keeps every query, for CrowdSec. The outpost's router serves every host and
+`auth.${DOMAIN}` takes every sign-in, so both keep their logs.
 
 **What a naive change would break.** Removing the option puts every search in
 the archive, and on another host when `LOG_REMOTE_URL` is set. Turning the
@@ -5901,8 +5902,13 @@ The off-box sink takes its events through `remote_redacted`, which blanks
 credentials on the way out only. In query strings it blanks `api_key`, `code`,
 `state`, `password`, `secret` and any name holding `token`, `itoken` and
 `id_token_hint` among them. It also blanks the outpost's `rd`, the URL a visitor
-with no session asked for. The access log and the archive keep them, because
-CrowdSec's scenarios read query arguments.
+with no session asked for, and the sign-in page's `next`, which carries it on.
+Authentik's flow pages pass their whole query to `/api/v3/flows/executor/` as
+one value, `query`, percent-encoded, so an invitation's `itoken` and a recovery
+link's `flow_token` are names no pattern sees there, in Traefik's log and in
+Authentik's own. `query` is blanked on those lines alone, since elsewhere it is
+a search's name. The access log and the archive keep them, because CrowdSec's
+scenarios read query arguments.
 
 Traefik keeps every query parameter in `RequestPath` by default
 (`queryParameters` in `pkg/observability/types/logs.go`, copied in
