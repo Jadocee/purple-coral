@@ -32,7 +32,7 @@ up: validate ## Start everything COMPOSE_PROFILES enables, stop what it no longe
 down: ## Stop the stack, keeping all state
 	$(STACK) down
 
-restart: ## Recreate every container
+restart: validate ## Recreate every container
 	$(STACK) install
 	$(STACK) restart
 	@./scripts/convertx-account.sh

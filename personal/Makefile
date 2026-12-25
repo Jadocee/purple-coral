@@ -3,7 +3,7 @@ SHELL := /bin/bash
 # estate's one tool for them, which asks for sudo itself (../tools/stack.sh).
 STACK := ../tools/stack.sh .
 
-.PHONY: help setup env-import purge reinstall packages reload validate up down restart pull update logs ps smoke storage \
+.PHONY: help setup env-import purge reinstall packages reload validate up down restart pull build update logs ps smoke storage \
         backup backup-push backup-verify drill restore firewall firewall-check proxmox-firewall \
         check-tags household household-check settle mirror feeds rent bills bills-calendar inbox \
         inbox-google circle nutrition
@@ -63,7 +63,7 @@ storage: ## Partition a blank data disk, or take one labelled podman, and mount 
 backup: ## Back up CONFIG_ROOT now
 	@sudo ./scripts/backup.sh
 
-backup-push: ## Copy the newest backup off the VM, encrypted (needs BACKUP_OFFBOX_REMOTE)
+backup-push: ## Copy each new backup off the VM, encrypted (needs BACKUP_OFFBOX_REMOTE)
 	@sudo ./scripts/backup-push.sh
 
 backup-verify: ## Read the newest off-box copy back and check it is what left

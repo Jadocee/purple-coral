@@ -100,8 +100,9 @@ never comes, and that run is the backup. Each archive holds:
   `PUID:PGID`, and names any other's.
 - `.env` encrypted to `BACKUP_AGE_RECIPIENT`, or only its variable names when
   there is none: an archive is a weaker place for the stack's credentials
-  than the VM. With a recipient set and `age` not installed, the backup
-  fails rather than leave `.env` out.
+  than the VM. With a recipient that cannot be used, as `age` is missing or
+  refuses it, the archive is written with the names, and the backup then
+  fails and says why.
 - a `MANIFEST` of checksums over all of it.
 
 It writes `BACKUP_DEST/apps-<date>-<time>.tar.gz`, readable by root alone,
@@ -191,7 +192,8 @@ naming where it went, when, its size and its checksum: `sudo ls -a` over
 `BACKUP_DEST` shows which archives are off the VM, and the backup's prune
 removes each marker with its archive. An upload that fails stops the run
 there, before any newer archive, and leaves no marker, so the next run
-starts from it again. A run that sends them all, or finds nothing new, then
+starts from it again. A run that finds the backup still running waits up to
+an hour for it. A run that sends them all, or finds nothing new, then
 writes a small probe beside the copies and fails if its key can delete it.
 
 The push is ordered after the backup only while both are queued at once.

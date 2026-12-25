@@ -64,6 +64,8 @@ holds for all of them.
 | `tools/render-pi.sh`, `tools/render-vm.sh` | render `config/templates`, the two Pis' and the VMs' | each `scripts/render.sh` is a link to one of them |
 | `tools/postgres-start.sh` | starts a Postgres sized to its host, and refuses an empty cluster beside a full one | each `config/static/postgres/start.sh` is a link to it |
 | `tools/vmfirewall.py`, `tools/vm-firewall.sh` | the values and rules every VM's two firewalls share, and a VM's own ruleset applied with a way back | each VM's `scripts/lib.sh` and `scripts/firewall.sh` |
+| `tools/archive-vm.sh`, `tools/sqlite-archive.py` | make, prove and unpack a VM's backup | the media, apps and personal VMs' `scripts/backup.sh` and `scripts/restore.sh` |
+| `tools/offbox-push.sh` | encrypts each new backup, copies it off the host and fails if the key could delete it | each `scripts/backup-push.sh` |
 | `tools/tagcheck.py` | asks each registry which pinned images have moved on | each `scripts/check-tags.sh` |
 | `tests/lib.sh` | how a test counts and shows its cases, its Debian container and its loop disks | `tests/validate.sh`, `tests/sandbox.sh` and each test that starts a container |
 | `tools/host-packages.sh` | installs the host's packages at the versions `tools/host-packages.txt` gives, with Debian's backports as a source pinned to what the list takes from it, and builds its Go commands, age and on the Pi age-keygen, at their pins with `tools/go/Containerfile`. `--check` reports them, `--sources` writes the sources alone | each `setup.sh`'s first step and every `make reload`. Each `smoke.sh` reads it. `tests/ssh.sh` and the sandbox's image run `--sources` |

@@ -242,7 +242,7 @@ make rent             # where rent stands, kept in Actual (DRY_RUN=1 changes not
 make bills            # the bills scheduled in Actual, those late and the accounts short
 make bills-calendar   # the bills' calendar's address, to subscribe to on each phone
 make backup           # CONFIG_ROOT now, and nightly on a timer
-make backup-push      # copy the newest archive off the VM, encrypted
+make backup-push      # copy each new archive off the VM, encrypted
 make drill            # prove the newest backup restores, touching nothing
 make check-tags       # report pins that have moved upstream
 ```

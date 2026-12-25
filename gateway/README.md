@@ -389,7 +389,7 @@ matches the resolved address.
 │   ├── adguard-setup.sh      AdGuard's wizard completed from the host, its settings and look held
 │   ├── adguard-filters.sh    apply the default blocklists, ADGUARD_BLOCK's topics and the vacuum's, television's and work network's rules, idempotently
 │   ├── backup.sh             volumes, Postgres dump, SQLite snapshots and manifest
-│   ├── backup-push.sh        encrypted off-box copy of the newest backup
+│   ├── backup-push.sh        encrypted off-box copy of each new backup
 │   └── restore.sh            restore, and --drill to prove one works
 ├── images/                   traefik/: upstream's image with the CrowdSec plugin inside. uptime-kuma/: serving its flag font itself
 ├── AGENTS.md                 the briefing: what the gateway is and what must hold

@@ -195,9 +195,9 @@ before either.
 `BACKUP_DEST` is on the data disk, on the host's second HDD, so the archives
 undo a mistake made in an app and outlive the SSD, but not a lost host. Set
 both of these, and the `schedule` step installs `personal-backup-push.timer`,
-which encrypts each night's newest archive whole and copies it off at about
-03:50, after the backup and once the apps VM's own push and the media VM's
-backup have started (Timers, below):
+which encrypts each new archive whole and copies it off at about 03:50, after
+the backup and once the apps VM's own push and the media VM's backup have
+started (Timers, below):
 
 ```bash
 # .env
@@ -208,7 +208,7 @@ BACKUP_OFFBOX_REMOTE=b2:house-backups/personal   # a remote named in root's rclo
 ```bash
 sudo rclone config                # as root: the timer runs as root, and the packages step installed rclone
 make reload                       # its schedule step installs the timer
-make backup-push                  # send the newest archive now
+make backup-push                  # send what is new now
 ```
 
 Each archive goes to `<remote>/personal-<stamp>.tar.gz.age`, staged first in
@@ -216,8 +216,10 @@ Each archive goes to `<remote>/personal-<stamp>.tar.gz.age`, staged first in
 it, then writes `<archive>.pushed` beside the archive, with where it went,
 when, its size, its SHA-256 and the recipient. `ls` over `BACKUP_DEST` shows
 which archives made it off the VM. An archive already pushed is not sent
-again unless `--force` is given. A push that finds the backup still running
-waits up to an hour for it, then takes the newest archive finished.
+again unless `--force` is given. The push sends every archive made since the
+newest one it has sent, oldest first, so a night whose upload failed goes
+with the next, and the first push sends the newest alone. One that finds the
+backup still running waits up to an hour for it.
 
 `personal-offbox-verify.timer`, installed with the push, reads every byte of
 the newest copy back on the 1st and the 15th of the month at about 11:00. It

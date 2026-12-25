@@ -2092,8 +2092,10 @@ back what it sent. `copyto`, never `sync`, deletes nothing, and since root
 on a compromised VM reads the same `rclone.conf`, the probe proves the key
 cannot delete either. An inline connection string carries the key into
 rclone's command line and the journal, so `validate.sh` and the push refuse
-one. The push waits up to an hour for a running backup, holding the backup's
-lock only to see it free.
+one. The push sends every archive made since the newest one it has sent,
+oldest first (2026-12-25), so a failed upload goes with the next night's. It
+waits up to an hour for a running backup, holding the backup's lock only to
+see it free.
 
 **What a naive change would break.** A push inside `backup.sh` turns a
 network blip into a discarded backup. `sync` lets a wrong VM erase the

@@ -38,7 +38,7 @@ down: ## Stop the stack, keeping all state
 
 # Restarting gluetun restarts its namespace members, whose units require
 # its, so the whole namespace moves together.
-restart: tunnel-key ## Recreate every container
+restart: validate tunnel-key ## Recreate every container
 	@sudo ./scripts/homarr.sh --bootstrap
 	@sudo ./scripts/qui-account.sh
 	@sudo ./scripts/autobrr-account.sh

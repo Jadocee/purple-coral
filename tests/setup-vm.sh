@@ -409,10 +409,11 @@ ln -s /usr/local/bin/stand-in "${E}/gateway/scripts/failover-ctl.sh"
 restore_end() {
   local from='\(without=""\|up=0\)'
   touch "${state}"
-  out="$({ printf 'set -euo pipefail\nROOT=%q aside=/tmp/aside earlier="" restoring=true MEDIA_RESTORE_STATE=%q RESTORE_STATE=%q NO_STANDBY=0 PRERESTORE=none\n' \
-             "${E}/$1" "${state}" "${state}"
+  out="$({ printf 'set -euo pipefail\nROOT=%q STACK_TOOLS=%q STACK_RESTORE=%q RESTORE_STATE=%q aside=/tmp/aside earlier="" restoring=true NO_STANDBY=0 PRERESTORE=none\n' \
+             "${E}/$1" "${E}/tools" "${state}" "${state}"
            echo 'step() { echo "$1"; }; pm() { false; }; stack() { "${ROOT}/../tools/stack.sh" "${ROOT}" "$@"; }'
-           sed -n "/^${2:-${from}}\$/,\$p" "/tree/$1/scripts/restore.sh"; } | bash 2>&1)"
+           [[ "$1" == gateway ]] || echo 'source "${STACK_TOOLS}/archive-vm.sh"'
+           sed -n '/^\(without=""\|up=0\|restore_up\)$/,$p' "/tree/$1/scripts/restore.sh"; } | bash 2>&1)"
   rc=$?
 }
 for vm in gateway media apps personal; do
@@ -423,11 +424,11 @@ for vm in gateway media apps personal; do
   restore_end "${vm}"
   expect "${vm}: a service not up: 3, and restored all the same" bash -c '[[ $1 == 3 && "$2" == *"Restored. "* ]]' _ "${rc}" "${out}"
   [[ "${vm}" != gateway ]] || expect "... with DNS taken back from the standby" has "${out}" "failover-ctl reclaim says what it did."
-  [[ "${vm}" == apps ]] || expect "... with no mark of an unfinished one" test ! -e "${state}"
+  expect "... with no mark of an unfinished one" test ! -e "${state}"
   fails "stack ${E}/${vm} up" 1
   restore_end "${vm}"
   expect "${vm}: up did not do its work: 1, and not restored" bash -c '[[ $1 == 1 && "$2" != *"Restored."* ]]' _ "${rc}" "${out}"
-  [[ "${vm}" == apps ]] || expect "... with the mark in place" test -e "${state}"
+  expect "... with the mark in place" test -e "${state}"
 done
 mend
 fails "stack ${E}/gateway up authentik-postgres" 3

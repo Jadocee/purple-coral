@@ -1334,9 +1334,13 @@ BACKUP_OFFBOX_REMOTE=b2:house-backups/gateway    # a remote named in root's rclo
 ```bash
 sudo rclone config                        # as root: the timer runs as root, and make packages installed it
 sudo ./scripts/schedule.sh                # installs the timer
-make backup-push                          # send the newest one now
+make backup-push                          # send what is new now
 make backup-verify                        # read the newest copy back
 ```
+
+The push sends every backup made since the newest one it has sent, oldest first,
+so a night whose upload failed goes with the next. The first push sends the
+newest alone. One that finds a backup still running waits for it, up to an hour.
 
 With the push, `schedule.sh` installs `gateway-offbox-verify.timer`, which reads
 every byte of the newest copy back on the 1st and the 15th at about 10:20. It

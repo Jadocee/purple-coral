@@ -3,10 +3,10 @@ SHELL := /bin/bash
 # them, which asks for sudo itself (../tools/stack.sh).
 STACK := ../tools/stack.sh .
 
-.PHONY: help setup packages reload validate up down stop start purge reinstall restart render logs ps pull update backup restore drill \
+.PHONY: help setup packages reload validate up down stop start purge reinstall restart render logs ps pull build update backup restore drill try \
         backup-push backup-verify check-tags cache-report schedule adguard adguard-filters vacuum-report smoke client-env \
         inventory inventory-baseline wan vm-env \
-        ban unban decisions crowdsec crowdsec-enrol dmz bouncer clean invite authentik-password wg-easy-totp monitors \
+        ban unban decisions crowdsec crowdsec-enrol dmz bouncer clean invite authentik-password wg-easy-totp dozzle-pair monitors \
         failover handover reclaim failover-status standby-sync geo secret-files pg-upgrade renovate-key nametag nutrition wake proxmox-host proxmox-vm ntfy registry age-key \
         email aliases alias alias-burn test-mail
 
@@ -200,7 +200,7 @@ update: pull build ## Pull and build, then apply newer images and prune, DNS mov
 backup: ## Snapshot volumes, Postgres and a checksummed manifest
 	@sudo ./scripts/backup.sh
 
-backup-push: ## Copy the newest backup off the device, encrypted (needs BACKUP_OFFBOX_REMOTE)
+backup-push: ## Copy each new backup off the device, encrypted (needs BACKUP_OFFBOX_REMOTE)
 	@sudo ./scripts/backup-push.sh
 
 backup-verify: ## Read the newest off-box copy back and check it is what left

@@ -7701,6 +7701,11 @@ host, so a wrong Pi would erase the copy meant to outlive it. That stops this
 script deleting, and no more, since root on a compromised Pi reads the same
 `rclone.conf`.
 
+It sends every backup made since the newest one already sent, oldest first, and
+waits up to an hour for one still running (2026-12-25). It used to send the
+newest alone, so a backup whose upload failed, or one made after that night's
+push, was never copied. The first push sends the newest alone.
+
 What keeps the copies is a credential that cannot delete, with versioning on and
 retention set by another credential. docs/01-install.md gives B2's capabilities
 and an S3 policy. The policy's `AbortMultipartUpload`, granted on the bucket's

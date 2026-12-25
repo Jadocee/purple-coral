@@ -194,8 +194,9 @@ keeps ([the estate's docs/decisions.md](../../docs/decisions.md)):
   every `up` writes again.
 - `.env` encrypted to `BACKUP_AGE_RECIPIENT`, or only its variable names when
   there is none: an archive is a weaker place for the stack's credentials
-  than the VM. With a recipient set and `age` not installed, the backup
-  fails rather than leave `.env` out.
+  than the VM. With a recipient that cannot be used, as `age` is missing or
+  refuses it, the archive is written with the names, and the backup then
+  fails and says why.
 - a `MANIFEST` of checksums over all of it.
 
 It keeps the newest `BACKUP_KEEP` archives in `BACKUP_DEST`, the one it has

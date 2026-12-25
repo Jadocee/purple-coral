@@ -510,7 +510,7 @@ systemctl enable --now gateway-recursion.timer
 if [[ -n "${BACKUP_OFFBOX_REMOTE:-}" && -n "${BACKUP_AGE_RECIPIENT:-}" ]]; then
   cat >/etc/systemd/system/gateway-backup-push.service <<PUSH
 [Unit]
-Description=Copy the newest gateway backup off the device, encrypted
+Description=Copy each new gateway backup off the device, encrypted
 Wants=network-online.target
 After=network-online.target gateway-backup.service
 StartLimitIntervalSec=3h
