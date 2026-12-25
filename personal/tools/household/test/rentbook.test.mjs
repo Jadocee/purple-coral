@@ -110,6 +110,13 @@ test('a weekly rent that is no whole number of cents a day is counted to the cen
   assert.equal(at(45000).usual, 90000);
 });
 
+test('a payment sent back is undone by adding it to what the statement owed', () => {
+  // As docs/06-household.md, section 13, says to, until the next statement.
+  const book = rentBook(terms({ owing: 110500 + 91000 }), [paid('2026-03-12', 91000)], '2026-03-20');
+  const never = rentBook(terms(), [], '2026-03-20');
+  for (const k of ['balance', 'accrued', 'paidTo', 'ahead', 'due']) assert.equal(book[k], never[k], k);
+});
+
 test('an account charged nothing weekly has a balance and no day paid to', () => {
   const book = rentBook(terms({ owing: 31000, weekly: 0 }), [paid('2026-03-20', 1000)], '2026-03-25');
   assert.equal(book.balance, 30000);

@@ -864,6 +864,10 @@ it carries.
 - **A day apart.** A payment counts from the day your bank dates it. The
   landlord may receive it a business day later, so the book can read a day
   ahead of the landlord's.
+- **A payment sent back** still counts, as the book never takes money in for
+  a payment undone. Add its amount to `HOUSEHOLD_RENT_OWING`, so that the
+  two cancel, until a statement shows the return. Then set both values from
+  that one.
 
 **The notices.** `personal-rent.timer` runs the book each morning between
 08:15 and 08:30 in `TZ`. Then `scripts/rent.sh` sends each of the day's
