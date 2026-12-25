@@ -52,7 +52,7 @@ unchanged() { echo ".env is as it was. make age-key asks again."; exit 0; }
 current="$(env_value BACKUP_AGE_RECIPIENT)"
 why="is empty, so the backups leave .env out and the personal VM's install stops at its validate step"
 if [[ -n "${current}" ]] && why="$(takes "${current}")"; then
-  echo "BACKUP_AGE_RECIPIENT is set, to $(ends "${current}"), so there is nothing to ask."
+  echo "BACKUP_AGE_RECIPIENT is set, to $(ends "${current}"), so there is nothing to ask. To replace the pair, empty it in .env and run make age-key again."
   exit 0
 fi
 if (( check )); then

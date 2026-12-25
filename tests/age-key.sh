@@ -183,7 +183,7 @@ expect "an X25519 recipient: the step says why it is refused, and goes on" ran 0
 expect "... .env as it was" same
 fresh "${given}"
 off ./scripts/setup.sh --only agekey
-expect "a recipient the backups take: nothing to ask" ran 0 "BACKUP_AGE_RECIPIENT is set, to ${given:0:16}...${given: -8}, so there is nothing to ask."
+expect "a recipient the backups take: nothing to ask" ran 0 "BACKUP_AGE_RECIPIENT is set, to ${given:0:16}...${given: -8}, so there is nothing to ask. To replace the pair, empty it in .env and run make age-key again."
 off ./scripts/age-key.sh --check
 expect "... --check exits 0" ran 0 "nothing to ask"
 expect "... .env as it was" same

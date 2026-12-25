@@ -1244,6 +1244,11 @@ that is neither.
 there. A VM installed already takes a new one from `make vm-env` here, piped
 into its `make env-import`, then its `make reload` (its `docs/02-install.md`).
 
+To replace a pair whose private half is lost, or was seen, empty
+`BACKUP_AGE_RECIPIENT` in `.env` and run `make age-key`, then `make reload`, and
+carry the new one to each VM the same way. What was encrypted to the old pair
+still opens with its private half alone.
+
 To open anything, give age the private half in a file, on a machine of your own
 with age 1.3 or later:
 
