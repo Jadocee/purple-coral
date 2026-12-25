@@ -553,45 +553,53 @@ sandbox's image under systemd 257 with no network. The script's wait was cut to
 
 ### The kernel's settings on every host (2026-12-25)
 
-On 2026-12-25, Debian 13's own kernel, 6.12.122, booted under QEMU with its
-console on a serial line, `systemd-sysctl` 257 applied
-`tools/kernel-hardening.conf`, and the two functions `--check` reads the
-settings with, taken from `tools/host-baseline.sh`, read them back.
+On 2026-12-25 Debian 13 booted under QEMU on its own kernel, 6.12.122, with
+systemd 257.13 and procps 4.0.4, and took the estate's host steps. Each reboot
+was a real one, and the 23 settings and each host's own were read back in
+`/proc/sys`, 35 values of the file's with its patterns spread.
+
+- With the file still `60-selfhost-hardening.conf`, beside the `98-rpi.conf`
+  Raspberry Pi OS ships (raspberrypi-sys-mods), the baseline ran and all 35
+  held. A reboot left `kernel.printk` at `3 4 1 3`, and `--check` failed it as
+  `kernel.printk 3 4 1 3, not 4 4 1 7`.
+- The baseline as it is wrote `zz-selfhost-hardening.conf`, removed the old
+  file, and `--check` passed.
+- After a reboot, and again after `sysctl --system`, every value was the
+  estate's: 41 on the gateway with its own `99-gateway.conf` and 41 on the
+  standby with its `99-standby.conf`, each beside `98-rpi.conf`, and 35 beside
+  the three files Proxmox VE 9 ships. So were 32 with the apps VM's
+  `90-apps.conf`, on a fresh kernel after `systemd-modules-load` and
+  `systemd-sysctl`, as a boot runs them.
+- With `kernel.printk = 7 4 1 7` added to Proxmox's `pve-firewall.conf`, a boot
+  took that value over the estate's file under the name
+  `99-selfhost-hardening.conf`, and the estate's under `zz-`.
+- Three files planted, one read after the estate's, one before it with a full
+  name for a setting the estate gives by pattern, and one in `/run/sysctl.d`
+  that keeps the pattern off a setting, each failed `--check` by name. The
+  boot's own unit then undid just those three settings.
+- Read for the name: every file in a `sysctl.d` that Debian 13's and Raspberry
+  Pi OS's archives list, and those of the 139 packages of a Proxmox VE 9
+  install. Of those a host here installs, `98-rpi.conf` alone gave a setting of
+  the estate's another value after `60-`.
+- The Proxmox host's script did the same against a stand-in for
+  `systemd-sysctl` (The Proxmox host's script, below).
+
+Earlier runs, whose findings stand:
 
 - Before the file was applied, a line of the firewall's log, an AppArmor denial
   and an error each reached the console. After, the error alone did, and the
-  kernel's own log held all three each time.
-- The kernel had all 23 settings and held them all. With `kernel.printk` set
-  back by hand, the check said `kernel.printk 7 4 1 7, not 4 4 1 7`.
-- A panic then printed whole on the console, its call trace included.
-- Not run: the host step and `make smoke` on that kernel.
-
-On 2026-12-11, `tools/host-baseline.sh` ran in a privileged Debian 13 container
-with systemd 257, on the build machine's kernel, 6.18, which lacks Yama, kexec
-and IPv6. The file then held 22 settings.
-
-- As a container, the apply wrote nothing and said the kernel was left to the
-  machine, and `--check` noted the same.
-- With `systemd-detect-virt` answering that it was no container, in a network
-  namespace of its own: the apply wrote
-  `/etc/sysctl.d/60-selfhost-hardening.conf`, `systemd-sysctl` applied it and
-  the run said the settings were in force. `--check` passed 18 of the 22,
-  noting the four the kernel lacked there, `net.core.bpf_jit_harden` among them
-  outside the machine's first network namespace.
-- Two values set back by hand, `kernel.kptr_restrict` 1 and
-  `fs.protected_regular` 1, failed `--check` by name. A comment added to the
-  file failed it too. The next apply put both right, and `--check` passed.
+  kernel's own log held all three each time. A panic then printed whole, its
+  call trace included.
+- In a privileged container the apply wrote nothing and said the kernel was
+  left to the machine, and `--check` noted the same.
 - `systemd-sysctl` passed over a setting the kernel lacked, silently with the
-  leading `-` and with a line of its own without it, and applied the interface
-  patterns to `all`, `default` and every interface. procps's `sysctl -p` 4.0.4
+  leading `-` and with a line of its own without it. procps's `sysctl -p` 4.0.4
   refused a missing setting despite the `-`, which is why the scripts apply
   the file with `systemd-sysctl`.
-- `tests/sudo-rs.sh`, which runs the apply and `--check` in its container:
-  81 of 81. The apply left the container's kernel alone and said so.
 - `tools/estate.py check` failed a line added to the file alone, naming
   `kernel_text` in `scripts/proxmox-host.sh`.
-- Not run: on the Pi, the standby or a VM. Raspberry Pi's kernel may lack
-  some settings, which `--check` then notes rather than fails.
+- Not run: on the Pi, the standby, a VM or a Proxmox host. Raspberry Pi's
+  kernel may lack some settings, which `--check` then notes rather than fails.
 
 ### su for the group sudo alone (2026-12-12)
 
@@ -1667,19 +1675,19 @@ what it dropped on port 68.
   own wait for each server.
 - Not run: on the Pi, against the router and the household's devices.
 
-### The Proxmox host's script (2026-12-24)
+### The Proxmox host's script (2026-12-25)
 
 `tests/proxmox-host.sh` ran `scripts/proxmox-host.sh` in a Debian 13 container
 dressed as a fresh Proxmox VE 9 host, its enterprise repositories on, trixie's
 OpenSSH running, root's `authorized_keys` a link into `/etc/pve` holding
 Proxmox's own key for root and the node's name its address in `/etc/hosts`. Then
 an account of the Pi's ran `make proxmox-host` and the gateway setup's `env` and
-`proxmox` steps against it: 405 of 405. Earlier the same day, before
-`root@pam`'s second factors were read, 398 of 398, before the resolvers and the
-firewall came from `.env`, 373 of 373, before `vmbr0` was made VLAN-aware, 364
-of 364, before the check for `/dev/kvm`, 359 of 359,
-before a restart still due was offered again, 357
-of 357, before the restart and ssh's failures told apart, 344 of 344, before
+`proxmox` steps against it: 412 of 412. On 2026-12-24, before the kernel's
+settings ran against a stand-in, 405 of 405, before `root@pam`'s second factors
+were read, 398 of 398, before the resolvers and the firewall came from `.env`,
+373 of 373, before `vmbr0` was made VLAN-aware, 364 of 364, before the check for
+`/dev/kvm`, 359 of 359, before a restart still due was offered again, 357 of
+357, before the restart and ssh's failures told apart, 344 of 344, before
 those steps, 289 of 289, and before Proxmox's own key was set aside, 288 of 288.
 On 2026-12-22, before a fetch apt could not make stopped the install, 281 of
 281, and earlier that day, before the disks were watched, 249 of 249. On
@@ -1870,12 +1878,11 @@ on 2026-12-14, before the quiet hours' new holds and the refusal below,
   Beside an AMD iGPU the host booted on it took the card again. With neither
   booted on it exited 1, naming both and asking for an address.
 - In the container, the kernel's settings were neither written nor read, and
-  `--check` noted it. Outside the test, its kernel code ran in a privileged
-  Debian 13 container with systemd 257 and its own network namespace, the
-  container check stood aside: it wrote
-  `/etc/sysctl.d/60-selfhost-hardening.conf` equal to
-  `tools/kernel-hardening.conf`, `systemd-sysctl` applied it and `--check`'s
-  lines passed, noting the settings the machine's kernel lacked.
+  `--check` noted it. Run as on the host itself, with a stand-in for
+  `systemd-sysctl`, the script wrote `tools/kernel-hardening.conf` as
+  `/etc/sysctl.d/zz-selfhost-hardening.conf`, applied it, removed the file of
+  its earlier name and changed nothing when run again. `--check` passed it
+  beside what Proxmox ships and failed a file a boot reads after it.
 - `--quiet-hours` against a sysfs of stand-ins: a bridge port, a guest's tap
   port and the clock's alarm, with VM 101 holding a card and VM 102 holding
   one in a snapshot alone. Refused with nothing written: `--sleep` alone and

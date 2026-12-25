@@ -30,9 +30,11 @@
 #     group sudo and mode 4750, under a dpkg-statoverride, which dpkg applies
 #     to the su each upgrade of util-linux unpacks (2026-12-12).
 #   - the kernel's settings in tools/kernel-hardening.conf, written to
-#     /etc/sysctl.d/60-selfhost-hardening.conf and applied at once by
-#     systemd-sysctl, which applies the file at every boot (2026-12-11).
-#     --check reads each one back, and notes a setting the kernel lacks.
+#     /etc/sysctl.d/zz-selfhost-hardening.conf and applied at once by
+#     systemd-sysctl, which applies the file at every boot, after every other
+#     by its name (2026-12-25). --check reads each one back, notes a setting
+#     the kernel lacks and fails one that another file has a boot set
+#     otherwise.
 #   - the SSH server, installed if it is not, with the policy below in place
 #     before its first start, and started.
 #   - the keys ADMIN_SSH_KEYS in <dir>/.env gives, public keys as a .pub file
@@ -70,7 +72,10 @@ DROPIN=/etc/ssh/sshd_config.d/00-selfhost.conf
 UUCONF=/etc/apt/apt.conf.d/52selfhost-unattended-upgrades
 STAMP=/var/lib/apt/periodic/upgrade-stamp
 SSHD=/usr/sbin/sshd
-KERNEL_CONF=/etc/sysctl.d/60-selfhost-hardening.conf
+KERNEL_CONF=/etc/sysctl.d/zz-selfhost-hardening.conf
+# Its name before 2026-12-25, which a boot read before Raspberry Pi OS's own
+# 98-rpi.conf.
+KERNEL_WAS=/etc/sysctl.d/60-selfhost-hardening.conf
 SYSCTL_APPLY=/usr/lib/systemd/systemd-sysctl
 SU=/usr/bin/su
 # As dpkg-statoverride --list prints it.
@@ -366,6 +371,50 @@ kernel_differs() {
   done < <(kernel_wanted)
 }
 
+# Each setting of the estate's that a boot sets otherwise, as "name value in
+# file", one to a line. systemd-sysctl reads the files of every sysctl.d in the
+# order of their names and keeps the last value a setting is given, and a line
+# that names one in full holds over any pattern, wherever it stands. Such a
+# line with no value keeps the patterns off it.
+kernel_undone() {
+  local file="" line key path want got
+  local -a words
+  local -A named=() matched=()
+  while IFS= read -r line; do
+    case "${line}" in
+      "# /"*) file="${line#\# }"; continue ;;
+      *=*) read -r -a words <<<"${line#*=}" ;;
+      -*) words=("left as it is") ;;
+      *) continue ;;
+    esac
+    key="${line%%=*}"
+    key="${key//[[:space:]]/}"
+    key="${key#-}"
+    for path in /proc/sys/${key//.//}; do
+      if [[ "${key}" == *[*?[]* ]]; then
+        matched["${path}"]="${words[*]} in ${file}"
+      else
+        named["${path}"]="${words[*]} in ${file}"
+      fi
+    done
+  done < <("${SYSCTL_APPLY}" --cat-config --tldr 2>/dev/null)
+  while read -r path want; do
+    [[ "${path}" != missing ]] || continue
+    got="${named["${path}"]:-${matched["${path}"]:-set by no file}}"
+    [[ "${got% in /*}" == "${want}" ]] && continue
+    path="${path#/proc/sys/}"
+    printf '%s %s\n' "${path//\//.}" "${got}"
+  done < <(kernel_wanted)
+}
+
+# The first three lines of a list as one, and how many more there are.
+first_three() {
+  local n
+  n="$(wc -l <<<"$1")"
+  head -n 3 <<<"$1" | paste -sd'|' | sed 's/|/, then /g' | tr -d '\n'
+  (( n <= 3 )) || printf ', and %d more' "$((n - 3))"
+}
+
 if [[ "${mode}" == --keys ]]; then
   echo "# $(hostname 2>/dev/null)'s SSH host keys, from tools/host-baseline.sh --keys on $(date +%F)"
   host_keys lines
@@ -528,16 +577,21 @@ if [[ "${mode}" == --check ]]; then
     count="all ${total} of the estate's settings"
     (( lacks == 0 )) || count="the estate's settings it has, $((total - lacks)) of ${total}"
     differ="$(kernel_differs)"
+    kept=""
     if ! cmp -s "${TOOLS}/kernel-hardening.conf" "${KERNEL_CONF}"; then
       bad "${KERNEL_CONF} is not tools/kernel-hardening.conf, so a boot does not apply the estate's kernel settings: make reload writes it"
+    else
+      undone="$(kernel_undone)"
+      if [[ -z "${undone}" ]]; then
+        kept=", and a boot keeps them"
+      else
+        bad "a boot sets the kernel otherwise than the estate: $(first_three "${undone}"). Take each line out of its file, as it holds over ${KERNEL_CONF}"
+      fi
     fi
     if [[ -z "${differ}" ]]; then
-      ok "the kernel holds ${count}: its addresses and log hidden, errors alone on the console, ptrace, BPF, perf, kexec and userfaultfd held to root, no keystroke pushed into a terminal, shared directories protected and no ICMP redirect taken or sent (tools/kernel-hardening.conf)"
+      ok "the kernel holds ${count}${kept}: its addresses and log hidden, errors alone on the console, ptrace, BPF, perf, kexec and userfaultfd held to root, no keystroke pushed into a terminal, shared directories protected and no ICMP redirect taken or sent (tools/kernel-hardening.conf)"
     else
-      n="$(wc -l <<<"${differ}")"
-      found="$(head -n 3 <<<"${differ}" | paste -sd'|' | sed 's/|/, then /g')"
-      (( n > 3 )) && found+=", and $((n - 3)) more"
-      bad "the kernel differs from the estate's settings: ${found}. make reload applies them, and sudo ${SYSCTL_APPLY} ${KERNEL_CONF} says what refuses one"
+      bad "the kernel differs from the estate's settings: $(first_three "${differ}"). make reload applies them, and sudo ${SYSCTL_APPLY} ${KERNEL_CONF} says what refuses one"
     fi
     while read -r _ key; do
       note "this kernel has no ${key}, so it goes without that setting of tools/kernel-hardening.conf"
@@ -635,6 +689,7 @@ else
       exit 1
     fi
   fi
+  rm -f "${KERNEL_WAS}"
   [[ -x "${SYSCTL_APPLY}" ]] && "${SYSCTL_APPLY}" "${KERNEL_CONF}"
   refused="$(kernel_differs | wc -l)"
   if (( refused == 0 )); then

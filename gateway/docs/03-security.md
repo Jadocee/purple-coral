@@ -1287,23 +1287,25 @@ its host keys too, read through the guest agent rather than over the network
 ## The kernel on every host
 
 The same `host` step writes the estate's kernel settings,
-`../tools/kernel-hardening.conf`, as `/etc/sysctl.d/60-selfhost-hardening.conf`
-and applies them at once. A boot applies the file again. They hold to root what
-a compromised service's own account could otherwise reach: kernel addresses and
-the kernel's log, ptrace of its neighbours, BPF, perf events, kexec,
-userfaultfd and keystrokes pushed into a terminal. They protect files and FIFOs
-in shared directories such as `/tmp`, and take and send no ICMP redirect. Only
-errors and worse reach the host's console, and the journal keeps every line
-(`journalctl -k`). Why each is set, and the Kernel Self Protection Project's
-settings left out, is in
+`../tools/kernel-hardening.conf`, as `/etc/sysctl.d/zz-selfhost-hardening.conf`
+and applies them at once. A boot applies the file again, after every other by
+its name. They hold to root what a compromised service's own account could
+otherwise reach: kernel addresses and the kernel's log, ptrace of its
+neighbours, BPF, perf events, kexec, userfaultfd and keystrokes pushed into a
+terminal. They protect files and FIFOs in shared directories such as `/tmp`, and
+take and send no ICMP redirect. Only errors and worse reach the host's console,
+and the journal keeps every line (`journalctl -k`). Why each is set, and the
+Kernel Self Protection Project's settings left out, is in
 [../../docs/decisions.md](../../docs/decisions.md#the-kernel-hardened-on-every-host-2026-12-11).
 
 `make smoke` reads each value back and fails one that differs. A setting the
 kernel lacks, as Raspberry Pi's build may, is noted and passed over. A value
 changed by hand, in the kernel or in the file, is put right by the next
-`make reload`. Once applied, the BPF and kexec settings cannot be turned back
-until the next boot. The Proxmox host gets the same file through
-`scripts/proxmox-host.sh` ([08-proxmox.md](08-proxmox.md) §6).
+`make reload`. One that another file would have the next boot set otherwise
+fails too, naming the file to take the line out of. Once applied, the BPF and
+kexec settings cannot be turned back until the next boot. The Proxmox host gets
+the same file through `scripts/proxmox-host.sh`
+([08-proxmox.md](08-proxmox.md) §6).
 
 ## Capabilities
 

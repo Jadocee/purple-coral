@@ -42,9 +42,9 @@
 #   while root's authorized_keys holds a key it takes beside the host's own,
 #   which Proxmox adds there for itself, and taken back if sshd -t refuses it.
 # - The estate's kernel settings, tools/kernel-hardening.conf, as
-#   /etc/sysctl.d/60-selfhost-hardening.conf, applied at once by
-#   systemd-sysctl, which applies the file at every boot. A setting the
-#   kernel lacks is passed over, and --check notes it.
+#   /etc/sysctl.d/zz-selfhost-hardening.conf, applied at once by
+#   systemd-sysctl, which applies the file at every boot, after every other by
+#   its name. A setting the kernel lacks is passed over, and --check notes it.
 # - With --gpu <address>, the card at that PCI address, as lspci prints it,
 #   or with --gpu auto the one display controller here, or the one of
 #   several the host does not boot on, handed to vfio-pci at every boot from
@@ -147,7 +147,9 @@ ED_KEY=/etc/ssh/ssh_host_ed25519_key
 RSA_KEY=/etc/ssh/ssh_host_rsa_key
 RSA_MIN=3072
 KEX=mlkem768x25519-sha256,sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com
-KERNEL_CONF=/etc/sysctl.d/60-selfhost-hardening.conf
+KERNEL_CONF=/etc/sysctl.d/zz-selfhost-hardening.conf
+# Its name before 2026-12-25.
+KERNEL_WAS=/etc/sysctl.d/60-selfhost-hardening.conf
 SYSCTL_APPLY=/usr/lib/systemd/systemd-sysctl
 DCCFG=/etc/pve/datacenter.cfg
 NOTIFY_CFG=/etc/pve/notifications.cfg
@@ -254,9 +256,11 @@ kernel_text() {
   cat <<'KERNEL'
 # The estate's kernel settings, alike on every host: the Pi, the standby, each
 # VM and the Proxmox host. tools/host-baseline.sh installs this file as
-# /etc/sysctl.d/60-selfhost-hardening.conf at each host step, applies it and
-# reads it back with --check. gateway/scripts/proxmox-host.sh carries a copy,
-# which tools/estate.py check holds equal to this one. The leading '-' lets
+# /etc/sysctl.d/zz-selfhost-hardening.conf at each host step, applies it and
+# reads it back with --check. A boot applies every sysctl.d file in the order
+# of their names, so the name puts this one after each that Debian, Raspberry
+# Pi OS or Proxmox ships. gateway/scripts/proxmox-host.sh carries a copy, which
+# tools/estate.py check holds equal to this one. The leading '-' lets
 # systemd-sysctl pass over a setting the running kernel lacks, and --check
 # names each one passed over. Why each is set, and what not to undo, is in
 # docs/decisions.md, "The kernel hardened on every host".
@@ -346,6 +350,50 @@ kernel_differs() {
     path="${path#/proc/sys/}"
     printf '%s %s, not %s\n' "${path//\//.}" "${have}" "${want}"
   done < <(kernel_wanted)
+}
+
+# Each setting of the estate's that a boot sets otherwise, as "name value in
+# file", one to a line. systemd-sysctl reads the files of every sysctl.d in the
+# order of their names and keeps the last value a setting is given, and a line
+# that names one in full holds over any pattern, wherever it stands. Such a
+# line with no value keeps the patterns off it.
+kernel_undone() {
+  local file="" line key path want got
+  local -a words
+  local -A named=() matched=()
+  while IFS= read -r line; do
+    case "${line}" in
+      "# /"*) file="${line#\# }"; continue ;;
+      *=*) read -r -a words <<<"${line#*=}" ;;
+      -*) words=("left as it is") ;;
+      *) continue ;;
+    esac
+    key="${line%%=*}"
+    key="${key//[[:space:]]/}"
+    key="${key#-}"
+    for path in /proc/sys/${key//.//}; do
+      if [[ "${key}" == *[*?[]* ]]; then
+        matched["${path}"]="${words[*]} in ${file}"
+      else
+        named["${path}"]="${words[*]} in ${file}"
+      fi
+    done
+  done < <("${SYSCTL_APPLY}" --cat-config --tldr 2>/dev/null)
+  while read -r path want; do
+    [[ "${path}" != missing ]] || continue
+    got="${named["${path}"]:-${matched["${path}"]:-set by no file}}"
+    [[ "${got% in /*}" == "${want}" ]] && continue
+    path="${path#/proc/sys/}"
+    printf '%s %s\n' "${path//\//.}" "${got}"
+  done < <(kernel_wanted)
+}
+
+# The first three lines of a list as one, and how many more there are.
+first_three() {
+  local n
+  n="$(wc -l <<<"$1")"
+  head -n 3 <<<"$1" | paste -sd'|' | sed 's/|/, then /g' | tr -d '\n'
+  (( n <= 3 )) || printf ', and %d more' "$((n - 3))"
 }
 
 pq_host_key() { grep -qx "${PQ_ALG}" < <(ssh -Q HostKeyAlgorithms 2>/dev/null); }
@@ -1886,16 +1934,21 @@ if [[ "${mode}" == check ]]; then
   if in_container; then
     note "this host is a container, whose kernel is its machine's, so the estate's kernel settings are neither written nor read here"
   else
-    if same "${KERNEL_CONF}" "$(kernel_text)"; then ok "${KERNEL_CONF} holds the estate's kernel settings"
-    else bad "${KERNEL_CONF} is not the estate's kernel settings, so a boot does not apply them: this script without --check writes it"; fi
+    if ! same "${KERNEL_CONF}" "$(kernel_text)"; then
+      bad "${KERNEL_CONF} is not the estate's kernel settings, so a boot does not apply them: this script without --check writes it"
+    else
+      undone="$(kernel_undone)"
+      if [[ -z "${undone}" ]]; then
+        ok "${KERNEL_CONF} holds the estate's kernel settings, and no other file has a boot set one otherwise"
+      else
+        bad "a boot sets the kernel otherwise than the estate: $(first_three "${undone}"). Take each line out of its file, as it holds over ${KERNEL_CONF}"
+      fi
+    fi
     differ="$(kernel_differs)"
     if [[ -z "${differ}" ]]; then
       ok "the kernel holds the estate's settings: its addresses and log hidden, errors alone on the console, ptrace, BPF, perf, kexec and userfaultfd held to root, no keystroke pushed into a terminal, shared directories protected and no ICMP redirect taken or sent"
     else
-      n="$(wc -l <<<"${differ}")"
-      found="$(head -n 3 <<<"${differ}" | paste -sd'|' | sed 's/|/, then /g')"
-      (( n > 3 )) && found+=", and $((n - 3)) more"
-      bad "the kernel differs from the estate's settings: ${found}. This script without --check applies them"
+      bad "the kernel differs from the estate's settings: $(first_three "${differ}"). This script without --check applies them"
     fi
     while read -r _ key; do
       note "this kernel has no ${key}, so it goes without that setting"
@@ -1987,6 +2040,11 @@ if in_container; then
   echo "This host is a container, whose kernel is its machine's, so the estate's kernel settings are left to the machine."
 else
   put_file "${KERNEL_CONF}" "$(kernel_text)" && changed=1
+  if [[ -e "${KERNEL_WAS}" ]]; then
+    rm -f "${KERNEL_WAS}"
+    echo "Removed ${KERNEL_WAS}, which ${KERNEL_CONF} replaces."
+    changed=1
+  fi
   [[ -x "${SYSCTL_APPLY}" ]] && "${SYSCTL_APPLY}" "${KERNEL_CONF}"
   refused="$(kernel_differs | wc -l)"
   (( refused == 0 )) ||

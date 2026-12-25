@@ -15,8 +15,9 @@
 #     container then under two profiles, as on a host set up before, is named
 #     by the health check and made again by the setup's own steps, though its
 #     unit is still starting, and no other is.
-#   - Every setting of tools/kernel-hardening.conf is in force, and a PID and
-#     a memory limit reach a container's cgroup.
+#   - Every setting of tools/kernel-hardening.conf is in force, after a boot
+#     over what Raspberry Pi OS ships for one to apply, and a PID and a memory
+#     limit reach a container's cgroup.
 #   - All of it holds once Debian's apparmor is installed again, and after a
 #     reboot.
 #
@@ -296,11 +297,20 @@ expect "Debian's profile for crun is loaded" line "Debian's profile for crun: lo
 expect "... which a container's own is stacked on, the fault the host step answers" has "${out}" "//&crun"
 
 section "2. the media VM's host step"
+# The kernel settings Raspberry Pi OS gives both Pis, as raspberrypi-sys-mods
+# ships them, and the estate's own under their name before 2026-12-25, which a
+# boot read before those.
+guest sudo bash -s <<'EOF'
+printf '%s\n' 'kernel.printk = 3 4 1 3' 'vm.min_free_kbytes = 16384' 'net.ipv4.ping_group_range = 0 2147483647' >/etc/sysctl.d/98-rpi.conf
+cp /opt/selfhost/tools/kernel-hardening.conf /etc/sysctl.d/60-selfhost-hardening.conf
+EOF
 setup="cd ${CHECKOUT}/media && ./scripts/setup.sh --only host"
 up="sudo timeout 600 ${CHECKOUT}/tools/stack.sh ${CHECKOUT}/media up"
 out="$(guest "${setup}" 2>&1 </dev/null)"; rc=$?
 expect "it runs to its end" test "${rc}" -eq 0
 expect "... and turns Debian's profile for crun off" has "${out}" "Turned off AppArmor's empty profile for crun"
+out="$(guest ls /etc/sysctl.d </dev/null)"
+expect "... and leaves its kernel settings one file, read last" test "$(grep selfhost <<<"${out}")" = zz-selfhost-hardening.conf
 
 section "3. jellystat's Postgres, from an empty folder"
 out="$(guest "${up} jellystat-db" 2>&1 </dev/null)"; rc=$?
@@ -371,5 +381,21 @@ guest 'sudo systemctl reboot' </dev/null 2>/dev/null
 booted "${boot}"
 holds
 expect "the socket proxy too, as the boot started it" line "media-dozzle-socket-proxy: Podman's profile alone"
+baseline="sudo ${CHECKOUT}/tools/host-baseline.sh ${CHECKOUT}/media --check"
+section "7. files that would undo a kernel setting at the next boot"
+out="$(guest "${baseline}" 2>&1 </dev/null)"
+expect "the baseline's check says a boot keeps every setting" has "${out}" "of the estate's settings, and a boot keeps them: "
+out="$(guest sudo bash -s 2>&1 <<'EOF'
+echo 'kernel.printk = 7 4 1 7' >/etc/sysctl.d/zzz-later.conf
+echo 'net.ipv4.conf.all.accept_redirects = 1' >/etc/sysctl.d/10-early.conf
+EOF
+guest "${baseline}" 2>&1 </dev/null)"
+expect "one read after the estate's, and one that names a setting it gives by pattern, fail it" has "${out}" "FAIL  a boot sets the kernel otherwise than the estate: "
+expect "... each named, with its file" bash -c '[[ "$1" == *"kernel.printk 7 4 1 7 in /etc/sysctl.d/zzz-later.conf"* &&
+  "$1" == *"net.ipv4.conf.all.accept_redirects 1 in /etc/sysctl.d/10-early.conf"* ]]' _ "${out}"
+expect "... though the kernel still holds every setting" has "${out}" "OK    the kernel holds "
+out="$(guest "sudo systemctl restart systemd-sysctl && ${baseline}" 2>&1 </dev/null)"
+expect "... until the unit a boot applies them with runs, which undoes those two alone" has "${out}" \
+  "settings: kernel.printk 7 4 1 7, not 4 4 1 7, then net.ipv4.conf.all.accept_redirects 1, not 0. make reload"
 
 finish

@@ -467,7 +467,7 @@ Each run changes only what differs. It:
    policy back if `sshd -t` refuses it.
    Forwarding is left as Debian has it and no group is named.
 6. Writes the estate's kernel settings, `../tools/kernel-hardening.conf`, as
-   `/etc/sysctl.d/60-selfhost-hardening.conf` and applies them at once, as
+   `/etc/sysctl.d/zz-selfhost-hardening.conf` and applies them at once, as
    every other host's baseline does
    ([03-security.md](03-security.md#the-kernel-on-every-host)). QEMU runs as
    root, so none of them stands in a guest's way.

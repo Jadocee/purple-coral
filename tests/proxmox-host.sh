@@ -233,7 +233,7 @@ expect "... no FAIL" lacks "${out}" "FAIL"
 expect "... the host able to start a VM" has "${out}" "OK    /dev/kvm is there, so the host can start a VM"
 expect "... OpenSSH at its floor" has "${out}" "at or above 1:10.6p2-1~bpo13+1"
 expect "... the kernel left to the machine, as this is a container" has "${out}" "NOTE  this host is a container, whose kernel is its machine's"
-expect "... and no kernel settings written" test ! -e /etc/sysctl.d/60-selfhost-hardening.conf
+expect "... and no kernel settings written" test ! -e /etc/sysctl.d/zz-selfhost-hardening.conf
 expect "... Wi-Fi and Bluetooth without a driver from each boot" has "${out}" "OK    Wi-Fi and Bluetooth get no driver from each boot"
 expect "... the radios left to the machine" has "${out}" "NOTE  this host is a container, whose radios are its machine's"
 expect "... as cfg80211 and bluetooth do not load" test "$(grep -v '^#' /etc/modprobe.d/selfhost-radios.conf | paste -sd '|')" = \
@@ -1738,7 +1738,51 @@ touch "${SM}/sdb.asleep"
 out="$(PATH="/tmp/disks:${PATH}" "${QBIN}" --dry-run 2>&1)"
 expect "... and a disk asleep not asked, so nothing holds" bash -c '[[ "$1" == *"Would poweroff now"* && "$1" != *"self-test runs"* ]]' _ "${out}"
 
-section "16. archives the host cannot look up"
+section "16. the kernel's settings"
+# Run as on the host itself again, beside what Proxmox VE 9 ships for a boot
+# to apply, one of its files given a setting of the estate's too. The kernel
+# here is the machine's, so systemd-sysctl is a stand-in, which prints the
+# files a boot reads in the order it reads them and applies none.
+KERNEL=/etc/sysctl.d/zz-selfhost-hardening.conf
+mkdir -p /usr/lib/sysctl.d
+printf 'net.bridge.bridge-nf-call-iptables = 0\nfs.aio-max-nr = 1048576\n' >/usr/lib/sysctl.d/10-pve.conf
+printf 'net.ipv4.conf.all.rp_filter = 2\nkernel.printk = 7 4 1 7\n' >/usr/lib/sysctl.d/pve-firewall.conf
+cat >/tmp/host/systemd-sysctl <<'STUB'
+#!/bin/bash
+echo "systemd-sysctl $*" >>/tmp/calls
+[[ "$1" == --cat-config ]] || exit 0
+while read -r _ file; do
+  echo "# ${file}"
+  grep -vE '^[[:space:]]*([#;]|$)' "${file}"
+done < <(find /etc/sysctl.d /usr/lib/sysctl.d -name '*.conf' -printf '%f %p\n' | LC_ALL=C sort)
+STUB
+chmod 0755 /tmp/host/systemd-sysctl
+kernel_apply() {
+  sed -e "s#^SYS=/sys\$#SYS=${F}#" -e "s#^PROC=/proc\$#PROC=${P}#" \
+    -e "s#^SYSCTL_APPLY=/usr/lib/systemd/systemd-sysctl\$#SYSCTL_APPLY=/tmp/host/systemd-sysctl#" "${S}" |
+    PATH="/tmp/host:${PATH}" bash -s -- "$@" 2>&1
+}
+rm -f "${KERNEL}"
+echo 'kernel.printk = 4 4 1 7' >/etc/sysctl.d/60-selfhost-hardening.conf
+: >/tmp/calls
+out="$(kernel_apply)"; rc=$?
+expect "exit 0" test "${rc}" -eq 0
+expect "... the file tools/kernel-hardening.conf is, and applied" bash -c 'cmp -s /tree/tools/kernel-hardening.conf "$1" && grep -qxF "systemd-sysctl $1" /tmp/calls' _ "${KERNEL}"
+expect "... the one of its earlier name gone, saying so" bash -c '[[ ! -e /etc/sysctl.d/60-selfhost-hardening.conf &&
+  "$2" == *"Removed /etc/sysctl.d/60-selfhost-hardening.conf, which $1 replaces."* ]]' _ "${KERNEL}" "${out}"
+out="$(kernel_apply)"
+expect "again: nothing to change" has "${out}" "Nothing to change"
+out="$(kernel_apply --check)"
+expect "--check: a boot reads it after every file of Proxmox's" has "${out}" "OK    ${KERNEL} holds the estate's kernel settings, and no other file has a boot set one otherwise"
+echo 'kernel.printk = 3 4 1 3' >/etc/sysctl.d/zzz-later.conf
+echo 'net.ipv4.conf.all.accept_redirects = 1' >/etc/sysctl.d/10-early.conf
+out="$(kernel_apply --check)"; rc=$?
+expect "a file read after it, and one that names a setting it gives by pattern: exit 1" test "${rc}" -eq 1
+expect "... naming both, and the files" bash -c '[[ "$1" == *"FAIL  a boot sets the kernel otherwise than the estate: "* &&
+  "$1" == *"kernel.printk 3 4 1 3 in /etc/sysctl.d/zzz-later.conf"* && "$1" == *"net.ipv4.conf.all.accept_redirects 1 in /etc/sysctl.d/10-early.conf"* ]]' _ "${out}"
+rm -f /etc/sysctl.d/zzz-later.conf /etc/sysctl.d/10-early.conf
+
+section "17. archives the host cannot look up"
 # apt-get update answers as trixie's apt does under --error-on=any when the
 # host's resolvers fail it, each archive's fetch an error and exit 100, or
 # with /tmp/nodns/notfound a repository that answers 404. resolv.conf is a

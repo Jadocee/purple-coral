@@ -762,9 +762,12 @@ PARITY = [("scripts/proxmox-firewall.sh", ("apps", "media", "personal")),
 # alone, carries it in its kernel_text.
 KERNEL_FILE = "tools/kernel-hardening.conf"
 KERNEL_COPY = "gateway/scripts/proxmox-host.sh"
-# The functions the scripts that travel to the Proxmox host alone each carry,
-# the same in every one of them: a change to one copy is a change to all.
-FUNCTIONS = [("no_kvm", ("gateway/scripts/proxmox-host.sh", "gateway/scripts/proxmox-vm.sh"))]
+# The functions a script that travels to the Proxmox host alone carries as well
+# as another, the same in both: a change to one copy is a change to all.
+KERNEL_SCRIPTS = ("tools/host-baseline.sh", KERNEL_COPY)
+FUNCTIONS = [("no_kvm", ("gateway/scripts/proxmox-host.sh", "gateway/scripts/proxmox-vm.sh")),
+             ("in_container", KERNEL_SCRIPTS), ("kernel_differs", KERNEL_SCRIPTS),
+             ("kernel_undone", KERNEL_SCRIPTS), ("first_three", KERNEL_SCRIPTS)]
 # Every host's input chain ends in these three rules. What the LAN sends to
 # every host at once is dropped without a line, below each accept that may
 # take it and above the log it would fill.

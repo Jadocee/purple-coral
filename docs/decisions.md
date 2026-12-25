@@ -967,10 +967,13 @@ security suite.
 ### The kernel hardened on every host (2026-12-11)
 
 Every host's kernel takes the settings in `tools/kernel-hardening.conf`. The
-baseline writes the file as `/etc/sysctl.d/60-selfhost-hardening.conf` and
-applies it with `systemd-sysctl`, the program that applies it at every boot.
-The Proxmox host's script carries a copy, which `tools/estate.py check` holds
-equal to the file. The settings:
+baseline writes the file as `/etc/sysctl.d/zz-selfhost-hardening.conf` and
+applies it with `systemd-sysctl`, the program that applies it at every boot. A
+boot reads the files of every `sysctl.d` in the order of their names and keeps
+the last value a setting is given. The name puts the estate's after each file
+Debian 13, Raspberry Pi OS and Proxmox VE 9 ship. The Proxmox host's script
+carries a copy, which `tools/estate.py check` holds equal to the file. The
+settings:
 
 - Kernel addresses hidden from every account, root's included, and the
   kernel's log from accounts without `CAP_SYSLOG`.
@@ -989,10 +992,12 @@ equal to the file. The settings:
 
 `make smoke` reads each value back where the kernel keeps it. It fails one
 that differs and notes one the kernel lacks, as Raspberry Pi's build of the
-kernel may. A container shares its machine's kernel, so the sandbox's boxes
-and the tests' containers neither write nor read the settings. `tests/kernel.sh`
-reads each back in a guest with a kernel of its own, Debian's, after the media
-VM's host step.
+kernel may. It also reads the files as a boot does and fails a setting another
+one sets otherwise, naming the file, before a boot undoes it. A container
+shares its machine's kernel, so the sandbox's boxes and the tests' containers
+neither write nor read the settings. `tests/kernel.sh` reads each back in a
+guest with a kernel of its own, Debian's, after the media VM's host step and
+after a reboot, beside the file Raspberry Pi OS ships.
 
 **Why.**
 
@@ -1017,12 +1022,21 @@ VM's host step.
   kernel that panics or oopses raises the console's level itself, so all of it
   prints. A VM's first boot, whose console `gateway/scripts/proxmox-vm.sh`
   reads when it fails, comes before the host step that writes the file.
+- Raspberry Pi OS sets the console's level too, in `98-rpi.conf`. Until
+  2026-12-25 the estate's file was `60-selfhost-hardening.conf`, so each boot
+  of a Pi undid that one setting and `make smoke` failed until the next host
+  step. Of all the `sysctl.d` files the three systems ship, no other gave one
+  of these settings another value after the estate's. The files the Pi's, the
+  standby's and the apps VM's host steps write, which a boot reads before it
+  too, give none of them.
 - The values but the console's are the Kernel Self Protection Project's
   recommended settings (`https://kspp.github.io/Recommended_Settings`, read on
   2026-12-11), less those set aside below.
 
 **Weighed and set aside:**
 
+- The name `99-selfhost-hardening.conf`. Letters sort after digits, so a boot
+  would read Proxmox's `pve-firewall.conf` after it.
 - KSPP's `user.max_user_namespaces` 0. Rootless Podman on the apps, personal
   and Renovate VMs runs in user namespaces.
 - KSPP's Yama scope 3, which blocks every attach. Scope 1 already keeps a
@@ -1037,8 +1051,10 @@ VM's host step.
 
 **Do not:**
 
-- Change a value in `/etc/sysctl.d` by hand. The next host step writes the
-  file again, and `make smoke` fails until it does.
+- Change a value in `/etc/sysctl.d` by hand, or give one of these settings
+  another value in a file of any other name. The next host step writes the
+  estate's file again and leaves the other, and `make smoke` fails while either
+  differs.
 - Write or apply the settings from a container, the sandbox's boxes
   included. A privileged container's kernel is its machine's, and the BPF and
   kexec settings hold there until that machine's next boot.
