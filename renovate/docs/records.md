@@ -71,10 +71,10 @@ it).
 
 Not run: on Proxmox. Against GitHub with a real token.
 
-### Renovate at its pin, 45.51.4 (2026-12-25)
+### Renovate at its pin, 45.52.0 (2026-12-25)
 
-Its nine commits since 45.51.0, read at its tag, commit 576658aa, and taken
-before the three days the estate waits, move its base image to 14.20.1, whose
+Its ten commits since 45.51.0, read at its tag, commit 3d0b2f6a, and taken
+before the three days the estate waits, move its base image to 14.21.0, whose
 layers for amd64 are 14.20.0's, minimatch to 11.0.18 and croner to 11.2.0.
 They change no manager, datasource or option the estate uses, and the one
 change to `lib/config/options/index.ts` is the base image's default. The files
