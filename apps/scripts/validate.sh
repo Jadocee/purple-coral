@@ -43,7 +43,7 @@ v.roots()
 
 # Wikimedia's policy asks every client for a way to reach its operator, and
 # SearXNG loads its Wikipedia engine only with one (setup() in
-# searx/engines/wikipedia.py at 2026.12.23-bb5d8579f), which the smoke test
+# searx/engines/wikipedia.py at 2026.12.25-06c57d66c), which the smoke test
 # searches through. It strips a mailto: before sending it.
 contact = env.get("SEARXNG_CONTACT_URL", "")
 if not contact:
@@ -240,7 +240,7 @@ if readable(SETTINGS, "SearXNG reads it as 977, and stops at start"):
                 fail(f"{SETTINGS} sets {path}: a secret in git. SEARXNG_SECRET in .env is SearXNG's, and wins over"
                      " the file")
         # A space, which searxng_useragent takes before general.contact_url and
-        # then strips (searx/utils.py at 2026.12.23-bb5d8579f). Empty, the
+        # then strips (searx/utils.py at 2026.12.25-06c57d66c). Empty, the
         # User-Agent of every engine that names itself carries
         # SEARXNG_CONTACT_URL. Any other value names this instance to them all.
         outgoing = settings.get("outgoing") if isinstance(settings.get("outgoing"), dict) else {}

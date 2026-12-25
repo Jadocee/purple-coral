@@ -312,49 +312,29 @@ ConvertX 8 at rest, and SearXNG 8 once its server was bound to IPv4.
 
 Not run: on this VM, or ConvertX converting.
 
-### SearXNG (2026-12-23)
+### SearXNG (2026-12-25)
 
-The build of 2026-12-23, `bb5d8579f`, read against `7338ddb46` and taken
-before the three days the estate waits. It removes the `command` engine,
-which upstream's `settings.yml` named only in comments, for its security,
-and fixes the cache's check of a table's name and the weather of wttr.in and
-DuckDuckGo. `searx/utils.py`, `tracker_patterns.py`, `webapp.py` and
-Wikipedia's engine are as they were. Built from this tree's Dockerfile on
-Podman 4.9.3 with no network and run as below, `/healthz` answered 200
-within a second of its start and a search page was 200 in 0.04 seconds with
-no engine reachable. Of 259 engines, 80 were on, and none runs a command.
-The five this VM removes were gone. Its errors were the tracker list's fetch
-and Radio Browser's start, which need the network. Python 3.14.8.
+The build of 2026-12-25, `06c57d66c`, read against `bb5d8579f` and taken
+before the three days the estate waits. It undoes a test of the browser's
+age in the `Sec-Fetch` check, which the limiter alone makes, and the limiter
+is off here. It adds a search type to Exa's engine, which this VM does not
+load, and moves markdown-it-py to 4.4.0, the one of its 37 Python packages
+that changed. `searx/utils.py`, `tracker_patterns.py`, `webapp.py`,
+Wikipedia's engine, upstream's `settings.yml` and the limiter's settings and
+trusted proxies are as they were.
 
-On 2026-12-22, the build of 2026-12-20, `7338ddb46`, read against
-`d370bd309`. It adds an engine for Parallel's search API, left inactive in
-upstream's `settings.yml` as it needs a key, and reads Keenable's snippet as
-text. The merged settings, `searx/utils.py`, `tracker_patterns.py`,
-`webapp.py` and Wikipedia's engine are as they were. Built from this tree's
-Dockerfile on Podman 4.9.3 with no network and run as 977:977, read-only
-with no capability, with `settings.yml`, `limiter.toml` and the stack's
-`GRANIAN_HOST`, `/healthz` answered 200 within 2 seconds of its start. A
-search page was 200 in 0.23 seconds with no engine reachable. Of 258
-engines, 80 were on, the new one not among them, and the five this VM
-removes were gone. Its errors were the tracker list's fetch and Radio
-Browser's start, which need the network. Python 3.14.8.
+Built from this tree's Dockerfile on Podman 4.9.3 and run with no network as
+977:977, read-only with no capability, with `settings.yml`, `limiter.toml`
+and the stack's `GRANIAN_HOST`, `/healthz` answered 200 within 5 seconds of
+its start. A search page was 200 in 0.45 seconds with no engine reachable.
+Of 259 engines 80 were on, the same ones as at `bb5d8579f`, and the five
+this VM removes were gone. `/config` gave the limiter as off, and the
+tracker remover's module no longer named jsDelivr. The information pages
+markdown-it-py renders came out as before. Its errors were the tracker
+list's fetch and Radio Browser's start, which need the network. Python
+3.14.8.
 
-On 2026-12-19, the build of 2026-12-18, `d370bd309`, taken before the
-three days the estate waits, moves PyYAML to 6.0.5 and curl_cffi to
-0.17.1. It lets the `xpath` engine ask for a browser's fingerprint and
-fixes Yahoo's results with no text. Upstream's `settings.yml` asks for
-Firefox's fingerprint for `torch` alone, an onion engine this VM's
-settings remove. Built from this tree's Dockerfile on Podman 4.9.3 with no
-network and run as 977:977, read-only with no capability, with
-`settings.yml` and `limiter.toml`, `/healthz` answered 200 within 3
-seconds of its start. A search page was 200 in under half a second with no
-engine reachable, and the tracker list asked GitHub first, then ClearURLs'
-hosts, with no way out to reach them. Its one error was Radio Browser's
-start, which needs the network. Python 3.14.8. `searx/utils.py`,
-`tracker_patterns.py`, `webapp.py`, Wikipedia's engine and the limiter's
-settings and trusted proxies are as they were.
-
-On 2026-12-06, at the pin before, built here from this tree's Dockerfile
+On 2026-12-06, at an earlier pin, built here from this tree's Dockerfile
 and run in the sandbox's media box on Podman 5.4.2, with this stack's flags
 as `tools/quadlet.py` renders them, `settings.yml` and `limiter.toml`. The
 box has no network and cannot apply a PID limit, so neither was there.
