@@ -161,7 +161,7 @@ if [[ "${mode}" == check ]]; then
     if grep -q '/libEGL_nvidia\.so' "${CDI_SPEC}" 2>/dev/null; then
       ok "${CDI_SPEC} gives containers the EGL library of NVIDIA's Vulkan driver, which Ollama runs on"
     else
-      bad "${CDI_SPEC} gives containers no EGL library of NVIDIA's, so Ollama would answer on the CPU: make gpu"
+      bad "${CDI_SPEC} gives containers no EGL library of NVIDIA's, so Ollama would answer on the CPU: make gpu, then make ollama"
     fi
   else
     if [[ -c "${RENDER}" ]]; then

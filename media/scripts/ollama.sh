@@ -60,11 +60,18 @@ OLLAMA_NUM_CTX="${OLLAMA_NUM_CTX:-${PIN_CTX}}"
 [[ "${OLLAMA_MODEL}" =~ ^[a-z0-9][a-z0-9._/-]*:[A-Za-z0-9][A-Za-z0-9._-]*$ && "${OLLAMA_NUM_CTX}" =~ ^[0-9]+$ ]] ||
   die "OLLAMA_MODEL or OLLAMA_NUM_CTX is not as make validate holds them: a model and its tag, and a number of tokens"
 [[ "$(pm inspect -f '{{.State.Running}}' media-ollama 2>/dev/null)" == true ]] ||
-  die "media-ollama is not running: sudo ../tools/stack.sh . up ollama"
+  die "media-ollama is not running: make up"
 # What Vulkan reaches the card through. The gpu step brings it to the VM, and
-# the card's spec gives it to a container as that is made.
-pm exec media-ollama test -e /usr/lib/x86_64-linux-gnu/nvidia/current/libEGL_nvidia.so.0 ||
-  die "media-ollama lacks the EGL library of NVIDIA's driver, so it would answer on the CPU: make gpu, then sudo ../tools/stack.sh . restart ollama"
+# the card's spec gives it to a container as that is made, so one made before
+# the spec held it is made again here.
+egl=/usr/lib/x86_64-linux-gnu/nvidia/current/libEGL_nvidia.so.0
+if [[ "${mode}" == converge ]] && ! pm exec media-ollama test -e "${egl}" &&
+    grep -q '/libEGL_nvidia\.so' /var/run/cdi/nvidia.yaml 2>/dev/null; then
+  say again "media-ollama, made before the card's spec held the EGL library of NVIDIA's driver"
+  "${ROOT}/../tools/stack.sh" "${ROOT}" restart ollama
+fi
+pm exec media-ollama test -e "${egl}" ||
+  die "media-ollama lacks the EGL library of NVIDIA's driver, so it would answer on the CPU: make gpu, then make ollama"
 
 # One call to the server, its answer on stdout. A model's first load reads
 # 2.5 GB from disk and hands it to the card, so a generate may take a minute.
