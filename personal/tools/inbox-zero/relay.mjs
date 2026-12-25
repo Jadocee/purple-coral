@@ -179,7 +179,18 @@ export async function pullOnce({ tokens, subscription, webhook, fetchImpl = fetc
 }
 
 /**
- * One scheduled call, as upstream's cron makes it.
+ * An error as the log and the state carry it. Node's fetch says only "fetch
+ * failed", and keeps what did in the cause's code, such as ENOTFOUND, which
+ * holds no address and so no token.
+ * @param {Error} e
+ */
+export function reason(e) {
+  return e.cause?.code ? `${e.message} (${e.cause.code})` : e.message;
+}
+
+/**
+ * One scheduled call, as upstream's cron makes it. Five minutes is as long
+ * as Node's fetch waits for an answer to begin, whatever its signal allows.
  * @param {string} app
  * @param {string} path
  * @param {string} secret
@@ -188,7 +199,7 @@ export async function pullOnce({ tokens, subscription, webhook, fetchImpl = fetc
 export async function call(app, path, secret, fetchImpl = fetch) {
   const res = await fetchImpl(`${app}${path}`, {
     headers: { authorization: `Bearer ${secret}` },
-    signal: AbortSignal.timeout(15 * MINUTE),
+    signal: AbortSignal.timeout(5 * MINUTE),
   });
   await res.body?.cancel();
   return res.status;
@@ -239,7 +250,7 @@ async function main() {
       running.add(job.path);
       call(app, job.path, env.CRON_SECRET)
         .then((code) => { if (code !== 200) log(`${job.path} answered ${code}`); })
-        .catch((e) => log(`${job.path} failed: ${e.message}`))
+        .catch((e) => log(`${job.path} failed: ${reason(e)}`))
         .finally(() => running.delete(job.path));
     }
   }, 15_000);
@@ -267,9 +278,9 @@ async function main() {
         backoff = 5_000;
       }
     } catch (e) {
-      state.lastError = e.message;
+      state.lastError = reason(e);
       await save();
-      log(e.message);
+      log(state.lastError);
       await sleep(backoff, stop.signal);
       backoff = Math.min(backoff * 2, 5 * MINUTE);
     }

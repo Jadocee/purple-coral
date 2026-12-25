@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { generateKeyPairSync, verify } from "node:crypto";
+import { once } from "node:events";
+import { createServer } from "node:http";
 import { test } from "node:test";
-import { assertion, call, JOBS, parseKey, PUBSUB, pullOnce, pushBody, SCOPE, TOKEN_URI, Tokens } from "../relay.mjs";
+import { assertion, call, JOBS, parseKey, PUBSUB, pullOnce, pushBody, reason, SCOPE, TOKEN_URI, Tokens } from "../relay.mjs";
 
 const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const pem = privateKey.export({ type: "pkcs8", format: "pem" });
@@ -105,6 +107,16 @@ test("a scheduled call carries the cron secret as a bearer token", async () => {
   });
   assert.equal(status, 200);
   assert.deepEqual(seen, { url: "http://inbox-zero:3000/api/watch/all", auth: "Bearer s3cret" });
+});
+
+test("a connection that failed is told of with its reason", async () => {
+  const server = createServer().listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const { port } = server.address();
+  await new Promise((resolve) => server.close(resolve));
+  const closed = await call(`http://127.0.0.1:${port}`, "/", "s3cret").catch((e) => e);
+  assert.equal(reason(closed), "fetch failed (ECONNREFUSED)");
+  assert.equal(reason(new Error("Pub/Sub refused the pull: 403")), "Pub/Sub refused the pull: 403");
 });
 
 test("every scheduled path is one of upstream's cron routes, the watch renewed well inside Gmail's seven days", () => {
