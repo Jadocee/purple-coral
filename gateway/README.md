@@ -97,7 +97,7 @@ flowchart TB
   KA <-->|"VRRP, unicast: whichever outbids the other<br/>holds ${DNS_VIP}"| SBY
   AG -->|"upstream 172.28.1.53:53"| UB --> ROOT
   AG -.->|"its rewrites, rules and clients, copied every<br/>15 minutes by gateway-standby-sync.timer"| SBY
-  TFK --> BACK(["local containers via the docker provider,<br/>Proxmox VMs and DMZ hosts via the file provider"])
+  TFK --> BACK(["local containers, Proxmox VMs and DMZ hosts,<br/>each route from a file"])
 ```
 
 Order is what the diagram's boxes cannot show: it decides what each table sees,
@@ -141,7 +141,7 @@ rules for one. Nothing covers DNS while the Pi's AdGuard is down.
 | `gw_edge` | Traefik to any routed service | no |
 | `gw_dns` | AdGuard to Unbound (at `172.28.1.53`), and the standby sync's run container | no |
 | `gw_identity` | Authentik to Postgres | yes |
-| `gw_socket` | Traefik and Vector to docker-socket-proxy | yes |
+| `gw_socket` | Vector to docker-socket-proxy | yes |
 | `gw_security` | Traefik to CrowdSec's LAPI and AppSec | no |
 | `gw_ddns` | the DDNS updater alone. `gateway.nft` lets it reach public addresses on 443 and 53 and nothing else | no |
 | `gw_logs` | Traefik and Uptime Kuma to Dozzle, which asks no one to sign in, so nothing else is on it | yes |
@@ -154,7 +154,7 @@ and drawing the full membership graph on top of them only produces crossings:
 flowchart LR
   SOCK[("/run/podman/podman.sock")] --> DSP["docker-socket-proxy<br/>POST=0"]
   DSP --- NS{{"gw_socket, internal"}}
-  NS --- USERS["traefik, vector<br/>read Podman's API and cannot create a container"]
+  NS --- USERS["vector<br/>reads Podman's API and cannot create a container"]
   SOCK --> DASH["dashboard-socket-proxy<br/>no network, the container list and stats alone"]
   DASH --- VOL[("gw_dashboard_socket<br/>a Unix socket")]
   VOL --- HP["homepage<br/>never sees an environment"]
@@ -184,13 +184,14 @@ matches the resolved address.
 ## Design decisions
 
 1. **No raw API socket.** Podman's API socket, which speaks Docker's API, is
-   root's. Traefik reaches `tcp://docker-socket-proxy:2375` with `POST=0`, so a
-   Traefik compromise cannot create containers. The admin dashboard has a proxy
-   of its own, with no network, that serves the container list and one-shot
-   stats and refuses inspect, so the dashboard never sees a container's
-   environment. Dozzle has one too, which serves the reads Dozzle makes and
-   refuses every write. Dozzle itself sits on a network only Traefik and Uptime
-   Kuma share, since it asks no one to sign in.
+   root's. Traefik does not read it at all: its routes come from files, never
+   from a container's labels. Vector reaches `tcp://docker-socket-proxy:2375`
+   with `POST=0`, so it can read the containers' logs and create nothing. The
+   admin dashboard has a proxy of its own, with no network, that serves the
+   container list and one-shot stats and refuses inspect, so the dashboard
+   never sees a container's environment. Dozzle has one too, which serves the
+   reads Dozzle makes and refuses every write. Dozzle itself sits on a network
+   only Traefik and Uptime Kuma share, since it asks no one to sign in.
 2. **Templated configuration.** Traefik's static and dynamic configuration and
    Squid's cannot interpolate environment variables natively, so a throwaway
    `config-render` init container renders `config/templates/**/*.tmpl` into

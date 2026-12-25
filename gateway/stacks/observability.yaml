@@ -63,8 +63,8 @@ services:
       DOZZLE_REMOTE_HOST: ${DOZZLE_REMOTE_HOSTS:-}
       # Its agents, the media VM's with its logs profile on, and the pair it
       # and they authenticate each other with, as host-prep.sh writes it from
-      # .env: root's files, never this environment, which Traefik and Vector
-      # read through container inspect. Without the files Dozzle presents the
+      # .env: root's files, never this environment, which Vector can read
+      # through container inspect. Without the files Dozzle presents the
       # pair built into every copy of its image, which no agent here accepts
       # (docs/03-security.md, "Dozzle's agents").
       DOZZLE_REMOTE_AGENT: ${DOZZLE_REMOTE_AGENTS:-}
@@ -122,15 +122,6 @@ services:
       # The pair's public half. A new pair changes the container's
       # configuration, so the next up recreates it, to read the new files.
       selfhost.dozzle-pair: ${DOZZLE_AGENT_CERT:-}
-      traefik.enable: "true"
-      traefik.docker.network: gw_logs
-      traefik.http.routers.dozzle.rule: Host(`logs.${DOMAIN}`)
-      traefik.http.routers.dozzle.entrypoints: websecure
-      traefik.http.routers.dozzle.middlewares: chain-admin@file
-      traefik.http.routers.dozzle.tls.certresolver: letsencrypt
-      traefik.http.routers.dozzle.tls.domains[0].main: ${DOMAIN}
-      traefik.http.routers.dozzle.tls.domains[0].sans: "*.${DOMAIN}"
-      traefik.http.services.dozzle.loadbalancer.server.port: "8080"
 
   vector:
     image: docker.io/timberio/vector:0.64.0-alpine@sha256:27d3b143120b514d456d5bb0efbce544971321cbefe158c57995506fe45608c7
@@ -152,8 +143,8 @@ services:
       - logs-archive:/archive
     networks:
       # gw_socket for container logs. gw_edge only because the optional remote
-      # sink needs egress. Vector publishes no port and carries no Traefik
-      # label, so being on gw_edge does not make it reachable.
+      # sink needs egress. Vector publishes no port and no route names it, so
+      # being on gw_edge does not make it reachable.
       - socket
       - edge
     extra_hosts:
@@ -236,16 +227,6 @@ services:
     read_only: true
     tmpfs:
       - /tmp
-    labels:
-      traefik.enable: "true"
-      traefik.docker.network: gw_edge
-      traefik.http.routers.status.rule: Host(`status.${DOMAIN}`)
-      traefik.http.routers.status.entrypoints: websecure
-      traefik.http.routers.status.middlewares: chain-status@file
-      traefik.http.routers.status.tls.certresolver: letsencrypt
-      traefik.http.routers.status.tls.domains[0].main: ${DOMAIN}
-      traefik.http.routers.status.tls.domains[0].sans: "*.${DOMAIN}"
-      traefik.http.services.status.loadbalancer.server.port: "3001"
 
   # Where every alert goes once ALERT_URL is the Pi's own, as make ntfy sets
   # it: each host's alert.sh, Uptime Kuma, the Proxmox host's notifications
@@ -304,16 +285,6 @@ services:
     cap_drop:
       - ALL
     read_only: true
-    labels:
-      traefik.enable: "true"
-      traefik.docker.network: gw_edge
-      traefik.http.routers.ntfy.rule: Host(`ntfy.${DOMAIN}`)
-      traefik.http.routers.ntfy.entrypoints: websecure
-      traefik.http.routers.ntfy.middlewares: chain-internal@file
-      traefik.http.routers.ntfy.tls.certresolver: letsencrypt
-      traefik.http.routers.ntfy.tls.domains[0].main: ${DOMAIN}
-      traefik.http.routers.ntfy.tls.domains[0].sans: "*.${DOMAIN}"
-      traefik.http.services.ntfy.loadbalancer.server.port: "8080"
 
   # The admin dashboard at admin.${DOMAIN}: a tile and a link for each admin
   # tool, with a live status for each it can reach, Dozzle not among them,
@@ -326,7 +297,7 @@ services:
   # nobody, with no capabilities and no port of its own. It holds no
   # credential and is on no socket network: every other widget for a tool
   # here wants that tool's admin password or a token, and docker-socket-proxy
-  # would make it a fourth reader of every container's environment. Podman's
+  # would make it one more reader of every container's environment. Podman's
   # API reaches it through dashboard-socket-proxy below instead (AGENTS.md
   # §5).
   homepage:
@@ -414,16 +385,6 @@ services:
       # Next's image cache: the first image request creates it, and if it
       # cannot, the error ends the process.
       - /app/.next/cache:uid=65534,gid=65534,mode=0700,size=16m
-    labels:
-      traefik.enable: "true"
-      traefik.docker.network: gw_edge
-      traefik.http.routers.homepage.rule: Host(`admin.${DOMAIN}`)
-      traefik.http.routers.homepage.entrypoints: websecure
-      traefik.http.routers.homepage.middlewares: chain-admin@file
-      traefik.http.routers.homepage.tls.certresolver: letsencrypt
-      traefik.http.routers.homepage.tls.domains[0].main: ${DOMAIN}
-      traefik.http.routers.homepage.tls.domains[0].sans: "*.${DOMAIN}"
-      traefik.http.services.homepage.loadbalancer.server.port: "3000"
 
   # Podman's API as the admin dashboard sees it: GET /containers/json and
   # one-shot stats, which are all Homepage's container states and figures ask
@@ -455,7 +416,7 @@ services:
   dozzle-socket-proxy:
     # docker-socket-proxy's image, for its HAProxy. The configuration is this
     # repository's own, whole: the reads Dozzle makes and 403 for the rest, so
-    # neither Traefik and Vector's proxy nor its network serves Dozzle, and
+    # neither Vector's proxy nor its network serves Dozzle, and
     # nothing on gw_socket reaches Dozzle.
     image: ghcr.io/tecnativa/docker-socket-proxy:v0.5.0@sha256:1f5038b54f06c3e18422902cf00ba21803d1c97805aae032e5e6673d532d3459
     container_name: gw-dozzle-socket-proxy

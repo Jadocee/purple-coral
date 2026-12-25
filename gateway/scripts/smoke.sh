@@ -1300,13 +1300,13 @@ if need curl; then
 fi
 
 # ---------------------------------------------------------------------------
-# The socket proxy, as Traefik and Vector see it. CONTAINERS=1 alone also
+# The socket proxy, as Vector sees it. CONTAINERS=1 alone also
 # serves archive, export and attach/ws: any file in any container, volumes
 # included, and a stdin into one, and stats, which only Dozzle read and which
 # its own proxy serves it now. The mounted template refuses them, but a
 # container started before it was mounted, or a template that lost its block,
 # still answers. So a throwaway container on gw_socket asks for each, and for
-# the three reads its readers need, which a deny that went too far would
+# the three reads Vector needs, which a deny that went too far would
 # break. Unconfined, Podman 5.4.2's API answers the first five 200 and
 # attach/ws 404, where Docker's answered 200 and 400 (observed), so a 403 is
 # the template's. It also POSTs to /_ping, which only POST=0 refuses: with
@@ -1315,7 +1315,7 @@ fi
 # ---------------------------------------------------------------------------
 proxy_image="$(pm inspect -f '{{.Image}}' gw-docker-socket-proxy 2>/dev/null)"
 if [[ -z "${proxy_image}" ]]; then
-  bad "gw-docker-socket-proxy does not exist: Traefik and Vector have no API to read"
+  bad "gw-docker-socket-proxy does not exist: Vector has no API to read"
 else
   # The entrypoint renders the template into /tmp/haproxy.cfg at each start,
   # so a block tightened since, by a pull or an edit no 'make reload' has
@@ -1380,7 +1380,7 @@ else
       bad "the socket proxy answered a POST to /_ping ${post}, not 403, so it passes writes to Podman: every gw_socket member may create a network and join a container to it"
       printf '      make validate names a variable that turns it on. sudo ../tools/stack.sh . restart docker-socket-proxy applies stacks/core.yaml\n'
     elif [[ -n "${refused}" ]]; then
-      bad "the socket proxy refuses what Traefik or Vector need: ${refused% }"
+      bad "the socket proxy refuses what Vector needs: ${refused% }"
     else
       pass "the socket proxy refuses a POST, container archive, export, changes, top, attach and stats, info and networks, and serves the list, json and logs"
     fi

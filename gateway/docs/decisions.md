@@ -2640,10 +2640,10 @@ Authentik's `file://`, `POSTGRES_PASSWORD_FILE` and lego's
 it sends (stages/email/models.py at 2026.11.1), so a new one needs no restart.
 
 **Why.** Container inspect returns a container's environment to whatever reads
-Podman's socket through a proxy that allows it, Traefik's provider, Vector and
-Dozzle here. Traefik, which faces the internet, could otherwise read the key
-every Authentik session is signed with. A directory, not a file, is bound, since
-a rename leaves a file bind on the old inode.
+Podman's socket through a proxy that allows it, Vector and Dozzle here. Either
+could otherwise read the key every Authentik session is signed with. A
+directory, not a file, is bound, since a rename leaves a file bind on the old
+inode.
 
 `make validate` fails an environment that carries any of them, and
 `make smoke` a running container that does. The stacks expand a `$` in `.env`,
@@ -4837,10 +4837,10 @@ every copy of a tag shares. Up to Homepage v2.5.0, that skipped Homepage's
 `Host` check on every path (GHSA-qxcr-4rv3-v23r). Homarr and Seerr are Next.js
 applications too, and no browser sends the header, so Traefik takes it off every
 request, the advisory's own workaround. An empty value deletes it
-(`pkg/middlewares/headers/header.go`), and every router's chain, file and label
-alike, carries `security-headers`. The underscore form never gets that far,
-since `aliasHeadersStrategy: delete` drops it at the entry point (Traefik is
-pinned exactly, with alias headers deleted).
+(`pkg/middlewares/headers/header.go`), and every router's chain carries
+`security-headers`. The underscore form never gets that far, since
+`aliasHeadersStrategy: delete` drops it at the entry point (Traefik is pinned
+exactly, with alias headers deleted).
 
 **What a naive change would break.** Removing it leaves each Next.js
 application's middleware to its own release's fixes. A chain without
@@ -4869,8 +4869,39 @@ Traefik leaves alone: with no `forwardedHeadersTrustedIPs` it trusts every peer,
 so `getIP` takes the header's rightmost value whoever sent it, which the plugin
 warns of at start. `make validate` fails an entry point that sets
 `forwardedHeaders`, and a plugin middleware that sets either option, in every
-file and label Traefik reads. A proxy in front means re-deriving this section,
-not adding `trustedIPs`.
+file Traefik reads. A proxy in front means re-deriving this section, not adding
+`trustedIPs`.
+
+### Traefik's routes come from files alone (2026-12-25)
+
+Every route is a router in a file under `config/templates/traefik/dynamic`.
+Traefik has no Docker provider and is not on `gw_socket`, and it dials the Pi's
+own services by name, at the address its hosts lines give (`stacks/core.yaml`).
+The eight that labels gave until then are in `gateway.yaml.tmpl` and
+`adguard.yaml.tmpl`.
+
+**Why.** An image carries labels of its own, and Podman merges them into its
+container's. The Docker provider reads both alike, so any image here, Homepage's
+or a socket proxy's, could have added a router for `auth.${DOMAIN}` above every
+other, to a server anywhere, and been handed each password under the household's
+own certificate. A container on no network at all did so when tried, its image
+naming a server elsewhere, and `exposedByDefault: false` asked no more than one
+label more (docs/records.md, under Traefik).
+
+The provider also gave Traefik, which reads every client's request, the
+engine's API: each container's environment and logs.
+
+The provider left a container out of its route while it was starting or
+unhealthy, and its name answered 404. It listed the containers again only when
+one started, died or sent a health event, which Podman here never does (the
+estate's docs/decisions.md, Health checks write nothing to the journal), so a
+service that turned healthy last had no route until some container next started.
+The file passes what the service itself answers, or a 502 while nothing does, so
+AdGuard's page can be opened while AdGuard is unhealthy.
+
+**What a naive change would break.** A `providers.docker` put back takes routes
+that no check here reads, so `make validate` fails any provider but the files,
+and any service but Vector on `gw_socket`. A `traefik.` label does nothing.
 
 ### Traefik waits for CrowdSec to start, not to be healthy (2026-10-03)
 
@@ -5942,23 +5973,23 @@ docker-socket-proxy's image running this repository's whole policy,
 policy. It answers on `gw_dozzle_socket`, which Dozzle mounts read-only. It
 allows the container list, events, ping, version, info and a container's `json`,
 `logs` and `stats`. Every write and every other read gets 403. The shared proxy
-then serves Traefik and Vector alone, which call `_ping`, `version`, `events`,
-the list and a container's `json` and `logs`, so `INFO` is 0 and its block keeps
-no `stats`. Homepage's Dozzle tile shows no status, since Homepage is on
-`gw_edge` alone. Its tile in Containers shows Dozzle's health.
+then serves Vector alone, which calls `events`, the list and a container's
+`json` and `logs`, so `INFO` is 0 and its block keeps no `stats`. Homepage's
+Dozzle tile shows no status, since Homepage is on `gw_edge` alone. Its tile in
+Containers shows Dozzle's health.
 
 `make validate` fails any other service on either network, Dozzle on any other
 network, `gw_logs` not internal and `gw_dozzle` internal. It fails a change to
-Dozzle's `DOCKER_HOST`, socket mount or Traefik network, any departure from the
-proxy's shape and policy and an agent or remote host anywhere but a VM's address
-on 7007 or 2375. It fails a `gateway.nft` that lets `gw-dozzle` reach anything
-but those or keeps it from them. It fails one that lets this host reach Dozzle's
-port too. It also fails an Uptime Kuma monitor or Homepage status that asks a
-container on no network it shares, and `INFO` or `stats` back on the shared
-proxy. `make smoke` has throwaway containers on `gw_edge` and `gw_socket` ask
-for Dozzle by name and at its address, which must fail. It also asks the proxy's
-socket for each read and each refusal, never through a link (Root opens the
-containers' volumes without following a link).
+Dozzle's `DOCKER_HOST` or socket mount, any departure from the proxy's shape and
+policy and an agent or remote host anywhere but a VM's address on 7007 or 2375.
+It fails a `gateway.nft` that lets `gw-dozzle` reach anything but those or keeps
+it from them. It fails one that lets this host reach Dozzle's port too. It also
+fails an Uptime Kuma monitor or Homepage status that asks a container on no
+network it shares, and `INFO` or `stats` back on the shared proxy. `make smoke`
+has throwaway containers on `gw_edge` and `gw_socket` ask for Dozzle by name and
+at its address, which must fail. It also asks the proxy's socket for each read
+and each refusal, never through a link (Root opens the containers' volumes
+without following a link).
 
 **What a naive change would break.** Putting Dozzle on `gw_edge` or `gw_socket`
 hands every container there every log, and so does adding any other container to
@@ -5989,10 +6020,10 @@ offers no credential and every call the engine serves, so it stays for a host
 that cannot run an agent. The pair lives in `.env` because the backup carries it
 encrypted.
 
-In Dozzle's environment the key would be read by Traefik and Vector through
-container inspect, so `host-prep.sh` writes it out, root's, the key 0600, by a
-rename and only when it differs, and removes the files when `.env` has no pair.
-The directory is bound with `create_host_path: false`, so on a Pi where
+In Dozzle's environment the key would be read by Vector through container
+inspect, so `host-prep.sh` writes it out, root's, the key 0600, by a rename and
+only when it differs, and removes the files when `.env` has no pair. The
+directory is bound with `create_host_path: false`, so on a Pi where
 `host-prep.sh` never ran, `up` fails, since Podman refuses a bind whose source
 is missing. Dozzle never starts on an empty directory, where it would present
 its image's pair, which no agent here accepts. A new pair changes Dozzle's
@@ -6546,7 +6577,7 @@ peer, Authentik's wants an API token and Traefik's API answers only through
 `dashboard`, on `chain-recovery`, which refuses a container's address. Holding
 them would put the keys to every tool behind one forward-auth route, in a
 configuration Homepage hands to the browser, its settings in the page and its
-tiles from its API. On `docker-socket-proxy`, Homepage would be a fourth reader
+tiles from its API. On `docker-socket-proxy`, Homepage would be one more reader
 of every container's environment. So a tile is a link and a status Homepage
 measures itself, asking what Kuma's monitor of that route asks, or, for Kuma,
 which cannot watch itself, Kuma's backend. The resources widget needs no
@@ -6690,7 +6721,7 @@ read-only.
 
 **Why.** `docker-socket-proxy` serves `GET /containers/{id}/json`, whose
 `Config.Env` is every container's environment, secrets included, so Homepage on
-`gw_socket` would be a fourth reader of every secret here. Homepage needs less:
+`gw_socket` would read every secret here. Homepage needs less:
 `utils/docker/status.js` takes each state from the list endpoint and health from
 its `health` filter, and `utils/docker/stats.js` asks `stats` with
 `stream: false`. Neither inspects. The policy matches on the raw path, so an
@@ -6733,19 +6764,18 @@ container's `json` and `logs`.
 `^(/v[\d\.]+)?/containers` with no end (`haproxy.cfg` at the tag), so it passes
 every GET the engine serves there: `archive`, which tars any path in a container
 with its volumes and bind mounts mounted, `export`, `changes`, `top` and
-`attach/ws`, a websocket onto the container's stdin. Code running in Traefik or
-Vector could then read `wg-easy.db`, with the server key and every peer's,
-Authentik's Postgres files, CrowdSec's LAPI credentials and the host's
-`/var/log`.
+`attach/ws`, a websocket onto the container's stdin. Code running in Vector
+could then read `wg-easy.db`, with the server key and every peer's, Authentik's
+Postgres files, CrowdSec's LAPI credentials and the host's `/var/log`.
 
 `config/static/socket-proxy/haproxy.cfg.template` is mounted over the image's:
 upstream's own file, byte for byte, with one marked `http-request deny` ahead of
 every allow, refusing anything under `/containers` but the list and a
-container's `json` and `logs`. That is all its two readers call. Traefik's
-Docker provider calls `ServerVersion`, `ContainerList`, `ContainerInspect` and
-`Events` (`pkg/provider/docker/pdocker.go`, `shared.go`). Vector's `docker_logs`
-calls `events`, `list_containers`, `inspect_container` and `logs`
-(`src/sources/docker_logs/mod.rs`). `INFO` and `NETWORKS` are therefore 0. What
+container's `json` and `logs`. That is all its one reader calls: Vector's
+`docker_logs` asks for `events`, `list_containers`, `inspect_container` and
+`logs` (`src/sources/docker_logs/mod.rs` at v0.64.0). `INFO` and `NETWORKS` are
+therefore 0. `PING` and `VERSION` stay on, since neither tells anything of a
+container and `make smoke` tells a proxy that takes a `POST` by its ping. What
 `CONTAINERS=1` still exposes is every container's logs and inspect, which
 carries every container's environment: the class `PG_PASS` and
 `WG_ADMIN_PASSWORD` are in.

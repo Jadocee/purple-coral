@@ -179,11 +179,11 @@ Individual steps, when something needs redoing:
 - every router carries exactly one `chain-*` from the file provider, and every
   router's chain, expanded, carries `lan-only`, `home-only` or `admin-only`, so
   none would answer the internet even if the router forwarded to it. The routers
-  are read as Traefik reads them: the labels in the stacks' merged model, every
-  profile and any `compose.override.yaml` included, then every `.yaml`, `.yml`
-  and `.toml` file under the dynamic directory and its subdirectories. A name
-  defined twice fails. A TCP router must carry an allowlist of `lan-only`'s or
-  `admin-only`'s range, and a UDP router, which can carry none, fails.
+  are read as Traefik reads them, from every `.yaml`, `.yml` and `.toml` file
+  under the dynamic directory and its subdirectories. A name defined twice
+  fails, and so does any source of routes but those files. A TCP router must
+  carry an allowlist of `lan-only`'s or `admin-only`'s range, and a UDP router,
+  which can carry none, fails.
   `gateway.nft` drops such callers before Traefik as well. `WG_HOST` lies
   outside the private `${DOMAIN}`, read as the DDNS updater reads it. Its labels
   are ASCII letters, digits and inner hyphens, with a final dot at most.

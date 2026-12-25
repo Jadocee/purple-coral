@@ -1,0 +1,127 @@
+# The routes to the Pi's own services, each dialled by name, at the address
+# Traefik's hosts line gives that name (stacks/core.yaml). AdGuard's are in
+# adguard.yaml, wg-easy's in wireguard.yaml and Authentik's others in
+# authentik.yaml. A new service's goes here, never in its labels, which
+# Traefik does not read (docs/decisions.md, Traefik's routes come from files
+# alone).
+http:
+  routers:
+    dashboard:
+      rule: 'Host(`traefik.${DOMAIN}`)'
+      entryPoints:
+        - websecure
+      service: api@internal
+      middlewares:
+        - chain-recovery
+      tls:
+        certResolver: letsencrypt
+        domains:
+          - main: '${DOMAIN}'
+            sans:
+              - '*.${DOMAIN}'
+
+    security-txt:
+      rule: '(Host(`${DOMAIN}`) || Host(`www.${DOMAIN}`)) && Path(`/.well-known/security.txt`)'
+      entryPoints:
+        - websecure
+      service: security-txt
+      middlewares:
+        - chain-internal
+      tls:
+        certResolver: letsencrypt
+        domains:
+          - main: '${DOMAIN}'
+            sans:
+              - '*.${DOMAIN}'
+
+    authentik:
+      rule: 'Host(`auth.${DOMAIN}`)'
+      entryPoints:
+        - websecure
+      service: authentik-embedded
+      middlewares:
+        - chain-identity
+      tls:
+        certResolver: letsencrypt
+        domains:
+          - main: '${DOMAIN}'
+            sans:
+              - '*.${DOMAIN}'
+
+    dozzle:
+      rule: 'Host(`logs.${DOMAIN}`)'
+      entryPoints:
+        - websecure
+      service: dozzle
+      middlewares:
+        - chain-admin
+      tls:
+        certResolver: letsencrypt
+        domains:
+          - main: '${DOMAIN}'
+            sans:
+              - '*.${DOMAIN}'
+
+    status:
+      rule: 'Host(`status.${DOMAIN}`)'
+      entryPoints:
+        - websecure
+      service: status
+      middlewares:
+        - chain-status
+      tls:
+        certResolver: letsencrypt
+        domains:
+          - main: '${DOMAIN}'
+            sans:
+              - '*.${DOMAIN}'
+
+    ntfy:
+      rule: 'Host(`ntfy.${DOMAIN}`)'
+      entryPoints:
+        - websecure
+      service: ntfy
+      middlewares:
+        - chain-internal
+      tls:
+        certResolver: letsencrypt
+        domains:
+          - main: '${DOMAIN}'
+            sans:
+              - '*.${DOMAIN}'
+
+    homepage:
+      rule: 'Host(`admin.${DOMAIN}`)'
+      entryPoints:
+        - websecure
+      service: homepage
+      middlewares:
+        - chain-admin
+      tls:
+        certResolver: letsencrypt
+        domains:
+          - main: '${DOMAIN}'
+            sans:
+              - '*.${DOMAIN}'
+
+  services:
+    security-txt:
+      loadBalancer:
+        servers:
+          - url: 'http://security-txt:8080'
+    dozzle:
+      loadBalancer:
+        servers:
+          - url: 'http://dozzle:8080'
+    status:
+      loadBalancer:
+        servers:
+          - url: 'http://uptime-kuma:3001'
+    ntfy:
+      loadBalancer:
+        servers:
+          - url: 'http://ntfy:8080'
+    homepage:
+      loadBalancer:
+        servers:
+          - url: 'http://homepage:3000'

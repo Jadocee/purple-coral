@@ -91,12 +91,10 @@ entryPoints:
         readTimeout: 60s
         idleTimeout: 180s
 
+# Files alone, never the containers' labels: an image carries labels of its
+# own, and the engine's API that serves them serves every container's
+# environment too (docs/decisions.md, Traefik's routes come from files alone).
 providers:
-  docker:
-    endpoint: "tcp://docker-socket-proxy:2375"
-    exposedByDefault: false
-    network: gw_edge
-    watch: true
   file:
     directory: /etc/traefik/dynamic
     watch: true

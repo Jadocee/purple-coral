@@ -1571,11 +1571,10 @@ for the auto-update panel, and Dozzle discards the refusal without logging it.
 is open. Dozzle logs that refusal at Debug and shows no reclaimable space.
 
 Dozzle needs `INFO=1`, which it uses to label the host, and a container's stats.
-Its own proxy serves both. The shared proxy opens neither, nor the network list,
-which only Traefik's Swarm provider asks for. Traefik and Vector call `_ping`,
-`version`, `events`, the container list and a container's `json` and `logs`,
-read from source and observed through the proxy at `info` (docs/decisions.md,
-Dozzle is kept apart).
+Its own proxy serves both. The shared proxy opens neither, nor the network list.
+Vector, its one reader, calls `events`, the container list and a container's
+`json` and `logs`, read from source and observed at a stand-in for the API
+(docs/decisions.md, Dozzle is kept apart).
 
 On the shared proxy, `CONTAINERS=1` is the larger grant. Upstream's rule allows
 every `GET` under `/containers`, where Podman's API serves `archive` and
@@ -1583,12 +1582,14 @@ every `GET` under `/containers`, where Podman's API serves `archive` and
 included. It serves `changes` and `top` there too, each answered unconfined
 (observed). The proxy runs upstream's own template with one block added. It
 refuses everything under `/containers` but the list and a container's `json` and
-`logs`, which is all Traefik and Vector call. `make validate` holds the rest of
-the template to upstream's, and `make smoke` asks the running proxy
+`logs`, which is all Vector calls. `make validate` holds the rest of the
+template to upstream's, and `make smoke` asks the running proxy
 (docs/decisions.md, docker-socket-proxy's pin, IPv4 alone, confined by a
 template). Inspect still returns each container's environment. So a secret
-passed as an environment variable is readable by both, and by Dozzle through its
-own proxy.
+passed as an environment variable is readable by Vector, and by Dozzle through
+its own proxy. Traefik, which every client's request reaches, reads neither: its
+routes come from files (docs/decisions.md, Traefik's routes come from files
+alone).
 
 ### Dozzle's network
 
@@ -1654,8 +1655,8 @@ an older `.env`. The same two lines go into each agent VM's `.env`: one pair
 serves every agent, so whoever holds one agent VM's `.env`, or is root there,
 reads every other agent's containers as well. `host-prep.sh` writes them out as
 root's files in `/etc/selfhost-gateway/dozzle-pair/`, the key 0600, which Dozzle
-binds read-only: never its environment, where Traefik and Vector would read the
-key through container inspect. A new pair changes Dozzle's
+binds read-only: never its environment, where Vector would read the key
+through container inspect. A new pair changes Dozzle's
 `selfhost.dozzle-pair` label, so the next `make reload` recreates it on the new
 files. `make dozzle-pair RENEW=1` makes one, and every agent refuses this Pi
 until its VM's `.env` has the new pair and its `make reload` has run.
@@ -2107,7 +2108,7 @@ two runs missed.
 container the stacks keep running, with its state, and its CPU, memory and
 traffic when the state is selected. Homepage asks Podman's API for them through
 `dashboard-socket-proxy`. It never asks `docker-socket-proxy`, which serves
-`GET /containers/{id}/json` to Traefik and Vector, nor `dozzle-socket-proxy`,
+`GET /containers/{id}/json` to Vector, nor `dozzle-socket-proxy`,
 which serves it to Dozzle. That call's `Config.Env` is every container's
 environment, secrets included. Homepage needs only the container list, whose
 health filters give each state, and one-shot stats (docs/decisions.md, The

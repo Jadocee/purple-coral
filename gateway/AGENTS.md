@@ -132,7 +132,7 @@ Raspberry Pi 4 ── eth0    192.168.0.2   LAN
 | `gw_edge` | Traefik ↔ routed services | no |
 | `gw_dns` | AdGuard ↔ Unbound (fixed at 172.28.1.53), and the standby sync's run container | no |
 | `gw_identity` | Authentik ↔ Postgres | yes |
-| `gw_socket` | Traefik/Vector ↔ socket proxy | yes |
+| `gw_socket` | Vector ↔ socket proxy | yes |
 | `gw_security` | Traefik ↔ CrowdSec LAPI + AppSec | no |
 | `gw_ddns` | the DDNS updater alone, to public HTTPS and DNS and nothing else | no |
 | `gw_logs` | Traefik and Uptime Kuma ↔ Dozzle, and nothing else | yes |
@@ -200,31 +200,31 @@ directories.
    `/run/podman/podman.sock`, which speaks Docker's API. Everything goes through
    `docker-socket-proxy` with `POST=0`, and its template refuses every container
    path but the list, `json` and `logs` (§5). If a new service needs to read the
-   API, add it to `gw_socket`, give it a hosts line for the proxy and set
-   `DOCKER_HOST`. The exceptions are two proxies of their own, each with no
-   network, answering one reader over a Unix socket on a volume the two alone
-   mount: the admin dashboard's, `dashboard-socket-proxy`, which serves Homepage
-   the container list and one-shot stats and nothing else, and Dozzle's,
+   API, add it to `gw_socket`, name it beside Vector in `validate.sh`'s check of
+   who is there, give it a hosts line for the proxy and set `DOCKER_HOST`. The
+   exceptions are two proxies of their own, each with no network, answering one
+   reader over a Unix socket on a volume the two alone mount: the admin
+   dashboard's, `dashboard-socket-proxy`, which serves Homepage the container
+   list and one-shot stats and nothing else, and Dozzle's,
    `dozzle-socket-proxy`, which serves Dozzle the reads it makes and refuses
    every write (§5). `validate.sh` fails any other service that mounts the
    socket or a directory above it, or that takes a proxy's mounts, Homepage's or
    Dozzle's by `volumes_from`, which hands it the socket all the same, and any
    `volumes_from` on Homepage. It fails a proxy environment that turns on `POST`
-   or any endpoint Traefik and Vector do not call. `make smoke` sends the proxy
-   a `POST`, which must be refused.
+   or any endpoint Vector does not call, and anything else on `gw_socket`.
+   `make smoke` sends the proxy a `POST`, which must be refused.
 2. **Every Traefik HTTP router has exactly one chain.** No HTTP router may be
    defined without a `middlewares:` entry, and that entry is one `chain-*` from
    the file provider. See §4 for which. A route to a guest of the Proxmox host
    adds `wake` after it, last, and no other route carries it: the page a
    sleeping host's guest shows, which grants and refuses nothing
-   (docs/08-proxmox.md §14). A TCP router takes TCP middlewares,
-   which no chain is, and invariant 3 covers it. `validate.sh` enforces this for
-   both file-provider routers and the stacks' labels, read as Traefik reads
-   them. Labels come from the stacks' merged model, every profile and any
-   `compose.override.yaml` included, with keys in any case and the router
-   Traefik makes for an enabled container that names none. Files come from every
-   `.yaml`, `.yml` and `.toml` under the dynamic directory, subdirectories too,
-   a name defined twice failing because Traefik serves only the first.
+   (docs/08-proxmox.md §14). A TCP router takes TCP middlewares, which no chain
+   is, and invariant 3 covers it. `validate.sh` enforces this for every router
+   Traefik has, read as Traefik reads them, from every `.yaml`, `.yml` and
+   `.toml` under the dynamic directory, subdirectories too, a name defined twice
+   failing because Traefik serves only the first. A route comes from a file
+   alone, never from a label: an image carries labels of its own
+   (docs/decisions.md, Traefik's routes come from files alone).
 3. **No router answers the internet.** The router forwards WireGuard alone,
    and every route must refuse the internet by itself as well: each router's
    middlewares, chains expanded, carry `lan-only`, `home-only` or

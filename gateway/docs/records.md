@@ -2898,6 +2898,20 @@ hashed to the sum the `ADD` pins. Its own checks in the build passed.
   which the log keeps, as it keeps every field but the headers.
 - Not run: the 59 routers' comparison with the release before, HTTP/3, an arm64
   build, the sandbox or the Pi.
+- On 2026-12-25, what an image's labels could do through the Docker provider.
+  `auth.` answered 403 from a file's router on an allowlist. A container then
+  ran with no network and no `traefik.` label of its own, its image's labels
+  naming a router at a higher priority and a server's address. The same request
+  answered 200 with that server's page until the container stopped.
+- The same day, the routes the labels gave against the same in files, on the
+  tree rendered for the tests, with a stand-in for the engine's API: 70 routers
+  each way, alike in rule, priority, entry point, TLS and middlewares, and alike
+  in each service's address, strategy and forwarded host. By label, `ntfy.`
+  answered 404 while its container was starting or unhealthy, though it served.
+  From the file it answered 200 throughout.
+- The same day, by label, in a box with every service at work: eleven minutes
+  after a restore, `traefik.`, `admin.`, `status.` and `logs.` still answered
+  404, each container healthy since 8 to 38 seconds after Traefik's start.
 
 ### The CrowdSec plugin built into Traefik's image (2026-12-09)
 

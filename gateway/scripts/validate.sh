@@ -2181,7 +2181,7 @@ for k, v in (("DOZZLE_CERT", "/run/dozzle-pair/cert.pem"), ("DOZZLE_KEY", "/run/
 for k in ("DOZZLE_CERT_PEM", "DOZZLE_KEY_PEM", "DOZZLE_CERT_PEM_FILE", "DOZZLE_KEY_PEM_FILE"):
     if k in env:
         problems.append("it sets %s: the pair goes in as root's files, never through the environment, which "
-                        "Traefik, Vector and Dozzle read through container inspect" % k)
+                        "Vector and Dozzle read through container inspect" % k)
 pair = [v for v in svc.get("volumes") or [] if v.get("target") == "/run/dozzle-pair"]
 if len(pair) != 1 or pair[0].get("type") != "bind" or pair[0].get("source") != "/etc/selfhost-gateway/dozzle-pair" \
         or not pair[0].get("read_only") or (pair[0].get("bind") or {}).get("create_host_path") is not False:
@@ -2491,15 +2491,15 @@ else:
         if let_through:
             problems.append("the marked rule lets through: %s" % " ".join(let_through))
         if broken:
-            problems.append("the marked rule refuses what Traefik or Vector call: %s" % " ".join(broken))
+            problems.append("the marked rule refuses what Vector or a probe calls: %s" % " ".join(broken))
 # Each env() the template reads opens part of Podman's API to every member of
 # gw_socket, and POST opens every method on it: with POST=1 one created a
-# network and joined a container to it (observed on v0.5.0). Only what Traefik
-# and Vector call may be on, and the image sets the rest to 0. INFO was
-# Dozzle's, which has a proxy of its own, and NETWORKS only Traefik's Swarm
-# provider calls. HAProxy
-# reads a value as true when it starts with a nonzero integer, so "true" is
-# off and "1 " is on (3.4.0 src/sample.c c_str2int, observed on 3.4.2).
+# network and joined a container to it (observed on v0.5.0). Only what Vector
+# calls may be on, with the ping and the version, which tell nothing of a
+# container, and the image sets the rest to 0. INFO was Dozzle's, which has a
+# proxy of its own. HAProxy reads a value as true when it starts with a nonzero
+# integer, so "true" is off and "1 " is on (3.4.0 src/sample.c c_str2int,
+# observed on 3.4.2).
 CALLED = {"EVENTS", "PING", "VERSION", "CONTAINERS"}
 env = svc.get("environment") or {}
 for name in sorted(set(re.findall(r"\benv\(([A-Za-z0-9_]+)\)", raw.decode("ascii", "replace"))) - CALLED):
@@ -2512,7 +2512,7 @@ for name in sorted(set(re.findall(r"\benv\(([A-Za-z0-9_]+)\)", raw.decode("ascii
                         "a container to it, among the rest" % value)
     else:
         problems.append("docker-socket-proxy sets %s to %r, which HAProxy reads as true, so every member of "
-                        "gw_socket is served what it opens, which Traefik and Vector never call"
+                        "gw_socket is served what it opens, which Vector never calls"
                         % (name, value))
 print("\n".join(problems) if problems else "CLEAN")
 PROXYPY
@@ -2709,7 +2709,7 @@ fi
 # own default, 80, leaves dns.DOMAIN answering 502 and the container unhealthy.
 if command -v python3 >/dev/null; then
   compose_json >"${RENDERED}/.compose.json"
-  dnsnet="$(python3 - "${RENDERED}/.compose.json" 2>&1 <<'DNSNETPY'
+  dnsnet="$(python3 - "${RENDERED}/.compose.json" "${RENDERED}/traefik/dynamic/adguard.yaml" 2>&1 <<'DNSNETPY'
 import ipaddress, json, os, re, sys
 
 UNBOUND = "172.28.1.53"
@@ -2746,7 +2746,10 @@ if not work or not (work[0].get("volume") or {}).get("nocopy"):
                     "copies the image's 0755 directory over the 0700 host-prep.sh sets, and AdGuard warns "
                     "about it at every start")
 web = str((agh.get("environment") or {}).get("ADGUARD_HOME_DEFAULT_WEB_PORT") or "")
-routed = str((agh.get("labels") or {}).get("traefik.http.services.adguard.loadbalancer.server.port") or "")
+try:
+    routed = (re.findall(r"http://adguardhome:(\d+)", open(sys.argv[2]).read()) or [""])[0]
+except OSError:
+    routed = ""
 if not web or web != routed:
     problems.append("adguardhome's setup wizard suggests admin port %s while Traefik routes to %s: "
                     "accepting the suggestion leaves dns.DOMAIN answering 502 and the container unhealthy"
@@ -2799,7 +2802,7 @@ fi
 # service's environment carries their values, each consumer names its file,
 # and binds the directory secret-files.sh writes it in, read-only and never
 # made by Podman. Container inspect shows an environment to whatever reads the
-# socket through a proxy, Traefik's provider among them.
+# socket through a proxy, Vector and Dozzle here.
 if command -v python3 >/dev/null; then
   secretfiles="$(python3 - "${RENDERED}/.compose.json" 2>&1 <<'SECRETSPY'
 import json, os, sys
@@ -3229,10 +3232,9 @@ fi
 
 # One dynamic file Traefik cannot decode fails collectFileConfigs for the whole
 # directory (v3.8.3): a running Traefik logs it and keeps its old routes, and
-# at its next start (a power cut, an image bump) every file router is gone
-# and every label router on a chain-*@file with it. yaml.v3, which it decodes
-# with, also refuses a key given twice in one mapping, where PyYAML keeps the
-# last, so a repeat is refused here, in every rendered file.
+# at its next start (a power cut, an image bump) every router is gone. yaml.v3,
+# which it decodes with, also refuses a key given twice in one mapping, where
+# PyYAML keeps the last, so a repeat is refused here, in every rendered file.
 yaml_count="$(find "${RENDERED}" \( -iname '*.yaml' -o -iname '*.yml' \) -not -path '*/scoped/*' | wc -l)"
 if ! python3 -c 'import yaml' 2>/dev/null; then
   note "PyYAML absent: skipping the rendered YAML syntax check"
@@ -5251,15 +5253,13 @@ fi
 
 # ---------------------------------------------------------------------------
 # The routers Traefik will serve, read the way it reads them, once, for every
-# check below that names a router. Reading the stack files' text instead saw a
-# commented-out label as live, never saw compose.override.yaml, a profiled
-# service, a key in other case or the router Traefik makes for an enabled
-# container with none, and globbing *.yaml at the top of the dynamic directory
-# missed the .yml, .toml and subdirectory files Traefik loads as well. So:
-# labels from the stacks' own merged model, every profile on. Files walked as
-# collectFileConfigs walks them at v3.8.3, the first definition of a name
-# winning as ResourceStrategySkipDuplicates has it. Field names folded as
-# paerser folds them. TCP and UDP routers included.
+# check below that names a router. Globbing *.yaml at the top of the dynamic
+# directory missed the .yml, .toml and subdirectory files Traefik loads as
+# well. So files are walked as collectFileConfigs walks them at v3.8.3, the
+# first definition of a name winning as ResourceStrategySkipDuplicates has it.
+# Field names folded as paerser folds them. TCP and UDP routers included. No
+# other provider is allowed, since this reads none (docs/decisions.md,
+# Traefik's routes come from files alone).
 # ---------------------------------------------------------------------------
 TRAEFIK_MODEL="${RENDERED}/.traefik.json"
 # Every profile on, or a profiled service's labels, networks and volumes go
@@ -5284,10 +5284,10 @@ else
 fi
 if command -v python3 >/dev/null && python3 -c 'import yaml' 2>/dev/null; then
   if ! traefik_model="$(python3 - "${RENDERED}/traefik/dynamic" "${RENDERED}/traefik/traefik.yaml" \
-                         "${RENDERED}/.compose-all.json" "${TRAEFIK_MODEL}" 2>&1 <<'TRAEFIKPY'
+                         "${TRAEFIK_MODEL}" 2>&1 <<'TRAEFIKPY'
 import json, os, re, sys, yaml
 
-dynamic, static, composed, out_path = sys.argv[1:5]
+dynamic, static, out_path = sys.argv[1:4]
 problems = []
 KINDS = {"http": ("routers", "middlewares", "services"), "tcp": ("routers", "middlewares", "services"),
          "udp": ("routers", "services")}
@@ -5380,111 +5380,16 @@ for path in files(dynamic):
                 model[proto][kind][key] = dict(fold(body or {}, "%s %s %s" % (rel, kind[:-1], name)),
                                                source=rel)
 
+# A label of any container, or of the image it runs, is a route to the Docker
+# provider, which this would not read.
 try:
-    providers = fold(section(yaml.load(open(static), Loader=Strict) or {}, "providers"), "traefik.yaml")
-    exposed = str((providers.get("docker") or {}).get("exposedbydefault", True)).lower() in ("1", "t", "true")
+    providers = sorted(fold(section(yaml.load(open(static), Loader=Strict) or {}, "providers"), "traefik.yaml"))
 except Exception as exc:
-    problems.append("cannot read the docker provider from the rendered traefik.yaml: %s" % exc)
-    exposed = True
-
-TRUE = ("1", "t", "T", "TRUE", "true", "True")
-# What DecodeConfiguration and extractDockerLabels read, matched with EqualFold.
-FILTERS = ("traefik.http", "traefik.tcp", "traefik.udp", "traefik.tls.stores.default", "traefik.docker.",
-           "traefik.enable")
-try:
-    compose = json.load(open(composed))
-    services, project = compose["services"], compose.get("name") or ""
-except (OSError, ValueError, KeyError) as exc:
-    problems.append("cannot read the stacks' merged model, every profile and any override "
-                    "included: %s" % exc)
-    services, project = {}, ""
-
-for cname, svc in sorted(services.items()):
-    labels = svc.get("labels") or {}
-    if isinstance(labels, list):
-        labels = dict(str(l).split("=", 1) if "=" in str(l) else (str(l), "") for l in labels)
-    where = "service %s" % cname
-    keys = sorted(k for k in labels if k.lower().startswith(FILTERS))
-    if any(k.split(".")[0] != "traefik" for k in keys):
-        # DecodeToNode compares the root exactly, after filtering on EqualFold.
-        problems.append("%s has a label rooted 'Traefik' in other case, so Traefik drops every label it has"
-                        % where)
-        continue
-    enable = labels.get("traefik.enable", next((v for k, v in labels.items() if k.lower() == "traefik.enable"),
-                                                None))
-    if not (exposed if enable is None else enable in TRUE):
-        continue
-    found = {proto: {kind: {} for kind in kinds} for proto, kinds in KINDS.items()}
-    spelling = {}
-    for key in keys:
-        parts = key.split(".")
-        if len(parts) < 5 or parts[1].lower() not in found or parts[2].lower() not in found[parts[1].lower()]:
-            continue
-        proto, kind = parts[1].lower(), parts[2].lower()
-        # Children merge with EqualFold, and keys are read in sorted order, so a
-        # router's name is the spelling of its first key.
-        name = spelling.setdefault((proto, kind, parts[3].lower()), parts[3])
-        node = found[proto][kind].setdefault(name, {})
-        path = [p.lower() for p in parts[4:]]
-        # A node can carry a value and children at once: tls=true beside
-        # tls.certresolver. The value is kept as "_value".
-        for p in path[:-1]:
-            m = re.fullmatch(r"(.+)\[(\d+)\]", p)
-            for step in ((m.group(1), int(m.group(2))) if m else (p,)):
-                if not isinstance(node.get(step), dict):
-                    node[step] = {} if step not in node else {"_value": node[step]}
-                node = node[step]
-        if isinstance(node.get(path[-1]), dict):
-            node[path[-1]]["_value"] = labels[key]
-        else:
-            node[path[-1]] = labels[key]
-    http = found["http"]
-    tcp_or_udp = any(found["tcp"][k] for k in ("routers", "services")) or any(found["udp"].values())
-    if not (tcp_or_udp and not any(http.values())) and not http["routers"]:
-        if len(http["services"]) <= 1:
-            # BuildRouterConfiguration: no router, so one named after the
-            # service, on the default rule and with no middleware at all.
-            http["routers"][re.sub(r"[^0-9A-Za-z]+", "-", "%s_%s" % (cname, project)).strip("-")] = {
-                "_default": True}
-    for proto in found:
-        for kind, entries in found[proto].items():
-            for name, body in entries.items():
-                body = dict(body, source=where)
-                for field in ("middlewares", "entrypoints"):
-                    if field in body:
-                        body[field] = [v.strip() for v in str(body[field]).split(",")]
-                tls = body.get("tls")
-                if isinstance(tls, dict) and isinstance(tls.get("domains"), dict):
-                    tls["domains"] = [dict(d, sans=[s.strip() for s in str(d.get("sans", "")).split(",") if s.strip()])
-                                      for n, d in sorted(tls["domains"].items(), key=lambda kv: str(kv[0]))
-                                      if isinstance(n, int)]
-                for sub in ("chain", "ipallowlist"):
-                    leaf = "middlewares" if sub == "chain" else "sourcerange"
-                    if isinstance(body.get(sub), dict) and leaf in body[sub]:
-                        body[sub][leaf] = [v.strip() for v in str(body[sub][leaf]).split(",")]
-                if kind == "services":
-                    server = ((body.get("loadbalancer") or {}).get("server") or {})
-                    body["urls"] = ["%s://%s:%s" % (server.get("scheme", "http"), cname, server["port"])] \
-                        if "port" in server else []
-                key = "%s@docker" % name
-                if key in model[proto][kind]:
-                    problems.append("%s %s %s is defined by %s and %s. Traefik drops it unless both agree"
-                                    % (proto.upper(), kind[:-1], name, model[proto][kind][key]["source"], where))
-                model[proto][kind][key] = body
-    for name in found["http"]["routers"]:
-        router = model["http"]["routers"]["%s@docker" % name]
-        if not router.get("service") and len(found["http"]["services"]) == 1:
-            router["service"] = next(iter(found["http"]["services"]))
-
-# The monitors, access.yaml and every message here name a router bare.
-for proto in model:
-    bare = {}
-    for key in model[proto]["routers"]:
-        bare.setdefault(key.rsplit("@", 1)[0], []).append(key)
-    for name, keys in sorted(bare.items()):
-        if len(keys) > 1:
-            problems.append("%s router %s is defined by both the file provider and a label. Every check that names "
-                            "a router, and every monitor, would mean either" % (proto.upper(), name))
+    problems.append("cannot read the providers from the rendered traefik.yaml: %s" % exc)
+else:
+    if providers != ["file"]:
+        problems.append("traefik.yaml takes routes from %s, not from files alone, and no check here reads the rest"
+                        % (", ".join(providers) or "no provider"))
 
 # wake (wake.yaml) is the page a guest's route shows while the guest does not
 # answer, and it grants and refuses nothing. So it is held to its own rule
@@ -5528,7 +5433,7 @@ TRAEFIKPY
     bad "the routers Traefik would serve could not be read: every router check below is unverified:"
     printf '%s\n' "${traefik_model}" | sed 's/^/      /' | head -n 20
   elif traefik_model="${traefik_model%DONE}"; [[ -z "${traefik_model//[[:space:]]/}" ]]; then
-    pass "Traefik's routers read from the stacks' merged model and every file it loads, each name defined once"
+    pass "Traefik takes its routes from files alone, each name defined once"
   else
     while IFS= read -r line; do
       [[ -n "${line}" ]] && bad "traefik: ${line#FAIL }"
@@ -5590,7 +5495,7 @@ print("CLEAN")
 PLUGINFWDPY
 )"
   if [[ "${plugin_fwd}" == CLEAN ]]; then
-    pass "no plugin middleware names a forwarded header, in any file or label Traefik reads"
+    pass "no plugin middleware names a forwarded header, in any file Traefik reads"
   elif [[ "${plugin_fwd}" =~ ^(MW [^$'\n']+$'\n')+CLEAN$ ]]; then
     while read -r _ name option source; do
       [[ -n "${name}" ]] || continue
@@ -5664,7 +5569,7 @@ import ipaddress, json, re, sys
 model = json.load(open(sys.argv[1]))
 http, tcp = model["http"], model["tcp"]
 GUARDS = {"lan-only@file", "home-only@file", "admin-only@file"}
-IDENTITY = {"chain-identity@file": ("authentik@docker", "authentik-outpost@file"),
+IDENTITY = {"chain-identity@file": ("authentik@file", "authentik-outpost@file"),
             "chain-identity-admin@file": ("authentik-admin@file",)}
 out = []
 
@@ -5698,15 +5603,10 @@ for key, r in sorted(http["routers"].items()):
     where = "%s: router %s" % (r["source"], name)
     mws = [str(m) for m in r.get("middlewares") or []]
     carries = ", ".join(mws) or "no middleware"
-    if r.get("_default"):
-        out.append("2 %s is exposed to Traefik and has no router, so Traefik makes %s, on Host(`%s`) with no "
-                   "middleware at all" % (r["source"], name, name))
-    elif not r.get("rule"):
-        out.append("2 %s has no rule%s" % (where, ", so Traefik gives it the default Host() rule"
-                                            if provider == "docker" else ""))
+    if not r.get("rule"):
+        out.append("2 %s has no rule" % where)
     chains = [qualify(m, provider) for m in mws]
-    if not r.get("_default") and (
-            len(chains) != 1 or not re.fullmatch(r"chain-[^@]+@file", chains[0])
+    if (len(chains) != 1 or not re.fullmatch(r"chain-[^@]+@file", chains[0])
             or not isinstance((http["middlewares"].get(chains[0]) or {}).get("chain"), dict)):
         out.append("2 %s carries %s, not exactly one chain-* defined by the file provider (AGENTS.md §4)"
                    % (where, carries))
@@ -6544,8 +6444,7 @@ def servers_of(ref, provider, seen=()):
     if isinstance(failover, dict) and key not in seen:
         return [u for part in ("service", "fallback")
                 for u in servers_of(str(failover.get(part) or ""), key.rsplit("@", 1)[1], seen + (key,))]
-    return [str(u) for u in svc.get("urls") or [s.get("url") for s in (svc.get("loadbalancer") or {}).get("servers")
-                                                or []]]
+    return [str(s.get("url")) for s in (svc.get("loadbalancer") or {}).get("servers") or []]
 
 
 def backends(name):
@@ -7810,7 +7709,7 @@ http = json.load(open(sys.argv[2]))["http"]
 routers, services = {}, {}
 for key, svc in http["services"].items():
     servers = ((svc or {}).get("loadbalancer") or {}).get("servers") or []
-    services[key] = [str(x.get("url")) for x in servers] if key.endswith("@file") else svc.get("urls") or []
+    services[key] = [str(x.get("url")) for x in servers]
 
 
 # A failover forwards to its main service or its fallback, so a monitor of
@@ -8253,7 +8152,9 @@ for net, want, why in (
         ("gw_logs", {"traefik", "uptime-kuma", "dozzle"}, "whoever else is on it reaches Dozzle, which asks no one to "
                                                          "sign in"),
         ("gw_dozzle", {"dozzle"}, "gateway.nft lets it reach the VMs on 7007 and 2375, and whoever shares it reaches "
-                                  "Dozzle")):
+                                  "Dozzle"),
+        ("gw_socket", {"docker-socket-proxy", "vector"}, "whoever else is on it reads every container's environment "
+                                                         "and logs")):
     have = members.get(net, set())
     if have != want:
         problems.append("%s holds %s, not %s alone: %s" % (net, ", ".join(sorted(have)) or "nothing",
@@ -8274,9 +8175,6 @@ others = sorted(named.get(k, k) for k in dozzle.get("networks") or {} if named.g
 if others or dozzle.get("network_mode"):
     problems.append("dozzle is on %s as well: every container there reaches it"
                     % ", ".join(others or [str(dozzle.get("network_mode"))]))
-if (dozzle.get("labels") or {}).get("traefik.docker.network") != "gw_logs":
-    problems.append("dozzle's traefik.docker.network is %r, not gw_logs, the one network Traefik shares with it"
-                    % (dozzle.get("labels") or {}).get("traefik.docker.network"))
 if (dozzle.get("environment") or {}).get("DOCKER_HOST") != "unix:///run/dozzle/docker.sock":
     problems.append("dozzle's DOCKER_HOST is %r, not unix:///run/dozzle/docker.sock, dozzle-socket-proxy's socket"
                     % (dozzle.get("environment") or {}).get("DOCKER_HOST"))
@@ -9277,7 +9175,7 @@ for who, verb, got, want, beyond, lacking in held:
 # The recovery tools' own routers, by name, so a route moved back onto
 # chain-internal is seen whatever the chains say.
 routers = model["routers"]
-for key, label in (("dashboard@docker", "Traefik's dashboard"), ("adguard@docker", "AdGuard"),
+for key, label in (("dashboard@file", "Traefik's dashboard"), ("adguard@file", "AdGuard"),
                    ("wireguard@file", "wg-easy")):
     r = routers.get(key)
     if r is None:
@@ -9345,18 +9243,13 @@ fi
 # wildcard, orders a certificate of its own. So each must ask for exactly the
 # one ${DOMAIN} with *.${DOMAIN}. Option names are matched without regard to
 # case, as paerser v0.2.2, Traefik v3.8.3's decoder, matches them
-# (parser/nodes_metadata.go:159, parser/labels_decode.go:72): tls.certResolver
-# on a label orders a certificate exactly as tls.certresolver does.
+# (parser/nodes_metadata.go:159).
 # ---------------------------------------------------------------------------
 if [[ -s "${TRAEFIK_MODEL}" ]]; then
   if ! certs="$(DOMAIN="${DOMAIN}" python3 - "${TRAEFIK_MODEL}" 2>&1 <<'CERTPY'
 import json, os, sys
 
-# The stacks' labels declare routers too, and the first version of this check
-# read only the rendered directory, so it printed a pass while three label
-# routers were ordering per-hostname certificates. A check that vouches for what
-# it cannot see is worse than no check: it reads the router checks' model, whose
-# option names are already folded and whose label sans are already lists.
+# The router checks' model, whose option names are already folded.
 model = json.load(open(sys.argv[1]))
 domain = os.environ["DOMAIN"].strip().lower()
 WILDCARD = [(domain, ["*." + domain])]
@@ -10587,7 +10480,7 @@ else:
             return [found for part in ("service", "fallback")
                     for found in parts(str(failover.get(part) or ""), key.rsplit("@", 1)[1], seen + (key,))]
         return [((svc.get("loadbalancer") or {}).get("healthcheck"),
-                 svc.get("urls") or [s.get("url") for s in (svc.get("loadbalancer") or {}).get("servers") or []])]
+                 [s.get("url") for s in (svc.get("loadbalancer") or {}).get("servers") or []])]
 
     for key, r in http["routers"].items():
         router = key.rsplit("@", 1)[0]

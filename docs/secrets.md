@@ -13,7 +13,7 @@ there it reaches its consumer in one of two ways.
 - **In the environment**, where the application reads the secret nowhere else.
   `podman inspect` shows it to root, to the stack's account on a rootless VM and
   to anything that reads Podman's socket through a proxy allowing container
-  inspect. On the Pi, that is Traefik's Docker provider, Vector and Dozzle. On
+  inspect. On the Pi, that is Vector and Dozzle. On
   the media VM, it is its Dozzle agent. It is also in `/proc/<pid>/environ`,
   readable by root and the container's own user.
 

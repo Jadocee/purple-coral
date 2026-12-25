@@ -313,10 +313,10 @@ None of them is hypothetical.
    AdGuard is bridge-networked with only 53/tcp+udp published, and its DHCP
    server requires host networking. That would lose `gw_dns` and its
    `172.28.1.53` upstream. It would move its DNS from `forward` to `input`,
-   where `iifname "${DMZ_IF}" drop` kills the DMZ's DNS. And it would break its
-   Traefik `docker.network` label. The standby is no way round it either: it is
-   bridge-networked the same way and deliberately serves no DHCP. This is the
-   fact that gives the TV and the vacuum different answers.
+   where `iifname "${DMZ_IF}" drop` kills the DMZ's DNS. And it would lose the
+   address on `gw_edge` that Traefik's route to it dials. The standby is no way
+   round it either: it is bridge-networked the same way and deliberately serves
+   no DHCP. This is the fact that gives the TV and the vacuum different answers.
 
 ### 2.5 If you segment it anyway: who routes the segment
 
