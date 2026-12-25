@@ -122,7 +122,7 @@ else
 fi
 
 if [[ ${#reasons[@]} -eq 0 ]]; then
-  echo "OK: DNS_VIP is not held here. keepalived is active, ${journal}, ready to take it"
+  echo "OK: DNS_VIP is not held here. keepalived is active, ${journal}"
   exit 0
 fi
 printf '%s\n' "${reasons[@]}"

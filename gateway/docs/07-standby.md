@@ -593,14 +593,14 @@ through it. What surrounds it:
      ([01-install.md](01-install.md#being-told-when-the-pi-goes-quiet)). Made
      by hand, it takes a 5-minute period and a 10-minute grace. The Zero pings
      it at a minute past every fifth minute while its AdGuard answers the
-     rewrite on `${STANDBY_LAN_IP}`, its Unbound answers behind it and
-     keepalived is active. Holding `${DNS_VIP}` is not a failure there: the
-     watch reports that. Its `make validate` refuses a URL under `DOMAIN` or
-     on `LAN_SUBNET`. The standby has no `make reload`, so either one set
-     later takes a step on the Zero: `./scripts/setup.sh --from heartbeat`
-     for the key, which makes the check, installs the timer and runs the
-     smoke test, or `make schedule` for a URL, which installs
-     `standby-heartbeat.timer`.
+     rewrite on `${STANDBY_LAN_IP}`, its Unbound answers behind it, NTP has set
+     its clock and keepalived is active. Holding `${DNS_VIP}` is not a failure
+     there: the watch reports that. Its `make validate` refuses a URL under
+     `DOMAIN` or on `LAN_SUBNET`. The standby has no `make reload`, so either
+     one set later takes a step on the Zero:
+     `./scripts/setup.sh --from heartbeat` for the key, which makes the check,
+     installs the timer and runs the smoke test, or `make schedule` for a URL,
+     which installs `standby-heartbeat.timer`.
 
    The firewall step asks for `keep` within 120 s. Over SSH to any address but
    `${STANDBY_LAN_IP}`, run setup inside tmux, or the step refuses, since the

@@ -756,7 +756,7 @@ two holders. Without it, the watch says split-brain is not confirmed.
 **Do not** read another `arping`'s output as iputils'. It misreads the
 replies.
 
-### An off-site heartbeat, `HEARTBEAT_URL` (2026-10-03)
+### An off-site heartbeat, `HEARTBEAT_URL` (2026-12-25)
 
 A healthchecks.io check of this host's own, pinged every five minutes by
 `standby-heartbeat.timer`, with a grace of ten. The gateway's off-box
@@ -767,9 +767,10 @@ anything, so this host off, a power cut and a WAN outage were silence. A
 check outside the house turns that silence into a page.
 
 - `heartbeat.sh` pings only while this host could take DNS over: AdGuard answers
-  keepalived's rewrite probe, Unbound answers `alive.gw-health` behind it and
-  keepalived is active. Otherwise the reasons go to `/fail`, after one run held
-  at `/log`, so a sync that rebuilds the filters pages nobody.
+  keepalived's rewrite probe, Unbound answers `alive.gw-health` behind it, NTP
+  has set the clock since the boot and keepalived is active. Otherwise the
+  reasons go to `/fail`, after one run held at `/log`, so a sync that rebuilds
+  the filters pages nobody.
 - The unit fails only when the check could not be told, and `alert.sh`
   reports the second miss.
 - It runs at a minute past every fifth, clear of the watch and of the

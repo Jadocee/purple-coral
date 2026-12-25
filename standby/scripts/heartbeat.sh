@@ -17,6 +17,8 @@
 #   - its AdGuard answers the *.DOMAIN rewrite on STANDBY_LAN_IP:53, and its
 #     Unbound alive.gw-health behind it, asked with keepalived's probe script
 #     and names, which adguard-setup.sh keeps out of the query log.
+#   - NTP has set its clock since it booted, asked with the same script, as
+#     Unbound refuses signed names against a clock that is wrong.
 #   - keepalived is active.
 # Holding DNS_VIP is not a fault here: it is this host doing its job, and
 # standby-watch reports it. Otherwise the reasons go to HEARTBEAT_URL/fail,
@@ -63,6 +65,9 @@ elif ! timeout 10 sh "${HEALTH}" unbound "${STANDBY_LAN_IP}"; then
   reasons+=("this Unbound does not answer alive.gw-health behind AdGuard on STANDBY_LAN_IP:53")
 fi
 
+timeout 10 sh "${HEALTH}" clock ||
+  reasons+=("NTP has not set this standby's clock since it booted, so its Unbound may refuse signed names, and it bids 60 lower")
+
 systemctl is-active --quiet keepalived 2>/dev/null ||
   reasons+=("keepalived is not active, so this standby cannot take DNS_VIP if the Pi 4 fails")
 
@@ -80,7 +85,7 @@ send() {  # send ENDPOINT BODY
 if [[ ${#reasons[@]} -eq 0 ]]; then
   rm -f "${counter}"
   if send "" ""; then
-    echo "OK: AdGuard, Unbound and keepalived answered. HEARTBEAT_URL told"
+    echo "OK: AdGuard and Unbound answer, the clock is set and keepalived is active. HEARTBEAT_URL told"
     exit 0
   fi
   echo "healthy, but HEARTBEAT_URL could not be told" >&2
