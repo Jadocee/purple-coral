@@ -286,15 +286,26 @@ stack_conf() {
 # changed, so its time is that of its last change. With STACK_STATIC, so
 # does a file it binds read-only from the directory's own config/static,
 # which a git pull writes only when its content changes. No unit names those
-# files' contents, so no change to one shows in its unit.
+# files' contents, so no change to one shows in its unit. Nor does its
+# container's AppArmor label, so one stack_apparmor_wrong names counts, once a
+# container made now would be labelled right.
 stack_stale() {
-  local since s started image ran src newest static=""
+  local since s started image ran src newest static="" mislabelled=""
   since="$(stat -c %Y "$(stack_conf)" 2>/dev/null)" || since=0
   # The units name a bind's source by its real path (tools/quadlet.py).
   if [[ "${STACK_STATIC:-0}" == 1 ]]; then
     static="$(cd "${ROOT}/config/static" 2>/dev/null && pwd -P)/" || static=""
   fi
+  if [[ -r "${STACK_APPARMOR}" ]] && command -v apparmor_parser >/dev/null && ! grep -q '^crun ' "${STACK_APPARMOR}"; then
+    mislabelled="$(stack_apparmor_wrong | cut -f1)" || mislabelled=""
+  fi
   while IFS= read -r s; do
+    # Named though its unit is still starting, as one is whose container
+    # hangs under two profiles.
+    if grep -qxF -- "${s}" <<<"${mislabelled}"; then
+      printf '%s\n' "${s}"
+      continue
+    fi
     [[ "$(pm_ctl is-active "${s}.service" 2>/dev/null)" == active ]] || continue
     ran="$(pm inspect -f '{{.Image}}' "${s}" 2>/dev/null)" || continue
     image="$(sed -n 's/^Image=//p' "$(stack_unit_dir)/${s}.container")"
@@ -906,7 +917,8 @@ stack_containers_conf() {
   printf '\n[network]\nfirewall_driver = "nftables"\n'
 }
 
-# A rootful host's Podman settings, where every root podman reads them. Root.
+# A rootful host's Podman settings, where every root podman reads them, and
+# Podman's AppArmor profile left the only one its containers run under. Root.
 stack_host_prepare() {
   local conf=/etc/containers/containers.conf.d/50-selfhost.conf candidate
   candidate="$(mktemp)"
@@ -916,7 +928,91 @@ stack_host_prepare() {
     echo "Podman's settings: ${conf}."
   fi
   rm -f -- "${candidate}"
-  stack_conf_refuse_undone "${conf}" "${conf%/*}" "${conf##*/}"
+  stack_conf_refuse_undone "${conf}" "${conf%/*}" "${conf##*/}" || return 1
+  stack_apparmor_prepare
+}
+
+# The profiles the kernel holds, a name and its mode a line, there only while
+# AppArmor is on. Then Debian's profile for crun, and the link that turns it
+# off, as aa-disable makes one. This link's target is relative, where
+# aa-disable's is not, so that a purge takes away the estate's alone.
+STACK_APPARMOR=/sys/kernel/security/apparmor/profiles
+STACK_CRUN_PROFILE=/etc/apparmor.d/crun
+STACK_CRUN_OFF=/etc/apparmor.d/disable/crun
+
+# Turns off Debian's profile for crun, which confines nothing and only names
+# it. crun takes any name for confinement, and under no-new-privileges then
+# stacks a container's profile on that name rather than giving it alone. Under
+# the pair a container's processes may not signal one another, and a program
+# started from a path that one of the host's profiles names runs under that
+# profile too (docs/decisions.md, "Root's containers under Podman's AppArmor
+# profile alone"). The link holds through a boot and the package's reloads. A
+# running container keeps its label until it is made again (stack_stale). Root.
+stack_apparmor_prepare() {
+  local why
+  [[ -r "${STACK_APPARMOR}" && -f "${STACK_CRUN_PROFILE}" ]] && command -v apparmor_parser >/dev/null || return 0
+  if ! grep -Eq '^[[:space:]]*profile[[:space:]]+crun[[:space:]].*flags=\(([^)]*[ ,])?unconfined[ ,)]' "${STACK_CRUN_PROFILE}"; then
+    echo "note: ${STACK_CRUN_PROFILE} confines crun, so it is left as it is. While it is loaded, containers run"
+    echo "      under it as well as Podman's own profile, and make smoke fails (the estate's docs/decisions.md)."
+    return 0
+  fi
+  if [[ -e "${STACK_CRUN_OFF}" ]]; then
+    grep -q '^crun ' "${STACK_APPARMOR}" || return 0
+  else
+    install -d -m 0755 "${STACK_CRUN_OFF%/*}" && ln -sfn ../crun "${STACK_CRUN_OFF}" || return 1
+  fi
+  if grep -q '^crun ' "${STACK_APPARMOR}"; then
+    why="$(apparmor_parser -R "${STACK_CRUN_PROFILE}" 2>&1)" ||
+      { echo "apparmor_parser could not take ${STACK_CRUN_PROFILE} out of the kernel: ${why}" >&2; return 1; }
+  fi
+  echo "Turned off AppArmor's empty profile for crun, which would stand beside Podman's own on each container: ${STACK_CRUN_OFF}. The stack step makes again each container that has both."
+}
+
+# Puts back what stack_apparmor_prepare turned off, for a purge, and says so.
+# Where the parser fails, the next boot loads the profile. Root.
+stack_apparmor_undo() {
+  local why
+  [[ "$(readlink "${STACK_CRUN_OFF}" 2>/dev/null)" == ../crun ]] || return 0
+  rm -f -- "${STACK_CRUN_OFF}" || return 1
+  if [[ -r "${STACK_APPARMOR}" && -f "${STACK_CRUN_PROFILE}" ]] && command -v apparmor_parser >/dev/null; then
+    why="$(apparmor_parser -r "${STACK_CRUN_PROFILE}" 2>&1)" ||
+      { echo "AppArmor's profile for crun is back from the next boot. It did not load now: ${why}"; return 0; }
+  fi
+  echo "AppArmor's profile for crun is back, as Debian ships it"
+}
+
+# Each running container of root's with a process whose AppArmor label is not
+# the profile Podman gave the container and that alone, as the container's name
+# and the label, where AppArmor is on. Every process in its cgroup is read, as
+# a program can take another label as it starts. One that crun has yet to start
+# still has crun's label, so a process counts only if it keeps its label for a
+# second. A container run without a profile on purpose is passed over. It fails
+# where Podman does not answer. Root.
+stack_apparmor_wrong() {
+  local name profile cgroup pid label now entry
+  local -a ids pids wrong=()
+  local -A told=()
+  [[ "${STACK_ROOTLESS:-0}" != 1 && -r "${STACK_APPARMOR}" ]] || return 0
+  entry="$(podman ps -q 2>/dev/null)" || return 1
+  [[ -n "${entry}" ]] || return 0
+  mapfile -t ids <<<"${entry}"
+  while IFS=$'\t' read -r name profile cgroup; do
+    [[ -n "${cgroup}" ]] || continue
+    mapfile -t pids < <(find "/sys/fs/cgroup${cgroup}" -name cgroup.procs -exec cat {} + 2>/dev/null)
+    for pid in "${pids[@]}"; do
+      { read -r label <"/proc/${pid}/attr/apparmor/current"; } 2>/dev/null || continue
+      [[ "${label}" == "${profile} (enforce)" ]] || wrong+=("${pid}"$'\t'"${name}"$'\t'"${label}")
+    done
+  done < <(podman inspect --format '{{if not (or .HostConfig.Privileged (eq .AppArmorProfile "unconfined"))}}{{.Name}}{{"\t"}}{{or .AppArmorProfile "none"}}{{"\t"}}{{.State.CgroupPath}}{{end}}' "${ids[@]}" 2>/dev/null)
+  (( ${#wrong[@]} )) || return 0
+  sleep 1
+  for entry in "${wrong[@]}"; do
+    IFS=$'\t' read -r pid name label <<<"${entry}"
+    [[ -z "${told[${name}]:-}" ]] || continue
+    { read -r now <"/proc/${pid}/attr/apparmor/current"; } 2>/dev/null && [[ "${now}" == "${label}" ]] || continue
+    told[${name}]=1
+    printf '%s\t%s\n' "${name}" "${label}"
+  done
 }
 
 # Podman reads each .conf in a containers.conf.d in byte order, after the

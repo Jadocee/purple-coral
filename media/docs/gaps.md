@@ -148,6 +148,11 @@ every unit outside gluetun's namespace healthy. Not run:
 
 `make setup` then `make smoke` on the VM is the proof of each.
 
+Under Podman's AppArmor profile alone, as the host step now leaves them, ten
+of the services have run, in a guest with Debian's kernel and two of them on
+their units (docs/records.md, AppArmor under Debian's kernel). The same two
+commands are the proof of the rest.
+
 ### 49. The download side has not run on this VM
 
 Its converge ran on the pinned images in one network namespace standing for

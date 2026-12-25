@@ -258,6 +258,40 @@ controllers cgroup v1 has not claimed, often none, so:
 
 On a cgroup2 machine the box changes nothing, and every limit applies.
 
+## What a box cannot show
+
+A box runs on its machine's kernel, not on a host's. So whatever a host takes
+from its own kernel, a box shows of the machine's or not at all:
+
+- **AppArmor.** A box has none, whatever its machine's kernel has. A host step
+  passes over it there, and no container has a profile. A fault that AppArmor
+  makes passes every run in a box
+  ([decisions.md](decisions.md), Root's containers under Podman's AppArmor
+  profile alone).
+- **The kernel's settings.** A box neither writes nor reads those of
+  `tools/kernel-hardening.conf`, which would be the machine's.
+- **The kernel's version and modules**, which are the machine's.
+- **Limits**, where the machine mounts cgroup v1, as above.
+- **A reboot.** `down` and `up` start the box's systemd again, and the machine's
+  kernel runs on.
+
+[tests/kernel.sh](../tests/kernel.sh) shows these for the media VM, whose
+containers are root's and whose kernel has AppArmor on. It boots the box image
+in QEMU under Debian's own kernel with Debian's apparmor, runs the media VM's
+host step and two of its units there and holds each case its header lists,
+again once apparmor is reinstalled and after a reboot:
+
+```sh
+sudo tests/sandbox.sh build        # the box image, where there is none yet
+sudo tests/kernel.sh               # the cases
+sudo tests/kernel.sh --shell       # the cases, then a shell in the guest
+```
+
+The guest has the fixture's `.env` and address, sudo without a password as a box
+has, no network and only the images those two units run. It goes with its disks
+and its key when the run or the shell ends. `localhost/estate-kernel:trixie`,
+the image with its disk and QEMU, stays for the next run.
+
 ## Checks on an older Podman
 
 `tests/validate.sh` reads every host's units with Quadlet's own generator. A
@@ -290,6 +324,10 @@ the last:
    `make validate`, `make reload` and `make smoke` there. Each host's install
    page gives its own order, and its `docs/gaps.md` what the sandbox could
    not run.
+
+A change to what root's containers get of the kernel has `sudo tests/kernel.sh`
+before its pull request too, as every box passes it (What a box cannot show,
+above).
 
 ## What it has not run
 

@@ -268,7 +268,8 @@ the gateway's own does for the Pi (`../tools/reinstall.sh`).
 2. It asks you to type `reinstall`, then stops the timers and the stack, and
    removes every `media-` container and `media_` volume and network, the
    stack's units, environment files and target, the schedule's units, the
-   failure counters and `CONFIG_ROOT`, every app's data with it.
+   failure counters and `CONFIG_ROOT`, every app's data with it. AppArmor's
+   profile for crun, which the host step turned off, comes back on.
 3. It runs `setup.sh` from the start, so every app starts empty, as on a first
    install. With `RESTORE=1` it then restores the archive over the new
    install.
@@ -443,6 +444,8 @@ stacks hang in their start.
 | `config-render` exited 1 | A template needs a token that is empty, usually one of the keys Janitorr reads, which `make firstrun` makes. `../tools/stack.sh . logs config-render` names it |
 | A container cannot write `/config` | Its tree belongs to another account, typically after a migration: `sudo chown -R PUID:PGID` that directory |
 | `make smoke` says the data tree is not as `host-prep.sh` leaves it | A folder it names was given to another account, by a container's start or by hand, or a link stands where one was. `sudo make reload` gives each its owner back and names any link, which it changes nothing through. Then find what did it: an image whose start gives its mounts to `PUID` must mount no folder that holds another (docs/decisions.md) |
+| `make smoke` or the health alert says a container runs under another AppArmor label than Podman's profile alone | It started while Debian's profile for crun was loaded, which the `host` step turns off. Its processes cannot signal one another, so a database hangs as it starts and is killed as it stops. `make setup` turns the profile off and makes each such container again (the estate's docs/decisions.md, Root's containers under Podman's AppArmor profile alone) |
+| `make smoke` notes that AppArmor refused containers' processes | Podman's profile refused a signal, a trace or the like, as it did to none of the ten services run under it for docs/records.md (AppArmor under Debian's kernel). `sudo journalctl -k -g DENIED` shows the program, what it tried and the label it met. A fault that `make setup` has put right since is noted for an hour, so look at the time of the latest |
 | Removing an entry directly in `torrents/`, `usenet/complete/`, `media/` or another folder that holds others says "Operation not permitted" | Those folders are root's and sticky, so no service can rename a folder another mounts. An app's entry there is the app's: remove it in the app, or with `sudo` |
 | A step, `dispatcharr-db.sh` or a restore stops on a path in an app's folder: a link, a file in a folder's place, a file that is not a regular one, or, for a restore, something already where a snapshot goes. Nothing was read, changed or put back through it | No app makes one on its own, so treat the app as compromised. Look with `sudo ls -la` at the path named, put the app's own file back from the tree a restore set aside or from a backup, and run the step again. An archive that carries one fails each restore the same way: restore an earlier one |
 | Jellyfin shows every client as the Pi | `network.xml` lost the Pi from Known Proxies: Dashboard, Networking |

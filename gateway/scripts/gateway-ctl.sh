@@ -29,7 +29,8 @@
 # images and the packages. The rest of what the install made goes: every gw-
 # container, gw_ volume and gw_ network, the stack's units and environment
 # files, the schedule's units, the failure counters and the rendered
-# configuration.
+# configuration. AppArmor's profile for crun comes back on where the host step
+# turned it off.
 #
 # reinstall backs up and drills the backup before it stops anything, so what it
 # removes can come back. One stopped part way is recorded, and a second run
@@ -310,7 +311,7 @@ remove_all() {
 
   # Every gateway-* unit is schedule.sh's, and it writes each again.
   say "Removing the schedule's units, the failure counters and the rendered files"
-  local units
+  local units undone
   units="$(as_root find /etc/systemd/system -name 'gateway-*' \( -type l -o -type f \) -print -delete | wc -l)"
   # The stack's own: the units the stack step rendered, their environment and
   # the target, which it writes again.
@@ -323,6 +324,10 @@ remove_all() {
   as_root find "${ROOT}/config/rendered" -mindepth 1 ! -type d ! -name .gitkeep -delete
   as_root find "${ROOT}/config/rendered" -mindepth 1 -type d -empty -delete
   note "$(count "${units}" "unit file") and links removed"
+
+  # What the host step turned off where the Pi's kernel has AppArmor on.
+  undone="$(as_root bash -c 'source "$1" && stack_apparmor_undo' bash "${ROOT}/../tools/podman.sh")"
+  [[ -z "${undone}" ]] || note "${undone}"
 
   leftovers || refuse "" "Not everything was removed (above)."
 }

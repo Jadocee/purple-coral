@@ -133,6 +133,14 @@ Debian 13's Podman under systemd.
   Podman's defaults leave out `NET_RAW`, `MKNOD` and `AUDIT_WRITE`, which
   Docker's held, and `DAC_READ_SEARCH`, which opens files past a container's
   mounts.
+- **AppArmor.** Where the kernel has it on, as the media VM's has, root's Podman
+  runs each container under a profile of its own, `containers-default-` and a
+  version. Debian's profile for crun, which confines nothing, would come to
+  stand beside it, and a container's processes could then not signal one
+  another. The host step turns that profile off, and the health check fails a
+  container that runs under any label but Podman's own (docs/decisions.md,
+  Root's containers under Podman's AppArmor profile alone). Rootless Podman
+  gives a container no profile.
 - **The API the socket proxies read** is Podman's, from `podman.socket`, on the
   Pi and the media VM. It speaks Docker's. Unconfined, it would answer every
   read the proxies refuse, so each proxy's policy is what stands between a

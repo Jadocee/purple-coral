@@ -233,7 +233,8 @@ the gateway's own does for the main Pi (`../tools/reinstall.sh`).
 2. It asks you to type `reinstall`, then stops the timers and the stack. It
    removes every `sb-` container and `sb_` volume and network, and the stack's
    units, environment files and target. It also removes the schedule's units,
-   the failure counters and AdGuard's own settings.
+   the failure counters and AdGuard's own settings. AppArmor's profile for
+   crun comes back on, if the host step turned it off.
 3. It runs `setup.sh` from the start, so everything is as on a first install.
 
 It keeps `.env`, the keys in `/etc/selfhost-standby` beside the stack's

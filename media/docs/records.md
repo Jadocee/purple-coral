@@ -39,6 +39,57 @@ Not run: the stack's own services on their units, heal's repair of a member
 stranded otherwise, the GPU and gluetun's tunnel with its health check
 (docs/gaps.md, item 48).
 
+### AppArmor under Debian's kernel (2026-12-25)
+
+In QEMU guests made from the sandbox's box image, their CPU emulated, with
+Debian's kernel 6.12.122, apparmor 4.1.0-1, Podman 5.4.2 and crun 1.21.
+
+- `../tests/kernel.sh` on this tree: each of its 47 cases held, in 663
+  seconds beside other work, and again with the day's other changes merged
+  in. In the shell it leaves, `make purge YES=1` put Debian's profile for
+  crun back and took its link away.
+- The same script on the tree before the host step turned that profile off:
+  9 of 15 cases failed, and it ended after its third section. Each container
+  ran as `containers-default-0.62.2//&crun`, a program at Chromium's path ran
+  under Debian's profile for Chromium as well, and signals were refused.
+  jellystat's Postgres was stopped at its start's limit of 300 seconds, never
+  healthy, and took 92 seconds to stop.
+- What this VM met. From an empty folder on that older tree, jellystat's
+  Postgres hung in its first start, its unit still starting after 150
+  seconds. The host step and the stack step then ran from the changed tree,
+  with the `start.sh` of the same day, which sets an unfinished cluster
+  aside. They made its container again, and it turned healthy under Podman's
+  profile alone. Hung once more under both, with no unit changed, it was
+  made again for its label and turned healthy.
+- Ten of the stack's services, with their units' own options but no network,
+  under Podman's profile alone: jellystat's Postgres, Dispatcharr's Valkey,
+  gluetun, qBittorrent, Sonarr, autobrr, qui, Dozzle's agent and its socket
+  proxy, and FlareSolverr. Each of their processes had that label, and the
+  kernel logged no refusal between their starts and their stops. gluetun ended
+  for want of a tunnel, and FlareSolverr once its test of its browser ran out
+  of time. Its Chromium, started by hand under the same options, ran as 12
+  processes with that label. qui and Dozzle's agent stayed unhealthy there,
+  which was not looked into.
+- With the profile off, a new container's label was right and its processes
+  signalled one another after Debian's apparmor was reinstalled, after
+  `systemctl reload apparmor`, after crun went from Debian 12's 1.8.1 to 1.21
+  and after a reboot.
+- The step in each of its cases: a profile that confines was left as it was,
+  with a note. A parser that failed stopped the step with its reason. A second
+  run, AppArmor off, no parser and no such profile each did nothing, in
+  silence. A purge left a link that `aa-disable` had made.
+- The health check's read named a container under both profiles, one whose
+  other half was `unconfined` once crun's profile had gone, and one started
+  with no `apparmor_parser` on the host. It passed over a privileged container
+  and one run with `apparmor=unconfined`, and named none wrongly in 20 reads
+  beside a constant `podman exec`.
+- Rootless, a container had no profile of Podman's. Its processes signalled
+  one another and programs at Chromium's and pasta's paths ran, with Debian's
+  profile for crun on or off.
+
+Not run: this VM itself, a guest under KVM, the gateway's or the standby's
+purge with AppArmor on, or a Raspberry Pi started with it on.
+
 ### Renders and their readers (2026-12-05)
 
 `stack.sh up`'s restart of a reader whose render changed (`STACK_RENDERED`,

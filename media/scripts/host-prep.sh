@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Prepares the VM for the stack: the account, the directory trees, Podman's
-# settings and API socket, the declared networks, and the secrets containers
-# read as root's files: the Dozzle agent's pair, gluetun's key and its server
-# list's folder. Safe to re-run. It changes only what differs, and restarts
-# no container.
+# settings and API socket, AppArmor's empty profile for crun turned off, the
+# declared networks, and the secrets containers read as root's files: the
+# Dozzle agent's pair, gluetun's key and its server list's folder. Safe to
+# re-run. It changes only what differs, and restarts no container.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

@@ -15,11 +15,12 @@
 # purge removes every container, volume and network of the host's project,
 # the stack's units, their environment files and target, the schedule's
 # units, the host's failure counters and state and CONFIG_ROOT, which holds
-# every app's data. It keeps what the checkout cannot make again, or makes
-# again at a cost: .env, BACKUP_DEST, the media VM's DATA_ROOT, the keys under
-# /etc/selfhost-<dir> beside the stack's environment, such as the VPN's and
-# Dozzle's pairing, the standby's certificate, which the Pi's sync trusts, the
-# packages, the firewall and the service account with its images.
+# every app's data. It turns AppArmor's profile for crun back on where the
+# host step turned it off. It keeps what the checkout cannot make again, or
+# makes again at a cost: .env, BACKUP_DEST, the media VM's DATA_ROOT, the
+# keys under /etc/selfhost-<dir> beside the stack's environment, such as the
+# VPN's and Dozzle's pairing, the standby's certificate, which the Pi's sync
+# trusts, the packages, the firewall and the service account with its images.
 #
 # reinstall takes a backup and drills it before it stops anything, on the
 # hosts that keep backups, so that what it removes can come back. One stopped
@@ -116,7 +117,7 @@ root_stop() {
 }
 
 root_remove() {
-  local vols=() nets=() config units
+  local vols=() nets=() config units undone
   config="$(config_root)"
   mapfile -t vols < <(pm volume ls -q 2>/dev/null | grep -E "^${VPREFIX}" || true)
   (( ${#vols[@]} == 0 )) || pm volume rm -f "${vols[@]}" >/dev/null
@@ -159,6 +160,10 @@ root_remove() {
   if [[ -d "${ROOT}/config/rendered" ]]; then
     find "${ROOT}/config/rendered" -mindepth 1 ! -type d ! -name .gitkeep -delete
   fi
+
+  # What a rootful host's host step turned off (tools/podman.sh).
+  undone="$(stack_apparmor_undo)"
+  [[ -z "${undone}" ]] || note "${undone}"
 }
 
 # What of the install is left: nothing but what is kept.

@@ -1323,6 +1323,12 @@ run unprivileged. `make validate` holds each service to its set
 (docs/decisions.md, Every service drops every capability). The runs are in
 docs/records.md, under Capabilities at each root start.
 
+Raspberry Pi builds its kernels with AppArmor off, so no container here has an
+AppArmor profile. On a kernel started with it on, each would run under Podman's
+own, and the host step would turn off Debian's profile for crun, as on the
+media VM (the estate's docs/decisions.md, Root's containers under Podman's
+AppArmor profile alone).
+
 Every container also has a PID limit of 2048, its processes and threads
 together. A fork bomb or a thread leak in one stops there, rather than at the
 Pi's own limit, where sshd, systemd and DNS could start nothing more.

@@ -8,7 +8,9 @@
 #                                           every running unit that changed, or
 #                                           started before Podman's settings, a
 #                                           secret file it binds or a render it
-#                                           reads did, restarted, and each
+#                                           reads did, or whose container has
+#                                           another AppArmor label than
+#                                           Podman's, restarted, and each
 #                                           waited for until it is healthy, as
 #                                           docker compose up -d --wait did,
 #                                           with those it depends on, what it

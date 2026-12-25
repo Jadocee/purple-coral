@@ -902,7 +902,9 @@ equal to the file. The settings:
 `make smoke` reads each value back where the kernel keeps it. It fails one
 that differs and notes one the kernel lacks, as Raspberry Pi's build of the
 kernel may. A container shares its machine's kernel, so the sandbox's boxes
-and the tests' containers neither write nor read the settings.
+and the tests' containers neither write nor read the settings. `tests/kernel.sh`
+reads each back in a guest with a kernel of its own, Debian's, after the media
+VM's host step.
 
 **Why.**
 
@@ -1031,6 +1033,76 @@ logwatch's and MSMTP's.
   0 slow every transfer. Its `icmp_echo_ignore_all` 1 hides each host from a
   ping, its `accept_ra` 0 refuses the router's IPv6 advertisements and its
   `vm.mmap_min_addr` 4096 lowers Debian's 65536.
+
+### Root's containers under Podman's AppArmor profile alone (2026-12-25)
+
+Where root's Podman runs the stacks and the kernel has AppArmor on, as the
+media VM's has, the host step turns off Debian's AppArmor profile for crun
+(`stack_apparmor_prepare`, tools/podman.sh). It links the profile in
+`/etc/apparmor.d/disable`, as `aa-disable` does, and takes it out of the
+kernel. The stack step then makes again each container that has a process under
+any other label than the profile Podman gave it, though its unit is still
+starting, and no other container (`stack_stale`). `tools/host-health.sh` reads
+the label of every process of every running container, and one with another
+label is a breach that names the container. Its `--check`, which each smoke test
+reads, also notes what AppArmor refused a container's process in the last hour.
+A purge turns the profile on again.
+
+**Why.**
+
+- Debian's profile for crun confines nothing (`flags=(unconfined)`) and only
+  gives crun a name. crun 1.21 takes any name for confinement. Under
+  `no-new-privileges`, which every service here sets, it then stacks a
+  container's profile on its own name, and the container's label is
+  `containers-default-0.62.2//&crun`.
+- Podman's profile lets a container's processes signal and trace only those
+  under that profile by itself. Under the pair, every signal from one process
+  of a container to another was refused. jellystat's Postgres hung in its first
+  start on the media VM, and was killed at each stop.
+- The half that confines nothing takes up any of the host's profiles that names
+  the path of a program the container starts. FlareSolverr's Chromium ran under
+  Debian's profile for Chromium as well, and could end none of its own
+  processes. One container's processes can so have several labels, and the
+  health check reads each.
+- A running container keeps its second half when the profile goes, and can
+  still take up another at the next program it starts. Only making it again
+  puts it right. One that hung as it started may turn healthy in that state,
+  since its signals then pass, so its unit is restarted without waiting for it.
+- The link holds through a boot, a reinstall of Debian's apparmor and an
+  upgrade of crun, since every load of the profiles passes over one linked
+  there (media/docs/records.md, AppArmor under Debian's kernel).
+- Podman's profile refuses a file or a mount without a line in the kernel's
+  log. A line there is a signal, a trace or the like that a program expected to
+  work. Ten of the media VM's services logged none under that profile alone, so
+  a note of any names a fault that otherwise shows as a hang. It is no breach,
+  as a program may also try what it need not have.
+- Rootless Podman gives a container no AppArmor profile, so crun has nothing to
+  stack, and the apps, personal and Renovate VMs are left as they are.
+  Raspberry Pi builds its kernels with AppArmor off, so nothing is done on the
+  Pis until one is started with it on.
+
+**Weighed and set aside:**
+
+- `no-new-privileges` left out, under which the label is right. A setuid
+  program in an image could then raise a process above its account.
+- `apparmor=unconfined` on the services that fail. It gives up what the
+  profile denies a container, and the next service to fail would be found by
+  its fault.
+- A profile of the estate's own that admits the pair. It would have to follow
+  Podman's at each release, and the half that confines nothing would still take
+  up the host's profiles.
+- Waiting for Debian or crun to change. On 2026-12-25 Debian's testing suite had
+  the same profile, and by its source crun 1.32, the newest release, stacks as
+  1.21 does.
+
+**Do not:**
+
+- Link or remove another of Debian's profiles this way because it confines
+  nothing. Only crun's comes between Podman and a container.
+- Judge a container by its first process. Chromium's label was another than
+  that of the process that started it.
+- Take a sandbox box's pass as proof. A box has no AppArmor, whatever its
+  machine's kernel has. `tests/kernel.sh` runs on Debian's.
 
 ### The scheduled units that run no container are sandboxed (2026-12-11)
 
@@ -1240,6 +1312,8 @@ through the host's own `alert.sh`. Its thresholds are in `.env`:
 - a container past 75 % of its PID limit (2026-11-16)
 - a Pi's SoC at 80 °C, or throttled by its firmware
 - a filesystem `/etc/fstab` mounts at boot, not mounted (2026-12-15)
+- a container of root's Podman with a process under any AppArmor label but that
+  of Podman's profile alone (2026-12-25)
 
 **Why.** Status was up or down, so a disk filling or memory running out first
 showed as an outage. A host whose disk is mounted with `nofail`, as the media
@@ -1696,6 +1770,26 @@ time left, so the bar shows the time taken.
   rely on may go with it.
 - Estimate the time left from the step count. The gateway's stack step alone
   can take most of a run.
+
+### The media VM under Debian's own kernel, in QEMU (2026-12-25)
+
+`tests/kernel.sh` boots the sandbox's box image in QEMU with Debian's kernel
+and AppArmor added, runs the media VM's host step and two of its units, and
+holds what a container gets of that kernel, again once Debian's apparmor is
+reinstalled and after a reboot ([sandbox.md](sandbox.md), What a box cannot
+show).
+
+**Why.** Every other test runs on its machine's kernel. A fault that needs
+AppArmor passed all of them, then held the media VM's stack at its first start
+(Root's containers under Podman's AppArmor profile alone, above). It is the
+media VM that boots, since it alone runs root's containers on a kernel with
+AppArmor on. The box image serves both tests, so one list of packages does.
+
+**Do not:**
+
+- Give the guest a network. Its units would then reach for what their fixture's
+  `.env` names.
+- Add a case that a box can show. A box shows it in seconds.
 
 ## Looks
 

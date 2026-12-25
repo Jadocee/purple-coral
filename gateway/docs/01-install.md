@@ -925,7 +925,8 @@ What stays, either way:
 The rest goes: every `gw-` container, `gw_` volume and `gw_` network, the
 `gateway-*` units and the logrotate file `schedule.sh` installed, the
 failure counters, the heartbeat's and the smoke test's state, the dumps a
-Postgres upgrade kept and the rendered configuration.
+Postgres upgrade kept and the rendered configuration. AppArmor's profile for
+crun comes back on, if the host step turned it off.
 
 With failover on, the standby answers the LAN from the stop until this Pi's
 AdGuard answers again with its rewrite. The standby sync pushes nothing
