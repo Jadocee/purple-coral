@@ -186,8 +186,9 @@ grep -qx "${want}" <<<"${found}" ||
 
 # Debian's components each maker's packages come from, added to the sources
 # that already carry main for the release, as docs/01-proxmox.md once had
-# them added by hand. Each file is kept first in BACKUPS. Prints the files
-# changed.
+# them added by hand. Debian's cloud image, which the VM runs, names the
+# archive through a mirror list that apt reads by mirror+file, one URI a
+# line. Each file is kept first in BACKUPS. Prints the files changed.
 add_components() {
   python3 -I - "${RELEASE}" "${BACKUPS}" "$@" <<'PY'
 import glob, os, re, shutil, sys, time
@@ -195,6 +196,19 @@ release, backups, want = sys.argv[1], sys.argv[2], sys.argv[3:]
 suites = {release, release + "-updates", release + "-security"}
 debian = re.compile(r"^https?://[^ ]*/debian(-security)?/?$")
 stamp = time.strftime("%Y%m%d%H%M%S")
+
+def is_debian(uri):
+    if debian.match(uri):
+        return True
+    m = re.match(r"^mirror\+file:(?://)?(/\S+)$", uri)
+    if not m:
+        return False
+    try:
+        with open(m.group(1)) as f:
+            listed = [line.split()[0] for line in f if line.strip() and not line.lstrip().startswith("#")]
+    except OSError:
+        return False
+    return bool(listed) and all(debian.match(u) for u in listed)
 
 def keep(path):
     os.makedirs(backups, mode=0o755, exist_ok=True)
@@ -209,7 +223,7 @@ for path in sorted(glob.glob("/etc/apt/sources.list.d/*.sources")):
         comps = fields.get("Components", "").split()
         if (fields.get("Enabled", "yes").lower() not in ("no", "false")
                 and "main" in comps and suites & set(fields.get("Suites", "").split())
-                and any(debian.match(u) for u in fields.get("URIs", "").split())):
+                and any(is_debian(u) for u in fields.get("URIs", "").split())):
             add = [c for c in want if c not in comps]
             if add:
                 stanza = re.sub(r"^(Components:[ \t]*.*?)[ \t]*$", lambda m: m.group(1) + " " + " ".join(add),
@@ -230,7 +244,7 @@ for path in ["/etc/apt/sources.list"] + sorted(glob.glob("/etc/apt/sources.list.
     changed = False
     for n, line in enumerate(lines):
         m = re.match(r"^(deb(?:-src)?\s+(?:\[[^]]*\]\s+)?(\S+)\s+(\S+))\s+(.*?)\s*$", line)
-        if not m or m.group(3) not in suites or not debian.match(m.group(2)):
+        if not m or m.group(3) not in suites or not is_debian(m.group(2)):
             continue
         comps = m.group(4).split()
         add = [c for c in want if c not in comps]
