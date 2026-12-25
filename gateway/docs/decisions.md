@@ -1765,7 +1765,7 @@ blocked topics follow `.env`).
 
 The standby sync is an enforcing sync, deliberately and in one direction. For
 the settings docs/07-standby.md §5 lists, the Pi's rewrites, rules, allowlists,
-clients and DNS settings replace the standby's every 15 minutes, and a rewrite
+clients and DNS settings replace the standby's within 15 minutes, and a rewrite
 or allowlist that exists only on the standby is deleted. The divergence guard
 keeps that from becoming a recurring mystery for what it compares: rewrites and
 their switch, custom rules, allowlists, the filtering switch and interval,
@@ -2358,6 +2358,15 @@ as freshly rebuilt and pushed. It then judges the tool's log, and reads both
 AdGuards back, section by section. `make validate` proves the log verdict
 against canned logs.
 
+It starts the tool only when there may be something to push. It first reads, of
+each side, all that the tool reads to decide what it writes. It pushes when
+either side is not as the last push that passed left it, when `.env`,
+`stacks/dns.yaml` or the script itself has changed since, with `FORCE=1`, and
+once a day whatever it finds. It compares the two and asks the standby for a
+name every 15 minutes all the same. A push costs each AdGuard over ten times the
+processor time of those reads, because the tool sends its password with each of
+its 26 requests and AdGuard hashes it afresh every time.
+
 The switches are set globally, as a literal `"false"`. Any `REPLICA1_FEATURES_*`
 variable, even an empty one, turns every feature back on for that replica, and
 an empty value means on. Every interpolation is `${VAR:-}`, because a `:?` in a
@@ -2374,7 +2383,10 @@ switches leave it, its blocklists, query log and statistics, as
 docs/07-standby.md §5 tables.
 
 **What a naive change would break.** Trusting the container's exit status gives
-a unit that succeeds while the standby drifts. A switch per replica, or
+a unit that succeeds while the standby drifts. Holding the push back while the
+compared sections alone are unchanged would never push a change to a client's
+own settings, safe browsing or the services' schedule, and would keep one made
+on the standby. A switch per replica, or
 `FEATURES_*: ${VAR:-}`, pushes the Pi's 2.3 million blocklist rules onto 512 MB.
 A pull would put the Pi's admin password on the Zero.
 

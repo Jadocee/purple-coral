@@ -3590,6 +3590,30 @@ judged every push by its own check.
 
 Not run: arm64, or the Pi.
 
+### The sync while nothing has changed (2026-12-25)
+
+Two AdGuard Home v1.0.3s, the second behind a certificate of its own, and
+adguardhome-sync v0.10.3 with `stacks/dns.yaml`'s settings, every request
+counted on its way:
+
+| A run of `standby-sync.sh` | Requests | Password checks | CPU of the two AdGuards |
+|---|---|---|---|
+| Before, with nothing changed: it pushed | 58 | 58 | 4.2 s |
+| Since, with nothing changed: it does not | 28 | 2 | 0.2 s |
+| Since, with a push | 82 | 30 | 2.3 s |
+
+- The tool read of each side the paths `standby-sync.sh` now reads, and the
+  settings of the query log and statistics of this Pi besides, which it never
+  sends.
+- A rule added on this Pi, and a client's own setting, safe browsing and private
+  reverse lookups changed on the standby each brought one push, after which the
+  two agreed.
+- After 80 lookups from two addresses and a refresh that found nothing new, an
+  AdGuard's answers were as before. A restart changed its start time and turned
+  three nulls into empty lists, which brings one push.
+- Not run: on the Pi or a Pi Zero 2 W, and in the tool's own container, whose
+  start a run with nothing to push is spared too.
+
 ### Unbound 1.26.3 (2026-12-22)
 
 On 2026-12-22 the tag was built again. Of its 41 files only `root.key` changed,

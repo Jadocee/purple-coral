@@ -12,7 +12,9 @@
 # wrong, refused while the standby carries changes the push would erase or
 # blocklists that changed since the last push, judged by the tool's own log,
 # and then checked by reading both AdGuards back section by section. Each of
-# those fails the unit, which is what OnFailure= reports.
+# those fails the unit, which is what OnFailure= reports. While neither side
+# has changed since a push that passed, it pushes once a day and compares the
+# two all the same.
 #
 # This Pi owns what is mirrored. The standby owns its blocklists, query log and
 # statistics. Edit the Pi, never the standby (docs/07-standby.md).
@@ -29,6 +31,7 @@ source "${ROOT}/scripts/lib.sh"
 
 STATE_DIR=/var/lib/gateway-standby-sync
 SNAPSHOT="${STATE_DIR}/last.json"
+PUSHED="${STATE_DIR}/pushed"
 HEALTH="${ROOT}/config/static/keepalived/dns-health.sh"
 
 ok()   { printf 'OK    %s\n' "$1"; }
@@ -38,8 +41,11 @@ die()  { printf 'FAIL  %s\n' "$1" >&2; exit 1; }
 # All API work and every comparison, in one place. Credentials reach it through
 # the environment load_env exported, never through argv.
 syncpy() {
-  python3 - "$@" <<'SYNCPY'
-import base64, json, os, ssl, sys, urllib.error, urllib.request
+  SCRIPTS="${ROOT}/scripts" python3 - "$@" <<'SYNCPY'
+import hashlib, json, os, ssl, sys
+
+sys.path.insert(0, os.environ["SCRIPTS"])
+from adguard import AdGuard, Unread
 
 SIDES = {
     "origin": ("SYNC_ORIGIN_URL", "ADGUARD_USER", "ADGUARD_PASSWORD", "this Pi"),
@@ -52,6 +58,13 @@ DNS_FIELDS = ("upstream_dns", "upstream_mode", "bootstrap_dns", "ratelimit",
               "cache_ttl_max", "cache_optimistic", "blocking_mode", "dnssec_enabled",
               "protection_enabled", "edns_cs_enabled")
 BAD_LEVELS = ("ERROR", "DPANIC", "PANIC", "FATAL")
+# All that adguardhome-sync reads of a side to decide what it writes, with the
+# features stacks/dns.yaml leaves on (v0.10.3 internal/sync/action-general.go).
+READS = ("/status", "/profile", "/parental/status", "/safesearch/status",
+         "/safebrowsing/status", "/dns_info", "/rewrite/settings", "/rewrite/list",
+         "/filtering/status", "/blocked_services/get", "/clients", "/access/list")
+# What changes in those answers while nobody changes a setting.
+PASSING = ("auto_clients", "last_updated", "rules_count")
 
 
 def check_log(path):
@@ -84,54 +97,52 @@ def check_log(path):
     return 0
 
 
+def settled(value):
+    if isinstance(value, dict):
+        return {k: settled(v) for k, v in value.items() if k not in PASSING}
+    return [settled(v) for v in value] if isinstance(value, list) else value
+
+
 def fetch(side):
     url_var, user_var, pw_var, label = SIDES[side]
-    base = os.environ[url_var].rstrip("/") + "/control"
-    auth = "Basic " + base64.b64encode(
-        ("%s:%s" % (os.environ[user_var], os.environ[pw_var])).encode()).decode()
-    handlers = [urllib.request.ProxyHandler({})]
-    if side == "replica":
-        if not base.startswith("https://"):
-            sys.exit("%s: %s is not https. Its password never travels in plain HTTP" % (label, base))
-        try:
-            pinned = ssl.create_default_context(cafile=os.environ["STANDBY_ADGUARD_CERT"])
-        except (OSError, ssl.SSLError) as exc:
-            sys.exit("%s: cannot load STANDBY_ADGUARD_CERT: %s" % (label, exc))
-        handlers.append(urllib.request.HTTPSHandler(context=pinned))
-    opener = urllib.request.build_opener(*handlers)
+    try:
+        agh = AdGuard(os.environ[url_var], os.environ["STANDBY_ADGUARD_CERT"] if side == "replica" else None)
+    except Unread as why:
+        sys.exit("%s: %s" % (label, why))
+    except (OSError, ssl.SSLError) as why:
+        sys.exit("%s: cannot load STANDBY_ADGUARD_CERT: %s" % (label, why))
+    code, said = agh.sign_in(os.environ[user_var], os.environ[pw_var])
+    if code != 200:
+        sys.exit("%s: signing in: %s" % (label, {
+            0: said.decode(errors="replace"),
+            302: "its setup wizard has not been run",
+            403: "HTTP 403, %s and %s are not its account" % (user_var, pw_var),
+            429: "HTTP 429, five logins from this Pi failed, so it refuses more for 15 minutes",
+        }.get(code, "HTTP %d" % code)))
+    got = {}
+    try:
+        for path in READS:
+            got[path] = agh.read(path, 15)
+    except Unread as why:
+        sys.exit("%s: GET %s: %s" % (label, path, why))
+    finally:
+        agh.sign_out()
 
-    def get(path):
-        req = urllib.request.Request(base + path)
-        req.add_header("Authorization", auth)
-        try:
-            with opener.open(req, timeout=15) as resp:
-                raw = resp.read()
-        except urllib.error.HTTPError as exc:
-            hint = ""
-            if exc.code in (401, 403):
-                hint = " - %s rejected %s/%s" % (label, user_var, pw_var)
-            sys.exit("%s: GET %s: HTTP %d%s" % (label, path, exc.code, hint))
-        except (urllib.error.URLError, OSError) as exc:
-            sys.exit("%s: GET %s: %s" % (label, path, getattr(exc, "reason", exc)))
-        try:
-            return json.loads(raw)
-        except ValueError:
-            sys.exit("%s: GET %s did not return JSON. Is its setup wizard done?" % (label, path))
-
-    status = get("/status") or {}
-    rewrites = get("/rewrite/list") or []
-    rewrite_settings = get("/rewrite/settings") or {}
-    filtering = get("/filtering/status") or {}
-    clients = (get("/clients") or {}).get("clients") or []
-    blocked = get("/blocked_services/get") or {}
-    access = get("/access/list") or {}
-    dns = get("/dns_info") or {}
+    status = got["/status"] or {}
+    rewrites = got["/rewrite/list"] or []
+    rewrite_settings = got["/rewrite/settings"] or {}
+    filtering = got["/filtering/status"] or {}
+    clients = (got["/clients"] or {}).get("clients") or []
+    blocked = got["/blocked_services/get"] or {}
+    access = got["/access/list"] or {}
+    dns = got["/dns_info"] or {}
 
     # Sorted wherever AdGuard's order carries no meaning, so a snapshot compares
     # equal to itself across runs. A rewrite with no enabled field predates
     # v0.107.68 and is enabled.
     snap = {
         "version": status.get("version"),
+        "whole": hashlib.sha256(json.dumps(settled(got), sort_keys=True).encode()).hexdigest(),
         "sections": {
             "rewrites": sorted([r.get("domain", ""), r.get("answer", ""),
                                 r.get("enabled", True) is not False] for r in rewrites),
@@ -292,6 +303,9 @@ def main(argv):
         with open(args[1], "w") as fh:
             json.dump(snap, fh, sort_keys=True)
         return 0
+    if cmd == "whole":
+        print(*(load(path)["whole"] for path in args))
+        return 0
     if cmd == "rewrite-guard":
         return rewrite_guard(args[0])
     if cmd == "diverged":
@@ -387,6 +401,33 @@ else
   note "no earlier push recorded at ${SNAPSHOT}: nothing on the standby to protect yet"
 fi
 
+# --- nothing to push -----------------------------------------------------------
+# verify PI STANDBY: two snapshots alike, and the standby answering. A mirror
+# that matches and no longer answers is still a failure: a push carries
+# upstream, rewrites and filtering switches.
+verify() {
+  syncpy compare "$1" "$2" || die "the standby does not match this Pi"
+  sh "${HEALTH}" adguard "${STANDBY_LAN_IP}" "${PROBE}" "${PI_LAN_IP}" ||
+    die "the standby does not answer ${PROBE} with ${PI_LAN_IP}"
+  ok "the standby answers ${PROBE} with ${PI_LAN_IP}"
+  sh "${HEALTH}" unbound "${STANDBY_LAN_IP}" ||
+    die "alive.gw-health through the standby does not answer 127.0.0.53"
+  ok "alive.gw-health through the standby answers 127.0.0.53"
+}
+
+# With both sides whole as the last clean push left them, the tool would read
+# each through and write nothing, at a password check for every request. A
+# record from before .env, the service or this script last changed does not
+# count, nor one a day old.
+now="$(syncpy whole "${WORK}/pi.json" "${WORK}/standby.json")"
+if [[ "${FORCE:-}" != 1 && "$(cat "${PUSHED}" 2>/dev/null)" == "${now}" &&
+      -n "$(find "${PUSHED}" -mmin -1440 -newer "${ROOT}/.env" -newer "${ROOT}/stacks/dns.yaml" -newer "$0")" ]]; then
+  ok "nothing has changed on either side since the push of $(date -r "${PUSHED}" '+%Y-%m-%d %H:%M'), so there is nothing to push"
+  verify "${WORK}/pi.json" "${WORK}/standby.json"
+  exit 0
+fi
+rm -f "${PUSHED}"
+
 # --- the push ------------------------------------------------------------------
 # A clean environment, like validate.sh's model: the credentials reach the
 # container from .env through the stacks' own interpolation, never from here.
@@ -421,14 +462,7 @@ fi
 # --- post-verify: read both back, whatever the tool said ------------------------
 syncpy snapshot origin "${WORK}/pi-after.json" || die "cannot read this Pi's AdGuard after the push"
 [[ ${read_back} -eq 1 ]] || die "cannot read the standby's AdGuard after the push"
-syncpy compare "${WORK}/pi-after.json" "${WORK}/standby-after.json" ||
-  die "the standby does not match this Pi after the push"
+verify "${WORK}/pi-after.json" "${WORK}/standby-after.json"
 
-# A mirror that matches and no longer answers is still a failure: the push
-# carries upstream, rewrites and filtering switches.
-sh "${HEALTH}" adguard "${STANDBY_LAN_IP}" "${PROBE}" "${PI_LAN_IP}" ||
-  die "after the push the standby does not answer ${PROBE} with ${PI_LAN_IP}"
-ok "the standby answers ${PROBE} with ${PI_LAN_IP}"
-sh "${HEALTH}" unbound "${STANDBY_LAN_IP}" ||
-  die "after the push alive.gw-health through the standby does not answer 127.0.0.53"
-ok "alive.gw-health through the standby answers 127.0.0.53"
+# This Pi as it was read before the push, so that an edit made since is pushed.
+syncpy whole "${WORK}/pi.json" "${WORK}/standby-after.json" >"${PUSHED}"

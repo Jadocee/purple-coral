@@ -235,7 +235,7 @@ and adguardhome-sync's feature switches in `stacks/dns.yaml` draw the line.
 | Persistent clients, blocked services, access lists | **Pi** | mirrored. The blocked services are what the Pi's `ADGUARD_BLOCK` gives, and its topics' lists are not mirrored, so the standby blocks a topic of a list by its services alone. A topic of names is Custom filtering rules, mirrored with the rest |
 | DNS server settings: upstream `172.28.1.53:53`, bootstrap, `ratelimit` 1000 and `ratelimit_subnet_len_ipv4` 32, cache size, `cache_ttl_min` 0, `cache_optimistic` and `use_private_ptr_resolvers` off, blocking mode, DNSSEC, protection | **Pi** | mirrored as one object whenever anything in it differs |
 | The global filtering switch and the list-update interval | **Pi** | mirrored with the rules. The standby's lean lists refresh at the Pi's interval |
-| Parental control, safe browsing, safe search | **Pi** | mirrored, but **not read back** by `standby-sync.sh`, so neither its guard nor its post-verify sees them |
+| Parental control, safe browsing, safe search | **Pi** | mirrored, but **not compared** by `standby-sync.sh`, so neither its guard nor its check after a push names a difference |
 | Blocklists | **standby** | its own `config/static/adguard/filters.tsv`, through its `adguard-setup.sh`. AdGuard's default filter is switched off there. Never pushed, but the sync records them and refuses while they differ from that record (§6) |
 | Query log (6 h) and statistics (24 h), and their ignore lists | **standby** | its `adguard-setup.sh`. The Pi's query log and statistics are the Pi's |
 | DHCP | nobody | off on both. Never mirrored |
@@ -346,13 +346,20 @@ trust that file alone. Each step can fail the unit:
      against the Pi's, and the freshly built exception does not cover them.
    - **`make standby-sync FORCE=1`** overrides this step alone, and records the
      blocklists as they are.
-3. **The run.** `../tools/stack.sh . run adguardhome-sync`, named
+3. **Whether to push.** Both sides have been read whole by now: every setting
+   the tool would read, over one session each. While both are as the last push
+   that passed left them, there is nothing for the tool to write, so the script
+   says when that push was and goes on to step 6. It pushes all the same once a
+   day, with `FORCE=1`, and after a change to `.env`, `stacks/dns.yaml` or the
+   script itself. `/var/lib/gateway-standby-sync/pushed` holds a digest of each
+   side, and its time is the push's.
+4. **The run.** `../tools/stack.sh . run adguardhome-sync`, named
    `gw-adguardhome-sync`, runs under `env -i`, so the credentials reach the
    container through the stacks' own interpolation of `.env`
    (`tools/quadlet.py`). The log fails the run on any line at `ERROR`, `DPANIC`,
    `PANIC` or `FATAL` and on any `Versions do not match`. It also fails when no
    `Sync done` appears at `INFO`.
-4. **Record.** The standby is read back straight after the run, before anything
+5. **Record.** The standby is read back straight after the run, before anything
    is judged. Its state, blocklists included, goes to `last.json` at mode 0600,
    written atomically. A push that wrote and then failed a later check is
    recorded as well. Otherwise the record would still describe the push before
@@ -360,11 +367,11 @@ trust that file alone. Each step can fail the unit:
    until `FORCE=1`. Before the run the guard accepted everything the standby
    held, or `FORCE=1` overrode it, so what it holds now is this push's doing. An
    edit made on the standby during those seconds is the exception, and the next
-   push overwrites it. When the read-back itself fails, the script says so, and
-   the record still describes the push before.
-5. **Post-verify.** Both AdGuards are read back and compared, whatever the tool
-   said: the AdGuard version, and every section the guard compares (§5) but the
-   blocklists, which each side owns. Then the standby must answer
+   push overwrites it, a day later at most. When the read-back itself fails, the
+   script says so, and the record still describes the push before.
+6. **Verify.** Both AdGuards, read back after a push, are compared, whatever the
+   tool said: the AdGuard version, and every section the guard compares (§5) but
+   the blocklists, which each side owns. Then the standby must answer
    `vrrp-probe.${DOMAIN}` and `alive.gw-health` through its own AdGuard.
 
 The unit sets `TimeoutStartSec=5min`, and `ExecStopPost` removes a run container

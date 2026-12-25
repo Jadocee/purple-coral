@@ -96,8 +96,8 @@ flowchart TB
   GW -->|"input: VRRP from ${STANDBY_LAN_IP} only,<br/>TTL 255, ahead of conntrack"| KA
   KA <-->|"VRRP, unicast: whichever outbids the other<br/>holds ${DNS_VIP}"| SBY
   AG -->|"upstream 172.28.1.53:53"| UB --> ROOT
-  AG -.->|"its rewrites, rules and clients, copied every<br/>15 minutes by gateway-standby-sync.timer"| SBY
-  TFK --> BACK(["local containers, Proxmox VMs and DMZ hosts,<br/>each route from a file"])
+  AG -.->|"its rewrites, rules and clients, copied within<br/>15 minutes by gateway-standby-sync.timer"| SBY
+  TFK --> BACK(["local containers via the docker provider,<br/>Proxmox VMs and DMZ hosts via the file provider"])
 ```
 
 Order is what the diagram's boxes cannot show: it decides what each table sees,

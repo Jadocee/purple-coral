@@ -185,7 +185,7 @@ resolver, `${DNS_VIP}`. keepalived holds it here while AdGuard, Unbound and the
 clock pass their probes, and a Pi Zero 2 W at `${STANDBY_LAN_IP}` takes it when
 they do not. The Zero runs a directory of its own, `standby/`, checked out
 alone: the same AdGuard and Unbound at the same pins, with lean blocklists of
-its own. This Pi pushes its rewrites, rules and clients there every 15 minutes,
+its own. This Pi pushes its rewrites, rules and clients there within 15 minutes,
 over HTTPS, trusting a certificate the Zero made for itself. The standby covers
 DNS and ad-blocking alone. Traefik, WireGuard, the DMZ, Authentik and Squid stop
 with this Pi, and the static consumers (DMZ hosts, VPN peers and Squid) stay on
