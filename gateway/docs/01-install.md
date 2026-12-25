@@ -651,6 +651,12 @@ both boxes, or an ntfy that has stopped. Silence looks like success. The
 heartbeat below turns that silence into an alert, raised outside the house, and
 it fails while ntfy does not answer.
 
+A phone reads ntfy through AdGuard, Traefik and the certificate. While
+`ALERT_URL` is the Pi's own ntfy, the Pi's alerts and Kuma's go to it past all
+three, so one about them is kept there and a phone shows it once they are
+mended. What a VM or the Proxmox host sends meanwhile is lost. The heartbeat
+tells you of AdGuard and Traefik from outside.
+
 ### Being told when the Pi goes quiet
 
 The Pi pings a check on [healthchecks.io](https://healthchecks.io) every five

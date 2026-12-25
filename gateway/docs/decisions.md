@@ -6721,15 +6721,17 @@ every monitors step and every smoke test at the login.
 The Pi runs ntfy, at `ntfy.${DOMAIN}` on `chain-internal`, and setup's ntfy
 step, which `make reload` repeats, points an empty `ALERT_URL` and
 `HOUSEHOLD_ALERT_URL` at it, `https://estate:<NTFY_PASSWORD>@ntfy.<domain>/`
-then `alerts` or `household`. Two accounts, `estate` to publish and `reader`
-to read, are provisioned at each start from bcrypt hashes ntfy makes of the
-passwords it is handed as files (`config/static/ntfy/start.sh`), and every
-other account and topic is refused. Uptime Kuma posts to it on `gw_edge` with
-a Basic header. Proxmox keeps the user part as a secret and sends the same
-header. iPhones are woken through `NTFY_UPSTREAM`, which is told a message's
-ID and a hash of its topic's URL alone. The router `ntfy-token` takes each
-request with `auth` or `authorization` in its query, for the same service and
-chain as `ntfy`, and writes no access log.
+then `alerts` or `household`. Two accounts, `estate` to publish and `reader` to
+read, are provisioned at each start from bcrypt hashes ntfy makes of the
+passwords it is handed as files (`config/static/ntfy/start.sh`), and every other
+account and topic is refused. Uptime Kuma posts to it on `gw_edge` with a Basic
+header, and so do `alert.sh` and `crowdsec-summary.sh` on the Pi, whose
+`alert_url_direct` (`scripts/alert-url.sh`) puts ntfy's address there in the
+URL's place. Proxmox keeps the user part as a secret and sends the same header.
+iPhones are woken through `NTFY_UPSTREAM`, which is told a message's ID and a
+hash of its topic's URL alone. The router `ntfy-token` takes each request with
+`auth` or `authorization` in its query, for the same service and chain as
+`ntfy`, and writes no access log.
 
 **Why.** Every alert went to ntfy.sh, a third party, and the household's rent
 notices left their amounts out for that reason. A failure's text names units,
@@ -6737,29 +6739,33 @@ hosts and the age of backups, and a notice names what is owed. On the Pi, each
 stays in the house, and the rent book can say what it knows
 (personal/docs/decisions.md). ntfy is one small Go binary the phones' apps
 already speak, and it needs no database server. Its own accounts work with apps
-that cannot pass Authentik's forward auth. The password rides in the URL's user
-part because every sender already takes a URL: curl and Proxmox turn it into a
-header, and only Kuma needs it moved into one. ntfy's web app signs in for a
-token, good for 72 hours from its last use, and puts it in the query of the
-WebSocket it opens for each topic, which a browser gives no header
-(`web/src/app/Connection.js` at v2.39.0). In the log, its archive and the
-off-box copy it would read every alert.
+that cannot pass Authentik's forward auth. By the URL's name the Pi's own alerts
+went through AdGuard's rewrite, Traefik and the wildcard certificate, so with
+any of them down `alert.sh` gave up after four tries and nothing sent the alert
+again. Straight to ntfy, it is stored for 72 hours, and a phone reads it once
+the way back is mended. The password rides in the URL's user part because every
+sender already takes a URL: curl and Proxmox turn it into a header, and only
+Kuma needs it moved into one. ntfy's web app signs in for a token, good for 72
+hours from its last use, and puts it in the query of the WebSocket it opens for
+each topic, which a browser gives no header (`web/src/app/Connection.js` at
+v2.39.0). In the log, its archive and the off-box copy it would read every
+alert.
 
-**What a naive change would break.** Folding `ntfy-token` into `ntfy`, or
-giving it an access log: the web app's token lands in the log, which keeps a
-query whole and which Vector ships. `make validate` sends both routers requests
-with and without a credential. A route on `chain-admin` locks the phones out,
-as their apps cannot pass Authentik. Hashes written into `.env` or the
-rendered `server.yml` make a password change a two-step edit that drifts, and
-put a credential in a file the config renderer and its readers share. Kuma
-posting to `ntfy.<domain>` fails: its containers resolve no name under
-`DOMAIN`, and through Traefik it would arrive from `gw_edge`, which
-`lan-only` refuses. The standby's `ALERT_URL` on the Pi is an alert that the
-Pi has stopped sent to the Pi, and the Pi refuses the standby on every route
-under `DOMAIN` besides, so the standby's `make validate` fails one under
-`DOMAIN`. Without the heartbeat's probe a stopped ntfy is silent, since every
-alert of it would go through it. Without `NTFY_UPSTREAM` an iPhone shows
-nothing until its app is opened.
+**What a naive change would break.** Folding `ntfy-token` into `ntfy`, or giving
+it an access log: the web app's token lands in the log, which keeps a query
+whole and which Vector ships. `make validate` sends both routers requests with
+and without a credential. A route on `chain-admin` locks the phones out, as
+their apps cannot pass Authentik. An alert of the Pi's sent by the URL's name is
+lost with whichever part of the way it reports. Hashes written into `.env` or
+the rendered `server.yml` make a password change a two-step edit that drifts,
+and put a credential in a file the config renderer and its readers share. Kuma
+posting to `ntfy.<domain>` fails: its containers resolve no name under `DOMAIN`,
+and through Traefik it would arrive from `gw_edge`, which `lan-only` refuses.
+The standby's `ALERT_URL` on the Pi is an alert that the Pi has stopped sent to
+the Pi, and the Pi refuses the standby on every route under `DOMAIN` besides, so
+the standby's `make validate` fails one under `DOMAIN`. Without the heartbeat's
+probe a stopped ntfy is silent, since every alert of it would go through it.
+Without `NTFY_UPSTREAM` an iPhone shows nothing until its app is opened.
 
 ## The admin dashboard
 

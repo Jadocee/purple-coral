@@ -1369,6 +1369,17 @@ which ntfy does not read, was logged as on any route. `validate.sh` failed by
 name the router with its access log on, its rule on `auth` alone and its monitor
 without it. Not run: a browser's web app itself.
 
+On 2026-12-25, the Pi's own alerts with Traefik, AdGuard and every resolver
+gone: the scripts on Debian trixie beside ntfy v2.39.0 alone on a network of its
+own, with the fixture's `ALERT_URL`. Sent to its name, `alert.sh` could not
+resolve it at any of four tries, exited 1 and left ntfy nothing. Sent as
+`scripts/alert-url.sh` has it, `alert.sh` exited 0 and `reader` read the message
+with its title, priority and tag, and so did `crowdsec-summary.sh` for a ban,
+with a stand-in for `podman`. No command line of curl's held the password.
+`heartbeat.sh` named ntfy once it was stopped and not before. `validate.sh`
+failed by name an address that is not ntfy's, planted in the script and in the
+stack. Not run: on a Pi.
+
 ### The email aliases' routing and sending (2026-12-23)
 
 `tools/email-aliases.py` against a stand-in for Cloudflare's API on a loopback

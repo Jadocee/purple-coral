@@ -1920,16 +1920,17 @@ provisions both accounts from the hashes, so no password is in the image, the
 rendered config, the container's environment or its log, and a changed one
 replaces the old at the next start.
 
-**Where the password travels.** In the URL's user part, which curl and
-Proxmox send as a Basic `Authorization` header. No sender puts it in `?auth=`,
-which ntfy's documentation offers: Traefik's access log keeps a request's query
-whole, and Vector ships it. ntfy's own web app has to, as a browser's WebSocket
-takes no header: it sends the token of its sign-in, good for 72 hours from its
-last use, there for each topic it follows. The router `ntfy-token` takes any
-request with a credential in its query and writes no access log. Uptime Kuma
-posts to ntfy's address on `gw_edge` with the same header as the senders, since
-its containers resolve no name under `DOMAIN`. Proxmox keeps the password as a
-secret only root reads.
+**Where the password travels.** In the URL's user part, which curl and Proxmox
+send as a Basic `Authorization` header. No sender puts it in `?auth=`, which
+ntfy's documentation offers: Traefik's access log keeps a request's query whole,
+and Vector ships it. ntfy's own web app has to, as a browser's WebSocket takes
+no header: it sends the token of its sign-in, good for 72 hours from its last
+use, there for each topic it follows. The router `ntfy-token` takes any request
+with a credential in its query and writes no access log. The Pi's own scripts
+(`scripts/alert-url.sh`) and Uptime Kuma post to ntfy's address on `gw_edge`
+with the same header, over that bridge alone: an alert that Traefik, AdGuard or
+the certificate failed has to pass none of them, and Kuma's containers resolve
+no name under `DOMAIN`. Proxmox keeps the password as a secret only root reads.
 
 **Access and hardening.** UID 2586, its own, with a group of its own for the
 secret files. A read-only root, every capability dropped, `no-new-privileges`
@@ -1947,14 +1948,16 @@ app is opened. Android's app holds its own connection to the Pi.
 **Not backed up.** `gw_ntfy`: its accounts are made again from `.env` at each
 start, and an empty volume loses only the last 72 hours of messages.
 
-**What it cannot see.** It runs on the Pi, so a Pi that is off is silence
-here too, and a stopped ntfy cannot say so through itself. Uptime Kuma watches
-its health, and while `ALERT_URL` is it the heartbeat fails when it does not
-answer, which healthchecks.io reports from outside
-([01-install.md](01-install.md#being-told-when-the-pi-goes-quiet)). The
-standby's `ALERT_URL` stays a service outside the house, which its
-`make validate` holds it to: the Pi answers every name under `DOMAIN`, and
-refuses the standby on all of them.
+**What it cannot see.** It runs on the Pi, so a Pi that is off is silence here
+too, and a stopped ntfy cannot say so through itself. Uptime Kuma watches its
+health, and while `ALERT_URL` is it the heartbeat fails when it does not answer,
+which healthchecks.io reports from outside
+([01-install.md](01-install.md#being-told-when-the-pi-goes-quiet)). A phone
+reaches it through AdGuard, Traefik and the certificate, so an alert about one
+of those waits here until it is mended, and what a VM or the Proxmox host sends
+meanwhile is lost. The standby's `ALERT_URL` stays a service outside the house,
+which its `make validate` holds it to: the Pi answers every name under `DOMAIN`,
+and refuses the standby on all of them.
 
 ## Homepage: the admin dashboard
 

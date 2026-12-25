@@ -40,6 +40,8 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "${ROOT}" || exit 1
 # shellcheck source=scripts/lib.sh
 source "${ROOT}/scripts/lib.sh"
+# shellcheck source=scripts/alert-url.sh
+source "${ROOT}/scripts/alert-url.sh"
 
 require_root
 load_env "${ROOT}/.env"
@@ -154,11 +156,11 @@ elif (( age > 300 )); then
 fi
 
 # While ALERT_URL is the Pi's own ntfy, every other alert goes through it,
-# Kuma's that it is down among them, so only this ping can say so. Asked at
-# its address on gw_edge, as Kuma asks it, so Traefik's answer above does not
-# stand in for it.
-if [[ "${ALERT_URL:-}" =~ ^https://([^/@]*@)?ntfy\.([^/:@]+)(:443)?/ && "${BASH_REMATCH[2]}" == "${DOMAIN}" ]]; then
-  health="$(curl -s --max-time 10 http://172.28.0.19:8080/v1/health 2>/dev/null)"
+# Kuma's that it is down among them, so only this ping can say so. Asked where
+# this Pi's alerts are posted, so Traefik's answer above does not stand in for
+# it.
+if alert_url_direct; then
+  health="$(curl -s --max-time 10 "http://${OWN_NTFY}/v1/health" 2>/dev/null)"
   [[ "${health}" =~ \"healthy\":true ]] || reasons+=("ntfy, where ALERT_URL sends every alert, does not answer its health check")
 fi
 

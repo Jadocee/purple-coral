@@ -371,6 +371,7 @@ matches the resolved address.
 │   ├── client-check.sh       run on a LAN client: is THIS device using AdGuard, and does the chain split hold
 │   ├── lan-inventory.sh      who is on the LAN, what it grants them and what is new
 │   ├── alert.sh              reports a failed unit to ALERT_URL, via systemd OnFailure=
+│   ├── alert-url.sh          ntfy's own address, which the Pi's alerts go straight to while ALERT_URL is that one
 │   ├── heartbeat.sh          tells HEARTBEAT_URL, off-site, every 5 minutes that this Pi is healthy, or why not
 │   ├── crowdsec-summary.sh   CrowdSec's last day and active decisions, every 2 minutes, for the dashboard's Security group
 │   ├── hardware-summary.sh   the Pi's temperature over the last day and its throttling, every 2 minutes, for the dashboard's Hardware group

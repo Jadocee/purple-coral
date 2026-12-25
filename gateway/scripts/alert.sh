@@ -19,6 +19,8 @@ set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 # shellcheck source=scripts/lib.sh
 source "${ROOT}/scripts/lib.sh"
+# shellcheck source=scripts/alert-url.sh
+source "${ROOT}/scripts/alert-url.sh"
 load_env "${ROOT}/.env"
 
 UNIT="${1:?usage: alert.sh <failed-unit-name>}"
@@ -29,6 +31,7 @@ if [[ -z "${ALERT_URL:-}" ]]; then
   echo "ALERT_URL is unset, so nobody was told that ${UNIT} failed." >&2
   exit 1
 fi
+alert_url_direct || true
 
 # systemd sets these on an OnFailure= handler, but only when a main process
 # actually ran: a start-limit or condition failure leaves them absent, so they

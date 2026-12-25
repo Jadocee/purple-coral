@@ -8855,7 +8855,12 @@ if [[ -z "${HEARTBEAT_URL:-}" && -n "${HEALTHCHECKS_API_KEY:-}" ]]; then
   (( hc_key_ok == 0 )) ||
     note "HEARTBEAT_URL unset: setup's heartbeat step makes the check from HEALTHCHECKS_API_KEY, and stores it"
 elif [[ -z "${HEARTBEAT_URL:-}" ]]; then
-  note "HEARTBEAT_URL unset: a Pi that is off, a WAN outage and a wedged Uptime Kuma tell nobody (docs/01-install.md)"
+  quiet="a Pi that is off, a WAN outage and a wedged Uptime Kuma tell nobody"
+  # shellcheck source=scripts/alert-url.sh
+  if (source scripts/alert-url.sh && alert_url_direct); then
+    quiet="a Pi that is off, a WAN outage, a wedged Uptime Kuma and a stopped ntfy tell nobody, and a phone reads of a stopped Traefik or AdGuard only once it is back"
+  fi
+  note "HEARTBEAT_URL unset: ${quiet} (docs/01-install.md)"
 elif [[ "${HEARTBEAT_URL}" != https://* ]]; then
   bad "HEARTBEAT_URL is not https: the check's UUID would cross the internet in clear, and"
   printf '      anyone on the path could report this Pi healthy with it\n'
@@ -9668,6 +9673,13 @@ for svc, s in sorted(services.items()):
             if host not in (lines.get(svc) or {}):
                 problems.append("%s's %s dials %s by name, and its extra_hosts give it no address for it"
                                 % (svc, key, host))
+# The Pi's own scripts dial ntfy by its address, as the host has no hosts line.
+own = re.search(r"^OWN_NTFY=(\S+)$", pathlib.Path("scripts/alert-url.sh").read_text(), re.M)
+routed = re.search(r"http://ntfy:(\d+)", (rendered / "traefik/dynamic/gateway.yaml").read_text())
+if not own or not routed or own.group(1) != "%s:%s" % (fixed("ntfy", "edge"), routed.group(1)):
+    problems.append("scripts/alert-url.sh's OWN_NTFY is %s, not ntfy's address on gw_edge and the port its route asks "
+                    "(%s:%s): the Pi's own alerts would reach nobody"
+                    % (own.group(1) if own else "unset", fixed("ntfy", "edge"), routed.group(1) if routed else "none"))
 if not declared:
     problems.append("could not read host-prep.sh's NETWORKS, so the fixed addresses were not held to them")
 print("\n".join(problems) if problems else "CLEAN")
@@ -11387,7 +11399,7 @@ fi
 # ---------------------------------------------------------------------------
 # Deliberately not setup steps: sourced libraries, things other scripts call,
 # work the schedule timers run, and operator tools.
-outside=(lib.sh pg-lib.sh trusted-admin.sh render.sh setup.sh gateway-ctl.sh backup.sh backup-push.sh restore.sh cache-report.sh check-tags.sh alert.sh heartbeat.sh client-check.sh lan-inventory.sh failover-ctl.sh standby-sync.sh invite.sh authentik-password.sh wg-easy-totp.sh geo-allow.sh crowdsec-summary.sh hardware-summary.sh updates-summary.sh renovate-key.sh personal-profile.sh log-prune.sh proxmox-host.sh proxmox-ssh.sh proxmox-vm.sh ssh-hold.sh wan.sh smoke.sh wake.sh weekly-reboot.sh recursion.sh)
+outside=(lib.sh pg-lib.sh trusted-admin.sh alert-url.sh render.sh setup.sh gateway-ctl.sh backup.sh backup-push.sh restore.sh cache-report.sh check-tags.sh alert.sh heartbeat.sh client-check.sh lan-inventory.sh failover-ctl.sh standby-sync.sh invite.sh authentik-password.sh wg-easy-totp.sh geo-allow.sh crowdsec-summary.sh hardware-summary.sh updates-summary.sh renovate-key.sh personal-profile.sh log-prune.sh proxmox-host.sh proxmox-ssh.sh proxmox-vm.sh ssh-hold.sh wan.sh smoke.sh wake.sh weekly-reboot.sh recursion.sh)
 uncovered=""
 for script in scripts/*.sh; do
   base="$(basename "${script}")"
