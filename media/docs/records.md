@@ -2138,6 +2138,31 @@ download, a torrent whose excluded file qBittorrent skipped, a subtitle
 Bazarr fetched and Profilarr's daily sync firing on its own (docs/gaps.md,
 item 49).
 
+### Profilarr's worker (2026-12-25)
+
+Profilarr v1.1.5 at its pin, with the stack's four capabilities, no network
+and Dictionarry's `stable` branch as its database, asked from inside its
+container.
+
+- With the image's own sync worker, one connection that sent nothing made
+  `GET /`, `HEAD /` and `GET /api/auth/setup` each time out after 8 seconds
+  and the stack's health check fail. All of them passed once it had closed.
+- With the stack's `GUNICORN_CMD_ARGS` and 20 such connections held open,
+  each was answered within 0.02 seconds, with `Connection: close`, and the
+  health check passed.
+- 564 requests were sent one at a time, then by eight clients of which one
+  wrote, then by four that wrote. The sync worker and the one thread
+  answered them all. Four threads failed 2 of the 423 beside one writer and
+  8 of the 72 from four, with "Job identifier (1) conflicts with an existing
+  job" and with a custom format read or saved while another request rewrote
+  it. The scheduler then held 45 of the 46 tasks.
+- Nine files were reverted by nine requests at once, as the interface sends
+  them. The sync worker took 55 seconds over them. The one thread had
+  answered eight when the test's 60 seconds ran out, and failed none. Four
+  threads failed two, refused by git's index lock.
+
+Not run: on the VM, through Traefik or from a browser.
+
 ### The seeding check (2026-10-22)
 
 Against qBittorrent 5.2.3 to 5.3.0 and autobrr v1.87.0 to v1.89.0, built

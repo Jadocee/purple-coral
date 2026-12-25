@@ -84,7 +84,7 @@ apps:
   bazarr:      {profile: subtitles, name: Bazarr, href: "https://bazarr.${DOMAIN}", ping: "http://bazarr:6767/", icon: "/icons/dashboard-icons/svg/bazarr.svg"}
   bookshelf:   {profile: books, name: Bookshelf, href: "https://bookshelf.${DOMAIN}", ping: "http://bookshelf:8787/ping", icon: "/icons/dashboard-icons/png/readarr.png"}
   autobrr:     {profile: autobrr, name: autobrr, href: "https://autobrr.${DOMAIN}", ping: "http://autobrr:7474/api/healthz/liveness", icon: "/icons/dashboard-icons/svg/autobrr.svg"}
-  profilarr:   {profile: profilarr, name: Profilarr, href: "https://profilarr.${DOMAIN}", icon: "/icons/dashboard-icons/svg/profilarr.svg"}
+  profilarr:   {profile: profilarr, name: Profilarr, href: "https://profilarr.${DOMAIN}", ping: "http://profilarr:6868/", icon: "/icons/dashboard-icons/svg/profilarr.svg"}
   tdarr:       {profile: tdarr, name: Tdarr, href: "https://tdarr.${DOMAIN}", icon: "/icons/dashboard-icons/png/tdarr.png"}
   dispatcharr: {profile: iptv, name: Dispatcharr, href: "https://iptv.${DOMAIN}", icon: "/icons/dashboard-icons/svg/dispatcharr.svg"}
   jellystat:   {profile: stats, name: Jellystat, href: "https://stats.${DOMAIN}", icon: "/icons/dashboard-icons/svg/jellystat.svg"}

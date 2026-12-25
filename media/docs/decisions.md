@@ -3539,6 +3539,38 @@ default: V1 reads nothing from V2's layout. Pulling the database from the
 converge: a change upstream would reach the \*arrs unread. Giving Seerr a
 curated profile with the `profilarr` profile off: no \*arr would hold it.
 
+### Profilarr answers one request at a time, and no idle connection holds it (2026-12-25)
+
+`GUNICORN_CMD_ARGS` in `stacks/automation.yaml` gives Profilarr's gunicorn a
+`gthread` worker of one thread, where the image runs a sync worker, and has
+it close each connection once answered, as the sync worker does. Its health
+check asks the page the Pi's monitor and Homarr's status dot ask.
+
+**Why.** The sync worker takes a connection and waits for its request, so
+one that sent nothing kept every other request waiting until it closed, the
+Pi's monitor's among them. `gthread` watches a connection apart from its
+thread until something arrives on it.
+
+It has one thread because Profilarr's code expects one request at a time.
+Saving an \*arr empties its scheduler and fills it again under no lock, a
+custom format is rewritten in place where another request may be reading it,
+and the interface reverts several files by a request each, all sent at once,
+which meet at git's index. With four threads each of these failed, and an
+\*arr's daily sync went missing from the scheduler (docs/records.md,
+Profilarr's worker). A second worker would run each scheduled sync again, as
+every worker starts a scheduler of its own.
+
+A long request still holds the others, as it did. The health check fails at
+its third failure in a row, two minutes apart, and the Pi's monitor at its
+third, a minute apart, so neither reports a request of a minute or two. One
+that never ended would hold Profilarr until its unit restarted, since the
+image's `--timeout 600` ends a sync worker held that long and not a thread.
+
+**What a naive change would break.** More threads or workers, as above. A
+keep-alive: gunicorn closes a kept connection after that many seconds, which
+Traefik may be sending a request on. A check through curl, which the image
+lacks.
+
 ### Jellyfin connected to Sonarr, Radarr and Lidarr, and Seerr to Radarr and Sonarr, by the converge, once each one's own first run is done (2026-11-30)
 
 Each \*arr's Emby / Jellyfin connection, `MediaBrowser`, at `jellyfin:8096`

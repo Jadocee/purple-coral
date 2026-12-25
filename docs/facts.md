@@ -43,7 +43,7 @@ so it is never stale.
 | media | dozzle-agent | `docker.io/amir20/dozzle` | `v11.6.6` | `sha256:c3760318c983` | logs | media/stacks/logs.yaml:22 |
 | media | dozzle-socket-proxy | `ghcr.io/tecnativa/docker-socket-proxy` | `v0.5.0` | `sha256:1f5038b54f06` | logs | media/stacks/logs.yaml:98 |
 | media | gluetun | `ghcr.io/qdm12/gluetun` | `v3.41.3` | `sha256:fa19cc76b2af` | always | media/stacks/vpn.yaml:65 |
-| media | janitorr | `ghcr.io/schaka/janitorr` | `v1.8.0` | `sha256:96d4d3631509` | janitorr | media/stacks/automation.yaml:369 |
+| media | janitorr | `ghcr.io/schaka/janitorr` | `v1.8.0` | `sha256:96d4d3631509` | janitorr | media/stacks/automation.yaml:384 |
 | media | jellyfin | `ghcr.io/linuxserver/jellyfin` | `version-12.4ubu2604` | `sha256:fde80fd0b765` | always | media/stacks/library.yaml:10 |
 | media | jellystat | `ghcr.io/cyfershepard/jellystat` | `1.1.12` | `sha256:e61c759ec706` | stats | media/stacks/stats.yaml:10 |
 | media | jellystat-db | `docker.io/library/postgres` | `19.0-alpine` | `sha256:6b82e2d3451f` | stats | media/stacks/stats.yaml:70 |
@@ -52,7 +52,7 @@ so it is never stale.
 | media | profilarr | `docker.io/santiagosayshey/profilarr` | `v1.1.5` | `sha256:8033e9c6d699` | profilarr | media/stacks/automation.yaml:206 |
 | media | prowlarr | `ghcr.io/linuxserver/prowlarr` | `3.2.1` | `sha256:e89b1e7cabe9` | always | media/stacks/vpn.yaml:305 |
 | media | qbittorrent | `ghcr.io/linuxserver/qbittorrent` | `5.3.1` | `sha256:af8cc154ff90` | always | media/stacks/vpn.yaml:216 |
-| media | qui | `ghcr.io/autobrr/qui` | `v1.40.0` | `sha256:5f84882afaa8` | qui | media/stacks/automation.yaml:243 |
+| media | qui | `ghcr.io/autobrr/qui` | `v1.40.0` | `sha256:5f84882afaa8` | qui | media/stacks/automation.yaml:258 |
 | media | radarr | `ghcr.io/linuxserver/radarr` | `7.1.2` | `sha256:70ac2568d013` | always | media/stacks/vpn.yaml:384 |
 | media | sabnzbd | `ghcr.io/linuxserver/sabnzbd` | `5.2.0` | `sha256:361b58afad0c` | usenet | media/stacks/vpn.yaml:236 |
 | media | seerr | `ghcr.io/seerr-team/seerr` | `v3.5.2` | `sha256:aadee014b40e` | requests | media/stacks/requests.yaml:12 |

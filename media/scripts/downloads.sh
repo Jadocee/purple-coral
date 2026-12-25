@@ -1417,20 +1417,13 @@ for name, spec in (decl.get("arrs") or {}).items():
 # it after that: a newer profile is the household's to take in its UI.
 def profilarr_quality(quality):
     opener = profilarr_session()
-    # No healthcheck holds the stack step for it, so a first start is given
-    # a minute to answer.
-    for attempt in range(30):
-        try:
-            profilarr(opener, "/auth/setup")
-            unclaimed = True
-            break
-        except Refused as error:
-            if error.code == 400:
-                unclaimed = False
-                break
-            if error.code is not None or attempt == 29:
-                raise
-            time.sleep(2)
+    try:
+        profilarr(opener, "/auth/setup")
+        unclaimed = True
+    except Refused as error:
+        if error.code != 400:
+            raise
+        unclaimed = False
     if unclaimed:
         if check:
             say("FAIL", "Profilarr has no login, so whoever opens it first makes one: make downloads")

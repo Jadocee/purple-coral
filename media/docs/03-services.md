@@ -525,7 +525,10 @@ YTS's, YIFY's and a release naming no group at -999999, so the Internet
 Archive's are refused under them: Radarr's own Any takes those. Nothing
 pulls the database after the clone, so a newer one is the household's to
 take, in Profilarr's UI. With a login of its own, not `ARR_USER`'s,
-Profilarr is left as it is, and `make downloads` says so.
+Profilarr is left as it is, and `make downloads` says so. It answers one
+request at a time, so its pages wait while a sync or a revert runs
+(docs/decisions.md, Profilarr answers one request at a time, and no idle
+connection holds it).
 
 **Tdarr** runs with its own authentication on (`auth`). Its internal node
 presents `TDARR_API_KEY`, which the server is seeded with, or the server

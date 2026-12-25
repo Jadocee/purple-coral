@@ -223,8 +223,23 @@ services:
       PGID: ${PGID}
       UMASK: ${UMASK:?UMASK must be set in .env}
       TZ: ${TZ}
+      # Read by gunicorn, which the image runs with one sync worker. That
+      # one waits on a connection that sends nothing until it closes, with
+      # every request behind it. gthread keeps an idle one apart, and its
+      # one thread still takes requests one at a time, which Profilarr's
+      # code needs (docs/decisions.md, Profilarr answers one request at a
+      # time).
+      GUNICORN_CMD_ARGS: --worker-class gthread --threads 1 --keep-alive 0
     volumes:
       - ${CONFIG_ROOT}/profilarr:/config
+    healthcheck:
+      # The image has no curl, and gunicorn listens on IPv4 alone.
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://127.0.0.1:6868/"]
+      interval: 120s
+      start_interval: 5s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
     ports:
       - ${VM_MEDIA_HOST:?VM_MEDIA_HOST must be set in .env}:6868:6868
     # Its profile database is a git repository it pulls from GitHub.
