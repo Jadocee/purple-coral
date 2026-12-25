@@ -113,9 +113,9 @@ volumes and AdGuard's own settings, which the Pi's sync pushes again. So all of
 it goes. What the checkout cannot make again, or makes again only at a cost,
 stays. That is `.env`, the keys beside the stack's environment, the images and
 the packages. It also keeps the certificate in `tls/`, which the Pi's sync
-trusts, the firewall, which keeps SSH reachable, and keepalived, which bids at
-its floor until its probes answer again. A run stopped part way is recorded, and
-the next goes on from there.
+trusts, with its key, the firewall, which keeps SSH reachable, and keepalived,
+which bids at its floor until its probes answer again. A run stopped part way is
+recorded, and the next goes on from there.
 
 **Do not** remove the images or the firewall. Pulling the images again is slow,
 and SSH could go with the firewall. Nor keep the stack's units or the schedule:
@@ -303,7 +303,10 @@ HTTPS on 3443, with an ECDSA P-256 key and a two-year certificate whose only
 subject alternative name is `IP:STANDBY_LAN_IP`, `CA:FALSE` and `serverAuth`. No
 forced redirect and no `server_name`, and no DNS-over-TLS, QUIC or DNSCrypt. The
 key exists only in AdGuard's configuration, in `sb_adguard_conf` at 0600. Only
-the certificate is written out, to `tls/adguard.crt`, for the Pi to pin.
+the certificate is written out, to `tls/adguard.crt`, for the Pi to pin. A purge
+removes that volume, so it first copies the key to `tls/adguard.key`, at 0600
+and the checkout owner's, as `.env` is. The next `adguard` step hands the new
+AdGuard the same pair and removes the copy, and the Pi's sync goes on.
 
 **Why.**
 
@@ -318,9 +321,10 @@ the certificate is written out, to `tls/adguard.crt`, for the Pi to pin.
   call bound the old port, 443, on 2 of 26 fresh installs while reporting 3443,
   since AdGuard writes the new port only after its restart has begun (`web.go`
   and `config.go`). The staged pair bound 3443 on 26 of 26.
-- A run makes a new pair when there is none or the certificate names anything
-  else. It also makes one in the certificate's last 30 days, and with `RENEW=1`.
-  Otherwise it puts drifted settings back with the same certificate.
+- A run makes a new pair when there is none, here or in `tls/`, or the
+  certificate names anything else. It also makes one in the certificate's last
+  30 days, and with `RENEW=1`. Otherwise it puts drifted settings back with the
+  same certificate.
 - Pinned, it is accepted by Python 3.11, by Python 3.13 with
   `VERIFY_X509_STRICT` and by Go 1.27. Another certificate for the same address
   is refused by all three.

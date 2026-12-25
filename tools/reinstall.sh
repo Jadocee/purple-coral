@@ -20,8 +20,8 @@
 # makes again at a cost: .env, BACKUP_DEST, the media VM's DATA_ROOT, the
 # keys under /etc/selfhost-<dir> beside the stack's environment, such as the
 # VPN's and Dozzle's pairing, the standby's certificate, which the Pi's sync
-# trusts, and its keepalived, the packages, the firewall and the service account
-# with its images.
+# trusts, with its key, the standby's keepalived, the packages, the firewall and
+# the service account with its images.
 #
 # reinstall takes a backup and drills it before it stops anything, on the
 # hosts that keep backups, so that what it removes can come back. It refuses
@@ -119,6 +119,14 @@ root_stop() {
     pm rm -f -v "${ids[@]}" >/dev/null
   fi
   note "$(count "${#ids[@]}" container) stopped and removed"
+}
+
+# The key of the standby's certificate, which AdGuard alone holds.
+root_key() {
+  local conf
+  conf="$(pm volume inspect "${VPREFIX}adguard_conf" --format '{{.Mountpoint}}' 2>/dev/null)/AdGuardHome.yaml" || return 0
+  [[ ! -f "${conf}" ]] ||
+    python3 -I -c 'import sys, yaml; print((yaml.safe_load(open(sys.argv[1])).get("tls") or {}).get("private_key") or "")' "${conf}"
 }
 
 root_remove() {
@@ -221,6 +229,7 @@ if [[ "${ACTION}" == --root ]]; then
   case "${1:-}" in
     check) root_check ;;
     stop) root_stop ;;
+    key) root_key ;;
     remove) root_remove ;;
     leftovers) root_leftovers ;;
     record) install -d -m 0700 "${STATE_FILE%/*}" && printf '%s\n' "$2" > "${STATE_FILE}" ;;
@@ -293,17 +302,28 @@ listed() { fold -s -w 64 <<<"$1" | sed '1!s/^/            /'; }
 removed_data=""
 [[ -z "${CONFIG}" ]] || removed_data="${CONFIG} with every app's data, "
 kept_extra=""
-[[ "${DIR}" != standby ]] || kept_extra=", the certificate in tls/ that the Pi's sync trusts, keepalived"
+[[ "${DIR}" != standby ]] || kept_extra=", the certificate in tls/ that the Pi's sync trusts, with its key, keepalived"
 images="the images"
 [[ "$(source "${ROOT}/scripts/lib.sh" >/dev/null 2>&1; printf '%s' "${STACK_ROOTLESS:-0}")" != 1 ]] ||
   images="the service account with its images"
 REMOVED="$(listed "${removed_data}every ${CPREFIX} container and ${VPREFIX} volume and network, the stack's units, environment files and target, the schedule's units, the failure counters and state")"
 KEPT="$(listed ".env${DEST:+, the backups in ${DEST}}${DATA:+, the media in ${DATA}}, the keys in /etc/selfhost-${DIR} beside the stack's environment${kept_extra}, the packages, the firewall and ${images}")"
 
+# The standby's certificate stays, and is nothing without its key, which goes
+# with AdGuard's volume. Its adguard-setup.sh hands the next AdGuard the pair,
+# and takes the key from here.
+keep_key() {
+  local key
+  [[ -f "${ROOT}/tls/adguard.crt" ]] || return 0
+  key="$(phase key)" || return 0
+  [[ -z "${key}" ]] || (umask 077 && printf '%s\n' "${key}" >"${ROOT}/tls/adguard.key")
+}
+
 do_stop_and_remove() {
   say "Stopping ${DIR}"
   phase stop
   say "Removing what its install made"
+  [[ "${DIR}" != standby ]] || keep_key
   phase remove
   phase leftovers || refuse "" "Not everything was removed (above)."
 }

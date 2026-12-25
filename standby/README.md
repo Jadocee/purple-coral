@@ -239,11 +239,11 @@ the gateway's own does for the main Pi (`../tools/reinstall.sh`).
    The firewall stayed, so its step asks nothing unless something differs.
 
 It keeps `.env`, the keys in `/etc/selfhost-standby` beside the stack's
-environment, the certificate in `tls/`, which the Pi's sync trusts, keepalived,
-the firewall, the images and the packages. A run that stops part way is
-recorded, and the next goes on from where it stopped. `make purge` stops and
-removes alone. `YES=1` asks nothing, for either. Both refuse while this host
-holds `DNS_VIP`, which `FORCE=1` overrides.
+environment, the certificate in `tls/`, which the Pi's sync trusts, with its
+key, keepalived, the firewall, the images and the packages. A run that stops
+part way is recorded, and the next goes on from where it stopped. `make purge`
+stops and removes alone. `YES=1` asks nothing, for either. Both refuse while
+this host holds `DNS_VIP`, which `FORCE=1` overrides.
 
 ## Then, on the gateway
 
@@ -374,7 +374,7 @@ them: a rebuild without `HEARTBEAT_URL` leaves its check paging. A new
 
 The certificate is valid for two years. `make smoke` fails here, and on the Pi,
 from 30 days before it expires. `make adguard` then makes a new one, and
-`make adguard RENEW=1` makes one at any time. A rebuild makes one too. Each new
-certificate stops the gateway's sync until the Pi holds it, so copy
-`tls/adguard.crt` across straight away (the gateway's docs/07-standby.md §9.6).
-Nothing falls back to plain HTTP.
+`make adguard RENEW=1` makes one at any time. A rebuild on a new card makes one
+too, and `make reinstall` keeps the one it has. Each new certificate stops the
+gateway's sync until the Pi holds it, so copy `tls/adguard.crt` across straight
+away (the gateway's docs/07-standby.md §9.6). Nothing falls back to plain HTTP.

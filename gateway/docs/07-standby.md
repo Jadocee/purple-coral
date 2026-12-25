@@ -866,8 +866,8 @@ runs, and that read says `CERTIFICATE_VERIFY_FAILED` with
 failure alerts through the unit, and nothing falls back to plain HTTP.
 `make validate` passes a replaced certificate that is still valid and names
 `${STANDBY_LAN_IP}`. Only its fingerprint, against the standby's, tells them
-apart. A standby rebuilt from nothing makes a new certificate too, and so does a
-changed `${STANDBY_LAN_IP}`.
+apart. A standby rebuilt on a new card makes a new certificate too, and so does
+a changed `${STANDBY_LAN_IP}`. `make reinstall` there keeps the one it has.
 
 An expired certificate is only a note in `make validate`, never a failure. So it
 never holds up `make up`, `make restart` or `make update` here, before a renewal

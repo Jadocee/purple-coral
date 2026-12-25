@@ -25,8 +25,10 @@
 # It also owns the certificate the sync pins. The sync reaches this AdGuard over
 # HTTPS on STANDBY_LAN_IP:3443, with a self-signed certificate made here for that
 # address alone. Only its public half, tls/adguard.crt, goes to the gateway, and
-# its key exists only inside AdGuard. A run makes a new one when there is none,
-# when it names another address, within 30 days of its expiry, or with RENEW=1.
+# its key exists only inside AdGuard. A purge leaves it beside the certificate,
+# for the next install's AdGuard to have the same pair (../tools/reinstall.sh). A
+# run makes a new one when there is none, when it names another address, within
+# 30 days of its expiry, or with RENEW=1.
 #
 #   ./scripts/adguard-setup.sh           idempotent
 #   RENEW=1 ./scripts/adguard-setup.sh   also replace the certificate
@@ -95,6 +97,7 @@ OWNED = {"querylog": {"enabled": True, "anonymize_client_ip": False, "interval":
 # DNSCrypt port set there by hand is the smoke test's to report.
 standby = os.environ["STANDBY_LAN_IP"]
 CERT = os.environ["CERT"]
+KEPT_KEY = os.path.join(os.path.dirname(CERT), "adguard.key")
 TLS = {"enabled": True, "server_name": "", "force_https": False, "port_https": 3443,
        "port_dns_over_tls": 0, "port_dns_over_quic": 0, "port_dnscrypt": 0,
        "dnscrypt_config_file": "", "certificate_path": "", "private_key_path": "",
@@ -406,9 +409,9 @@ ok("blocklists: %d added, %d already present, %d rules enabled now "
 
 # --- the certificate the gateway's sync pins -----------------------------------------
 # Made here, handed to AdGuard through this host's own API, and kept nowhere
-# else: the key never leaves this host, and only the certificate does, as
-# tls/adguard.crt. Never the gateway's wildcard key: this host is not trusted
-# with it.
+# else but in tls/ from a purge to the next install: the key never leaves this
+# host, and only the certificate does, as tls/adguard.crt. Never the gateway's
+# wildcard key: this host is not trusted with it.
 def openssl(*args, data=None):
     try:
         return subprocess.run(("openssl",) + args, input=data, capture_output=True, timeout=60)
@@ -454,6 +457,18 @@ def new_pair():
         shutil.rmtree(work, ignore_errors=True)
 
 
+def kept_pair():
+    """The pair a purge left in tls/, or None unless both are there and still fit."""
+    try:
+        with open(CERT) as crt, open(KEPT_KEY) as key:
+            cert_pem, key_pem = crt.read(), key.read()
+    except OSError:
+        return None
+    of_cert = openssl("x509", "-noout", "-pubkey", data=cert_pem.encode()).stdout
+    of_key = openssl("pkey", "-pubout", data=key_pem.encode()).stdout
+    return (cert_pem, key_pem) if of_key and of_key == of_cert and not unfit(cert_pem) else None
+
+
 def b64(text):
     return base64.b64encode(text.encode()).decode()
 
@@ -467,8 +482,12 @@ if os.environ.get("RENEW") == "1":
     replace.append("RENEW=1")
 drift = sorted(k for k, v in TLS.items() if (tls.get(k) or type(v)()) != v)
 if replace:
-    note("making a new certificate for %s: %s" % (standby, "; ".join(dict.fromkeys(replace))))
-    cert_pem, key_pem = new_pair()
+    pair = kept_pair() if not served and os.environ.get("RENEW") != "1" else None
+    if pair:
+        note("this AdGuard has no certificate yet, and takes the pair a purge left in tls/")
+    else:
+        note("making a new certificate for %s: %s" % (standby, "; ".join(dict.fromkeys(replace))))
+    cert_pem, key_pem = pair or new_pair()
     body = dict(TLS, certificate_chain=b64(cert_pem), private_key=b64(key_pem), private_key_saved=False)
 elif drift:
     note("AdGuard's TLS settings differ in %s. Putting them back with the same certificate" % ", ".join(drift))
@@ -510,6 +529,8 @@ if body:
 # may find nothing listening. An empty cadata would load the system's roots.
 if "BEGIN CERTIFICATE" not in served:
     die("AdGuard holds no certificate after configuring one")
+if os.path.exists(KEPT_KEY):
+    os.unlink(KEPT_KEY)
 https_url = "https://%s:%d/control/status" % (standby, TLS["port_https"])
 tls_opener = urllib.request.build_opener(
     urllib.request.ProxyHandler({}), NoRedirect,

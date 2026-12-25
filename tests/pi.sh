@@ -12,7 +12,8 @@
 #
 #   sudo tests/pi.sh [gateway|standby]
 #                         needs root's Podman and the image tests/sandbox.sh
-#                         build makes, and no network
+#                         build makes, and no network. The standby's stack
+#                         runs where root's Podman holds its two images
 set -uo pipefail
 
 # shellcheck source=tests/lib.sh
@@ -33,8 +34,8 @@ if [[ "${1:-}" != --inside ]]; then
     printf '%s\n' BOX_NETWORK=isolated BOX_NIC=eth0 "BOX_ADDRESS=${address[${host}]}/24" \
       BOX_ROUTER=192.168.0.1 BOX_ADMIN=192.168.0.225 >"${work}/box.env"
     podman run -d --rm --name "${box}" --hostname "${host}" --privileged --systemd=always --network none \
-      -v /var/lib/containers -v "${work}/box.env:/etc/estate-sandbox/box.env:ro" \
-      -v "${ROOT}:/tree:ro" "${IMAGE}" >/dev/null || exit 2
+      -v /var/lib/containers -v "$(podman info --format '{{.Store.GraphRoot}}'):/var/lib/estate-sandbox/images:ro" \
+      -v "${work}/box.env:/etc/estate-sandbox/box.env:ro" -v "${ROOT}:/tree:ro" "${IMAGE}" >/dev/null || exit 2
     for _ in $(seq 180); do
       case "$(podman exec "${box}" systemctl is-system-running --wait 2>/dev/null)" in running | degraded) break ;; esac
       sleep 1
@@ -138,6 +139,25 @@ if [[ "${HOST}" == standby ]]; then
   for target in down restart update purge reinstall; do
     expect "make ${target} refuses" refuses "${target}"
   done
+
+  section "standby: AdGuard's certificate, through a purge"
+  if ! python3 -I ../tools/quadlet.py config . --images | xargs -n 1 podman image exists; then
+    skip "a purge and the next install: root's Podman does not hold the standby's two images"
+    finish
+  fi
+  # No list, as none can be fetched here, and Unbound left out of the wait, as
+  # it cannot recurse.
+  sed -i '/^HaGeZi/d' config/static/adguard/filters.tsv
+  adguard_up() { step host && ../tools/stack.sh . install && systemctl start sb-adguardhome && step adguard; } >/dev/null
+  certificate() { openssl x509 -in tls/adguard.crt -noout -fingerprint; }
+  expect "the adguard step makes one" adguard_up
+  was="$(certificate)"
+  out="$(runuser -u pi -- make purge YES=1 FORCE=1 2>&1 </dev/null)"
+  expect "FORCE=1 purges, holding DNS_VIP or not" has "${out}" "2 volumes and 1 network removed"
+  expect "its key is then the checkout owner's alone" test "$(stat -c '%U %a' tls/adguard.key)" = "pi 600"
+  expect "the next install takes the same pair" adguard_up
+  expect "... for the Pi's sync to go on trusting" test "$(certificate)" = "${was}"
+  expect "... and keeps the key in AdGuard alone" test ! -e tls/adguard.key
 fi
 
 finish
