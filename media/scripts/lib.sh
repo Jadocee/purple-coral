@@ -64,19 +64,6 @@ from vmfirewall import proxmox
 print(proxmox(os.environ, "VM_MEDIA_HOST", "# the Pi: Traefik, Uptime Kuma, Dozzle and SSH", "Authentik through Traefik"))'
 }
 
-# A finished archive's name, as backup.sh writes it: never a .partial, a
-# staging directory or a file of the operator's. A find -name pattern.
-# shellcheck disable=SC2034  # read by backup.sh and backup-push.sh
-MEDIA_ARCHIVE='media-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9].tar.gz'
-
-# restore.sh writes this when it moves CONFIG_ROOT aside and removes it once
-# the stack is back, its databases loaded. In between, the tree is half a
-# restore, and its archive would become the newest and, night by night,
-# prune the good ones, so backup.sh refuses while it stands and smoke.sh
-# names it. A restore that failed leaves it, and running it again finishes.
-# shellcheck disable=SC2034  # read by backup.sh, restore.sh and smoke.sh
-MEDIA_RESTORE_STATE=/var/lib/selfhost-media/restore-unfinished
-
 # The declared networks: name | subnet | dynamic range | internal | bridge.
 #
 # The bridge name is pinned because the firewall accepts and drops container

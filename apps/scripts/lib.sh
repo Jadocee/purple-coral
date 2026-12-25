@@ -193,14 +193,6 @@ apps_dirs() {
 }
 
 # --- backups ----------------------------------------------------------------
-# A finished archive: apps-<date>-<time>.tar.gz, named by backup.sh only once
-# it is whole. backup.sh's prune, restore.sh, backup-push.sh and alert.sh all
-# find the newest by this name, so a file of the operator's beside them
-# (the gateway's backups once took a stray 2099-notes as the newest) is never
-# one. A find -name pattern, or a glob.
-# shellcheck disable=SC2034  # read by backup.sh, restore.sh, backup-push.sh and alert.sh
-APPS_ARCHIVE='apps-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9].tar.gz'
-
 # The SQLite databases an archive must hold while the profile that runs
 # their app is on: profile | path under CONFIG_ROOT. backup.sh finds every
 # database by its header and snapshots it. This list is what makes one it did
@@ -211,10 +203,3 @@ APPS_ARCHIVE='apps-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9]
 APPS_DATABASES=(
   "convert|convertx/mydb.sqlite"
 )
-
-# restore.sh writes this before it moves CONFIG_ROOT aside, and removes it
-# once the tree it unpacked is whole. While it exists, backup.sh refuses: a
-# half-restored tree archived as the newest would be what the drill passes
-# and the off-box copy keeps.
-# shellcheck disable=SC2034  # read by backup.sh and restore.sh
-APPS_RESTORE_MARKER=/var/lib/selfhost-apps/restore-unfinished
