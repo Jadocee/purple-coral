@@ -33,9 +33,11 @@ Inbox Zero's image is built here from upstream's, so its pin is the
 with the tag `personal-inbox-zero:<release>` in `stacks/inbox.yaml`, and
 `make validate` fails the two apart. `make build` makes the image again,
 checking that the new release's pages still carry the placeholders the
-build writes and that the bridge and relay pass their tests on its Node.
-Upstream has numbered no image since 2.30.0 (docs/gaps.md, item 44), so
-`make check-tags` reports it current until it does.
+build writes and that the bridge and relay pass their tests on its Node. The
+build has no database, so run `../tests/inbox-sso.sh` too, from any machine
+with Podman: it has the sign-in helper write to the tables the new release
+makes. Upstream has numbered no image since 2.30.0 (docs/gaps.md, item 44),
+so `make check-tags` reports it current until it does.
 
 Three pins move together, never one alone: Actual's server in
 `stacks/budget.yaml`, `@actual-app/api` in `tools/household/package.json`
