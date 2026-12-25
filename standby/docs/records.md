@@ -77,6 +77,31 @@ holds the run.
 
 Not run: on the Zero, or against healthchecks.io itself.
 
+### keepalived's probes, its restart and a reload it refuses (2026-12-25)
+
+In a box of the sandbox's image (`../docs/sandbox.md`), on Debian 13 with
+keepalived 2.3.3 and AdGuard v1.0.3, on an x86 host at 2.1 GHz, with no internet
+and no NTP. `../tests/pi.sh` repeats the failover step over a refused reload,
+the watch's report of one and the start once a missing `LAN_IF` is there. It
+does not repeat these:
+
+- The clock probe, run as `keepalived_script`, failed with no file of
+  timesyncd's and a kernel that said the clock was not synchronised. It passed
+  with either. A run took 1.2 ms of processor time with the file, and 7.6 ms
+  where it asked `timedatectl`. A run of the AdGuard probe took 17 to 19 ms.
+- The heartbeat, run by its unit under `../tools/unit-sandbox.conf` against a
+  stand-in for healthchecks.io, sent the clock to `/log` and then to `/fail`.
+  With timesyncd's file there it sent the success ping.
+- `make smoke` failed over a refused reload with the line keepalived wrote, and
+  passed that check once keepalived had been restarted.
+- Without `Restart=`, keepalived was still down 44 s after the `LAN_IF` it had
+  started without was there. With it, it was up after 6 s, came back after a
+  SIGSEGV and stayed down after a `systemctl stop`.
+- With no way out, AdGuard answered the first change to its DNS settings after
+  the wizard 19.7 s later, once its look-up of its own default list had ended.
+
+Not run: on the Zero, or with timesyncd itself.
+
 ### Unbound's sizing (2026-10-22)
 
 At 1.26.2, beside 1.26.1, the image's own `unbound-checkconf` passed, and `-o`
