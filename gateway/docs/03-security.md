@@ -1808,8 +1808,8 @@ error without it.
 ## Uptime Kuma: what watches between the checks
 
 `make smoke` runs once a day and `make validate` only when asked. Uptime Kuma,
-at `status.${DOMAIN}` on `chain-status`, checks every minute and alerts through
-`ALERT_URL`.
+at `status.${DOMAIN}` on `chain-status`, asks each service every two minutes,
+and each minute the DNS the house resolves by. It alerts through `ALERT_URL`.
 
 **Declared, not clicked.** Kuma keeps its monitors in its own SQLite database,
 with no configuration file and deliberately no API for writing them: its UI
