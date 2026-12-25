@@ -359,13 +359,9 @@ else
 fi
 
 # IPv6 is off end to end, and nothing here filters or resolves it (AGENTS.md
-# §5). Whether the router keeps it off cannot be seen from here: on LAN_IF
-# neither networkd (IPv6AcceptRA=no in 12-lan.network) nor the kernel
-# (networkd sets its accept_ra to 0) acts on the router's advertisements, and
-# gateway.nft's input chain drops them besides, so from make dmz on the Pi
-# takes no address or route from it. client-check.sh looks from a client. What
-# the Pi can check is that it routes none. The kernel forwards on any non-zero
-# value (ip6_forward, Linux 6.12).
+# §5). This Pi routes none, and whether a router offers the LAN any is asked
+# below, with what the LAN's DHCP hands out. The kernel forwards on any
+# non-zero value (ip6_forward, Linux 6.12).
 v6fwd="$(cat /proc/sys/net/ipv6/conf/all/forwarding 2>/dev/null)"
 if [[ ! -d /proc/sys/net/ipv6 ]]; then
   pass "this kernel has no IPv6, so the Pi forwards none"
@@ -598,6 +594,35 @@ else
       printf '      (docs/05-router.md §2), then renew each device'"'"'s lease\n'
     fi
   done <<<"${offers}"
+fi
+
+# Whether a router offers the LAN IPv6, asked from the Pi with a solicitation
+# that no router keeps (../tools/router-adverts.py). The Pi itself takes
+# nothing from an advertisement: networkd and the kernel ignore it, and
+# gateway.nft drops it. A device takes a way out and often a resolver that
+# nothing here filters, while everything at home keeps working
+# (docs/05-router.md §1). A Thread border router, such as a smart speaker,
+# advertises a private prefix for its own mesh and no more.
+if [[ "${EUID}" -ne 0 ]]; then
+  skip "whether a router offers the LAN IPv6: a solicitation needs root, as make smoke has"
+elif ! adverts="$(python3 -I "${ROOT}/../tools/router-adverts.py" "${LAN_IF}" 4 2>&1)"; then
+  skip "whether a router offers the LAN IPv6: ${adverts}"
+elif [[ -z "${adverts}" ]]; then
+  pass "no router offers the LAN IPv6"
+else
+  while read -r ra_from ra_mac ra_life ra_nets ra_dns; do
+    ra_from="${ra_from#router=} (${ra_mac#mac=})" ra_offer=""
+    [[ "${ra_life}" == lifetime=0 ]] || ra_offer+=", a way out"
+    ra_nets="$(tr ',' '\n' <<<"${ra_nets#prefixes=}" | grep -vE '^(f[cd]..:.*)?$' | paste -sd,)"
+    [[ -z "${ra_nets}" ]] || ra_offer+=", addresses in ${ra_nets}"
+    [[ "${ra_dns}" == dns= ]] || ra_offer+=", DNS ${ra_dns#dns=}"
+    if [[ -z "${ra_offer}" ]]; then
+      note "${ra_from} advertises IPv6 on the LAN for a private network alone, with no way out and no DNS server"
+    else
+      bad "${ra_from} offers the LAN IPv6: ${ra_offer#, }."
+      printf '      Nothing here filters or resolves it: turn it off on that device (docs/05-router.md §1)\n'
+    fi
+  done <<<"${adverts}"
 fi
 
 # Each VM's address held by that VM alone. A device leased one answers ARP for

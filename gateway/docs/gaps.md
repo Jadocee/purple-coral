@@ -7,19 +7,6 @@ docs/decisions.md, a check in the scripts or a run in docs/records.md. The
 closed gaps are in this page's history up to commit 6e0eafe. A new gap takes the
 next number, 61.
 
-### 2. IPv6 can come back on at the router unseen
-
-IPv6 stays off end to end, by decision (docs/decisions.md). Unbound has
-`do-ip6: no` and the bouncer `ipv6.enabled: false`. The firewall writes no IPv6
-ruleset and drops all IPv6 from `wg0` and the DMZ, and `make smoke` fails a
-kernel that forwards IPv6. Off is a router setting no file here renders, and a
-firmware update or an ISP change can turn it on. The Pi cannot see that happen,
-since it ignores the router's advertisements and its input chain drops them.
-`client-check.sh` fails a client with an IPv6 resolver, but between its runs a
-device holds a path nothing here polices. Turning IPv6 on is the project that
-decision describes, not a setting, because a policy for IPv4 alone on a host
-with both is an open door.
-
 ### 4. The copy off the Pi is read back, but decrypted only by hand
 
 `backup-push.sh` encrypts each night's backup to `BACKUP_AGE_RECIPIENT` and

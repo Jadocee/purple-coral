@@ -1725,13 +1725,13 @@ An address outside the estate at 62% passed the router's line, with a note
 naming it as a likely relay. With 300 queries counted, and with none, it
 wrote no line. Not run: against a live AdGuard, or on the Pi.
 
-### The LAN's DHCP and the VMs' addresses, from the Pi (2026-12-25)
+### The LAN's DHCP, its IPv6 and the VMs' addresses, from the Pi (2026-12-25)
 
 `tests/lan-smoke.sh` in a privileged Debian 13 container, with dnsmasq
-2.91-1+deb13u2 and iputils-arping 20240905-3: 19 of 19. Network namespaces stood
-in for the Pi, the LAN's switch, two DHCP servers, two VMs with Proxmox's MAC
-prefix and a device. The Pi's input chain dropped at its policy, and counted
-what it dropped on port 68.
+2.91-1+deb13u2 and iputils-arping 20240905-3: 29 of 29. Network namespaces stood
+in for the Pi, the LAN's switch, two servers, two VMs with Proxmox's MAC prefix
+and a device. The Pi's input chain dropped at its policy, and counted what it
+dropped on port 68.
 
 - `tools/dhcp-offers.py` printed the one server's address, its MAC and the
   DNS server it handed out. Its packet socket saw the offer the Pi's input
@@ -1744,6 +1744,15 @@ what it dropped on port 68.
   `DNS_VIP` alone. A second resolver failed, naming both and docs/05-router.md
   §2. A second server failed by its address and MAC, while the router's offer
   passed.
+- A stand-in router answered `tools/router-adverts.py` only once its
+  solicitation passed the checks a router makes of one (RFC 4861 §6.1.1), sent
+  from no address. The tool printed the router's lifetime, prefixes and DNS
+  servers, left out those offered for no time, printed two routers once each,
+  and passed over an advertisement in another VLAN and one with 64 hops, which
+  it printed with either of those filters taken out.
+- The smoke failed a router that offered a way out, a public prefix and a DNS
+  server, naming each with its MAC, and noted one that advertised a private
+  prefix alone. With none it passed.
 - With no DHCP server it noted so. A VM alone at its address passed. A device
   at a VM's address failed as not a Proxmox guest, and a device beside a VM
   failed, naming both MACs. An address nothing answered for was noted.
@@ -1752,7 +1761,8 @@ what it dropped on port 68.
   smoke fails under `--strict`. The packages step now installs
   `iputils-arping` on every Pi. ShellCheck 0.12.0 named a race in the test's
   own wait for each server.
-- Not run: on the Pi, against the router and the household's devices.
+- Not run: on the Pi, against the router and the household's devices, or against
+  the Pi's input chain with IPv6, which the test machine's kernel is without.
 
 ### The Proxmox host's script (2026-12-25)
 

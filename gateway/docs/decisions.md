@@ -532,11 +532,10 @@ four. `INIT_IPV4_CIDR` without its IPv6 pair is ignored and 10.8.0.0/24 kept.
 Dropping `DISABLE_IPV6`, or spelling it anything but `"true"`, gives every peer
 IPv6 and an ip6tables masquerade out of `${LAN_IF}`, which `wg0`'s internet
 accept admits in `table inet`, since it names no family while its private drop
-and source check are IPv4's alone. That is the IPv6 path that keeping IPv6 off
-end to end rules out (docs/gaps.md, item 2). `INSECURE: "true"` "to make the raw
-port work" strips `Secure` from the cookie the Traefik route uses. A floating
-`15` tag moves the software under the verification, and upstream's `latest` has
-pointed at v14.
+and source check are IPv4's alone. That is a path to be ruled out (IPv6 is off
+end to end). `INSECURE: "true"` "to make the raw port work" strips `Secure` from
+the cookie the Traefik route uses. A floating `15` tag moves the software under
+the verification, and upstream's `latest` has pointed at v14.
 
 Dropping the database read in front of the login makes every reload fail at the
 vpn step once TOTP is on, and it always is (wg-easy's admin account has its TOTP
@@ -1303,11 +1302,11 @@ to an IPv6 range, or an address a DMZ host gives itself, once a tool or an
 operator turns the Pi's forwarding on. Turning it on means all of that at once.
 
 Keeping it off is a router setting that no file here renders (docs/05-router.md
-§1), and the Pi cannot see it (docs/gaps.md, item 2). `12-lan.network` sets
-`IPv6AcceptRA=no`, without which networkd solicits and acts on advertisements
-whatever the kernel's forwarding sysctl says, and networkd sets the kernel's own
-`accept_ra` to 0 on every link it manages. So from `dmz-setup.sh` on, the Pi
-takes no IPv6 address or route whatever the router offers.
+§1). `12-lan.network` sets `IPv6AcceptRA=no`, without which networkd solicits
+and acts on advertisements whatever the kernel's forwarding sysctl says, and
+networkd sets the kernel's own `accept_ra` to 0 on every link it manages. So
+from `dmz-setup.sh` on, the Pi takes no IPv6 address or route whatever the
+router offers.
 
 Its input chain drops the advertisements besides. It admits no ICMPv6, and
 conntrack leaves router advertisements and neighbour discovery untracked, so
@@ -1317,14 +1316,17 @@ the link before it loads the ruleset. What NetworkManager took from an
 advertisement before then, networkd removes as it takes the link over, unless it
 was advertised without expiry.
 
-The tripwire is therefore on a client: `client-check.sh` fails an IPv6 resolver
-beside the advertised one, and docs/05-router.md §1 gives the two commands that
-show a prefix. A counter on the dropped advertisements would read clean, since
-every load of the ruleset restarts it at zero. What the Pi can check, it does:
-`host-prep.sh` writes `net.ipv6.conf.all.forwarding=0`, and `make smoke` fails
-any other value, on which the kernel forwards. Nothing needs forwarding, since
-wg-easy runs with `DISABLE_IPV6` and no network here has IPv6 for netavark to
-forward.
+So the tripwire asks past both. `make smoke` sends one router solicitation
+through a packet socket, which sees the answer before the input chain does
+(`tools/router-adverts.py`), and fails on a router that offers a way out, a
+public prefix or a DNS server. The solicitation names no sender, so the router
+keeps nothing of it (RFC 4861 §6.2.6), and its answer is the advertisement every
+device gets from it anyway. A counter on the dropped advertisements would read
+clean, since every load of the ruleset restarts it at zero. `client-check.sh`
+fails an IPv6 resolver from a client. `host-prep.sh` writes
+`net.ipv6.conf.all.forwarding=0`, and `make smoke` fails any other value, on
+which the kernel forwards. Nothing needs forwarding, since wg-easy runs with
+`DISABLE_IPV6` and no network here has IPv6 for netavark to forward.
 
 **What a naive change would break.** IPv6 on at the router, or an ISP prefix
 reaching the LAN, gives every device a resolver AdGuard never sees and a path no

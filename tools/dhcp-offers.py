@@ -11,30 +11,22 @@ within SECONDS, 4 by default:
 dns lists the DNS servers the offer hands a device, in its order, and is
 empty when it hands none. No REQUEST follows, so no server makes a lease.
 
-Both directions go through a packet socket, so it needs root, or
-CAP_NET_RAW. It takes no UDP port, which a DHCP client on IFACE may hold,
-and it sees an offer before the host's firewall does, which on the Pi drops
-one with every other broadcast. Exits 0 once the DISCOVER is sent, whatever
-answers, and 2 when it cannot be or the arguments are wrong.
+Both directions go through a packet socket (tools/lanask.py), so it needs
+root, or CAP_NET_RAW, and takes no UDP port, which a DHCP client on IFACE may
+hold. Exits 0 once the DISCOVER is sent, whatever answers, and 2 when it cannot
+be or the arguments are wrong.
 """
 
 import os
-import select
 import socket
 import struct
 import sys
-import time
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+from lanask import ask, checksum
 
 ETH_P_IP = 0x0800
-PACKET_OUTGOING = 4
 COOKIE = b"\x63\x82\x53\x63"
-
-
-def checksum(header):
-    total = sum(struct.unpack("!%dH" % (len(header) // 2), header))
-    while total > 0xFFFF:
-        total = (total & 0xFFFF) + (total >> 16)
-    return ~total & 0xFFFF
 
 
 def discover(mac, xid):
@@ -50,8 +42,8 @@ def discover(mac, xid):
 
 
 def offer(frame, xid):
-    """The server's address and the DNS servers an offer to xid hands out,
-    or None when the frame is no such offer."""
+    """What an offer to xid hands out, as a line, or None when the frame is no
+    such offer."""
     if len(frame) < 14 + 20 or frame[12:14] != b"\x08\x00":
         return None
     ip = frame[14:]
@@ -77,48 +69,11 @@ def offer(frame, xid):
         return None
     server = fields.get(54) or ip[12:16]
     dns = fields.get(6, b"")
-    return (socket.inet_ntoa(server),
-            [socket.inet_ntoa(dns[n:n + 4]) for n in range(0, len(dns) - len(dns) % 4, 4)])
-
-
-def main(argv):
-    if len(argv) not in (2, 3):
-        print("usage: dhcp-offers.py IFACE [SECONDS]", file=sys.stderr)
-        return 2
-    iface = argv[1]
-    try:
-        wait = float(argv[2]) if len(argv) == 3 else 4.0
-    except ValueError:
-        print("SECONDS is a number of seconds, not %s" % argv[2], file=sys.stderr)
-        return 2
-    try:
-        sock = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(ETH_P_IP))
-        sock.bind((iface, ETH_P_IP))
-        mac = sock.getsockname()[4]
-        if len(mac) != 6:
-            print("%s has no Ethernet address to send from" % iface, file=sys.stderr)
-            return 2
-        xid = int.from_bytes(os.urandom(4), "big")
-        sock.send(discover(mac, xid))
-    except OSError as exc:
-        print("could not send a DISCOVER on %s: %s" % (iface, exc.strerror or exc), file=sys.stderr)
-        return 2
-    seen = set()
-    deadline = time.monotonic() + wait
-    while True:
-        left = deadline - time.monotonic()
-        if left <= 0 or not select.select([sock], [], [], left)[0]:
-            break
-        frame, addr = sock.recvfrom(65535)
-        if addr[2] == PACKET_OUTGOING:
-            continue
-        got = offer(frame, xid)
-        if got is None or got[0] in seen:
-            continue
-        seen.add(got[0])
-        print("server=%s mac=%s dns=%s" % (got[0], frame[6:12].hex(":"), ",".join(got[1])), flush=True)
-    return 0
+    return "server=%s mac=%s dns=%s" % (
+        socket.inet_ntoa(server), frame[6:12].hex(":"),
+        ",".join(socket.inet_ntoa(dns[n:n + 4]) for n in range(0, len(dns) - len(dns) % 4, 4)))
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv))
+    XID = int.from_bytes(os.urandom(4), "big")
+    sys.exit(ask(sys.argv, "a DISCOVER", ETH_P_IP, lambda mac: discover(mac, XID), lambda frame: offer(frame, XID)))

@@ -75,13 +75,17 @@ AdGuard never sees and a path no rule here was written for, and nothing at home
 stops working to say so. Where this unit's firmware keeps the LAN's IPv6 setting
 has not been seen here.
 
-The Pi cannot tell whether this holds (docs/gaps.md, item 2). From `make dmz`
-on, it ignores the router's advertisements (`IPv6AcceptRA=no` in its
-`12-lan.network`). Its firewall, which admits no ICMPv6, drops them besides. So
-it takes no IPv6 address or route whatever the router offers, and `make smoke`
-checks only that the Pi forwards no IPv6. The check is from a client instead.
-`./scripts/client-check.sh` fails an IPv6 resolver beside the advertised one. A
-prefix advertised without a resolver shows only by hand, on any LAN client:
+The Pi asks. Each `make smoke`, the daily one included, sends one router
+solicitation on the LAN, as a device does when it joins, and fails if a router
+answers with a way out, a public prefix or a DNS server, naming the router's
+MAC. A Thread border router, such as a smart speaker, advertises a private
+prefix for its own mesh alone, and is noted. The Pi itself takes no IPv6 address
+or route whatever is advertised: from `make dmz` on it ignores the
+advertisements (`IPv6AcceptRA=no` in its `12-lan.network`), and its firewall,
+which admits no ICMPv6, drops them besides.
+
+From a client, `./scripts/client-check.sh` fails an IPv6 resolver beside the
+advertised one, and by hand:
 
 ```bash
 ip -6 addr show scope global    # nothing: link-local fe80:: addresses are normal
