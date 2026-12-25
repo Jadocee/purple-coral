@@ -1248,11 +1248,10 @@ console on the Pi, since no WireGuard peer reaches sshd whatever the set holds.
 
 `.env` never holds the set's LAN half. `scripts/trusted-admin.sh` derives
 `TRUSTED_ADMIN_LAN` from the switch for every script that renders `nftables`
-(`dmz-setup.sh`, `setup.sh`'s firewall step, `lan-inventory.sh` and
-`validate.sh`), so none renders a set `make validate` did not see. It is kept
-out of `lib.sh`, which is byte-identical with the standby's. `render.sh` fails a
-rendering without the value rather than blank the set, and `make validate` fails
-any other script that sets it.
+(`dmz-setup.sh`, `lan-inventory.sh` and `validate.sh`), so none renders a set
+`make validate` did not see. It is kept out of `lib.sh`, which is byte-identical
+with the standby's. `render.sh` fails a rendering without the value rather than
+blank the set, and `make validate` fails any other script that sets it.
 
 `dmz-setup.sh` refuses any value but 1, 0 or empty. Since `make dmz` runs no
 validate, it also refuses 1 with an `${ADMIN_SUBNET}` that is not a dotted quad,
@@ -7295,12 +7294,16 @@ later than the start of a CrowdSec that a reboot or `make restart` began, and
 the first reload after each would recreate CrowdSec for nothing.
 
 Once a `keep` has installed the gateway's ruleset, the firewall step runs only
-when what it would install differs from `/etc/nftables.conf` and the network
-units, or `table inet gateway` is not loaded: in a reload and in an install
-taken again to finish what an earlier one left. It prints the difference before
-asking for `keep`. `bouncer-setup.sh`
-restarts the bouncer only for a changed configuration, a key registered again or
-a bouncer not running, because a restart empties its table.
+where `dmz-setup.sh --check` finds a difference: in a reload and in an install
+taken again to finish what an earlier one left. It compares the files the step
+installs and what `nftables.service` does, then each rule of the gateway's two
+tables as loaded, against the same rules loaded in a network namespace of their
+own. The files and the chains' policies alone would pass a table with an accept
+put ahead of its rules, which lets everything in. The step prints each
+difference before asking for `keep`, and `make smoke` asks the same every day.
+
+`bouncer-setup.sh` restarts the bouncer only for a changed configuration, a key
+registered again or a bouncer not running, because a restart empties its table.
 
 A file a service mounts from `config/static` is read at the service's start, and
 a bind mount's contents are no part of its unit, so a `git pull` that changes

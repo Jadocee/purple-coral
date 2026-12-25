@@ -201,7 +201,7 @@ Leave the advertised DNS server alone until the end.
 | `preflight` | no | Requires podman, python3, curl and openssl. It warns if nft or dig is missing |
 | `validate` | no | `scripts/validate.sh --install`: variables, addresses, rendering, the stacks, nftables, keepalived, printing only what fails. The diagrams are left to CI and `make validate`. On a fresh Zero `ip_nonlocal_bind` is a note until the `host` step has set it, and a failure after |
 | `host` | yes | `scripts/host-prep.sh`: Podman's settings, sysctls, the memory cgroup, radios off, resolver and clock, the journal cap, `sb_dns` and the volumes, then the OS baseline, `../tools/host-baseline.sh`: unattended-upgrades for Debian's security suite and point updates and the Raspberry Pi archive, a reboot they need at `HOST_REBOOT_TIME`, sudo-rs as sudo once it reads the policy cleanly (`../tools/sudo-rs.sh`), su for the group `sudo` alone, the kernel's settings in `../tools/kernel-hardening.conf`, the journal kept on the card, and SSH held to the estate's policy, keys alone among it, once an account that can sudo holds the key Imager installed |
-| `firewall` | yes | `scripts/firewall-setup.sh`: static `STANDBY_LAN_IP` under systemd-networkd and `table inet standby`. It refuses an address another host answers at, and a login the switch would cut off outside tmux or screen. It asks first, and reverts after 120 seconds unless you type `keep` |
+| `firewall` | yes | `scripts/firewall-setup.sh`: static `STANDBY_LAN_IP` under systemd-networkd and `table inet standby`. It refuses an address another host answers at, and a login the switch would cut off outside tmux or screen. It asks first, and reverts after 120 seconds unless you type `keep`. Where this host has all of it as `.env` gives it already, the step asks nothing |
 | `stack` | yes | `../tools/stack.sh . up`: the images pulled, the units rendered and `standby.target` started, once `nft` confirms `table inet standby` is loaded. It refuses otherwise |
 | `adguard` | no | `scripts/adguard-setup.sh`: completes AdGuard's setup wizard from this host and seeds the gateway's values until the first sync. It applies the lean blocklists, query log and statistics, then makes the certificate for AdGuard's HTTPS port, `tls/adguard.crt` |
 | `failover` | yes | `scripts/failover-setup.sh`: keepalived at priority 100 with its three probes. It fails unless the config test and the journal show every probe kept. With nothing changed it reloads keepalived, so the journal shows them afresh |
@@ -236,6 +236,7 @@ the gateway's own does for the main Pi (`../tools/reinstall.sh`).
    the failure counters and AdGuard's own settings. AppArmor's profile for
    crun comes back on, if the host step turned it off.
 3. It runs `setup.sh` from the start, so everything is as on a first install.
+   The firewall stayed, so its step asks nothing unless something differs.
 
 It keeps `.env`, the keys in `/etc/selfhost-standby` beside the stack's
 environment, the certificate in `tls/`, which the Pi's sync trusts, the

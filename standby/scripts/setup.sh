@@ -199,7 +199,23 @@ step_preflight() {
 
 step_validate() { run ./scripts/validate.sh --install; }
 step_host()     { run as_root ./scripts/host-prep.sh; }
-step_firewall() { run as_root ./scripts/firewall-setup.sh; }
+
+# Once /etc/nftables.conf holds this host's table, which only a 'keep' installs,
+# the step runs only where firewall-setup.sh --check says that the host has
+# anything else. Applying it asks twice, the second time for 'keep' within 120
+# seconds, which ends a run nobody is watching, a reinstall's among them.
+# 'make firewall' applies it regardless.
+step_firewall() {
+  local out
+  if [[ ${DRY_RUN} -eq 0 ]] && grep -qs '^table inet standby ' /etc/nftables.conf; then
+    if out="$(as_root ./scripts/firewall-setup.sh --check 2>&1)"; then
+      skip "${out}"
+      return 0
+    fi
+    sed 's/^/    /' <<<"${out}"
+  fi
+  run as_root ./scripts/firewall-setup.sh
+}
 
 # The firewall-first order holds for --only stack and --from stack too: without
 # table inet standby, AdGuard's first start serves its unauthenticated setup

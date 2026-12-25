@@ -710,20 +710,29 @@ else
   fi
 fi
 
-# The table firewall-setup.sh loads. netavark owns the other table here, so
-# this one is never flushed with it, and its absence is not visible any other
-# way.
-if ! need nft; then
-  skip "table inet standby: nft is not installed"
-else
-  if [[ ${EUID} -eq 0 ]]; then nftq=(nft); else nftq=(sudo -n nft); fi
-  if "${nftq[@]}" list table inet standby >/dev/null 2>&1; then
-    pass "the firewall's table inet standby is loaded"
-  elif [[ ${EUID} -ne 0 ]] && ! sudo -n true 2>/dev/null; then
-    skip "table inet standby: nft needs root. Re-run with sudo to check it"
+# ---------------------------------------------------------------------------
+# What is installed here against what this checkout and .env give. A git pull,
+# or a value changed in .env, reaches a running standby only through the step
+# that installs it. Until that has run, a takeover serves with the old rules,
+# and nothing above can tell. The firewall is compared rule by rule as it is
+# loaded, since one accept put ahead of the others opens this host.
+# ---------------------------------------------------------------------------
+in_force() {  # WHAT TARGET CMD...  CMD, a check, finds what make TARGET installs
+  local what="$1" target="$2" out
+  shift 2
+  if out="$("${rootq[@]}" "$@" 2>&1)"; then
+    pass "${out}"
   else
-    bad "table inet standby is not loaded: published ports are open to the whole LAN. make firewall"
+    bad "${what} not as .env and this checkout give it. make ${target} applies it:"
+    sed 's/^/      /' <<<"${out}"
   fi
+}
+rootq=()
+[[ ${EUID} -eq 0 ]] || rootq=(sudo -n)
+if [[ ${EUID} -ne 0 ]] && ! sudo -n true 2>/dev/null; then
+  skip "the firewall against .env: it is root's. Re-run with sudo"
+else
+  in_force "the firewall is" firewall "${ROOT}/scripts/firewall-setup.sh" --check
 fi
 
 # --- the operating system -----------------------------------------------------

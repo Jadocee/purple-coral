@@ -565,6 +565,25 @@ host that has since left, or read `SSH_CONNECTION` from the step's own
 environment, which finds nothing under sudo. A warning in place of either
 refusal leaves a run nobody can answer.
 
+### The firewall step asks only where something differs (2026-12-25)
+
+Once a `keep` has installed `table inet standby`, `setup.sh`'s firewall step
+asks `firewall-setup.sh --check` first, and ends there where it finds no
+difference: in the files the step installs, what `nftables.service` does,
+`LAN_IF`'s static address or any rule of the table as loaded. The rules are
+held against the same file loaded in a network namespace of its own. `make
+smoke` asks the same every day, and `make firewall` applies it regardless.
+
+**Why.** Applying it asks for `y`, and then for `keep` within 120 seconds. A
+`make setup` after a pull, or a `make reinstall YES=1` that had already removed
+the stack, stopped there with nobody to answer. The files say too little on
+their own: an accept put ahead of the rules leaves each file and both chains'
+policies as they were, and lets everything in.
+
+**Do not** have the step answer its own questions, which removes the way back
+from a ruleset that locks the operator out, or compare `/etc/nftables.conf`
+alone.
+
 ### Wi-Fi and Bluetooth off (2026-09-26)
 
 `config.txt` gets `dtoverlay=disable-wifi` and `disable-bt`, under an

@@ -242,8 +242,8 @@ directories.
 4. **`config/templates/` is rendered. `config/static/` is not.** `render.sh`
    holds the single list of substitutable variables, and every consumer (the
    `config-render` container, `dmz-setup.sh`, `bouncer-setup.sh`,
-   `failover-setup.sh`, `host-prep.sh` for the CrowdSec whitelist, `setup.sh`'s
-   firewall step, `uptime-kuma.sh`, `lan-inventory.sh` and `validate.sh`) goes
+   `failover-setup.sh`, `host-prep.sh` for the CrowdSec whitelist,
+   `uptime-kuma.sh`, `lan-inventory.sh` and `validate.sh`) goes
    through it. It derives two values itself, never set in `.env`: `VM_HOSTS` and
    `VM_CLIENT_IPS`, from the VMs whose addresses are set. A template part that
    exists only with a variable sits in a block (§6, optional features).

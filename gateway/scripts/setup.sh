@@ -35,8 +35,6 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "${ROOT}" || exit 1
 # shellcheck source=scripts/lib.sh
 source "${ROOT}/scripts/lib.sh"
-# shellcheck source=scripts/trusted-admin.sh
-source "${ROOT}/scripts/trusted-admin.sh"
 # shellcheck source=../tools/progress.sh
 source "${ROOT}/../tools/progress.sh" ||
   { echo "tools/ is not checked out beside this directory: git -C ${ROOT}/.. sparse-checkout add tools" >&2; exit 1; }
@@ -1108,72 +1106,20 @@ step_stack() {
   fi
 }
 
-# Once /etc/nftables.conf holds the gateway's ruleset, which only a 'keep'
-# installs, the firewall step runs only when what it would install differs from
-# what is installed, or the ruleset is not loaded: in a reload, in an install
-# taken again and in one whose stack step ran it already. Applying it asks for
-# 'keep' within 120 seconds and reloads every rule, a cost worth paying for a
-# change and not for a re-run. 'make dmz' applies it regardless. A subshell, so
-# .env never reaches the environment later steps inherit.
-firewall_current() {
-  (
-    load_env "${ROOT}/.env"
-    trusted_admin_lan || exit 1
-    stage="$(mktemp -d)"
-    trap 'rm -rf "${stage}"' EXIT
-    render_trees "${ROOT}" "${stage}" nftables network >/dev/null || exit 1
-    cat "${stage}/nftables/gateway.nft" > "${stage}/candidate"
-    for part in standby iot geo; do
-      if [[ -f "${stage}/nftables/${part}.nft" ]]; then
-        cat "${stage}/nftables/${part}.nft" >> "${stage}/candidate"
-      fi
-    done
-    same=0
-    if cmp -s "${stage}/candidate" /etc/nftables.conf; then
-      same=1
-    else
-      echo "    /etc/nftables.conf differs from what .env renders:"
-      diff -U1 /etc/nftables.conf "${stage}/candidate" 2>&1 | sed -n '1,80p' | sed 's/^/      /'
-    fi
-    for unit in "${stage}"/network/*; do
-      installed="/etc/systemd/network/$(basename "${unit}")"
-      if ! cmp -s "${unit}" "${installed}"; then
-        echo "    ${installed} differs from what .env renders:"
-        diff -U1 "${installed}" "${unit}" 2>&1 | sed -n '1,40p' | sed 's/^/      /'
-        same=0
-      fi
-    done
-    # Without nftables.service's own stop, an nftables upgrade flushes
-    # netavark's table and every ban, so a stop that differs is applied too.
-    for f in "gateway-stop.nft|/etc/nftables-gateway-stop.nft" \
-             "nftables.service.d/gateway.conf|/etc/systemd/system/nftables.service.d/gateway.conf"; do
-      if ! cmp -s "${ROOT}/config/static/nftables/${f%%|*}" "${f#*|}"; then
-        echo "    ${f#*|} is missing or differs from config/static/nftables/${f%%|*}"
-        same=0
-      fi
-    done
-    if [[ ${same} -eq 1 ]] && ! as_root nft list table inet gateway >/dev/null 2>&1; then
-      echo "    the installed ruleset matches, but table inet gateway is not loaded"
-      same=0
-    fi
-    # A DROP Docker's engine left on iptables' FORWARD policy, which outlives it
-    # until a reboot, is dmz-setup.sh's to set back.
-    if [[ ${same} -eq 1 ]] && grep -qx -- '-P FORWARD DROP' <<<"$(as_root iptables -S FORWARD 2>/dev/null)"; then
-      echo "    the installed ruleset is loaded, but iptables' FORWARD policy is DROP, which drops the DMZ's forwarded traffic"
-      same=0
-    fi
-    [[ ${same} -eq 1 ]]
-  )
-}
-
 # Set once dmz-setup.sh has run here. The stack step runs the firewall step
 # ahead of itself when the loaded ruleset leaves out a bridge, and an install's
 # own firewall step, further on, would otherwise apply the same rules again and
 # ask for 'keep' a second time.
 FIREWALL_RAN=0
 
+# Once /etc/nftables.conf holds the gateway's ruleset, which only a 'keep'
+# installs, the step runs only where dmz-setup.sh --check says that the host
+# has anything else: in a reload, in an install taken again and in one whose
+# stack step ran it already. Applying it asks for 'keep' within 120 seconds and
+# reloads every rule, a cost worth paying for a change and not for a re-run.
+# 'make dmz' applies it regardless.
 step_firewall() {
-  local compare=0
+  local compare=0 out
   if [[ ${RELOAD} -eq 1 || ${FIREWALL_RAN} -eq 1 ]] || grep -qs '^table inet gateway ' /etc/nftables.conf; then
     compare=1
   fi
@@ -1181,9 +1127,12 @@ step_firewall() {
     printf '    would run, if what it installs differs from what is loaded: as_root ./scripts/dmz-setup.sh\n'
     return 0
   fi
-  if [[ ${compare} -eq 1 ]] && firewall_current; then
-    skip "the ruleset and the network units already match .env, and the ruleset is loaded"
-    return 0
+  if [[ ${compare} -eq 1 ]]; then
+    if out="$(as_root ./scripts/dmz-setup.sh --check 2>&1)"; then
+      skip "${out}"
+      return 0
+    fi
+    sed 's/^/    /' <<<"${out}"
   fi
   run as_root ./scripts/dmz-setup.sh || return
   [[ ${DRY_RUN} -eq 1 ]] || FIREWALL_RAN=1

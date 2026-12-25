@@ -1,4 +1,11 @@
 #!/usr/bin/env bash
+# Gives LAN_IF its static address, makes the DMZ's VLAN and loads the gateway's
+# nftables tables, and puts all of it back after 120 seconds unless confirmed.
+#
+# --check changes nothing. It exits 0 where the host has all of it as .env and
+# this checkout give it, and otherwise says what differs and exits 1. setup.sh
+# asks it whether there is anything to apply, and smoke.sh whether what filters
+# this host is what the repository says.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -6,6 +13,8 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 source "${ROOT}/scripts/lib.sh"
 # shellcheck source=scripts/trusted-admin.sh
 source "${ROOT}/scripts/trusted-admin.sh"
+# shellcheck source=../tools/in-force.sh
+source "${STACK_TOOLS}/in-force.sh"
 
 require_root
 load_env "${ROOT}/.env"
@@ -90,6 +99,41 @@ if [[ -n "${IOT_SUBNET:-}" ]]; then
   fi
 fi
 
+STAGE="$(mktemp -d)"
+trap 'rm -rf "${STAGE}"' EXIT
+render_trees "${ROOT}" "${STAGE}" nftables network >/dev/null
+
+# standby.nft renders only while failover is configured, iot.nft only while
+# IOT_SUBNET is set and geo.nft only while GEO_ALLOW is. Each fills chains
+# gateway.nft declares empty. Loaded as one file, none is ever live without
+# the others, and /etc/nftables.conf holds exactly what was loaded. Checked
+# before anything is touched, so a candidate nft rejects never needs a revert.
+CANDIDATE="${STAGE}/candidate.nft"
+cat "${STAGE}/nftables/gateway.nft" >"${CANDIDATE}"
+for part in standby iot geo; do
+  if [[ -f "${STAGE}/nftables/${part}.nft" ]]; then
+    cat "${STAGE}/nftables/${part}.nft" >>"${CANDIDATE}"
+  fi
+done
+nft -c -f "${CANDIDATE}"
+
+if [[ "${1:-}" == --check ]]; then
+  rc=0
+  same_file "${CANDIDATE}" /etc/nftables.conf || rc=1
+  for unit in "${STAGE}"/network/*; do
+    same_file "${unit}" "/etc/systemd/network/${unit##*/}" || rc=1
+  done
+  same_file "${ROOT}/config/static/nftables/gateway-stop.nft" /etc/nftables-gateway-stop.nft || rc=1
+  same_file "${ROOT}/config/static/nftables/nftables.service.d/gateway.conf" \
+    /etc/systemd/system/nftables.service.d/gateway.conf || rc=1
+  own_nftables "nft -f /etc/nftables-gateway-stop.nft" || rc=1
+  # geo-allow.sh fills geo_allow once the ruleset is loaded.
+  same_table "${CANDIDATE}" inet gateway geo_allow || rc=1
+  same_table "${CANDIDATE}" ip gateway_nat || rc=1
+  ((rc)) || echo "every rule of the firewall, as loaded and as the next boot loads it, and the network units are as .env gives them"
+  exit "${rc}"
+fi
+
 # Another host already answering at PI_LAN_IP would share it with this Pi once
 # the switch is made, and the check of the gateway below cannot see that. The
 # neighbour entry is flushed first, so only an answer given now counts.
@@ -148,24 +192,6 @@ if ((SESSION_GOES)) && [[ -z "${MULTIPLEXER}" ]]; then
   echo "console. Nothing was changed." >&2
   exit 1
 fi
-
-STAGE="$(mktemp -d)"
-trap 'rm -rf "${STAGE}"' EXIT
-render_trees "${ROOT}" "${STAGE}" nftables network >/dev/null
-
-# standby.nft renders only while failover is configured, iot.nft only while
-# IOT_SUBNET is set and geo.nft only while GEO_ALLOW is. Each fills chains
-# gateway.nft declares empty. Loaded as one file, none is ever live without
-# the others, and /etc/nftables.conf holds exactly what was loaded. Checked
-# before anything is touched, so a candidate nft rejects never needs a revert.
-CANDIDATE="${STAGE}/candidate.nft"
-cat "${STAGE}/nftables/gateway.nft" >"${CANDIDATE}"
-for part in standby iot geo; do
-  if [[ -f "${STAGE}/nftables/${part}.nft" ]]; then
-    cat "${STAGE}/nftables/${part}.nft" >>"${CANDIDATE}"
-  fi
-done
-nft -c -f "${CANDIDATE}"
 
 # An established session survives the reload, so the auto-revert cannot catch
 # a trusted_admin that shuts out the next login. nft lists the candidate's set

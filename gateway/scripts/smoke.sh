@@ -2265,57 +2265,23 @@ elif [[ -e "${bouncer_conf}" ]]; then
   pass "no .yaml.local overrides the host bouncer's rendered configuration"
 fi
 
-# Debian's nftables.service stops with `nft flush ruleset`, and its package
-# try-restarts the unit on every upgrade: unless dmz-setup.sh's drop-in replaced
-# that stop, an apt run takes netavark's table and every ban above with it, and
-# nothing says so until a route is found dead.
-if ! need systemctl; then
-  skip "nftables.service's stop: systemctl is not available"
-else
-  nftstop="$(systemctl show -p ExecStop --value nftables.service 2>/dev/null)"
-  if [[ "${nftstop}" == *"flush ruleset"* ]]; then
-    bad "nftables.service still stops by flushing the whole ruleset, so an nftables upgrade takes netavark's table and the bouncer's bans with it"
-    printf '      sudo ./scripts/dmz-setup.sh installs the drop-in that stops it on the gateway'"'"'s tables alone\n'
-  elif [[ "${nftstop}" == *"/etc/nftables-gateway-stop.nft"* ]] &&
-       cmp -s "${ROOT}/config/static/nftables/gateway-stop.nft" /etc/nftables-gateway-stop.nft; then
-    pass "nftables.service stops on the gateway's own tables, not the whole ruleset"
-  else
-    bad "nftables.service's stop is not the gateway's, or /etc/nftables-gateway-stop.nft differs from config/static/nftables/gateway-stop.nft: sudo ./scripts/dmz-setup.sh"
-  fi
-fi
-
 # Everything above reads files, containers and the bouncer's table. This is
-# what says the gateway's own ruleset is in force. dmz-setup.sh loads it and
-# enables nftables.service without starting it, so the unit reads inactive
-# until the first boot after an install, and only enabled, or failed, says
-# anything about the next one.
-at_boot=""
-if ! need systemctl; then
-  skip "whether nftables.service loads the gateway's ruleset at boot: systemctl is not available"
-elif ! systemctl is-enabled --quiet nftables.service 2>/dev/null; then
-  bad "nftables.service is not enabled, so the gateway's ruleset is not loaded at the next boot: sudo ./scripts/dmz-setup.sh"
-elif [[ "$(systemctl is-active nftables.service 2>/dev/null)" == failed ]]; then
-  bad "nftables.service failed, so the gateway's ruleset did not load at boot: journalctl -u nftables.service says why"
+# what says the gateway's own ruleset is in force, by each rule as it is loaded
+# and not the chains' policies alone, since one accept put ahead of the others
+# lets everything in. It also says that the next boot brings it back, and that
+# an upgrade of nftables, whose package restarts the unit, removes the gateway's
+# tables alone, where Debian's own stop takes netavark's and every ban above.
+if firewall="$("${ROOT}/scripts/dmz-setup.sh" --check 2>&1)"; then
+  pass "${firewall}"
 else
-  at_boot=", and nftables.service, enabled, loads it at boot"
+  bad "the firewall is not as .env gives it. make dmz applies it, and asks for keep:"
+  sed 's/^/      /' <<<"${firewall}"
 fi
-if ! need nft; then
-  skip "the gateway's ruleset: nft is not installed"
-else
-  if ! gw_table="$(nft list table inet gateway 2>/dev/null)"; then
-    bad "table inet gateway is not loaded, so nothing but netavark's rules filters this host: sudo ./scripts/dmz-setup.sh"
-  else
-    accepting=""
-    for chain in input forward; do
-      hook="$(awk -v c="${chain}" '$1 == "chain" && $2 == c { f = 1; next } f && / hook / { print; exit }' <<<"${gw_table}")"
-      [[ "${hook}" == *"hook ${chain} "*"policy drop;"* ]] || accepting+="${chain} "
-    done
-    if [[ -n "${accepting}" ]]; then
-      bad "in table inet gateway, not at policy drop: ${accepting% }. What no rule names passes there: sudo ./scripts/dmz-setup.sh"
-    else
-      pass "table inet gateway is loaded, its input and forward chains at policy drop${at_boot}"
-    fi
-  fi
+# dmz-setup.sh loads the ruleset and enables nftables.service without starting
+# it, so the unit reads inactive until the first boot after an install, and
+# failed is the one state of it that says anything.
+if need systemctl && [[ "$(systemctl is-active nftables.service 2>/dev/null)" == failed ]]; then
+  bad "nftables.service failed, so the gateway's ruleset did not load at boot: journalctl -u nftables.service says why"
 fi
 
 # Anything that sets iptables' FORWARD policy to DROP, as Docker's engine

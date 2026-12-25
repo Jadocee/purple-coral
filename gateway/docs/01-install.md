@@ -293,7 +293,7 @@ flowchart TB
 
   OUT["rendered output<br/>0600 for bouncer/, traefik/crowdsec-lapi-key<br/>and vector/remote.yaml, readable otherwise"]
 
-  subgraph CALLERS["nine callers, six owners"]
+  subgraph CALLERS["eight callers, six owners"]
     direction TB
     C1["config-render container<br/>traefik squid vector crowdsec security-txt homepage"]
     C2["host-prep.sh: crowdsec"]
@@ -302,8 +302,7 @@ flowchart TB
     C6["failover-setup.sh: keepalived"]
     C9["uptime-kuma.sh: uptime-kuma"]
     C5["validate.sh: everything, twice"]
-    C7["setup.sh: nftables network"]
-    C8["lan-inventory.sh: nftables traefik crowdsec squid"]
+    C7["lan-inventory.sh: nftables traefik crowdsec squid"]
   end
 
   OUT --> C1 --> V1["named volumes:<br/>traefik-conf, squid-conf, vector-conf"]
@@ -316,8 +315,7 @@ flowchart TB
   OUT --> C6 --> V6["/etc/keepalived/keepalived.conf, root-owned,<br/>replaced only after keepalived -t passes on a candidate"]
   OUT --> C9 --> V9["Uptime Kuma's monitors and status page,<br/>made through its API from a throwaway tree"]
   OUT --> C5 --> V5["a throwaway tree: the check, not the deployment"]
-  OUT --> C7 --> V10["a throwaway tree, compared with what is installed<br/>to decide whether the firewall step runs"]
-  OUT --> C8 --> V11["a throwaway tree, read for the grants<br/>make inventory reports"]
+  OUT --> C7 --> V10["a throwaway tree, read for the grants<br/>make inventory reports"]
 ```
 
 The two gates are the whole mechanism. A new variable has to be registered in

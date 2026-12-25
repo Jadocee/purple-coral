@@ -1,0 +1,121 @@
+#!/usr/bin/env bash
+# The gateway's and the standby's own scripts, each host a box of the
+# sandbox's image on a stand-in LAN, as a Pi runs them. Each installs its
+# firewall with an operator's answers. What the host then runs is asked after
+# as setup.sh and smoke.sh ask: as installed, when a second firewall step must
+# ask nothing, and with one thing changed at a time, which must be named.
+#
+# Each case states what it expects, and the run exits 1 if any does not hold.
+# Run it when a script of either Pi's that it runs, or tools/in-force.sh,
+# changes.
+#
+#   sudo tests/pi.sh [gateway|standby]
+#                         needs root's Podman and the image tests/sandbox.sh
+#                         build makes, and no network
+set -uo pipefail
+
+# shellcheck source=tests/lib.sh
+source "$(dirname "$0")/lib.sh"
+if [[ "${1:-}" != --inside ]]; then
+  IMAGE=localhost/estate-sandbox:trixie
+  declare -A address=([gateway]=192.168.0.2 [standby]=192.168.0.3)
+  [[ $EUID -eq 0 ]] || { echo "Run it as root: a box is a privileged container." >&2; exit 2; }
+  podman image exists "${IMAGE}" || { echo "No box image yet: tests/sandbox.sh build" >&2; exit 2; }
+  work="$(mktemp -d)" status=0 box=""
+  trap '[[ -z "${box}" ]] || podman stop -t 10 "${box}" >/dev/null 2>&1; rm -rf -- "${work:?}"' EXIT
+  (($#)) || set -- gateway standby
+  for host in "$@"; do
+    [[ -n "${address[${host}]:-}" ]] || { echo "No such Pi: ${host}" >&2; exit 2; }
+    box="estate-pi-test-${host}"
+    # tests/sandbox/boot.sh makes the LAN from this, with the router and an
+    # administrator's computer on it.
+    printf '%s\n' BOX_NETWORK=isolated BOX_NIC=eth0 "BOX_ADDRESS=${address[${host}]}/24" \
+      BOX_ROUTER=192.168.0.1 BOX_ADMIN=192.168.0.225 >"${work}/box.env"
+    podman run -d --rm --name "${box}" --hostname "${host}" --privileged --systemd=always --network none \
+      -v /var/lib/containers -v "${work}/box.env:/etc/estate-sandbox/box.env:ro" \
+      -v "${ROOT}:/tree:ro" "${IMAGE}" >/dev/null || exit 2
+    for _ in $(seq 180); do
+      case "$(podman exec "${box}" systemctl is-system-running --wait 2>/dev/null)" in running | degraded) break ;; esac
+      sleep 1
+    done
+    podman exec -i "${box}" systemd-run --pipe --quiet --wait --collect -p KillMode=process \
+      bash /tree/tests/pi.sh --inside "${host}" || status=1
+    podman stop -t 10 "${box}" >/dev/null 2>&1
+  done
+  exit "${status}"
+fi
+
+# --- inside a box, as root ----------------------------------------------------
+HOST="$2"
+mkdir -p /opt/selfhost
+cp -r "/tree/${HOST}" /tree/tools /opt/selfhost/
+cp "/tree/tests/fixtures/${HOST}.env" "/opt/selfhost/${HOST}/.env"
+chmod 0600 "/opt/selfhost/${HOST}/.env"
+useradd -m -G sudo pi
+echo 'pi ALL=(ALL) NOPASSWD: ALL' >/etc/sudoers.d/pi
+chown -R pi: /opt/selfhost
+cd "/opt/selfhost/${HOST}" || exit 2
+
+# A step of setup.sh as the account that owns the checkout, with what is typed
+# at it on its standard input. applies: the firewall step, to its end.
+step() { out="$(runuser -u pi -- ./scripts/setup.sh --only "$1" 2>&1)"; }
+applies() { step firewall <<<"$1" && has "${out}" "Ruleset persisted to /etc/nftables.conf"; }
+asks_nothing() { step firewall </dev/null && has "${out}" "skipped: every rule of the firewall"; }
+# The question a script's --check answers. agrees: it finds what the host runs
+# as the checkout gives it. differs: it does not, and says so with each PART.
+ask() { out="$("${CHECK[@]}" 2>&1)"; }
+agrees() { ask; }
+differs() {
+  local part
+  ! ask || return 1
+  for part in "$@"; do has "${out}" "${part}" || return 1; done
+}
+envset() { sed -i "s|^$1=.*|$1=$2|" .env; }
+
+case "${HOST}" in
+  gateway)
+    TABLE="inet gateway" DROPIN=/etc/systemd/system/nftables.service.d/gateway.conf
+    CHECK=(./scripts/dmz-setup.sh --check) FIRST=$'y\ny\nkeep' ;;
+  standby)
+    TABLE="inet standby" DROPIN=/etc/systemd/system/nftables.service.d/60-standby.conf
+    CHECK=(./scripts/firewall-setup.sh --check) FIRST=$'y\nkeep' ;;
+esac
+read -r -a table <<<"${TABLE}"
+
+section "${HOST}: the firewall, asked after"
+expect "before it is installed, what is missing is named" \
+  differs "/etc/nftables.conf is not as" "${DROPIN} is missing." "table ${TABLE} is not loaded."
+expect "the step applies it, answered as an operator does" applies "${FIRST}"
+expect "it is then as .env gives it" agrees
+expect "the step again asks nothing" asks_nothing
+nft insert rule "${table[@]}" input counter accept
+nft insert rule "${table[@]}" forward counter accept
+expect "an accept put ahead of both chains' rules is shown as the host's" \
+  differs "table ${TABLE}, as loaded, is not as" $'-\t\tcounter accept'
+systemctl restart nftables.service
+expect "a restart of nftables puts the repository's rules back" agrees
+handle="$(nft -a list chain "${table[@]}" forward | sed -n 's/.*ct state invalid drop.* # handle //p' | head -n 1)"
+nft delete rule "${table[@]}" forward handle "${handle}"
+expect "a rule gone from the loaded table is shown as missing" differs $'+\t\tct state invalid'
+systemctl restart nftables.service
+if [[ "${HOST}" == gateway ]]; then
+  nft 'flush set inet gateway geo_allow; add element inet gateway geo_allow { 198.51.100.0/24, 203.0.113.0/24 }'
+  expect "the countries geo-allow.sh loads later are no difference" agrees
+  nft insert rule ip gateway_nat postrouting masquerade
+  expect "a rule put into the translation of addresses is shown" \
+    differs "table ip gateway_nat, as loaded, is not as" $'-\t\tmasquerade'
+  systemctl restart nftables.service
+fi
+envset ROUTER_IP 192.168.0.9
+expect "a value changed in .env is named in the file and in the table" \
+  differs "/etc/nftables.conf is not as" "/etc/systemd/network/12-lan.network is not as" "table ${TABLE}, as loaded, is not as"
+envset ROUTER_IP 192.168.0.1
+rm "${DROPIN}"
+systemctl daemon-reload
+systemctl disable --quiet nftables.service
+expect "nftables.service left to Debian's stop, and not loaded at boot, is named" \
+  differs "${DROPIN} is missing." "nftables.service is disabled" "nftables.service does not stop by"
+expect "the step then runs again" applies $'y\nkeep'
+expect "and puts both back" agrees
+
+finish
