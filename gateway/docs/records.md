@@ -3552,12 +3552,12 @@ capability, logged no error and answered `alive.gw-health`, and the health
 check's lookup returned. It was taken before the three days the estate waits for
 a release. Not run: recursion, which the test host could not reach, or the Pi.
 
-### Unbound's recursion (2026-12-23)
+### Unbound's recursion (2026-12-25)
 
 Unbound 1.26.3 at its pinned digest, in pairs: one with `unbound.conf` as it
 was, one as it is, each with root hints naming a stand-in that answered for
-the root and a zone `lab.` under it. The validator was off, since the
-stand-in signs nothing, and `drill` asked each from inside its container.
+the root and a zone `lab.` under it. The validator was off for the first two,
+whose stand-in signs nothing, and `drill` asked each from inside its container.
 
 - 0x20. The stand-in answered names under `lb.lab` with one of four addresses
   at random and the question lower-cased, as a load balancer that ignores
@@ -3569,11 +3569,19 @@ stand-in signs nothing, and `drill` asked each from inside its container.
   from the cache, served expired with a TTL of 30 once its 300 s had run.
   Once the stand-in answered again, the new file resolved new names at once,
   and the old one gave SERVFAIL for 446 s more.
+- The referral path. The stand-in held 122 zones, 66 of them signed, the root
+  and the TLDs among them, and answered after 20 ms. Twenty new names, each a
+  CNAME into a CDN's zone, cost 425 questions with `harden-referral-path` on
+  and 179 with it off, a median of 224 ms and 211 ms. Ten names with four
+  nameservers each, under four TLDs, cost 350 and 88, at 180 ms and 104 ms.
+  Every answer was NOERROR, and those of signed names validated. With the
+  referral for a zone forged, then with the one for its TLD, a signed name gave
+  SERVFAIL and an unsigned one the forged address, on and off alike.
 - `scripts/recursion.sh`, pointed at a third Unbound with the new file,
   passed twice with NOERROR. With the stand-in silent it failed twice after
   8 s, naming no answer, while the warmed name still answered with a TTL
   of 280.
-- Not run: on the Pi, against the real root with DNSSEC, or through
+- Not run: on the Pi, against the internet's own servers, or through
   `gateway-recursion.timer` and its push to Uptime Kuma.
 
 ### PostgreSQL 19 on the Pi (2026-12-09)

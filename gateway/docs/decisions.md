@@ -1535,8 +1535,8 @@ Returning to mvance restores an image that cannot run on arm64.
 
 ### Unbound tries a silent server again, and asks without 0x20 (2026-12-23)
 
-`unbound.conf`, here and in the standby's copy, sets `infra-keep-probing: yes`
-and `use-caps-for-id: no`.
+`unbound.conf`, here and in the standby's copy, sets `infra-keep-probing: yes`,
+`use-caps-for-id: no` and `harden-referral-path: no`.
 
 **Why.** While the WAN is down every nameserver goes silent, and Unbound's
 infrastructure cache doubles each one's timeout until it is marked down. A
@@ -1558,6 +1558,15 @@ and picked one of four addresses, ten names of ten failed with it on and
 resolved with it off. Source ports and query IDs stay random, and DNSSEC
 validates what a signed zone answers.
 
+It calls `harden-referral-path` experimental as well, off by default for the
+load it puts on others' servers. It looks up each nameserver met on the way, and
+its address, by itself. Behind a stand-in root and its zones, half the sites
+signed, twenty new names behind a CDN cost 425 questions upstream with it on and
+179 with it off, and ten names with four nameservers each 350 and 88. It
+stopped nothing: with the referral for a zone forged, or for its TLD, a signed
+name failed to validate either way, and an unsigned one gave the forged address
+either way.
+
 **What it costs.** A server that is truly down is probed again each time its
 backoff passes, two minutes at most, rather than left alone for fifteen. An
 unsigned zone's answers lose the few bits of guard against forgery that the
@@ -1565,7 +1574,9 @@ case of their letters added.
 
 **What a naive change would break.** Turning `use-caps-for-id` back on fails
 names whose authority does not echo case and varies its answers, now and then
-and per name, and `caps-exempt` lists only the ones already known. Removing
+and per name, and `caps-exempt` lists only the ones already known. Turning
+`harden-referral-path` on asks two to four times as much for each new name, most
+of all after the weekly reboot has emptied the cache. Removing
 `infra-keep-probing` brings back a quarter of an hour of SERVFAIL for new
 names after each outage, which the cache hides by answering the names already
 asked (Recursion is proved by a name no cache holds, below). The standby's
