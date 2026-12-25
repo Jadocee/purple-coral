@@ -2003,11 +2003,12 @@ there.
 ### The LAN VMs made and installed from the Pi (2026-12-25)
 
 `tests/vm-install.sh` ran `make proxmox-vm` and the gateway setup's `vms` step
-as an account of the Pi's in a Debian 13 container: 116 of 116. Earlier that
-day, before a VM made before was asked whether Mullvad's account or Renovate's
-token had changed, 107 of 107, and before installs that did not finish were
-offered again, the dashboard's summary and the order of the driver's lines,
-103 of 103. On 2026-12-24,
+as an account of the Pi's in a Debian 13 container: 125 of 125. Earlier that
+day, before the terminal showed a line in place of sudo's prompt, 116 of 116.
+Before a VM made before was asked whether Mullvad's account or Renovate's token
+had changed, 107 of 107, and before installs that did not finish were offered
+again, the dashboard's summary and the order of the driver's lines, 103 of 103.
+On 2026-12-24,
 without the sentence naming the operator's values, 102 of 102. Earlier that
 day, before the checkouts' fast-forward, the restart that did not come back and
 the missing token, 92 of 92, before and after setup gained its `accounts` step.
@@ -2034,14 +2035,14 @@ personal VM.
   alone. The checkout held `media/` and `tools/` alone, the operator's, and
   `.env` the Pi's values at mode 600.
 - sudo was answered on the run's own prompt,
-  `[estate-<16 hex digits>] password: `, and Mullvad's number without its
-  spaces, shown nowhere. `keep` and the question after it were answered once a
-  fresh login passed, the driver's line on the line after each answer. The
-  firewall, printed on the Pi, was kept after a fresh login through it. Then
-  `make smoke` and `make transcode` as root, Start at boot, the router's
-  reservation with the VM's MAC, the passwords again and the Pi's
-  `make smoke`, with no summary of the pins run first, as no Renovate VM was
-  installed.
+  `[estate-<16 hex digits>] password: `, which no run's terminal showed, whole
+  or in part. Mullvad's number was sent without its spaces and shown nowhere.
+  `keep` and the question after it were answered once a fresh login passed, the
+  driver's line on the line after each answer. The firewall, printed on the Pi,
+  was kept after a fresh login through it. Then `make smoke` and
+  `make transcode` as root, Start at boot, the router's reservation with the
+  VM's MAC, the passwords again and the Pi's `make smoke`, with no summary of
+  the pins run first, as no Renovate VM was installed.
 - The apps, Renovate and personal VMs in one run: each build took its own
   options, `--convert --omada` for the apps VM. The apps VM's `.env` took
   SearXNG's contact and the Omada devices, which a sentence after the Pi's
@@ -2053,9 +2054,10 @@ personal VM.
 - sudo-rs wrapped the prompt as `[sudo: <prompt>] Password: `, which was
   answered. Given a wrong password from the build, sudo-rs said
   `Authentication failed`, and the run left the password to the operator,
-  who typed it. A fresh login refused through the personal VM's firewall took
-  the file away again. The media VM, outside the run, was given the apps VM
-  to link. No Pi smoke followed the failures, and `make` exited 2.
+  who typed it at a prompt naming the account and the VM. A fresh login refused
+  through the personal VM's firewall took the file away again. The media VM,
+  outside the run, was given the apps VM to link. No Pi smoke followed the
+  failures, and `make` exited 2.
 - Run again over the Renovate and apps VMs, once a pull on the Pi had taken a
   new commit: nothing was made and the Renovate VM's host key came from the
   guest agent. Asked whether its token had changed, Enter said no, and no
@@ -2105,7 +2107,14 @@ personal VM.
   `make setup`, which asked for none, as the key was held. The number was
   shown nowhere. Run again with the account unchanged, Enter at the question:
   no number was asked for, and `mullvad.sh` did not run.
-- `vm-drive.py` against a closed port showed ssh's own error and its 255.
+- `vm-drive.py` alone, on a terminal, its `ssh` a stand-in. sudo's prompt and
+  sudo-rs's, cut at every byte with a wait there longer than the driver's own,
+  and sent a byte at a time, showed one line in their place and were answered
+  once whole. Quoted in other text, neither was answered, and the ordinary
+  prompt showed instead. With no password given, and with the one given refused,
+  the prompt named the account and the VM and took what the operator typed.
+  Every other byte passed on as it came, a bracket at the end of the output
+  within a second. Against a closed port it showed ssh's own error and its 255.
 - The `vms` step: a dry run said what it would offer, off a terminal and with
   no host it left the VMs, and a host taking no key of the account's was left
   alone. With one that did, it ran the installer, and the real survey found

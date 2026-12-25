@@ -8022,9 +8022,12 @@ SSH (docs/08-proxmox.md §10).
   or token it holds unless the operator says it has changed, so a run taken
   again asks for neither secret.
 - **An answer is given only when it is true.** sudo is answered on a prompt
-  the run makes up for the purpose, so no other question gets the password.
-  `keep` and the question after a fresh login are answered only once a fresh
-  login from the Pi passes, the check the operator would make.
+  the run makes up for the purpose, with a new nonce for each command, so no
+  other question gets the password. Text that quotes the prompt gets none
+  either, unless the VM's output ends there. The raw prompt reads as a fault, so
+  the terminal shows a line in its place. `keep` and the question after a fresh
+  login are answered only once a fresh login from the Pi passes, the check the
+  operator would make.
 - **The host's firewall is rendered on the Pi.** It is the one control a VM's
   root cannot reach. Asked for the file, a compromised VM could widen its own
   limits through the Pi on any run after the first. So the Pi runs the VM

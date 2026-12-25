@@ -702,7 +702,8 @@ GEN
 drive() {
   local vm="$1"
   shift
-  VM_SUDO_PASSWORD="${pass[${vm}]:-}" VM_MULLVAD_ACCOUNT="$([[ "${vm}" != media ]] || printf '%s' "${mullvad}")" \
+  VM_NAME="${WHAT[${vm}]}" VM_SUDO_PASSWORD="${pass[${vm}]:-}" \
+    VM_MULLVAD_ACCOUNT="$([[ "${vm}" != media ]] || printf '%s' "${mullvad}")" \
     python3 -I scripts/vm-drive.py "${account}@${addr[${vm}]}" "${CHECKOUT}/${vm}" "$@"
 }
 

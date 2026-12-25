@@ -847,9 +847,10 @@ The gateway's setup offers the first as its `vms` step, after the host's own
    changed, it runs `./scripts/mullvad.sh --replace` first, which registers a
    new key on that account and removes the old key's device where the account
    lists it. It answers sudo with the build's password, on a prompt of its
-   own, and Mullvad's question with the number. It answers the firewall's
-   `keep` and the question after it only once a fresh login passes. sudo
-   refusing the password leaves it to the operator to type.
+   own, and Mullvad's question with the number. The terminal shows a line in
+   that prompt's place. It answers the firewall's `keep` and the question after
+   it only once a fresh login passes. sudo refusing the password leaves it to
+   the operator to type, at a prompt that names the account and the VM.
 9. Writes Proxmox's firewall around it to `/etc/pve/firewall/<vmid>.fw`,
    printed on the Pi by the VM directory's own `proxmox-firewall.sh`, never by
    the VM (decisions.md). It keeps the file once a fresh login passes through

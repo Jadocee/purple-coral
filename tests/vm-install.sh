@@ -23,8 +23,9 @@
 #   3b. the apps VM's build left unfinished: kept when named and declined,
 #      then offered, removed and made afresh, storage hdd made for it first
 #
-# Then vm-drive.py alone and setup.sh's vms step, and after them:
-#
+#   4. vm-drive.py alone, sudo's prompt cut at every byte, quoted in other
+#      text, refused and left to the operator
+#   5. setup.sh's vms step
 #   6. the apps VM made afresh on a host whose vmbr0 is not VLAN-aware, with
 #      storage hdd's disk holding ext4: wiped once wipe is typed, then the
 #      bridge and the pool made in one run of the host's script
@@ -494,6 +495,7 @@ pi_run() {
   python3 -I /usr/local/lib/answer.py /tmp/steps /tmp/transcript op \
     make -s --no-print-directory -C "${PC}/gateway" proxmox-vm "$@"
   rc=$?
+  cat /tmp/transcript >>/tmp/transcripts
   out="$(tr -d '\r' </tmp/transcript)"
 }
 log() { cat "${L}/$1" 2>/dev/null; }
@@ -574,6 +576,7 @@ expect "... its .env op's alone, with the Pi's values" bash -c '[[ "$(stat -c "%
 v="$(log vm-media)"
 expect "its setup's sudo answered on a prompt of the run's own" bash -c '[[ "$1" =~ prompt=\[estate-[0-9a-f]{16}\]\ password:\  &&
   "$1" == *"sudo ok"* ]]' _ "${v}"
+expect "... a line shown in that prompt's place" grep -qx '\[vm-drive\] sudo was given the password\.' <<<"${out}"
 expect "... Mullvad's number given, without its spaces" has "${v}" "mullvad=1234567890123456"
 expect "... and shown nowhere" bash -c '[[ "$1" != *1234567890123456* && "$1" != *"1234 5678"* ]]' _ "${out}"
 expect "... keep and the fresh login's question answered once a fresh login passed" bash -c '[[ "$1" == *keep=keep* &&
@@ -622,7 +625,7 @@ That is no GitHub token: github_pat_.*for a classic one\..*the rest: $
 github_pat_TESTTOKEN123
 Go ahead\?.*\[Y/n\] $
 y
-sudo refused the password from the build, so it is yours to type\.
+sudo refused the password given, so it is yours to type\.\s+\[sudo\] password for op on the personal VM: $
 op-sudo-pw
 STEPS
 # make exits 2 when its recipe fails, whatever the recipe's own status.
@@ -651,7 +654,7 @@ expect "... its setup's keep refused when a fresh login fails, so the change rev
 expect "... and it stops there, no firewall written" bash -c '[[ "$1" == *"The Renovate VM stopped at make setup, which says above how to resume. make proxmox-vm VM=renovate takes its steps again."* ]] &&
   test ! -e /etc/pve/firewall/111.fw' _ "${out}"
 v="$(log vm-personal)"
-expect "the personal VM's sudo-rs prompt read, the build's wrong password noticed" bash -c '[[ "$1" == *"sudo refused the password from the build, so it is yours to type."* &&
+expect "the personal VM's sudo-rs prompt read, the build's wrong password noticed" bash -c '[[ "$1" == *"sudo refused the password given, so it is yours to type."* &&
   "$2" =~ prompt=\[estate-[0-9a-f]{16}\]\ password:\  && "$2" == *"sudo ok"* ]]' _ "${out}" "${v}"
 expect "... its firewall put back when a fresh login fails through it" bash -c '[[ "$1" == *"A fresh login failed through /etc/pve/firewall/110.fw"* &&
   "$1" == *"The personal VM stopped at Proxmox'"'"'s firewall around it."* ]] && test ! -e /etc/pve/firewall/110.fw' _ "${out}"
@@ -762,7 +765,132 @@ expect "... installed, its firewall written afresh" bash -c '[[ "$1" == *"The ap
   test -f /etc/pve/firewall/109.fw && ! grep -q "^cicustom" /etc/pve/qemu-server/109.conf' _ "${out}"
 
 # --- 4. vm-drive.py alone ----------------------------------------------------------------
-section "4. vm-drive.py, its ssh failing"
+section "4. vm-drive.py alone, against a VM that prints what the test chooses"
+# relay.py CASE drives it on a terminal as the operator would, its ssh one
+# that runs the VM's side here, relay.py vm CASE. That side prints the case's
+# strings, waits its numbers of seconds and reads a line, as sudo does, where
+# the case holds None. The case passes when the terminal shows exactly what it
+# is to show, every byte.
+cat >/usr/local/lib/relay.py <<'RELAY'
+import os, pty, select, sys, termios, time, tty
+
+GAP = 0.2  # Longer than the driver waits before it takes a prompt for one.
+ORDINARY = b"[sudo] password for op on the media VM: "
+ANSWERED = b"[vm-drive] sudo was given the password.\r\n"
+EVERY = bytes(range(256))
+ODD = [EVERY, EVERY[::-1], b"[" * 300, b"[sudo: [e", b"state] [[estate- x", b"\xc3", b"\xa9[", b"[sudo: [estate-"]
+
+
+def case(name, marker):
+    """What the VM prints and does, and what the terminal is to show for it."""
+    kind, _, form = name.partition(":")
+    asks = {"sudo": marker, "sudo-rs": b"[sudo: " + marker + b"] Password: "}.get(form)
+    if kind == "cut":
+        does, shows = [], b""
+        for at in range(1, len(asks)):
+            does += [b"%d " % at if at % 2 else b"%d\n" % at, asks[:at], GAP, asks[at:], None]
+            shows += (b"%d " % at if at % 2 else b"%d\r\n" % at) + ANSWERED + b"got pw\r\n"
+        return does, shows
+    if kind == "bytes":
+        return [x for b in asks for x in (bytes([b]), 0.004)] + [None], ANSWERED + b"got pw\r\n"
+    if kind == "quoted":
+        texts = [(b"[sudo] password for op: ",) * 2, (b"[estate-0123456789abcdef] password: ",) * 2,
+                 (b"[sudo: [estate-0123456789abcdef] password: ] Password: ",) * 2,
+                 (asks + b"x", ORDINARY + b"x"), (asks + b"\x1b[0m", ORDINARY + b"\x1b[0m"),
+                 (b"env: " + asks + b"\n", b"env: " + ORDINARY + b"\r\n"),
+                 (asks[:-3] + b"?", b"[sudo] passwor?" if form == "sudo" else b"[sudo: " + ORDINARY + b"] Passwor?")]
+        return [x for text, _ in texts for x in (text, "still")], b"".join(shown + b" ok\r\n" for _, shown in texts)
+    if kind == "typed":
+        return [asks, None], ORDINARY + b"\r\ngot typed 1\r\n"
+    if kind == "refused":
+        wrong = b"Sorry, try again." if form == "sudo" else b"sudo: Authentication failed, try again."
+        said = b"[vm-drive] sudo refused the password given, so it is yours to type.\r\n"
+        return ([asks, None, wrong + b"\n", asks, None, asks, None],
+                ANSWERED + b"got pw\r\n" + wrong + b"\r\n" + said + ORDINARY + b"\r\ngot typed 1\r\n" + ORDINARY + b"\r\ngot typed 2\r\n")
+    if kind == "other":
+        return ["raw"] + [x for text in ODD for x in (text, GAP)] + [b"end"], b"".join(ODD) + b"end"
+    return [b"wait [", 2.0, b"==>]\n"], b"wait [==>]\r\n"
+
+
+def put(data):
+    while data:
+        data = data[os.write(1, data):]
+
+
+def vm(name):
+    for step in case(name, os.environ["SUDO_PROMPT"].encode())[0]:
+        if step == "raw":
+            tty.setraw(0)
+        elif step == "still":
+            put(b" ANSWERED\n" if select.select([0], [], [], 0.5)[0] else b" ok\n")
+        elif step is None:
+            echo = termios.tcgetattr(0)
+            quiet = echo[:3] + [echo[3] & ~termios.ECHO] + echo[4:]
+            termios.tcsetattr(0, termios.TCSANOW, quiet)
+            line = os.read(0, 1024)
+            termios.tcsetattr(0, termios.TCSANOW, echo)
+            put(b"\ngot " + line)
+        elif isinstance(step, float):
+            time.sleep(step)
+        else:
+            put(step)
+
+
+def operator(name):
+    pid, fd = pty.fork()
+    if pid == 0:
+        os.environ.update(PATH="/usr/local/lib/relay:" + os.environ["PATH"], VM_NAME="the media VM",
+                          VM_SUDO_PASSWORD="" if name.startswith("typed") else "pw")
+        os.execv(sys.executable, [sys.executable, "-I", "/tmp/pc/gateway/scripts/vm-drive.py", "op@192.0.2.22", "/",
+                                  sys.executable, "-I", __file__, "vm", name])
+    seen, came, typed, end = b"", {}, 0, time.monotonic() + 200
+    while time.monotonic() < end:
+        if select.select([fd], [], [], 0.3)[0]:
+            try:
+                data = os.read(fd, 65536)
+            except OSError:
+                break
+            came.update((at, time.monotonic()) for at in range(len(seen), len(seen) + len(data)))
+            seen += data
+        elif name.startswith(("typed", "refused")) and seen.endswith(ORDINARY):
+            typed += 1
+            os.write(fd, b"typed %d\r" % typed)
+    os.close(fd)
+    status = os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1])
+    want = case(name, b"[estate-0123456789abcdef] password: ")[1]
+    if status or seen != want:
+        at = next((i for i, (a, b) in enumerate(zip(seen, want)) if a != b), min(len(seen), len(want)))
+        sys.exit("%s: exit %d, then at byte %d %r, not %r" % (name, status, at, seen[max(0, at - 30):at + 60], want[max(0, at - 30):at + 60]))
+    if name == "lone" and came[seen.index(b"[") + 1] - came[seen.index(b"[")] < 1:
+        sys.exit("lone: the bracket came with the text after it")
+
+
+if sys.argv[1] == "vm":
+    vm(sys.argv[2])
+else:
+    operator(sys.argv[1])
+RELAY
+install -d -m 0755 /usr/local/lib/relay
+printf '#!/bin/sh\nfor last; do :; done\nexec sh -c "$last"\n' >/usr/local/lib/relay/ssh
+chmod 0755 /usr/local/lib/relay/ssh
+declare -A relay=()
+for case in cut:sudo cut:sudo-rs bytes:sudo bytes:sudo-rs quoted:sudo quoted:sudo-rs typed:sudo typed:sudo-rs refused:sudo refused:sudo-rs other lone; do
+  as_op python3 -I /usr/local/lib/relay.py "${case}" >"/tmp/relay-${case}" 2>&1 &
+  relay["${case}"]=$!
+done
+relayed() {
+  local case bad=0
+  out=""
+  for case; do wait "${relay[${case}]}" || { bad=1; out+="$(cat "/tmp/relay-${case}")"$'\n'; }; done
+  return "${bad}"
+}
+expect "sudo's prompt cut at any byte and held there: never shown, a line in its place, answered once whole" relayed cut:sudo cut:sudo-rs
+expect "... and byte by byte" relayed bytes:sudo bytes:sudo-rs
+expect "quoted in other text, or another prompt altogether: never answered, and the nonce never shown" relayed quoted:sudo quoted:sudo-rs
+expect "no password given: an ordinary prompt with the account and the VM, and what the operator types passed on" relayed typed:sudo typed:sudo-rs
+expect "the one given refused: said, then the same, each time sudo asks" relayed refused:sudo refused:sudo-rs
+expect "every other byte passed on as it came" relayed other
+expect "... a bracket at the end of the output too, within a second" relayed lone
 out="$(as_op python3 -I "${PC}/gateway/scripts/vm-drive.py" op@192.0.2.98 /opt/selfhost/media true 2>&1)"; rc=$?
 expect "ssh's own error shown, and its 255" bash -c '[[ "$1" == 255 && "$2" == *"Connection refused"* ]]' _ "${rc}" "${out}"
 
@@ -1060,6 +1188,9 @@ v="$(log vm-media)"
 expect "the run passes" test "${rc}" = 0
 expect "... no number asked, no new key" bash -c '[[ "$1" != *"account number"* && "$1" != *"account'"'"'s number"* && "$1" != *"with a new key"* &&
   "$(grep -c "^mullvad.sh" <<<"$2")" == 1 && "$(grep -c "^mullvad=" <<<"$2")" == 1 ]]' _ "${out}" "${v}"
+
+out=""
+expect "in none of these runs did the terminal show the marker of sudo's prompt" bash -c '[[ -s "$1" ]] && ! grep -q "\[estate-" "$1"' _ /tmp/transcripts
 
 printf '\n%d passed, %d failed\n' "${passed}" "${failed}"
 (( failed == 0 ))
