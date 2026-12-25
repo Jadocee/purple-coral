@@ -232,7 +232,7 @@ fi
 # design.
 PKGS=/var/lib/selfhost-health/packages
 SWEEP_EVERY=$(( 7 * 86400 ))
-SWEEP_BUDGET=20
+SWEEP_BUDGET="${SWEEP_BUDGET:-20}"
 
 # Files a package's own maintainer script writes into as it installs, so that
 # dpkg's checksum, taken of the file as shipped, never matches. Each is passed

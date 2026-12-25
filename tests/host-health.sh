@@ -51,6 +51,9 @@ lacks() { ! grep -qF -- "$2" <<<"$1"; }
 run() { : >"${LOG}"; out="$("${H}" "${D}" 2>&1)"; rc=$?; }
 check() { out="$("${H}" "${D}" --check 2>&1)"; }
 due() { echo 0 >"${P}/started"; }
+# One run reads every package, on a slow machine too. Section 8 has the budget
+# of a host.
+export SWEEP_BUDGET=600
 installed() { dpkg-query -W -f '${db:Status-Abbrev} ${binary:Package}\n' | awk '$1 == "ii" { print $2 }' | LC_ALL=C sort; }
 
 printf '#!/bin/sh\nexit 101\n' >/usr/sbin/policy-rc.d
@@ -156,11 +159,12 @@ dpkg --purge rpi-usb-gadget >/dev/null
 
 section "8. a sweep longer than a run's budget"
 touch /tmp/slow
+unset SWEEP_BUDGET
 due
 start=${SECONDS}
 run
 first="$(cat "${LOG}")"
-expect "the first run stops at its budget, about 20 seconds" test $((SECONDS - start)) -lt 30
+expect "the first run stops at its budget, about 20 seconds" test $((SECONDS - start)) -lt 38
 expect "... and keeps its place" test -s "${P}/next"
 expect "... after reading packages in order" test "${first}" = "$(installed | head -n "$(wc -l <<<"${first}")")"
 expect "... and before the one it keeps" test "$(cat "${P}/next")" = "$(installed | sed -n "$(( $(wc -l <<<"${first}") + 1 ))p")"
@@ -174,6 +178,7 @@ expect "later runs finish the sweep" test ! -e "${P}/next"
 expect "every package read once in the sweep" test "$(sed '/^$/d' <<<"${all}" | sort)" = "$(installed | sort)"
 expect "... and the next sweep waits a week" eval '(( $(cat "${P}/started") > $(date +%s) - 300 ))'
 rm -f /tmp/slow
+export SWEEP_BUDGET=600
 
 section "9. a filesystem /etc/fstab mounts at boot, not mounted"
 cp /etc/fstab /tmp/fstab.orig

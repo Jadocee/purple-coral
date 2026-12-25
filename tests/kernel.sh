@@ -163,7 +163,7 @@ else
 fi
 exec qemu-system-x86_64 -machine q35 "${cpu[@]}" -smp "$(($(nproc) < 4 ? $(nproc) : 4))" -m 2048 \
   -kernel /disk/vmlinuz -initrd /disk/initrd \
-  -append "root=/dev/vda rw console=ttyS0 quiet systemd.hostname=media systemd.set_credential_binary=tmpfiles.extra:${credential}" \
+  -append "root=/dev/vda rw console=ttyS0 quiet systemd.hostname=media systemd.default_device_timeout_sec=900 systemd.set_credential_binary=tmpfiles.extra:${credential}" \
   -drive file=/run/estate/root.qcow2,if=virtio,format=qcow2,cache=unsafe \
   -drive file=/run/estate/images.img,if=virtio,format=raw,readonly=on \
   -netdev "user,id=lan,restrict=on,net=${address%.*}.0/24,host=${address%.*}.1,hostfwd=tcp:127.0.0.1:2222-${address}:22" \
@@ -174,10 +174,12 @@ EOF
 # A command in the guest, as its account.
 guest() { podman exec -i "${NAME}" ssh guest "$@"; }
 
-# Waits until the guest has booted, again where $1 is the boot before.
+# Waits until the guest has booted, again where $1 is the boot before. In
+# software on a busy machine that has taken over ten minutes, and its disks
+# longer than the 90 seconds systemd gives them.
 boot=""
 booted() {
-  local now deadline=$((SECONDS + 600))
+  local now deadline=$((SECONDS + 1800))
   while ((SECONDS < deadline)) && [[ -n "$(jobs -pr)" ]]; do
     now="$(guest cat /proc/sys/kernel/random/boot_id </dev/null 2>/dev/null)"
     if [[ -n "${now}" && "${now}" != "${1:-}" ]]; then
