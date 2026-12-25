@@ -74,7 +74,7 @@ linux/arm64 docker.io/library/postgres:19.0-alpine@sha256:6b82e2d3451fb17269ec89
 linux/arm64 docker.io/library/traefik:v3.8.3@sha256:1b619d8d1a5b81c0669c88bb131d09e8fbf578f5105e6d4bc516121ef7db0a09 gateway/traefik's build
 linux/arm64 docker.io/louislam/uptime-kuma:2.5.13-slim-rootless@sha256:fcd08ebd043fbd3ab05a5d58d908d64fe72d05afab67aa0616aa7e623c4bd227 gateway/uptime-kuma's build
 linux/arm64 docker.io/timberio/vector:0.64.0-alpine@sha256:27d3b143120b514d456d5bb0efbce544971321cbefe158c57995506fe45608c7 gateway/vector
-linux/arm64 docker.io/ubuntu/squid:7.2-26.04_edge@sha256:ce85cbfd7261f87b3679b2972e65e275cbf32676219b3bd01ba4039f1fb6fd44 gateway/squid
+linux/arm64 docker.io/ubuntu/squid:7.2-26.04_edge@sha256:70dc38bde1704c88ec1d8c1e05a915f88ea0530236468b53b19942aafa264698 gateway/squid
 linux/arm64 ghcr.io/bakito/adguardhome-sync:v0.10.3@sha256:7a4c1d65b513089767adffa44d9f2bc98ebcd33c2d9518510fe21d72b7d1b9ab gateway/adguardhome-sync
 linux/arm64 ghcr.io/goauthentik/server:2026.11.1@sha256:14657b22a2a406c7f33bf4884c6bef5ae69ac328fd9e8df183adccd9b28f1c9d gateway/authentik-server, gateway/authentik-worker
 linux/arm64 ghcr.io/tecnativa/docker-socket-proxy:v0.5.0@sha256:1f5038b54f06c3e18422902cf00ba21803d1c97805aae032e5e6673d532d3459 gateway/dashboard-socket-proxy, gateway/docker-socket-proxy, gateway/dozzle-socket-proxy

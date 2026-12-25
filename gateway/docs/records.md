@@ -3601,14 +3601,25 @@ while no Vector ran were not archived, the limit `docker_logs` has.
   archive once for each of Vector's repeated asks: 85 times at 0.59.0, 128 at
   0.60.0 and 69 in the run that proved the fix. With it, once.
 
-### Squid (2026-12-22)
+### Squid (2026-12-25)
 
-- The tag's build of 2026-12-22 against the pin's of 2026-12-19, under Podman
-  4.9.3. Of 4,763 regular files in the amd64 build, only `.rock/metadata.yaml`
-  changed, and its package list is the same. It is Squid 7.7.
-  `squid-gnutls -k parse` read the `gateway.conf` rendered from
-  `tests/fixtures/gateway.env`, exited 0 and printed the same five warnings.
-  Not run: the arm64 build, which this machine cannot run.
+- The tag's build of 2026-12-25 against the pin's of 2026-12-21, under Podman
+  4.9.3 and taken before the three days the estate waits. Of 4,631 files in the
+  amd64 build and 4,638 in the Pi's arm64 build, 28 changed in each and none was
+  added or removed. They move glibc from 2.43-2ubuntu2.8 to 2.43-2ubuntu2.9 and
+  krb5 from 1.22.1-2ubuntu4.3 to 1.22.1-2ubuntu4.4, both security updates, and
+  the rock's own lists. No file of Squid's changed, and both are Squid 7.7.
+- In each amd64 build, `squid-gnutls -k parse` read the `gateway.conf`
+  rendered from `tests/fixtures/gateway.env`, exited 0 and printed the same
+  five warnings. Under the unit's arguments each ran as `_daemon_` with no
+  capability, on two networks of a test host: one in `DOCKER_SUBNET` with a
+  stand-in resolver at 172.28.0.12, and one at 198.51.100.0/24 with a web server.
+  Each fetched from the server by address and by name, gave 503 for a name that
+  does not exist and served a package again from its memory. Each refused with
+  403 a LAN host, a container by address, the DMZ, the carrier's shared range
+  and a `CONNECT` to a private address. On TERM the new build logged
+  `Exiting normally` and stopped within 5 seconds. Not run: the arm64 build,
+  which this machine cannot run.
 - In an isolated box (`tests/sandbox.sh up gateway --isolated --images`),
   Podman 5.4.2 and netavark 1.14.0 with its nftables driver, the box's `eth0`
   at 192.168.0.2 and the host step's networks: a stand-in DNS server that
@@ -3625,20 +3636,6 @@ while no Vector ran were not archived, the limit `docker_logs` has.
   was not reproduced (The Pi's install under Podman, above).
 - Not run: the firewall step itself under a running Squid, AdGuard loading
   the filters step's lists while Squid asks it and 172.28.0.12 on the Pi.
-
-- The tag's build of 2026-12-19 against the pin's of 2026-12-17, under Podman
-  4.9.3, taken before the three days the estate waits. Of 5,352 files in the
-  amd64 build and 5,357 in the Pi's arm64 build, 82 changed in each and none
-  was added or removed. They move Perl from 5.40.1-7ubuntu0.6 to
-  5.40.1-7ubuntu0.7, `libtdb1` from 2:1.4.14+samba4.23.6+dfsg-1ubuntu2.4 to
-  2:1.4.14+samba4.23.6+dfsg-1ubuntu2.8 and Pebble from v1.33.4 to v1.33.5. No
-  file of Squid's changed, and both are Squid 7.7.
-- In each amd64 build, `squid-gnutls -k parse` read the `gateway.conf`
-  rendered from `tests/fixtures/gateway.env`, exited 0 and printed the same
-  five warnings. Under Pebble, with `PEBBLE_VERBOSE`, no capability,
-  `no_new_privs` and 2048 PIDs, the new build started Squid 7.7 as
-  `_daemon_`, accepting on port 3128, and stopped with exit 0. Not run: a
-  request through it, or the arm64 build, which this machine cannot run.
 - On 2026-12-02, with its logs on stderr, on Docker 29.9.2, each request's line
   reached the container's log once and Pebble's restart repeated none. Squid's
   stop lines arrived once. `cache-report.sh` read its copy.
