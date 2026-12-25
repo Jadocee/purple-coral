@@ -24,6 +24,11 @@ a `$`, since the file holds it as written where the stacks expanded it: give
 it a new value, by the procedure its row names. It fails quotes, blanks and
 comments around a value in any key.
 
+A stack that does not come up prints the last lines its units logged, with
+`[hidden]` in place of each secret `.env` holds and of what looks like one
+(`tools/stack-why.py`). `make logs` and `journalctl` hide nothing, so read what
+they show before sharing it.
+
 ## The Pi (gateway/)
 
 | `.env` key | Read by | How | Rotating it |

@@ -603,8 +603,24 @@ each unit's state, its queued job and its restarts in one `systemctl show`, and
 its container's health from Podman. Every 30 seconds it says what it still
 waits for. It fails, naming what is not up, once systemd has restarted a unit
 twice or no unit has come up for 10 minutes, and an hour bounds the whole. A
-unit restarted twice is named with the commands that show its container's log
-and its unit's journal.
+unit without a health check is up 30 seconds after its last start, and fails
+the wait at its fifth restart where each look finds it running. A service named
+to `up` is waited for with those it depends on.
+
+Each unit that keeps failing, has failed, is unhealthy or has been starting for
+a minute is then named with the commands that show its logs, and with why, as
+`tools/stack-why.py` finds it:
+
+- the last ten lines of its container's log, and of its unit's journal, where
+  Podman and crun say why a container never started
+- what its container's last failed health check said
+- one line on what AppArmor refused its container's processes, where the
+  kernel's log holds any refusal of theirs
+
+A line that repeats is shown once, with how often, and a long one loses its
+middle. Every value that the units' environment files and `.env` hold under a
+secret's name is printed as `[hidden]`, plain or escaped, and so is whatever
+has the shape of a secret.
 
 **Why.**
 
@@ -631,6 +647,24 @@ and its unit's journal.
 - Twice rather than once, so that a single failed start is retried before the
   step gives up. gluetun's second restart comes about 10 minutes after the step
   starts it.
+- A service without a health check that dies seconds after each start is
+  running at most looks, so the wait took it for up. It has five restarts
+  rather than two, as one that dies until its database answers is on its way
+  up.
+- A service named to `up` stays queued for one it depends on that keeps
+  failing, or starts without it after a failed start. Waited for alone, it
+  ended the wait after 10 minutes in the first case, with nothing on the
+  failure, and passed it in the second.
+- The operator of a failed step has its transcript, and shares that. The
+  commands alone left the reason on the host.
+- A service may log its own password, or its database's address with the
+  password in it. The names in `.env` say which values are secret. The shapes
+  cover what `.env` never held, such as a password an application makes up at
+  its first start. The reader opens those files itself, so no value is on a
+  command line.
+- Podman removes a container as it fails, and its health log with it. So each
+  look keeps the failed health checks of the units not yet up, and their
+  processes, as AppArmor's lines name a process and not its container.
 
 **Weighed and set aside:**
 
@@ -648,6 +682,8 @@ and its unit's journal.
   `systemctl start`. Its job waits for every start ordered before it, which
   one unit that never turns healthy holds for good.
 - Count a unit with a job queued as up, whatever its state.
+- Have the wait print a line of a log but through `tools/stack-why.py`, which
+  hides the secrets in it.
 - Set the stall limit below the longest one unit's start budget, which that
   unit's own start would then trip.
 

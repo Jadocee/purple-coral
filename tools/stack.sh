@@ -11,10 +11,13 @@
 #                                           reads did, restarted, and each
 #                                           waited for until it is healthy, as
 #                                           docker compose up -d --wait did,
-#                                           what it still waits for said every
+#                                           with those it depends on, what it
+#                                           still waits for said every
 #                                           30 seconds. The wait fails once a
 #                                           unit restarts twice, nothing comes
-#                                           up for 10 minutes or an hour passes
+#                                           up for 10 minutes or an hour passes,
+#                                           with the last lines of what each
+#                                           unit that is not up has logged
 #   tools/stack.sh <dir> down [service...]  stop the target, or the services named
 #   tools/stack.sh <dir> restart [service...]
 #   tools/stack.sh <dir> ps                 each unit's state and its container's
@@ -78,7 +81,12 @@ case "${cmd}" in
       fi
       [[ "$(pm_ctl is-active "${u}.service" 2>/dev/null)" == active ]] && again+=("${u}")
     done < <(stack_services)
-    (( ${#again[@]} )) && stack_restart "${again[@]}"
+    if (( ${#again[@]} )) && ! stack_restart "${again[@]}"; then
+      for u in "${again[@]}"; do
+        [[ "$(pm_ctl is-active "${u}.service" 2>/dev/null)" == active ]] || stack_tell "${u}" "failed when it ran again"
+      done
+      exit 1
+    fi
     restart=()
     while IFS= read -r u; do
       [[ -n "${u}" ]] || continue
