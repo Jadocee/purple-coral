@@ -361,16 +361,9 @@ step_stack() {
   # the icons it was built with, and a pull or a build that nothing changed
   # takes seconds.
   setup_try as_root "${ROOT}/../tools/images.sh" "${ROOT}" || rc=3
-  # Homarr, qui, autobrr, Aurral and Audiobookshelf each hand their first
-  # account to whoever claims it on a database without one, so each is made
-  # before its unit starts it. One whose account could not be made is left out
-  # of the up below, or as it is where it runs, and so costs itself alone.
+  # Before the units start (scripts/lib.sh).
   local without=()
-  setup_try as_root ./scripts/homarr.sh --bootstrap || without+=(media-homarr)
-  setup_try as_root ./scripts/qui-account.sh || without+=(media-qui)
-  setup_try as_root ./scripts/autobrr-account.sh || without+=(media-autobrr)
-  setup_try as_root ./scripts/aurral.sh --onboard || without+=(media-aurral)
-  setup_try as_root ./scripts/audiobookshelf.sh --init || without+=(media-audiobookshelf)
+  first_accounts setup_try as_root
   # Dispatcharr's Postgres starts only once its directory exists, which this
   # makes, the all-in-one image's database carried into it first
   # (scripts/dispatcharr-db.sh).

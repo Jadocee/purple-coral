@@ -38,8 +38,32 @@ load_env "${ROOT}/.env"
 say() { printf '%-5s %s\n' "$1" "$2"; }
 
 if [[ "${COMPOSE_FILE:-}" != *compose.gpu-nvidia.yaml* ]]; then
-  say skip "COMPOSE_FILE names no NVIDIA card, so Jellyfin's transcoding is left as it is"
-  exit 0
+  # One that was here before the card went would fail every transcode.
+  API="http://${VM_MEDIA_HOST}:8096" KEY="${JELLYFIN_API_KEY:-}" MODE="${mode}" python3 -I - <<'PY'
+import json, os, sys, urllib.request
+if not os.environ["KEY"]:
+    sys.exit(print("skip  COMPOSE_FILE names no NVIDIA card, so Jellyfin's transcoding is left as it is"))
+def call(body=None):
+    request = urllib.request.Request(os.environ["API"] + "/System/Configuration/encoding",
+                                     None if body is None else json.dumps(body).encode(),
+                                     {"Authorization": 'MediaBrowser Token="%s"' % os.environ["KEY"],
+                                      "Content-Type": "application/json"})
+    with urllib.request.urlopen(request, timeout=30) as answer:
+        return answer.read()
+try:
+    have = json.loads(call())
+    if str(have.get("HardwareAccelerationType")).lower() != "nvenc":
+        print("OK    COMPOSE_FILE names no NVIDIA card, and Jellyfin asks for none")
+    elif os.environ["MODE"] == "check":
+        sys.exit("FAIL  Jellyfin transcodes on an NVIDIA card COMPOSE_FILE does not name, so every transcode fails:"
+                 " make transcode")
+    else:
+        call(dict(have, HardwareAccelerationType="none"))
+        print("SET   Jellyfin transcodes on the CPU, as COMPOSE_FILE names no NVIDIA card")
+except (OSError, ValueError) as err:
+    sys.exit("FAIL  Jellyfin's transcoding could not be read or set: %s" % err)
+PY
+  exit
 fi
 for var in JELLYFIN_HW_DECODE JELLYFIN_HW_ENCODE; do
   [[ -v "${var}" ]] || { say FAIL "${var} is missing from .env: .env.example has a GTX 1070 Ti's list" >&2; exit 1; }

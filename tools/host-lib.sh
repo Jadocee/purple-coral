@@ -135,3 +135,18 @@ send_alert() {
       -H "Title: $1" -H "Tags: warning" --data-raw "$2")" || return 1
   [[ "${code}" == 2?? ]] || { echo "ALERT_URL answered ${code}: the alert was not delivered." >&2; return 1; }
 }
+
+# Whether a disk is one a storage step partitioned and was cut short on before
+# its second file system: the step's own two partitions, backup and NAME, the
+# second with nothing on it and the first with nothing or a file system that
+# has never been mounted.
+half_partitioned() {
+  local dev="$1" name="$2" parts
+  mapfile -t parts < <(lsblk -nrpo NAME,TYPE "${dev}" | awk '$2 == "part" {print $1}')
+  (( ${#parts[@]} == 2 )) &&
+    [[ "$(blkid -p -o value -s PART_ENTRY_NAME "${parts[0]}")" == backup ]] &&
+    [[ "$(blkid -p -o value -s PART_ENTRY_NAME "${parts[1]}")" == "${name}" ]] &&
+    [[ -z "$(wipefs --noheadings "${parts[1]}" 2>/dev/null)" ]] || return 1
+  [[ -z "$(wipefs --noheadings "${parts[0]}" 2>/dev/null)" ]] ||
+    [[ "$(dumpe2fs -h "${parts[0]}" 2>/dev/null | sed -n 's/^Last mount time: *//p')" == n/a ]]
+}

@@ -64,6 +64,16 @@ for unit in ${members}; do
   stale+=("${unit}")
 done
 
+# One whose start waited for gluetun while it could not come up is inactive
+# too, and the journal's last word on its start is dependency.
+for unit in ${members}; do
+  [[ "$(pm_ctl is-active media-gluetun.service 2>/dev/null)" == active ]] || break
+  [[ "$(pm_ctl is-active "${unit}.service" 2>/dev/null)" == inactive ]] || continue
+  [[ "$(journalctl -b -q -n 1 -o cat --output-fields=JOB_RESULT _PID=1 UNIT="${unit}.service" 2>/dev/null)" == dependency ]] || continue
+  echo "${unit}: its start ended while gluetun was down"
+  stale+=("${unit}")
+done
+
 if (( ${#stale[@]} > 0 )); then
   echo "Restarting: ${stale[*]}"
   stack_restart "${stale[@]}"

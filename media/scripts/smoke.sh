@@ -229,6 +229,34 @@ else
   done
 fi
 
+# The Pi's 443 is open to the fixed address of each app that signs in through
+# Authentik, and to no other container.
+if [[ "$(host_connect "${PI_LAN_IP}" 443)" == 0 ]]; then
+  for entry in "${MEDIA_NETWORKS[@]}" "podman||||podman0"; do
+    IFS='|' read -r net _ _ internal _ <<<"${entry}"
+    [[ "${internal}" == true ]] && continue
+    case "$(probe_out "${net}" "nc -z -w 3 ${PI_LAN_IP} 443 && echo open; echo ran")" in
+      ran) pass "a container on ${net} does not reach the Pi's 443" ;;
+      *ran) bad "a container on ${net} opened ${PI_LAN_IP}:443, which only the apps that sign in through Authentik may: table inet media is not in force" ;;
+      *) bad "no probe ran on ${net}, so whether a container there reaches the Pi's 443 is unverified" ;;
+    esac
+  done
+else
+  bad "this VM could not open ${PI_LAN_IP}:443 itself, so whether a container is refused it is unverified"
+fi
+
+# Nor does a container on either of these reach its neighbour, by the drop
+# br_netfilter hands the bridge's own traffic to (scripts/host-prep.sh).
+for entry in "media_direct 172.30.1.96 8096 Jellyfin" "media_ingress 172.30.2.75 7575 Homarr"; do
+  read -r net address port app <<<"${entry}"
+  [[ "$(host_connect "${address}" "${port}")" == 0 ]] || continue
+  case "$(probe_out "${net}" "nc -z -w 3 ${address} ${port} && echo open; echo ran")" in
+    ran) pass "a container on ${net} does not reach its neighbour ${app}" ;;
+    *ran) bad "a container on ${net} opened ${app} at ${address}:${port}: br_netfilter is not loaded, or table inet media lost its drop within ${net} (sudo ./scripts/host-prep.sh)" ;;
+    *) bad "no probe ran on ${net}, so whether a container there reaches its neighbour is unverified" ;;
+  esac
+done
+
 # --- the control server and the service names ---------------------------------
 if probe media_apps "wget -q -T 5 -O /dev/null http://sonarr:8989/ping"; then
   pass "media_apps reaches Sonarr in the namespace by name"
@@ -854,6 +882,8 @@ if [[ "${COMPOSE_FILE:-}" == *compose.gpu-nvidia.yaml* ]]; then
     bad "Jellyfin's transcoding on the NVIDIA card fails its check:"
     printf '%s\n' "${gpu_out}" | grep -Ev '^(OK|note)' | sed 's/^/      /'
   fi
+elif ! gpu_out="$("${ROOT}/scripts/jellyfin-transcode.sh" --check 2>&1)"; then
+  bad "${gpu_out#FAIL  }"
 fi
 
 # Daily, as for Jellyfin: the model Inbox Zero asks for, still the one pinned,

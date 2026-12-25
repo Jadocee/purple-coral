@@ -45,7 +45,14 @@ EXCLUDES=(convertx/uploads convertx/output)
 # on is a failed backup, at the end, not a quiet one.
 EXCLUDES+=(omada/data/db omada/logs)
 
-backup_sqlite
+# In the trees of the apps that keep one alone: a page changedetection.io
+# fetches could begin like a database and is none.
+trees=()
+for row in "${APPS_DATABASES[@]}"; do
+  db="${row#*|}"
+  trees+=(--tree "${db%%/*}")
+done
+backup_sqlite "${trees[@]}"
 
 # A database the walk did not find leaves its app in no form in the archive,
 # as its live file is never tarred either: with its profile on, that is a
@@ -56,7 +63,7 @@ for row in "${APPS_DATABASES[@]}"; do
   if profile_on "${profile}" && [[ ! -f "${stage}/sqlite/${db}" ]]; then
     echo "FAIL the ${profile} profile is on, and ${CONFIG_ROOT}/${db} holds no SQLite database to snapshot." >&2
     echo "     Its app has never started, or keeps its database elsewhere now: make up, then run this again." >&2
-    exit 1
+    lacks+=("${db}")
   fi
 done
 

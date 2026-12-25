@@ -3,12 +3,15 @@
 backup.sh, held to it by a drill, and put back by restore.sh, through
 archive-vm.sh. As root, over trees the containers write. Standard library only.
 
-  sqlite-archive.py snapshot [--owners FILE] [--skip NAME] ROOT OUT LIVE [EXCLUDED...]
+  sqlite-archive.py snapshot [--owners FILE] [--skip NAME] [--tree DIR] ROOT OUT LIVE
+                             [EXCLUDED...]
       copies each database under ROOT to its place under OUT through SQLite's
       online backup API, and lists the live files in LIVE as tar patterns.
       EXCLUDED is a name at any depth, or with a / a path under ROOT. A
       database named NAME is listed and not copied, so it is in no form in
-      the archive.
+      the archive. With --tree, once for each DIR under ROOT, a database is
+      looked for there alone, and a file elsewhere that begins like one is
+      noted and archived as the plain file it is: a stranger may have sent it.
   sqlite-archive.py check [--owners FILE] [--least N] OUT
       opens each copy and runs integrity_check. Fewer than N copies, 1
       unless given, is a failure too
@@ -110,6 +113,9 @@ def snapshot(args):
                 continue
             path = os.path.join(at, name)
             rel = "./" + os.path.relpath(path, root)
+            if args.tree and rel.split("/")[1] not in args.tree:
+                print(f"note: {rel[2:]!r} begins like a database, where no app here keeps one, so it is archived as a file")
+                continue
             # LIVE is one tar pattern a line: tar 1.35 reads it on newlines
             # even with --null (src/names.c), and gnulib's add_exclude_fp trims
             # white space from each line's end. The part of a name after a
@@ -245,6 +251,7 @@ for run, names in ((snapshot, ("root", "out", "live")), (check, ("out",)), (plac
         command.add_argument("--least", type=int, default=1)
     if run is snapshot:
         command.add_argument("--skip", action="append", default=[])
+        command.add_argument("--tree", action="append", default=[])
         command.add_argument("excluded", nargs="*")
 args = parser.parse_args()
 sys.exit(1 if args.run(args) else 0)

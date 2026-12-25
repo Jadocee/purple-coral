@@ -150,7 +150,23 @@ shown="$(api show "{\"model\":\"${ALIAS}\"}")" || shown=""
 parent="$(field "${shown}" details.parent_model)"
 params="$(field "${shown}" parameters)"
 ctx="$(awk '$1 == "num_ctx" {print $2}' <<<"${params}")"
-if [[ "${parent}" != "${OLLAMA_MODEL}" || "${ctx}" != "${OLLAMA_NUM_CTX}" ]]; then
+# What else it says to the model is the model's own, but the context: a prompt
+# or a template put into it would answer the household's mail.
+changed=""
+if [[ -n "${parent}" ]]; then
+  changed="$(printf '%s\n%s\n' "$(api show "{\"model\":\"${OLLAMA_MODEL}\"}" | tr -d '\n')" "$(tr -d '\n' <<<"${shown}")" | python3 -I -c '
+import json, sys
+def kept(line):
+    doc = json.loads(line)
+    lines = (doc.get("parameters") or "").splitlines()
+    return dict({k: doc.get(k) or "" for k in ("system", "template", "messages")},
+                parameters=sorted(l.split() for l in lines if l.split()[:1] != ["num_ctx"]))
+model, alias = (kept(line) for line in sys.stdin)
+print(" ".join(k for k in model if model[k] != alias[k]))')" || changed="unknown settings"
+fi
+if [[ "${parent}" != "${OLLAMA_MODEL}" || "${ctx}" != "${OLLAMA_NUM_CTX}" || -n "${changed}" ]]; then
+  [[ "${mode}" != check || -z "${changed}" ]] ||
+    die "${ALIAS} differs from ${OLLAMA_MODEL} in its ${changed}: make ollama makes it again"
   [[ "${mode}" == check ]] &&
     die "${ALIAS} is ${parent:-absent}${ctx:+ with ${ctx} tokens}, not ${OLLAMA_MODEL} with ${OLLAMA_NUM_CTX}: make ollama makes it"
   made="$(api create "{\"model\":\"${ALIAS}\",\"from\":\"${OLLAMA_MODEL}\",\"parameters\":{\"num_ctx\":${OLLAMA_NUM_CTX}},\"stream\":false}" 120)" ||

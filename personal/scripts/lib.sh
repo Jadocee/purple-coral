@@ -21,7 +21,7 @@ render_trees() {
 # STACK_NETNS_NFT inside the account's network namespace as it starts
 # (../tools/podman.sh).
 # shellcheck disable=SC2034  # read by ../tools/podman.sh
-STACK_PROJECT=personal STACK_ROOTLESS=1 STACK_ACCOUNT=personal STACK_ENV_DIR=/etc/selfhost-personal/env
+STACK_PROJECT=personal STACK_ROOTLESS=1 STACK_ACCOUNT=personal STACK_ENV_DIR=/etc/selfhost-personal/env STACK_STATIC=1
 # shellcheck disable=SC2034  # read by ../tools/podman.sh
 STACK_NETNS_NFT=/etc/selfhost-personal/netns.nft
 # The account's home, where its images and containers are kept: on the data

@@ -162,7 +162,9 @@ podman_part="$(labelled "${dev}" podman)"
 fresh=0
 if [[ -z "${podman_part}" ]]; then
   held="$(for d in $(devices "${dev}"); do wipefs --noheadings -O DEVICE,TYPE,LABEL "${d}" 2>/dev/null; done)"
-  if [[ -n "${held}" ]] || (( $(devices "${dev}" | wc -l) > 1 )); then
+  half=0
+  ! half_partitioned "${dev}" podman || half=1
+  if (( ! half )) && { [[ -n "${held}" ]] || (( $(devices "${dev}" | wc -l) > 1 )); }; then
     [[ -n "${held}" ]] || held="$(lsblk -no NAME,SIZE,TYPE "${dev}")"
     {
       echo "${DISK} (${dev}) is not blank, and holds no filesystem labelled podman:"
@@ -177,16 +179,20 @@ if [[ -z "${podman_part}" ]]; then
   backup=$(( size / 5 ))
   (( backup <= BACKUP_MAX )) || backup=${BACKUP_MAX}
   backup_mib=$(( backup >> 20 ))
-  echo "Partitioning ${DISK}, which is blank: ${backup_mib} MiB labelled backup, and the rest labelled podman."
-  printf 'label: gpt\nsize=%sMiB, name=backup\nname=podman\n' "${backup_mib}" | sfdisk --quiet --wipe always "${dev}"
+  if (( half )); then
+    echo "Going on with ${DISK}, which an earlier run partitioned and did not finish."
+  else
+    echo "Partitioning ${DISK}, which is blank: ${backup_mib} MiB labelled backup, and the rest labelled podman."
+  fi
+  (( half )) || printf 'label: gpt\nsize=%sMiB, name=backup\nname=podman\n' "${backup_mib}" | sfdisk --quiet --wipe always "${dev}"
   # A kernel that declines sfdisk's re-read of the table is handed each
   # partition by partx instead.
   parts_of() { lsblk -nrpo NAME,TYPE "${dev}" | awk '$2 == "part" {print $1}'; }
   [[ "$(parts_of | wc -l)" == 2 ]] || partx -a "${dev}" 2>/dev/null || true
-  command -v udevadm >/dev/null && udevadm settle 2>/dev/null
+  ! command -v udevadm >/dev/null || udevadm settle 2>/dev/null || true
   mapfile -t parts < <(parts_of)
   (( ${#parts[@]} == 2 )) || die "sfdisk wrote ${dev}'s table, and the kernel shows ${#parts[@]} partitions on it, not 2: partx -a ${dev}, then run this again."
-  mkfs.ext4 -q -L backup "${parts[0]}"
+  mkfs.ext4 -q -F -L backup "${parts[0]}"
   # The account writes here, never root, so none of it is held back for root.
   mkfs.ext4 -q -L podman -m 0 "${parts[1]}"
   podman_part="${parts[1]}"

@@ -1311,6 +1311,13 @@ for src in bridges:
             continue
         ahead(stop, lambda i, m, x, src=src, dst=dst: can(m, "iifname", src) and can(m, "oifname", dst),
               f"what {src} sends to {dst}")
+# And what passes within media_direct or media_ingress, where nothing calls a
+# neighbour, is dropped, through br_netfilter (scripts/host-prep.sh).
+for name in sorted({"media_direct", "media_ingress"} & set(declared)):
+    bridge = declared[name]
+    if first(lambda m, bridge=bridge: between(m, bridge, bridge)) is None:
+        fail(f"the firewall's forward chain has no drop of what passes within {bridge}: a container on {name}"
+             " reaches each of its neighbours")
 # And nothing that passes within media_apps or media_db, where the
 # containers meet: br_netfilter, where it is loaded, sends what crosses one
 # bridge through this chain too.

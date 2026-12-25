@@ -188,6 +188,16 @@ fi
 # --- the networks -----------------------------------------------------------
 # Each as MEDIA_NETWORKS says, and one that exists held to it. None has a name
 # service, for the reason scripts/lib.sh gives.
+# What one container on media_direct or media_ingress sends another is
+# switched by the bridge, and reaches the firewall's drop only through
+# br_netfilter. Loaded at every boot, before the stack starts.
+if [[ "$(cat /etc/modules-load.d/media.conf 2>/dev/null)" != *br_netfilter* ]]; then
+  printf '%s\n' "# media/: the containers' same-bridge drops need it (scripts/host-prep.sh)" br_netfilter |
+    install -D -T -m 0644 /dev/stdin /etc/modules-load.d/media.conf
+  echo "Wrote /etc/modules-load.d/media.conf."
+fi
+modprobe br_netfilter || echo "WARNING: br_netfilter could not be loaded, so containers on media_direct and media_ingress reach their neighbours." >&2
+
 networks_made "${MEDIA_NETWORKS[@]}"
 
 # --- the Dozzle agent's pair --------------------------------------------------

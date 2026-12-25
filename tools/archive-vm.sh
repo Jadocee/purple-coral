@@ -19,6 +19,8 @@
 #   backup_files PASSES [TAR-OPTION...]
 #   backup_env required|optional
 #   backup_end
+# A database that cannot be copied costs the archive that one alone: the rest
+# is archived under a name of its own, .incomplete.tar.gz, and the run fails.
 # and EXCLUDES, set before the second, names what is not copied: a name at any
 # depth, or with a / a path under CONFIG_ROOT.
 #
@@ -80,6 +82,7 @@ backup_begin() {
   # timeout would take the room every later night needs.
   trap 'rm -rf -- "${stage:?}" "${archive:?}.partial"' EXIT
   mkdir -p "${stage}/sqlite" "${stage}/postgres"
+  lacks=()
 }
 
 # A live database file is not copied with the rest. Read in one pass while
@@ -87,7 +90,10 @@ backup_begin() {
 # can restore to something that does not open, or, worse, to something that
 # opens and is wrong.
 backup_sqlite() {
-  "${SQLITE[@]}" snapshot "$@" "${CONFIG_ROOT}" "${stage}/sqlite" "${stage}/live.list" "${EXCLUDES[@]}"
+  "${SQLITE[@]}" snapshot "$@" "${CONFIG_ROOT}" "${stage}/sqlite" "${stage}/live.list" "${EXCLUDES[@]}" ||
+    lacks+=("a SQLite database named above")
+  # Written last, so without it the snapshot itself stopped.
+  [[ -s "${stage}/live.list" ]] || { echo "FAIL the SQLite databases could not be looked for. Nothing was written." >&2; exit 1; }
 }
 
 # A data directory is never archived as files, so a server that is not running
@@ -97,15 +103,19 @@ backup_sqlite() {
 backup_postgres() {
   local container="$1" user="$2" db="$3" name="$4" profile="${5:-}" data
   if [[ "$(pm inspect -f '{{.State.Running}}' "${container}" 2>/dev/null)" == "true" ]]; then
-    pm exec "${container}" pg_dump -U "${user}" -d "${db}" -Fc > "${stage}/postgres/${name}.dump" ||
-      { echo "FAIL pg_dump in ${container} failed" >&2; exit 1; }
+    pm exec "${container}" pg_dump -U "${user}" -d "${db}" -Fc > "${stage}/postgres/${name}.dump" || {
+      rm -f -- "${stage:?}/postgres/${name}.dump"
+      echo "FAIL pg_dump in ${container} failed" >&2
+      lacks+=("${name}'s database")
+      return 0
+    }
     echo "postgres: ${name} dumped"
     return 0
   fi
   if [[ -z "${profile}" ]]; then
-    echo "FAIL ${container} is not running: its database was not dumped" >&2; exit 1
+    echo "FAIL ${container} is not running: its database was not dumped" >&2; lacks+=("${name}'s database"); return 0
   elif profile_on "${profile}"; then
-    echo "FAIL ${container} is not running, and the ${profile} profile is on: its database was not dumped" >&2; exit 1
+    echo "FAIL ${container} is not running, and the ${profile} profile is on: its database was not dumped" >&2; lacks+=("${name}'s database"); return 0
   fi
   data="${CONFIG_ROOT}/${container#"${STACK_PROJECT}-"}"
   if [[ -n "$(ls -A "${data}" 2>/dev/null)" ]]; then
@@ -171,11 +181,29 @@ backup_env() {
 backup_end() {
   local f mark
   local -a old
+  # A name STACK_ARCHIVE does not match, so nothing counts it as a night's
+  # archive, copies it off or prunes a whole one for it.
+  if (( ${#lacks[@]} )); then
+    archive="${archive%.tar.gz}.incomplete.tar.gz"
+    printf '%s\n' "${lacks[@]}" > "${stage}/LACKS"
+  fi
   (cd "${stage}" && find . -type f ! -name MANIFEST -print0 | sort -z | xargs -0 sha256sum > MANIFEST)
   tar -C "${stage}" -czf "${archive}.partial" .
   mv "${archive}.partial" "${archive}"
   chmod 0600 "${archive}"
   echo "wrote ${archive} ($(du -h "${archive}" | cut -f1))"
+
+  mapfile -t old < <(find "${BACKUP_DEST}" -maxdepth 1 -name "${STACK_ARCHIVE%.tar.gz}.incomplete.tar.gz" -printf '%f\n' |
+                     sort -r | tail -n +$(( ${#lacks[@]} ? 4 : 1 )))
+  for f in "${old[@]}"; do
+    rm -f -- "${BACKUP_DEST:?}/${f:?}"
+    echo "pruned ${f}"
+  done
+  if (( ${#lacks[@]} )); then
+    echo "FAIL ${archive##*/} holds all but ${lacks[*]}, so it is no whole archive and none was pruned for it." >&2
+    echo "     Mend what is named above, then run this again." >&2
+    exit 1
+  fi
 
   # The archive just written is one of the BACKUP_KEEP, and never pruned,
   # whatever the stamps of the others say. Each goes with the marker
@@ -234,6 +262,10 @@ restore_begin() {
   trap 'rm -rf -- "${scratch:?}"' EXIT
   tar -C "${scratch}" -xzf "${archive}"
   (cd "${scratch}" && sha256sum --quiet -c MANIFEST) || { echo "FAIL checksums in ${archive}" >&2; exit 1; }
+  [[ ! -s "${scratch}/LACKS" ]] || {
+    echo "note: this archive lacks $(paste -sd ',' "${scratch}/LACKS" | sed 's/,/, /g'), as its backup said, so what each belongs to comes back empty."
+    [[ "${mode}" == restore ]] || exit 1
+  }
 }
 
 # Each dump, by the image the stacks pin, so it is read by the release that

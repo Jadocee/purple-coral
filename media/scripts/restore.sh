@@ -94,10 +94,9 @@ restore_pg jellystat-db media-jellystat-db "${scratch}/postgres/jellystat.dump" 
 restore_pg dispatcharr-db media-dispatcharr-db "${scratch}/postgres/dispatcharr.dump" \
   "pg_isready -q -h 127.0.0.1 -U dispatch -d dispatcharr" -U dispatch -d dispatcharr
 
-# A database restored from before the homarr profile was on has no account,
-# and Homarr would offer its onboarding to the first person through Authentik.
-# Where that fails, as with its image not here, it costs Homarr alone.
-without=""
-"${ROOT}/scripts/homarr.sh" --bootstrap || without=media-homarr
-STACK_WITHOUT="${without}" restore_up
+# An archive from before an app's profile was on holds no account of it.
+without=()
+first_accounts env
+STACK_WITHOUT="${without[*]}" restore_up
+echo "Then make reload: it meets each app as it was restored, whose keys may be others than .env's."
 exit "${up}"

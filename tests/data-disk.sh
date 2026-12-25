@@ -122,6 +122,28 @@ expect "... nothing written to the disk" test -z "$(blkid -p "${DEV}" 2>/dev/nul
 envset BACKUP_DEST /srv/backup/apps
 undisk
 
+section "a disk an earlier run partitioned and never finished"
+disk half 16G
+printf 'label: gpt\nsize=3276MiB, name=backup\nname=podman\n' | sfdisk --quiet "${DEV}"
+partx -a "${DEV}" 2>/dev/null
+udevadm settle
+mkfs.ext4 -q -L backup "${DEV}p1"
+run
+expect "the step goes on with it" done_with "Going on with ${DD}, which an earlier run partitioned and did not finish."
+expect "... both mounted" test "$(src_of "${H}") $(src_of "${B}")" = "${DEV}p2 ${DEV}p1"
+undisk
+printf '%s\n' "${FSTAB0}" >/etc/fstab
+disk used 16G
+printf 'label: gpt\nsize=3276MiB, name=backup\nname=podman\n' | sfdisk --quiet "${DEV}"
+partx -a "${DEV}" 2>/dev/null
+udevadm settle
+mkfs.ext4 -q -L backup "${DEV}p1"
+mkdir -p /mnt/used
+mount "${DEV}p1" /mnt/used && umount /mnt/used
+run
+expect "one whose archives were ever mounted: refused" refused "is not blank, and holds no filesystem labelled podman"
+undisk
+
 section "a blank disk of 64 GiB"
 plant
 home_before="$(manifest "${H}")" backup_before="$(manifest "${B}")"

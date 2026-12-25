@@ -1818,6 +1818,18 @@ Janitorr's deletions are refused. A name beginning `sso-`, or the
 administrator's: single sign-on or the administrator would take the account
 over, so the step refuses both.
 
+### No container on `media_direct` or `media_ingress` reaches another (2026-12-25)
+
+The table drops what passes within either bridge, and `host-prep.sh` loads
+`br_netfilter` at every boot, without which the bridge switches such a
+packet past the table. `media_apps` and `media_db`, where the containers
+meet, are spared.
+
+**Why.** Nothing on either network calls a neighbour there, by name or by
+address. Before, a compromised Seerr or Tdarr could reach every port of
+Jellyfin, Aurral and Audiobookshelf, past the gateway's sign-in. The apps
+and personal VMs already kept theirs apart.
+
 ### Jellyfin may reach the Pi's 443, from its fixed address (2026-10-08)
 
 **Why.** The browser carries only the redirect. The code is exchanged server

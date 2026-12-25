@@ -106,6 +106,11 @@ never comes, and that run is the backup. Each archive holds:
   fails and says why.
 - a `MANIFEST` of checksums over all of it.
 
+A database that cannot be copied costs the archive that one alone. The rest
+is written as `apps-<date>-<time>.incomplete.tar.gz`, whose `LACKS` names what
+is missing, and the backup fails. Such an archive counts as no backup, prunes
+no whole one, is not copied off the VM and is restored only by name.
+
 It writes `BACKUP_DEST/apps-<date>-<time>.tar.gz`, readable by root alone,
 and keeps the newest `BACKUP_KEEP`, the one it has just written always among
 them. It refuses to start unless `BACKUP_KEEP` is a positive number, since

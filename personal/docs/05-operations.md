@@ -118,11 +118,15 @@ renamed over the last, so tar reads one whole, though two of them may be a
 moment apart.
 
 A database server that is not running fails the backup: Ghostfolio's always,
-Inbox Zero's, Nametag's and openNutrition's while their profiles are on. Its
-data directory is never copied as files, so the archive would hold nothing
-of it. Until a backup passes again, what changed since the newest archive is
-in none. With its profile off, a stopped database that holds data is noted,
-and its data is in no archive from then on.
+Inbox Zero's, Nametag's, openNutrition's and Dawarich's while their profiles
+are on. Its data directory is never copied as files, so the archive would
+hold nothing of it. Until a backup passes again, what changed since the
+newest archive is in none but the incomplete one. That night's run writes
+the rest as `personal-<date>-<time>.incomplete.tar.gz`, whose `LACKS` names
+what is missing. It counts as no backup, prunes no whole one, is not copied
+off the VM and is restored only by name. With its profile off, a stopped
+database that holds data is noted, and its data is in no archive from then
+on.
 
 `BACKUP_AGE_RECIPIENT` is required, and `make validate` fails it empty or
 mistyped. On a night `backup.sh` cannot encrypt `.env`, it writes the

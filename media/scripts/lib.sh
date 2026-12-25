@@ -7,7 +7,7 @@
 # is read by each reader as it starts, so a reader started before its
 # render last changed is restarted at the next up (STACK_RENDERED).
 # shellcheck disable=SC2034  # read by ../tools/podman.sh
-STACK_PROJECT=media STACK_ROOTLESS=0 STACK_ENV_DIR=/etc/selfhost-media/env STACK_RENDERED=1
+STACK_PROJECT=media STACK_ROOTLESS=0 STACK_ENV_DIR=/etc/selfhost-media/env STACK_RENDERED=1 STACK_STATIC=1
 # shellcheck source=../../tools/host-lib.sh
 source "${ROOT}/../tools/host-lib.sh" 2>/dev/null || {
   echo "tools/ is not checked out beside this directory, and the stacks run through it:" >&2
@@ -340,4 +340,18 @@ PY
   fi
   rm -rf "${tmp}"
   return 1
+}
+
+# Homarr, qui, autobrr, Aurral and Audiobookshelf each hand their first
+# account to whoever claims it on a database without one, so setup's stack
+# step and a restore make each before its unit starts it. One whose account
+# could not be made is added to the caller's 'without', to be left out of the
+# up that follows, or as it is where it runs, and so costs itself alone.
+# Each script is run by the words given.
+first_accounts() {
+  "$@" "${ROOT}/scripts/homarr.sh" --bootstrap || without+=(media-homarr)
+  "$@" "${ROOT}/scripts/qui-account.sh" || without+=(media-qui)
+  "$@" "${ROOT}/scripts/autobrr-account.sh" || without+=(media-autobrr)
+  "$@" "${ROOT}/scripts/aurral.sh" --onboard || without+=(media-aurral)
+  "$@" "${ROOT}/scripts/audiobookshelf.sh" --init || without+=(media-audiobookshelf)
 }

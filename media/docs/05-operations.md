@@ -185,8 +185,11 @@ keeps ([the estate's docs/decisions.md](../../docs/decisions.md)):
 - Jellystat's and Dispatcharr's Postgres, through `pg_dump`. With its
   profile on, a server that is not running fails the backup: its data
   directory is never copied as files, so the archive would hold no trace of
-  it. Until a backup passes again, what changed since the newest archive is
-  in none.
+  it. The night a database cannot be copied, the rest is written all the
+  same, as `media-<date>-<time>.incomplete.tar.gz`, whose `LACKS` names what
+  is missing. It counts as no backup, prunes no whole one and is not copied
+  off the VM, the newest three are kept until a backup passes, and
+  `restore.sh` takes one when it is named.
 - the rest of `CONFIG_ROOT` as files, leaving out caches, logs, transcodes,
   `dispatcharr/recordings`, Homarr's Valkey dump, the live database files,
   the old cluster Dispatcharr's carry keeps, Ollama's models, which the
@@ -314,7 +317,8 @@ namespace, with no interfaces at all, has it fail closed and stay broken.
 `media-heal.timer` runs `scripts/heal.sh` every two minutes. It compares
 each member's namespace with gluetun's by inode and restarts only the
 stranded members' units, as well as any member's unit that systemd stopped
-restarting while gluetun was down. A member stopped by hand, or with its
+restarting while gluetun was down and any whose start ended with it. A
+member stopped by hand, or with its
 profile out of `COMPOSE_PROFILES`, stays stopped. A container no unit runs,
 one started by hand into gluetun's namespace, has nothing to restart it:
 heal leaves it and rejoins the rest, then fails naming it.
@@ -396,7 +400,7 @@ their start.
 | `make up`, `make update` or `make restart` stops: "/etc/selfhost-media/wireguard_private_key, gluetun's key, is missing", or gluetun's journal says `statfs /etc/selfhost-media/wireguard_private_key: no such file or directory` | The host step has not run since this checkout moved gluetun's key into a file, or `.env`'s `WIREGUARD_PRIVATE_KEY` is empty, which `make validate` names. `make reload` writes it and restarts gluetun on it |
 | The gateway's Dozzle lists no container of this VM, or shows it gone | The agent refuses its pair: the two `.env` files differ, or one side has not run `make reload` since the pair changed. The gateway's `make validate` compares them, and its `make smoke` asks the agent. `make smoke` here says whether the agent serves this `.env`'s pair. Or `logs` is off here and on in the gateway's `MEDIA_PROFILES` |
 | The gateway's Dozzle shows this VM's logs but no action works | Intended: the agent's socket proxy refuses every write, whatever the gateway's Dozzle allows (docs/04-security.md, "Dozzle's agent") |
-| `make smoke` says `media-dozzle-socket-proxy` started from another policy than `config/static/socket-proxy/dozzle-agent.cfg` | The policy changed in the checkout since the proxy started, a pull among the ways, and a comment counts: nothing restarts a container when a file of the checkout it binds changes, and the proxy reads its policy only as it starts. `sudo ../tools/stack.sh . restart dozzle-socket-proxy`, as the message says |
+| `make smoke` says `media-dozzle-socket-proxy` started from another policy than `config/static/socket-proxy/dozzle-agent.cfg` | The policy changed in the checkout since the proxy started, a pull among the ways, and a comment counts: the proxy reads its policy only as it starts. `make up` restarts it, as it does each container that binds a file of the checkout changed since it started |
 | Imports take as long as the download, and the disk fills twice | `torrents/` and `media/` are on different filesystems, or an \*arr sees them through two mounts. `host-prep.sh` refuses the first and `validate.sh` the second |
 | `make smoke` says Bazarr hands its API key to anyone who opens it | Bazarr has no login, and with none its page carries the key to whoever loads it. The `firstrun` step of `make reload` adopts the key into `BAZARR_API_KEY`, and the `downloads` step then gives Bazarr the login `ARR_USER` |
 | `make downloads` or `make smoke` notes that an indexer gave Prowlarr nothing | Its site is down, refuses the tunnel's address or shows Cloudflare's page, and `make downloads` says which. The indexer is in place, and Prowlarr asks it again by itself, so there is nothing to run. Where none of the sites answers, look at the tunnel first: `sudo ../tools/stack.sh . logs gluetun`. One that never answers can go from `indexers:` in `downloads.yaml`, then `make downloads` removes it everywhere |
