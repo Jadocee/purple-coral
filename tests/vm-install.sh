@@ -5,12 +5,12 @@
 # Proxmox host and its four VMs. root's sshd stands for the host, with qm,
 # pvesm and pve-firewall answering from files. Each VM is an sshd of its own
 # in a mount namespace of its own, where /opt/selfhost is that VM's alone and
-# the stand-in guest agent runs. proxmox-vm.sh, proxmox-ssh.sh, the Pi's setup
-# and smoke and each VM's setup, smoke and transcode are stand-ins that log
-# what reached them. The rest is the estate's own: ssh-hold.sh, vm-drive.py,
-# vm-env.py, envfile.py, renovate-key.sh, sudo and sudo-rs, and each VM's
-# make env-import and make proxmox-firewall. A program answers the run's
-# questions as the operator would, wrong answers first:
+# the stand-in guest agent runs. proxmox-vm.sh, proxmox-ssh.sh, the Pi's
+# setup, smoke and monitors and each VM's setup, smoke and transcode are
+# stand-ins that log what reached them. The rest is the estate's own:
+# ssh-hold.sh, vm-drive.py, vm-env.py, envfile.py, renovate-key.sh, sudo and
+# sudo-rs, and each VM's make env-import and make proxmox-firewall. A program
+# answers the run's questions as the operator would, wrong answers first:
 #
 #   0. a host that can start no VM, the run stopped before any question
 #   1. the media VM offered and made, its card handed over first, then
@@ -25,7 +25,8 @@
 #
 #   4. vm-drive.py alone, sudo's prompt cut at every byte, quoted in other
 #      text, refused and left to the operator
-#   5. setup.sh's vms step, and what each VM's own setup says once it stops
+#   5. setup.sh's vms step, its monitors step, which names the VMs not
+#      installed yet, and what each VM's own setup says once it stops
 #   6. the apps VM made afresh on a host whose vmbr0 is not VLAN-aware, with
 #      storage hdd's disk holding ext4: wiped once wipe is typed, then the
 #      bridge and the pool made in one run of the host's script
@@ -42,8 +43,8 @@
 #   14. the host lost part-way, so the run ends before its VM is finished
 #
 # Each case states what it expects, and the run exits 1 if any does not
-# hold. Run it when vm-install.sh, vm-drive.py, ssh-hold.sh or the vms step
-# changes.
+# hold. Run it when vm-install.sh, vm-drive.py, ssh-hold.sh or setup.sh's
+# monitors or vms step changes.
 #
 #   tests/vm-install.sh    needs Podman, or Docker, and Debian's archive over
 #                          HTTP
@@ -220,7 +221,16 @@ elif args[:2] == ["guest", "exec"]:
 else:
     sys.exit("qm: the test's stand-in takes no %s" % " ".join(args))
 QM
-printf '#!/bin/sh\n[ "$*" = "status --storage hdd" ] && [ -e /var/lib/fakeqm/hdd ]\n' >/usr/local/sbin/pvesm
+# pvesm says whether storage hdd is there, and where a snippet is, by which
+# the real survey tells a build that did not finish.
+cat >/usr/local/sbin/pvesm <<'PVESM'
+#!/bin/sh
+case "$*" in
+  "status --storage hdd") [ -e /var/lib/fakeqm/hdd ] ;;
+  "path local:snippets/"*) echo "/var/lib/vz/snippets/${2#local:snippets/}" ;;
+  *) exit 1 ;;
+esac
+PVESM
 printf '#!/bin/sh\n[ "$1" = status ] && echo "Status: enabled/running"\n' >/usr/local/sbin/pve-firewall
 chmod 0755 /usr/local/sbin/qm /usr/local/sbin/pvesm /usr/local/sbin/pve-firewall
 
@@ -354,6 +364,11 @@ esac
 FAKE
 printf '#!/usr/bin/env bash\necho "setup $* VM_INSTALL=${VM_INSTALL:-}" >>/tmp/log/pi\n' >/tmp/src/gateway/scripts/setup.sh
 printf '#!/usr/bin/env bash\necho "smoke uid=$(id -u)" >>/tmp/log/pi\n' >/tmp/src/gateway/scripts/smoke.sh
+cat >/tmp/src/gateway/scripts/uptime-kuma.sh <<'FAKE'
+#!/usr/bin/env bash
+echo "monitors uid=$(id -u)$(printf ' [%s]' "$@")" >>/tmp/log/pi
+echo "Media: 17 of 17 monitors up"
+FAKE
 for vm in "${VMS[@]}"; do
   printf '#!/usr/bin/env bash\necho "smoke uid=$(id -u)" >>/tmp/log/vm-%s\n' "${vm}" >"/tmp/src/${vm}/scripts/smoke.sh"
 done
@@ -600,6 +615,8 @@ expect "its smoke and transcode as root, then Start at boot" bash -c '[[ "$1" ==
   grep -qx "onboot: 1" /etc/pve/qemu-server/108.conf' _ "${v}"
 expect "then the Pi's make smoke, with no Renovate VM installed to read" bash -c '[[ "$(grep -c "smoke uid=0" <<<"$1")" == 1 &&
   "$1" != *gateway-updates-summary* ]]' _ "$(log pi)"
+expect "... and what its monitors find, every VM they watch installed" bash -c '[[ "$(tail -n 1 <<<"$1")" == "monitors uid=0 [--look] [--not-installed] []" &&
+  "$2" == *"== the Pi: what Uptime Kuma finds on the VMs now, within a minute"$'"'"'\n'"'"'"Media: 17 of 17 monitors up"* ]]' _ "$(log pi)" "${out}"
 expect "the run ends with the reservation it leaves, with the VM's MAC, and the build's passwords" test "$(ending)" = \
 "== the VMs, and what is next for each
 The media VM, VM 108, is installed at 192.0.2.22. Reserve that address for BC:24:11:00:01:6C on the router (docs/05-router.md §1).
@@ -673,6 +690,8 @@ expect "... its firewall put back when a fresh login fails through it" bash -c '
 expect "the media VM's dashboard given the apps VM to link" bash -c 'grep -qx LINK_APPS=apps,convert,omada /vm/media/media/.env &&
   [[ "$(grep -c "^reload$" /tmp/log/vm-media)" == 1 ]]'
 expect "... and no Pi smoke after a failure" times "$(log pi)" "smoke uid=0" 1
+expect "... its monitors asked all the same, told the Renovate VM is not installed" test "$(log pi | tail -n 1)" = \
+  "monitors uid=0 [--look] [--not-installed] [renovate]"
 expect "the run ends with a line for each VM, saying what is next for it" bash -c '[[ "$1" == "$2"* ]]' _ "$(ending)" \
 "== the VMs, and what is next for each
 The apps VM, VM 109, is installed at 192.0.2.21. Reserve that address for BC:24:11:00:01:6D on the router (docs/05-router.md §1).
@@ -731,7 +750,7 @@ expect "... no passwords to show, none made" lacks "${out}" "Each VM's passwords
 expect "... no reload, nothing in .env changed, then the Pi's smoke" bash -c '[[ "$(grep -c "setup --reload" <<<"$1")" == 2 &&
   "$(grep -c "smoke uid=0" <<<"$1")" == 2 ]]' _ "$(log pi)"
 expect "... the dashboard's summary run once as root just before it, the Renovate VM installed" bash -c '[[ "$(grep -c "gateway-updates-summary" <<<"$1")" == 1 &&
-  "$(tail -n 2 <<<"$1")" == "systemctl restart gateway-updates-summary.service uid=0"$'"'"'\n'"'"'"smoke uid=0" ]]' _ "$(log pi)"
+  "$(tail -n 3 <<<"$1")" == "systemctl restart gateway-updates-summary.service uid=0"$'"'"'\n'"'"'"smoke uid=0"$'"'"'\n'"'"'"monitors "* ]]' _ "$(log pi)"
 
 # --- 3b. the apps VM's build left unfinished ---------------------------------------------
 section "3b. the apps VM's build left unfinished, then made afresh with storage hdd"
@@ -913,8 +932,8 @@ expect "... a bracket at the end of the output too, within a second" relayed lon
 out="$(as_op python3 -I "${PC}/gateway/scripts/vm-drive.py" op@192.0.2.98 /opt/selfhost/media true 2>&1)"; rc=$?
 expect "ssh's own error shown, and its 255" bash -c '[[ "$1" == 255 && "$2" == *"Connection refused"* ]]' _ "${rc}" "${out}"
 
-# --- 5. setup.sh's vms step ---------------------------------------------------------------
-section "5. the gateway setup's vms step, and each VM's own setup stopped"
+# --- 5. setup.sh's vms and monitors steps --------------------------------------------------
+section "5. the gateway setup's vms and monitors steps, and each VM's own setup stopped"
 cp -p "${PC}/gateway/.env" /tmp/real/gateway/.env
 real() { (cd /tmp/real/gateway && as_op ./scripts/setup.sh --only vms "$@" 2>&1); }
 out="$(real --dry-run)"
@@ -960,6 +979,35 @@ expect "... an install that did not finish offered again, its steps taken again 
   "$1" == *"The personal VM at 192.0.2.23, VM 110 on the host already: its steps taken again."* && "$1" == *"Nothing was done."* ]]' _ "${out}"
 expect "... a VM whose guest agent is silent named, and left alone" has "${out}" \
   "The Renovate VM is on the host, as VM 111, and its guest agent did not answer, so whether it was installed is not known: make proxmox-vm VM=renovate takes its steps again."
+# The monitors step, which asks the host which VMs are not installed yet: the
+# media VM its build unfinished, the apps VM not on the host, the personal
+# VM's own setup not finished and the Renovate VM's guest agent silent.
+cp -p /tmp/src/gateway/scripts/uptime-kuma.sh /tmp/real/gateway/scripts/uptime-kuma.sh
+monitors() {
+  printf '%s\n' 'password for op: $' op-sudo-pw >/tmp/steps
+  python3 -I /usr/local/lib/answer.py /tmp/steps /tmp/transcript op bash -c 'cd /tmp/real/gateway && ./scripts/setup.sh --only monitors'
+  rc=$?
+  asked="$(log pi | tail -n 1)"
+  out="$(tr -d '\r' </tmp/transcript)"$'\n'"${asked}"
+}
+monitors
+expect "the monitors step names no VM while each is installed" bash -c '[[ "$1" == 0 && "$2" == "monitors uid=0 []" ]]' _ "${rc}" "${asked}"
+cp -p /etc/pve/qemu-server/108.conf /tmp/108.conf
+echo 'cicustom: user=local:snippets/estate-media-user.yaml' >>/etc/pve/qemu-server/108.conf
+mv /etc/pve/qemu-server/109.conf /tmp/109.conf
+mv /etc/systemd/system/timers.target.wants/personal-smoke.timer /tmp/personal-smoke.timer
+mv /run/vm-renovate.ns /run/vm-renovate.ns.off
+monitors
+expect "... and each not installed yet, but not one whose guest agent is silent" bash -c '[[ "$1" == 0 && "$2" == "$3" ]]' _ "${rc}" \
+  "${asked}" "monitors uid=0 [--not-installed] [media apps personal]"
+cp -p /tmp/108.conf /etc/pve/qemu-server/108.conf
+mv /tmp/109.conf /etc/pve/qemu-server/109.conf
+mv /tmp/personal-smoke.timer /etc/systemd/system/timers.target.wants/personal-smoke.timer
+mv /run/vm-renovate.ns.off /run/vm-renovate.ns
+sed -i 's/^PROXMOX_HOST=.*/PROXMOX_HOST=192.0.2.98/' /tmp/real/gateway/.env
+monitors
+expect "... and none where the host does not answer, the step going on" bash -c '[[ "$1" == 0 && "$2" == "monitors uid=0 []" ]]' _ "${rc}" "${asked}"
+sed -i 's/^PROXMOX_HOST=.*/PROXMOX_HOST=192.0.2.9/' /tmp/real/gateway/.env
 # No Podman here, so each VM's own setup stops at its preflight step.
 for vm in "${VMS[@]}"; do
   out="$(cd "/tmp/real/${vm}" && as_op ./scripts/setup.sh --only preflight 2>&1)"

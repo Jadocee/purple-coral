@@ -867,7 +867,18 @@ step_heartbeat() {
 }
 
 step_authentik() { run as_root ./scripts/authentik-blueprints.sh; }
-step_monitors()  { run as_root ./scripts/uptime-kuma.sh; }
+
+# A VM whose install has not finished has its monitors down, which is no fault.
+# This account asks the Proxmox host which those are, as root here holds no key
+# of its own there. A host that does not answer leaves it unsaid.
+step_monitors() {
+  local vms="" args=()
+  if [[ ${DRY_RUN} -eq 0 ]] && grep -q '^VM_[A-Z]*_HOST=.' .env; then
+    vms="$(./scripts/vm-install.sh --not-installed 2>/dev/null)" || vms=""
+  fi
+  [[ -z "${vms}" ]] || args=(--not-installed "${vms//$'\n'/ }")
+  run as_root ./scripts/uptime-kuma.sh "${args[@]}"
+}
 
 # WG_HOST's record is held DNS-only with the DDNS updater's own token, since
 # the updater keeps a record's proxy status as it finds it (docs/decisions.md,

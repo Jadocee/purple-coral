@@ -8044,6 +8044,29 @@ the operator out. Taking a VM's host key from `ssh-keyscan` trusts whoever
 answers at the address: it comes from the build's output, or the guest agent,
 over the host's session the Pi already holds.
 
+### A VM not installed yet is told apart from one that is down (2026-12-25)
+
+The monitors step gives a VM not installed yet one line in place of its
+monitors, and `make proxmox-vm` ends by having Uptime Kuma ask the VMs' monitors
+again (docs/08-proxmox.md §10).
+
+**Why.**
+
+- **On a first install every VM's monitors are down.** The monitors step comes
+  before the VMs', and a timeout named for each service reads as a fault.
+- **The Proxmox host knows which VMs are installed.** A VM's setup enables its
+  daily smoke timer once its services run, which its guest agent sees. The
+  account that runs the setup asks, as its key opens root there. Root on the Pi
+  holds no such key, so `make monitors` and `make smoke` still name each monitor.
+- **The run ends with the real state.** Kuma asks each monitor once a minute,
+  so its last answer may be from before a VM came up. The look has Kuma ask
+  each that is not up at once, as **Resume** in its UI does, and waits.
+
+**What a naive change would break.** Moving the monitors step after the VMs'
+leaves the Pi without monitors when that step is skipped or stops. Counting a
+silent guest agent as a VM not installed hides one that is off. Giving root on
+the Pi a key to the host opens it to every script that runs as root here.
+
 ### Only a VM whose build did not finish is removed (2026-12-24)
 
 `proxmox-vm.sh` removes a VM that does not start at its first `qm start`, with

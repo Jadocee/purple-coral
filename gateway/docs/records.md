@@ -2002,13 +2002,13 @@ there.
 
 ### The LAN VMs made and installed from the Pi (2026-12-25)
 
-`tests/vm-install.sh` ran `make proxmox-vm` and the gateway setup's `vms` step
-as an account of the Pi's in a Debian 13 container: 140 of 140. Earlier that
-day, before the terminal showed a line in place of sudo's prompt and each run
-ended with a line for each VM, 116 of 116. Before a VM made before was asked
-whether Mullvad's account or Renovate's token had changed, 107 of 107, and
-before installs that did not finish were offered again, the dashboard's summary
-and the order of the driver's lines, 103 of 103. On 2026-12-24,
+`tests/vm-install.sh` ran `make proxmox-vm` and the gateway setup's `vms` and
+`monitors` steps as an account of the Pi's in a Debian 13 container: 145 of 145.
+Earlier that day, before the terminal showed a line in place of sudo's prompt
+and each run ended with a line for each VM, 116 of 116. Before a VM made before
+was asked whether Mullvad's account or Renovate's token had changed, 107 of 107,
+and before installs that did not finish were offered again, the dashboard's
+summary and the order of the driver's lines, 103 of 103. On 2026-12-24,
 without the sentence naming the operator's values, 102 of 102. Earlier that
 day, before the checkouts' fast-forward, the restart that did not come back and
 the missing token, 92 of 92, before and after setup gained its `accounts` step.
@@ -2042,7 +2042,8 @@ personal VM.
   was kept after a fresh login through it. Then `make smoke` and
   `make transcode` as root, Start at boot and the Pi's `make smoke`, with no
   summary of the pins run first, as no Renovate VM was installed. The run ended
-  with the router's reservation with the VM's MAC and the passwords again.
+  with what Uptime Kuma finds, the router's reservation with the VM's MAC and
+  the passwords again.
 - The apps, Renovate and personal VMs in one run: each build took its own
   options, `--convert --omada` for the apps VM. The apps VM's `.env` took
   SearXNG's contact and the Omada devices, which a sentence after the Pi's
@@ -2122,6 +2123,11 @@ personal VM.
   each VM made. A VM whose smoke timer was not yet enabled, as an install that
   did not finish leaves it, was offered again and its steps taken again once
   taken up. One whose guest agent was silent was named and left alone.
+- The `monitors` step gave `uptime-kuma.sh` no VM while each was installed. With
+  the media VM a build that did not finish, the apps VM not on the host and the
+  personal VM's own setup not finished, it gave those three, and left out the
+  Renovate VM, whose guest agent was silent. With a host that did not answer it
+  gave none, and went on.
 - Each VM's own setup, stopped at preflight, named the Pi's `make proxmox-vm`
   where the Pi ran it, and its own command where it did not.
 - The host lost once the go-ahead was given: the run ended with a line for the
@@ -3343,6 +3349,18 @@ rendered unit carries the check at upstream's timings.
   condition, it was named by `--check` and put back. With the variable empty,
   the converge removed it. `make validate` refused a TXT lookup and a suffix
   that is not Cloudflare's.
+- On 2026-12-25, the VMs' monitors, under Podman 4.9.3 with the fixture from an
+  empty database, each VM an address of the container's own loopback with
+  stand-in services. While none answered, the converge named each VM's monitors
+  with the reason, the media VM's 17 timed out in one line. Given each VM as not
+  installed, it said so in one line for each, and the notes on the Pi's own
+  monitors stayed as they were. With seven services up and the media VM given as
+  not installed, `--look` counted the apps VM's 4 of 4 and the personal VM's 3
+  of 7 up in 8 seconds, and named each that was not with its reason. The media
+  VM's services then came up within half a minute, and the look right after
+  found all 17 up in 5 seconds, where Kuma itself asks each once a minute. With
+  every service up it counted all 29, and `--check` found nothing changed.
+  Before the admin account was made it said so and exited 1.
 - Not run: on the Pi, in Safari or against real targets.
 
 ### Homepage v2.11.0 (2026-12-23)

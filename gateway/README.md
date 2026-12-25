@@ -346,7 +346,7 @@ matches the resolved address.
 │   ├── recovery-mail.sh      password recovery's mail: the members' addresses for make email, the relay's login for make smoke, make test-mail
 │   ├── wg-easy-totp.sh       TOTP on for wg-easy's admin, from a QR code, with a new password shown once
 │   ├── personal-profile.sh   Nametag or openNutrition on this side: its profile in PERSONAL_PROFILES, then a reload
-│   ├── uptime-kuma.sh        Uptime Kuma compared with its declared monitors, and converged on them
+│   ├── uptime-kuma.sh        Uptime Kuma compared with its declared monitors, and converged on them. --look: what it finds on the VMs now
 │   ├── lib.sh                shared .env parsing and rendering helpers
 │   ├── pg-lib.sh             Authentik's Postgres helpers, for restore.sh, pg-upgrade.sh and smoke.sh
 │   ├── pg-upgrade.sh         Authentik's database carried to the Postgres major the stack pins
@@ -378,7 +378,7 @@ matches the resolved address.
 │   ├── proxmox-ssh.sh        make proxmox-host: proxmox-host.sh sent with .env's ALERT_URL, resolvers and firewall, this account's ssh held to the host's post-quantum key, and the restart a run needs
 │   ├── ssh-hold.sh           sourced: an account's ssh held to one host's post-quantum key alone, proven by a fresh login
 │   ├── proxmox-vm.sh         a LAN VM made on the Proxmox host from Debian's cloud image, sent over SSH. --survey prints the host's bridge, VMs, cards and disks, --remove removes a build that did not finish, and --wipe a free disk's signatures
-│   ├── vm-install.sh         make proxmox-vm and setup's vms step: each LAN VM made and installed from the Pi, its host firewall rendered here
+│   ├── vm-install.sh         make proxmox-vm and setup's vms step: each LAN VM made and installed from the Pi, its host firewall rendered here. --not-installed names the VMs in .env not installed yet
 │   ├── vm-drive.py           a VM's make target run over SSH, its sudo, Mullvad's number, keep and the fresh login's question answered
 │   ├── dozzle-pair.sh        the certificate pair Dozzle and its agents authenticate with, into .env
 │   ├── check-tags.sh         registry drift for every pinned image, with --min-age DAYS and --json

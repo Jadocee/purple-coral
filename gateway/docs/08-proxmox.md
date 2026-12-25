@@ -864,7 +864,9 @@ A media VM made before and not taken in the run is given the apps and personal
 VMs just installed, for its dashboard to link, and reloaded. Once every VM taken
 is installed, the Pi's `make smoke` runs. With the Renovate VM installed, the
 dashboard's summary of the pins runs first, a few minutes, since its last run
-asked the VM before it held the Pi's key.
+asked the VM before it held the Pi's key. Then, whether or not a VM stopped,
+Uptime Kuma asks again each of the VMs' monitors that is not up, within a
+minute, and the run says how many are up and which are not.
 
 However the run went, it ends with a line for each VM taken. One installed has
 its address and MAC, for the router's reservation, the one step left by hand

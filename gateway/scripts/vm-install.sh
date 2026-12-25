@@ -5,6 +5,10 @@
 #
 #   make proxmox-vm [VM='media apps personal renovate']
 #   scripts/vm-install.sh [<vm>...]
+#   scripts/vm-install.sh --not-installed
+#
+# The last asks nothing and changes nothing. It prints each VM .env has an
+# address for whose own setup has not finished, for setup.sh's monitors step.
 #
 # With no VM named, it offers each the host and .env do not both hold. It
 # surveys the host first, proxmox-vm.sh --survey, and stops there if the host
@@ -42,10 +46,11 @@
 #     passes through it, then its make smoke
 #  9. for the media VM with its card, make transcode, then Start at boot
 #
-# Then this Pi's make smoke, once every VM taken is installed. However the
-# run went, it ends with one line for each VM and the passwords each build
-# showed. A VM's line gives its address and MAC for the router's reservation,
-# the one step left by hand, or where it stopped and how to go on.
+# Then this Pi's make smoke, once every VM taken is installed, and what
+# Uptime Kuma finds on the VMs. However the run went, it ends with one line
+# for each VM and the passwords each build showed. A VM's line gives its
+# address and MAC for the router's reservation, the one step left by hand, or
+# where it stopped and how to go on.
 #
 # A step that fails stops its VM alone, but for three. vmbr0 that is still not
 # VLAN-aware stops every build, and storage hdd chosen but not made stops the
@@ -96,13 +101,15 @@ try:
 except (ValueError, AttributeError):
     sys.exit(2)'
 }
-# Whether a VM made before was installed: its setup's schedule step enables
-# its daily smoke test, after every step that makes it serve, and the Pi then
-# writes its firewall on the host. As agent_run, 2 when its guest agent does
-# not answer.
+# Whether a VM's own setup has finished: its schedule step enables its daily
+# smoke test, after every step that makes it serve. As agent_run, 2 when its
+# guest agent does not answer.
+set_up() { agent_run "${on_host[$1]}" test -L "/etc/systemd/system/timers.target.wants/$1-smoke.timer"; }
+# Whether a VM made before was installed: set up, and its firewall then
+# written on the host by the Pi. As set_up, 2 when its agent does not answer.
 installed() {
   host_ssh test -f "/etc/pve/firewall/${on_host[$1]}.fw" || return 1
-  agent_run "${on_host[$1]}" test -L "/etc/systemd/system/timers.target.wants/$1-smoke.timer"
+  set_up "$1"
 }
 # vm_ssh VM [-n] COMMAND: ssh joins COMMAND's words into one line for the
 # VM's shell, so a caller quotes what that shell must not split.
@@ -114,7 +121,7 @@ vm_ssh() {
 }
 in_list() { [[ ",$2," == *",$1,"* ]]; }
 
-[[ -t 0 && -t 1 ]] || die "make proxmox-vm asks for what only the operator knows, so it runs on a terminal."
+[[ "${1:-}" == --not-installed || ( -t 0 && -t 1 ) ]] || die "make proxmox-vm asks for what only the operator knows, so it runs on a terminal."
 [[ -f .env ]] || die "Missing ${ROOT}/.env: make setup makes it."
 host="$(env_value PROXMOX_HOST)"
 [[ -n "${host}" ]] || die "PROXMOX_HOST is empty in .env: set it to the host's address (docs/08-proxmox.md §1), then make proxmox-host."
@@ -146,7 +153,7 @@ if ! said="$(host_ssh true 2>&1)"; then
   die "root@${host} did not take this account's key, as ssh says above. make proxmox-host puts it there and holds this account to the host's post-quantum key (docs/08-proxmox.md §6)."
 fi
 [[ -f "${HOME}/.ssh/config.d/selfhost-proxmox.conf" ]] ||
-  echo "This account's ssh still takes the host's Ed25519 key: make proxmox-host holds it to the post-quantum one."
+  echo "This account's ssh still takes the host's Ed25519 key: make proxmox-host holds it to the post-quantum one." >&2
 
 work="$(mktemp -d)"
 declare -A addr=() vmid=() mac=() pass=() rootpw=() hostkey=() result=()
@@ -205,6 +212,26 @@ survey() {
     esac
   done <<<"${facts}"
 }
+# Each VM .env has an address for that is not set up: not on the host, a build
+# that did not finish, or one whose setup did not. One whose guest agent does
+# not answer is left out, as it may be.
+not_installed() {
+  local vm rc
+  survey
+  for vm in "${VMS[@]}"; do
+    [[ -n "$(env_value "VM_${vm^^}_HOST")" ]] || continue
+    rc=1
+    if [[ -n "${on_host[${vm}]:-}" && -z "${left[${vm}]:-}" ]]; then
+      rc=0
+      set_up "${vm}" || rc=$?
+    fi
+    (( rc != 1 )) || echo "${vm}"
+  done
+}
+if [[ "${1:-}" == --not-installed ]]; then
+  not_installed
+  exit 0
+fi
 survey
 [[ "${kvm}" == yes ]] ||
   die "The host can start no VM, so nothing is asked or made: ${kvm_why}. make proxmox-host CHECK=1 passes once it can."
@@ -891,4 +918,9 @@ else
   printf '\n== the Pi: make smoke, which now checks the VMs as well\n'
   sudo ./scripts/smoke.sh || { status=1; after+=("This Pi's make smoke failed, as it says above."); }
 fi
+
+# What the VMs' monitors find was last said before the VMs were up.
+printf '\n== the Pi: what Uptime Kuma finds on the VMs now, within a minute\n'
+waiting="$(not_installed)" || waiting=""
+sudo ./scripts/uptime-kuma.sh --look --not-installed "${waiting//$'\n'/ }" || true
 exit "${status}"

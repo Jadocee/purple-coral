@@ -1787,10 +1787,12 @@ the container with the client Kuma ships, and makes Kuma hold exactly what
 `config/templates/uptime-kuma` declares: the admin account on an empty database,
 the settings, the `ALERT_URL` channel, every monitor and the status page below.
 Setup and `make reload` run it. `make smoke` compares, and
-`make monitors CHECK=1` does so by hand. A monitor it manages carries the tag
-`declared`, valued with its key, so one renamed in the UI is renamed back rather
-than duplicated. One without the tag was made by hand and is left alone. A
-monitor paused in the UI stays paused.
+`make monitors CHECK=1` does so by hand. `make proxmox-vm` ends with
+`uptime-kuma.sh --look`, which has Kuma ask again each of the VMs' monitors that
+is not up, and changes nothing. A monitor it manages carries the tag `declared`,
+valued with its key, so one renamed in the UI is renamed back rather than
+duplicated. One without the tag was made by hand and is left alone. A monitor
+paused in the UI stays paused.
 
 **What each monitor asks.**
 
