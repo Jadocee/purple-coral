@@ -532,7 +532,7 @@ at all, because the Pi is not the LAN's router and LAN traffic never crosses it.
 Both are questions a client has to answer for itself:
 
 ```bash
-make client-env                     # on the Pi: prints eleven addressing values, nothing secret
+make client-env                     # on the Pi: prints twelve addressing values, nothing secret
 eval "$(ssh pi 'cd /opt/selfhost/gateway && make -s client-env')"   # on a laptop, wired or wireless
 ./scripts/client-check.sh           # from the same checkout on that laptop
 ```

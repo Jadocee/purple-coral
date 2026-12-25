@@ -1093,6 +1093,21 @@ a connection to a port nothing serves.
   there. The other three VMs' met it in a guest (`apps/docs/records.md`, The
   IPv6 check through the VM's own firewall). No table was loaded on a host.
 
+### The client check from the work network (2026-12-25)
+
+`client-check.sh` run from a client in a network namespace, with AdGuard Home
+v1.0.3 holding what `adguard-filters.sh` gives it for `WORK_SUBNET`, a listener
+at every port the script tries and a firewall that refused them all.
+
+- From the work network it passed, where before it failed as behind a box still
+  NATting. Then each of these failed by name: a lease from another server,
+  another gateway, Squid's port and the router's page open, and AdGuard without
+  the network's rules. With no `work.txt` beside the script, the names it
+  refuses were counted as not checked.
+- From the IoT network it said what it had, but for the wording of three lines,
+  and from the LAN exactly what it had.
+- Not run: from a device on the work network, which is not built.
+
 ### AdGuard's 53 from outside the private ranges (2026-12-02)
 
 In scratch namespaces, with the fixture's rendered `gateway.nft` and 53 on

@@ -421,19 +421,27 @@ and the WireGuard port terminates on the host. The router forwards nothing else.
 ## 10. Prove it
 
 Test from a **personal** laptop on the work SSID, then on a `WORK` port, with
-its other links down. Run nothing of this on a work device (§9). Run the first
-block on the household SSID as well. It must give an address in `${LAN_SUBNET}`
-there and one in `192.168.40.0/24` on the work SSID. Otherwise an SSID is mapped
-to the wrong VLAN.
+its other links down. Run nothing of this on a work device (§9). The segment
+reaches no sshd, so paste what `make client-env` prints on the Pi into the
+laptop's shell, then run the check from a checkout of this repository there:
 
 ```bash
-ip -4 addr                                    # 192.168.40.x, from the pool
-ip route                                      # default via 192.168.40.1
-resolvectl dns || cat /etc/resolv.conf       # ${DNS_VIP} alone
-dig +short example.com                        # an answer, from AdGuard
-dig +short example.com @${PI_LAN_IP}          # an answer: rule 1 covers both addresses
-dig +short acme-svlive.svlive.serraview.com   # 0.0.0.0: work.txt's names are refused
-dig +short <a name AdGuard refuses the LAN>   # an answer: the household's lists stay off
+./scripts/client-check.sh
+```
+
+From the work network it checks the segment in place of the LAN: the laptop's
+address, gateway and lease, and that `${DNS_VIP}` is its one resolver. AdGuard
+must refuse it `work.txt`'s names and apply none of the household's lists.
+Nothing on the Pi, the router, Proxmox or the standby may answer it over TCP,
+which fails where the firmware cannot hold the router's own UI (§4.1).
+
+Run it on the household SSID as well. It says which network the laptop is on,
+which must be the LAN there and the work network here. Otherwise an SSID is
+mapped to the wrong VLAN.
+
+What it leaves to be tried by hand:
+
+```bash
 curl -so /dev/null -w '%{http_code}\n' https://example.com   # 200: the internet
 sudo dhclient -v -r <iface> && sudo dhclient -v <iface>      # a lease is released and taken again: the router answers DHCP
 ```
@@ -441,17 +449,12 @@ sudo dhclient -v -r <iface> && sudo dhclient -v <iface>      # a lease is releas
 Every one of these must fail, over TCP rather than ping (06-segments.md §4):
 
 ```bash
-for p in 22 80 443 3128 51821; do nc -vz -w3 ${PI_LAN_IP} $p; done
-nc -vz -w3 ${PROXMOX_HOST} 8006
 nc -vz -w3 ${DMZ_WEB_HOST} 80
-nc -vz -w3 ${STANDBY_LAN_IP} 53               # with failover on: rule 1 names DNS_VIP, not this
 nc -vz -w3 <a LAN laptop> 8080                # while `python3 -m http.server 8080` runs on it
 nc -vz -w3 192.168.30.2 80                    # the IoT access point's UI, once that network exists
 curl -skI -m5 http://<the 802.1Q switch>/     # its UI, from a work port
 curl -skI -m5 https://<the 802.1Q switch>/    #   on whichever scheme it serves
 curl -skI -m5 https://<the EAP723>/           # its UI, from the work SSID
-curl -skI -m5 https://${ROUTER_IP}/           # no login page, on either of the router's
-curl -skI -m5 https://192.168.40.1/           #   addresses, unless the firmware cannot hold its UI (§4.1)
 ```
 
 Then the other directions, with `python3 -m http.server 8080` running on the
