@@ -63,8 +63,8 @@ RELOAD_STEPS=(packages env vpn validate storage gpu host firewall seed stack jel
 LATE=(jellyfin firstrun downloads seeding aurral audiobooks sso plugins dashboard transcode ollama backup)
 AGAIN[jellyfin]="./scripts/setup.sh --from jellyfin   # most steps after it read the key it makes"
 # While firstrun's keys are missing, downloads and dashboard pass without what
-# reads them.
-AGAIN[firstrun]="make firstrun downloads dashboard   # the last two read the keys it makes"
+# reads them. With -k, make runs dashboard though downloads ends with 3.
+AGAIN[firstrun]="make -k firstrun downloads dashboard   # the last two read the keys it makes"
 
 as_root() { sudo "$@"; }
 

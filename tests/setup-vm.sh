@@ -162,7 +162,7 @@ for pair in "${LATE[@]}"; do
   expect "... every step after it run, the timers and the archive among them" test "$(order)" = "${whole}"
   expect "... said as it happened" has "${out}" "Step '${step}' failed, as it says above, and the run goes on without it."
   expect "... the last bar short of full" bash -c '[[ "$1" == *"done, but for 1 of its steps" && "$1" != *"100%"* ]]' _ "$(bar)"
-  expect "... and the last line it alone, with what tries it again" bash -c '[[ "$1" == "  $2 "*" "@("make $2"|"./scripts/setup.sh --from $2")* && "$3" == *"What tries it again:" ]]' _ \
+  expect "... and the last line it alone, with what tries it again" bash -c '[[ "$1" == "  $2 "*" "@("make $2"|"make -k $2"|"./scripts/setup.sh --from $2")* && "$3" == *"What tries it again:" ]]' _ \
     "$(last)" "${step}" "$(tail -n 2 <<<"${out}" | head -n 1)"
 done
 mend
@@ -240,7 +240,7 @@ fails firstrun 1
 setup --from vpn
 expect "the run exits 3" test "${rc}" = 3
 expect "... and leaves the Pi what to try again" test "$(cat "${M}/.setup-left" 2>/dev/null)" = \
-"  firstrun    make firstrun downloads dashboard   # the last two read the keys it makes
+"  firstrun    make -k firstrun downloads dashboard   # the last two read the keys it makes
   sso         make sso"
 mend
 setup --dry-run
@@ -422,16 +422,17 @@ reinstall --restore
 expect "BACKUP_KEEP=1: 1 even for the newest" refused
 
 section "the end of the gateway's and of each VM's restore"
-# From the stack's start on, once every app's data is back.
+# From the stack's start on, once every app's data is back, or from the line $2.
 state=/tmp/restore-state
 mkdir -p "${E}/gateway/scripts"
 ln -s /usr/local/bin/stand-in "${E}/gateway/scripts/failover-ctl.sh"
 restore_end() {
+  local from='\(without=""\|up=0\)'
   touch "${state}"
   out="$({ printf 'set -euo pipefail\nROOT=%q aside=/tmp/aside earlier="" restoring=true MEDIA_RESTORE_STATE=%q RESTORE_STATE=%q NO_STANDBY=0 PRERESTORE=none\n' \
              "${E}/$1" "${state}" "${state}"
            echo 'step() { echo "$1"; }; pm() { false; }; stack() { "${ROOT}/../tools/stack.sh" "${ROOT}" "$@"; }'
-           sed -n '/^\(without=""\|up=0\)$/,$p' "/tree/$1/scripts/restore.sh"; } | bash 2>&1)"
+           sed -n "/^${2:-${from}}\$/,\$p" "/tree/$1/scripts/restore.sh"; } | bash 2>&1)"
   rc=$?
 }
 for vm in gateway media apps personal; do
@@ -448,6 +449,11 @@ for vm in gateway media apps personal; do
   expect "${vm}: up did not do its work: 1, and not restored" bash -c '[[ $1 == 1 && "$2" != *"Restored."* ]]' _ "${rc}" "${out}"
   [[ "${vm}" == apps ]] || expect "... with the mark in place" test -e "${state}"
 done
+mend
+fails "stack ${E}/gateway up authentik-postgres" 3
+restore_end gateway 'step "Restoring the Authentik database"'
+expect "gateway: its database not up, so the dump not in: 1, not the 3 of a whole one" \
+  bash -c '[[ $1 == 1 && "$2" != *"Restored."* ]]' _ "${rc}" "${out}"
 mend
 fails "homarr --bootstrap" 1
 restore_end media
