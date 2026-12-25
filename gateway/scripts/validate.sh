@@ -6902,15 +6902,16 @@ if os.environ.get("VM_MEDIA_HOST") and abs_host not in waiting and next(
                     "Audiobookshelf's covers, files and streams carries reaches the log, its archive and Vector's "
                     "copies: observability.accessLogs false")
 
-# Authentik's API for what runs code inside it, or names a script for its
-# pages, as its security hardening guide lists it: a write to any of it must
-# be taken on auth.${DOMAIN} by a router on noop@internal, in any case and
-# however a slash is written. Traefik v3.8.3 routes a path with every escape
-# decoded but a reserved character's written in capitals, %2F among them
-# (pkg/muxer/http/mux.go), and Authentik hands the path on for Django to
-# decode the rest. Reads of the same, the rest of the API, the sign-in and
-# the pages must reach Authentik, its uploads authentik-files and the admin
-# interface's page alone authentik-admin.
+# Authentik's API for what runs code inside it, or names a script for its pages,
+# as its security hardening guide lists it, with the permission checks and
+# redirect stages the guide leaves out: a write to any of it must be taken on
+# auth.${DOMAIN} by a router on noop@internal, in any case and however a slash
+# is written. Traefik v3.8.3 routes a path with every escape decoded but a
+# reserved character's written in capitals, %2F among them
+# (pkg/muxer/http/mux.go), and Authentik hands the path on for Django to decode
+# the rest. Reads of the same, the rest of the API, the sign-in and the pages
+# must reach Authentik, its uploads authentik-files and the admin interface's
+# page alone authentik-admin.
 RESERVED = {"%3A", "%2F", "%3F", "%23", "%5B", "%5D", "%40", "%21", "%24", "%26", "%27", "%28", "%29", "%2A",
             "%2B", "%2C", "%3B", "%3D", "%25"}
 
@@ -6928,10 +6929,15 @@ for method, path, want in (
         ("POST", "/api/v3/stages/prompt/prompts/", None), ("POST", "/api/v3/managed/blueprints/", None),
         ("POST", "/api/v3/managed/blueprints/import/", None), ("POST", "/api/v3/managed/blueprints/0/apply/", None),
         ("POST", "/api/v3/stages/captcha/", None), ("POST", "/API/V3/Policies/Expression/", None),
+        ("POST", "/api/v3/rbac/permission_checks/", None), ("PATCH", "/api/v3/rbac/permission_checks/0/", None),
+        ("PUT", "/api/v3/rbac%2Fpermission_checks/0/", None), ("POST", "/api/v3/stages/redirect/", None),
+        ("PATCH", "/api/v3/stages%2Fredirect/0/", None),
         ("POST", "/api/v3/policies%2Fexpression/", None), ("POST", "/api%2fv3%2fmanaged%2fblueprints/", None),
         ("POST", "/api/v3/%70olicies/expression/", None), ("post", "/api/v3/stages/captcha/", None),
         ("GET", "/api/v3/policies/expression/", "authentik"), ("HEAD", "/api/v3/managed/blueprints/", "authentik"),
         ("OPTIONS", "/api/v3/propertymappings/all/", "authentik"),
+        ("GET", "/api/v3/rbac/permission_checks/", "authentik"), ("GET", "/api/v3/stages/redirect/", "authentik"),
+        ("POST", "/api/v3/rbac/roles/", "authentik"), ("PATCH", "/api/v3/admin/settings/", "authentik"),
         ("POST", "/api/v3/stages/prompt/stages/", "authentik"), ("POST", "/api/v3/policies/all/0/test/", "authentik"),
         ("POST", "/api/v3/flows/executor/default-authentication-flow/", "authentik"),
         ("GET", "/if/flow/default-authentication-flow/", "authentik"), ("GET", "/if/user/", "authentik"),

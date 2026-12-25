@@ -2566,6 +2566,16 @@ Podman 4.9.3, converged with the fixture's `.env` and the gateway's blueprints.
 - `tests/authentik.sh` found the fault where the check went on, and held it to
   one read of the worker once it ended.
 
+### What the check names (2026-12-25)
+
+On the same Authentik 2026.11.1, with what an administrator's session could
+leave behind planted by hand, `authentik-blueprints.sh --check` named every one,
+exited 1 in 42 seconds and changed nothing.
+
+- **Code and scripts.** A permission check, permission checks turned on, a
+  redirect stage bound to the sign-out flow and a footer link whose address was
+  a script. The converge set the flag and the links back itself.
+
 ### Each failed sign-in counted (2026-12-25)
 
 On the same Authentik 2026.11.1, through its own server from addresses of the
@@ -2749,6 +2759,12 @@ rendered configuration, CrowdSec's plugin left out:
   tried, a method in lower case among them. Reads answered 200, and a write
   elsewhere still reached Authentik. Straight to the server, a write spelt with
   an encoded slash made a policy, so the spellings reach Authentik's routes.
+- On 2026-12-25, at Traefik v3.8.3 on its own, 13 writes to a permission check
+  or a redirect stage answered 418: by each method that writes, in capitals,
+  with every slash encoded and with a letter encoded. The rule before had let
+  all 13 by. The five it refused still answered 418. Reads of the two, and
+  writes to a role, a prompt stage, a login stage, the system settings and the
+  sign-in, went by.
 - A failed sign-in naming another address in `X-Forwarded-For` was scored
   against the caller's own.
 - Read back after each step, a wrong password scored -1, a wrong code -2 and a

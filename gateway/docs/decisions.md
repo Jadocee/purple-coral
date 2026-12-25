@@ -3420,8 +3420,10 @@ avatar from Gravatar, or any other host, would need `img-src` widened past
 ### What runs code inside Authentik is changed on disk alone (2026-12-03)
 
 Traefik's `authentik-refused` answers 418 to every write to the API for
-expression policies, property mappings, prompts, blueprints and CAPTCHA stages,
-in any case, and with an encoded slash wherever a slash can stand.
+expression policies, property mappings, permission checks, prompts, blueprints,
+CAPTCHA stages and redirect stages, in any case, and with an encoded slash
+wherever a slash can stand. `authentik-blueprints.sh` holds the flag
+`rbac_custom_permissions` off and the footer's links to none.
 
 **Why.** The guide advises restricting configuration changes. The gateway's own
 are all in blueprints, which the worker applies from disk through `ak shell`,
@@ -3430,9 +3432,21 @@ Django to decode, so a pattern of plain slashes would let
 `/api/v3/policies%2Fexpression/` through. Reads stay, for the admin interface's
 lists.
 
+The guide names neither permission checks, new in 2026.11, nor redirect stages.
+A permission check is Python the server runs, with its secret key and database
+password in reach, once the flag is on, for each request to the part of the API
+it is bound to (`authentik/rbac/evaluator.py`). A redirect stage hands the
+browser its target unchecked, `javascript:` included, so one first in the
+sign-in flow runs a script for everyone who opens the page
+(`authentik/stages/redirect/models.py`). A footer link does it for whoever
+follows it. The flag and the links are settings, whose one form holds others an
+administrator may want, so its writes pass, and the script and `make smoke` hold
+the two instead.
+
 **What a naive change would break.** The admin interface's forms for these fail,
 and so do its Apply and Import for blueprints. An emergency change goes through
-`ak shell` on the Pi.
+`ak shell` on the Pi. A release that stores another kind of code is not covered
+until the pattern names it.
 
 ### Authentik trusts `X-Forwarded-For` from loopback and Traefik alone (2026-12-03)
 

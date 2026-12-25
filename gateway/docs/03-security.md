@@ -954,20 +954,29 @@ which `authentik-blueprints.sh` sets beside impersonation (docs/records.md,
 under Hardened by Authentik's own guide). `make smoke` reports a change.
 
 **What runs code inside Authentik is changed on disk alone.** That is expression
-policies, property mappings, prompts (whose values can be expressions),
-blueprints (whose apply can make any of these) and CAPTCHA stages (which name a
-script for the sign-in page). Traefik answers every write to their part of
-Authentik's API with 418 before Authentik sees it, from a superuser too
-(`authentik-refused` in `config/templates/traefik/dynamic/authentik.yaml.tmpl`).
-It reads the path as Authentik will: Traefik routes an encoded slash still
-encoded, and Django decodes it into a slash, so the rule takes one wherever a
-slash can stand (docs/records.md, under Hardened by Authentik's own guide).
-Reads stay, so the admin interface lists them as before. Its forms for them
-fail, as do its **Apply** and **Import** for blueprints. Change the file under
+policies, property mappings, permission checks, prompts (whose values can be
+expressions), blueprints (whose apply can make any of these), CAPTCHA stages
+(which name a script for the sign-in page) and redirect stages (whose target can
+be a script's address). Traefik answers every write to their part of Authentik's
+API with 418 before Authentik sees it, from a superuser too (`authentik-refused`
+in `config/templates/traefik/dynamic/authentik.yaml.tmpl`). It reads the path as
+Authentik will: Traefik routes an encoded slash still encoded, and Django
+decodes it into a slash, so the rule takes one wherever a slash can stand
+(docs/records.md, under Hardened by Authentik's own guide). Reads stay, so the
+admin interface lists them as before. Its forms for them fail, as do its
+**Apply** and **Import** for blueprints. Change the file under
 `config/static/authentik/blueprints` and run `make reload`, which applies
 through `ak shell` in the worker, never the API. A stolen administrator's
 session cannot make Authentik run code of its own, or put a script on the
-sign-in page.
+sign-in page that runs by itself.
+
+**Two settings that would undo that are held.** Under **System**, **Settings**,
+the flag that lets permission checks run stays off and the footer carries no
+link, since a link there may be a script's address, run by whoever follows it.
+The form stays open to an administrator, for the settings beside them, so
+`authentik-blueprints.sh` puts both back at every `make reload`. `make smoke`
+names either, any permission check stored all the same and any flow that runs a
+redirect stage, as nothing here makes one.
 
 **A content security policy on Authentik's pages.** Authentik sets none on its
 own pages and leaves one to the proxy. `authentik-csp`, on `chain-identity`, is

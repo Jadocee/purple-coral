@@ -53,11 +53,14 @@
 # can reach, Authentik's system settings being internally managed
 # (blueprints/v1/importer.py is_model_allowed at 2026.11.1): impersonation off
 # and a reason asked for it should it be turned back on, both as the guide asks,
-# avatars drawn from initials, and each name's score on a device free to fall
-# far below the five failures that turn it away and never to rise above 0.
-# Upstream's default for avatars asks Gravatar first, which sends Gravatar a
-# hash of each member's email (lib/avatars.py at 2026.11.1). Those settings it
-# sets itself, outside any apply. The bootstrap blueprint
+# avatars drawn from initials, each name's score on a device free to fall far
+# below the five failures that turn it away and never to rise above 0, no footer
+# link on its pages, and permission checks off, each of which is Python the
+# server runs. Upstream's default for avatars asks Gravatar first, which sends
+# Gravatar a hash of each member's email (lib/avatars.py at 2026.11.1). Those
+# settings it sets itself, outside any apply. A permission check all the same
+# and a flow that runs a redirect stage, which may lead to a script, it names:
+# Traefik refuses the write that would make either. The bootstrap blueprint
 # disabled stops the worker applying it on its own, not Authentik's events
 # blueprint applying it on an upgrade that changes that file, and then it makes
 # a missing akadmin again. So every account that can sign in as a superuser must
@@ -855,7 +858,8 @@ def declared():
     # below, a guesser would otherwise reach the floor and guess on, and
     # above, a sign-in would leave a score for failures to use up.
     state["settings"] = {"impersonation": False, "impersonation_require_reason": True, "avatars": "initials",
-                         "reputation_lower_limit": -1000, "reputation_upper_limit": 0}
+                         "reputation_lower_limit": -1000, "reputation_upper_limit": 0, "footer_links": [],
+                         "rbac_custom_permissions": False}
     return state
 
 
@@ -1374,6 +1378,24 @@ def compare(want, have, check=False):
         out.append(("settings", "Authentik keeps a name's score on a device between %s and %s, not %s and %s, so a "
                                 "device may guess on past the failures that turn it away"
                     % (limits[0][0], limits[1][0], limits[0][1], limits[1][1])))
+    if hs.get("footer_links") != want["settings"]["footer_links"]:
+        out.append(("settings", "Authentik's pages carry a footer link, under System, Settings, which runs a script "
+                                "for whoever follows it if its address is one: %s" % json.dumps(hs.get("footer_links"))))
+    if hs.get("rbac_custom_permissions") != want["settings"]["rbac_custom_permissions"]:
+        out.append(("settings", "Authentik lets permission checks decide who reaches its API, each of them Python its "
+                                "server runs (the flag rbac_custom_permissions, under System, Settings)"))
+    # What Traefik refuses a write to and nothing here makes, so one that
+    # stands was made around it. Only a person can say whose session did.
+    for name in have.get("permission_checks") or []:
+        out.append(("-", "Authentik holds the permission check %s, Python its server runs once permission checks are "
+                         "on, and nothing here makes one: whoever did held an administrator's session. Delete every "
+                         "one with: sudo ../tools/stack.sh . exec authentik-worker ak shell -c 'from "
+                         "authentik.rbac.models import PermissionCheck as P; P.objects.all().delete()'"
+                    % json.dumps(name)))
+    for flow, binding in sorted(have.get("redirects") or []):
+        out.append(("-", "the flow %s runs the redirect stage %s, which sends whoever reaches it to any address, a "
+                         "script's among them, and nothing here makes one: delete that binding in Authentik, under "
+                         "Flows and Stages, Flows" % (flow, json.dumps(binding))))
     return out
 
 
@@ -1415,6 +1437,8 @@ from authentik.policies.password.models import PasswordPolicy
 from authentik.policies.reputation.models import ReputationPolicy
 from authentik.providers.oauth2.models import OAuth2Provider, ScopeMapping
 from authentik.providers.proxy.models import ProxyProvider
+from authentik.rbac.apps import EnableCustomPermissions
+from authentik.rbac.models import PermissionCheck
 from authentik.sources.oauth.models import OAuthSource
 from authentik.stages.authenticator_validate.models import AuthenticatorValidateStage
 from authentik.stages.authenticator_totp.models import AuthenticatorTOTPStage
@@ -1423,6 +1447,7 @@ from authentik.stages.email.models import EmailStage
 from authentik.stages.identification.models import IdentificationStage
 from authentik.stages.invitation.models import InvitationStage
 from authentik.stages.prompt.models import Prompt, PromptStage
+from authentik.stages.redirect.models import RedirectStage
 from authentik.stages.user_login.models import UserLoginStage
 from authentik.stages.user_write.models import UserWriteStage
 from authentik.tasks.models import Task
@@ -1687,7 +1712,12 @@ state["settings"] = {"impersonation": system.impersonation,
                      "impersonation_require_reason": system.impersonation_require_reason,
                      "avatars": system.avatars,
                      "reputation_lower_limit": system.reputation_lower_limit,
-                     "reputation_upper_limit": system.reputation_upper_limit}
+                     "reputation_upper_limit": system.reputation_upper_limit,
+                     "footer_links": system.footer_links,
+                     "rbac_custom_permissions": EnableCustomPermissions.get(system)}
+state["permission_checks"] = sorted(PermissionCheck.objects.values_list("name", flat=True))
+state["redirects"] = [(b.target.slug, "%d %s" % (b.order, b.stage.name)) for b in FlowStageBinding.objects.filter(
+    stage__in=RedirectStage.objects.values("pk")).select_related("target", "stage")]
 print("STATE=" + json.dumps(state))
 PY
 )"
@@ -1786,13 +1816,20 @@ PY
 SETTINGS_PY="$(cat <<'PY'
 import json, os
 from authentik.admin.models import SystemSettings
+from authentik.rbac.apps import EnableCustomPermissions
 system = SystemSettings.objects.get(pk=True)
 want = json.loads(os.environ["SETTINGS"])
+# One of Authentik's flags, a JSON object: set by its own key, so that every
+# other flag stays as it is.
+checks = want.pop("rbac_custom_permissions")
 changed = sorted(k for k, v in want.items() if getattr(system, k) != v)
 for k in changed:
     setattr(system, k, want[k])
 if changed:
     system.save(update_fields=changed)
+if EnableCustomPermissions.get(system) != checks:
+    EnableCustomPermissions.set(checks, system)
+    changed.append("rbac_custom_permissions")
 print("SETTINGS=%s" % (",".join(changed) or "none"))
 PY
 )"

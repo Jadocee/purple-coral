@@ -1938,10 +1938,10 @@ make pg-upgrade DROP_OLD=1
    added later needs its provider in `access.yaml` too, and `make validate`
    fails until it has one. An OpenID client made in the UI is named too, until
    it is deleted there or declared in `access.yaml`. Expression policies,
-   property mappings, prompts, blueprints and CAPTCHA stages cannot be changed
-   in the admin interface at all: Traefik refuses each write, so they change in
-   the blueprints alone (docs/03-security.md, Hardening, by Authentik's own
-   guide).
+   property mappings, permission checks, prompts, blueprints, CAPTCHA stages and
+   redirect stages cannot be changed in the admin interface at all: Traefik
+   refuses each write, so they change in the blueprints alone
+   (docs/03-security.md, Hardening, by Authentik's own guide).
 
    A device whose sign-ins keep failing is turned away for up to an hour, and an
    administrator lets it in sooner under **Customization > Reputation scores**.

@@ -114,8 +114,16 @@ differs "impersonation switched on" "Authentik lets an administrator act as any 
 check 's["settings"].update(reputation_lower_limit=-5, reputation_upper_limit=5)'
 differs "the limits on a name's score as Authentik ships them" \
   "keeps a name's score on a device between -5 and 5, not -1000 and 0"
+check 's["settings"]["footer_links"] = [{"name": "Help", "href": "javascript:alert(1)"}]'
+differs "a footer link" 'follows it if its address is one: [{"name": "Help", "href": "javascript:alert(1)"}]'
+check 's["settings"]["rbac_custom_permissions"] = True'
+differs "permission checks on" "Authentik lets permission checks decide who reaches its API"
 
 section "3. what only a person puts right"
+check 's["permission_checks"] = ["planted"]'
+differs "a permission check stored" 'Authentik holds the permission check "planted"'
+check 's["redirects"] = [["default-authentication-flow", "0 planted"]]'
+differs "a redirect stage on the sign-in flow" 'default-authentication-flow runs the redirect stage "0 planted"'
 check 's["superusers"][0]["device"] = False'
 expect "a superuser with no second factor is named" has "${out}" "account: akadmin can sign in as a superuser"
 expect "  exit 3" test "${rc}" -eq 3
