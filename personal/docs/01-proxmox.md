@@ -163,10 +163,10 @@ leave it where it is in step 4. Otherwise it comes from off the VM:
 
 1. Reinstall Proxmox VE on the new SSD (the gateway's docs/08-proxmox.md).
    Skip this after losing the VM alone.
-2. Create this VM again (section 1), with its fixed address, and install
-   Podman and the operator's access as docs/02-install.md, section 1, says.
-   Clone the repository to `/opt/selfhost`, with `personal/` alone checked
-   out, as in docs/02-install.md, section 3.
+2. Create this VM again (section 1), with its fixed address, and clone the
+   repository to `/opt/selfhost`, with `personal/` and `tools/` checked out,
+   as in docs/02-install.md, section 3. Not by the Pi's `make proxmox-vm`
+   yet, which would install over an empty tree.
 3. On the machine that holds the private key, fetch the newest archive,
    decrypt it, and take `.env` out of it if your own copy is gone. The
    remote lists the archives as `personal-<stamp>.tar.gz.age`, beside the
@@ -194,18 +194,17 @@ leave it where it is in step 4. Otherwise it comes from off the VM:
    names went with the old disk: `rclone.conf` is root's, lives on the VM
    and is in no archive. Configure it again as root, which the push's timer
    runs as, under the name before the colon in `BACKUP_OFFBOX_REMOTE`, with
-   a key that cannot delete (docs/05-operations.md, The copy off the VM):
+   a key that cannot delete (docs/05-operations.md, The copy off the VM),
+   with `sudo rclone config` once step 5 has installed rclone.
 
-   ```bash
-   sudo rclone config
-   ```
-
-5. Prepare the host, mount the data disk and load the firewall, without
+5. Install the packages, prepare the host, mount the data disk and load the firewall, without
    starting the stack on an empty tree:
 
    ```bash
    cd /opt/selfhost/personal
-   for s in preflight validate storage host firewall; do ./scripts/setup.sh --only "$s" || break; done
+   for s in packages preflight validate storage host firewall; do ./scripts/setup.sh --only "$s" || break; done
+   make pull build
+   sudo ../tools/stack.sh . install
    ```
 
 6. Restore the archive:

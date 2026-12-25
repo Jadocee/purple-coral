@@ -588,6 +588,23 @@ if ! "${ROOT}/scripts/secret-files.sh"; then
   exit 1
 fi
 
+# A new card holds no image, and the units' own start neither builds one nor
+# waits long for a pull. So each comes first, and one that is here already will
+# do while the internet is away.
+stack pull || echo "      Not every image could be pulled (above). Those that are here already will do." >&2
+env -i PATH="${PATH}" HOME="${HOME}" "${ROOT}/../tools/images.sh" "${ROOT}" ||
+  echo "      Not every image of this directory's own could be pulled or built (above)." >&2
+missing=()
+images="$(env -i PATH="${PATH}" HOME="${HOME}" python3 "${ROOT}/../tools/quadlet.py" config "${ROOT}" --images)"
+while IFS= read -r image; do
+  [[ -z "${image}" ]] || pm image exists "${image}" || missing+=("${image}")
+done <<<"${images}"
+if [[ ${#missing[@]} -gt 0 ]]; then
+  echo "These images are not on this Pi, so the restored services could not start: ${missing[*]}" >&2
+  echo "Nothing has been stopped. Mend the way to the internet and run this again." >&2
+  exit 1
+fi
+
 # Whatever stops the restore part way says where the old database is and what
 # a second run does with it, and that DNS may still be with the standby.
 restore_exit() {

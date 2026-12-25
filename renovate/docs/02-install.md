@@ -97,6 +97,8 @@ make status     # the next run, and how the last one ended
 The first run with a new token is worth reading whole, `make logs`: it
 opens, or finds, the Dependency Dashboard issue, then proposes each pin
 with a release at least three days old, each as a pull request into `dev`.
+GHCR gives no date, so a move from there is proposed at once and says to look
+its release up.
 Nothing merges by itself.
 
 The first scan of the estate's images is the coming Monday at 05:47 in

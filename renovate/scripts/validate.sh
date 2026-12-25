@@ -483,6 +483,14 @@ if os.path.isfile(sys.argv[2]):
         m = re.fullmatch(r"""\s*["'](\d+)\s*(minute|hour|day|week|month)s?["']\s*""", age)
         if not m or int(m.group(1)) * hours[m.group(2)] < 72:
             out.append(f"FAIL renovate.json5 waits {age.strip()} for a release, under the three days every pin waits")
+    # A registry that dates no tag would have its moves held for good.
+    dateless = [r for r in re.findall(r"\{[^{}]*\}", body) if "timestamp-optional" in r and '"docker"' in r]
+    named = set(re.findall(r'"([a-z0-9.-]+)/\*\*"', " ".join(dateless)))
+    for line in open("estate-images.txt", encoding="utf-8"):
+        host = line.split()[1].split("/")[0] if line and line[0] != "#" else ""
+        if "." in host and host != "docker.io" and host not in named:
+            named.add(host)
+            out.append(f"FAIL renovate.json5 has no rule for {host}, which may date no tag, so a move from it may never be proposed")
     ext = re.search(r"^\s*extends\s*:\s*\[([^\]]*)\]", body, re.M)
     for preset in ("docker:pinDigests", "helpers:pinGitHubActionDigests"):
         if not ext or f'"{preset}"' not in ext.group(1):

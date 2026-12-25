@@ -68,6 +68,9 @@ unless that is UTC. Then, on a terminal, it asks for the values only you know:
 it, so a typo, a placeholder or a `WG_HOST` inside `DOMAIN` is asked again.
 After them it asks for `PROXMOX_HOST`, for a Proxmox host already installed: an
 address of its own on the LAN, outside `ADMIN_SUBNET`, which Enter leaves empty.
+The Cloudflare token needs `Zone:DNS:Edit` and `Zone:Zone:Read` on `DOMAIN`'s
+zone alone: the template "Edit zone DNS" lacks the second, and no certificate
+comes without it (Post-install, step 5).
 Once the values only you know are set, the install carries on. Enter leaves one
 for later, and without a terminal none is asked. The run then stops after `env`
 and names what is still to set: fill it in `.env`, and resume with
@@ -1586,7 +1589,8 @@ pulled without one. A tag that names another image now, rebuilt upstream
 under the same name, is reported as rebuilt (`~>`), with both digests, and
 as one row of the dashboard's Updates group rather than as a release.
 Renovate proposes each move as a pull request
-([renovate.json5](../../renovate.json5)): a release three days old, a
+([renovate.json5](../../renovate.json5)): a release three days old, or
+one marked as undated where its registry gives no date, as GHCR does not, and a
 rebuilt digest in one weekly request. By hand,
 `skopeo inspect --format '{{.Digest}}' docker://name:tag` gives the digest to
 pin.

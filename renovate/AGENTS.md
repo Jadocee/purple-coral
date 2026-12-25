@@ -106,7 +106,9 @@ memory measured on one, and a scan on the VM (section 7, items 1 to 3).
    `tools/host-health.sh`. `smoke.sh` reads all three.
 9. **A move waits three days, names a digest and waits for a person.**
    `renovate.json5` sets `minimumReleaseAge` at its top, and no rule waits
-   less than three days. It extends `docker:pinDigests` and
+   less than three days. GHCR dates no tag, so a rule lets its moves through
+   with a note to look up the date, or they would be held for good.
+   `validate.sh` fails without that rule. It extends `docker:pinDigests` and
    `helpers:pinGitHubActionDigests`, and nothing in it merges by itself.
    `validate.sh` fails each. It also fails any setting of Renovate's in
    `compose.yaml` beyond those it holds, since `RENOVATE_EXPOSE_ALL_ENV`

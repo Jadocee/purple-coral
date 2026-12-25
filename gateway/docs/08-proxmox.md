@@ -996,6 +996,12 @@ passed over. The third is the operator's account, any name but `root` and
   would free with it
   ([decisions.md](decisions.md#only-a-vm-whose-build-did-not-finish-is-removed-2026-12-24)).
 
+A VM that exists already is not made again over. `qm destroy <vmid> --purge`
+deletes every disk its settings name, the data disk on storage `hdd` with the
+archives on it too. So take that disk's line, `scsi1`, out of
+`/etc/pve/qemu-server/<vmid>.conf` first, then destroy the VM and make it again
+with `--vmid <vmid> --hdd keep`.
+
 It:
 
 1. Refuses a host without `/dev/kvm`, which can start no VM, naming the

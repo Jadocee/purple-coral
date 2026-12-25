@@ -700,7 +700,10 @@ IFS=$'\t' read -r bridge_now why < <(bridge_state)
 [[ "${bridge_now}" == yes ]] || die "No VM is made: ${why}."
 
 grep -qF "\"name\":\"${vm}\"" < <(pvesh get /cluster/resources --type vm --output-format json 2>/dev/null) &&
-  die "A VM called ${vm} exists already. A VM is installed again from nothing: back it up, then qm destroy <vmid> --purge." \
+  die "A VM called ${vm} exists already. A VM is installed again from nothing: back it up, then see its disks with" \
+    "qm config <vmid>. qm destroy <vmid> --purge deletes every one of them. Where one is on storage hdd, it holds the" \
+    "VM's archives: take its line, scsi1, out of /etc/pve/qemu-server/<vmid>.conf first, then destroy the VM and make it" \
+    "again with --vmid <vmid> --hdd keep (gateway/docs/08-proxmox.md, section 12)." \
     "One whose build did not finish goes by --remove <vmid>."
 if [[ -z "${vmid}" ]]; then
   vmid="$(pvesh get /cluster/nextid)"

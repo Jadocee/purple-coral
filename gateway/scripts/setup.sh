@@ -284,7 +284,7 @@ env_ask() {
     case "${key}" in
       DOMAIN) line="$(ask DOMAIN "DOMAIN, the private zone on Cloudflare every service is named in")" ;;
       ACME_EMAIL) line="$(ask ACME_EMAIL "ACME_EMAIL, Let's Encrypt's contact for the certificate")" ;;
-      CF_DNS_API_TOKEN) line="$(ask CF_DNS_API_TOKEN "CF_DNS_API_TOKEN, Cloudflare's token with DNS edit on DOMAIN's zone alone (not shown)" "" hidden)" ;;
+      CF_DNS_API_TOKEN) line="$(ask CF_DNS_API_TOKEN "CF_DNS_API_TOKEN, a Cloudflare token with Zone: DNS: Edit and Zone: Zone: Read on DOMAIN's zone alone (not shown)" "" hidden)" ;;
       WG_HOST) line="$(GIVEN_DOMAIN="${domain}" ask WG_HOST "WG_HOST, WireGuard's public name, outside DOMAIN")" ;;
       SECURITY_CONTACT) line="$(ask SECURITY_CONTACT "SECURITY_CONTACT, security.txt's mailto: or https:// contact" "${email:+mailto:${email}}")" ;;
     esac
@@ -1505,4 +1505,8 @@ Then confirm the parts that fail silently:
   systemctl list-timers 'gateway-*'
 DONE
 fi
+# make reinstall's record (gateway-ctl.sh), left by one whose setup stopped and
+# was gone on with by hand.
+unfinished=/var/lib/gateway-reinstall/unfinished
+if [[ ${status} -eq 0 && -z "${ONLY}" ]] && as_root grep -qsx phase=setup "${unfinished}"; then as_root rm -f "${unfinished}"; fi
 exit "${status}"

@@ -191,6 +191,12 @@ confirm() {
 
 unit_exists() { [[ -n "$(systemctl list-unit-files --no-legend "$1" 2>/dev/null)" ]]; }
 
+stop_exit() {
+  local rc=$?
+  [[ ${rc} -eq 0 ]] ||
+    printf '\nThe gateway is part way stopped (exit %s). Run this again, or bring it back with: make start\n' "${rc}" >&2
+}
+
 do_stop() {
   say "Moving DNS off this Pi"
   if [[ ${FAILOVER} -eq 0 ]]; then
@@ -202,7 +208,9 @@ do_stop() {
     note "--force: going on. Whatever holds DNS_VIP once keepalived stops here answers the LAN."
   fi
 
-  # Timers first, so nothing starts while their services stop. A disabled timer
+  trap stop_exit EXIT
+  # Timers first, and the path that wakes the Proxmox host, so nothing starts
+  # while their services stop. A disabled timer
   # stays off through a reboot. The services they start have no [Install], bar
   # gateway-geo-restore.service, which follows each ruleset load.
   say "Stopping the schedule"
@@ -210,7 +218,7 @@ do_stop() {
   while read -r unit _; do
     case "${unit}" in
       *@.service) ;;
-      *.timer) timers+=("${unit}") ;;
+      *.timer|*.path) timers+=("${unit}") ;;
       *.service) services+=("${unit}") ;;
     esac
   done < <(systemctl list-unit-files --no-legend 'gateway-*' 2>/dev/null)
@@ -239,10 +247,14 @@ do_stop() {
   local ids=()
   as_root systemctl disable --now --quiet gateway.target 2>/dev/null ||
     note "gateway.target would not stop (above). The containers are stopped by name instead"
+  # The target's stop returns before its units have stopped, so each is stopped
+  # by name too, which is waited for.
+  as_root systemctl stop 'gw-*.service' 2>/dev/null || true
+  # One may go between the list and the stop, which --ignore excuses.
   mapfile -t ids < <(podman_root ps -aq --filter name=^gw-)
   if [[ ${#ids[@]} -gt 0 ]]; then
-    podman_root stop "${ids[@]}" >/dev/null
-    podman_root rm -f -v "${ids[@]}" >/dev/null
+    podman_root stop --ignore "${ids[@]}" >/dev/null
+    podman_root rm -f --ignore -v "${ids[@]}" >/dev/null
   fi
   # wg-easy runs on the host's network, and a wg0 it left would go on admitting
   # every peer it knew, with no container behind it.
@@ -262,6 +274,7 @@ do_stop() {
   fi
 
   running || refuse "" "Not everything stopped (above)."
+  trap - EXIT
 }
 
 # What of the gateway still runs. Nothing, once stopped.
@@ -444,9 +457,21 @@ check_record() {
          "Or, if the gateway has been put right by hand since: sudo rm ${STATE}"
 }
 
+# From here on the way on is setup.sh's own, which takes the record away once a
+# whole run of it ends well.
+SETTING_UP=0
+setting_up() {
+  SETTING_UP=1
+  echo "phase=setup" | as_root tee -a "${STATE}" >/dev/null
+}
 reinstall_exit() {
   local rc=$?
   [[ ${rc} -eq 0 ]] && return 0
+  if [[ ${SETTING_UP} -eq 1 ]]; then
+    printf '\n%s\n%s\n' "The old gateway is removed, and the install after it stopped (exit ${rc}). Go on with the" \
+      "command above. Do not run make reinstall again, which would remove what is installed by now." >&2
+    return 0
+  fi
   {
     echo
     echo "The reinstall stopped part way (exit ${rc}). Put right what failed above,"
@@ -550,8 +575,10 @@ PLAN
     # It exits 3 where a service is not up, which setup's stack step tries again.
     as_root ./scripts/restore.sh --from "${BACKUP}" --yes || (( $? == 3 ))
     say "The rest of the install, the host steps restore.sh lists among them"
+    setting_up
     ./scripts/setup.sh --reload
   else
+    setting_up
     ./scripts/setup.sh
   fi
 

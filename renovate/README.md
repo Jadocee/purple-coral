@@ -3,7 +3,8 @@
 Renovate for the estate, on a VM of its own on the Proxmox host. Once a
 week, on Monday morning in Sydney, it reads the repository's
 [renovate.json5](../renovate.json5) and opens or refreshes a pull request
-into `dev` for each pin with a release at least three days old. It merges
+into `dev` for each pin with a release at least three days old. GHCR gives no
+date, so a move from there says to look it up. It merges
 nothing: a person reads each and merges it, and the hosts take it at their
 next `make reload`.
 

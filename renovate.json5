@@ -196,6 +196,17 @@
       minimumReleaseAgeBehaviour: "timestamp-optional",
     },
     {
+      description: "GHCR gives Renovate no date for a tag, nor does a branch's commit, so the three days cannot be counted and the move would be held for good.",
+      matchDatasources: ["docker"],
+      matchPackageNames: ["ghcr.io/**"],
+      minimumReleaseAgeBehaviour: "timestamp-optional",
+      prBodyNotes: ["GHCR gives no date, so the three days were not counted: look up the release's own date before merging."],
+    },
+    {
+      matchDatasources: ["git-refs"],
+      minimumReleaseAgeBehaviour: "timestamp-optional",
+    },
+    {
       matchDatasources: ["deb"],
       matchPackageNames: ["crowdsec-firewall-bouncer-nftables"],
       labels: ["pins", "read-the-notes"],

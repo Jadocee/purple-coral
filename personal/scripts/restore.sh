@@ -118,6 +118,8 @@ restore_db() {
   if [[ -e "$(stack_unit_dir)/${container}.container" ]]; then
     stack_up "${container}"
   else
+    # The host step makes no directory for a profile that is off.
+    as_account install -d -m 0750 "${CONFIG_ROOT}/${service}"
     STACK_RUN_AS="${container}" stack_run -d -- "${service}" >/dev/null
   fi
   until pm exec "${container}" "${probe[@]}" >/dev/null 2>&1; do
