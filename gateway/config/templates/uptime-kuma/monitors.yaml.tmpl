@@ -6,7 +6,8 @@
 # Every Traefik router appears under a monitor's routers, or under unmonitored
 # with its reason. make validate fails a router in neither, a router named here
 # that does not exist, and a route monitor whose address is not where Traefik
-# forwards: a route added without its monitor is one nobody hears fail.
+# forwards or whose path is not the one its health check there asks: a route
+# added without its monitor is one nobody hears fail.
 #
 # A route monitor asks the backend, not the route. From the Pi every route
 # answers 403, because its own connections arrive from a bridge address that
@@ -483,7 +484,7 @@ monitors:
   dmz-api:
     name: DMZ API
     group: dmz
-    url: http://${DMZ_API_HOST}:8080/
+    url: http://${DMZ_API_HOST}:8080/healthz
     routers: [dmz-api]
   # end block
 

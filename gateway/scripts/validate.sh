@@ -7803,12 +7803,18 @@ def origin(url):
 
 
 # Each router, and the servers behind the service it forwards to, as the
-# router checks above read them.
+# router checks above read them, with what Traefik's own health checks ask of
+# each server.
 http = json.load(open(sys.argv[2]))["http"]
-routers, services = {}, {}
+routers, services, asked = {}, {}, {}
 for key, svc in http["services"].items():
-    servers = ((svc or {}).get("loadbalancer") or {}).get("servers") or []
-    services[key] = [str(x.get("url")) for x in servers]
+    balancer = (svc or {}).get("loadbalancer") or {}
+    servers = balancer.get("servers") or []
+    services[key] = [str(x.get("url")) for x in servers] if key.endswith("@file") else svc.get("urls") or []
+    if balancer.get("healthcheck"):
+        for x in servers:
+            asked.setdefault(origin(str(x.get("url"))), set()).add(
+                urlsplit(str(balancer["healthcheck"].get("path") or "/")).path)
 
 
 # A failover forwards to its main service or its fallback, so a monitor of
@@ -7872,6 +7878,10 @@ for key, m in sorted(watched.items()):
         elif origin(m["url"]) not in {origin(b) for b in backends}:
             problems.append("monitor %s asks %s, and router %s forwards to %s: it watches something other than the route"
                             % (key, origin(m["url"]), r, ", ".join(backends)))
+        elif urlsplit(m["url"]).path not in asked.get(origin(m["url"]), {urlsplit(m["url"]).path}):
+            problems.append("monitor %s asks %s, and Traefik's health check of router %s asks %s: a service that answers "
+                            "one alone is down here while its route works, or up here while its route answers 503"
+                            % (key, urlsplit(m["url"]).path, r, ", ".join(sorted(asked[origin(m["url"])]))))
     # A container asked by name answers only on a network Kuma shares with it:
     # one on none of Kuma's is down for good, whatever it serves.
     asks = {"http": lambda: urlsplit(m.get("url") or "").hostname, "port": lambda: m.get("hostname"),

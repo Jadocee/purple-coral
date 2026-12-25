@@ -1314,7 +1314,10 @@ later needs nothing changed there: its routes find their providers waiting.
    `VM_RENOVATE_HOST`, and for its dashboard tiles its host key and this Pi's
    key (renovate/docs/02-install.md §5).
 4. For each of the DMZ's hosts, once it runs on VLAN `${DMZ_VLAN_ID}`, set
-   `DMZ_WEB_HOST` or `DMZ_API_HOST`.
+   `DMZ_WEB_HOST` or `DMZ_API_HOST`. Each serves plain HTTP on port 8080, and
+   answers 200 with no sign-in at the path the gateway asks for its health,
+   the web host at `/` and the API at `/healthz`. While it does not, its route
+   answers 503 and its monitor alerts.
 5. After step 3 or 4, `make validate`, which now compares each VM's
    directory, then `make reload`. Its firewall step loads the new `vm_hosts`
    and asks for `keep` within 120 seconds. Its stack step renders the new
