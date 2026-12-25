@@ -149,6 +149,41 @@ remote's directory is the box's own disk, which can delete, so a push in between
 fails its probe. `offbox HOST --off` puts the fixture's values back, takes the
 remote out of `rclone.conf` and removes the key.
 
+## Rehearsing a VM's install
+
+`fresh` stops short of the images. [tests/rehearse.sh](../tests/rehearse.sh)
+goes on: the apps or the personal VM installed as `make proxmox-vm` installs it
+from the Pi, with every image pulled, built and run.
+
+```sh
+sudo tests/rehearse.sh personal
+sudo tests/rehearse.sh apps new disk install validate again
+```
+
+The box is the VM as its build leaves it. It has the VM's memory and
+processors, an account whose sudo asks for a password, a blank data disk and
+none of the packages that setup installs. The network namespace `lan` plays
+the rest of the world
+([tests/rehearse/lan.py](../tests/rehearse/lan.py)): the Pi's DNS, an Authentik
+that signs in whoever is named, Proxmox's firewall around the VM, and a way out
+to the internet that can refuse a host. `tests/rehearse.sh` with no argument
+prints each part and each variable.
+
+With no part named it installs, validates, sets up a second time and shows
+what that changed, starts everything at once as a boot does, runs the restore
+drill, signs in to each app as two people and turns the optional apps off and
+on. The apps VM takes about 20 minutes and the personal VM about 45. Allow
+12 GB of disk, or half that with `REHEARSAL_SQUEEZE=1`.
+
+- `REHEARSAL_SLOW=1` gives the data disk a hard disk's pace, as the VM's has.
+  A database's first start and the first health checks fail there first.
+- `REHEARSAL_STOPPED=REV` installs REV first, as far as it gets, then this
+  tree over it, as an operator's second run does.
+- `REHEARSAL_PATCHES` plants a fault, or tries a fix the tree has not got.
+
+A rehearsal's boxes are a set of their own, so they leave the sandbox's alone.
+`tests/rehearse.sh HOST rm` removes the box and its disk.
+
 ## Planting a fault
 
 A check is proved by making it fail on what it guards against.
@@ -165,7 +200,8 @@ A check is proved by making it fail on what it guards against.
 network on the fixtures' LAN, `192.168.0.0/24`, at its host's address. Boxes
 reach each other as the hosts do, and the internet through this machine. Podman
 refuses that network on a machine already on the subnet, so use `--isolated`
-there. An isolated box has no network, only its LAN interface with its host's
+there. `ESTATE_SB=NAME` names another set of boxes, volumes and networks, so that
+two checkouts can each have a box of one host, both isolated. An isolated box has no network, only its LAN interface with its host's
 address and a default route, so what reads the host's own address finds it.
 Behind the interface is a stand-in for the LAN, the network namespace `lan`. It
 sends from the admin's computer's address, the first in the fixtures'
@@ -249,8 +285,8 @@ controllers cgroup v1 has not claimed, often none, so:
   says so as it starts. A one-off `stack.sh run` of a service with one still
   passes it to Podman, which no setting overrides, and fails there: a test's
   own override with `pids_limit: 0` lets it start.
-- **Memory limits are off** in every unit. The standby's AdGuard is the one
-  unit that sets one. The box's set-up adds `--memory=0` after the unit's
+- **Memory limits are off** in every unit. The standby's AdGuard and
+  Dawarich set one. The box's set-up adds `--memory=0` after the unit's
   own, and says so as it starts.
 - The host step's `net.core.rmem_max` and `net.core.wmem_max` belong to the
   machine and are refused. Without a WireGuard module, wg-easy's tunnel does

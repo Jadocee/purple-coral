@@ -89,7 +89,10 @@ SELF="${ROOT}/tests/sandbox.sh"
 SANDBOX="${ROOT}/tests/sandbox"
 IMAGE=localhost/estate-sandbox:trixie
 SNAPSHOTS=localhost/estate-sandbox-snapshot
-LAN=estate-sb-lan
+# ESTATE_SB names another set of boxes, so that two checkouts keep theirs apart.
+PREFIX="${ESTATE_SB:-estate-sb}"
+[[ "${PREFIX}" =~ ^[a-z][a-z0-9-]{0,30}$ ]] || { echo "ESTATE_SB is ${PREFIX}: small letters, digits and hyphens." >&2; exit 2; }
+LAN="${PREFIX}-lan"
 OPERATOR=estate
 CHECKOUT=/opt/selfhost
 
@@ -113,7 +116,7 @@ address() {
   esac
 }
 
-box() { echo "estate-sb-$1"; }
+box() { echo "${PREFIX}-$1"; }
 
 # The LAN interface's name, as the host's .env gives LAN_IF: its fixture's,
 # or the last of the files given to set over it.
@@ -132,9 +135,9 @@ lan_if() {
 # own overlay, so root's, each login's under /home, and a rootless host's
 # account's, are volumes.
 volumes() {
-  echo "estate-sb-$1-containers:/var/lib/containers"
-  echo "estate-sb-$1-home:/home"
-  case "$1" in apps | personal | renovate) echo "estate-sb-$1-account:/var/lib/selfhost-$1" ;; esac
+  echo "${PREFIX}-$1-containers:/var/lib/containers"
+  echo "${PREFIX}-$1-home:/home"
+  case "$1" in apps | personal | renovate) echo "${PREFIX}-$1-account:/var/lib/selfhost-$1" ;; esac
 }
 
 running() { [[ "$(podman container inspect -f '{{.State.Running}}' "$1" 2>/dev/null)" == true ]]; }
@@ -603,7 +606,7 @@ cmd_rm() {
 # are pulled here, into the store the box reads, as tests/validate.sh --pull
 # pulls them on CI's runner.
 cmd_check() {
-  local runs=() opts=() mounts=() n=0 name="estate-sb-check-$$" vol="estate-sb-check-$$-containers" common cfg images image rc
+  local runs=() opts=() mounts=() n=0 name="${PREFIX}-check-$$" vol="${PREFIX}-check-$$-containers" common cfg images image rc
   local sc=0 est=0 val=0 vruns=() r
   while (($#)); do
     case "$1" in

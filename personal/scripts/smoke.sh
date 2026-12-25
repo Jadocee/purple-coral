@@ -346,11 +346,11 @@ done
 # app itself does when someone signs in: the firewall's exception, Proxmox's
 # grant of the Pi's 443, Traefik and the gateway's blueprint, in one request.
 declare -A reached=()
-for svc in actual linkding wallos ghostfolio inbox-zero dawarich; do
+for svc in actual linkding wallos ghostfolio inbox-zero nametag dawarich; do
   running "personal-${svc}" || continue
   issuer="https://auth.${DOMAIN}/application/o/${svc}/"
-  if [[ "${svc}" == actual || "${svc}" == inbox-zero || "${svc}" == dawarich ]]; then
-    # These three images have node, and no curl.
+  if [[ "${svc}" == actual || "${svc}" == inbox-zero || "${svc}" == nametag || "${svc}" == dawarich ]]; then
+    # These four images have node, and no curl.
     got="$(pm exec "personal-${svc}" node -e '
       const [url, want] = process.argv.slice(1);
       fetch(url, { signal: AbortSignal.timeout(10000) })
@@ -1051,8 +1051,13 @@ if profile_on places; then
       pass "Dawarich's ${people} account(s) each came from Authentik, ${admins} of them its administrator"
     fi
     limit="$(pm exec personal-dawarich cat /sys/fs/cgroup/memory.max 2>/dev/null)"
-    [[ "${limit}" == 1073741824 ]] && pass "Dawarich is held to 1 GiB of memory, so an import too large for it ends itself alone" ||
+    if [[ "${limit}" == 1073741824 ]]; then
+      pass "Dawarich is held to 1 GiB of memory, so an import too large for it ends itself alone"
+    elif ! grep -qsw memory /sys/fs/cgroup/cgroup.controllers; then
+      note "this machine gives its containers no memory controller, so Dawarich's limit is not read here"
+    else
       bad "Dawarich's memory limit reads '${limit:-nothing}', not 1 GiB: one import could take the memory of every app beside it"
+    fi
   else
     bad "personal-dawarich is not running, so Dawarich's checks did not run"
   fi
