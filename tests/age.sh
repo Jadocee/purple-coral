@@ -6,10 +6,12 @@
 # tools/age_recipient.py takes the recipient and refuses every other kind.
 # tools/host-packages.sh --check, in a Debian 13 container, reports age on a
 # VM and age-keygen on the Pi missing, at another version and at their pin.
-# Last, tests/age-key.sh runs the Pi's make age-key on the two commands built.
+# Without --check it goes on past an age-keygen that cannot be built, and past
+# no other. Last, tests/age-key.sh runs the Pi's make age-key on the two
+# commands built.
 # Each case states what it expects, and the run exits 1 if any does not hold.
-# Run it when age's pin, tools/go/Containerfile or the recipient check changes
-# (the estate's AGENTS.md, section 6).
+# Run it when age's pin, tools/go/Containerfile, how tools/host-packages.sh
+# builds or the recipient check changes (the estate's AGENTS.md, section 1).
 #
 #   tests/age.sh             needs Podman, and Debian's archive and Go's
 #                            module proxy
@@ -50,6 +52,7 @@ expect() {
 }
 has() { grep -qF -- "$2" <<<"$1"; }
 lacks() { ! grep -qF -- "$2" <<<"$1"; }
+both_said() { has "${out}" "$1" && has "${out}" "$2"; }
 taken() { out="$(printf '%s\n' "$1" | python3 -I "${ROOT}/tools/age_recipient.py")"; }
 refused() { ! taken "$1" && has "${out}" "$2"; }
 
@@ -161,7 +164,35 @@ expect "the Pi without age-keygen: FAIL, naming make packages" \
 out="$(check gateway -v "${work}/bin/age:/usr/local/bin/age:ro" -v "${work}/bin/age-keygen:/usr/local/bin/age-keygen:ro")"
 expect "... and with it: OK, at age's own pin" has "${out}" "OK    age-keygen at its pin, ${ver}, built from ${mod}"
 
-section "5. make age-key, on the two commands built"
+section "5. a build that a registry refuses, in Debian 13"
+# The two go lines alone, so that nothing is asked of apt, and a podman that
+# answers as Docker Hub's limit is met.
+grep '^go ' "${ROOT}/tools/host-packages.txt" >"${work}/go.txt"
+printf '#!/bin/sh\n[ "$1" = build ] || exit 1\necho "toomanyrequests: planted" >&2\nexit 125\n' >"${work}/podman"
+printf '#!/bin/sh\n[ "$1" = build ] || exit 1\nkill -INT 0\nsleep 1\nexit 1\n' >"${work}/podman-stopped"
+chmod 755 "${work}/podman" "${work}/podman-stopped"
+packages() {
+  local stand="$1"
+  shift
+  out="$(podman run --rm --network none -v "${ROOT}/tools:/tools:ro" -v "${work}/go.txt:/tools/host-packages.txt:ro" \
+    -v "${work}/host:/x/gateway:ro" -v "${work}/${stand}:/usr/local/bin/podman:ro" "$@" \
+    "${IMAGE}" setsid -w bash /tools/host-packages.sh /x/gateway 2>&1)"
+  rc=$?
+}
+packages podman -v "${work}/bin/age:/usr/local/bin/age:ro"
+expect "with age at its pin, age-keygen alone is gone on without" test "${rc}" = 0
+expect "... and it says so, with the registry's words and what builds it" both_said \
+  "toomanyrequests: planted" "Going on without age-keygen, which make age-key alone needs. make packages builds it."
+expect "... and names nothing as moved" lacks "${out}" "Moved:"
+expect "... and counts age alone as built" has "${out}" ", 1 built from source at their pins"
+packages podman
+expect "with age missing too, it fails" test "${rc}" = 1
+expect "... having gone on without nothing" lacks "${out}" "Going on without"
+packages podman-stopped -v "${work}/bin/age:/usr/local/bin/age:ro"
+expect "Ctrl-C at that build ends the run with 130" test "${rc}" = 130
+expect "... and goes on with nothing" lacks "${out}" "Going on without"
+
+section "6. make age-key, on the two commands built"
 out=""
 expect "tests/age-key.sh passes" "${ROOT}/tests/age-key.sh" "${work}/bin"
 

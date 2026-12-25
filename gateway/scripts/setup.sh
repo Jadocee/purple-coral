@@ -730,7 +730,11 @@ step_agekey() {
     skip "not on a terminal. ${why}"
     return 0
   fi
-  ./scripts/age-key.sh
+  # Nothing here waits for the pair, so what age-key.sh could not do, and has
+  # said, ends no run. Ctrl-C and a lost session do.
+  local rc=0
+  ./scripts/age-key.sh || rc=$?
+  (( rc < 128 )) || return "${rc}"
 }
 
 step_preflight() {

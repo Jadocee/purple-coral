@@ -1760,7 +1760,11 @@ without it.
   `env` step, which an existing `.env` skips, so a second `make setup` asks
   too.
 - It blocks nothing. Enter, or a run off a terminal, leaves `.env` as it was
-  and says what that costs.
+  and says what that costs. So does an answer the script cannot carry out, as
+  on a terminal that cannot take a key off its screen. age-keygen comes from a
+  registry, Debian's archive and Go's proxy, and where one of them refuses,
+  the `packages` step names it and goes on. `make smoke` fails until it is
+  built.
 - The operator answers everything else on the Pi. Asking for a public half
   alone would send them off to find an age-keygen new enough, as Debian's
   makes an X25519 pair, which every `validate.sh` refuses. This one comes from
