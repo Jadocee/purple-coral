@@ -372,9 +372,13 @@ reinstall() {
   out="$("${E}/tools/reinstall.sh" "${M}" reinstall --from "${archive}" --yes "$@" 2>&1)"
   rc=$?
 }
+# What a whole run ends with: the restore, then a reload that meets its apps.
+ended() { tail -n 2 "${RAN}" | paste -sd ' '; }
 fails setup 3
+fails "setup --reload" 3
 reinstall --restore
-expect "setup went on without a step: the archive is restored over it all the same" test "$(tail -n 1 "${RAN}")" = "restore ${archive}"
+expect "setup went on without a step: the archive is restored over it all the same, then a reload" \
+  test "$(ended)" = "restore ${archive} setup --reload"
 expect "... the run exits 3, with no reinstall left unfinished" test "${rc}" = 3 -a ! -e "${unfinished}"
 expect "... and its last line sends the reader to what setup named" test "$(last)" = \
   "Setup went on without the steps it named at its end, each there with what tries it again."
@@ -387,7 +391,7 @@ expect "... and what goes on from there said last" test "$(last)" = "  make rein
 mend
 reinstall --restore
 expect "that run again, setup passing: 0, restored, with none left unfinished" bash -c \
-  '[[ $1 == 0 && "$2" == "restore $3" && ! -e "$4" ]]' _ "${rc}" "$(tail -n 1 "${RAN}")" "${archive}" "${unfinished}"
+  '[[ $1 == 0 && "$2" == "restore $3 setup --reload" && ! -e "$4" ]]' _ "${rc}" "$(ended)" "${archive}" "${unfinished}"
 fails "restore ${archive}" 3
 reinstall --restore
 expect "a restore that names a service as not up: 3, with none left unfinished" test "${rc}" = 3 -a ! -e "${unfinished}"
@@ -404,7 +408,7 @@ mend
 echo "half" >"${half}"
 reinstall --restore
 expect "... which that command does, past the half-made tree's mark: 0, restored, and neither mark left" bash -c \
-  '[[ $1 == 0 && "$2" == "restore $3" && ! -e "$4" && ! -e "$5" ]]' _ "${rc}" "$(tail -n 1 "${RAN}")" "${archive}" "${unfinished}" "${half}"
+  '[[ $1 == 0 && "$2" == "restore $3 setup --reload" && ! -e "$4" && ! -e "$5" ]]' _ "${rc}" "$(ended)" "${archive}" "${unfinished}" "${half}"
 echo "by hand" >"${half}"
 reinstall --restore
 expect "a restore made by hand and not finished: 1, with nothing run" test "${rc}" = 1 -a ! -e "${RAN}" -a -s "${half}"
@@ -415,7 +419,7 @@ mkdir -p "${dest:?}"
 for day in {11..24}; do : >"${dest}/media-202612${day}-030000.tar.gz"; done
 keep() { sed -i "s/^BACKUP_KEEP=.*/BACKUP_KEEP=$1/" "${M}/.env"; }
 refused() { [[ "${rc}" == 1 && "$(<"${RAN}")" == validate ]]; }
-restored() { [[ "${rc}" == 0 && "$(tail -n 1 "${RAN}")" == "restore ${archive}" ]]; }
+restored() { [[ "${rc}" == 0 && "$(ended)" == "restore ${archive} setup --reload" ]]; }
 keep 14
 archive="${dest}/media-20261211-030000.tar.gz"
 reinstall --restore
@@ -445,13 +449,14 @@ state=/tmp/restore-state
 mkdir -p "${E}/gateway/scripts"
 ln -s /usr/local/bin/stand-in "${E}/gateway/scripts/failover-ctl.sh"
 restore_end() {
-  local from='\(without=""\|up=0\)'
+  local from='\(without=()\|up=0\|restore_up\)'
   touch "${state}"
-  out="$({ printf 'set -euo pipefail\nROOT=%q STACK_TOOLS=%q STACK_RESTORE=%q RESTORE_STATE=%q aside=/tmp/aside earlier="" restoring=true NO_STANDBY=0 PRERESTORE=none\n' \
+  out="$({ printf 'set -euo pipefail\nROOT=%q STACK_TOOLS=%q STACK_RESTORE=%q RESTORE_STATE=%q aside=/tmp/aside earlier="" restoring=true NO_STANDBY=0 PRERESTORE=none omada=0\n' \
              "${E}/$1" "${E}/tools" "${state}" "${state}"
            echo 'step() { echo "$1"; }; pm() { false; }; stack() { "${ROOT}/../tools/stack.sh" "${ROOT}" "$@"; }'
            [[ "$1" == gateway ]] || echo 'source "${STACK_TOOLS}/archive-vm.sh"'
-           sed -n '/^\(without=""\|up=0\|restore_up\)$/,$p' "/tree/$1/scripts/restore.sh"; } | bash 2>&1)"
+           [[ "$1" != media ]] || sed -n '/^first_accounts() {/,/^}/p' "/tree/$1/scripts/lib.sh"
+           sed -n "/^${2:-${from}}\$/,\$p" "/tree/$1/scripts/restore.sh"; } | bash 2>&1)"
   rc=$?
 }
 for vm in gateway media apps personal; do

@@ -960,7 +960,8 @@ for p in pl rl; do
   expect "${p}: prune removes the image a pin moved away from" is "$?|${out%%,*}" "0|1 images no pin names any more removed"
   for one in "${old} 1" "other.test/kept:${p} 0" "sb.test/plant 0"; do
     "${PLANT}/tools/stack.sh" "${PLANT}/${p}" podman image exists "${one% *}"
-    expect "... and $([[ ${one#* } == 1 ]] && echo "it is gone" || echo "${one% *} stays")" is "$?" "${one#* }"
+    rc=$?
+    expect "... and $([[ ${one#* } == 1 ]] && echo "it is gone" || echo "${one% *} stays")" is "${rc}" "${one#* }"
   done
 done
 export TMPDIR="${PLANT}/tmp-run"

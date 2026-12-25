@@ -84,6 +84,12 @@ OWNERS
 restore_proven
 
 # ------------------------------------------------------------------ restore
+omada=0
+[[ ",${archived}," != *,omada,* ]] || omada=1
+(( omada == 0 )) || {
+  echo "The Omada controller starts empty, at its wizard: the archive holds the backups it writes itself,"
+  echo "not its database. Restore the newest of them there (docs/03-services.md)."
+}
 restore_confirm
 cd "${ROOT}"
 "${ROOT}/../tools/stack.sh" "${ROOT}" down
@@ -111,4 +117,8 @@ while IFS= read -r -d '' f; do
 done < <(find "${scratch}/static" -type f -print0)
 
 restore_up
+(( omada == 0 )) || {
+  echo "Before the previous tree goes: finish the Omada controller's wizard and restore the newest file in"
+  echo "${CONFIG_ROOT}/omada/data/autobackup there (docs/03-services.md)."
+}
 exit "${up}"

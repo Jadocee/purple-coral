@@ -475,6 +475,14 @@ PLAN
     say "Restoring ${ARCHIVE}"
     printf 'restore\n' | as_root "${ROOT}/scripts/restore.sh" "${ARCHIVE}" || restored=$?
     (( restored == 0 || restored == 3 )) || exit "${restored}"
+    # The install above gave .env the empty apps' keys, and the restored apps
+    # hold their own: every step meets them once more, and takes theirs.
+    if [[ "${DIR}" == @(media|apps|personal) ]]; then
+      say "Setting up what was restored"
+      ended=0
+      "${ROOT}/scripts/setup.sh" --reload || ended=$?
+      (( ended == 0 || ended == 3 )) || exit "${ended}"
+    fi
   fi
 
   phase clear

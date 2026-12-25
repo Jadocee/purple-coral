@@ -41,6 +41,9 @@
 #                                           alone, and each running unit up would
 #                                           restart. It changes nothing, and exits
 #                                           1 where there is any
+#   tools/stack.sh <dir> settled            in a boot's first half hour, waits
+#                                           until every service is up or has had
+#                                           its time, 15 minutes at most. Always 0
 #   tools/stack.sh <dir> down [service...]  stop the target, or the services named
 #   tools/stack.sh <dir> restart [service...]
 #   tools/stack.sh <dir> ps                 each unit's state and its container's
@@ -245,6 +248,10 @@ case "${cmd}" in
     ;;
   pull) stack_pull "$@" ;;
   prune) stack_prune ;;
+  settled)
+    up_for="$(cut -d. -f1 /proc/uptime)"
+    (( up_for > 1800 )) || stack_wait 900 >/dev/null 2>&1 || true
+    ;;
   podman)
     [[ $# -ge 1 ]] || usage
     pm "$@"

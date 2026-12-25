@@ -69,7 +69,7 @@ UNIT
 # triggers OnFailure= (systemd 257, job.c).
 service() {
   local name="$1" timeout="$2" exec="$3" description="$4" line unit="" rest=""
-  local job="JobTimeoutSec=${timeout} 15min" failure="${on_failure}"
+  local job="JobTimeoutSec=${timeout} 15min" failure="${on_failure}" settle=""
   shift 4
   for line in "$@"; do
     case "${line}" in
@@ -79,6 +79,11 @@ service() {
       *) rest+="${line}"$'\n' ;;
     esac
   done
+  # A run missed while the VM was off starts with the boot, ahead of the stack
+  # it dumps or judges, so these two wait for it.
+  case "${name}" in
+    *-backup | *-smoke) settle="ExecStartPre=-${STACK_TOOLS}/stack.sh ${ROOT} settled"$'\n' ;;
+  esac
   install -T -m 0644 /dev/stdin "${units}/${name}.service" <<UNIT
 [Unit]
 Description=${description}
@@ -89,7 +94,7 @@ ${failure}
 Type=oneshot
 TimeoutStartSec=${timeout}
 WorkingDirectory=${ROOT}
-ExecStart=${exec}
+${settle}ExecStart=${exec}
 ${rest}
 UNIT
 }

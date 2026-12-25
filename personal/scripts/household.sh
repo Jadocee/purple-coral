@@ -360,18 +360,19 @@ done
 fetched=0
 if [[ "${fetch}" == true ]]; then
   # host-prep.sh makes the feeds' tree. This makes it for an install from
-  # before the feed, as the stack's account, which up-fetch writes as.
+  # before the feed, by the stack's account, which up-fetch writes as: root
+  # would follow a link the account left there.
   feeds="${CONFIG_ROOT}/household/feeds"
-  [[ -d "${feeds}" ]] || install -d -o "${PUID}" -g "${PGID}" -m 0750 "${feeds}"
+  [[ -d "${feeds}" ]] || as_account install -d -m 0750 "${feeds}"
   # up-fetch is never pulled: its image is built here, by make household.
   stack_run up-fetch || fetched=$?
 fi
-# The calendar's folder, which the bills service serves read only, made as
+# The calendar's folder, which the bills service serves read only, made by
 # the stack's account for an install from before it, as host-prep.sh makes
 # it for one after.
 if [[ "${command}" == bills ]]; then
   calendar="${CONFIG_ROOT}/household/calendar"
-  [[ -d "${calendar}" ]] || install -d -o "${PUID}" -g "${PGID}" -m 0750 "${calendar}"
+  [[ -d "${calendar}" ]] || as_account install -d -m 0750 "${calendar}"
 fi
 
 args=("${command}" "$@")
