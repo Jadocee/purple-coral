@@ -94,7 +94,7 @@ failures = []
 
 
 def say(level, msg):
-    print("%-5s %s" % (level, msg))
+    print("%-5s %s" % (level, msg), flush=True)
     if level == "FAIL":
         failures.append(msg)
 
@@ -217,6 +217,25 @@ if first_run:
         except (urllib.error.URLError, OSError):
             pass
         time.sleep(1)
+
+# --- its lists -------------------------------------------------------------
+# After a restart AdGuard's pages answer at once and its lists load behind them,
+# for a minute with a million rules. Until then it serves no DNS, answers 404
+# for rewrites and filtering, and holds a change of its DNS settings back.
+began, told = time.monotonic(), False
+while True:
+    try:
+        if request("GET", "/control/filtering/status")[0] != 404:
+            break
+    except (urllib.error.URLError, OSError):
+        pass
+    waited = time.monotonic() - began
+    if waited > 300:
+        die("AdGuard has not loaded its lists in five minutes, so it serves no DNS: sudo podman logs gw-adguardhome")
+    if waited > 5 and not told:
+        told = True
+        say("wait", "AdGuard is loading its lists, for up to five minutes. It serves no DNS until then")
+    time.sleep(2)
 
 version = call("GET", "/control/status").get("version")
 say("OK", "AdGuard %s takes the account .env names, %s" % (version, user))

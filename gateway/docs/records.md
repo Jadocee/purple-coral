@@ -3287,6 +3287,15 @@ the standby's ran side by side, each set up by its own scripts.
 - Not run: on the Pi or the Zero, on arm64, with the real blocklists or with
   Unbound behind AdGuard.
 
+On 2026-12-25, v1.0.3's image restarted with a list of 1.9 million planted
+rules, on four processors under a heavy load. Its login page, and so its health
+check, answered 2.5 seconds after the start, and DNS after 39. Until then
+`/control/rewrite/*` and `/control/filtering/*` gave 404, `/control/status` said
+it was not running and a change of the DNS settings timed out, so
+`adguard-setup.sh` failed at its first question. Both hosts' scripts now wait
+for the lists first. With a million rules each waited 5 to 15 seconds and went
+on, and a first install, its wizard open, waited for nothing.
+
 ### AdGuard's menu in liquid glass (2026-12-25)
 
 AdGuard Home v1.0.3 at its pinned digest in a scratch container, its wizard

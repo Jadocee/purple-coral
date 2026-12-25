@@ -111,7 +111,7 @@ def ok(msg):
 
 
 def note(msg):
-    print("note  " + msg)
+    print("note  " + msg, flush=True)
 
 
 def fail(msg):
@@ -261,6 +261,25 @@ if status == 307:
         urllib.request.ProxyHandler({}), NoRedirect,
         urllib.request.HTTPSHandler(context=ssl.create_default_context(cadata=pinned)))
     note("AdGuard redirects plain HTTP (force_https): working over HTTPS with tls/adguard.crt")
+
+# --- its lists -----------------------------------------------------------------
+# After a restart AdGuard's pages answer at once and its lists load behind them,
+# for a minute with a million rules. Until then it serves no DNS, answers 404
+# for rewrites and filtering, and holds a change of its DNS settings back.
+began, told = time.monotonic(), False
+while True:
+    try:
+        if request("GET", "/control/filtering/status")[0] != 404:
+            break
+    except (urllib.error.URLError, OSError):
+        pass
+    waited = time.monotonic() - began
+    if waited > 300:
+        die("AdGuard has not loaded its lists in five minutes, so it serves no DNS: sudo podman logs sb-adguardhome")
+    if waited > 5 and not told:
+        told = True
+        note("AdGuard is loading its lists, for up to five minutes. It serves no DNS until then")
+    time.sleep(2)
 
 version = call("GET", "/control/status").get("version")
 ok("AdGuard %s accepts ADGUARD_USER" % version)
