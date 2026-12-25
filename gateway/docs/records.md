@@ -1224,6 +1224,28 @@ schedule pausing it early on Sundays.
 - Not run: against a Samsung television, on the Pi or with the lists from their
   own hosts.
 
+### The services the household does not use (2026-12-25)
+
+AdGuard Home v1.0.3 at its pinned digest, in a scratch container, its wizard
+completed through the API.
+
+- Its catalogue held 142 services in 12 groups, each of the 52 asked for among
+  them by its ID. The resolver `adguard-filters.sh` runs at a reload took
+  `.env.example`'s new line against that catalogue: 62 services, the topics'
+  ten and the 52, and an address to probe for 61 of them. Valorant's rules
+  name no whole host, so it has none.
+- `PUT /control/blocked_services/update` with the 62 answered 200, and
+  `/control/blocked_services/get` held exactly those. `check_host` refused each
+  of the 61 addresses as a blocked service, and resolved `facebook.com`,
+  `reddit.com`, `x.com` and `steampowered.com`.
+- Spot checks: `ai.meta.com`, `qq.com`, `grok.com`, `plex.tv`, `tidal.com`,
+  `samsungtvplus.com` and `valorant.secure.dyn.riotcdn.net` were refused.
+  `graph.oculus.com`, `www.meta.com`, `weixin.qq.com`, `riotgames.com`,
+  `www.samsung.com` and `www.youtube.com` resolved.
+- SearXNG's `searx/settings.yml` at its pinned commit turns its Bilibili,
+  Flickr, iQIYI, Odysee and Grokipedia engines off.
+- Not run: `make reload` on the Pi, the topics' lists, or the television.
+
 ### The topics of names files (2026-12-14)
 
 AdGuard Home v1.0.2 at its pinned digest, with `TV_HOST`, `IOT_VACUUM_HOST` and

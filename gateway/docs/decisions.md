@@ -1732,8 +1732,10 @@ gives.
 ### The household's blocked topics follow `.env` (2026-12-09)
 
 `ADGUARD_BLOCK` names what AdGuard blocks for the whole household beyond its
-blocklists, comma-separated, and `.env.example` ships
-`tiktok,dating,gambling,delivery,ps5_updates`. A word that is a topic of
+blocklists, comma-separated. `.env.example` ships the topics `tiktok`,
+`dating`, `gambling`, `delivery` and `ps5_updates`, and 52 services the
+household does not use (The services the household does not use are refused
+by default). A word that is a topic of
 `config/static/adguard/topics.tsv`, `tiktok`, `dating`, `gambling` or `adult`,
 blocks that topic's services in AdGuard's own catalogue and adds the topic's
 list for the names the catalogue misses. `delivery` and `ps5_updates` refuse
@@ -1831,6 +1833,37 @@ refuses the name above them all rather than a list of regions.
   download network, which stays open, and a game disc may carry a system update,
   which no DNS rule stops.
 - An `.env` that sets `ADGUARD_BLOCK` keeps its own value, so the two topics
+  reach that house only once its line names them.
+
+### The services the household does not use are refused by default (2026-12-25)
+
+`.env.example`'s `ADGUARD_BLOCK` names 52 services of AdGuard's catalogue
+beside its five topics, each by its ID: social networks and messengers from
+4chan to Zhihu, streaming services from Bilibili to Voot, shops from Lazada to
+Temu, the AI assistants Dola, Grok, Manus, Meta AI, Perplexity and QuestionAI,
+and Flickr, Mail.ru and Valorant. The household uses none of them. Each ID is
+the one AdGuard v1.0.3's catalogue gives, and the line itself is the list. The
+latest run is in docs/records.md, under The services the household does not
+use.
+
+**Why.** A service blocked by its catalogue entry shows on AdGuard's Blocked
+services page, follows AdGuard's own record of its addresses and is proved by
+the probes the topics' services have. No host or device of the estate relies
+on one. SearXNG's engines for Bilibili, Flickr, iQIYI and Odysee are off by
+default. Meta AI's one rule is `ai.meta.com`, so the Quest still reaches Meta.
+QQ's rule spares WeChat's hosts. Valorant's rules name its own hosts on Riot's
+network, so Riot's other games stay open.
+
+**What a naive change would break.**
+
+- An ID a later release of AdGuard drops makes `make reload` change nothing
+  until it leaves the line, as any unknown word does. Check each against the
+  new catalogue before AdGuard's pin moves.
+- Samsung TV Plus is among them, so the television's channels of that name
+  stop.
+- A member who turns on one of those SearXNG engines in Preferences meets an
+  error from it.
+- An `.env` that sets `ADGUARD_BLOCK` keeps its own value, so the services
   reach that house only once its line names them.
 
 ### The game consoles' trackers are a default list (2026-12-14)
