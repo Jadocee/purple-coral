@@ -14,7 +14,8 @@
 #
 #   0. a host that can start no VM, the run stopped before any question
 #   1. the media VM offered and made, its card handed over first, then
-#      installed with Mullvad's number, its firewall, smoke and transcode
+#      installed with Mullvad's number, its firewall, its card proved before
+#      Start at boot, and its smoke test
 #   1b. the personal VM named while .env holds no recipient for the backups:
 #      left out, alone and beside the apps VM. Ctrl-C at the question ends the
 #      run, and a recipient that is refused stops it for any VM
@@ -51,6 +52,14 @@
 #   13. the media VM again, the account not changed: nothing asked of it. The
 #      Pi's own smoke test fails, which leaves the VM installed
 #   14. the host lost part-way, so the run ends before its VM is finished
+#   15. the media VM's setup going on without two steps, make transcode
+#      failing, and its smoke test and the apps VM's: both installed all the
+#      same, Start at boot left off, and what is left named at the end
+#   16. make transcode passing where the media VM's setup went on without it,
+#      and the apps VM's setup stopped, though by a step whose status is 3
+#   17. the media VM with no card, so nothing to prove before Start at boot
+#   18. its card failing make transcode with Start at boot on already
+#   19. the media VM's own reload, for the apps VM, going on without a step
 #
 # Each case states what it expects, and the run exits 1 if any does not
 # hold. Run it when vm-install.sh, vm-drive.py, ssh-hold.sh or setup.sh's
@@ -100,6 +109,15 @@ expect() {
 has() { grep -qF -- "$2" <<<"$1"; }
 lacks() { ! grep -qF -- "$2" <<<"$1"; }
 times() { [[ "$(grep -cF -- "$2" <<<"$1")" == "$3" ]]; }
+# Each mark in the text, one after another.
+in_order() {
+  python3 -I -c 'import sys
+text, at = sys.argv[1], 0
+for mark in sys.argv[2:]:
+    at = text.find(mark, at) + 1
+    if not at:
+        sys.exit(1)' "$@"
+}
 line_is() { [[ "$(sed -n "s/^$2=//p" "$1" | tail -n 1)" == "$3" ]]; }
 
 export DEBIAN_FRONTEND=noninteractive
@@ -215,8 +233,9 @@ if args[:1] == ["list"]:
 elif args[:1] == ["config"]:
     sys.stdout.write(conf(args[1]))
 elif args[:1] == ["set"] and args[2:] == ["--onboot", "1"]:
-    with open(os.path.join(CONF, args[1] + ".conf"), "a") as f:
-        f.write("onboot: 1\n")
+    was = conf(args[1])
+    with open(os.path.join(CONF, args[1] + ".conf"), "w") as f:
+        f.write(re.sub(r"(?m)^onboot: .*$", "onboot: 1", was))
 elif args[:2] == ["guest", "exec"]:
     vmid, rest = args[2], args[3:]
     if rest[:1] == ["--timeout"]:
@@ -324,6 +343,7 @@ if [[ -s "/var/lib/fakeqm/fails-${vm}" ]]; then
 fi
 {
   echo "name: ${vm}"
+  if [[ "${vm}" == media ]]; then echo "onboot: 0"; else echo "onboot: 1"; fi
   printf 'net0: virtio=BC:24:11:00:01:%02X,bridge=vmbr0,firewall=1\n' "${id}"
   [[ -z "${disk}" ]] || echo "scsi1: ${disk},backup=0"
   [[ -z "${gpu}" ]] || echo "hostpci0: ${gpu},pcie=1"
@@ -379,10 +399,14 @@ cat >/tmp/src/gateway/scripts/uptime-kuma.sh <<'FAKE'
 echo "monitors uid=$(id -u)$(printf ' [%s]' "$@")" >>/tmp/log/pi
 echo "Media: 17 of 17 monitors up"
 FAKE
+# A VM's smoke test fails while smoke-fails-<vm> exists, and the media VM's
+# card while transcode-fails does.
 for vm in "${VMS[@]}"; do
-  printf '#!/usr/bin/env bash\necho "smoke uid=$(id -u)" >>/tmp/log/vm-%s\n' "${vm}" >"/tmp/src/${vm}/scripts/smoke.sh"
+  printf '#!/usr/bin/env bash\necho "smoke uid=$(id -u)" >>/tmp/log/vm-%s\n[[ ! -e /tmp/log/smoke-fails-%s ]]\n' "${vm}" "${vm}" \
+    >"/tmp/src/${vm}/scripts/smoke.sh"
 done
-printf '#!/usr/bin/env bash\necho "transcode uid=$(id -u)" >>/tmp/log/vm-media\n' >/tmp/src/media/scripts/jellyfin-transcode.sh
+printf '#!/usr/bin/env bash\necho "transcode uid=$(id -u)" >>/tmp/log/vm-media\n[[ ! -e /tmp/log/transcode-fails ]]\n' \
+  >/tmp/src/media/scripts/jellyfin-transcode.sh
 # The media VM's mullvad.sh asks the number as the real one does.
 printf '#!/usr/bin/env bash\nread -r -s -p "Mullvad account number: " account; echo\necho "mullvad.sh $* mullvad=${account}" >>/tmp/log/vm-media\n' \
   >/tmp/src/media/scripts/mullvad.sh
@@ -391,13 +415,19 @@ printf '#!/usr/bin/env bash\nread -r -s -p "Mullvad account number: " account; e
 # its schedule step does. The media VM's asks Mullvad's number while .env
 # holds no key, and writes one, as its vpn step does. The personal
 # VM's sudo is sudo-rs, and the Renovate VM's first run holds its change where
-# no fresh login passes.
+# no fresh login passes. While late-<vm> exists, a VM's setup and its reload
+# go on without the steps it lists, as the media VM's does past one it serves
+# without: exit 3, with those lines in .setup-left. While stops-3-<vm> does,
+# a step whose own status is 3 stops the setup.
 setup_fake() {
   local vm="$1" sudo="$2" extra="$3"
   cat <<SETUP
 #!/usr/bin/env bash
 L=/tmp/log/vm-${vm}
-if [[ "\${1:-}" == --reload ]]; then echo reload >>"\${L}"; [[ ! -e /tmp/log/reload-fails ]]; exit; fi
+rm -f .setup-left
+ended() { [[ ! -e /tmp/log/late-${vm} ]] || { cp /tmp/log/late-${vm} .setup-left; exit 3; }; exit 0; }
+if [[ "\${1:-}" == --reload ]]; then echo reload >>"\${L}"; [[ ! -e /tmp/log/reload-fails ]] || exit 1; ended; fi
+[[ ! -e /tmp/log/stops-3-${vm} ]] || exit 3
 echo "prompt=\${SUDO_PROMPT:-}" >>"\${L}"
 echo "from_pi=\${FROM_PI:-}" >>"\${L}"
 ${sudo} -k
@@ -409,6 +439,7 @@ if [[ "\${answer}" != keep ]]; then rm -f /tmp/deny-renovate; echo "Put back as 
 read -r -t 120 -p "Logged in afresh over SSH? [y/N] " answer || echo
 echo "afresh=\${answer}" >>"\${L}"
 ln -sfn /etc/systemd/system/${vm}-smoke.timer /etc/systemd/system/timers.target.wants/${vm}-smoke.timer
+ended
 SETUP
 }
 setup_fake media sudo 'if ! grep -Eq "^WIREGUARD_PRIVATE_KEY=[A-Za-z0-9+/]{43}=$" .env; then
@@ -623,8 +654,10 @@ expect "its firewall on the host, printed on the Pi by the media VM's own printe
   grep -A1 -x "\[IPSET ipfilter-net0\]" /etc/pve/firewall/108.fw | grep -qx 192.0.2.22 &&
   grep -q "^IN ACCEPT -source 192.0.2.2 " /etc/pve/firewall/108.fw'
 expect "... kept once a fresh login passed through it" has "${out}" "A fresh login passed through it, so it stays."
-expect "its smoke and transcode as root, then Start at boot" bash -c '[[ "$1" == *"smoke uid=0"* && "$1" == *"transcode uid=0"* ]] &&
-  grep -qx "onboot: 1" /etc/pve/qemu-server/108.conf' _ "${v}"
+expect "its firewall, then its card proved as root, then Start at boot, then its smoke test as root" bash -c '
+  [[ "$(tail -n 2 <<<"$1")" == "transcode uid=0"$'"'"'\n'"'"'"smoke uid=0" ]] && grep -qx "onboot: 1" /etc/pve/qemu-server/108.conf' _ "${v}"
+expect "... in that order" in_order "${out}" "== the media VM: make setup" "== the media VM: Proxmox's firewall around it" \
+  "== the media VM: make transcode, then Start at boot" "VM 108 starts at boot from now on." "== the media VM: make smoke" "== the Pi: make smoke"
 expect "then the Pi's make smoke, with no Renovate VM installed to read" bash -c '[[ "$(grep -c "smoke uid=0" <<<"$1")" == 1 &&
   "$1" != *gateway-updates-summary* ]]' _ "$(log pi)"
 expect "... and what its monitors find, every VM they watch installed" bash -c '[[ "$(tail -n 1 <<<"$1")" == "monitors uid=0 [--look] [--not-installed] []" &&
@@ -861,12 +894,9 @@ expect "... a disk for storage hdd offered, the library and the host's own left 
   "The host has no storage hdd, the pool for the apps VM's data. make proxmox-host takes a blank disk whole for it and refuses any other:"
 expect "... the plan said back" bash -c '[[ "$1" == *"Storage hdd made first, on /dev/disk/by-id/ata-SPARE, for the apps VM'"'"'s data."* &&
   "$1" == *"The apps VM at 192.0.2.21, in place of VM 109, with a 64 GiB data disk on storage hdd."* && "$1" != *"VLAN-aware"* ]]' _ "${out}"
-expect "... the build removed, then storage hdd made, then the VM made, in that order" python3 -I -c 'import sys
-t = sys.argv[1]
-marks = ["== the apps VM: VM 109, a build that did not finish, removed from the host", "Removed VM 109",
-         "== the host: storage hdd made on /dev/disk/by-id/ata-SPARE", "== the apps VM: made on the host by proxmox-vm.sh"]
-at = [t.find(m) for m in marks]
-sys.exit(0 if -1 not in at and at == sorted(at) else 1)' "${out}"
+expect "... the build removed, then storage hdd made, then the VM made, in that order" in_order "${out}" \
+  "== the apps VM: VM 109, a build that did not finish, removed from the host" "Removed VM 109" \
+  "== the host: storage hdd made on /dev/disk/by-id/ata-SPARE" "== the apps VM: made on the host by proxmox-vm.sh"
 expect "... removed by proxmox-vm.sh --remove" test "$(log removed)" = "--remove 109"
 expect "... storage hdd made by make proxmox-host, with no restart" test "$(tail -n 1 "${L}/proxmox-ssh")" = "PROXMOX_RESTART=no --hdd /dev/disk/by-id/ata-SPARE"
 expect "... the VM made with its options" test "$(tail -n 1 "${L}/builds")" = "FROM_PI=1 apps 192.0.2.21/24 op --dns 192.0.2.53 --convert --omada"
@@ -1066,8 +1096,12 @@ ends() {
   out="$(tr -d '\r' </tmp/transcript)"
 }
 ends 3
-expect "every VM taken installed and the Pi's smoke alone failing passes the step, with what is left listed" bash -c '[[ "$1" == 0 &&
-  "$2" == *"what the installer said"*"Setup complete."*"What is not automated"* ]]' _ "${rc}" "${out}"
+expect "every VM taken installed and something left passes the step, and the run ends pointing back at it" bash -c '[[ "$1" == 0 &&
+  "$2" == *"what the installer said"*"done, but for what the lines above name"*"The lines above name what is left for the VMs or for this Pi"?"s smoke test"*"docs/01-install.md, Post-install." &&
+  "$2" != *"Setup complete."* ]]' _ "${rc}" "${out}"
+ends 0
+expect "... nothing left ends it on this Pi's own list" bash -c '[[ "$1" == 0 && "$2" == *"what the installer said"*"  done"*"Setup complete."*"What is not automated"* ]]' \
+  _ "${rc}" "${out}"
 ends 1
 expect "... and a VM that stopped fails it, with the one command that goes on" bash -c '[[ "$1" == 1 &&
   "$2" == *"what the installer said"*"make proxmox-vm goes on with them."* && "$2" != *"--from vms"* && "$2" != *"Setup complete."* ]]' _ "${rc}" "${out}"
@@ -1106,6 +1140,14 @@ sed -i 's/^PROXMOX_HOST=.*/PROXMOX_HOST=192.0.2.98/' /tmp/real/gateway/.env
 monitors
 expect "... and none where the host does not answer, the step going on" bash -c '[[ "$1" == 0 && "$2" == "monitors uid=0 []" ]]' _ "${rc}" "${asked}"
 sed -i 's/^PROXMOX_HOST=.*/PROXMOX_HOST=192.0.2.9/' /tmp/real/gateway/.env
+# The installer takes a VM's own exit status from the script make setup and
+# make reload call, and what is left from the file the media VM's writes.
+for vm in "${VMS[@]}"; do
+  expect "the ${vm} VM's make setup and make reload are the calls the installer makes" bash -c '
+    [[ "$(make -s -n -C "$1" setup)" == ./scripts/setup.sh && "$(make -s -n -C "$1" reload)" == "./scripts/setup.sh --reload" ]]' _ "/tmp/real/${vm}"
+done
+expect "... and the media VM's setup writes what it went on without where the installer reads it" bash -c '
+  grep -qx "LEFT=.setup-left" "$1/media/scripts/setup.sh" && grep -qF "/.setup-left\"" "$1/gateway/scripts/vm-install.sh"' _ /tmp/real
 # No Podman here, so each VM's own setup stops at its preflight step.
 for vm in "${VMS[@]}"; do
   out="$(cd "/tmp/real/${vm}" && as_op ./scripts/setup.sh --only preflight 2>&1)"
@@ -1153,14 +1195,11 @@ expect "... the plan said back: the wipe, the bridge and the pool first" bash -c
   "$1" == *"/dev/disk/by-id/ata-SPARE wiped first, erasing ext4 labelled old, for storage hdd."* &&
   "$1" == *"vmbr0 made VLAN-aware first, as make proxmox-host does, so that each VM'"'"'s VLAN tag 1 keeps it on the LAN."* &&
   "$1" == *"Storage hdd made first, on /dev/disk/by-id/ata-SPARE, for the apps VM'"'"'s data."* ]]' _ "${out}"
-expect "... the build removed, the disk wiped, the bridge and pool made in one run, then the VM made" python3 -I -c 'import sys
-t = sys.argv[1]
-marks = ["Removed VM 109", "== the host: /dev/disk/by-id/ata-SPARE wiped, for storage hdd",
-         "Wiped /dev/disk/by-id/ata-SPARE, which held ext4 labelled old.",
-         "== the host: vmbr0 made VLAN-aware and storage hdd made on /dev/disk/by-id/ata-SPARE, for the apps VM'"'"'s data",
-         "== the apps VM: made on the host by proxmox-vm.sh"]
-at = [t.find(m) for m in marks]
-sys.exit(0 if -1 not in at and at == sorted(at) else 1)' "${out}"
+expect "... the build removed, the disk wiped, the bridge and pool made in one run, then the VM made" in_order "${out}" \
+  "Removed VM 109" "== the host: /dev/disk/by-id/ata-SPARE wiped, for storage hdd" \
+  "Wiped /dev/disk/by-id/ata-SPARE, which held ext4 labelled old." \
+  "== the host: vmbr0 made VLAN-aware and storage hdd made on /dev/disk/by-id/ata-SPARE, for the apps VM's data" \
+  "== the apps VM: made on the host by proxmox-vm.sh"
 expect "... wiped by proxmox-vm.sh --wipe" test "$(log wiped)" = "--wipe /dev/disk/by-id/ata-SPARE"
 expect "... the host's script run once, with no restart" test "$(tail -n 1 "${L}/proxmox-ssh")" = "PROXMOX_RESTART=no --hdd /dev/disk/by-id/ata-SPARE"
 expect "... the bridge and the pool there after it" bash -c 'test ! -e /var/lib/fakeqm/bridge && test -e /var/lib/fakeqm/hdd'
@@ -1419,8 +1458,8 @@ expect "... and the number shown nowhere" bash -c '[[ "$1" != *9876543210987654*
 
 # --- 13. Mullvad's account as it was ------------------------------------------------
 section "13. the media VM again, the account not changed, and the Pi's own smoke failing"
-touch /tmp/log/smoke-fails
-pi_run "VM=media" <<'STEPS'
+media_again() {
+  pi_run "VM=media" <<'STEPS'
 account on the VMs \[op\]: $
 
 The media VM's address \[192\.0\.2\.22\]: $
@@ -1432,6 +1471,9 @@ op-sudo-pw
 Go ahead\? Each VM takes 20 minutes to an hour, and nothing more is asked\. \[Y/n\] $
 y
 STEPS
+}
+touch /tmp/log/smoke-fails
+media_again
 rm /tmp/log/smoke-fails
 v="$(log vm-media)"
 expect "the run exits 3, its VM installed and the Pi's smoke said to fail until what is left is done" bash -c '[[ "$1" == 2 &&
@@ -1458,6 +1500,146 @@ expect "... and ends with a line for its VM all the same" test "$(ending)" = \
 "== the VMs, and what is next for each
 The personal VM was not finished, as the run ended before it. make proxmox-vm VM=personal on this Pi takes its steps again.
 make: *** [Makefile:$(grep -n 'vm-install.sh' "${PC}/gateway/Makefile" | cut -d: -f1): proxmox-vm] Error 1"
+
+# --- 15. what a VM serves without -----------------------------------------------------
+section "15. the media VM's setup going on without two steps, make transcode and both VMs' smoke tests failing"
+media_apps_again() {
+  pi_run "VM=media apps" <<'STEPS'
+account on the VMs \[op\]: $
+
+The media VM's address \[192\.0\.2\.22\]: $
+
+The apps VM's address \[192\.0\.2\.21\]: $
+
+Has the Mullvad account changed\? \[y/N\] $
+
+SearXNG's contact for Wikimedia, mailto:<address> or an https:// address: $
+
+The Omada devices' addresses, comma-separated \[192\.0\.2\.4, 192\.0\.2\.5\]: $
+
+op's password on the media VM, which its build showed, or Enter to type it at each sudo: $
+op-sudo-pw
+op's password on the apps VM, which its build showed, or Enter to type it at each sudo: $
+op-sudo-pw
+Go ahead\?.*\[Y/n\] $
+y
+STEPS
+}
+# How the run's make ends, its recipe's own status the last word.
+errs() { printf 'make: *** [Makefile:%s: proxmox-vm] Error %s' "$(grep -n 'vm-install.sh' "${PC}/gateway/Makefile" | cut -d: -f1)" "$1"; }
+conf=/etc/pve/qemu-server/108.conf
+at_boot() { grep '^onboot: ' "${conf}"; }
+pi_smokes() { log pi | grep -c '^smoke uid=0$'; }
+# What the media VM's stand-ins logged since its last setup began.
+since_setup() { log vm-media | tac | sed '/^prompt=/q' | tac; }
+installed_media="The media VM, VM 108, is installed at 192.0.2.22. Reserve that address for BC:24:11:00:01:6C on the router (docs/05-router.md §1). Then its first run: ../media/docs/02-install.md, section 4."
+installed_apps="The apps VM, VM 109, is installed at 192.0.2.21. Reserve that address for BC:24:11:00:01:6D on the router (docs/05-router.md §1). Then its first run: ../apps/docs/02-install.md, section 4."
+not_all="  Not all of it is in place. Each of these says above why it failed, and what is beside it tries it again:"
+on_media="  On the VM: ssh op@192.0.2.22, then cd /opt/selfhost/media. Or make proxmox-vm VM=media on this Pi, which takes every step again."
+on_apps="  On the VM: ssh op@192.0.2.21, then cd /opt/selfhost/apps. Or make proxmox-vm VM=apps on this Pi, which takes every step again."
+
+rm -f /etc/pve/firewall/108.fw
+sed -i 's/^onboot: .*/onboot: 0/' "${conf}"
+# With a byte a terminal would act on, which no line of the VM's may carry.
+printf '  sso         make sso\033[2J\n  transcode   make transcode\n' >"${L}/late-media"
+touch "${L}/transcode-fails" "${L}/smoke-fails-media" "${L}/smoke-fails-apps"
+smokes="$(pi_smokes)"
+media_apps_again
+expect "both VMs installed, the media VM's firewall written, then the Pi's smoke test run, and the run exits 3" bash -c '[[ "$1" == 2 && "$2" == "$3" && "$4" == "$5" ]] &&
+  test -f /etc/pve/firewall/108.fw' _ "${rc}" "$(tail -n 1 <<<"${out}")" "$(errs 3)" "$(pi_smokes)" "$(( smokes + 1 ))"
+expect "... the media VM's firewall, then make transcode, then its smoke test, then the apps VM's own steps" in_order "${out}" \
+  "== the media VM: make setup" "== the media VM: Proxmox's firewall around it" "== the media VM: make transcode, then Start at boot" \
+  "== the media VM: make smoke" "== the apps VM: make setup" "== the apps VM: Proxmox's firewall around it" "== the apps VM: make smoke" "== the Pi: make smoke"
+expect "... make transcode run though its setup went on without it" test "$(since_setup | tail -n 2)" = "transcode uid=0"$'\n'"smoke uid=0"
+expect "... Start at boot left off" bash -c '[[ "$1" == "onboot: 0" && "$2" != *"starts at boot from now on"* ]]' _ "$(at_boot)" "${out}"
+expect "... and the end names what is left for each VM and what does it, in plain text" test "$(ending)" = \
+"== the VMs, and what is next for each
+${installed_media}
+${not_all}
+  sso         make sso[2J
+  transcode   make transcode
+  at boot     ssh root@192.0.2.9 qm set 108 --onboot 1, on this Pi, once make transcode passes. It is off until then
+  smoke       make smoke, once what it names above is put right
+${on_media}
+${installed_apps}
+${not_all}
+  smoke       make smoke, once what it names above is put right
+${on_apps}
+$(errs 3)"
+rm -f "${L}/transcode-fails" "${L}/smoke-fails-media" "${L}/smoke-fails-apps"
+
+# --- 16. transcode passing on the second try ----------------------------------------------
+section "16. make transcode passing where the media VM's setup went on without it, and a step whose status is 3 stopping the apps VM's"
+printf '  transcode   make transcode\n  dashboard   make dashboard\n' >"${L}/late-media"
+touch "${L}/stops-3-apps"
+smokes="$(pi_smokes)"
+media_apps_again
+expect "the run exits 1, the apps VM not installed, and leaves this Pi's smoke test out" bash -c '[[ "$1" == 2 && "$2" == "$3" && "$4" == "$5" ]]' \
+  _ "${rc}" "$(tail -n 1 <<<"${out}")" "$(errs 1)" "$(pi_smokes)" "${smokes}"
+expect "... Start at boot on, the media VM's card proved" bash -c '[[ "$1" == "onboot: 1" && "$2" == *"VM 108 starts at boot from now on."* ]]' _ "$(at_boot)" "${out}"
+expect "... and the end names the dashboard alone for it, and where the apps VM stopped" test "$(ending)" = \
+"== the VMs, and what is next for each
+${installed_media}
+${not_all}
+  dashboard   make dashboard
+${on_media}
+The apps VM stopped at make setup, which says above what failed. Once that is put right, make proxmox-vm VM=apps on this Pi takes its steps again.
+  To run a command it names there: ssh op@192.0.2.21, then cd /opt/selfhost/apps.
+This Pi's make smoke was left out. It runs once every VM taken is installed.
+$(errs 1)"
+rm -f "${L}/late-media" "${L}/stops-3-apps"
+
+# --- 17. no card ------------------------------------------------------------------------
+section "17. the media VM with no card, so nothing to prove before Start at boot"
+card="$(grep '^hostpci0: ' "${conf}")"
+sed -i -e '/^hostpci0: /d' -e 's/^onboot: .*/onboot: 0/' "${conf}"
+media_again
+expect "the run passes, Start at boot on and make transcode not run" bash -c '[[ "$1" == 0 && "$2" == "onboot: 1" && "$3" != *transcode* && "$3" == *"smoke uid=0" ]]' \
+  _ "${rc}" "$(at_boot)" "$(since_setup)"
+expect "... and nothing is named as left" test "$(ending)" = "== the VMs, and what is next for each"$'\n'"${installed_media}"
+
+# --- 18. a card that fails with Start at boot on --------------------------------------------
+section "18. the media VM's card failing make transcode, with Start at boot on already"
+echo "${card}" >>"${conf}"
+touch "${L}/transcode-fails"
+media_again
+rm -f "${L}/transcode-fails"
+expect "the run exits 3 with Start at boot as it was, and names make transcode alone" bash -c '[[ "$1" == 2 && "$2" == "onboot: 1" && "$3" == "$4" ]]' \
+  _ "${rc}" "$(at_boot)" "$(ending)" "== the VMs, and what is next for each
+${installed_media}
+${not_all}
+  transcode   make transcode
+${on_media}
+$(errs 3)"
+
+# --- 19. the media VM's own reload ------------------------------------------------------------
+section "19. the apps VM again, the media VM's reload for it going on without a step"
+printf '  plugins     make plugins\n' >"${L}/late-media"
+smokes="$(pi_smokes)"
+pi_run "VM=apps" <<'STEPS'
+account on the VMs \[op\]: $
+
+The apps VM's address \[192\.0\.2\.21\]: $
+
+SearXNG's contact for Wikimedia, mailto:<address> or an https:// address: $
+
+The Omada devices' addresses, comma-separated \[192\.0\.2\.4, 192\.0\.2\.5\]: $
+
+op's password on the apps VM, which its build showed, or Enter to type it at each sudo: $
+op-sudo-pw
+Go ahead\?.*\[Y/n\] $
+y
+STEPS
+rm -f "${L}/late-media"
+expect "the run exits 3 with this Pi's smoke test run" bash -c '[[ "$1" == 2 && "$2" == "$3" ]]' _ "${rc}" "$(pi_smokes)" "$(( smokes + 1 ))"
+expect "... and the end names the step for the media VM, its dashboard linked" test "$(ending)" = \
+"== the VMs, and what is next for each
+${installed_apps}
+The media VM's dashboard links the new VMs now.
+${not_all}
+  plugins     make plugins
+${on_media}
+$(errs 3)"
 
 out=""
 expect "in none of these runs did the terminal show the marker of sudo's prompt" bash -c '[[ -s "$1" ]] && ! grep -q "\[estate-" "$1"' _ /tmp/transcripts

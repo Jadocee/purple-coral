@@ -2098,7 +2098,7 @@ there.
 ### The LAN VMs made and installed from the Pi (2026-12-25)
 
 `tests/vm-install.sh` ran `make proxmox-vm` and the gateway setup's `vms` and
-`monitors` steps as an account of the Pi's in a Debian 13 container: 163 of 163.
+`monitors` steps as an account of the Pi's in a Debian 13 container: 183 of 183.
 A stand-in Proxmox host answered root's SSH with stand-ins for `qm`, `pvesm` and
 `pve-firewall`. Four stand-in VMs answered the operator's, each an sshd in a
 mount namespace of its own offering ML-DSA-44 and Ed25519 host keys. The host's
@@ -2123,11 +2123,11 @@ mount namespace of its own offering ML-DSA-44 and Ed25519 host keys. The host's
   or in part. Mullvad's number was sent without its spaces and shown nowhere.
   `keep` and the question after it were answered once a fresh login passed, the
   driver's line on the line after each answer. The firewall, printed on the Pi,
-  was kept after a fresh login through it. Then `make smoke` and
-  `make transcode` as root, Start at boot and the Pi's `make smoke`, with no
-  summary of the pins run first, as no Renovate VM was installed. The run ended
-  with what Uptime Kuma finds, the router's reservation with the VM's MAC and
-  the passwords again.
+  was kept after a fresh login through it. Then `make transcode` as root, Start
+  at boot, `make smoke` as root and the Pi's `make smoke`, with no summary of
+  the pins run first, as no Renovate VM was installed. The run ended with what
+  Uptime Kuma finds, the router's reservation with the VM's MAC and the
+  passwords again.
 - The personal VM named while the Pi's `.env` held no `BACKUP_AGE_RECIPIENT`:
   it was asked for before anything else, and Enter left that VM out, the apps VM
   named with it going on and the run's last lines saying so again. Ctrl-C at the
@@ -2216,9 +2216,10 @@ mount namespace of its own offering ML-DSA-44 and Ed25519 host keys. The host's
   VM made. A VM whose smoke timer was not yet enabled, as an install that did
   not finish leaves it, was offered again and its steps taken again once taken
   up. One whose guest agent was silent was named and left alone. An installer
-  that ended with 3, every VM installed and the Pi's own smoke test failing,
-  passed the step and brought the setup to its closing list. One that ended with
-  1 failed it, naming `make proxmox-vm` alone.
+  that ended with 3, every VM installed and something left, passed the step, and
+  the setup ended pointing back at what the installer had named. One that ended
+  with 1 failed it, naming `make proxmox-vm` alone. Each VM's `make setup` and
+  `make reload` ran the very command the installer runs for its status.
 - The `monitors` step gave `uptime-kuma.sh` no VM while each was installed. With
   the media VM a build that did not finish, the apps VM not on the host and the
   personal VM's own setup not finished, it gave those three, and left out the
@@ -2229,8 +2230,28 @@ mount namespace of its own offering ML-DSA-44 and Ed25519 host keys. The host's
 - The Pi's reload failing before the Renovate VM's install stopped that VM with
   nothing run on it. The next run repeated the reload, though `.env` no longer
   changed, and the one after it did not. One run by hand settled it as well.
-- The media VM's last run, the Pi's `make smoke` failing: the VM was installed,
-  its first run named, and the script's exit was 3.
+- The media VM again, the Pi's `make smoke` failing: the VM was installed, its
+  first run named, and the script's exit was 3.
+- The media VM's setup going on without `sso` and `transcode`, `make transcode`
+  failing again, then its smoke test and the apps VM's failing too: each VM was
+  installed with its firewall, the Pi's `make smoke` ran, and the exit was 3.
+  Under the media VM's line came each late step with what tries it again, Start
+  at boot, which stayed off, with the command that sets it, and its smoke test.
+  Under the apps VM's came its smoke test alone. An escape character planted in
+  the lines the VM's setup had written never reached the terminal.
+- `make transcode` passing at that second try: Start at boot was set and the end
+  no longer named `transcode`. In the same run the apps VM's setup ended with 3
+  and had written no late step, so it was taken as stopped there, with no
+  firewall written, and the exit was 1.
+- The media VM with no card had Start at boot set at once, and `make transcode`
+  was not run. One whose card failed `make transcode` with Start at boot on
+  already kept it on, and only `transcode` was named.
+- The apps VM alone, the media VM's reload for it going on without `plugins`:
+  the end said the dashboard links the new VMs and named that step, and the exit
+  was 3.
+- The scripts as they were before this failed 13 of the same cases: a VM that
+  served and failed its smoke test, or whose setup had gone on past a step, was
+  said to have stopped, and the media VM was left with Start at boot off.
 - The host lost once the go-ahead was given: the run ended with a line for the
   VM it had not finished, and the command that goes on.
 - The first runs found five faults, each fixed. `tee /dev/stderr` could not open

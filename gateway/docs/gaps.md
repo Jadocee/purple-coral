@@ -306,8 +306,8 @@ Renovate VM's login then timed out at its restart, and each other VM's
 
 Not yet seen: a file written to `/etc/pve/firewall` over SSH, which
 `tests/vm-install.sh` stood in for, and every step after `make setup`. The next
-run from the Pi proves them: each VM installed, or the step it stopped at named
-(docs/08-proxmox.md §10).
+run from the Pi proves them: each VM installed, with whatever is left for it
+named, or the step it stopped at (docs/08-proxmox.md §10).
 
 ### 57. proxmox-host.sh --firewall has not run on a Proxmox host
 

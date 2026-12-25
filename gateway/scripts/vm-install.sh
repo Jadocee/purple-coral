@@ -45,16 +45,22 @@
 #  8. Proxmox's firewall around it, printed here by its directory's own
 #     proxmox-firewall.sh from the values this Pi sends it, never by the VM,
 #     written to /etc/pve/firewall/<vmid>.fw and kept once a fresh login
-#     passes through it, then its make smoke
-#  9. for the media VM with its card, make transcode, then Start at boot
+#     passes through it. With that, the VM is installed
+#  9. for the media VM, make transcode where it has a card, then Start at boot
+# 10. its make smoke
 #
 # Then this Pi's make smoke, once every VM taken is installed, and what
 # Uptime Kuma finds on the VMs. However the run went, it ends with one line
 # for each VM and the passwords each build showed. A VM's line gives its
 # address and MAC for the router's reservation, the one step of its install
 # left by hand, and where its first run is described, or where it stopped and
-# how to go on. It exits 3 where every VM taken is installed and this Pi's own
-# smoke test failed, which it does until what only the operator can settle is.
+# how to go on. Under it is whatever failed without stopping the VM, with what
+# tries it again: a step its setup went on without, Start at boot or its smoke
+# test.
+#
+# It exits 1 where a VM taken is not installed, and 3 where each one is and
+# something is left all the same, for a VM or this Pi's own smoke test, which
+# fails until what only the operator can settle is.
 #
 # A step that fails stops its VM alone, but for three. vmbr0 that is still not
 # VLAN-aware stops every build, and storage hdd chosen but not made stops the
@@ -167,9 +173,18 @@ fi
   echo "This account's ssh still takes the host's Ed25519 key: make proxmox-host holds it to the post-quantum one." >&2
 
 work="$(mktemp -d)"
-declare -A addr=() vmid=() mac=() pass=() rootpw=() hostkey=() result=()
+declare -A addr=() vmid=() mac=() pass=() rootpw=() hostkey=() result=() todo=()
 chosen=() built=() after=() inside=()
 begun=0
+on_it() { echo "ssh ${account}@${addr[$1]}, then cd ${CHECKOUT}/$1"; }
+# leave VM WHAT HOW: what failed without stopping the VM, and what tries it
+# again, on a line as the VM's own setup writes its own.
+leave() { todo["$1"]+="$(printf '  %-10s  %s' "$2" "$3")"$'\n'; }
+print_todo() {
+  echo "  Not all of it is in place. Each of these says above why it failed, and what is beside it tries it again:"
+  printf '%s' "${todo[$1]}"
+  echo "  On the VM: $(on_it "$1"). Or make proxmox-vm VM=$1 on this Pi, which takes every step again."
+}
 # The run's last words, however it ends: a line for each VM taken, with what
 # is next for it, whatever else is left, and each build's passwords.
 finish() {
@@ -182,12 +197,13 @@ finish() {
         ok)
           first="section 4"
           [[ "${vm}" != personal ]] || first="sections 2 and 4. The first account to sign in to Actual, Ghostfolio or openNutrition administers it"
-          echo "${WHAT[${vm}]^}, VM ${vmid[${vm}]}, is installed at ${addr[${vm}]}. Reserve that address for ${mac[${vm}]:-its MAC} on the router (docs/05-router.md §1). Then its first run: ../${vm}/docs/02-install.md, ${first}." ;;
+          echo "${WHAT[${vm}]^}, VM ${vmid[${vm}]}, is installed at ${addr[${vm}]}. Reserve that address for ${mac[${vm}]:-its MAC} on the router (docs/05-router.md §1). Then its first run: ../${vm}/docs/02-install.md, ${first}."
+          [[ -z "${todo[${vm}]:-}" ]] || print_todo "${vm}" ;;
         "") echo "${WHAT[${vm}]^} was not finished, as the run ended before it. make proxmox-vm VM=${vm} on this Pi takes its steps again." ;;
         *) echo "${WHAT[${vm}]^} stopped at ${result[${vm}]}. Once that is put right, make proxmox-vm VM=${vm} on this Pi takes its steps again."
           # A command its own scripts named above is one of the VM's.
-          [[ " ${inside[*]} " != *" ${vm} "* ]] ||
-            echo "  To run a command it names there: ssh ${account}@${addr[${vm}]}, then cd ${CHECKOUT}/${vm}." ;;
+          if [[ -n "${todo[${vm}]:-}" ]]; then print_todo "${vm}"
+          elif [[ " ${inside[*]} " == *" ${vm} "* ]]; then echo "  To run a command it names there: $(on_it "${vm}")."; fi ;;
       esac
     done
     (( ! ${#after[@]} )) || printf '%s\n' "${after[@]}"
@@ -873,6 +889,52 @@ firewall() {
   return 1
 }
 
+# vm_setup VM [--reload]: what the VM's make setup and make reload run, for
+# its own exit status, which make turns into 2. On 3 it went on past a step the
+# VM serves without, and .setup-left has a line for each, with what tries it
+# again. Those lines are the VM's words, so nothing but text is taken from
+# them. A 3 with no such line is the status of a step that stopped it.
+vm_setup() {
+  local vm="$1" rc=0 lines
+  shift
+  drive "${vm}" ./scripts/setup.sh "$@" || rc=$?
+  (( rc == 3 )) || return "${rc}"
+  lines="$(vm_ssh "${vm}" -n head -c 4000 "${CHECKOUT}/${vm}/.setup-left" 2>/dev/null | LC_ALL=C tr -cd '\n -~')" || lines=""
+  [[ -n "${lines}" ]] || return 3
+  todo["${vm}"]="${lines}"$'\n'
+}
+
+# The media VM is made with Start at boot off, since one that hangs the host
+# as it takes its card would hang it at each boot. make transcode proves the
+# card first. It runs even where setup went on without it: it may pass by now,
+# and Start at boot stays off until it does. With no card there is nothing to
+# prove.
+start_at_boot() {
+  local conf lines boot="ssh root@${host} qm set ${vmid[media]} --onboot 1, on this Pi"
+  if ! conf="$(host_ssh qm config "${vmid[media]}")"; then
+    leave media "at boot" "${boot}, once make transcode passes"
+    return 0
+  fi
+  if grep -q '^hostpci0:' <<<"${conf}"; then
+    step media "make transcode, then Start at boot"
+    if ! drive media make transcode; then
+      grep -q '^  transcode ' <<<"${todo[media]:-}" || leave media transcode "make transcode"
+      grep -qx 'onboot: 1' <<<"${conf}" ||
+        leave media "at boot" "${boot}, once make transcode passes. It is off until then"
+      return 0
+    fi
+    lines="$(sed '/^  transcode /d' <<<"${todo[media]:-}")"
+    todo[media]=${lines:+${lines}$'\n'}
+  else
+    step media "Start at boot"
+  fi
+  if host_ssh qm set "${vmid[media]}" --onboot 1 >/dev/null; then
+    echo "VM ${vmid[media]} starts at boot from now on."
+  else
+    leave media "at boot" "${boot}"
+  fi
+}
+
 install() {
   local vm="$1" dir="${CHECKOUT}/$1" now moved b=""
   step "${vm}" "its checkout of the repository, ${CHECKOUT}"
@@ -912,19 +974,14 @@ install() {
   fi
 
   step "${vm}" "make setup, its questions answered from here"
-  drive "${vm}" make setup || { fail "${vm}" "make setup, which says above what failed"; return 1; }
+  vm_setup "${vm}" || { fail "${vm}" "make setup, which says above what failed"; return 1; }
 
   step "${vm}" "Proxmox's firewall around it, /etc/pve/firewall/${vmid[${vm}]}.fw"
   firewall "${vm}" || { fail "${vm}" "Proxmox's firewall around it"; return 1; }
-  step "${vm}" "make smoke"
-  drive "${vm}" make smoke || { fail "${vm}" "make smoke, which says above what failed"; return 1; }
 
-  if [[ "${vm}" == media ]] && grep -q '^hostpci0:' < <(host_ssh qm config "${vmid[media]}" 2>/dev/null); then
-    step media "make transcode, then Start at boot"
-    drive media make transcode || { fail media "make transcode, which says above what failed"; return 1; }
-    host_ssh qm set "${vmid[media]}" --onboot 1 >/dev/null || { fail media "Start at boot"; return 1; }
-    echo "VM ${vmid[media]} starts at boot from now on, its card proved."
-  fi
+  [[ "${vm}" != media ]] || start_at_boot
+  step "${vm}" "make smoke"
+  drive "${vm}" make smoke || leave "${vm}" smoke "make smoke, once what it names above is put right"
   mac["${vm}"]="$(host_ssh qm config "${vmid[${vm}]}" 2>/dev/null | sed -n 's/^net0: [a-z0-9]*=\([0-9A-Fa-f:]*\),.*/\1/p')" || true
   result["${vm}"]=ok
 }
@@ -942,14 +999,20 @@ if [[ " ${chosen[*]} " != *" media "* && -n "$(env_value VM_MEDIA_HOST)" ]] &&
   addr[media]="$(env_value VM_MEDIA_HOST)"
   printf '\n== the media VM: its dashboard given the VMs it links\n'
   if ! python3 -I ../tools/vm-env.py export media | vm_ssh media "cd ${CHECKOUT}/media && make -s env-import" ||
-    ! drive media make reload; then
-    status=1
+    ! vm_setup media --reload; then
+    status=3
     after+=("The media VM's dashboard does not link the new VMs yet, for the reason given above. Once that is put right, make proxmox-vm VM=media on this Pi takes its steps again.")
+  elif [[ -n "${todo[media]:-}" ]]; then
+    status=3
+    after+=("The media VM's dashboard links the new VMs now." "$(print_todo media)")
   fi
 fi
 
 stopped=0
-for vm in "${chosen[@]}"; do [[ "${result[${vm}]:-}" == ok ]] || stopped=1; done
+for vm in "${chosen[@]}"; do
+  [[ "${result[${vm}]:-}" == ok ]] || stopped=1
+  [[ -z "${todo[${vm}]:-}" ]] || status=3
+done
 if (( stopped )); then
   status=1
   after+=("This Pi's make smoke was left out. It runs once every VM taken is installed.")
@@ -966,7 +1029,7 @@ else
   fi
   printf '\n== the Pi: make smoke, which now checks the VMs as well\n'
   if ! sudo ./scripts/smoke.sh; then
-    (( status )) || status=3
+    status=3
     after+=("This Pi's make smoke failed, as it says above. What only you can settle, the router's DNS and WG_HOST's record among it, fails it until it is done (docs/01-install.md, Post-install). Then sudo make smoke here.")
   fi
 fi

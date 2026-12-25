@@ -42,7 +42,7 @@ account has changed.
 | Memory | 6 GiB, all of it pinned once the card is passed through (section 3) | below |
 | OS disk | Debian 13's cloud image, grown to 64 GiB, SCSI controller VirtIO SCSI single, Discard, IO thread and SSD emulation on, on SSD storage | images (about 15 GB), `CONFIG_ROOT` and Jellyfin's metadata. The databases want low latency |
 | Network | VirtIO on `vmbr0`, the LAN bridge, VLAN Tag `1`, *Firewall* ticked | Proxmox filters the VM from outside it once section 6 gives it rules. Until then the tick passes everything. With no tag the VM's port joins every VLAN the bridge carries, the DMZ's included, and Proxmox's firewall checks a tagged frame's source MAC alone (the gateway's docs/08-proxmox.md, section 5) |
-| Options | Qemu Agent on. **Start at boot** left off by the script, and set in the VM's Options, or by `qm set <vmid> --onboot 1`, once section 3's passthrough is proven (the host back from a reboot with the card on `vfio-pci`, `nvidia-smi` naming it in the VM and `make transcode` passing). **Use tablet for pointer** off, which the script sets | clean shutdowns from the host, and the VM's address shown in the web UI. No USB pointer for the host to keep up while the VM idles (the estate's docs/decisions.md, The LAN VMs made by script). This VM takes the card the host boots on: started by hand, a passthrough that misbehaves fails one start you are watching, not every boot of a host whose screen is dark |
+| Options | Qemu Agent on. **Start at boot** left off by the script, and set once section 3's passthrough is proven (the host back from a reboot with the card on `vfio-pci`, `nvidia-smi` naming it in the VM and `make transcode` passing), or at once with no card. The gateway's `make proxmox-vm` sets it so. By hand, it is in the VM's Options, or `qm set <vmid> --onboot 1`. **Use tablet for pointer** off, which the script sets | clean shutdowns from the host, and the VM's address shown in the web UI. No USB pointer for the host to keep up while the VM idles (the estate's docs/decisions.md, The LAN VMs made by script). This VM takes the card the host boots on: started by hand, a passthrough that misbehaves fails one start you are watching, not every boot of a host whose screen is dark |
 
 **Memory.** This VM gets 6 GiB, and once the card is passed through all of
 it is pinned for the card's use, so none of it goes back to the host while
@@ -354,10 +354,12 @@ An existing VM takes the card by hand once the host's `--check` passes: the
 VM's **Hardware > Add > PCI Device**, *Raw Device* `0000:01:00.0`, the GP104
 [GeForce GTX 1070 Ti], with **All Functions** ticked and **Primary GPU** left
 unticked, and under *Advanced*, **PCI-Express**. Then **Hardware > Memory**:
-under *Advanced*, untick **Ballooning Device**. The same in the host's Shell:
+under *Advanced*, untick **Ballooning Device**. And **Options > Start at
+boot** off, which a VM made without the card has on, until `make transcode`
+has passed with the card (section 1). The same in the host's Shell:
 
 ```bash
-qm set <vmid> --hostpci0 0000:01:00,pcie=1 --balloon 0
+qm set <vmid> --hostpci0 0000:01:00,pcie=1 --balloon 0 --onboot 0
 ```
 
 **4. In the VM, setup's `gpu` step**, or `make gpu` on its own. `GPU` in

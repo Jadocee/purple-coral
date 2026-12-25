@@ -8049,6 +8049,41 @@ the operator out. Taking a VM's host key from `ssh-keyscan` trusts whoever
 answers at the address: it comes from the build's output, or the guest agent,
 over the host's session the Pi already holds.
 
+### A VM is installed once its setup and its firewall are done (2026-12-25)
+
+`make proxmox-vm` counts a VM as installed once its setup has run to its end and
+Proxmox's firewall is around it. What fails after that, or what its setup went
+on without, is named under the VM's line as the run ends, with what tries it
+again, and the run exits 3 (docs/08-proxmox.md §10).
+
+**Why.**
+
+- **A smoke test reports, and undoes nothing.** A VM that serves with one
+  feature missing was once said to have stopped at `make smoke`. The run left
+  out **Start at boot** and the Pi's own smoke test, failed the setup's `vms`
+  step, and the next run did not offer the VM again, since its timer and its
+  firewall were in place. So nothing more was done for it, and nothing said so.
+- **What is left is read last.** A step that failed early in an hour's output is
+  far above the prompt, so each is said again under its VM's line.
+- **The VM's own script gives the status.** `make` turns any failure of its
+  recipe into 2, so the run calls the `scripts/setup.sh` that `make setup` and
+  `make reload` call. The media VM's writes each late step it went on without
+  to `.setup-left`, with what tries it again. The run prints the text of those
+  lines and drops any control character, as they are the VM's words on the
+  Pi's terminal.
+- **`make transcode` runs again after a setup that went on without it.** **Start
+  at boot** waits for it, since a VM that hangs the host as it takes the card
+  would hang it at every boot. Nothing after the run sets **Start at boot**, and
+  a second try costs little. Where it fails again, **Start at boot** stays as it
+  was, and the end gives the command that sets it.
+- **A media VM with no card starts at boot at once.** The card is all there is
+  to prove.
+
+**What a naive change would break.** Running the smoke test before **Start at
+boot**, and stopping at it, leaves a media VM that serves off after the host's
+next restart. Reading `make setup`'s own status takes a setup that went on for
+one that stopped. Ending with 0 hides what is left from the setup's `vms` step.
+
 ### A VM not installed yet is told apart from one that is down (2026-12-25)
 
 The monitors step gives a VM not installed yet one line in place of its

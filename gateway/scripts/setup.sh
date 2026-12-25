@@ -1358,7 +1358,10 @@ step_proxmox() {
 # The LAN VMs, last, once root on the host takes this account's key, which
 # the proxmox step puts there. A terminal alone is offered them: they ask for
 # what only the operator knows, and which VMs it wants. make proxmox-vm runs
-# the same later (docs/08-proxmox.md §10).
+# the same later (docs/08-proxmox.md §10). VMS_LEFT is set where every VM taken
+# is installed and its last lines name something left for one, or for this Pi's
+# smoke test. This run then ends on those lines, not on its own closing list.
+VMS_LEFT=""
 step_vms() {
   local host rc=0
   host="$(env_value PROXMOX_HOST)"
@@ -1378,10 +1381,12 @@ step_vms() {
     skip "root@${host} takes no key of this account's yet. make proxmox-host, then make proxmox-vm (docs/08-proxmox.md §10)"
     return 0
   fi
-  # Exit 3 says that each VM taken is installed and that this Pi's own smoke
-  # test failed, as it does until what is listed at the end here is done.
   ./scripts/vm-install.sh || rc=$?
-  [[ ${rc} -ne 3 ]] || rc=0
+  if [[ ${rc} -eq 3 ]]; then
+    VMS_LEFT=", but for what the lines above name"
+    progress_miss
+    rc=0
+  fi
   return "${rc}"
 }
 
@@ -1434,7 +1439,7 @@ for entry in "${SELECTED[@]}"; do
     break
   fi
 done
-[[ ${status} -eq 0 ]] && progress_end "done"
+[[ ${status} -eq 0 ]] && progress_end "done${VMS_LEFT}"
 
 # The reload scripts/vm-install.sh owes the VMs, where one of its own failed.
 [[ ${status} -ne 0 || ${RELOAD} -eq 0 || ${DRY_RUN} -eq 1 ]] || rm -f .reload-due
@@ -1487,6 +1492,9 @@ Reload complete. What .env also names, and no script here can change:
               vpn step lists above. An administrator's own device, given an
               address inside a changed WG_ADMIN_SUBNET in wg-easy
 RELOADED
+elif [[ ${status} -eq 0 && -n "${VMS_LEFT}" ]]; then
+  echo "The lines above name what is left for the VMs or for this Pi's smoke test, with what does it."
+  echo "What is left to do by hand for this Pi is in docs/01-install.md, Post-install."
 elif [[ ${status} -eq 0 && -n "${ONLY}" ]]; then
   echo "Step '${ONLY}' done."
 elif [[ ${status} -eq 0 ]]; then

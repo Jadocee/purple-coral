@@ -857,13 +857,18 @@ The gateway's setup offers the first as its `vms` step, after the host's own
    own, and Mullvad's question with the number. The terminal shows a line in
    that prompt's place. It answers the firewall's `keep` and the question after
    it only once a fresh login passes. sudo refusing the password leaves it to
-   the operator to type, at a prompt that names the account and the VM.
+   the operator to type, at a prompt that names the account and the VM. A step
+   that fails stops the VM there, but for a `stack` step with only some services
+   not up, and for the late steps its services run without, such as the media
+   VM's `sso`. Its setup goes on past those, and so does this run
+   ([../../docs/decisions.md](../../docs/decisions.md#one-service-that-cannot-start-costs-itself-alone-2026-12-25)).
 9. Writes Proxmox's firewall around it to `/etc/pve/firewall/<vmid>.fw`,
    printed on the Pi by the VM directory's own `proxmox-firewall.sh`, never by
    the VM (decisions.md). It keeps the file once a fresh login passes through
-   it, and puts back what was there otherwise.
-10. Runs its `make smoke`. For the media VM with its card, `make transcode`,
-    then sets **Start at boot**.
+   it, and puts back what was there otherwise. With that, the VM is installed.
+10. For the media VM with its card, runs `make transcode`, and sets **Start at
+    boot** once it passes. One with no card has nothing to prove, so **Start at
+    boot** is set at once. Then, for each VM, runs its `make smoke`.
 
 A media VM made before and not taken in the run is given the apps and personal
 VMs just installed, for its dashboard to link, and reloaded. Once every VM taken
@@ -877,10 +882,14 @@ However the run went, it ends with a line for each VM taken. One installed has
 its address and MAC, for the router's reservation, the one step of its install
 left by hand (docs/05-router.md §1), and where its first run is described. One
 that stopped has the step it stopped at, the command that goes on and, where its
-own scripts name one, how to reach it to run that. The passwords each build
-showed come after. The run exits 3 where every VM taken is installed and the
-Pi's own `make smoke` failed, as it does until what 01-install.md's Post-install
-leaves to you is done, and the setup's `vms` step then passes. A step that fails
+own scripts name one, how to reach it to run that. Under either is each thing
+that failed without stopping the VM, a line each with what tries it again: a
+late step of its setup, `make transcode` and **Start at boot**, or its smoke
+test. The passwords each build showed come after. The run exits 1 where a VM
+taken is not installed. It exits 3 where each one is, and something is left for
+one of them or the Pi's own `make smoke` failed, as it does until what
+01-install.md's Post-install leaves to you is done. The setup's `vms` step then
+passes, and the setup ends pointing back at those lines. A step that fails
 stops its VM alone, but for those step 3 and step 4 name. A reload of this Pi's
 that failed stops each, and the next run repeats it. `make proxmox-vm VM=<vm>`
 takes each step again, every one safe to repeat, and asks for the operator's
@@ -1012,11 +1021,11 @@ the gateway expects of each VM is in docs/04-services.md.
 setup's `storage` and `gpu` steps make the disk and the card ready inside it
 (media/docs/01-proxmox.md §2 and §3). `proxmox-vm.sh` leaves **Start at
 boot** off for this VM alone, and `make proxmox-vm` sets it once
-`make transcode` passes there. By hand, it is **Options > Start at boot**, or
-`qm set <vmid> --onboot 1`. Set it only once the host has come back from a
-reboot with the card on `vfio-pci`, `nvidia-smi` names the card in the VM and
-`make transcode` passes there. Set to start sooner, a VM that hangs the host
-as it takes the card hangs it at every boot.
+`make transcode` passes there, or at once where the VM has no card. By hand, it
+is **Options > Start at boot**, or `qm set <vmid> --onboot 1`. Set it only once
+the host has come back from a reboot with the card on `vfio-pci`, `nvidia-smi`
+names the card in the VM and `make transcode` passes there. Set to start sooner,
+a VM that hangs the host as it takes the card hangs it at every boot.
 
 **When the first boot fails**, the script stops and leaves the VM as it is,
 its console in `/var/log/estate-<vm>-first-boot.log` on the host. A first
