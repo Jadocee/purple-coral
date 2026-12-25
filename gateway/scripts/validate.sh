@@ -10111,16 +10111,14 @@ def keepalived(path):
     return conf
 
 def adguard(body):
-    target, rest = None, []
+    own, rest = {}, []
     for line in body or []:
-        m = re.match(r'script "(\S+ adguard) (\S+) (.*)"$', line)
+        m = re.match(r'(script "\S+ adguard|interval|weight) (\S+)(.*)$', line)
         if m:
-            target = m.group(2)
-            line = 'script "%s <TARGET> %s"' % (m.group(1), m.group(3))
-        elif line.startswith("weight "):
-            line = "weight <WEIGHT>"
+            own[m.group(1).split()[0]] = m.group(2)
+            line = "%s <OWN>%s" % (m.group(1), m.group(3))
         rest.append(line)
-    return target, rest
+    return own, rest
 
 tmpl = "config/templates/keepalived/keepalived.conf.tmpl"
 ka_gw, ka_sb = keepalived(gw / tmpl), keepalived(sb / tmpl)
@@ -10136,13 +10134,16 @@ else:
             diff.append("%s not found here" % key)
         elif ka_gw.get(key) != ka_sb.get(key):
             diff.append(key)
-    t_gw, body_gw = adguard(ka_gw.get("script adguard"))
-    t_sb, body_sb = adguard(ka_sb.get("script adguard"))
-    if t_gw != "<PI_LAN_IP>" or t_sb != "<STANDBY_LAN_IP>":
-        diff.append("the adguard probe must target each node's own address "
-                    "(here %s, standby %s)" % (t_gw, t_sb))
-    elif body_gw != body_sb:
-        diff.append("script adguard beyond its target and weight")
+    own_gw, body_gw = adguard(ka_gw.get("script adguard"))
+    own_sb, body_sb = adguard(ka_sb.get("script adguard"))
+    for key, want_gw, want_sb, what in (
+            ("script", "<PI_LAN_IP>", "<STANDBY_LAN_IP>", "ask each node's own address"),
+            ("interval", "2", "5", "run every 2 s here and every 5 s on the standby (docs/07-standby.md §3)")):
+        if (own_gw.get(key), own_sb.get(key)) != (want_gw, want_sb):
+            diff.append("the adguard probe must %s, not %s here and %s on the standby"
+                        % (what, own_gw.get(key), own_sb.get(key)))
+    if body_gw != body_sb:
+        diff.append("script adguard beyond its target, interval and weight")
     if diff:
         print("FAIL the keepalived templates disagree: differing VRRP parameters give two "
               "MASTERs, and differing scripts break the priority order: %s" % ", ".join(diff))

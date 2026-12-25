@@ -150,7 +150,8 @@ and the parity check in its `validate.sh`.
    - requires `gateway.conf`, `dns-health.sh`, `lib.sh` and `render.sh` to
      be the gateway's byte for byte
    - holds the keepalived templates to the same `vrrp_version`, VRID,
-     `advert_int`, VIP and probes, but for the `adguard` target and weight
+     `advert_int`, VIP and probes, but for the `adguard` probe's target,
+     interval and weight
    - fails a checkout that does not publish the sync's port on
      `STANDBY_LAN_IP`, grant it from `PI_LAN_IP` in `standby.nft.tmpl`, and
      give it to AdGuard as `port_https` in `adguard-setup.sh`.

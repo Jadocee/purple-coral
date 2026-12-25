@@ -381,7 +381,7 @@ else:
           "nothing")
 
 # The settings this standby owns: a short query log on an SD card, and neither
-# log nor statistics filled with keepalived's probe every two seconds.
+# log nor statistics filled with keepalived's probe every five seconds.
 check(querylog.get("interval") == QUERYLOG_MS,
       "the query log keeps 6 hours",
       "the query log keeps %r ms, not %d (6 h): on an SD card that is wear for nothing"
@@ -393,7 +393,7 @@ for label, does, doesnt, cfg in (("the query log", "ignores", "does not ignore",
     missing = sorted(probes - ignored)
     check(not missing and cfg.get("ignored_enabled") is not False,
           "%s %s both probe names" % (label, does),
-          "%s %s %s: keepalived's probe lands there every two seconds"
+          "%s %s %s: keepalived's probe lands there every five seconds"
           % (label, doesnt, " or ".join(missing) or "the probe names (ignored_enabled is false)"))
 
 # The certificate the gateway's sync pins, which adguard-setup.sh makes. The

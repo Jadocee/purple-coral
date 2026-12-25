@@ -140,7 +140,7 @@ nowhere to move it.
 
 | Script | What it asks | Every, timeout / fall, rise | Pi | Standby |
 |---|---|---|---|---|
-| `adguard` | the node's own AdGuard, over TCP: `vrrp-probe.${DOMAIN}` must answer `${PI_LAN_IP}`. That is the rewrite, AdGuard's own answer | 2 s, 3 s / 3, 5 | −120 | −90 |
+| `adguard` | the node's own AdGuard, over TCP: `vrrp-probe.${DOMAIN}` must answer `${PI_LAN_IP}`. That is the rewrite, AdGuard's own answer | 2 s on the Pi and 5 s on the standby, 3 s / 3, 5 | −120 | −90 |
 | `unbound` | Unbound directly at `172.28.1.53`: `alive.gw-health` must answer `127.0.0.53`. That is a TTL-0 `local-data` record, never cached and independent of the WAN | 5 s, 3 s / 3, 3 | −60 | −60 |
 | `clock` | NTP has set the clock since the boot: timesyncd's `/run/systemd/timesync/synchronized`, or `NTPSynchronized` where a restart of timesyncd has taken that file. It stands in for DNSSEC, which fails against a stale clock | 10 s, 3 s / 3, 3 | −60 | −60 |
 | `handover` | `track_file /etc/keepalived/handover`: 1 means handed over | read when it changes | −100 | none |
@@ -184,7 +184,9 @@ The order that follows:
 The standby's AdGuard weight is −90 rather than the Pi's −120 for arithmetic,
 not policy: 100 − 120 is below the floor and would only be clamped there. At
 10, a standby with a failing AdGuard still sits below a Pi with any single
-fault, and the table says so without relying on the clamp.
+fault, and the table says so without relying on the clamp. The probe runs every
+2 s on the Pi, as that is how soon it yields. The standby asks every 5 s, since
+it waits for months and the answer only sets what it would bid.
 
 ---
 

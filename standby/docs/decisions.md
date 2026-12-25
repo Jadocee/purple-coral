@@ -546,10 +546,11 @@ restart AdGuard, or change who answers `DNS_VIP`, with nobody there.
 
 ## Failover
 
-### Weights, never FAULT: `adguard` costs 90 here (2026-09-26)
+### Weights, never FAULT: `adguard` costs 90 here (2026-12-25)
 
 Every probe has a weight. The `adguard` probe costs this node 90, where it
-costs the Pi 120. The template has no `preempt_delay` or `nopreempt`.
+costs the Pi 120, and runs every 5 s, where the Pi's runs every 2. The template
+has no `preempt_delay` or `nopreempt`.
 
 **Why.** An unweighted script puts a node in FAULT, which releases `DNS_VIP`
 even when the other node cannot take it, so a probe that misfires on both
@@ -560,6 +561,13 @@ single fault (30 at worst) without relying on the clamp. With no
 `preempt_delay`, this node outbids a degraded Pi at once. The Pi's own
 `preempt_delay 30` decides when it takes the address back.
 
+The Pi's 2 s is how soon it yields once its AdGuard dies. This node's answer
+only sets what it would bid, and it waits for months. Its probes are the largest
+part of what it does then: every 2 s would be 43,200 runs of `sh` and `dig` a
+day, some 13 minutes of processor time on an x86 host at 2.1 GHz, and every 5 s
+is 17,280 and 5 minutes. While it serves, it gives `DNS_VIP` up 15 s after its
+own AdGuard dies, not 6.
+
 **Do not:**
 
 - Copy the Pi's 120 "for symmetry". The order would depend on a clamp.
@@ -569,8 +577,8 @@ single fault (30 at worst) without relying on the clamp. With no
   serving.
 
 `validate.sh` fails the `adguard` weight, `nopreempt` and `preempt_delay`.
-The gateway's parity check fails an `unbound` or `clock` probe that differs
-from the Pi's.
+The gateway's parity check fails another `adguard` interval, and an `unbound` or
+`clock` probe that differs from the Pi's.
 
 ### A static address under systemd-networkd that keeps `DNS_VIP` (2026-09-26)
 
