@@ -3236,6 +3236,13 @@ holds each to its provider's form, Apple's key to P-256. It refuses a
 one that opens without a provider's sign-in, and `make smoke` compares that flow
 in Authentik with `sources.yaml`, whether or not a provider is on.
 
+Authentik links a new account to its provider after the flow's last stage, which
+someone who closes the page at the second factor never reaches. Their account
+then opened by no provider, password or recovery link, and held a username no
+other invitation could take. So the enrolment links it as soon as it is written,
+in the policy of the stage that turns away an account not written. Their next
+sign-in by the provider asks for the second factor.
+
 **What a naive change would break.** Matching by e-mail address, or a provider's
 own enrolment flow, admits whoever holds a member's address at the provider, or
 anyone at all. Deleting a provider deletes every member's link to it, so they

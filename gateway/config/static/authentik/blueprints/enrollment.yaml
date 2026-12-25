@@ -379,13 +379,26 @@ entries:
   # A skipped write leaves nothing to say why: the next stage finds no account
   # and Authentik answers "Unknown error" (flows/markers.py at 2026.11.1). This
   # stage stands only where no account was written, judged as it is reached.
+  #
+  # Its policy also keeps the link to the provider the person came back from,
+  # as soon as there is an account to link. Authentik keeps it after the flow's
+  # last stage (core/sources/flow_manager.py), so whoever left at the second
+  # factor had an account that no provider, password or recovery link opens,
+  # under a name no other invitation could take. Kept on this stage, which only
+  # refuses, and never on the second factor's: a policy that fails skips its
+  # stage.
   - model: authentik_policies_expression.expressionpolicy
     id: not-written
     identifiers:
       name: household-enrollment-not-written
     attrs:
       expression: |
-        return not request.context.get("pending_user")
+        user = request.context.get("pending_user")
+        link = request.context.get("goauthentik.io/sources/connection")
+        if user and link and link.pk is None:
+            link.user = user
+            link.save()
+        return not user
   - model: authentik_stages_deny.denystage
     id: not-joined
     identifiers:
@@ -400,8 +413,9 @@ entries:
     identifiers: {target: !KeyOf not-joined-binding, policy: !KeyOf not-written}
     attrs: {order: 0}
   # After the write, because a device needs an account to belong to. Before
-  # the login, so no session exists without one. An abandoned enrolment leaves
-  # an account whose next login is made to enrol all the same.
+  # the login, so no session exists without one. Someone who leaves here has an
+  # account already, whose next sign-in, by its password or its provider, is
+  # made to enrol all the same.
   - model: authentik_flows.flowstagebinding
     identifiers:
       target: !KeyOf flow

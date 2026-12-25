@@ -2727,6 +2727,13 @@ the run, GitHub at Authentik 2026.11.0:
   authenticator app. Apple's client secret, signed by Authentik, verified as
   ES256. An account at Google holding a member's address was refused without an
   invitation. Authentik's Apple and Google sources did not change by 2026.11.0.
+- On 2026-12-25, at 2026.11.1 with a stand-in for GitHub, `olive` joined and
+  left at the second factor. The account had no link and no password, and the
+  next sign-in by GitHub was refused. With the link kept as the account is
+  written, `peter` did the same, and the next sign-in by GitHub asked for an
+  authenticator app, then opened a session. `quinn` joined in one go, `sam` by a
+  password, and `rosa`, whose invitation's group lost its mark meanwhile, was
+  told so and had no account made.
 - Found and fixed: a removed binding broke `sources.yaml`'s apply, which a
   `!Find` now guards. An identification stage with no user fields was refused
   whole, so the entry states upstream's two.
