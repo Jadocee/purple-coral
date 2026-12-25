@@ -197,7 +197,8 @@ On the machine of the entry above.
 
 - `build` installed shellcheck-py 0.11.0.1, the pin `.github/workflows/ci.yml`
   gives, and its ShellCheck 0.11.0 ran in the box. The box also held `chattr`
-  and age-keygen 1.4.0, the latter off `PATH`.
+  and age-keygen 1.4.0, which since 2026-12-25 is beside age in
+  `/usr/local/bin`.
 - `check shellcheck estate` ran `tests/shellcheck.sh` over every script and
   `tools/estate.py check`. Its first run failed on two semicolons in the
   Containerfile's new comment, since reworded.
@@ -218,6 +219,10 @@ On the machine of the entry above.
   copy verified.
 - `offbox --off` put the fixture's values back and took the remote, the key and
   the mount away.
+- Run again on 2026-12-25 in a box from the image with that change,
+  `offbox gateway` made its key pair, and the push and `make backup-verify`
+  passed. The copy opened to its archive, and the `env.age` in that to `.env`'s
+  own bytes.
 - Not run: against B2, or a key scoped by prefix as `../docs/backups.md` §3
   gives one.
 
@@ -369,6 +374,8 @@ commands:
 
 - `setup.sh --from env`, over an `.env` already there, asked for the recipient,
   made a pair and went on through `validate`, which passed with no remote set.
+  A whole `make setup` in a new box, whose `env` step skipped that `.env`,
+  asked too, at its sixth step of 25, and went on to `validate`.
 - strace of the script and its children, from that question to the end: two
   system calls alone wrote the private half, or any eight characters of it,
   age-keygen's to its pipe and the script's to the terminal. The one file
@@ -643,9 +650,12 @@ proxy and its checksum database: 23 of 23, `tests/age-key.sh`
   at v1.3.0, naming `make packages` and the module, and passed the build in
   `/usr/local/bin`. For the gateway it failed age-keygen missing too, and passed
   both.
-- Not run: `make packages` building it on a host. The test machine reached Go's
-  module proxy through a proxy of its own, whose certificate its Podman settings
-  gave the build.
+- `tools/host-packages.sh`, as `make packages` runs it, took the gateway's own
+  list in the sandbox's box image, with age at its pin and age-keygen taken
+  away, as on a Pi installed before. It built age-keygen alone, left age
+  untouched and no image or container behind, and built nothing when run again.
+- Not run: the same on a host. The test machine reached Go's module proxy
+  through a proxy of its own, whose certificate each build was given.
 
 ### The tests' Debian image (2026-12-22)
 
