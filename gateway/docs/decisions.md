@@ -8119,11 +8119,17 @@ any other run does, with a line for each VM and the passwords each build showed
   runs, the Pi's terminal is raw and Ctrl-C reaches the VM alone, so
   `scripts/vm-drive.py` exits 130 once it was typed, whatever the command there
   makes of it. sudo gives its command a terminal of its own too, and returns
-  130.
+  130. This Pi's setup passes that on, so a reload stopped by it ends the run
+  too.
+- **A command there may go on past it.** A script goes on where its own child
+  took the signal and ended by itself, and its next sudo asked again. So after
+  Ctrl-C no prompt is answered, and a command still at work 15 seconds later has
+  its session closed.
 - **Nothing half done is left behind.** A firewall on trial may shut the Pi out
-  of its VM, and the next run would have found the file in place. The clone runs
-  on a terminal in the VM, whose end git takes as a signal and removes what it
-  has made. Without one it went on there, under the next run.
+  of its VM, and the next run would have found the file in place. The clone and
+  the checkout after it run on a terminal in the VM, whose end git takes as a
+  signal and removes what it has made. Without one it went on there, under the
+  next run.
 - **What must be kept is written before a word is said.** A session that drops
   takes its terminal first, so a line printed then fails, and its signal comes
   more than once. The VMs' marks and the firewall come first, and the end runs

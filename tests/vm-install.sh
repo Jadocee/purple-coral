@@ -66,10 +66,11 @@
 #   19. the media VM's own reload, for the apps VM, going on without a step
 #   20. no VM named: what the last runs left on the media VM offered again,
 #      with each line of it, and nothing asked once all of it is in place
-#   21. Ctrl-C in the first VM's setup, in the clone, once a build has shown
-#      its passwords, while a firewall is on trial, at the Pi's smoke test and
-#      at a hidden question, and a session lost with a firewall on trial: the
-#      run ends there, says how far each VM came and leaves nothing half done
+#   21. Ctrl-C in the first VM's setup, in the clone and the checkout after
+#      it, in the Pi's reload, once a build has shown its passwords, while a
+#      firewall is on trial, at the Pi's smoke test and at a hidden question,
+#      and a session lost with a firewall on trial: the run ends there, says
+#      how far each VM came and leaves nothing half done
 #   22. the media VM made afresh, its card kept back, so without the ollama
 #      profile, there and on the Pi
 #   23. and again, its card given but still on the host's driver after the
@@ -436,6 +437,7 @@ if [[ "$*" == "--only packages" ]]; then
   exit 0
 fi
 [[ ! -e /tmp/log/pi-reload-fails ]] || exit 1
+[[ ! -e /tmp/log/pi-reload-stopped ]] || exit 130
 rm -f .reload-due
 FAKE
 ln -s /tmp/log/age-keygen /usr/local/bin/age-keygen
@@ -514,8 +516,17 @@ as_op "${G[@]}" -C /tmp/src add -A
 as_op "${G[@]}" -C /tmp/src commit -q -m tree
 as_op git -C /tmp/src config uploadpack.allowFilter true
 as_op git -C /tmp/src config uploadpack.allowAnySHA1InWant true
-# git's own server side of the VMs' clones, which waits before it sends.
-printf '#!/bin/sh\n. /usr/local/lib/hold.sh\nhold clone >&2\nexec "$@"\n' >/usr/local/libexec/pack
+# git's own server side of the VMs' clones, which waits before it sends: the
+# commits to a clone, or the files to the checkout after it.
+cat >/usr/local/libexec/pack <<'PACK'
+#!/bin/sh
+. /usr/local/lib/hold.sh
+hold clone >&2
+if [ -e /tmp/log/hold-checkout ]; then
+  if [ -e /tmp/log/sent ]; then hold checkout >&2; else touch /tmp/log/sent; fi
+fi
+exec "$@"
+PACK
 chmod 0755 /usr/local/libexec/pack
 git config --system uploadpack.packObjectsHook /usr/local/libexec/pack
 as_op git clone -q file:///tmp/src "${PC}" || { echo "The Pi's clone failed"; exit 2; }
@@ -1010,6 +1021,7 @@ import os, pty, select, signal, sys, termios, time, tty
 GAP = 0.2  # Longer than the driver waits before it takes a prompt for one.
 ORDINARY = b"[sudo] password for op on the media VM: "
 ANSWERED = b"[vm-drive] sudo was given the password.\r\n"
+PAST = b"[vm-drive] the command on the VM goes on past Ctrl-C, so its session is closed.\r\n"
 EVERY = bytes(range(256))
 ODD = [EVERY, EVERY[::-1], b"[" * 300, b"[sudo: [e", b"state] [[estate- x", b"\xc3", b"\xa9[", b"[sudo: [estate-"]
 
@@ -1047,6 +1059,8 @@ def case(name, marker):
         return ["raw"] + [x for text in ODD for x in (text, GAP)] + [b"end"], b"".join(ODD) + b"end"
     if kind == "ctrl-c":
         return ["interrupted", b"put right\n"], b"at work\r\n^Cput right\r\n"
+    if kind == "goes-on":
+        return ["interrupted", b"goes on\n", asks, None, b"never reached\n"], b"at work\r\n^Cgoes on\r\n" + PAST
     return [b"wait [", 2.0, b"==>]\n"], b"wait [==>]\r\n"
 
 
@@ -1097,12 +1111,12 @@ def operator(name):
         elif name.startswith(("typed", "refused")) and seen.endswith(ORDINARY):
             typed += 1
             os.write(fd, b"typed %d\r" % typed)
-        elif name == "ctrl-c" and seen.endswith(b"at work\r\n"):
+        elif name.startswith(("ctrl-c", "goes-on")) and seen.endswith(b"at work\r\n"):
             os.write(fd, b"\x03")
     os.close(fd)
     status = os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1])
     want = case(name, b"[estate-0123456789abcdef] password: ")[1]
-    if status != (130 if name == "ctrl-c" else 0) or seen != want:
+    if status != (130 if name.startswith(("ctrl-c", "goes-on")) else 0) or seen != want:
         at = next((i for i, (a, b) in enumerate(zip(seen, want)) if a != b), min(len(seen), len(want)))
         sys.exit("%s: exit %d, then at byte %d %r, not %r" % (name, status, at, seen[max(0, at - 30):at + 60], want[max(0, at - 30):at + 60]))
     if name == "lone" and came[seen.index(b"[") + 1] - came[seen.index(b"[")] < 1:
@@ -1118,7 +1132,7 @@ install -d -m 0755 /usr/local/lib/relay
 printf '#!/bin/sh\nfor last; do :; done\nexec sh -c "$last"\n' >/usr/local/lib/relay/ssh
 chmod 0755 /usr/local/lib/relay/ssh
 declare -A relay=()
-for case in cut:sudo cut:sudo-rs bytes:sudo bytes:sudo-rs quoted:sudo quoted:sudo-rs typed:sudo typed:sudo-rs refused:sudo refused:sudo-rs report:sudo report:sudo-rs other lone ctrl-c; do
+for case in cut:sudo cut:sudo-rs bytes:sudo bytes:sudo-rs quoted:sudo quoted:sudo-rs typed:sudo typed:sudo-rs refused:sudo refused:sudo-rs report:sudo report:sudo-rs other lone ctrl-c goes-on:sudo goes-on:sudo-rs; do
   as_op python3 -I /usr/local/lib/relay.py "${case}" >"/tmp/relay-${case}" 2>&1 &
   relay["${case}"]=$!
 done
@@ -1137,6 +1151,7 @@ expect "... but not by a command that quotes a database's refusal just after it"
 expect "every other byte passed on as it came" relayed other
 expect "... a bracket at the end of the output too, within a second" relayed lone
 expect "Ctrl-C passed on to the VM, and 130 its end, though the command there ends with 0" relayed ctrl-c
+expect "... and a command that goes on past it given no password, its session closed after 15 seconds" relayed goes-on:sudo goes-on:sudo-rs
 out="$(as_op python3 -I "${PC}/gateway/scripts/vm-drive.py" op@192.0.2.98 /opt/selfhost/media true 2>&1)"; rc=$?
 expect "ssh's own error shown, and its 255" bash -c '[[ "$1" == 255 && "$2" == *"Connection refused"* ]]' _ "${rc}" "${out}"
 
@@ -1207,6 +1222,9 @@ expect "every VM taken installed and something left passes the step, and the run
 ends 0
 expect "... nothing left ends it on this Pi's own list" bash -c '[[ "$1" == 0 && "$2" == *"what the installer said"*"  done"*"Setup complete."*"What is not automated"* ]]' \
   _ "${rc}" "${out}"
+ends 130
+expect "... as does Ctrl-C there, whose status the setup ends with" bash -c '[[ "$1" == 130 && "$2" == *"what the installer said"* &&
+  "$2" != *"Setup complete."* ]]' _ "${rc}" "${out}"
 ends 1
 expect "... and a VM that stopped fails it, with the one command that goes on" bash -c '[[ "$1" == 1 &&
   "$2" == *"what the installer said"*"make proxmox-vm goes on with them."* && "$2" != *"--from vms"* && "$2" != *"Setup complete."* ]]' _ "${rc}" "${out}"
@@ -1858,9 +1876,29 @@ renovate_afresh 'At clone\.\s*$' ^C
 rm -f "${L}/hold-clone"
 expect "in a VM's clone, none is left half made" bash -c '[[ "$1" == *"in this step of it: its checkout of the repository, /opt/selfhost."*"Error 130" ]] &&
   test ! -e /vm/renovate/.git' _ "${out}"
+rm -f "${L}/sent"
+touch "${L}/hold-checkout"
+renovate_afresh 'At checkout\.\s*$' ^C
+rm -f "${L}/hold-checkout" "${L}/sent"
+expect "... nor in the checkout after it, which fetches the files" bash -c '[[ "$1" == *"in this step of it: its checkout of the repository, /opt/selfhost."*"Error 130" ]] &&
+  test ! -e /vm/renovate/.git/index.lock' _ "${out}"
+expect "... and no git is left at work there" let_go
 renovate_afresh
 expect "... so a run at once after it makes the whole and installs the VM" bash -c '[[ "$1" == 0 && "$2" == *"The Renovate VM, VM 111, is installed at 192.0.2.24."* ]] &&
   test -f /vm/renovate/renovate/Makefile' _ "${rc}" "${out}"
+
+# As sudo's own terminal leaves it: the command stopped, and its status alone
+# to tell.
+as_op touch "${PC}/gateway/.reload-due"
+touch "${L}/pi-reload-stopped"
+renovate_again
+rm -f "${L}/pi-reload-stopped"
+expect "in this Pi's reload, no VM is said to have stopped at it" test "$(ending)" = \
+"== the VMs, and what is next for each
+The Renovate VM was not finished, as the run ended before it. make proxmox-vm VM=renovate on this Pi takes its steps again.
+The run ended in this step for the Pi: make reload, so it routes and answers the VMs before they install. The next make proxmox-vm takes it again, as make reload does here.
+$(errs 130)"
+expect "... and the reload is still owed" test -e "${PC}/gateway/.reload-due"
 
 touch "${L}/hold-build-personal"
 pi_run "VM=personal" <<'STEPS'

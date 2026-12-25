@@ -22,7 +22,10 @@ command starts is shown when the command never does. The nonce reaches the
 VM's shell on the session's own input, never in argv. Exits as ssh does, with
 the command's own status or 255, but with 130 once the operator has typed
 Ctrl-C or the key for quit: the terminal is raw meanwhile, so either reaches the
-VM alone, and this is how the caller hears of it. Standard library only.
+VM alone, and this is how the caller hears of it. No prompt is answered after
+that. A command that goes on past it, as a script does whose own child took the
+signal and ended by itself, has STOP_WAIT seconds to end. Its session is then
+closed, which ends it. Standard library only.
 """
 import fcntl
 import os
@@ -50,6 +53,7 @@ QUIET = 0.15
 TAIL = 4096
 WINDOW = 400
 ECHO_WAIT = 1.0
+STOP_WAIT = 15.0
 
 
 class Terminal:
@@ -166,11 +170,11 @@ def main():
     # so the line follows the answer, or after ECHO_WAIT with no echo.
     note, note_by = None, 0.0
     sudo_on, mullvad_on, window = bool(password), bool(account), None
-    status, stopped = 255, False
+    status, stopped, stop_by = 255, False, None
     try:
         while True:
             watch = [fd] + ([sys.stdin.fileno()] if interactive else [])
-            due = [t for t in (since + QUIET if pending or terminal.bracket() else None, note_by if note else None)
+            due = [t for t in (since + QUIET if pending or terminal.bracket() else None, note_by if note else None, stop_by)
                    if t is not None]
             timeout = max(0.0, min(due) - time.monotonic()) if due else None
             try:
@@ -226,7 +230,15 @@ def main():
                     if terminal.asked():
                         terminal.prompt(ordinary)
                     os.write(fd, typed)
-                    pending, stopped = None, stopped or bool(STOP.search(typed))
+                    pending = None
+                    if STOP.search(typed) and not stopped:
+                        stopped, stop_by = True, time.monotonic() + STOP_WAIT
+            if stopped:
+                pending = None
+                if time.monotonic() >= stop_by:
+                    terminal.say("the command on the VM goes on past Ctrl-C, so its session is closed.")
+                    os.close(fd)
+                    break
             if note and time.monotonic() >= note_by:
                 terminal.say(note)
                 note = None

@@ -1040,7 +1040,7 @@ step_stack() {
     return 0
   fi
   # The host step writes them too, but --only stack and --from stack leave it out.
-  as_root ./scripts/secret-files.sh || return 1
+  as_root ./scripts/secret-files.sh || return
   unknown="$(bridges_unknown | xargs)"
   if [[ -n "${unknown}" ]]; then
     echo "    the loaded ruleset does not name ${unknown}, so it would drop the traffic of their containers: the firewall step comes first"
@@ -1048,24 +1048,24 @@ step_stack() {
   fi
   before="$(rendered_state)"
   state_before="$(reader_state)"
-  as_root "${ROOT}/../tools/stack.sh" "${ROOT}" pull || return 1
+  as_root "${ROOT}/../tools/stack.sh" "${ROOT}" pull || return
   # Traefik's and Uptime Kuma's images are made from images/: pulled from
   # the estate's registry where CI published them for exactly these files,
   # else built here (tools/images.sh). Every time, not once: a tag names the
   # upstream release, not the Dockerfile, and a pull or a build that nothing
   # changed takes seconds.
-  as_root "${ROOT}/../tools/images.sh" "${ROOT}" || return 1
+  as_root "${ROOT}/../tools/images.sh" "${ROOT}" || return
   # Authentik's database carried to the Postgres major the stack now pins,
   # when an older one holds it, before the units name the new image: it
   # refuses to start beside an older cluster (scripts/pg-upgrade.sh).
-  as_root ./scripts/pg-upgrade.sh || return 1
+  as_root ./scripts/pg-upgrade.sh || return
   # The units, rendered from the stacks and .env: those of services
   # COMPOSE_PROFILES no longer enables stopped and removed, the DDNS updater
   # whose token was cleared among them, config-render run again, the rest
   # started, each restarted whose unit or environment changed, or that
   # started before Podman's settings or a secret file it binds last did, and
   # each waited for until it is healthy (../tools/stack.sh).
-  as_root "${ROOT}/../tools/stack.sh" "${ROOT}" up || return 1
+  as_root "${ROOT}/../tools/stack.sh" "${ROOT}" up || return
   after="$(rendered_state)"
   if [[ -z "${after}" ]]; then
     echo "    could not read what config-render wrote: sudo ../tools/stack.sh . run config-render ls -R /out" >&2
@@ -1094,7 +1094,7 @@ step_stack() {
   else
     printf '    %s\n' "${why[@]}"
     echo "    restarting ${stale[*]}"
-    as_root "${ROOT}/../tools/stack.sh" "${ROOT}" restart "${stale[@]}" || return 1
+    as_root "${ROOT}/../tools/stack.sh" "${ROOT}" restart "${stale[@]}" || return
     state_after="$(reader_state)"
   fi
   if ! { record_readers "${state_after}" "${after}" > "${READ_RECORD}.new" &&
@@ -1440,6 +1440,9 @@ for entry in "${SELECTED[@]}"; do
       echo "  $(resume_at "${name}")" >&2
     fi
     status=1
+    # Ctrl-C under sudo reaches the command alone, so its status tells the
+    # caller.
+    [[ ${rc} -ne 130 && ${rc} -ne 131 ]] || status=${rc}
     break
   fi
 done

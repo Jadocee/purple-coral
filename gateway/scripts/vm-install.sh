@@ -496,7 +496,7 @@ if ! ./scripts/age-key.sh --check >/dev/null &&
   keygen=/usr/local/bin/age-keygen
   if [[ ! -x "${keygen}" ]]; then
     step "the Pi" "its packages step, which builds age-keygen for the question after it, in a few minutes"
-    ./scripts/setup.sh --only packages || true
+    stoppable ./scripts/setup.sh --only packages || true
   fi
   # It takes Ctrl-C itself and exits, which bash alone would go on from.
   ./scripts/age-key.sh || { rc=$?; (( rc < 128 )) || exit "${rc}"; }
@@ -914,7 +914,7 @@ done
 if [[ -e "${RELOAD_DUE}" ]]; then
   step "the Pi" "make reload, so it routes and answers the VMs before they install" \
     "The next make proxmox-vm takes it again, as make reload does here."
-  if ! VM_INSTALL=1 ./scripts/setup.sh --reload; then
+  if ! stoppable env VM_INSTALL=1 ./scripts/setup.sh --reload; then
     for vm in "${chosen[@]}"; do pending "${vm}" && result["${vm}"]="the Pi's make reload, which says above what failed and how to finish it"; done
   fi
 fi
@@ -1091,11 +1091,11 @@ start_at_boot() {
   fi
 }
 
-# The clone runs on a terminal in the VM, whose end git takes as a signal, so
-# one cut off here removes what it has made. Without one it would go on there,
-# under the next run. ssh reads /dev/null, as it would make this terminal raw
-# otherwise, Ctrl-C included. A clone its VM stopped in is a repository with no
-# commit, which is made again.
+# The clone, and the checkout that fetches its files, run on a terminal in the
+# VM, whose end git takes as a signal, so one cut off here removes what it has
+# made. Without one it would go on there, under the next run. ssh reads
+# /dev/null, as it would make this terminal raw otherwise, Ctrl-C included. A
+# clone its VM stopped in is a repository with no commit, which is made again.
 install() {
   local vm="$1" dir="${CHECKOUT}/$1" now moved b="" none="git -C ${CHECKOUT} rev-parse -q --verify HEAD >/dev/null 2>&1; [ \$? = 1 ]"
   step "${vm}" "its checkout of the repository, ${CHECKOUT}"
@@ -1107,7 +1107,7 @@ install() {
 GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND='ssh -oBatchMode=yes' git clone -q --filter=blob:none --no-checkout ${b} $(printf '%q' "${url}") ${CHECKOUT}" </dev/null ||
       { fail "${vm}" "its checkout, which git explains above"; return 1; }
   fi
-  vm_ssh "${vm}" -n "cd ${CHECKOUT} && git sparse-checkout set ${vm} tools && { [ -e .git/index ] || git checkout -q; }" ||
+  vm_ssh "${vm}" -tt -oLogLevel=ERROR "cd ${CHECKOUT} && git sparse-checkout set ${vm} tools && { [ -e .git/index ] || git checkout -q; }" </dev/null ||
     { fail "${vm}" "its checkout's directories"; return 1; }
   now="$(vm_ssh "${vm}" -n git -C "${CHECKOUT}" rev-parse HEAD 2>/dev/null)" || now=""
   # Its checkout follows the Pi's to its revision, where git can fast-forward

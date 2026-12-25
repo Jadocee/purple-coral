@@ -911,9 +911,11 @@ stand-in VMs (records.md).
 Ctrl-C ends the whole run, whatever it is at, and so does a session that drops,
 such as the SSH login `make proxmox-vm` was typed in. The same lines then say
 where each VM stands, the passwords of each build after them, and the next
-`make proxmox-vm` offers each VM taken again. A clone cut off leaves nothing on
-the VM. Inside a VM's own setup it reaches that setup as well, which its
-`make proxmox-vm VM=<vm>` takes again from the start.
+`make proxmox-vm` offers each VM taken again. A clone or a checkout cut off
+leaves nothing at work on the VM. Inside a VM's own setup it reaches that setup
+as well, which its `make proxmox-vm VM=<vm>` takes again from the start. A
+command there that goes on past it is answered no more, and after 15 seconds its
+session is closed, which ends it.
 
 **Making a LAN VM.** `scripts/proxmox-vm.sh` makes each of the four LAN VMs
 from nothing, and `make proxmox-vm` runs it for each VM it makes. Like
