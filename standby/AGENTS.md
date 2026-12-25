@@ -116,7 +116,7 @@ and the parity check in its `validate.sh`.
    SSH and wg-easy's UI on the Pi and everything behind its Traefik: the
    standby is not an administrator there. So this host's `ALERT_URL` and
    `HEARTBEAT_URL` must not be services the gateway publishes, and
-   `validate.sh` fails a `HEARTBEAT_URL` under `DOMAIN` or on `LAN_SUBNET`.
+   `validate.sh` fails either under `DOMAIN` or on `LAN_SUBNET`.
 5. **Never `nft flush ruleset`.** netavark owns `inet netavark` here, and
    writes a network's rules as a container joins it. A flush stops every
    published port and all container egress until each container starts

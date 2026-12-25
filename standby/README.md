@@ -172,7 +172,7 @@ Leave the advertised DNS server alone until the end.
    `HEARTBEAT_URL` is optional too: a healthchecks.io check of this host's
    own, never the gateway's, with a 5-minute period and a 10-minute grace,
    which pages when this host goes quiet (the gateway's docs/07-standby.md
-   §8). `make validate` refuses one under `DOMAIN` or on `LAN_SUBNET`. Or
+   §8). `make validate` refuses either under `DOMAIN` or on `LAN_SUBNET`. Or
    put a read-write key of the project in `HEALTHCHECKS_API_KEY`, and the
    `heartbeat` step makes the check and stores its URL itself. Put your SSH
    public key in `ADMIN_SSH_KEYS`, ML-DSA-44 with Ed25519, Ed25519, ECDSA or

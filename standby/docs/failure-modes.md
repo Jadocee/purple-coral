@@ -66,7 +66,7 @@ covers what the two hosts share, such as packages and SSH.
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| The Pi was off and no takeover alert came | `ALERT_URL` is unset, the router or WAN was down too, or `ALERT_URL` is behind the Pi's Traefik | Use a service outside the house. `systemctl list-units --failed 'standby-*'` shows a failed delivery |
+| The Pi was off and no takeover alert came | `ALERT_URL` is unset, the router or WAN was down too, or `ALERT_URL` is behind the Pi's Traefik | Use a service outside the house. `make validate` refuses one inside it, and `make smoke` names an alert that was not delivered |
 | The heartbeat check pages, and nothing else came | This host is off or has lost its power or link, or the WAN is down. A `/fail` names AdGuard, Unbound or keepalived | Bring it back. A failing `standby-heartbeat.service` with a 404 means a deleted check or a mistyped `HEARTBEAT_URL` |
 | The heartbeat step fails, or says healthchecks.io did not answer | A read-only, revoked or mistyped `HEALTHCHECKS_API_KEY`, the plan's check limit, or no route out. `.env` is as it was in each | The step names which. A read-write key from the project's Settings, API Keys, or room for a check, then `./scripts/setup.sh --from heartbeat`, which also installs the timer |
 | SSH to the standby is refused from a machine that reaches the Pi | It is outside `ADMIN_SUBNET` | Jump through the Pi (`ssh -J`) to `STANDBY_LAN_IP`, never `DNS_VIP` |

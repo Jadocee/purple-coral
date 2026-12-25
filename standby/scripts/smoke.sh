@@ -715,6 +715,15 @@ else
   fi
 fi
 
+# alert.sh leaves its unit failed when ALERT_URL took no alert, and the next one
+# delivered clears it. A note, as a WAN outage leaves one too, and a failure
+# here would go out by the same path.
+while read -r unit; do
+  note "an alert was not delivered on $(systemctl show -p InactiveEnterTimestamp --value "${unit}"): ${unit}"
+  printf "      failed. sudo journalctl -u '%s' says why, and\n" "${unit}"
+  printf "      sudo systemctl reset-failed '%s' clears this\n" "${unit}"
+done < <(systemctl list-units 'standby-alert@*' --failed --plain --no-legend 2>/dev/null | awk '{print $1}')
+
 # ---------------------------------------------------------------------------
 # What is installed here against what this checkout and .env give. A git pull,
 # or a value changed in .env, reaches a running standby only through the step

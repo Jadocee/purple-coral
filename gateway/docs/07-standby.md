@@ -578,7 +578,7 @@ through it. What surrounds it:
    - `ALERT_URL` is the standby's own ntfy topic, never a service published
      through this Pi's Traefik, which drops the standby's traffic (§7), so
      never this Pi's own ntfy either. The standby's `make validate` fails a
-     URL under `DOMAIN`.
+     URL under `DOMAIN` or on `LAN_SUBNET`.
    - `HEARTBEAT_URL` is optional: a healthchecks check of the Zero's own, never
      this Pi's, since a check pinged by both stays up while either lives. A
      read-write key of the project in `HEALTHCHECKS_API_KEY` has the Zero's
