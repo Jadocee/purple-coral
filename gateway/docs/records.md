@@ -2107,7 +2107,7 @@ there.
 ### The LAN VMs made and installed from the Pi (2026-12-25)
 
 `tests/vm-install.sh` ran `make proxmox-vm` and the gateway setup's `vms` and
-`monitors` steps as an account of the Pi's in a Debian 13 container: 197 of 197.
+`monitors` steps as an account of the Pi's in a Debian 13 container: 198 of 198.
 A stand-in Proxmox host answered root's SSH with stand-ins for `qm`, `pvesm` and
 `pve-firewall`. Four stand-in VMs answered the operator's, each an sshd in a
 mount namespace of its own offering ML-DSA-44 and Ed25519 host keys. The host's
@@ -2234,7 +2234,10 @@ mount namespace of its own offering ML-DSA-44 and Ed25519 host keys. The host's
   the media VM a build that did not finish, the apps VM not on the host and the
   personal VM's own setup not finished, it gave those three, and left out the
   Renovate VM, whose guest agent was silent. With a host that did not answer it
-  gave none, and went on.
+  gave none, and went on. Nor did it give any while `qm` printed the process
+  alone, as it does for a command that does not end in its time. The script as
+  it was gave an installed media VM then, and offered to take its install up
+  again.
 - Each VM's own setup, stopped at preflight, named the Pi's `make proxmox-vm`
   where the Pi ran it, and its own command where it did not.
 - The Pi's reload failing before the Renovate VM's install stopped that VM with

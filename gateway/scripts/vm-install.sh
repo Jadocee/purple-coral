@@ -111,24 +111,26 @@ env_value() { sed -n "s/^${1}=//p" .env | tail -n 1; }
 host_ssh() { ssh -n -o ConnectTimeout=10 -o BatchMode=yes root@"${host}" "$@"; }
 host_run() { ssh -o ConnectTimeout=10 -o BatchMode=yes root@"${host}" "$@"; }
 # A command run in a VM by its guest agent, from root on the host, passing or
-# failing as the command's own exit code does, and 2 when the agent does not
-# answer, as a stopped VM's cannot.
+# failing as the command's own exit code does, and 2 where there is none: the
+# agent does not answer, as a stopped VM's cannot, or the command does not end
+# in its 60 seconds, as on a disk that hangs.
 agent_run() {
   local id="$1"
   shift
   host_ssh "qm guest exec ${id} --timeout 60 -- $(printf '%q ' "$@")" 2>/dev/null |
     python3 -I -c 'import json, sys
 try:
-    sys.exit(0 if json.load(sys.stdin).get("exitcode") == 0 else 1)
+    code = json.load(sys.stdin).get("exitcode")
 except (ValueError, AttributeError):
-    sys.exit(2)' 2>/dev/null
+    code = None
+sys.exit(2 if code is None else 0 if code == 0 else 1)' 2>/dev/null
 }
 # Whether a VM's own setup has finished: its schedule step enables its daily
 # smoke test, after every step that makes it serve. As agent_run, 2 when its
-# guest agent does not answer.
+# guest agent gives no answer.
 set_up() { agent_run "${on_host[$1]}" test -L "/etc/systemd/system/timers.target.wants/$1-smoke.timer"; }
 # Whether a VM made before was installed: set up, and its firewall then
-# written on the host by the Pi. As set_up, 2 when its agent does not answer.
+# written on the host by the Pi. As set_up, 2 when its agent gives no answer.
 installed() {
   host_ssh test -f "/etc/pve/firewall/${on_host[$1]}.fw" || return 1
   set_up "$1"

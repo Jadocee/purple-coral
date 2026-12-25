@@ -8136,8 +8136,10 @@ again (docs/08-proxmox.md §10).
 
 **What a naive change would break.** Moving the monitors step after the VMs'
 leaves the Pi without monitors when that step is skipped or stops. Counting a
-silent guest agent as a VM not installed hides one that is off. Giving root on
-the Pi a key to the host opens it to every script that runs as root here.
+silent guest agent as a VM not installed hides one that is off, or one that
+hangs, as `qm` prints the process alone for a command that does not end in its
+time. Giving root on the Pi a key to the host opens it to every script that runs
+as root here.
 
 ### Only a VM whose build did not finish is removed (2026-12-24)
 

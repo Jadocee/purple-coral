@@ -227,6 +227,8 @@ done
 
 # qm as the host answers it, from the VMs' files: list, config, set --onboot
 # and guest exec, which runs in the VM's mount namespace as its agent would.
+# While agent-slow exists no command there ends in its time, for which qm
+# prints the process alone.
 cat >/usr/local/sbin/qm <<'QM'
 #!/usr/bin/python3 -I
 import json, os, re, subprocess, sys
@@ -263,6 +265,9 @@ elif args[:2] == ["guest", "exec"]:
         rest = rest[2:]
     if rest[:1] == ["--"]:
         rest = rest[1:]
+    if os.path.exists("/var/lib/fakeqm/agent-slow"):
+        print(json.dumps({"pid": 4242}, indent=4))
+        sys.exit()
     with open("/run/vm-%s.ns" % name(vmid)) as f:
         pid = f.read().strip()
     run = subprocess.run(["nsenter", "-t", pid, "-m", "--"] + rest, stdin=subprocess.DEVNULL,
@@ -1168,6 +1173,11 @@ monitors() {
 }
 monitors
 expect "the monitors step names no VM while each is installed" bash -c '[[ "$1" == 0 && "$2" == "monitors uid=0 []" ]]' _ "${rc}" "${asked}"
+touch /var/lib/fakeqm/agent-slow
+monitors
+rm -f /var/lib/fakeqm/agent-slow
+expect "... nor one whose guest agent's command does not end in time, for which qm prints its process alone" bash -c '[[
+  "$1" == 0 && "$2" == "monitors uid=0 []" ]]' _ "${rc}" "${asked}"
 cp -p /etc/pve/qemu-server/108.conf /tmp/108.conf
 echo 'cicustom: user=local:snippets/estate-media-user.yaml' >>/etc/pve/qemu-server/108.conf
 mv /etc/pve/qemu-server/109.conf /tmp/109.conf
