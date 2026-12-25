@@ -30,7 +30,7 @@ export async function connect({ serverURL, dataDir, token }) {
     // The API says "Authentication failed" for both, and names which after it.
     const refused = /token/i.test(e.message) && !/offline|unreachable/i.test(e.message);
     throw new Error(refused
-      ? `Actual refused HOUSEHOLD_TOKEN (${e.message}): sign actual-bot in again and put its new token in .env (docs/06-household.md, section 3)`
+      ? `Actual refused HOUSEHOLD_TOKEN (${e.message}): make household makes the job's session again (docs/06-household.md, section 8)`
       : `cannot reach Actual at ${serverURL}: ${e.message}`);
   }
 }

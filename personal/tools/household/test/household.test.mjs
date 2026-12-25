@@ -264,7 +264,7 @@ test('a budget the bot cannot open, or a token the server refuses, fails by name
   assert.match(r.out, /no budget named "No such budget" is open to the bot/);
   r = await job(['balance'], { HOUSEHOLD_TOKEN: '00000000-0000-4000-8000-000000000000' });
   assert.equal(r.code, 1);
-  assert.match(r.out, /Actual refused HOUSEHOLD_TOKEN \(.*\): sign actual-bot in again/);
+  assert.match(r.out, /Actual refused HOUSEHOLD_TOKEN \(.*\): make household makes the job's session again/);
 });
 
 test('converge is idempotent, and --check then passes', async () => {
