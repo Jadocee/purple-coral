@@ -492,16 +492,28 @@ passing, a paste written as the stack's account with its five files owned
 Not run: on its own nginx file (docs/gaps.md, item 8). A paste read back in
 a browser. Trivy, which the weekly scan runs. On this VM.
 
-### IT-Tools (2026-11-23)
+### IT-Tools (2026-12-25)
 
-At its pin, built here, with the stack's flags on a copy of its nginx file
-without the `[::]` listen: serving in 2 seconds, the healthcheck as the
-stack runs it passing, `iplookup.js` asking for its data beside itself, the
-country data and both settings files answering 200, the service worker's
-cache under the build's own name, and no error logged. On its own file,
-nginx stopped at start for want of IPv6.
+At its pin, with the country data of 2026-12-24, built by Podman 4.9.3 from a
+copy of the Dockerfile whose `ADD --checksum` line was a `COPY` of the same
+file, checked against its sum first, since that Podman lacks `--checksum`.
+With the stack's flags and no network, on a copy of its nginx file without
+the `[::]` listen:
 
-Not run: its tools in a browser. On this VM.
+- It served in about 2 seconds, the healthcheck as the stack runs it passed,
+  the country data and both settings files answered 200, the service worker's
+  cache had the build's own name, and no error was logged.
+- In Chromium, My IP showed an address's right country from the data beside
+  the page. It asked no other host but ipify, whose answers the test gave.
+  Eight known IPv4 addresses gave a country each. An IPv6 address gives none,
+  with the data of 2026-11-03 as well: upstream's reader asks for the IPv4
+  index for both.
+- The package holds the same 2,056 files as 2026-11-03's, its reader among
+  them unchanged, and 13 of 3,000 random addresses changed country.
+
+On its own file, nginx stopped at start for want of IPv6.
+
+Not run: its other tools in a browser. On this VM.
 
 ### CyberChef (2026-12-07)
 
