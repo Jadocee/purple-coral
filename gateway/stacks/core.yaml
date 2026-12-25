@@ -52,6 +52,10 @@ services:
       VM_MEDIA_HOST: ${VM_MEDIA_HOST:-}
       VM_PERSONAL_HOST: ${VM_PERSONAL_HOST:-}
       VM_RENOVATE_HOST: ${VM_RENOVATE_HOST:-}
+      # Which optional services those two run: Traefik asks the health of no
+      # other (dynamic/apps.yaml.tmpl).
+      APPS_PROFILES: ${APPS_PROFILES:-}
+      PERSONAL_PROFILES: ${PERSONAL_PROFILES:-}
       CROWDSEC_BOUNCER_KEY: ${CROWDSEC_BOUNCER_KEY:?CROWDSEC_BOUNCER_KEY must be set in .env}
       LOG_REMOTE_URL: ${LOG_REMOTE_URL:-}
       LOG_REMOTE_TOKEN: ${LOG_REMOTE_TOKEN:-}

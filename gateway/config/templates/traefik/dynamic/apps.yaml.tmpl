@@ -5,12 +5,13 @@
 #
 # The apps VM runs apps/: the household's browser utilities, and the Omada
 # controller. Its optional services are Compose profiles there (paste,
-# convert, watch and omada), and
-# this file cannot see which are on, so every route is here: one whose service
-# is off answers 502, then 503 once its health check has failed. validate.sh
-# compares these ports with the ones apps/ publishes, beside this directory in
-# the same repository. Each router is named for its Compose service there,
-# which is its Uptime Kuma monitor's key too.
+# convert, watch and omada). Every route is here whichever are on: one whose
+# service is off answers 502. Traefik logs each health check that fails, so
+# one's is here only while APPS_PROFILES names its profile, or it would write
+# a line every 30 seconds for good. validate.sh compares these ports with the
+# ones apps/ publishes, beside this directory in the same repository, and
+# those profiles with the ones its services run under. Each router is named
+# for its Compose service there, which is its Uptime Kuma monitor's key too.
 #
 # Every route but the controller's is on chain-household, and its
 # application in access.yaml is bound to no group: these are the whole
@@ -213,30 +214,36 @@ http:
         passHostHeader: true
         servers:
           - url: 'http://${VM_APPS_HOST}:8084'
+        # block profile: APPS_PROFILES paste
         healthCheck:
           path: /
           interval: 30s
           timeout: 5s
+        # end block
 
     convertx:
       loadBalancer:
         passHostHeader: true
         servers:
           - url: 'http://${VM_APPS_HOST}:8085'
+        # block profile: APPS_PROFILES convert
         healthCheck:
           path: /healthcheck
           interval: 30s
           timeout: 5s
+        # end block
 
     changedetection:
       loadBalancer:
         passHostHeader: true
         servers:
           - url: 'http://${VM_APPS_HOST}:8086'
+        # block profile: APPS_PROFILES watch
         healthCheck:
           path: /
           interval: 30s
           timeout: 5s
+        # end block
 
     # HTTPS alone, over the certificate the controller makes for itself, as
     # Proxmox's interface is reached.
@@ -246,7 +253,9 @@ http:
         passHostHeader: true
         servers:
           - url: 'https://${VM_APPS_HOST}:8043'
+        # block profile: APPS_PROFILES omada
         healthCheck:
           path: /api/info
           interval: 30s
           timeout: 5s
+        # end block

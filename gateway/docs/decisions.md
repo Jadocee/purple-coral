@@ -7709,7 +7709,9 @@ excuse the next release.
 Optional parts of one file are `render.sh` blocks. A block runs from a line
 `# block requires: VAR…`, or `requires-any:`, to a line `# end block`, each mark
 alone on its line. It is kept while every variable it names is set, or with
-`requires-any` one of them. The marks are never rendered.
+`requires-any` one of them. `# block profile: VAR NAME` keeps its block while
+the list in `VAR`, a copy of a VM's `COMPOSE_PROFILES`, holds `NAME`. The marks
+are never rendered.
 
 **Why.** Homepage reads one `services.yaml`, and Uptime Kuma's groups and
 monitors are one declaration however many files hold them. So a tile, a group or
@@ -7730,7 +7732,9 @@ the render refuses an inner block rather than guess which mark closes which.
 
 `MEDIA_PROFILES`, `APPS_PROFILES` and `PERSONAL_PROFILES` copy each VM's
 `COMPOSE_PROFILES`, and each gates the optional monitors of its own VM's group
-alone (`media`, `apps` and `personal`).
+alone (`media`, `apps` and `personal`). Since 2026-12-25 the last two also gate
+Traefik's health check of each route to an optional service, in a block of its
+template (Optional parts of one file are `render.sh` blocks).
 
 **Why.** This repository cannot see which optional services a VM runs. A monitor
 on one switched off is red for good, which teaches everyone to ignore red. A
@@ -7740,16 +7744,25 @@ VM's `paste` would be off for good while `MEDIA_PROFILES` lacked it. So
 refuses a monitor that waits for a profile in a group no VM's variable is read
 for, which could never be told on or off.
 
+Traefik logs a warning for each health check that fails, not for the change
+alone. With the profiles as shipped, six routes' services are off, which made
+17,280 lines a day in the journal, Vector's archive and Dozzle. A route needs no
+check to answer 502 for a service that is off, so a check waits for its profile
+as a monitor does. qui's does not, as the failover to qBittorrent reads it.
+
 `.env.example` ships each variable as that VM's `.env.example` ships
 `COMPOSE_PROFILES`. `validate.sh` notes each variable absent from `.env`. With
 the VM's directory beside it, it also compares each copy with that VM's `.env`,
 every name in it with a profile some service there runs under and each monitor's
-profile with its service's. A monitor's path is compared with that service's
-healthcheck.
+and each health check's profile with its service's. Both paths are compared with
+that service's healthcheck.
 
 **What a naive change would break.** Watching every optional service makes a
 permanent red. Watching none leaves them unwatched. One variable for every VM
-makes a profile name one VM uses decide another's monitors.
+makes a profile name one VM uses decide another's monitors. A health check
+outside its block writes a line every 30 seconds for as long as its service is
+off. One dropped from a service that runs leaves the waking page to Traefik's
+dial of a sleeping host, which takes seconds to fail.
 
 ## Backups
 
@@ -8682,14 +8695,15 @@ suspend, the media VM shut down until the host next boots.
 
 ### A route devices poll wakes nothing (2026-12-22)
 
-`config/templates/traefik/dynamic/personal-polled.yaml.tmpl` holds the
-personal VM's routes that the household's devices poll in the background:
-the bills' calendar, `bills` at `bills.${DOMAIN}`, alone for now. It is not
-one of the guests' files, so `make validate` holds its routes to carrying no
-`wake`, and the waker counts none of their requests. While the host sleeps,
-such a route answers 503 once its health check has failed. The calendar's
-rule passes its one secret path on `chain-internal` and writes no access log
-(personal/docs/decisions.md, The bills).
+`config/templates/traefik/dynamic/personal-polled.yaml.tmpl` holds the personal
+VM's routes that the household's devices poll in the background: the bills'
+calendar, `bills` at `bills.${DOMAIN}`, alone for now. It is not one of the
+guests' files, so `make validate` holds its routes to carrying no `wake`, and
+the waker counts none of their requests. While the host sleeps, such a route
+answers 503 once its health check has failed, or 502 while its service's profile
+is off, which leaves it no check. The calendar's rule passes its one secret path
+on `chain-internal` and writes no access log (personal/docs/decisions.md, The
+bills).
 
 **Why.**
 

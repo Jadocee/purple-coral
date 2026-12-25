@@ -377,18 +377,18 @@ directories.
     profile, the monitor's. The monitor asks a port that service publishes, or
     the one whose network it shares, and the path its healthcheck asks on the
     container port that host port maps to, and so does Traefik's health check of
-    the route, where it has one. Every `https://<label>.${DOMAIN}` in a routed
-    service's environment, Authentik's apart, is a host its router serves.
-    `DOMAIN`, `PI_LAN_IP`, the VM's address and `ADMIN_SUBNET` hold the same
-    values in both `.env` files, and its `COMPOSE_PROFILES` equals the copy
-    here. For the apps and personal VMs, each OpenID client that returns to one
-    of its routes is the one the service there names by `<APP>_SSO_CLIENT_ID`
-    and `_SECRET`, with the client's ID and this `.env`'s secret, endpoints and
-    issuer under the client's own application, and a return address and scopes
-    the client allows. `validate.sh` compares all of it against `../media`,
-    `../apps` and `../personal`, or `MEDIA_REPO`, `APPS_REPO` and
-    `PERSONAL_REPO`. A checkout that is absent, or has no `.env`, is a note
-    saying what was not compared, never a pass.
+    the route, where it has one, in a block on the same profile. Every
+    `https://<label>.${DOMAIN}` in a routed service's environment, Authentik's
+    apart, is a host its router serves. `DOMAIN`, `PI_LAN_IP`, the VM's address
+    and `ADMIN_SUBNET` hold the same values in both `.env` files, and its
+    `COMPOSE_PROFILES` equals the copy here. For the apps and personal VMs, each
+    OpenID client that returns to one of its routes is the one the service there
+    names by `<APP>_SSO_CLIENT_ID` and `_SECRET`, with the client's ID and this
+    `.env`'s secret, endpoints and issuer under the client's own application,
+    and a return address and scopes the client allows. `validate.sh` compares
+    all of it against `../media`, `../apps` and `../personal`, or `MEDIA_REPO`,
+    `APPS_REPO` and `PERSONAL_REPO`. A checkout that is absent, or has no
+    `.env`, is a note saying what was not compared, never a pass.
 
 ---
 
@@ -649,8 +649,10 @@ section describes updates that section in the same commit.
   variable, a guest's dashboard tile or monitors, sits between
   `# block requires: VAR…` (or `requires-any:`) and `# end block`, each mark
   alone on its line, and `render.sh` keeps it only while the variables are set.
-  A block that nests, is left open or names nothing fails the render. An
-  optional long-running service sits behind a Compose profile that `.env`'s
+  `# block profile: APPS_PROFILES paste` keeps what a guest's optional service
+  needs, its route's health check above all, only while that profile is on. A
+  block that nests, is left open or names nothing fails the render. An optional
+  long-running service sits behind a Compose profile that `.env`'s
   `COMPOSE_PROFILES` names together with its variables, `validate.sh` refusing
   one without the other, and the stack step stops and removes its unit when the
   profile is cleared.

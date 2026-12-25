@@ -8,9 +8,9 @@ Each backend on the Proxmox host has a routes file of its own under
 and `personal.yaml.tmpl`. After editing one, re-run
 `../tools/stack.sh . restart config-render traefik` or `make reload`. Each
 backend is a router plus a service, with an active health check on every route
-but the media VM's, where only Jellyfin's has one. `serversTransport: insecure`
-is applied only to Proxmox itself, which serves a self-signed certificate on
-8006.
+but the media VM's, where only Jellyfin's and qui's have one, and none for a
+service whose profile is off (below). `serversTransport: insecure` is applied
+only to Proxmox itself, which serves a self-signed certificate on 8006.
 
 A route to a VM that exists is four edits:
 
@@ -199,14 +199,14 @@ and any VM added later are held the same way, without a line of their own.
 
 The optional services are profiles of the VM's stacks, which this repository
 cannot see, so every one has its route here. A route whose service is off
-answers 502, or 503 where a health check has failed, rather than reaching
-anything else. Its monitor is another matter: one watching a service that is off
-would be down for good, so each optional monitor waits for its profile in its
-VM's copy of `COMPOSE_PROFILES` here (`MEDIA_PROFILES` for the media VM's,
-`APPS_PROFILES` and `PERSONAL_PROFILES` for the others', each read for its own
-monitor group alone). `make validate` compares that copy with the checkout's
-`COMPOSE_PROFILES` when it has a `.env`, and each monitor's profile and path
-with the service it watches.
+answers 502 rather than reaching anything else. Its monitor and its health check
+are another matter: for a service that is off the one would be down for good, and
+Traefik would log the other's failure every 30 seconds. So each waits for its
+profile in its VM's copy of `COMPOSE_PROFILES` here (`MEDIA_PROFILES` for the
+media VM's, `APPS_PROFILES` and `PERSONAL_PROFILES` for the others', each read
+for its own monitor group alone). `make validate` compares that copy with the
+checkout's `COMPOSE_PROFILES` when it has a `.env`, and the profile and path of
+each monitor and health check with the service it asks.
 
 ### Placement: resolved
 

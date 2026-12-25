@@ -5,10 +5,10 @@
 # guests' files (docs/08-proxmox.md §14), so none of its routes carries wake
 # and the waker counts none of their requests: a phone refreshing a calendar
 # overnight on its charger would otherwise keep the Proxmox host up through
-# the quiet hours, or wake it from them each time. While the host sleeps or
-# the service is off, each answers 503 once its health check has failed, and
-# the device keeps what it last read. validate.sh reads this file's ports with
-# personal.yaml.tmpl's.
+# the quiet hours, or wake it from them each time. While the host sleeps,
+# each answers 503 once its health check has failed, or 502 while its service
+# is off, which has none (apps.yaml.tmpl), and the device keeps what it last
+# read. validate.sh reads this file's ports with personal.yaml.tmpl's.
 #
 # bills is the bills' calendar (personal/docs/06-household.md, section 14):
 # calendar/bills.ics, which the household job writes each morning and the
@@ -61,7 +61,9 @@ http:
         passHostHeader: true
         servers:
           - url: 'http://${VM_PERSONAL_HOST}:8787'
+        # block profile: PERSONAL_PROFILES bills
         healthCheck:
           path: /health
           interval: 30s
           timeout: 5s
+        # end block

@@ -6,9 +6,9 @@
 # The personal VM runs personal/: the couple's budget, investments,
 # subscriptions, bookmarks, workouts, meals, mail and the people in their
 # lives. openGym, Inbox Zero, Nametag and openNutrition are optional there,
-# under the Compose profiles gym, inbox, circle and nutrition, and this file
-# cannot see whether they are on, so their routes are here regardless: off,
-# one answers 502, then 503 once its health check has failed. validate.sh compares these ports with the ones
+# under the Compose profiles gym, inbox, circle and nutrition. Their routes
+# are here whichever are on: off, one answers 502, with no health check here,
+# as in apps.yaml.tmpl. validate.sh compares these ports with the ones
 # personal/ publishes, beside this directory in the repository. Each router is
 # named for its Compose service there, which is its Uptime Kuma monitor's key
 # too.
@@ -374,37 +374,45 @@ http:
         passHostHeader: true
         servers:
           - url: 'http://${VM_PERSONAL_HOST}:8383'
+        # block profile: PERSONAL_PROFILES gym
         healthCheck:
           path: /api/health
           interval: 30s
           timeout: 5s
+        # end block
 
     inbox-zero:
       loadBalancer:
         passHostHeader: true
         servers:
           - url: 'http://${VM_PERSONAL_HOST}:8484'
+        # block profile: PERSONAL_PROFILES inbox
         healthCheck:
           path: /api/health
           interval: 30s
           timeout: 5s
+        # end block
 
     nametag:
       loadBalancer:
         passHostHeader: true
         servers:
           - url: 'http://${VM_PERSONAL_HOST}:8585'
+        # block profile: PERSONAL_PROFILES circle
         healthCheck:
           path: /api/health
           interval: 30s
           timeout: 5s
+        # end block
 
     opennutrition:
       loadBalancer:
         passHostHeader: true
         servers:
           - url: 'http://${VM_PERSONAL_HOST}:8686'
+        # block profile: PERSONAL_PROFILES nutrition
         healthCheck:
           path: /api/v1/health
           interval: 30s
           timeout: 5s
+        # end block

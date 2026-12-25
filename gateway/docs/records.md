@@ -3054,6 +3054,15 @@ hashed to the sum the `ADD` pins. Its own checks in the build passed.
   1,500,000 bytes, with 499 over HTTP/1.1 and 502 over HTTP/2. At `1h` both
   arrived whole and answered 200. An answer that took 75 seconds to send came
   whole over both at either setting. Not run: HTTP/3, or an hour.
+- The same day, the routes of `.env.example`'s profiles for 95 seconds, with
+  every guest unreachable. With each health check always there, 16 of the
+  warnings `Health check failed.` were for the six services whose profiles are
+  off, and with each in a block on its profile none was. A check every 30
+  seconds that fails writes 2,880 of them a day, so the six wrote 17,280, some
+  256 bytes each. mawk and Alpine's busybox awk kept the same blocks.
+  `validate.sh` failed by name a check on another profile, in no block and on
+  another path, qui's in a block, and `config-render` without
+  `PERSONAL_PROFILES`, the `ntfy` tree or `ADMIN_PEERS` as the host derives it.
 
 ### The CrowdSec plugin built into Traefik's image (2026-12-09)
 

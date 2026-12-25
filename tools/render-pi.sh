@@ -60,14 +60,21 @@ is_secret() {
 # [VAR...]' to a line '# end block', or with 'requires-any:' in place of
 # 'requires:', each mark alone on its line. A block is left out unless every
 # variable it names is set, or with requires-any one of them, so one file can
-# keep what a feature adds beside what it always holds. The marks are never
-# rendered. A block that nests, is left open, or names nothing fails the
-# render, as a guard that read otherwise would leave in what it meant to keep
-# out.
+# keep what a feature adds beside what it always holds. '# block profile: VAR
+# NAME' is kept while VAR, a list with commas as COMPOSE_PROFILES is, holds
+# NAME. The marks are never rendered. A block that nests, is left open, or
+# names nothing fails the render, as a guard that read otherwise would leave in
+# what it meant to keep out.
 blocks() {
   awk '
     function want(kind, names,    n, i, list, any) {
       n = split(names, list, /[ \t]+/)
+      if (kind == "profile") {
+        named = n == 2
+        any = "," ENVIRON[list[1]] ","
+        gsub(/[ \t]/, "", any)
+        return index(any, "," list[2] ",") > 0
+      }
       any = 0
       for (i = 1; i <= n; i++) {
         if (list[i] == "") continue
@@ -77,7 +84,7 @@ blocks() {
       }
       return kind == "requires" ? 1 : any
     }
-    /^[ \t]*# block requires(-any)?:/ {
+    /^[ \t]*# block (requires(-any)?|profile):/ {
       if (open) { print "a block opens inside another, at line " NR > "/dev/stderr"; bad = 1; exit }
       line = $0
       sub(/^[ \t]*# block /, "", line)
@@ -87,7 +94,7 @@ blocks() {
       sub(/^[^:]*:[ \t]*/, "", names)
       named = 0
       keep = want(kind, names)
-      if (!named) { print "a block names no variable, at line " NR > "/dev/stderr"; bad = 1; exit }
+      if (!named) { print "a block does not name what keeps it, at line " NR > "/dev/stderr"; bad = 1; exit }
       open = NR
       next
     }

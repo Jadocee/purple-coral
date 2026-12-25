@@ -1181,7 +1181,7 @@ compose_json() {
 }
 
 if RENDER_SRC="${ROOT}/config/templates" RENDER_OUT="${RENDERED}" \
-   RENDER_TREES="traefik squid vector crowdsec security-txt homepage nftables network bouncer keepalived uptime-kuma" \
+   RENDER_TREES="traefik squid vector crowdsec security-txt homepage ntfy nftables network bouncer keepalived uptime-kuma" \
    sh "${ROOT}/scripts/render.sh" >/dev/null 2>"${RENDERED}/.err"; then
   pass "every template renders with no unsubstituted variables"
 else
@@ -1843,18 +1843,6 @@ print("DONE")
     bad "could not read config-render's environment from the stacks' model:"
     printf '      invariant 4 is unverified. Do not treat this run as a pass\n'
   else
-    # admin-only's second range is derived twice, by the stacks for config-render
-    # and by trusted-admin.sh for the host's renderings, which these checks
-    # read: the two must be one value, or the routes Traefik serves are not the
-    # routes judged here.
-    compose_peers="$(printf '%s\n' "${render_env[@]}" | sed -n 's/^ADMIN_PEERS=//p')"
-    if [[ "${compose_peers}" == "${ADMIN_PEERS}" ]]; then
-      pass "config-render's ADMIN_PEERS is the host's, ${ADMIN_PEERS}: what Traefik serves is what is judged here"
-    else
-      bad "config-render's ADMIN_PEERS is '${compose_peers}', the host's '${ADMIN_PEERS}': stacks/core.yaml and scripts/trusted-admin.sh derive admin-only's second range differently"
-    fi
-  fi
-  if [[ ${#render_env[@]} -gt 0 ]]; then
     # Exported in a subshell emptied of every other variable, not handed to
     # env(1): an argument list is readable in /proc by every local account, and
     # this one carries CROWDSEC_BOUNCER_KEY and LOG_REMOTE_TOKEN.
@@ -1867,7 +1855,18 @@ print("DONE")
          export "${render_env[@]}"
          exec sh "${render_sh}"
        ) >/dev/null 2>"${RENDERED}/.scoped-err"; then
-      pass "config-render passes every variable its templates use"
+      # Every other check reads the host's own rendering above. A variable
+      # only a guard or a block names fails no rendering, and admin-only's
+      # second range is derived by the stacks here and by trusted-admin.sh
+      # there, so the two are compared.
+      scoped_differ="$(cd "${RENDERED}" && for tree in traefik squid vector crowdsec security-txt homepage ntfy; do
+        diff -rq "scoped/${tree}" "${tree}"; done 2>&1)"
+      if [[ -z "${scoped_differ}" ]]; then
+        pass "config-render passes every variable its templates use, and renders the files judged here"
+      else
+        bad "config-render does not render the files judged here: stacks/core.yaml passes it a variable otherwise than .env and scripts/trusted-admin.sh have it, or not at all:"
+        sed 's/^/      /' <<<"${scoped_differ}"
+      fi
     else
       bad "config-render is missing a variable used by a container-side template:"
       sed 's/^/      /' "${RENDERED}/.scoped-err"
@@ -10447,8 +10446,9 @@ def load(path):
 # template's and those of any template named for it with a suffix, such as
 # personal-polled.yaml.tmpl, whose routes wake nothing.
 stem = template.name.split(".")[0]
-routes = "".join(t.read_text() for t in sorted(template.parent.glob(stem + "*.yaml.tmpl"))
-                 if t.name == template.name or t.name.startswith(stem + "-"))
+files = [t.read_text() for t in sorted(template.parent.glob(stem + "*.yaml.tmpl"))
+         if t.name == template.name or t.name.startswith(stem + "-")]
+routes = "".join(files)
 routed = {int(p) for p in re.findall(r"url:\s*'https?://\$\{%s\}:(\d+)'" % var, routes)}
 published = {}
 for stack in sorted(repo.glob("stacks/*.yaml")):
@@ -10616,31 +10616,28 @@ for line in source.read_text().splitlines() if source.is_file() else []:
 PEER_ORIGINS = {("opennutrition", "INTEGRATION_ORIGINS")}
 UPSTREAMS = {("inbox-zero", "OLLAMA_BASE_URL"): ("ollama", "chain-personal-vm@file", "INBOX_ZERO_LLM_PROVIDER", "ollama")}
 model = load(sys.argv[3])
-hosts, checks = {}, {}
+hosts = {}
 if model is None:
-    print("NOTE the names %s's services call themselves NOT compared with the routes, nor Traefik's health checks "
-          "with their healthchecks: Traefik's routers could not be read" % name)
+    print("NOTE the names %s's services call themselves NOT compared with the routes: Traefik's routers could not be "
+          "read" % name)
 else:
     http = model["http"]
 
-    # Each load balancer behind a service, with its health check and servers:
-    # a failover's main service and its fallback, each with its own.
-    def parts(ref, provider, seen=()):
+    # Each server behind a service: a failover's are its main service's and
+    # its fallback's.
+    def servers(ref, provider, seen=()):
         key = ref if "@" in ref else "%s@%s" % (ref, provider)
         svc = http["services"].get(key) or {}
         failover = svc.get("failover")
         if isinstance(failover, dict) and key not in seen:
-            return [found for part in ("service", "fallback")
-                    for found in parts(str(failover.get(part) or ""), key.rsplit("@", 1)[1], seen + (key,))]
-        return [((svc.get("loadbalancer") or {}).get("healthcheck"),
-                 [s.get("url") for s in (svc.get("loadbalancer") or {}).get("servers") or []])]
+            return [u for part in ("service", "fallback")
+                    for u in servers(str(failover.get(part) or ""), key.rsplit("@", 1)[1], seen + (key,))]
+        return [str(s.get("url")) for s in (svc.get("loadbalancer") or {}).get("servers") or []]
 
     for key, r in http["routers"].items():
-        router = key.rsplit("@", 1)[0]
-        found = parts(str(r.get("service") or ""), key.rsplit("@", 1)[1])
-        if any(urlsplit(str(u)).hostname == vm for _, urls in found for u in urls):
-            hosts[router] = {h.lower() for h in re.findall(r"\bHost\(`([^`]+)`\)", str(r.get("rule") or ""))}
-            checks[router] = found
+        if any(urlsplit(u).hostname == vm for u in servers(str(r.get("service") or ""), key.rsplit("@", 1)[1])):
+            hosts[key.rsplit("@", 1)[0]] = {
+                h.lower() for h in re.findall(r"\bHost\(`([^`]+)`\)", str(r.get("rule") or ""))}
     wrong, naming = [], set()
     for router, key in sorted(behind.items()):
         svc = theirs.get(key)
@@ -10674,31 +10671,48 @@ else:
         print("OK   the %d routed %s services that are given their own address (%s) are given the one their router "
               "serves" % (len(naming), name, ", ".join(sorted(naming))))
 
-    # Traefik keeps a server in its route while its health check passes and
-    # takes it out while it fails. One asking a path or port the service does
-    # not answer as health is a route that answers 503 with the service up,
-    # and one asking what answers while the service is not keeps a dead server
-    # in. Each asks what the service's own healthcheck asks, on the container
-    # port the VM maps the checked port to, as its monitor does. Held to the
-    # monitor alone, a path corrected there would leave this one behind.
-    wrong, compared = [], set()
-    for router, key in sorted(behind.items()):
-        for check, urls in checks.get(router, []):
-            if not check or key not in asks:
+# Traefik keeps a server in its route while its health check passes and takes
+# it out while it fails. One asking a path or port the service does not answer
+# as health is a route that answers 503 with the service up, and one asking
+# what answers while the service is not keeps a dead server in. Each asks what
+# the service's own healthcheck asks, on the container port the VM maps the
+# checked port to, as its monitor does. Held to the monitor alone, a path
+# corrected there would leave this one behind. Traefik logs each failure too,
+# so the check of a service that runs under a profile there is in a block on
+# it, but for one a failover reads, which has to learn that the service is
+# off. They are read from the templates, a block's mark as a key beside its
+# check, so that each is compared whichever profiles .env names.
+wrong, compared = [], []
+asked = {urlsplit(m["url"]).port: key for key, m in watched.items()}
+for text in files if asked else []:
+    services = yaml.safe_load(re.sub(r"(?m)^( *)# block profile: (.+)\n *healthCheck:$",
+                                     r"\1block: '\2'\n\1healthCheck:", text))["http"]["services"]
+    read = [str(v) for s in services.values() for v in (s.get("failover") or {}).values()]
+    for service, balancer in ((k, s.get("loadBalancer") or {}) for k, s in services.items()):
+        check = balancer.get("healthCheck") or {}
+        for server in balancer.get("servers") or [] if check else []:
+            port = int(check.get("port") or urlsplit(server["url"]).port or 80)
+            key = asked.get(port)
+            if key is None or key not in theirs:
                 continue
-            compared.add(router)
-            for u in urls:
-                port = int(check.get("port") or urlsplit(str(u)).port or 80)
-                got = (published.get(port, (port, None))[0], str(check.get("path") or "/"))
-                if got != asks[key]:
-                    wrong.append("router %s's health check asks :%s%s (the container's :%s), and %s's healthcheck "
-                                 "for %s asks :%s%s: Traefik takes a server out of the route while its check fails"
-                                 % (router, port, got[1], got[0], name, key, asks[key][0], asks[key][1]))
-    for w in wrong:
-        print("FAIL " + w)
-    if not wrong and compared:
-        print("OK   each health check Traefik runs on a route to %s (%s) asks what that service's own healthcheck asks"
-              % (name, ", ".join(sorted(compared))))
+            compared.append(service)
+            got = (published.get(port, (port, None))[0], str(check.get("path") or "/"))
+            if key in asks and got != asks[key]:
+                wrong.append("service %s's health check asks :%s%s (the container's :%s), and %s's healthcheck for "
+                             "%s asks :%s%s: Traefik takes a server out of the route while its check fails"
+                             % (service, port, got[1], got[0], name, key, asks[key][0], asks[key][1]))
+            want = " ".join([profvar] + theirs[key]["profiles"]) if theirs[key].get("profiles") and service not in read \
+                else None
+            if balancer.get("block") != want:
+                wrong.append("service %s's health check is in %s, and must be in %s: Traefik logs one that fails each "
+                             "time it asks, for good while its service is off, and a failover reads its main "
+                             "service's always" % (service, *(
+                                 "a block on profile " + b if b else "no block" for b in (balancer.get("block"), want))))
+for w in wrong:
+    print("FAIL " + w)
+if compared and not wrong:
+    print("OK   each health check on a route to %s (%s) asks what that service's own healthcheck asks, and waits for "
+          "the profile it runs under" % (name, ", ".join(sorted(set(compared)))))
 
 # The OpenID clients that return to this VM's routes, each to the service its
 # router's monitor names, or to the one service that front depends on which
