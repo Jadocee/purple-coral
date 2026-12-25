@@ -102,10 +102,10 @@ query log and its own rate limit.
 
 Two owners share this AdGuard. The gateway owns the DNS server settings,
 rewrites, user rules, allowlists, clients, blocked services, access lists and
-the filtering switch. Its `gateway-standby-sync.timer` pushes them here every 15
-minutes: **edit them on the Pi, never here.** This host owns its blocklists
-(`config/static/adguard/filters.tsv`), its query log (6 hours) and its
-statistics (24 hours). [AGENTS.md](AGENTS.md) §4 has the detail.
+the filtering switch. Its `gateway-standby-sync.timer` brings a change to them
+here within 15 minutes: **edit them on the Pi, never here.** This host owns its
+blocklists (`config/static/adguard/filters.tsv`), its query log (6 hours) and
+its statistics (24 hours). [AGENTS.md](AGENTS.md) §4 has the detail.
 
 What failover does not cover: DMZ hosts, WireGuard peers and Squid resolve at
 `PI_LAN_IP:53` by the gateway's decision, and lose DNS with the Pi. Internal

@@ -15,9 +15,9 @@
 # forward chain, then proves it is closed.
 #
 # Two owners, one AdGuard. The gateway owns the DNS server settings, rewrites,
-# rules, allowlists, clients and the filtering switches. Its sync pushes them
-# here every 15 minutes. This script seeds the ones the standby needs with the
-# gateway's own values, only until the *.${DOMAIN} rewrite exists (from this
+# rules, allowlists, clients and the filtering switches. Its sync brings each
+# change here within 15 minutes. This script seeds the ones this host needs with
+# the gateway's values, only until the *.${DOMAIN} rewrite exists (from this
 # script or from the sync), so the standby answers correctly before the first
 # push and a later run of this script never undoes one. The standby owns its
 # blocklists, query log and statistics, and every run sets those.
