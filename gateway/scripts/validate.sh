@@ -8913,7 +8913,7 @@ fi
 # (../tools/age_recipient.py).
 # ---------------------------------------------------------------------------
 if [[ -n "${BACKUP_AGE_RECIPIENT:-}" ]] &&
-   ! why="$(python3 -I "${STACK_TOOLS}/age_recipient.py" "${BACKUP_AGE_RECIPIENT}")"; then
+   ! why="$(printf '%s\n' "${BACKUP_AGE_RECIPIENT}" | python3 -I "${STACK_TOOLS}/age_recipient.py")"; then
   bad "BACKUP_AGE_RECIPIENT ${why}"
 fi
 

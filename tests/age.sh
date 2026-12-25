@@ -48,10 +48,8 @@ expect() {
   fi
 }
 has() { grep -qF -- "$2" <<<"$1"; }
-refused() {
-  out="$(python3 -I "${ROOT}/tools/age_recipient.py" "$1")" && return 1
-  has "${out}" "$2"
-}
+taken() { out="$(printf '%s\n' "$1" | python3 -I "${ROOT}/tools/age_recipient.py")"; }
+refused() { ! taken "$1" && has "${out}" "$2"; }
 
 work="$(mktemp -d)"
 iid="${work}/iid"
@@ -98,7 +96,7 @@ out="$("${work}/bin/age-keygen" -o "${work}/key.txt" 2>&1)"
 pq="$(sed -n 's/^Public key: //p' <<<"${out}")"
 expect "age-keygen makes a post-quantum key by default" test "${pq:0:7}" = age1pq1
 expect "... of 1959 characters, as tools/age_recipient.py holds it" test "${#pq}" = 1959
-expect "... which tools/age_recipient.py takes" python3 -I "${ROOT}/tools/age_recipient.py" "${pq}"
+expect "... which tools/age_recipient.py takes" taken "${pq}"
 head -c 65536 /dev/urandom >"${work}/archive"
 "${work}/bin/age" -r "${pq}" -o "${work}/archive.age" "${work}/archive"
 out="$(head -c 4096 "${work}/archive.age" | LC_ALL=C awk '/^--- /{exit} {print}')"
@@ -131,6 +129,8 @@ print(hrp + "1" + "".join(C[d] for d in data + [(pm >> 5 * (5 - i)) & 31 for i i
 PY
 )"
 expect "a plugin's recipient, by its name" refused "${plugin}" "is a plugin's recipient (age1yubikey)"
+out="$(python3 -I "${ROOT}/tools/age_recipient.py" "${pq}" 2>&1 </dev/null)"
+expect "an argument, which the process list would show" has "${out}" "the recipient on standard input"
 
 section "4. tools/host-packages.sh --check, in Debian 13"
 mkdir "${work}/host" "${work}/old"
