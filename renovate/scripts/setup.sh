@@ -22,8 +22,7 @@ cd "${ROOT}"
 # shellcheck source=scripts/lib.sh
 source "${ROOT}/scripts/lib.sh"
 # shellcheck source=../tools/setup-vm.sh
-source "${ROOT}/../tools/setup-vm.sh" ||
-  { echo "tools/ is not checked out beside this directory: git -C ${ROOT}/.. sparse-checkout add tools" >&2; exit 1; }
+source "${STACK_TOOLS}/setup-vm.sh"
 
 # No stack starts here: Renovate is a job, which the schedule step's timer
 # runs. Nothing is generated either: the one secret is a GitHub token, which
@@ -42,58 +41,16 @@ RELOAD_STEPS=(packages validate host firewall pull schedule)
 # Each timer's run pulls its image again where it is missing.
 LATE=(pull)
 
-as_root() { sudo "$@"; }
-
 # --- steps ------------------------------------------------------------------
 # First: every later step runs something this installs. A changed pin moves
 # at the next make reload (../tools/host-packages.txt).
-step_packages() {
-  local tool
-  tool="$(cd "${ROOT}/.." && pwd)/tools/host-packages.sh"
-  if [[ ! -x "${tool}" ]]; then
-    echo "tools/ is not checked out beside this directory: git -C ${ROOT}/.. sparse-checkout add tools" >&2
-    return 1
-  fi
-  as_root "${tool}" "${ROOT}"
-}
+step_packages() { as_root "${STACK_TOOLS}/host-packages.sh" "${ROOT}"; }
 
-step_preflight() {
-  local missing=()
-  for tool in podman newuidmap nft python3 curl sudo ip runuser loginctl; do
-    command -v "${tool}" >/dev/null || missing+=("${tool}")
-  done
-  if (( ${#missing[@]} )); then
-    echo "Missing: ${missing[*]}. The packages step installs them: ./scripts/setup.sh --only packages" >&2
-    return 1
-  fi
-  if [[ ! -f .env ]]; then
-    cp .env.example .env
-    chmod 600 .env
-    echo "Created .env from .env.example. Fill it in, then run this again." >&2
-    return 1
-  fi
-  chmod 600 .env
-  load_env .env
-  # A file that agrees with itself can still describe another network.
-  # Matched in the shell, not by ip into grep -q: under pipefail, grep leaving
-  # at its first match can cost ip a SIGPIPE, which would refuse a sound host.
-  if [[ "$(ip -4 -o addr show dev "${LAN_IF}" 2>/dev/null)" != *" ${VM_RENOVATE_HOST}/"* ]]; then
-    echo "${LAN_IF} does not hold ${VM_RENOVATE_HOST} on this host:" >&2
-    ip -4 -br addr >&2
-    echo "The firewall filters LAN_IF, and Proxmox's admits only VM_RENOVATE_HOST, so both must be this VM's." >&2
-    return 1
-  fi
-  echo "Preflight passed: $(podman --version), ${LAN_IF} holds ${VM_RENOVATE_HOST}."
-}
+step_preflight() { preflight podman newuidmap nft python3 curl sudo ip runuser loginctl; }
 
 step_validate() { ./scripts/validate.sh --install; }
 step_host() { as_root ./scripts/host-prep.sh; }
-step_firewall() {
-  if [[ "${mode}" == reload ]] && as_root ./scripts/firewall.sh --check; then
-    return 0
-  fi
-  as_root ./scripts/firewall.sh
-}
+step_firewall() { unless_in_force ./scripts/firewall.sh; }
 # Pulled here, into the account renovate's images, not at the first run, so
 # that a registry or a pin that cannot be had shows now rather than on a
 # Monday morning (../tools/podman.sh). Every image but the pins then goes:

@@ -21,8 +21,7 @@ cd "${ROOT}"
 # shellcheck source=scripts/lib.sh
 source "${ROOT}/scripts/lib.sh"
 # shellcheck source=../tools/setup-vm.sh
-source "${ROOT}/../tools/setup-vm.sh" ||
-  { echo "tools/ is not checked out beside this directory: git -C ${ROOT}/.. sparse-checkout add tools" >&2; exit 1; }
+source "${STACK_TOOLS}/setup-vm.sh"
 
 # The media VM's order without its VPN and media steps: nothing here is
 # seeded before it starts, and no app is configured through its API after.
@@ -42,48 +41,12 @@ declare -A WHAT=(
 RELOAD_STEPS=(packages env validate storage host firewall stack schedule)
 LATE=(backup)
 
-as_root() { sudo "$@"; }
-
 # --- steps ------------------------------------------------------------------
 # First: every later step runs something this installs. A changed pin moves
 # at the next make reload (../tools/host-packages.txt).
-step_packages() {
-  local tool
-  tool="$(cd "${ROOT}/.." && pwd)/tools/host-packages.sh"
-  if [[ ! -x "${tool}" ]]; then
-    echo "tools/ is not checked out beside this directory: git -C ${ROOT}/.. sparse-checkout add tools" >&2
-    return 1
-  fi
-  as_root "${tool}" "${ROOT}"
-}
+step_packages() { as_root "${STACK_TOOLS}/host-packages.sh" "${ROOT}"; }
 
-step_preflight() {
-  local missing=()
-  for tool in podman newuidmap nft python3 curl sudo ip runuser loginctl; do
-    command -v "${tool}" >/dev/null || missing+=("${tool}")
-  done
-  if (( ${#missing[@]} )); then
-    echo "Missing: ${missing[*]}. The packages step installs them: ./scripts/setup.sh --only packages" >&2
-    return 1
-  fi
-  if [[ ! -f .env ]]; then
-    cp .env.example .env
-    chmod 600 .env
-    echo "Created .env from .env.example. Fill it in, then run this again." >&2
-    return 1
-  fi
-  load_env .env
-  # A file that agrees with itself can still describe another network.
-  # Matched in the shell, not by ip into grep -q: under pipefail, grep leaving
-  # at its first match can cost ip a SIGPIPE, which would refuse a sound host.
-  if [[ "$(ip -4 -o addr show dev "${LAN_IF}" 2>/dev/null)" != *" ${VM_APPS_HOST}/"* ]]; then
-    echo "${LAN_IF} does not hold ${VM_APPS_HOST} on this host:" >&2
-    ip -4 -br addr >&2
-    echo "Every port binds to VM_APPS_HOST and the firewall filters LAN_IF, so both must be this VM's." >&2
-    return 1
-  fi
-  echo "Preflight passed: $(podman --version), ${LAN_IF} holds ${VM_APPS_HOST}."
-}
+step_preflight() { preflight podman newuidmap nft python3 curl sudo ip runuser loginctl; }
 
 # Both secrets here sign something short-lived and are bound to nothing an
 # app has stored: SEARXNG_SECRET signs the image proxy's links, and a new one
@@ -100,41 +63,6 @@ step_preflight() {
 step_env() {
   load_env .env
   local changed=0
-  gen() {
-    python3 - "$1" <<'GEN'
-import secrets, string, sys
-kind = sys.argv[1]
-if kind == "hex32":
-    print(secrets.token_hex(32))
-elif kind.isdigit():
-    print("".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(int(kind))))
-else:
-    sys.exit(f"no generator for {kind!r}")
-GEN
-  }
-  put() {
-    local key="$1" value="$2"
-    # In the environment, which /proc shows only to this account and root. As
-    # an argument, every local account could read it while python ran.
-    PUT_VALUE="${value}" python3 - .env "${key}" <<'PUT'
-import os, sys
-path, key = sys.argv[1:]
-value = os.environ["PUT_VALUE"]
-lines = open(path).read().splitlines()
-for i, line in enumerate(lines):
-    if line.startswith(key + "="):
-        lines[i] = f"{key}={value}"
-        break
-else:
-    lines.append(f"{key}={value}")
-open(path, "w").write("\n".join(lines) + "\n")
-PUT
-    # load_env exported the empty value, and the model a later step reads in
-    # this process, validate.sh's, takes its environment over .env, as
-    # Compose did.
-    export "${key}=${value}"
-    changed=1
-  }
 
   local key
   for key in SEARXNG_SECRET CONVERTX_JWT_SECRET; do
@@ -218,12 +146,7 @@ SALT
 step_validate() { ./scripts/validate.sh --install; }
 step_storage() { as_root "${ROOT}/../tools/data-disk.sh" "${ROOT}"; }
 step_host() { as_root ./scripts/host-prep.sh; }
-step_firewall() {
-  if [[ "${mode}" == reload ]] && as_root ./scripts/firewall.sh --check; then
-    return 0
-  fi
-  as_root ./scripts/firewall.sh
-}
+step_firewall() { unless_in_force ./scripts/firewall.sh; }
 step_stack() {
   # Resumed with --from, no earlier step has read .env into this process.
   load_env .env

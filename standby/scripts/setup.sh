@@ -266,7 +266,7 @@ for entry in "${SELECTED[@]}"; do
   if [[ ${rc} -ne 0 ]]; then
     progress_fail "stopped at ${name}"
     echo "Step '${name}' failed (exit ${rc}). Fix it, then resume with:" >&2
-    echo "  ./scripts/setup.sh --from ${name}" >&2
+    echo "  ./scripts/setup.sh $([[ -n "${ONLY}" ]] && echo --only || echo --from) ${name}" >&2
     status=1
     break
   fi

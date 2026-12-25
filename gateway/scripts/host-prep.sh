@@ -4,6 +4,8 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 # shellcheck source=scripts/lib.sh
 source "${ROOT}/scripts/lib.sh"
+# shellcheck source=../tools/host-prep-lib.sh
+source "${STACK_TOOLS}/host-prep-lib.sh"
 
 require_root
 load_env "${ROOT}/.env"
@@ -92,19 +94,9 @@ SystemMaxUse=512M
 JOURNAL
 systemctl restart systemd-journald 2>/dev/null || true
 
-# Each network as NETWORKS says, and one that exists held to it: Podman
-# changes none of these on a network that has been made (../tools/podman.sh).
-# IPv4 alone: a network Podman makes has IPv6 only when asked.
-# Each network's default route ranked by name, so a container on two that
-# are not internal leaves by the first, as it did under Docker
-# (../tools/podman.sh, stack_route_metric).
-names=()
-for entry in "${NETWORKS[@]}"; do names+=("${entry%%|*}"); done
-for entry in "${NETWORKS[@]}"; do
-  IFS='|' read -r name subnet range internal bridge <<<"$entry"
-  stack_network "${name}" "${subnet}" "${range}" "${internal}" "${bridge}" false \
-    "$(stack_route_metric "${name}" "${names[@]}")"
-done
+# Each network as NETWORKS says, and one that exists held to it. IPv4 alone: a
+# network Podman makes has IPv6 only when asked.
+networks_made "${NETWORKS[@]}"
 
 # AdGuard's two are root's from the start. It runs as root with no capability
 # but binding 53, and its image's directories are nobody's, so a volume
@@ -197,39 +189,12 @@ install -d -o root -g root -m 0755 "$(dirname "${pair_dir}")"
 install -d -o root -g root -m 0700 "${pair_dir}"
 # From the environment load_env exported, which only root can read in /proc,
 # never an argument, which every local user can.
-python3 -I - "${pair_dir}" <<'PAIR'
-import base64, os, sys
-folder = sys.argv[1]
-cert, key = os.environ.get("DOZZLE_AGENT_CERT", ""), os.environ.get("DOZZLE_AGENT_KEY", "")
-modes = {"cert.pem": 0o644, "key.pem": 0o600}
-if not (cert and key):
-    for name in modes:
-        path = os.path.join(folder, name)
-        if os.path.lexists(path):
-            os.unlink(path)
-            print("Removed %s: .env holds no pair." % path)
-    sys.exit(0)
-def pem(value, kind):
-    body = base64.b64encode(base64.b64decode(value, validate=True)).decode()
-    lines = "\n".join(body[i:i + 64] for i in range(0, len(body), 64))
-    return ("-----BEGIN %s-----\n%s\n-----END %s-----\n" % (kind, lines, kind)).encode()
-want = {"cert.pem": pem(cert, "CERTIFICATE"), "key.pem": pem(key, "PRIVATE KEY")}
-for name, mode in modes.items():
-    path = os.path.join(folder, name)
-    try:
-        with open(path, "rb") as fh:
-            if fh.read() == want[name] and os.lstat(path).st_mode & 0o7777 == mode:
-                continue
-    except OSError:
-        pass
-    staged = path + ".writing"
-    if os.path.lexists(staged):
-        os.unlink(staged)
-    with os.fdopen(os.open(staged, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode), "wb") as fh:
-        fh.write(want[name])
-    os.chmod(staged, mode)
-    os.replace(staged, path)
-    print("Wrote %s." % path)
+STACK_TOOLS="${STACK_TOOLS}" python3 -I -B - "${pair_dir}" <<'PAIR'
+import os, sys
+sys.path.insert(0, os.environ["STACK_TOOLS"])
+from secretfile import pair
+pair(sys.argv[1], os.environ.get("DOZZLE_AGENT_CERT", ""), os.environ.get("DOZZLE_AGENT_KEY", ""),
+     ".env holds no pair")
 PAIR
 
 # The secrets Authentik, its Postgres and Traefik read from files, so that
@@ -372,14 +337,7 @@ fi
 # --- the operating system ----------------------------------------------------
 # Security updates applied unattended, sudo-rs as sudo, and SSH installed if
 # it is not, hardened, and by key alone once an account that can sudo holds
-# one: the estate's tools/host-baseline.sh, which every host runs. A checkout
-# without tools/ beside this directory says so.
-baseline="$(cd "${ROOT}/.." && pwd)/tools/host-baseline.sh"
-if [[ -x "${baseline}" ]]; then
-  "${baseline}" "${ROOT}"
-else
-  echo "note: tools/ is not checked out beside this directory, so the host's baseline is not"
-  echo "      applied: git -C ${ROOT}/.. sparse-checkout add tools, then this step again."
-fi
+# one: the estate's baseline, which every host runs.
+"${STACK_TOOLS}/host-baseline.sh" "${ROOT}"
 
 echo "Host preparation complete."

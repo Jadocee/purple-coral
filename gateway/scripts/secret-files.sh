@@ -30,8 +30,10 @@ secret_root=/etc/selfhost-gateway/secrets
 install -d -o root -g root -m 0755 "${secret_root}"
 # From the environment load_env exported, which only root can read in /proc,
 # never an argument, which every local user can.
-python3 -I - "${secret_root}" <<'SECRETS'
+STACK_TOOLS="${STACK_TOOLS}" python3 -I -B - "${secret_root}" <<'SECRETS'
 import os, sys
+sys.path.insert(0, os.environ["STACK_TOOLS"])
+from secretfile import put
 root = sys.argv[1]
 # directory, its group, and each file in it with the .env key it holds.
 layout = [("authentik", 1000, [("secret_key", "AUTHENTIK_SECRET_KEY"), ("pg_pass", "PG_PASS"),
@@ -52,21 +54,5 @@ for folder, gid, files in layout:
         value = os.environ.get(key, "")
         if not value and key not in optional:
             sys.exit("%s is empty in .env, so %s/%s cannot be written" % (key, path, name))
-        want, target, mode = value.encode(), os.path.join(path, name), 0o440 if gid else 0o400
-        try:
-            st = os.lstat(target)
-            with open(target, "rb") as fh:
-                if fh.read() == want and st.st_mode & 0o7777 == mode and (st.st_uid, st.st_gid) == (0, gid):
-                    continue
-        except OSError:
-            pass
-        staged = target + ".writing"
-        if os.path.lexists(staged):
-            os.unlink(staged)
-        with os.fdopen(os.open(staged, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o400), "wb") as fh:
-            fh.write(want)
-        os.chown(staged, 0, gid)
-        os.chmod(staged, mode)
-        os.replace(staged, target)
-        print("Wrote %s." % target)
+        put(os.path.join(path, name), value.encode(), 0o440 if gid else 0o400, gid)
 SECRETS

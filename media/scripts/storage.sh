@@ -158,7 +158,8 @@ backup_part="$(labelled "${dev}" backup)"
 # seem to have lost them.
 mount_over() {
   local at="$1"
-  mountpoint -q "${at}" && return 0
+  mountpoint -q "${at}" &&
+    die "${at} is a mount of $(findmnt -nro SOURCE --mountpoint "${at}") already, not of ${DISK}: unmount it, then run this again."
   [[ -z "$(find "${at}" -mindepth 1 -type f -print -quit 2>/dev/null)" ]] ||
     die "${at} holds files on the VM's own disk, which mounting ${DISK} there would hide. Move them off it, then run this again."
 }

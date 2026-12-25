@@ -21,8 +21,7 @@ cd "${ROOT}"
 # shellcheck source=scripts/lib.sh
 source "${ROOT}/scripts/lib.sh"
 # shellcheck source=../tools/setup-vm.sh
-source "${ROOT}/../tools/setup-vm.sh" ||
-  { echo "tools/ is not checked out beside this directory: git -C ${ROOT}/.. sparse-checkout add tools" >&2; exit 1; }
+source "${STACK_TOOLS}/setup-vm.sh"
 
 # sso comes before plugins: the plugins step fails anything in Jellyfin's
 # plugins directory but the pins, and the sso step is what replaces the SSO
@@ -66,48 +65,14 @@ AGAIN[jellyfin]="./scripts/setup.sh --from jellyfin   # most steps after it read
 # reads them. With -k, make runs dashboard though downloads ends with 3.
 AGAIN[firstrun]="make -k firstrun downloads dashboard   # the last two read the keys it makes"
 
-as_root() { sudo "$@"; }
-
 # --- steps ------------------------------------------------------------------
 # First: every later step runs something this installs. A changed pin moves
 # at the next make reload (../tools/host-packages.txt).
-step_packages() {
-  local tool
-  tool="$(cd "${ROOT}/.." && pwd)/tools/host-packages.sh"
-  if [[ ! -x "${tool}" ]]; then
-    echo "tools/ is not checked out beside this directory: git -C ${ROOT}/.. sparse-checkout add tools" >&2
-    return 1
-  fi
-  as_root "${tool}" "${ROOT}"
-}
+step_packages() { as_root "${STACK_TOOLS}/host-packages.sh" "${ROOT}"; }
 
 step_preflight() {
-  local missing=()
-  for tool in podman nft python3 curl sudo ip; do
-    command -v "${tool}" >/dev/null || missing+=("${tool}")
-  done
-  if (( ${#missing[@]} )); then
-    echo "Missing: ${missing[*]}. The packages step installs them: ./scripts/setup.sh --only packages" >&2
-    return 1
-  fi
-  if [[ ! -f .env ]]; then
-    cp .env.example .env
-    chmod 600 .env
-    echo "Created .env from .env.example. Fill it in, then run this again." >&2
-    return 1
-  fi
-  load_env .env
-  # A file that agrees with itself can still describe another network.
-  # Matched in the shell, not by ip into grep -q: under pipefail, grep leaving
-  # at its first match can cost ip a SIGPIPE, which would refuse a sound host.
-  if [[ "$(ip -4 -o addr show dev "${LAN_IF}" 2>/dev/null)" != *" ${VM_MEDIA_HOST}/"* ]]; then
-    echo "${LAN_IF} does not hold ${VM_MEDIA_HOST} on this host:" >&2
-    ip -4 -br addr >&2
-    echo "Every port binds to VM_MEDIA_HOST and the firewall filters LAN_IF, so both must be this VM's." >&2
-    return 1
-  fi
   [[ -c /dev/net/tun ]] || { echo "/dev/net/tun is missing. gluetun needs it." >&2; return 1; }
-  echo "Preflight passed: $(podman --version), ${LAN_IF} holds ${VM_MEDIA_HOST}."
+  preflight podman nft python3 curl sudo ip
 }
 
 # A secret bound to state an app has already written is never replaced: the
@@ -116,61 +81,6 @@ step_preflight() {
 step_env() {
   load_env .env
   local changed=0
-  gen() {
-    python3 - "$1" <<'GEN'
-import secrets, string, sys
-kind = sys.argv[1]
-alnum = string.ascii_letters + string.digits
-if kind == "hex":
-    print(secrets.token_hex(16))
-elif kind == "hex32":
-    print(secrets.token_hex(32))
-elif kind == "qbt":
-    print("qbt_" + "".join(secrets.choice(alnum) for _ in range(28)))
-elif kind == "tdarr":
-    print("tapi_" + secrets.token_hex(16))
-elif kind == "user":
-    print(secrets.choice(string.ascii_lowercase) +
-          "".join(secrets.choice(string.ascii_lowercase + string.digits) for _ in range(11)))
-else:
-    print("".join(secrets.choice(alnum) for _ in range(int(kind))))
-GEN
-  }
-  put() {
-    local key="$1" value="$2"
-    # In the environment, which /proc shows only to this account and root. As
-    # an argument, every local account could read it while python ran.
-    PUT_VALUE="${value}" python3 - .env "${key}" <<'PUT'
-import os, sys
-path, key = sys.argv[1:]
-value = os.environ["PUT_VALUE"]
-lines = open(path).read().splitlines()
-for i, line in enumerate(lines):
-    if line.startswith(key + "="):
-        lines[i] = f"{key}={value}"
-        break
-else:
-    lines.append(f"{key}={value}")
-open(path, "w").write("\n".join(lines) + "\n")
-PUT
-    # load_env exported the empty value, and the model a later step reads in
-    # this process, validate.sh's, takes its environment over .env, as
-    # Compose did.
-    export "${key}=${value}"
-    changed=1
-  }
-  # Whether an app has left state at the path, asked as root and answered in
-  # words: sudo exits 1 when it cannot authenticate, as test does for a
-  # missing path, so no answer stops the step.
-  state() {
-    local answer
-    answer="$(as_root sh -c "if $1; then echo yes; else echo no; fi" sh "$2")" || true
-    case "${answer}" in
-      yes|no) echo "${answer}" ;;
-      *) echo "sudo failed, so whether $2 holds state is unknown. Nothing was generated over it." >&2
-         return 1 ;;
-    esac
-  }
   # A file below CONFIG_ROOT, as root reads it. An app's account owns all
   # below its folder, so it could put a link or a FIFO there: the file is read
   # as ../tools/nofollow.py reads a container's.
@@ -249,7 +159,7 @@ print(key if re.fullmatch(r"qbt_[A-Za-z0-9]{28}", key) else "")')" || return 1
       put QBITTORRENT_API_KEY "${existing}"
       echo "adopted QBITTORRENT_API_KEY from ${file}"
     else
-      put QBITTORRENT_API_KEY "$(gen qbt)"
+      put QBITTORRENT_API_KEY "qbt_$(gen 28)"
       echo "generated QBITTORRENT_API_KEY"
     fi
   fi
@@ -319,7 +229,7 @@ print(key if re.fullmatch(r"qbt_[A-Za-z0-9]{28}", key) else "")')" || return 1
   [[ -n "${JANITORR_JELLYFIN_USER:-}" ]] || { put JANITORR_JELLYFIN_USER janitorr; echo "set JANITORR_JELLYFIN_USER to janitorr"; }
   [[ -n "${JANITORR_JELLYFIN_PASSWORD:-}" ]] || { put JANITORR_JELLYFIN_PASSWORD "$(gen 32)"; echo "generated JANITORR_JELLYFIN_PASSWORD"; }
   # Seeded into Tdarr's configuration once. A later one is simply a new key.
-  [[ -n "${TDARR_API_KEY:-}" ]] || { put TDARR_API_KEY "$(gen tdarr)"; echo "generated TDARR_API_KEY"; }
+  [[ -n "${TDARR_API_KEY:-}" ]] || { put TDARR_API_KEY "tapi_$(gen hex)"; echo "generated TDARR_API_KEY"; }
   # Tdarr's admin password, seeded as the server first starts, and given by
   # the firstrun step to an admin whose password is still the key.
   [[ -n "${TDARR_ADMIN_PASSWORD:-}" ]] || { put TDARR_ADMIN_PASSWORD "$(gen 24)"; echo "generated TDARR_ADMIN_PASSWORD"; }
@@ -373,7 +283,13 @@ print(m.group(1) if m else "")' "${app}")" || return 1
   # Soulseek makes an account at its first login, with whatever password
   # that login gives, and slskd sends it to Soulseek's server unencrypted,
   # so it is one used nowhere else. A new pair is simply a new account.
-  [[ -n "${SLSKD_SOULSEEK_USERNAME:-}" ]] || { put SLSKD_SOULSEEK_USERNAME "$(gen user)"; echo "generated SLSKD_SOULSEEK_USERNAME"; }
+  # A letter, then eleven letters and digits, all in lower case.
+  [[ -n "${SLSKD_SOULSEEK_USERNAME:-}" ]] || {
+    put SLSKD_SOULSEEK_USERNAME "$(python3 -I -c 'import secrets, string
+print(secrets.choice(string.ascii_lowercase) +
+      "".join(secrets.choice(string.ascii_lowercase + string.digits) for _ in range(11)))')"
+    echo "generated SLSKD_SOULSEEK_USERNAME"
+  }
   [[ -n "${SLSKD_SOULSEEK_PASSWORD:-}" ]] || { put SLSKD_SOULSEEK_PASSWORD "$(gen 24)"; echo "generated SLSKD_SOULSEEK_PASSWORD"; }
   # Seerr and Bazarr make their keys as they first start, and the firstrun
   # step adopts each from its settings: one made here would be neither's.
@@ -425,12 +341,7 @@ step_validate() { FIRSTRUN_AHEAD=1 ./scripts/validate.sh --install; }
 step_storage() { as_root ./scripts/storage.sh; }
 step_gpu() { as_root ./scripts/gpu.sh; }
 step_host() { as_root ./scripts/host-prep.sh; }
-step_firewall() {
-  if [[ "${mode}" == reload ]] && as_root ./scripts/firewall.sh --check; then
-    return 0
-  fi
-  as_root ./scripts/firewall.sh
-}
+step_firewall() { unless_in_force ./scripts/firewall.sh; }
 # The same at a reload: a file that exists is only compared, and one an app
 # has not written yet is seeded, since the stack step then starts the app.
 # A profile turned on since the last run, usenet's SABnzbd among them, needs
