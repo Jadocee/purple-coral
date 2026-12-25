@@ -624,7 +624,8 @@ from age_recipient import reason as age_reason
 recipient = env.get("BACKUP_AGE_RECIPIENT", "")
 if not recipient:
     fail("BACKUP_AGE_RECIPIENT is empty, and it is required: each archive holds the household's finances and .env,"
-         " sign-in secrets and all: age-keygen -o ~/.age/personal.key, keep the key off this VM, and put its public half here")
+         " sign-in secrets and all. The gateway's make age-key asks for it or makes its key pair, and its"
+         " make vm-env VM=personal piped into make env-import here brings it")
 elif age_reason(recipient):
     fail("BACKUP_AGE_RECIPIENT " + age_reason(recipient))
 remote = env.get("BACKUP_OFFBOX_REMOTE", "")

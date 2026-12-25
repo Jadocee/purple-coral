@@ -1222,8 +1222,8 @@ would otherwise show only on the day the archive is needed. One script serves
 the four hosts that push, since their markers share a format. It streams, so
 it needs no room. Twice a month shows a bad copy within about a fortnight.
 
-It cannot show that a copy decrypts. The private key is never on a host, so
-that drill stays the operator's
+It cannot show that a copy decrypts. No host keeps the private key, so that
+drill stays the operator's
 ([operator-checklist.md](operator-checklist.md)).
 
 **Do not:**
@@ -1265,7 +1265,8 @@ ML-KEM-768 joined to X25519, `age1pq1` and 1952 more characters. Each
 recipient, a plugin's, a private key and a mistyped one by its checksum. The
 `packages` step builds age at v1.4.0 from its module's source
 (`tools/host-packages.txt`, `tools/go/Containerfile`), and on the Pi
-age-keygen with it.
+age-keygen with it, for [the key pair its setup
+makes](#the-pis-setup-settles-the-backups-key-pair-2026-12-25).
 
 **Why.**
 
@@ -1297,6 +1298,62 @@ age-keygen with it.
 - Merge a move of age's pin before `tests/sandbox.sh build` has built it. A
   release whose `go.mod` asks for a newer Go than trixie-backports carries
   fails there first.
+
+### The Pi's setup settles the backups' key pair (2026-12-25)
+
+While the Pi's `.env` holds no `BACKUP_AGE_RECIPIENT` the backups take, the
+gateway setup's `agekey` step asks for one on a terminal, or makes the key
+pair with age-keygen and shows its private half once
+(`gateway/scripts/age-key.sh`, `make age-key`). `make vm-env` carries the
+public half to every VM that backs up, so one pair serves them all.
+`make proxmox-vm` asks again, before its other questions, when the personal VM
+is to be made and neither the Pi nor that VM has one, and leaves that VM out
+without it.
+
+**Why.**
+
+- The personal VM alone requires the recipient, for what its `.env` opens.
+  The Pi, where its value comes from, shipped it empty as optional, never
+  asked for it and passed `make validate` in silence, so an install from the
+  Pi stopped at that VM's validate step, long after its questions.
+- The step comes before every step that reads the value, and apart from the
+  `env` step, which an existing `.env` skips, so a second `make setup` asks
+  too.
+- It blocks nothing. Enter, or a run off a terminal, leaves `.env` as it was
+  and says what that costs.
+- The operator answers everything else on the Pi. Asking for a public half
+  alone would send them off to find an age-keygen new enough, as Debian's
+  makes an X25519 pair, which every `validate.sh` refuses. This one comes from
+  age's own source, pin and build, so it adds nothing to trust, and it holds
+  no secret.
+- The script writes the private half nowhere but the terminal. It comes from
+  age-keygen through a pipe, shows once on the alternate screen, which the
+  scrollback leaves out, and is overwritten there. The public half goes in
+  `.env` only once the operator has given the private half back, so nothing is
+  ever encrypted to a key nobody stored.
+
+Two things it cannot rule out. While the key shows, a Pi short of memory may
+swap the script's out to its disk. A session that is recorded or shared keeps
+what it shows, which the script says before it shows the key.
+
+**Weighed and set aside:**
+
+- age-keygen run in a container and removed with it. Podman writes a
+  container's output to its log unless told not to, and the run needs root.
+- age-keygen built only when a pair is asked for. The build takes minutes in
+  the middle of a question, and what it left would be outside the list each
+  smoke test holds.
+- A pair for each host. No host holds a private half either way, so more pairs
+  would protect nothing, and each is one more to store and to lose.
+- The personal VM's requirement made a note, as on the other VMs. Its archives
+  would then lack the keys that open Ghostfolio's and Inbox Zero's data.
+
+**Do not:**
+
+- Put the private half in a file, an argument, the environment or a log.
+- Write the recipient to `.env` before the private half has been given back.
+- Replace a recipient that is set without asking. What is encrypted to it
+  opens with its own private key alone.
 
 ### Every timer keeps `TZ`'s time (2026-11-28)
 

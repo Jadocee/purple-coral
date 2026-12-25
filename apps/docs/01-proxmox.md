@@ -162,12 +162,13 @@ over the dump for the nights since.
 
 **Setting up the off-box copy:**
 
-1. **A key pair, its private half off the VM.** On a machine of your own,
-   with age 1.4 or later, or 1.3 with `-pq`, `age-keygen -o apps.key`. Keep
-   `apps.key` in your password manager, and put the post-quantum public key
-   it prints, `age1pq1...`, in `BACKUP_AGE_RECIPIENT`. `make validate`
-   refuses any other kind (the estate's docs/decisions.md). The VM has `age`
-   and `rclone` once setup's packages step has run.
+1. **The key pair, its private half on no host.** The gateway's setup makes
+   it, or takes the public half of yours (its docs/01-install.md, "The
+   backups' key pair"), and `make env-import` brings that half here as
+   `BACKUP_AGE_RECIPIENT` (docs/02-install.md, section 3). `make validate`
+   refuses any but a post-quantum one, `age1pq1...` (the estate's
+   docs/decisions.md). The VM has `age` and `rclone` once setup's packages
+   step has run.
 2. **A remote, named in root's configuration**: `sudo rclone config`, as the
    push runs as root. `BACKUP_OFFBOX_REMOTE` is that name and a path,
    `b2:house-backups/apps` say. A connection string written into the value
@@ -198,16 +199,17 @@ over the dump for the nights since.
    `make backup-push` sends the newest archive now. Each run after it sends
    every archive made since the last one it sent (docs/05-operations.md).
 
-**Fetching one back**, on any machine with rclone, age and the private key:
+**Fetching one back**, on a machine of your own with rclone, age and the
+private half in `~/.age/estate.key`, as the gateway's page puts it there:
 
 ```bash
 rclone copyto b2:house-backups/apps/apps-<stamp>.tar.gz.age ./apps-<stamp>.tar.gz.age
-age -d -i apps.key -o apps-<stamp>.tar.gz apps-<stamp>.tar.gz.age
+age -d -i ~/.age/estate.key -o apps-<stamp>.tar.gz apps-<stamp>.tar.gz.age
 sudo ./scripts/restore.sh --drill ./apps-<stamp>.tar.gz     # on the VM, to prove it
 ```
 
 **Keep `.env` where a lost disk cannot take it with it:** in your password
-manager, or set `BACKUP_AGE_RECIPIENT` so that each archive carries it
+manager, or with `BACKUP_AGE_RECIPIENT` set, so that each archive carries it
 encrypted. Its two secrets can be made again at no cost, but its addresses
 and settings are yours.
 
@@ -227,7 +229,7 @@ restores it, for the nights since. Without a dump:
    private key:
 
    ```bash
-   tar -xzOf apps-<stamp>.tar.gz ./env.age | age -d -i apps.key > .env
+   tar -xzOf apps-<stamp>.tar.gz ./env.age | age -d -i ~/.age/estate.key > .env
    ```
 
    Without a recipient the archive holds only `.env`'s variable names: fill

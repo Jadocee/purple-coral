@@ -28,7 +28,8 @@ flowchart LR
 | A Raspberry Pi 4, and Raspberry Pi OS Lite (64-bit) on its disk | the gateway | [gateway/docs/01-install.md](../gateway/docs/01-install.md), Bring-up |
 | A zone on Cloudflare for `DOMAIN`, private, and another for `WG_HOST` | the certificate by DNS-01, and the one public record | [gateway/docs/01-install.md](../gateway/docs/01-install.md), Post-install, steps 5 and 6 |
 | A connection whose router holds a public IPv4 address | WireGuard from away. `make wan` on the Pi says whether it does | [gateway/docs/02-networking.md](../gateway/docs/02-networking.md#the-endpoint-from-away) |
-| Values only you choose: an alert topic, the backups' age key pair, an off-box bucket | alerts, encrypted archives and copies out of the house | [operator-checklist.md](operator-checklist.md) |
+| Values only you choose: an alert topic, an off-box bucket | alerts and copies out of the house | [operator-checklist.md](operator-checklist.md) |
+| A password manager, and paper or a USB stick kept out of the house | the private key that opens the backups, which the Pi's setup makes and shows once | [backups.md](backups.md) §6 |
 
 ## 1. The router's addresses
 
@@ -43,8 +44,10 @@ addresses.
 
 Flash it, clone the estate to `/opt/selfhost` and run `make setup` in
 `gateway/`. Its `env` step asks for `DOMAIN`, `ACME_EMAIL`,
-`CF_DNS_API_TOKEN`, `WG_HOST` and `SECURITY_CONTACT`. `make wan` runs before
-setup as well, and finds the WAN address `WG_HOST` will point at.
+`CF_DNS_API_TOKEN`, `WG_HOST` and `SECURITY_CONTACT`. Its `agekey` step makes
+the key pair every host's backups are encrypted to, or takes the public half of
+yours. `make wan` runs before setup as well, and finds the WAN address
+`WG_HOST` will point at.
 [gateway/docs/01-install.md](../gateway/docs/01-install.md), Bring-up. The
 install ends by listing what is left, the steps below among it.
 
@@ -82,8 +85,9 @@ Pi's side.
 
 One at a time, in any order. The apps VM is the smallest, and the quickest
 proof of the path from the Pi to a guest. For Renovate's, run the Pi's
-`make renovate-key` first, so its key reaches the VM with the rest. For
-each:
+`make renovate-key` first, so its key reaches the VM with the rest. The
+personal VM needs the Pi's `BACKUP_AGE_RECIPIENT`, which `make age-key` there
+sets if setup's `agekey` step was passed over. For each:
 
 1. Make it from the admin machine's checkout with `scripts/proxmox-vm.sh`
    ([gateway/docs/08-proxmox.md](../gateway/docs/08-proxmox.md) §10).

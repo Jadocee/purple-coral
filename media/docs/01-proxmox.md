@@ -518,8 +518,11 @@ snapshot, taken only when every disk can be. The library needs no dump: it
 is on the disk that outlives the SSD.
 
 **Keep `.env` where a lost SSD cannot take it with it:** in your password
-manager, or set `BACKUP_AGE_RECIPIENT` so that each archive carries it
-encrypted (docs/05-operations.md).
+manager, or with `BACKUP_AGE_RECIPIENT` set, so that each archive carries it
+encrypted (docs/05-operations.md). It is the Pi's own, the public half of
+the backups' key pair, which the gateway's setup makes or takes from you
+(its docs/01-install.md, "The backups' key pair") and `make env-import`
+brings here.
 
 **Copy the archives off the host.** The HDD is in the same machine, so the
 archives on it outlive a mistake made in an app, not the host. With

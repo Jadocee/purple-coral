@@ -15,9 +15,13 @@
 #   0. a host that can start no VM, the run stopped before any question
 #   1. the media VM offered and made, its card handed over first, then
 #      installed with Mullvad's number, its firewall, smoke and transcode
-#   2. the apps, Renovate and personal VMs named: the apps VM installed, the
-#      Renovate VM's setup failing its fresh login, the personal VM's sudo
-#      refusing the build's password and its firewall refusing the login
+#   1b. the personal VM named while .env holds no recipient for the backups:
+#      left out, alone and beside the apps VM. Ctrl-C at the question ends the
+#      run, and a recipient that is refused stops it for any VM
+#   2. the apps, Renovate and personal VMs named, the recipient given first:
+#      the apps VM installed, the Renovate VM's setup failing its fresh login,
+#      the personal VM's sudo refusing the build's password and its firewall
+#      refusing the login
 #   3. the Renovate and apps VMs named again, made before, their steps taken
 #      again, a printer altered in the Renovate VM to widen its firewall
 #   3b. the apps VM's build left unfinished: kept when named and declined,
@@ -31,9 +35,10 @@
 #      storage hdd's disk holding ext4: wiped once wipe is typed, then the
 #      bridge and the pool made in one run of the host's script
 #   7. storage hdd not made, so the apps VM waits for it
-#   8. the apps VM's first boot reaching nothing, so the personal VM's build
-#      after it is not tried, then the personal VM's, the apps VM made before
-#      it going on
+#   8. the apps VM's first boot reaching nothing, first with the personal VM
+#      left out for want of a recipient, its build that did not finish kept,
+#      then with that VM's build after it not tried, then the personal VM's,
+#      the apps VM made before it going on
 #   9. vmbr0 still not VLAN-aware after the host's run, so no VM is made
 #   10. the personal VM made, its restart not back, its passwords kept
 #   11. the Renovate VM made before, its .env holding no token
@@ -440,6 +445,8 @@ open(dst, "w", encoding="utf-8").write(text)
 PY
 chown op "${PC}/gateway/.env"
 chmod 0600 "${PC}/gateway/.env"
+AGE="$(sed -n 's/^BACKUP_AGE_RECIPIENT=//p' /tree/tests/fixtures/personal.env)"
+[[ "${AGE}" == age1pq1* ]] || { echo "tests/fixtures/personal.env holds no post-quantum recipient"; exit 2; }
 
 # op's ssh as make proxmox-host leaves it: the host held to its post-quantum
 # key, and each address reaching its sshd on 127.0.0.1.
@@ -625,9 +632,58 @@ Each VM's passwords, as its build showed them. Keep them in the password manager
   the media VM, VM 108: op's, for sudo: op-sudo-pw
     root's, for its Console alone: root-media-pw"
 
+# --- 1b. no recipient for the backups --------------------------------------------------
+section "1b. the personal VM named while .env holds no BACKUP_AGE_RECIPIENT"
+before="$(sha256sum <"${PC}/gateway/.env")"
+builds="$(log builds)"
+pi_run "VM=personal" <<'STEPS'
+Which\? \[0\] $
+
+STEPS
+expect "asked before anything else, and Enter leaves the personal VM out" bash -c '[[ "$1" == 0 && "$2" == *"$3"* &&
+  "$2" == *"No VM is left to make, so nothing was done."* && "$2" != *"account on the VMs"* ]]' _ "${rc}" "${out}" \
+  "The personal VM is left out, as its validate step requires BACKUP_AGE_RECIPIENT: make age-key, then make proxmox-vm VM=personal."
+pi_run "VM=personal apps" <<'STEPS'
+Which\? \[0\] $
+
+account on the VMs \[op\]: $
+
+The apps VM's address \[192\.0\.2\.21\]: $
+
+SearXNG's contact for Wikimedia, mailto:<address> or an https:// address: $
+mailto:ops@home.fixture.test
+The Omada devices' addresses, comma-separated: $
+192.0.2.4,192.0.2.5
+Go ahead\?.*\[Y/n\] $
+n
+STEPS
+expect "... the VM named with it going on without it" bash -c '[[ "$1" == 0 && "$2" == *"The apps VM at 192.0.2.21"* &&
+  "$2" != *"The personal VM at 192.0.2.23"* ]]' _ "${rc}" "${out}"
+pi_run "VM=personal apps" <<STEPS
+Which\? \[0\] $
+$(printf '\003')
+STEPS
+expect "Ctrl-C at that question ends the run, not the personal VM's part in it" bash -c '[[ "$1" != 0 &&
+  "$2" != *"is left out"* && "$2" != *"account on the VMs"* ]]' _ "${rc}" "${out}"
+expect "... .env as it was" test "$(sha256sum <"${PC}/gateway/.env")" = "${before}"
+sed -i 's/^BACKUP_AGE_RECIPIENT=.*/BACKUP_AGE_RECIPIENT=age1ej70ugnd64m254rfzmexnlz52epe4smf2n65fn0h6j2ltg05f49qfk9g0d/' "${PC}/gateway/.env"
+pi_run "VM=apps" <<'STEPS'
+Which\? \[0\] $
+
+STEPS
+expect "an X25519 one, which every VM would take and refuse, stops the run for any VM once it is left" bash -c '[[ "$1" == 2 &&
+  "$2" == *"is an X25519 recipient"* && "$2" == *"$3"* && "$2" != *"account on the VMs"* ]]' _ "${rc}" "${out}" \
+  "make validate refuses that BACKUP_AGE_RECIPIENT here and on each VM, so nothing was done."
+sed -i 's/^BACKUP_AGE_RECIPIENT=.*/BACKUP_AGE_RECIPIENT=/' "${PC}/gateway/.env"
+expect "... and nothing made in any of the three" test "$(log builds)" = "${builds}"
+
 # --- 2. three VMs named -------------------------------------------------------------
-section "2. make proxmox-vm VM='apps renovate personal', two failing"
-pi_run "VM=apps renovate personal" <<'STEPS'
+section "2. make proxmox-vm VM='apps renovate personal', the recipient given, two failing"
+pi_run "VM=apps renovate personal" <<STEPS
+Which\? \[0\] $
+2
+Paste it here, where it does not show, or press Enter to leave \.env as it is: $
+${AGE}
 account on the VMs \[op\]: $
 
 The apps VM's address \[192\.0\.2\.21\]: $
@@ -665,6 +721,9 @@ expect "... each address in the Pi's .env" bash -c 'grep -qx VM_APPS_HOST=192.0.
   grep -qx VM_PERSONAL_HOST=192.0.2.23 "$1"' _ "${PC}/gateway/.env"
 expect "... the Renovate VM's host key, and the Pi's key for it made" bash -c 'grep -qxF "RENOVATE_HOST_KEY=$2" "$1" &&
   grep -q "^RENOVATE_STATUS_KEY=." "$1"' _ "${PC}/gateway/.env" "${PQ}"
+expect "... the recipient given first, in the Pi's .env" line_is "${PC}/gateway/.env" BACKUP_AGE_RECIPIENT "${AGE}"
+expect "... and in each VM's that backs up" bash -c 'grep -qx "BACKUP_AGE_RECIPIENT=$1" /vm/apps/apps/.env &&
+  grep -qx "BACKUP_AGE_RECIPIENT=$1" /vm/personal/personal/.env' _ "${AGE}"
 expect "... the Dozzle agents as they were" line_is "${PC}/gateway/.env" DOZZLE_REMOTE_AGENTS "192.0.2.22:7007|media"
 expect "... the Pi reloaded once more" times "$(log pi)" "setup --reload" 2
 expect "the apps VM's .env holds the operator's values" bash -c 'grep -qx "SEARXNG_CONTACT_URL=mailto:ops@home.fixture.test" "$1" &&
@@ -951,7 +1010,7 @@ rc=$?
 out="$(tr -d '\r' </tmp/transcript)"
 expect "on a terminal, a host that takes no key of the account's is left alone" bash -c '[[ "$1" == 0 &&
   "$2" == *"skipped: root@192.0.2.98 takes no key of this account'"'"'s yet."* ]]' _ "${rc}" "${out}"
-sed -i 's/^PROXMOX_HOST=.*/PROXMOX_HOST=192.0.2.9/' /tmp/real/gateway/.env
+sed -i -e 's/^PROXMOX_HOST=.*/PROXMOX_HOST=192.0.2.9/' -e 's/^BACKUP_AGE_RECIPIENT=.*/BACKUP_AGE_RECIPIENT=/' /tmp/real/gateway/.env
 cat >/tmp/steps <<'STEPS'
 The personal VM is on the host, as VM 110, and its install did not finish\. Take its steps again\? \[Y/n\] $
 y
@@ -977,6 +1036,7 @@ expect "... and one that does runs the installer, the real survey finding each V
   "$2" == *"The apps VM is on the host, as VM 109, and installed"* ]]' _ "${rc}" "${out}"
 expect "... an install that did not finish offered again, its steps taken again once taken up" bash -c '[[
   "$1" == *"The personal VM at 192.0.2.23, VM 110 on the host already: its steps taken again."* && "$1" == *"Nothing was done."* ]]' _ "${out}"
+expect "... the personal VM's own BACKUP_AGE_RECIPIENT enough where the Pi has none" lacks "${out}" "Which? [0]"
 expect "... a VM whose guest agent is silent named, and left alone" has "${out}" \
   "The Renovate VM is on the host, as VM 111, and its guest agent did not answer, so whether it was installed is not known: make proxmox-vm VM=renovate takes its steps again."
 # The monitors step, which asks the host which VMs are not installed yet: the
@@ -1107,7 +1167,30 @@ touch /var/lib/fakeqm/hdd
 section "8. the apps VM's first boot reaching nothing, the personal VM's build not tried"
 printf 'cicustom: user=local:snippets/estate-personal-user.yaml\n' >>/etc/pve/qemu-server/110.conf
 echo 3 >/var/lib/fakeqm/fails-apps
+sed -i 's/^BACKUP_AGE_RECIPIENT=.*/BACKUP_AGE_RECIPIENT=/' "${PC}/gateway/.env"
 pi_run "VM=apps personal" <<'STEPS'
+The personal VM is on the host as VM 110, a build that did not finish\. Remove it and make the personal VM afresh\? \[Y/n\] $
+y
+Which\? \[0\] $
+
+account on the VMs \[op\]: $
+
+The apps VM's address \[192\.0\.2\.21\]: $
+
+SearXNG's contact for Wikimedia, mailto:<address> or an https:// address: $
+mailto:ops@home.fixture.test
+The Omada devices' addresses, comma-separated: $
+192.0.2.4,192.0.2.5
+Go ahead\?.*\[Y/n\] $
+y
+STEPS
+expect "left out for want of a recipient, the personal VM keeps its build that did not finish" bash -c '[[
+  "$1" == *"The personal VM is left out"* && "$1" == *"The apps VM stopped at its build"* && "$1" != *"The personal VM stopped"* ]] &&
+  test -f /etc/pve/qemu-server/110.conf && ! grep -qx -- "--remove 110" "$2"' _ "${out}" "${L}/removed"
+sed -i "s/^BACKUP_AGE_RECIPIENT=.*/BACKUP_AGE_RECIPIENT=${AGE}/" "${PC}/gateway/.env"
+pi_run "VM=apps personal" <<'STEPS'
+The apps VM is on the host as VM 109, a build that did not finish\. Remove it and make the apps VM afresh\? \[Y/n\] $
+y
 The personal VM is on the host as VM 110, a build that did not finish\. Remove it and make the personal VM afresh\? \[Y/n\] $
 y
 account on the VMs \[op\]: $

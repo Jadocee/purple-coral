@@ -13,14 +13,16 @@
 # With no VM named, it offers each the host and .env do not both hold. It
 # surveys the host first, proxmox-vm.sh --survey, and stops there if the host
 # can start no VM or has no vmbr0. Then it asks at once all it needs, so the
-# long work runs unattended: the account, each VM's address, the media VM's
-# card and library disk, storage hdd's disk where the host has none, the
-# values only the operator has and this Pi's own sudo password where sudo asks
-# for one. Those values are Mullvad's account number for the media VM,
-# SearXNG's contact for the apps VM and the token for the Renovate VM. Each
-# disk offered shows what it holds, and one that holds what its use refuses is
-# taken only once the operator types wipe. A VM whose build did not finish is
-# offered afresh, removed first. Then:
+# long work runs unattended: the recipient the backups are encrypted to, where
+# the personal VM needs one and .env holds none (scripts/age-key.sh), the
+# account, each VM's address, the media VM's card and library disk, storage
+# hdd's disk where the host has none, the values only the operator has and
+# this Pi's own sudo password where sudo asks for one. Those values are
+# Mullvad's account number for the media VM, SearXNG's contact for the apps VM
+# and the token for the Renovate VM. Each disk offered shows what it holds,
+# and one that holds what its use refuses is taken only once the operator
+# types wipe. A VM whose build did not finish is offered afresh, removed
+# first. Then:
 #
 #  1. a VM whose build did not finish is removed, each disk chosen for wiping
 #     wiped, vmbr0 made VLAN-aware where it is not, storage hdd made on the
@@ -337,6 +339,29 @@ if (( ! ${#chosen[@]} )); then
   done
 fi
 (( ${#chosen[@]} )) || { echo "No VM chosen, so nothing was done."; exit 0; }
+
+# --- what the backups are encrypted to --------------------------------------------
+# Each VM takes this Pi's BACKUP_AGE_RECIPIENT, and its validate step refuses
+# one of another kind. The personal VM's refuses to go on without one, so none
+# is made without it. One made before may hold its own.
+personal_lacks() {
+  [[ " ${chosen[*]} " == *" personal "* ]] || return 1
+  [[ -z "${on_host[personal]:-}" ]] ||
+    ! agent_run "${on_host[personal]}" grep -q '^BACKUP_AGE_RECIPIENT=age1pq1' "${CHECKOUT}/personal/.env"
+}
+if ! ./scripts/age-key.sh --check >/dev/null &&
+  { [[ -n "$(env_value BACKUP_AGE_RECIPIENT)" ]] || personal_lacks; }; then
+  # It takes Ctrl-C itself and exits, which bash alone would go on from.
+  ./scripts/age-key.sh || { rc=$?; (( rc < 128 )) || exit "${rc}"; }
+  if ! ./scripts/age-key.sh --check >/dev/null; then
+    [[ -z "$(env_value BACKUP_AGE_RECIPIENT)" ]] ||
+      die "make validate refuses that BACKUP_AGE_RECIPIENT here and on each VM, so nothing was done."
+    echo "The personal VM is left out, as its validate step requires BACKUP_AGE_RECIPIENT: make age-key, then make proxmox-vm VM=personal."
+    mapfile -t chosen < <(printf '%s\n' "${chosen[@]}" | grep -vx personal)
+    mapfile -t remove < <(printf '%s\n' "${remove[@]}" | grep -vxE 'personal|')
+    (( ${#chosen[@]} )) || { echo "No VM is left to make, so nothing was done."; exit 0; }
+  fi
+fi
 
 # --- the questions, all of them before anything changes --------------------------
 me="$(id -un)"

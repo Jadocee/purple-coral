@@ -4,11 +4,12 @@
 # and tests/sandbox.sh build do. A key from that age-keygen is post-quantum,
 # an archive encrypted to its recipient opens again, and
 # tools/age_recipient.py takes the recipient and refuses every other kind.
-# Last, tools/host-packages.sh --check, in a Debian 13 container, reports age
-# on a VM and age-keygen on the Pi missing, at another version and at their
-# pin. Each case states what it expects, and the run exits 1 if any does not
-# hold. Run it when age's pin, tools/go/Containerfile or the recipient check
-# changes (the estate's AGENTS.md, section 6).
+# tools/host-packages.sh --check, in a Debian 13 container, reports age on a
+# VM and age-keygen on the Pi missing, at another version and at their pin.
+# Last, tests/age-key.sh runs the Pi's make age-key on the two commands built.
+# Each case states what it expects, and the run exits 1 if any does not hold.
+# Run it when age's pin, tools/go/Containerfile or the recipient check changes
+# (the estate's AGENTS.md, section 6).
 #
 #   tests/age.sh             needs Podman, and Debian's archive and Go's
 #                            module proxy
@@ -158,6 +159,10 @@ expect "the Pi without age-keygen: FAIL, naming make packages" \
   has "${out}" "FAIL  age-keygen is not in /usr/local/bin, and tools/host-packages.txt pins it at ${ver}: make packages builds it from ${mod}"
 out="$(check gateway -v "${work}/bin/age:/usr/local/bin/age:ro" -v "${work}/bin/age-keygen:/usr/local/bin/age-keygen:ro")"
 expect "... and with it: OK, at age's own pin" has "${out}" "OK    age-keygen at its pin, ${ver}, built from ${mod}"
+
+section "5. make age-key, on the two commands built"
+out=""
+expect "tests/age-key.sh passes" "${ROOT}/tests/age-key.sh" "${work}/bin"
 
 printf '\n%d passed, %d failed\n' "${passed}" "${failed}"
 (( failed == 0 ))

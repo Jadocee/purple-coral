@@ -59,7 +59,7 @@ if [[ -z "${BACKUP_AGE_RECIPIENT:-}" ]]; then
   echo "BACKUP_OFFBOX_REMOTE is set but BACKUP_AGE_RECIPIENT is not." >&2
   echo "A backup is entirely credentials: the wildcard private key, the" >&2
   echo "WireGuard peer keys, the LAPI credentials and AdGuard's admin hash." >&2
-  echo "Refusing to push it in the clear. Set BACKUP_AGE_RECIPIENT." >&2
+  echo "Refusing to push it in the clear. make age-key sets BACKUP_AGE_RECIPIENT." >&2
   exit 1
 fi
 

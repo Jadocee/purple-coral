@@ -123,13 +123,13 @@ host.
 the portfolio and the address book, and `.env` inside it holds the single
 sign-on seed and secrets and the keys that open Ghostfolio's and Inbox
 Zero's data, so `.env` goes in only encrypted to it, and `make validate`
-fails while it is empty. Make the key away from this VM and keep its private
-half there, with age 1.4 or later, or 1.3 with `-pq`, as `make validate`
-takes a post-quantum recipient alone (the estate's docs/decisions.md):
-
-```bash
-age-keygen -o ~/.age/personal.key     # on your own machine, printing the public key, age1pq1...
-```
+fails while it is empty. It is the Pi's own. The `agekey` step of the
+gateway's setup asks for it, or makes the key pair and shows its private
+half once (the gateway's docs/01-install.md, "The backups' key pair"), and
+`make env-import` brings it here (docs/02-install.md, section 3). No host
+keeps the private half, which section 4 reads from `~/.age/estate.key` on a
+machine of your own. `make validate` takes a post-quantum recipient alone
+(the estate's docs/decisions.md).
 
 **The host's weekly dump takes this VM only to the host's own USB disk**,
 never to a NAS share (the gateway's docs/08-proxmox.md, section 12). A dump
@@ -177,8 +177,8 @@ leave it where it is in step 4. Otherwise it comes from off the VM:
    ```bash
    rclone lsf --files-only --include 'personal-*.tar.gz.age' b2:house-backups/personal | LC_ALL=C sort | tail -n 1
    rclone copyto b2:house-backups/personal/personal-<stamp>.tar.gz.age ./personal-<stamp>.tar.gz.age
-   age -d -i ~/.age/personal.key -o personal-<stamp>.tar.gz personal-<stamp>.tar.gz.age
-   tar -xzOf personal-<stamp>.tar.gz ./env.age | age -d -i ~/.age/personal.key > personal.env
+   age -d -i ~/.age/estate.key -o personal-<stamp>.tar.gz personal-<stamp>.tar.gz.age
+   tar -xzOf personal-<stamp>.tar.gz ./env.age | age -d -i ~/.age/estate.key > personal.env
    scp personal-<stamp>.tar.gz personal.env <you>@192.168.0.23:
    ```
 

@@ -22,7 +22,7 @@ rest of `.env` has working defaults, or is generated.
 | Each budget's name, and the accounts each of you pays shared purchases from, never a joint account | the job finds each budget by name, and splits only what is paid from a listed account | `HOUSEHOLD_<X>_BUDGET`, `HOUSEHOLD_<X>_ACCOUNTS` (docs/06-household.md, section 4) |
 | One settlement reference you both type on every transfer between you, such as `IOU SETTLE` | rule T knows a settlement by it. Each bank prints names its own way | both `HOUSEHOLD_<X>_SETTLE_MATCH` |
 | The day the ledger starts | its first run splits every whole purchase from that day on that is in a `Shared` category or tagged `#theirs`. Nothing earlier is touched | `HOUSEHOLD_SINCE` |
-| An age key pair made on your own machine, its private half kept there and in your password manager | required: `.env` goes into every archive encrypted to it, and the copy off the VM whole | `BACKUP_AGE_RECIPIENT` (docs/01-proxmox.md, section 3) |
+| The backups' age key pair, which the gateway's setup makes or takes from you, its private half in your password manager and on no host | required: `.env` goes into every archive encrypted to it, and the copy off the VM whole | `BACKUP_AGE_RECIPIENT`, the Pi's own, brought by `make env-import` (section 3, and docs/01-proxmox.md, section 3) |
 | An rclone remote whose key can write and list but not delete, or the decision to keep every archive on the host | the copy off the VM is the only one that outlives the host. `make validate` notes while there is none | `BACKUP_OFFBOX_REMOTE`, named in root's `rclone.conf` (docs/01-proxmox.md, section 3) |
 | The Pi's own ntfy, its topics both of you subscribe to | a failed backup, push, drill, smoke test or mirror is reported to its `alerts` topic, and rent's notices to its `household` topic. With one subscriber, only they hear that the ledger stopped | `ALERT_URL` and `HOUSEHOLD_ALERT_URL`, which the gateway's `make ntfy` sets there and `make env-import` brings here (section 3) |
 
@@ -168,14 +168,14 @@ $EDITOR .env
 ```
 
 Fill in `CURRENCY`, the paths and anything the Pi left as the example gives
-it: `BACKUP_AGE_RECIPIENT` (docs/01-proxmox.md, section 3) and
-`ADMIN_SSH_KEYS` among them, your public key as your `.pub` file holds it,
-ML-DSA-44 with Ed25519, Ed25519, ECDSA or RSA of 3072 bits or more, which
-the `host` step adds to your `authorized_keys` before it holds SSH to the
-estate's policy, keys alone among it (the gateway's docs/03-security.md, SSH
-on every host). `SSO_SEED` is the gateway's `PERSONAL_SSO_SEED`, which
-`make env-import` brought. Without it, the `env` step asks for it on the
-terminal, without echo. The
+it, `ADMIN_SSH_KEYS` among them, your public key as your `.pub` file holds
+it, ML-DSA-44 with Ed25519, Ed25519, ECDSA or RSA of 3072 bits or more,
+which the `host` step adds to your `authorized_keys` before it holds SSH to
+the estate's policy, keys alone among it (the gateway's docs/03-security.md,
+SSH on every host). `BACKUP_AGE_RECIPIENT` still empty means the Pi has
+none: `make age-key` there, then the pipe above again. `SSO_SEED` is the
+gateway's `PERSONAL_SSO_SEED`, which `make env-import` brought. Without it,
+the `env` step asks for it on the terminal, without echo. The
 `<APP>_SSO_CLIENT_ID` values ship filled and must stay as they are. Leave
 the other secrets empty: the `env` step generates each one, and derives each
 client's secret from `SSO_SEED`. Leave the `HOUSEHOLD_*` values empty for

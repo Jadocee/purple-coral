@@ -752,4 +752,4 @@ kept in the clear.
    export more than 90 days old.
 
 To restore it: `age -d -i <private key> router.age > router.cfg`, then load it
-on the same backup page. The private key stays off the Pi, as for `env.age`.
+on the same backup page. The private key is kept off the Pi, as for `env.age`.

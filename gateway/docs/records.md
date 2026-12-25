@@ -335,6 +335,51 @@ set.
 - Not run: the step within a whole setup, a token on a real account or a
   host pulling from GHCR.
 
+### The backups' key pair (2026-12-25)
+
+On 2026-12-25 `tests/age-key.sh` ran `make age-key` and the setup's `agekey`
+step as an account of the Pi's on tmux's terminal, in a Debian 13 container,
+with the age and age-keygen 1.4.0 `tests/age.sh` had built: 71 of 71.
+
+- Before the step was added, `tests/validate.sh` with `BACKUP_AGE_RECIPIENT`
+  emptied failed the personal VM's run, naming it, while the gateway's passed
+  with 131 checks OK and never named it.
+- Off a terminal the step said what an empty recipient costs and went on,
+  leaving `.env` as it was. So it did for an X25519 one, saying why
+  `make validate` refuses it.
+- An X25519 recipient given at the prompt was refused with the reason, as was
+  a private key, which was not shown. A post-quantum one was taken with its
+  label and two line breaks pasted in it, Enter pressed a second later.
+- A pair made: the test read the private half off the screen, as the operator
+  does, and it opened what age encrypted to the recipient then in `.env`. Once
+  off the screen it was in no file, in no process's arguments or environment and
+  nowhere in the scrollback, at 40 columns on a terminal with no alternate
+  screen as well.
+- Ctrl-C, Ctrl-\, Enter, a closed terminal and an `.env` that could not be
+  written, each with the pair made and not yet given back, left `.env` as it
+  was. Seven characters of the key, or twelve that were not its end, did not
+  pass for it.
+- Four faults planted in the script were each caught: the key's cells not
+  overwritten, the pair put through a file, the recipient written before the
+  key was given back and the terminal's modes not put back.
+
+The same day, in the sandbox's gateway box, isolated, with the same two
+commands:
+
+- `setup.sh --from env`, over an `.env` already there, asked for the recipient,
+  made a pair and went on through `validate`, which passed with no remote set.
+- strace of the script and its children, from that question to the end: two
+  system calls alone wrote the private half, or any eight characters of it,
+  age-keygen's to its pipe and the script's to the terminal. The one file
+  written was `.env`, replaced whole.
+- The box's journal, files and processes held it nowhere afterwards. The same
+  search found a line planted in each.
+- `make backup` wrote `env.age`, which the key read off the screen opened to
+  `.env`'s own bytes, by the two commands docs/01-install.md gives.
+  `schedule.sh` installed the backup's timer and none for a copy out of the
+  house.
+- Not run: any of it on the Pi, or in another terminal than tmux's.
+
 ### The whole install in an isolated box (2026-12-14)
 
 In the sandbox's gateway box, `--isolated --images`, on the machine of the
@@ -577,11 +622,12 @@ file its own package's script writes into, 34 of 34.
 - Not run: on the Pi, the standby or a VM, where a card reads far slower than
   the build machine's disk.
 
-### age built from source (2026-12-07)
+### age built from source (2026-12-25)
 
 `tests/age.sh` built age and age-keygen with `tools/go/Containerfile` at the
-pin, v1.4.0, through Debian's golang-1.27-go 1.27.4-1~bpo13+1 from
-trixie-backports, Go's module proxy and its checksum database: 17 of 17.
+pin, v1.4.0, with Debian's Go 1.27.5 from trixie-backports, through Go's module
+proxy and its checksum database: 22 of 22, `tests/age-key.sh`
+([above](#the-backups-key-pair-2026-12-25)) the last of them.
 
 - The result held the two commands and nothing else, each static.
   `age --version` said v1.4.0, as `tools/host-packages.sh` reads it.
@@ -590,10 +636,12 @@ trixie-backports, Go's module proxy and its checksum database: 17 of 17.
   stanza, `mlkem768x25519`, and opened again with the key.
 - `tools/age_recipient.py` refused an X25519 recipient, a post-quantum one with
   a character changed or its last one gone, a private key's line and a plugin's
-  recipient, each with its reason.
+  recipient, each with its reason, and any argument, as it reads its standard
+  input alone.
 - `tools/host-packages.sh media --check` in Debian 13 failed age missing and age
   at v1.3.0, naming `make packages` and the module, and passed the build in
-  `/usr/local/bin`.
+  `/usr/local/bin`. For the gateway it failed age-keygen missing too, and passed
+  both.
 - Not run: `make packages` building it on a host. The test machine reached Go's
   module proxy through a proxy of its own, whose certificate its Podman settings
   gave the build.
@@ -2003,8 +2051,9 @@ there.
 ### The LAN VMs made and installed from the Pi (2026-12-25)
 
 `tests/vm-install.sh` ran `make proxmox-vm` and the gateway setup's `vms` and
-`monitors` steps as an account of the Pi's in a Debian 13 container: 145 of 145.
-Earlier that day, before the terminal showed a line in place of sudo's prompt
+`monitors` steps as an account of the Pi's in a Debian 13 container: 155 of 155.
+Earlier that day, before it asked for the backups' recipient, 145 of 145. Before
+the terminal showed a line in place of sudo's prompt
 and each run ended with a line for each VM, 116 of 116. Before a VM made before
 was asked whether Mullvad's account or Renovate's token had changed, 107 of 107,
 and before installs that did not finish were offered again, the dashboard's
@@ -2044,7 +2093,13 @@ personal VM.
   summary of the pins run first, as no Renovate VM was installed. The run ended
   with what Uptime Kuma finds, the router's reservation with the VM's MAC and
   the passwords again.
-- The apps, Renovate and personal VMs in one run: each build took its own
+- The personal VM named while the Pi's `.env` held no `BACKUP_AGE_RECIPIENT`:
+  it was asked for before anything else, and Enter left that VM out, the apps VM
+  named with it going on. Ctrl-C at the question ended the run, and an X25519
+  recipient stopped it for any VM. None of these made anything or touched
+  `.env`. One in the personal VM's own `.env` was enough for a VM made before.
+- The apps, Renovate and personal VMs in one run, the recipient given at that
+  question and then in both VMs' `.env` that take one: each build took its own
   options, `--convert --omada` for the apps VM. The apps VM's `.env` took
   SearXNG's contact and the Omada devices, which a sentence after the Pi's
   values named. Its firewall admitted the devices to the controller's ports

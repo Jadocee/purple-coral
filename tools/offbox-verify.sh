@@ -12,9 +12,9 @@
 # An object expired by a lifecycle rule, replaced or truncated, and a key that
 # can no longer read, fail here, not on the day the archive is needed.
 #
-# It cannot prove the copy decrypts. The private key is never on a host, so
-# that drill is the operator's, on a machine that holds it, with the commands
-# each directory's backup page gives.
+# It cannot prove the copy decrypts. No host keeps the private key, so that
+# drill is the operator's, on a machine that holds it, with the commands each
+# directory's backup page gives.
 #
 # The copy is streamed through sha256sum, never written, so it needs no room
 # and leaves nothing behind.

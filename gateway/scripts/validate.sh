@@ -8912,9 +8912,11 @@ fi
 # would fail only when backup.sh encrypts .env or backup-push.sh an archive
 # (../tools/age_recipient.py).
 # ---------------------------------------------------------------------------
-if [[ -n "${BACKUP_AGE_RECIPIENT:-}" ]] &&
-   ! why="$(printf '%s\n' "${BACKUP_AGE_RECIPIENT}" | python3 -I "${STACK_TOOLS}/age_recipient.py")"; then
+if [[ -z "${BACKUP_AGE_RECIPIENT:-}" ]]; then
+  note "BACKUP_AGE_RECIPIENT is empty, so the backups leave .env out and the personal VM's install stops at its validate step: make age-key asks for it, or makes its key pair"
+elif ! why="$(printf '%s\n' "${BACKUP_AGE_RECIPIENT}" | python3 -I "${STACK_TOOLS}/age_recipient.py")"; then
   bad "BACKUP_AGE_RECIPIENT ${why}"
+  printf '      make age-key asks for another, or makes a key pair.\n'
 fi
 
 # ---------------------------------------------------------------------------

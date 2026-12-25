@@ -8021,6 +8021,11 @@ SSH (docs/08-proxmox.md §10).
   build of an hour then needs nobody watching. A VM made before keeps the key
   or token it holds unless the operator says it has changed, so a run taken
   again asks for neither secret.
+- **A value a VM would refuse is settled first.** The personal VM requires
+  `BACKUP_AGE_RECIPIENT`, so it is made only once the Pi or that VM has one,
+  and one the backups refuse stops the run before anything is made
+  (the estate's
+  [docs/decisions.md](../../docs/decisions.md#the-pis-setup-settles-the-backups-key-pair-2026-12-25)).
 - **An answer is given only when it is true.** sudo is answered on a prompt
   the run makes up for the purpose, with a new nonce for each command, so no
   other question gets the password. Text that quotes the prompt gets none

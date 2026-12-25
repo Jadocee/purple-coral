@@ -199,7 +199,7 @@ backup have started (Timers, below):
 
 ```bash
 # .env
-BACKUP_AGE_RECIPIENT=age1pq1...                  # the public half (docs/01-proxmox.md, section 3)
+BACKUP_AGE_RECIPIENT=age1pq1...                  # already there, the Pi's (docs/01-proxmox.md, section 3)
 BACKUP_OFFBOX_REMOTE=b2:house-backups/personal   # a remote named in root's rclone.conf, and a path
 ```
 

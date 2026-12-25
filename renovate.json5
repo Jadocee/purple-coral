@@ -211,7 +211,7 @@
       matchDatasources: ["go"],
       matchPackageNames: ["filippo.io/age"],
       labels: ["pins", "read-the-notes"],
-      prBodyNotes: ["Every host's backups are encrypted with it: read this release's notes for its recipients and its format before merging. tools/go/Containerfile builds it with Debian's Go from trixie-backports, so a release whose go.mod asks for a newer Go than that package fails the build until the Containerfile names it. Each host builds the pin at its next make reload, and tests/sandbox.sh build proves it first."],
+      prBodyNotes: ["Every host's backups are encrypted with it: read this release's notes for its recipients and its format before merging. tools/go/Containerfile builds it with Debian's Go from trixie-backports, so a release whose go.mod asks for a newer Go than that package fails the build until the Containerfile names it. Each host builds the pin at its next make reload, and tests/sandbox.sh build proves it first. The Pi's age-keygen moves with it, and make age-key reads what that prints, so run tests/age.sh too."],
     },
     {
       description: "A major release is asked for on the dashboard before it is proposed.",

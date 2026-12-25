@@ -27,8 +27,8 @@ copies it to `BACKUP_OFFBOX_REMOTE` (docs/01-install.md). On the 1st and the
 15th, `gateway-offbox-verify.timer` reads the newest copy back, every byte,
 against the size and SHA-256 the push recorded. Two things stay open:
 
-- Nothing on the Pi can prove the copy decrypts, as the private key is never
-  there. That drill is the operator's, on a machine that holds the key
+- Nothing on the Pi can prove the copy decrypts, as no host keeps the private
+  key. That drill is the operator's, on a machine that holds the key
   (../docs/operator-checklist.md).
 - A copy fetched onto a new Pi does not prove where it came from. Encryption by
   age to a public recipient says nothing about who encrypted, and the record of

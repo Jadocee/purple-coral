@@ -21,8 +21,8 @@
 #
 # A reload is the same order with the install-only steps left out: it never
 # makes .env, though the sso and ntfy steps fill the keys it lacks. It skips
-# the registry's question, the preflight, the accounts' new passwords, the
-# Proxmox host's own setup, the VMs and the blocklists,
+# the questions of the registry and agekey steps, the preflight, the accounts'
+# new passwords, the Proxmox host's own setup, the VMs and the blocklists,
 # though not the robot vacuum's AdGuard rules, which follow .env, and runs the
 # firewall step only when what it would install differs from what is loaded.
 # Changing a value after the install is otherwise the same as installing it.
@@ -48,6 +48,7 @@ STEPS=(
   "sso|no|Each VM's seed, and every OpenID client's secret derived from it, where .env holds none (../tools/sso-secret.py)"
   "ntfy|no|The Pi's ntfy: its two passwords where .env holds none, and ALERT_URL and HOUSEHOLD_ALERT_URL pointed at it where each is empty (scripts/ntfy-setup.sh)"
   "registry|no|GHCR_USER and GHCR_TOKEN, which every host pulls the estate's images with, asked on a terminal and checked with GitHub, or kept unless the token has changed. The packages are public, so Enter pulls them without one (../tools/images.sh)"
+  "agekey|no|BACKUP_AGE_RECIPIENT, which every host's backups are encrypted to, asked on a terminal while .env holds none, or its key pair made and the private half shown once (scripts/age-key.sh)"
   "preflight|no|Check the tools, a 64-bit host, and that .env is private and describes this LAN"
   "validate|no|Check .env and what it makes, printing only what fails (scripts/validate.sh --install)"
   "host|yes|Networks, volumes, sysctls, Podman's settings and socket, the OS baseline (scripts/host-prep.sh)"
@@ -717,6 +718,21 @@ WHY
   done
 }
 
+# Before the validate step, which refuses a recipient of another kind, and
+# before the VMs, each of which takes this Pi's.
+step_agekey() {
+  local why
+  if [[ ${DRY_RUN} -eq 1 ]]; then
+    echo "    would ask for BACKUP_AGE_RECIPIENT on a terminal, or offer to make its key pair, unless .env holds one"
+    return 0
+  fi
+  if ! on_terminal && ! why="$(./scripts/age-key.sh --check)"; then
+    skip "not on a terminal. ${why}"
+    return 0
+  fi
+  ./scripts/age-key.sh
+}
+
 step_preflight() {
   local missing=0 tool
   env_private || return 1
@@ -1375,14 +1391,14 @@ for entry in "${STEPS[@]}"; do
   [[ -n "${FROM}" && "${name}" == "${FROM}" ]] && started=1
   [[ ${started} -eq 1 ]] || continue
   [[ -z "${ONLY}" || "${ONLY}" == "${name}" ]] || continue
-  [[ ${RELOAD} -eq 1 && " env registry preflight accounts proxmox vms " == *" ${name} "* ]] && continue
+  [[ ${RELOAD} -eq 1 && " env registry agekey preflight accounts proxmox vms " == *" ${name} "* ]] && continue
   SELECTED+=("${entry}")
 done
 
 if [[ ${RELOAD} -eq 1 ]]; then
-  echo "Applying .env to the running install. The env, registry, preflight, accounts,"
-  echo "proxmox and vms steps belong to an install and are left out, and the filters step"
-  echo "writes the topics and the rules alone, leaving the blocklists as they are."
+  echo "Applying .env to the running install. The env, registry, agekey, preflight,"
+  echo "accounts, proxmox and vms steps belong to an install and are left out, and the"
+  echo "filters step writes the topics and the rules alone, not the blocklists."
 fi
 status=0
 
@@ -1449,6 +1465,8 @@ Reload complete. What .env also names, and no script here can change:
               HOUSEHOLD_ALERT_URL: each VM's make vm-env and env-import,
               then its make reload, and make proxmox-host for the Proxmox
               host. NTFY_READER_PASSWORD: each phone's sign-in
+  Backups     BACKUP_AGE_RECIPIENT, which make age-key sets: each VM's
+              make vm-env and env-import, then its make reload
   Email       EMAIL_FORWARD_TO: the link Cloudflare mails it, opened before
               any alias forwards there, then make email MOVE=1 for the
               aliases made before it

@@ -603,7 +603,7 @@ else
   if [[ -n "${BACKUP_OFFBOX_REMOTE:-}" ]]; then
     OFFBOX="off-box copy NOT installed            BACKUP_OFFBOX_REMOTE is set but BACKUP_AGE_RECIPIENT is not"
   else
-    OFFBOX="off-box copy not configured           set BACKUP_OFFBOX_REMOTE and BACKUP_AGE_RECIPIENT (docs/01-install.md)"
+    OFFBOX="off-box copy not configured           set BACKUP_OFFBOX_REMOTE, with BACKUP_AGE_RECIPIENT (docs/01-install.md)"
   fi
 fi
 

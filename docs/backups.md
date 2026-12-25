@@ -204,7 +204,7 @@ the host's key ID as `account` and its key as `key`. Leave everything else
 at its default. Then in the host's `.env`:
 
 ```bash
-BACKUP_AGE_RECIPIENT=age1pq1...                  # this host's public key (§6)
+BACKUP_AGE_RECIPIENT=age1pq1...                  # the Pi's, on every host (§6)
 BACKUP_OFFBOX_REMOTE=b2:house-backups/gateway    # the remote, the bucket and this host's prefix
 ```
 
@@ -300,7 +300,7 @@ hosts, and the copies of record are the weekly dumps. Two USB disks in rotation
 make those a copy elsewhere: one plugged into the Proxmox host as `vmbackup`,
 the other at work or with family, swapped monthly. Encrypt both with LUKS, since
 a dump holds its VM's secrets in the clear: unlocked on the host by a key file
-kept there, with a passphrase in a second slot, kept as §6 keeps the age keys,
+kept there, with a passphrase in a second slot, kept as §6 keeps the age key,
 for the day the host is gone too. The copy elsewhere is then up to a month old,
 and the Pi has none at all: its certificates are issued again, but its WireGuard
 peers and its Authentik database, with every account and passkey, are not. A
@@ -317,7 +317,7 @@ bucket for the Pi alone is the smallest step that closes that.
 | Restoring a dump | quarterly, by the operator | a VM's dump boots, under a scratch ID, cut off from the LAN (gateway/docs/08-proxmox.md §12) |
 
 The drill and the read-back each fail their unit, which alerts. Neither can
-show that a copy decrypts, since no host holds a private key. That is the
+show that a copy decrypts, since no host holds the private key. That is the
 quarterly decryption's job, and the one check that proves the copy out of
 the house is a backup.
 
@@ -327,12 +327,14 @@ The copies out of the house are worth only what opens them. If every way in
 is in the house, the fire that takes the hosts takes the keys, and the
 bucket holds archives nobody can read. Keep the keys to the same rule:
 
-- **Each host's age private key**, made on your own machine and never on a
-  host (the gateway's docs/01-install.md, "Backup and restore"): in the
-  password manager, and on paper or a USB stick kept elsewhere. Each is a
-  single line of text. A host's public key alone goes in its
-  `BACKUP_AGE_RECIPIENT`, and `make validate` refuses any but a
-  post-quantum one.
+- **The age private key**, which no host keeps: in the password manager, and
+  on paper or a USB stick kept elsewhere. It is a single line of text. The
+  Pi's setup makes the pair in its `agekey` step and shows this half once, or
+  takes the public half of a pair you made ([the backups' key
+  pair](../gateway/docs/01-install.md#the-backups-key-pair)). That public half
+  is every host's `BACKUP_AGE_RECIPIENT`, so this one key opens them all, and
+  `make validate` refuses any but a post-quantum one. Keep an older key for as
+  long as the bucket or a host holds anything encrypted to it.
 - **The B2 account**: its password and a way past its second factor that
   survives the loss of one phone.
 - **Each host's `.env`**: in the password manager, or carried in each

@@ -345,6 +345,7 @@ matches the resolved address.
 │   ├── authentik-password.sh  akadmin's password, new and shown once, and a dead value in .env. --check: whether the bootstrap password still opens it
 │   ├── recovery-mail.sh      password recovery's mail: the members' addresses for make email, the relay's login for make smoke, make test-mail
 │   ├── wg-easy-totp.sh       TOTP on for wg-easy's admin, from a QR code, with a new password shown once
+│   ├── age-key.sh            make age-key and setup's agekey step: BACKUP_AGE_RECIPIENT asked for, or its key pair made and the private half shown once
 │   ├── personal-profile.sh   Nametag or openNutrition on this side: its profile in PERSONAL_PROFILES, then a reload
 │   ├── uptime-kuma.sh        Uptime Kuma compared with its declared monitors, and converged on them. --look: what it finds on the VMs now
 │   ├── lib.sh                shared .env parsing and rendering helpers

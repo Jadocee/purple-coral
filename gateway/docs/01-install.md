@@ -32,6 +32,7 @@ root, and every later command as you could not read it.
 | `packages` | yes | `../tools/host-packages.sh`: Podman, netavark, aardvark-dns, crun, conmon and catatonit from Debian's archive, at or above their floors in `../tools/host-packages.txt`. It adds CrowdSec's distribution-neutral source for the bouncer step, under the key in `../tools/apt-keys/`, and installs Debian's other packages at or above their floors, PyYAML, dig, arping, logrotate, qrencode and rclone among them. keepalived joins them while `DNS_VIP` is set. It builds age and age-keygen from their source at their pin, a few minutes the first time and at each move of the pin. First because the env step asks Podman for an earlier install's volumes. Again at each `make reload`, so a floor raised in the repository reaches the Pi at its next reload. Refuses a release other than Debian 13 (trixie) before it writes anything, and takes away the backports source and pin an earlier run wrote for that release. It also refuses a package past its pin, and a host with Docker's engine. It installs Raspberry Pi's archive keyring at 2025.1+rpt1 where an older one binds the archive's key by SHA-1, which apt refuses, and waits for another apt that holds the lock, as the daily update does just after a boot. Then it refuses packages that dpkg left unpacked or half configured, as a stopped upgrade leaves them |
 | `env` | no | creates `.env` at mode 600, reads the LAN and the zone from this host and, on a terminal, asks for the values only you know. It generates the thirteen secrets, `WG_ADMIN_PASSWORD`, `AUTHENTIK_BOOTSTRAP_PASSWORD` and `UPTIME_KUMA_PASSWORD` among them, and the pair Dozzle and its agents authenticate each other with, by `scripts/dozzle-pair.sh`. It refuses while an earlier install's volumes still hold the old ones ([Reinstalling](#reinstalling)), and while Podman cannot be asked whether they do, which it asks through sudo |
 | `registry` | no | on a terminal, asks for `GHCR_USER` and `GHCR_TOKEN`, which every host pulls the estate's images with ([registry.md](../../docs/registry.md)). The packages are public, so Enter leaves both empty and each host pulls them without one. A token must be classic, `ghp_` and the rest, as GHCR takes no fine-grained one, and GitHub's API must say it is `GHCR_USER`'s with `read:packages` alone, since each VM's `.env` holds a copy. Once both are set, it asks only whether the token has changed, no by default. GitHub out of reach leaves `.env` as it was. `make reload` leaves it out |
+| `agekey` | no | on a terminal, asks for `BACKUP_AGE_RECIPIENT`, the public half of the key pair every host's backups are encrypted to, or makes the pair and shows its private half once ([The backups' key pair](#the-backups-key-pair)). It asks nothing while `.env` holds one `make validate` takes. Each VM takes this Pi's, and the personal VM's install stops at its validate step without one. Enter leaves `.env` as it was. `make reload` leaves it out |
 | `preflight` | no | checks for podman, python3 and PyYAML, which the packages step installed, then warns if nft or logrotate is missing. It checks that `.env` is mode 600, narrowing it if not. It also checks that Podman runs 64-bit and that `.env`'s `LAN_SUBNET` and `ROUTER_IP` are this host's own network and route |
 | `validate` | no | the pre-flight checks below, as `validate.sh --install` ([Validation](#validation)) |
 | `host` | yes | networks, volumes, sysctls, Podman's settings and its API socket, the journal's cap, Wi-Fi and Bluetooth off from the next boot, then the OS baseline, `../tools/host-baseline.sh`: unattended-upgrades for Debian's security suite and point updates and the Raspberry Pi archive, a reboot they need at `HOST_REBOOT_TIME` or none, sudo-rs as sudo once it reads the policy cleanly (`../tools/sudo-rs.sh`), su for the group `sudo` alone, the kernel's settings in `../tools/kernel-hardening.conf` ([03-security.md](03-security.md#the-kernel-on-every-host)), and SSH, installed if it is not and held to the estate's policy ([03-security.md](03-security.md#ssh-on-every-host)), keys alone among it, once an account that can sudo holds a key, which on a terminal it asks for. Without one, password logins stay on and `make smoke` fails |
@@ -50,7 +51,7 @@ root, and every later command as you could not read it.
 | `email` | no | with `EMAIL_ALIAS_DOMAIN` set, keeps Cloudflare Email Routing to `.env`: routing on with subaddressing, `EMAIL_FORWARD_TO` a destination, the catch-all as `EMAIL_CATCH_ALL` says and an alias for each of the gateway's own addresses at the domain (`../tools/email-aliases.py`, and [Email aliases](#email-aliases)). With `EMAIL_SEND_FROM` set as well, Email Sending on for the domain with no copy kept, and each active member's address a destination, read from Authentik and never printed ([Password recovery by email](#password-recovery-by-email)). A refused token, or a problem it reports, fails the step. Cloudflare out of reach leaves everything as it was, for the next `make reload` |
 | `accounts` | yes | on a terminal, offers `make wg-easy-totp` while a password Dozzle and Vector can read opens wg-easy's `admin`, and `make authentik-password` while `AUTHENTIK_BOOTSTRAP_PASSWORD`, in `.env` or in the worker's environment, opens `akadmin` ([Post-install](#post-install) steps 3 and 4). Each shows its new password once. Off a terminal it names the command alone, and `make smoke` fails until each has run. `make reload` leaves it out |
 | `proxmox` | no | with `PROXMOX_HOST` set, on a terminal, offers the Proxmox host its own setup. `ssh-copy-id` puts this account's key on root there where the host does not take it already, an Ed25519 key made first where the account has none, then it runs what `make proxmox-host` runs ([08-proxmox.md](08-proxmox.md) §6). After the Pi's own steps, so a host out of reach holds up nothing of the Pi's. `make reload` leaves it out |
-| `vms` | no | with root on the Proxmox host taking this account's key, on a terminal, offers each LAN VM the host and `.env` do not both hold, and afresh each whose build did not finish, then makes and installs those taken, as `make proxmox-vm` does ([08-proxmox.md](08-proxmox.md) §10). A host that can start no VM, or has no `vmbr0`, stops it before any question. A disk offered that holds anything is wiped only once `wipe` is typed. It asks first for what only you know, Mullvad's account number, SearXNG's contact, the Omada devices and Renovate's token among it. For a VM made before whose `.env` holds Mullvad's key or Renovate's token, it asks only whether the account or the token has changed, no by default, and a new Mullvad account gets a new key by the media VM's `mullvad.sh --replace`. It ends with how many of each VM's monitors are up, then a line for each VM taken that says what is next for it. Last, after the host's own step. `make reload` leaves it out |
+| `vms` | no | with root on the Proxmox host taking this account's key, on a terminal, offers each LAN VM the host and `.env` do not both hold, and afresh each whose build did not finish, then makes and installs those taken, as `make proxmox-vm` does ([08-proxmox.md](08-proxmox.md) §10). A host that can start no VM, or has no `vmbr0`, stops it before any question. A disk offered that holds anything is wiped only once `wipe` is typed. It asks first for what only you know, Mullvad's account number, SearXNG's contact, the Omada devices and Renovate's token among it. With the personal VM chosen and no `BACKUP_AGE_RECIPIENT` here or in that VM's `.env`, it asks for one as the `agekey` step does, and leaves that VM out without it. For a VM made before whose `.env` holds Mullvad's key or Renovate's token, it asks only whether the account or the token has changed, no by default, and a new Mullvad account gets a new key by the media VM's `mullvad.sh --replace`. It ends with how many of each VM's monitors are up, then a line for each VM taken that says what is next for it. Last, after the host's own step. `make reload` leaves it out |
 
 The `env` step reads the LAN from this host's default route: `LAN_IF`,
 `LAN_SUBNET`, `PI_LAN_IP` as the address the Pi has now, `ROUTER_IP` and
@@ -333,9 +334,10 @@ make reload
 ```
 
 `make reload` is `setup.sh --reload`: the install's own steps, in the
-install's own order, without the four that belong only to an install. It
-writes `.env` in its `sso` step alone, and only what `.env` lacks, and skips the
-preflight and the blocklists. Each step changes only what differs:
+install's own order, without those that belong only to an install, `env`,
+`registry`, `agekey`, `preflight`, `accounts`, `proxmox` and `vms`. Its `sso`,
+`ntfy` and `heartbeat` steps write to `.env` what it lacks, and its `filters`
+step leaves the blocklists as they are. Each step changes only what differs:
 
 | Step | In a reload |
 |---|---|
@@ -1101,22 +1103,10 @@ its integrity, its tables, a closed setup wizard and a real server key.
 
 **`.env` is not archived in plaintext.** It holds the Cloudflare token, the
 Postgres password and the Authentik secret key, and a backup directory is a
-weaker place to keep those than the gateway. Set `BACKUP_AGE_RECIPIENT` to a
-post-quantum public key, and it is included encrypted by the `age` the
-`packages` step builds. Otherwise only the list of variable names is recorded
-and the script says so.
-
-```bash
-age-keygen -o ~/.age/gateway.key      # keep the private key OFF the Pi
-# BACKUP_AGE_RECIPIENT=age1pq1...     # the public half goes in .env
-(umask 077; age -d -i ~/.age/gateway.key -o .env env.age)   # when restoring
-```
-
-Make the key, and open an archive, on a machine of your own with age 1.4 or
-later, whose `age-keygen` makes a post-quantum key by default, or 1.3 with
-`age-keygen -pq`. `make validate` refuses an X25519 recipient, `age1` and 58
-more, as an older `age-keygen` prints
-([../../docs/decisions.md](../../docs/decisions.md#backups-encrypted-to-post-quantum-age-alone-2026-12-07)).
+weaker place to keep those than the gateway. With `BACKUP_AGE_RECIPIENT` set,
+it is included as `env.age`, encrypted by the `age` the `packages` step builds.
+Otherwise only the list of variable names is recorded and the script says so.
+[The backups' key pair](#the-backups-key-pair) sets it, and opens `env.age`.
 
 The drill is the part that matters. It verifies the checksums, checks every
 volume archive is readable, then replays the Authentik dump into a throwaway
@@ -1211,6 +1201,57 @@ refused as changed on the standby, and its first push is
 Losing `gw_authentik_db` without a dump means rebuilding every provider,
 application and flow by hand. That is the single artefact the drill exists for.
 
+### The backups' key pair
+
+`BACKUP_AGE_RECIPIENT` is the public half of an age key pair. Each VM takes this
+Pi's, so one pair serves every host. The private half opens the `.env` in every
+backup, the router's export and each copy out of the house, so no host keeps
+it.
+
+While `.env` holds none, or one `make validate` refuses, setup's `agekey` step
+settles it on a terminal, and `make age-key` does the same at any time. It
+offers three answers:
+
+- **A pair made here**, by the `age-keygen` the `packages` step builds beside
+  `age`. The private half is shown once, on a screen of its own that the
+  terminal's scrollback leaves out. Store it, then press Enter, which
+  overwrites it and takes it off the screen. Then give it back from where you
+  stored it, the whole key or its last 8 characters, neither of which shows.
+  Only then does the public half go in `.env`.
+- **The public half of a pair you have**, `age1pq1` and 1952 more, which
+  `age-keygen` prints after `public key:`. Make it on a machine of your own
+  with age 1.4 or later, whose `age-keygen` makes a post-quantum pair by
+  default, or 1.3 with `age-keygen -pq`.
+- **Enter**, which leaves `.env` as it was. The backups then leave it out,
+  nothing is copied off the device and the personal VM's install stops at its
+  validate step.
+
+**Keep the private half in two places, neither of them a host:** your password
+manager, and paper or a USB stick kept outside the house. Nobody can make it
+again, so losing it shuts every archive encrypted to it for good. Keep an older
+one for as long as you keep anything encrypted to it.
+
+On the Pi the private half is in the script's memory alone, which it reaches
+through a pipe: no file, argument, environment or log holds it. A run stopped
+before the key is given back, by Enter, by Ctrl-C or by a closed terminal,
+leaves `.env` as it was, and the pair is gone. The script cannot tell whether a
+session is recorded or shared, which would keep what it shows, so run it in one
+that is neither.
+
+`make validate` refuses an X25519 recipient, `age1` and 58 more, as an older
+`age-keygen` prints ([../../docs/decisions.md](../../docs/decisions.md#backups-encrypted-to-post-quantum-age-alone-2026-12-07)).
+`make age-key` says why, and replaces it only with what you give it or make
+there. A VM installed already takes a new one from `make vm-env` here, piped
+into its `make env-import`, then its `make reload` (its `docs/02-install.md`).
+
+To open anything, give age the private half in a file, on a machine of your own
+with age 1.3 or later:
+
+```bash
+(umask 077; mkdir -p ~/.age; cat >~/.age/estate.key)        # paste the key, then Enter and Ctrl-D
+(umask 077; age -d -i ~/.age/estate.key -o .env env.age)    # a backup's .env
+```
+
 ### A cold spare, and the time a lost Pi costs
 
 The standby takes DNS when the Pi stops. Nothing takes the rest. Traefik,
@@ -1268,7 +1309,7 @@ each host:
 
 ```bash
 # .env
-BACKUP_AGE_RECIPIENT=age1pq1...                  # the public half, see above
+BACKUP_AGE_RECIPIENT=age1pq1...                  # already there, by make age-key
 BACKUP_OFFBOX_REMOTE=b2:house-backups/gateway    # a remote named in root's rclone.conf, and a path
 ```
 
@@ -1287,7 +1328,7 @@ truncated shows then, not on the day it is needed, and so does a key that can no
 longer read. It streams the copy through `sha256sum` and writes nothing
 (`tools/offbox-verify.sh`, which each VM's timer runs too). It runs twice a
 month, not once, so a copy that has gone bad shows within about a fortnight. It
-cannot show that the copy decrypts, since the private key is never on the Pi.
+cannot show that the copy decrypts, since no host keeps the private key.
 
 **The key must not be able to delete.** `copyto` stops the push deleting
 anything, but root on a compromised Pi reads the same `rclone.conf`, so what
@@ -1468,8 +1509,8 @@ Four things about it are deliberate:
 - **Encrypted, always.** A backup is entirely credentials: the wildcard's
   private key, every WireGuard peer key, the CrowdSec LAPI credentials and
   AdGuard's admin password hash. `backup-push.sh` refuses to run without
-  `BACKUP_AGE_RECIPIENT`, and `make validate` fails if you set one variable and
-  not the other, because that combination silently installs no timer at all.
+  `BACKUP_AGE_RECIPIENT`, and `make validate` fails a remote set without it,
+  because that combination silently installs no timer at all.
 - **`copyto`, never `sync`.** A sync makes the far side mirror this host, so a
   wrong Pi would erase the one copy meant to survive it. Nothing here ever
   deletes remotely. Retention off-box belongs to the provider's lifecycle
@@ -1484,8 +1525,10 @@ retention prune removes that record with its own generation rather than leaving
 state behind. Getting one back:
 
 ```bash
+# on a machine of your own, which holds the private half
 rclone copyto b2:house-backups/gateway/20260101-030000.tar.age ./20260101-030000.tar.age
-age -d -i ~/.age/gateway.key 20260101-030000.tar.age | tar xf -
+age -d -i ~/.age/estate.key 20260101-030000.tar.age | tar xf -
+# on the Pi, with that directory copied there
 sudo ./scripts/restore.sh --drill --from ./20260101-030000
 ```
 
