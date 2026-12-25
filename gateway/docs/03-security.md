@@ -1748,17 +1748,18 @@ cannot be told to reopen its log, and it loses whatever is written between the
 copy and the truncation. Traefik appends, so a truncated file stays dense. It is
 that window, not a sparse file, that rules it out.
 
-Vector reads the renamed file to its end before letting go, so it keeps every
-line. CrowdSec does not. Its tailer (`nxadm/tail`, with `ReOpen`) closes the
-file at the rename and waits for the new `access.log`. So its log scenarios
-never see what Traefik writes between logrotate's rename and the postrotate's
-`USR1`, the time of two podman calls, once a day. AppSec is unaffected, since it
-sees each request from the bouncer rather than from the log. The loss is
-accepted: having CrowdSec also read `access.log.1` would make it read a whole
-day again at the next rotation. The same happens, more widely, at every start of
-the agent, which opens the access log at its end (docs/decisions.md, CrowdSec
-reads the access log from its end at every start). Requests logged while
-`gw-crowdsec` is stopped, recreated or restarting are never analysed.
+Vector looks for a new file once a minute and reads the renamed one to its end
+until it does. So it keeps every line, unless a look falls between logrotate's
+rename and the postrotate's `USR1`, two podman calls later. CrowdSec does not.
+Its tailer (`nxadm/tail`, with `ReOpen`) closes the file at the rename and waits
+for the new `access.log`. So its log scenarios never see what Traefik writes
+between the two, once a day. AppSec is unaffected, since it sees each request
+from the bouncer rather than from the log. The loss is accepted: having CrowdSec
+also read `access.log.1` would make it read a whole day again at the next
+rotation. The same happens, more widely, at every start of the agent, which
+opens the access log at its end (docs/decisions.md, CrowdSec reads the access
+log from its end at every start). Requests logged while `gw-crowdsec` is
+stopped, recreated or restarting are never analysed.
 
 The same script installs the archive prune timer (`LOG_RETENTION_DAYS`) and the
 weekly restore drill. Raising the retention means re-running it, because the

@@ -3821,6 +3821,16 @@ while no Vector ran were not archived, the limit `docker_logs` has.
 - On 2026-10-22, without `container_once`, a container's last line reached the
   archive once for each of Vector's repeated asks: 85 times at 0.59.0, 128 at
   0.60.0 and 69 in the run that proved the fix. With it, once.
+- On 2026-12-25, 0.64.0 under Podman 4.9.3, on `vector.yaml` without the
+  containers' source, with a line a second for a minute. It wrote its place 58
+  times and 692,224 bytes at the default `glob_minimum_cooldown_ms`, and once
+  and 57,344 bytes at 60000. Each archived the 60 lines once.
+- The same day, with lines still going to the renamed log for three seconds
+  after each rename: at the default, three rotations cost 35 of 86 lines, and
+  at 60000 one rotation cost none of 36. Killed after 41 lines in 40 seconds, it
+  had ten bytes of that stream on the disk, and none of its lines. Stopped and
+  started again at 60000, it archived each of 19 lines once. Killed instead,
+  within a minute of its first line, it archived each and 11 of them twice.
 
 ### Squid (2026-12-25)
 

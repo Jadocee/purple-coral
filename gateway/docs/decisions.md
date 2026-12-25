@@ -6279,6 +6279,30 @@ checkpoints while the log grows (docs/records.md, under Vector).
 "stability" brings back silent, intermittent loss of the access log, the one
 stream the archive exists to keep (Vector, not Loki or a full log stack).
 
+### Vector looks for a new access log once a minute (2026-12-25)
+
+Vector's `glob_minimum_cooldown_ms` is 60000, so once a minute it looks for a
+new access log and writes its place in the one it reads. The archive keeps the
+default `idle_timeout_secs`, 30.
+
+**Why.** At the default, a second, it wrote its place for each second a line
+came: a new file, synced to the card and renamed over the last
+(`checkpoint_writer` in `lib/file-source/src/file_server.rs`, and
+`checkpointer.rs`, at v0.64.0). A line a second for a minute cost 58 of them and
+692,224 bytes, and costs one and 57,344 now (docs/records.md, under Vector). A
+stop writes the place as well, so only a crash or a power cut has lines archived
+twice, at most a minute of them.
+
+A look also ends the file logrotate renamed: Vector lets go of it at its end,
+while Traefik goes on writing there until the `USR1`. At a look a second a
+rotation often had one between the two, and what Traefik wrote after it reached
+no archive.
+
+**What a naive change would break.** A longer `idle_timeout_secs` would spare a
+sync for each quiet stream. It would also keep open any stream that writes more
+often than that. An open stream's last lines are in memory alone, and a power
+cut loses them: of 41 written in 40 seconds, ten bytes were on the disk.
+
 ### Vector drops a container's line it has already passed (2026-10-22)
 
 Vector's `container_once`, a `dedupe` on the container, stream, stamp and text
@@ -6315,9 +6339,9 @@ between the copy and the truncation (logrotate(8)).
 **What a naive change would break.** Switching to `copytruncate` to drop the
 host dependency copies the day's log on the Pi's storage at every rotation, and
 loses what is written in its window. Dropping the postrotate leaves CrowdSec
-reading an empty file. CrowdSec, unlike Vector, misses what Traefik writes
-between the rename and the `USR1`, since its tail reopens by path at the rename
-and never drains the old file, so keep the postrotate short.
+reading an empty file. CrowdSec misses what Traefik writes between the rename
+and the `USR1`, since its tail reopens by path at the rename and never drains
+the old file, so keep the postrotate short.
 
 ### Failures are reported by `OnFailure=` on the units (2026-10-03)
 
