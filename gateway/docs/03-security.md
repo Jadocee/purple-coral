@@ -1217,7 +1217,8 @@ is the account's number, which never changes, not its login, which its holder
 can change and another account can then take. A returning member's provider
 sign-in runs `household-source-authentication`: the same second factor as every
 sign-in, then the session. Opened directly, without a provider's sign-in behind
-it, that flow refuses. Authentik checks Google's and GitHub's answers by
+it, that flow refuses. `make smoke` names any stage or policy of it that differs
+from `sources.yaml`. Authentik checks Google's and GitHub's answers by
 exchanging their code for the person's profile, with GitHub's code bound by PKCE
 to the sign-in that asked for it. It checks Apple's by the signature on its
 identity token, against the keys it fetched from Apple when it saved the source.

@@ -544,6 +544,27 @@ def client(e, by_id, app, bound):
         "bindings": bound}
 
 
+# What a file binds to a flow: the bindings themselves, its stages in order,
+# and the policies on the flow or one of its stages, which decide whether it
+# runs. An invitation stage a policy skips is skipped for everyone, and so is
+# the second factor. A negated one by a leading !, as LIVE_PY reads it back. A
+# binding the file removes is no stage of the flow.
+def flow_parts(entries, flow, by_id):
+    bound = [e for e in entries if e["model"] == "authentik_flows.flowstagebinding" and e["state"] != "absent"
+             and e["identifiers"]["target"] == ("ref", flow["id"])]
+    named = lambda e: "%d %s" % (e["identifiers"]["order"], label(e["identifiers"]["stage"], by_id))
+    keys = {e["id"]: named(e) for e in bound if e["id"]}
+    keys[flow["id"]] = "flow"
+    gates = {}
+    for e in entries:
+        target = e["identifiers"].get("target")
+        if e["model"] == "authentik_policies.policybinding" and isinstance(target, tuple) and target[1] in keys:
+            gates.setdefault(keys[target[1]], []).append(
+                ("!" if e["attrs"].get("negate") else "") + policy(e["identifiers"].get("policy"), by_id))
+    return (bound, [named(e) for e in sorted(bound, key=lambda e: e["identifiers"]["order"])],
+            {k: sorted(v) for k, v in gates.items()})
+
+
 def declared():
     access = load("access.yaml")
     by_id = {e["id"]: e for e in access if e["id"]}
@@ -619,21 +640,7 @@ def declared():
     first = lambda model: next(e for e in enrol if e["model"] == model)
     flow, invitation = first("authentik_flows.flow"), first("authentik_stages_invitation.invitationstage")
     write = first("authentik_stages_user_write.userwritestage")
-    # A binding the file removes is no stage of the flow.
-    bound = [e for e in enrol if e["model"] == "authentik_flows.flowstagebinding" and e["state"] != "absent"]
-    stages = sorted((e["identifiers"]["order"], label(e["identifiers"]["stage"], by_id)) for e in bound)
-    # Policies on the flow or one of its stages, which decide whether it runs:
-    # an invitation stage a policy skips is skipped for everyone. A negated
-    # one by a leading !, as LIVE_PY reads it back.
-    stage_ids = {e["id"]: "%d %s" % (e["identifiers"]["order"], label(e["identifiers"]["stage"], by_id))
-                 for e in bound if e["id"]}
-    stage_ids[flow["id"]] = "flow"
-    gates = {}
-    for e in enrol:
-        target = e["identifiers"].get("target")
-        if e["model"] == "authentik_policies.policybinding" and isinstance(target, tuple) and target[1] in stage_ids:
-            gates.setdefault(stage_ids[target[1]], []).append(
-                ("!" if e["attrs"].get("negate") else "") + policy(e["identifiers"].get("policy"), by_id))
+    bound, stages, gates = flow_parts(enrol, flow, by_id)
     # The write's binding, and when its policies are judged: as the stage is
     # reached, after the invitation is taken, and never at the plan, before
     # any is. Authentik's defaults when a blueprint names neither
@@ -669,7 +676,7 @@ def declared():
         "invitation_stage": invitation["identifiers"]["name"],
         "write_stage": write["identifiers"]["name"],
         "login_stage": first("authentik_stages_user_login.userloginstage")["identifiers"]["name"],
-        "stages": ["%d %s" % s for s in stages],
+        "stages": stages,
         "without_invitation": invitation["attrs"].get("continue_flow_without_invitation", False),
         "group": label(write["attrs"].get("create_users_group"), by_id),
         "invitable": invitable,
@@ -683,7 +690,7 @@ def declared():
         "validation_policies": {e["identifiers"]["name"]: sorted(policy(p, by_id)
                                                                  for p in e["attrs"].get("validation_policies") or [])
                                 for e in enrol if e["model"] == "authentik_stages_prompt.promptstage"},
-        "gates": {k: sorted(v) for k, v in gates.items()}}
+        "gates": gates}
 
     # Each sign-in provider: on while its entry's conditions hold with this
     # .env, and then as the entry resolves, its credentials by hash.
@@ -705,6 +712,12 @@ def declared():
             "mappings": sorted("%s sha256:%s" % (src_ids[m[1]]["identifiers"]["name"],
                                                  sha256(src_ids[m[1]]["attrs"].get("expression")))
                                for m in attrs.get("user_property_mappings") or [])} if entry else {"on": False}
+    # The flow all three sign a member in by, declared whether or not one is on.
+    flow = next(e for e in src if e["model"] == "authentik_flows.flow")
+    _, stages, gates = flow_parts(src, flow, src_ids)
+    state["source_sign_in"] = {
+        "slug": flow["identifiers"]["slug"], "designation": flow["attrs"].get("designation"),
+        "authentication": flow["attrs"].get("authentication"), "stages": stages, "gates": gates}
 
     require = load("require-mfa.yaml")
     mfa = next(e for e in require
@@ -1145,6 +1158,17 @@ def compare(want, have, check=False):
         if slug != "github" and not hs["keys"]:
             out.append(("sources.yaml", "Authentik holds no signing keys of %s's, so it can check no answer of "
                                         "theirs: an apply fetches them" % names[slug]))
+    # The flow they all sign a member in by, its second factor before its
+    # session, compared with every provider off as well: one switched on later
+    # signs in by whatever stands there.
+    ws, hs = want["source_sign_in"], have.get("source_sign_in")
+    if not hs:
+        out.append(("sources.yaml", "there is no %s flow, by which a member signs in with a provider" % ws["slug"]))
+    else:
+        for key in ("designation", "authentication", "stages"):
+            if hs[key] != ws[key]:
+                out.append(("sources.yaml", "%s's %s is %s, not %s" % (ws["slug"], key, hs[key], ws[key])))
+        gate_drift(ws["slug"], ws["gates"], hs["gates"], out, "sources.yaml")
     buttons = sorted(slug for slug, ws in want["sources"].items() if ws["on"])
     if have.get("source_buttons", []) != buttons:
         offered = lambda slugs: (", ".join(names.get(s, s) for s in slugs[:-1]) + " and " + names.get(slugs[-1], slugs[-1])
@@ -1621,6 +1645,12 @@ for source in OAuthSource.objects.filter(slug__in=["apple", "github", "google"])
         "mappings": sorted("%s sha256:%s" % (m.name, sha256(m.expression))
                            for m in source.user_property_mappings.all().select_subclasses()),
         "keys": len((source.oidc_jwks or {}).get("keys") or [])}
+flow = Flow.objects.filter(slug="household-source-authentication").first()
+state["source_sign_in"] = {
+    "designation": flow.designation, "authentication": flow.authentication,
+    "stages": ["%d %s" % (b.order, b.stage.name) for b in
+               FlowStageBinding.objects.filter(target=flow).order_by("order").select_related("stage")],
+    "gates": gates(flow)} if flow else None
 page = IdentificationStage.objects.filter(name="default-authentication-identification").first()
 state["source_buttons"] = sorted(s.slug for s in page.sources.all()) if page else []
 mfa = AuthenticatorValidateStage.objects.filter(name=MFA_STAGE).first()

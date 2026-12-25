@@ -3226,7 +3226,10 @@ which Apple never gives Authentik, and needs no password. The second factor is
 asked of a provider's sign-in as of any other, so a stolen Apple, Google or
 GitHub account is not enough. `make validate` refuses a provider with some
 values set and not all, which Authentik would leave off without a word, and
-holds each to its provider's form, Apple's key to P-256.
+holds each to its provider's form, Apple's key to P-256. It refuses a
+`household-source-authentication` with no second factor ahead of the session, or
+one that opens without a provider's sign-in, and `make smoke` compares that flow
+in Authentik with `sources.yaml`, whether or not a provider is on.
 
 **What a naive change would break.** Matching by e-mail address, or a provider's
 own enrolment flow, admits whoever holds a member's address at the provider, or

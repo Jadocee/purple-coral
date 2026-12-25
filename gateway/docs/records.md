@@ -2575,6 +2575,9 @@ exited 1 in 42 seconds and changed nothing.
 - **Code and scripts.** A permission check, permission checks turned on, a
   redirect stage bound to the sign-out flow and a footer link whose address was
   a script. The converge set the flag and the links back itself.
+- **The providers' sign-in.** With no provider on, the second factor's stage
+  taken from `household-source-authentication` and a policy bound to its login,
+  neither of which the check before had named.
 
 ### Each failed sign-in counted (2026-12-25)
 

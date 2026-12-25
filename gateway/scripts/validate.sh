@@ -7543,6 +7543,19 @@ if (enrol["without_invitation"] or invitation not in stages or write not in stag
 mfa = declared["mfa"]["name"]
 if mfa not in stages or enrol["login_stage"] not in stages or stages.index(mfa) > stages.index(enrol["login_stage"]):
     problems.append("the household-enrollment flow logs a new account in before %s makes it enrol a second factor" % mfa)
+# The same of a member who signs in with Apple, Google or GitHub, whose flow
+# refuses whoever opens it any other way.
+signin = declared["source_sign_in"]
+stages, login = [s.split(" ", 1)[1] for s in signin["stages"]], "default-authentication-login"
+if mfa not in stages or login not in stages or stages.index(mfa) > stages.index(login):
+    problems.append("the %s flow signs a member in with a provider before %s asks for the second factor "
+                    "(sources.yaml)" % (signin["slug"], mfa))
+for key in sorted(k for k in signin["gates"] if k != "flow"):
+    problems.append("the %s flow runs its stage %s only when a policy allows it, and one that fails skips the stage "
+                    "(sources.yaml)" % (signin["slug"], key))
+if not any(p.startswith("%s-if-sso " % signin["slug"]) for p in signin["gates"].get("flow", [])):
+    problems.append("the %s flow is not held to a provider's sign-in by its if-sso policy, so anyone may open it "
+                    "(sources.yaml)" % signin["slug"])
 
 for name in declared["bootstrap"]["applied_by"]:
     problems.append("%s may apply Authentik's bootstrap blueprint, by name or path or through Authentik's events "

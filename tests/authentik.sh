@@ -63,6 +63,7 @@ have = {
     "enrollment": enrol, "invitable": {name: False for name in enrol["invitable"]},
     "sources": {slug: dict(source, keys=1) for slug, source in want["sources"].items() if source["on"]},
     "source_buttons": sorted(slug for slug, source in want["sources"].items() if source["on"]),
+    "source_sign_in": want["source_sign_in"],
     "mfa": want["mfa"], "flows": look["flows"],
     "login": {"brand": "authentik-default", "flow": login["flow"], "css": look["css"],
               "look": {"brand": look["brand"], "attributes": look["attributes"]}, "mfa_first": True, "shipped": mfa,
@@ -109,6 +110,14 @@ expect "one read and no more" only_read
 section "2. a difference an apply would mend"
 check 's["mfa"]["not_configured_action"] = "skip"'
 differs "the second factor switched off" "the MFA stage says 'skip', not 'configure'"
+check 's["source_sign_in"]["stages"].pop(0)'
+differs "a provider's sign-in without its second factor" \
+  "household-source-authentication's stages is ['100 default-authentication-login'], not"
+check 's["source_sign_in"]["gates"] = {}'
+differs "a provider's sign-in anyone may open" \
+  "household-source-authentication lacks household-source-authentication-if-sso"
+check 's["source_sign_in"]["gates"]["10 default-authentication-mfa-validation"] = ["planted sha256:0"]'
+differs "a policy on its second factor" "runs only when planted allows it"
 check 's["settings"]["impersonation"] = True'
 differs "impersonation switched on" "Authentik lets an administrator act as any other account"
 check 's["settings"].update(reputation_lower_limit=-5, reputation_upper_limit=5)'
