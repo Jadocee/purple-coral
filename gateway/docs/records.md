@@ -296,6 +296,45 @@ and its commands stubbed.
   sleeps. Its column lines up with the other lines'.
 - Not run: the whole setup on the Pi, which the operator's next run takes.
 
+### The registry step, and pulls without a token (2026-12-25)
+
+On 2026-12-25 the setup's `registry` step ran under a pseudo-terminal, on
+Python 3.13.18, against a stand-in for GitHub's API on the loopback, which
+`SETUP_GITHUB_API` named. It answered `/user` with a login and
+`X-OAuth-Scopes` for three tokens, and 401 for any other.
+
+- Enter at the user's question left `.env` as it was, saying so.
+- A fine-grained token, `github_pat_` and the rest, was refused, naming the
+  classic token to make. A classic token with `repo` beside `read:packages`
+  was refused, as each VM's `.env` holds a copy. One with `read:packages`
+  alone was written with its user, and the step said each VM takes them from
+  `make vm-env`.
+- With both set, it asked only whether the token had changed, and Enter kept
+  both. Said changed, another account's token was refused, naming both
+  accounts, and one GitHub answered with 401 was named revoked, expired or
+  mistyped. Enter then left `.env` as it was.
+- With the stand-in stopped, `.env` was left as it was, naming
+  `make registry` to ask again. Off a terminal the step was skipped, saying
+  why, and the dry run said what it would ask.
+
+`tools/images.sh` then ran for the media VM with every profile against a
+stand-in `podman` on `PATH`, which logged each call and answered each pull as
+set.
+
+- With no token it dropped any login to `ghcr.io` and pulled each image
+  without one. A login refused was noted, then the same. With a login, it
+  logged in once, the token on standard input, and pulled.
+- Each image the stand-in refused was built, saying why. It took
+  `manifest unknown` as the registry having none for its inputs, a 403 as a
+  refusal whether a token was given or not and a name that did not resolve
+  as the registry not answering.
+- Podman 4.9.3, logged in nowhere, gave GHCR's `manifest unknown` for a tag
+  this repository never published and `invalid status code from registry
+  403 (Forbidden)` for the token to a package that does not exist, the words
+  the script matches.
+- Not run: the step within a whole setup, a token on a real account or a
+  host pulling from GHCR.
+
 ### The whole install in an isolated box (2026-12-14)
 
 In the sandbox's gateway box, `--isolated --images`, on the machine of the

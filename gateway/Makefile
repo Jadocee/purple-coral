@@ -7,7 +7,7 @@ STACK := ../tools/stack.sh .
         backup-push backup-verify check-tags cache-report schedule adguard adguard-filters vacuum-report smoke client-env \
         inventory inventory-baseline wan vm-env \
         ban unban decisions crowdsec crowdsec-enrol dmz bouncer clean invite authentik-password wg-easy-totp monitors \
-        failover handover reclaim failover-status standby-sync geo secret-files pg-upgrade renovate-key nametag nutrition wake proxmox-host proxmox-vm ntfy \
+        failover handover reclaim failover-status standby-sync geo secret-files pg-upgrade renovate-key nametag nutrition wake proxmox-host proxmox-vm ntfy registry \
         email aliases alias alias-burn test-mail
 
 help:
@@ -138,6 +138,9 @@ inventory-baseline: ## Record the current LAN membership as the baseline (FORCE=
 
 ntfy: ## The Pi's ntfy: its passwords where .env holds none, and ALERT_URL and HOUSEHOLD_ALERT_URL pointed at it where each is empty
 	@./scripts/setup.sh --only ntfy
+
+registry: ## GHCR_USER and GHCR_TOKEN asked for and checked with GitHub, or kept unless the token has changed. None is needed while the packages are public
+	@./scripts/setup.sh --only registry
 
 # The email aliases on Cloudflare Email Routing (../tools/email-aliases.py).
 # NAME and NOTE are read from the command line alone, so a NAME the login

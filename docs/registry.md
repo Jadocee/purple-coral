@@ -10,15 +10,15 @@ Sixteen images are made here, each from a Dockerfile in its directory
 - the personal VM: Wallos's, Inbox Zero's, the household job's and its Up
   fetch's
 
-CI builds each once, into this repository's packages on GHCR, private as the
-repository is. A host pulls the image built from exactly its own files, and
-builds any other itself.
+CI builds each once, into this repository's packages on GHCR, public as the
+repository is. A host pulls the image built from exactly its own files, with no
+token, and builds any other itself.
 
 Why each image is made, and what would retire it, is in
 [upstream.md](upstream.md). Why CI publishes them rather than each host
-building them, and why the registry is private, is in
+building them, and why the registry is public, is in
 [decisions.md](decisions.md): "The images made here are published, not built on
-each host" and "A private registry".
+each host" and "A public registry".
 
 ## How a host knows it has the right one
 
@@ -54,12 +54,22 @@ not checked out, they build as before.
 - **The household's domain.** Homarr's, BentoPDF's and Inbox Zero's images
   carry the household's origin. CI builds them for the repository variable
   `ESTATE_DOMAIN`, which must hold `DOMAIN` as the hosts' `.env` files have
-  it. Until it does, the hosts build those images themselves.
-- **Each host** pulls with `GHCR_USER` and `GHCR_TOKEN` in its `.env`: a
-  classic personal access token with `read:packages` and no other scope.
-  `tools/images.sh` hands it to `podman login` on standard input. Podman keeps
-  it in an auth file under `/run`, which a reboot empties, so each run logs in
-  again. With no token set, the host builds every image itself.
+  it, and only while the repository is private, as a public package would
+  publish the domain. Until both hold, the hosts build those images
+  themselves.
+- **Each host** pulls the packages with no token while they are public.
+  `GHCR_USER` and `GHCR_TOKEN` in its `.env` are for packages made private: a
+  classic personal access token with `read:packages` and no other scope, as
+  GHCR takes no fine-grained token. The gateway setup's `registry` step asks
+  for both on a terminal and holds the token, by GitHub's API, to
+  `GHCR_USER`'s account and that one scope. Once both are set, it asks only
+  whether the token has changed. `make registry` takes the step alone. Each VM takes them from the Pi's
+  `make vm-env`. `tools/images.sh` hands the token to `podman login` on
+  standard input. Podman keeps it in an auth file under `/run`, which a
+  reboot empties, so each run logs in again. With no token, or one the
+  registry refuses, it drops a login left from before and pulls each image
+  without one. Each image it builds instead is named with why: the registry
+  has none for its inputs, refused it or did not answer.
 - **The registry's name** follows the repository's, since CI publishes to
   `ghcr.io/` and the repository's name in lower case. Each `.env.example`
   leaves `IMAGE_REGISTRY` empty, which `tools/images.sh` reads as that name.
@@ -68,13 +78,13 @@ not checked out, they build as before.
 
 ## What it does not do
 
-It signs nothing. A keyless signature would publish this repository's
-identity to a public transparency log, and a key would be one more secret
-that nothing on the hosts verifies.
+It signs nothing. Nothing on the hosts would verify a signature, and the
+reference already binds an image to its inputs.
 
 What binds an image to its source is the reference: only CI on `main` writes
 to the packages, and a reference names its inputs. A token that can write
 packages could still replace an image under its reference. A branch whose own
 copy of the workflow asked for `packages: write` would get it, since a push
 runs the workflow file it carries. What guards that is who may push a change
-to a workflow, and the packages' access, which is the repository's.
+to a workflow, and who may write the packages, which the repository's access
+decides.

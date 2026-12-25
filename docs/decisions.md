@@ -51,34 +51,44 @@ digest. Each `check-tags.sh` reports a tag that now names another image as
 **Do not** drop a digest to save a step. The pin would then mean whatever the
 tag names at the next pull.
 
-### A private registry: this repository's packages on GHCR (2026-11-06)
+### A public registry: this repository's packages on GHCR (2026-12-25)
 
-CI builds the images made here from each directory's Dockerfiles. A host
-pulls the image built from exactly its own files and domain, and builds it
-otherwise ([registry.md](registry.md)).
+CI builds the images made here from each directory's Dockerfiles, into this
+repository's packages on GHCR. A host pulls the image built from exactly its
+own files and domain, and builds it otherwise ([registry.md](registry.md)).
+The packages are public, as the repository is, so a host pulls them without a
+token. They were private while the repository was.
 
 **Why.**
 
-- The images are not neutral. Homarr's and BentoPDF's carry the household's
-  domain, and the set of them says what the household runs.
-- GHCR's packages take the repository's access. CI publishes on a push to
-  `main` alone, with the workflow's own token and no stored secret. A release
-  candidate builds the same images and publishes nothing.
-- A host reads with a token that can read packages and nothing else, or has
-  no token and builds.
+- Nothing in them is private any more. The Dockerfiles, the patches and the
+  stacks that name each image are in the repository, and so is the set of
+  them.
+- No host needs a GitHub credential to deploy. A token in every host's `.env`
+  would be one more secret to leak, for nothing while the packages are
+  public. `GHCR_USER` and `GHCR_TOKEN` stay for packages made private: a
+  classic token with `read:packages` alone, as the gateway setup's `registry`
+  step holds it.
+- Homarr's, BentoPDF's and Inbox Zero's images carry the household's domain,
+  so the workflow builds them for `ESTATE_DOMAIN` only while the repository is
+  private. Otherwise the hosts build those three, and the domain is never
+  published.
+- CI publishes on a push to `main` alone, with the workflow's own token and no
+  stored secret. A release candidate builds the same images and publishes
+  nothing.
 - An image's reference is a hash of its inputs: its files, its build
   arguments and its platform. No host runs an image built from other files,
   and CI never writes a reference twice.
-- No signatures. A keyless signature would publish the repository's identity
-  to a public transparency log, and a key would be one more secret that
-  nothing here verifies.
+- No signatures. Nothing on the hosts would verify one, and the reference
+  already binds an image to its inputs.
 
 **Do not:**
 
-- Make the packages public. The domain and the inventory go with them.
+- Publish an image built for the household's domain while the packages are
+  public. Anyone could read the domain from it.
 - Pull by tag alone. A host could run an image built from other files.
-- Drop the local build. A host without the token, or with the registry down,
-  could not deploy.
+- Drop the local build. A host with the registry down, or meeting an image it
+  has not published, could not deploy.
 - Publish from every branch again. A reference is written once, so a branch
   that wrote it first, before the reviewed change merged, would be what every
   host ran.
@@ -86,9 +96,9 @@ otherwise ([registry.md](registry.md)).
 ### The images made here are published, not built on each host (2026-11-06)
 
 CI builds each image made here once, from the reviewed files, and publishes it
-to the private registry above. A host pulls the image built from exactly its
-own inputs, and builds it only when the registry has none or the host holds no
-token ([registry.md](registry.md)).
+to the registry above. A host pulls the image built from exactly its own
+inputs, and builds it only when the registry has none or refuses it
+([registry.md](registry.md)).
 
 **Why.**
 
@@ -112,9 +122,6 @@ token ([registry.md](registry.md)).
 
 - Each host building every image. Each would need every build's sources and
   time, and a broken patch would show first on whichever host built it.
-- A public registry, Docker Hub's or GHCR's public packages. The images carry
-  the household's domain, and the set of them says what it runs (the section
-  above).
 - Sending every change upstream instead. Where a change fixes upstream's bug,
   [upstream.md](upstream.md) names what would retire it. The rest are this
   estate's own rules, such as no third-party fetch and no tunnel past the
