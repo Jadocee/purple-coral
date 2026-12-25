@@ -33,6 +33,11 @@
 #      after it is not tried, then the personal VM's, the apps VM made before
 #      it going on
 #   9. vmbr0 still not VLAN-aware after the host's run, so no VM is made
+#   10. the personal VM made, its restart not back, its passwords kept
+#   11. the Renovate VM made before, its .env holding no token
+#   12. the media VM made before, holding Mullvad's key, the account changed:
+#      a new key by its mullvad.sh --replace, the new number answered
+#   13. the media VM again, the account not changed: nothing asked of it
 #
 # Each case states what it expects, and the run exits 1 if any does not
 # hold. Run it when vm-install.sh, vm-drive.py, ssh-hold.sh or the vms step
@@ -351,9 +356,13 @@ for vm in "${VMS[@]}"; do
   printf '#!/usr/bin/env bash\necho "smoke uid=$(id -u)" >>/tmp/log/vm-%s\n' "${vm}" >"/tmp/src/${vm}/scripts/smoke.sh"
 done
 printf '#!/usr/bin/env bash\necho "transcode uid=$(id -u)" >>/tmp/log/vm-media\n' >/tmp/src/media/scripts/jellyfin-transcode.sh
+# The media VM's mullvad.sh asks the number as the real one does.
+printf '#!/usr/bin/env bash\nread -r -s -p "Mullvad account number: " account; echo\necho "mullvad.sh $* mullvad=${account}" >>/tmp/log/vm-media\n' \
+  >/tmp/src/media/scripts/mullvad.sh
 # Each VM's setup stops where the real one does: sudo, then the firewall's
 # keep and the question after a fresh login, then its smoke test enabled as
-# its schedule step does. The media VM's asks Mullvad's number, the personal
+# its schedule step does. The media VM's asks Mullvad's number while .env
+# holds no key, and writes one, as its vpn step does. The personal
 # VM's sudo is sudo-rs, and the Renovate VM's first run holds its change where
 # no fresh login passes.
 setup_fake() {
@@ -374,14 +383,16 @@ echo "afresh=\${answer}" >>"\${L}"
 ln -sfn /etc/systemd/system/${vm}-smoke.timer /etc/systemd/system/timers.target.wants/${vm}-smoke.timer
 SETUP
 }
-setup_fake media sudo 'read -r -s -p "Mullvad account number: " account; echo; echo "mullvad=${account}" >>"${L}"' \
-  >/tmp/src/media/scripts/setup.sh
+setup_fake media sudo 'if ! grep -Eq "^WIREGUARD_PRIVATE_KEY=[A-Za-z0-9+/]{43}=$" .env; then
+  read -r -s -p "Mullvad account number: " account; echo; echo "mullvad=${account}" >>"${L}"
+  echo "WIREGUARD_PRIVATE_KEY=$(head -c 32 /dev/urandom | base64)" >>.env
+fi' >/tmp/src/media/scripts/setup.sh
 setup_fake apps sudo '' >/tmp/src/apps/scripts/setup.sh
 setup_fake personal "${RS}" '' >/tmp/src/personal/scripts/setup.sh
 setup_fake renovate sudo '[[ -e /tmp/log/renovate-once ]] || touch /tmp/log/renovate-once /tmp/deny-renovate' \
   >/tmp/src/renovate/scripts/setup.sh
 chmod 0755 /tmp/src/gateway/scripts/*.sh /tmp/src/*/scripts/setup.sh /tmp/src/*/scripts/smoke.sh \
-  /tmp/src/media/scripts/jellyfin-transcode.sh
+  /tmp/src/media/scripts/jellyfin-transcode.sh /tmp/src/media/scripts/mullvad.sh
 chown -R op /tmp/src /tmp/real
 G=(git -c user.name=test -c user.email=test@fixture.test)
 as_op "${G[@]}" -C /tmp/src init -q -b main
@@ -668,7 +679,7 @@ SearXNG's contact for Wikimedia, mailto:<address> or an https:// address: $
 
 The Omada devices' addresses, comma-separated \[192\.0\.2\.4, 192\.0\.2\.5\]: $
 
-the rest, or Enter to keep the VM's own: $
+The Renovate VM holds a GitHub token from an earlier run\. Has it changed\? \[y/N\] $
 
 op's password on the Renovate VM, which its build showed, or Enter to type it at each sudo: $
 op-sudo-pw
@@ -691,6 +702,7 @@ expect "... each checkout made before moved to the Pi's revision" bash -c '[[ "$
   _ "${out}" "${rev}" "$(as_op git -C /vm/apps rev-parse HEAD)" "$(as_op git -C /vm/renovate rev-parse HEAD)"
 expect "... the Renovate VM's own change to its checkout kept" grep -q wider /vm/renovate/renovate/scripts/proxmox-firewall.sh
 expect "... its token kept" line_is /vm/renovate/renovate/.env RENOVATE_TOKEN github_pat_TESTTOKEN123
+expect "... and not asked for, as it had not changed" lacks "${out}" "github_pat_ and the rest"
 expect "... setup kept, firewall written, smoke run with the password typed" bash -c '[[ "$(grep -c "^keep=keep$" <<<"$1")" == 1 &&
   "$1" == *"smoke uid=0"* ]] && test -f /etc/pve/firewall/111.fw' _ "$(log vm-renovate)"
 expect "... no passwords to show, none made" lacks "${out}" "Each VM's passwords"
@@ -1000,6 +1012,54 @@ expect "the run passes" test "${rc}" = 0
 expect "... Enter not offered to keep a token, and refused" bash -c '[[ "$1" != *"or Enter to keep the VM"* && "$1" == *"That is no GitHub token"* ]]' _ "${out}"
 expect "... the token typed written to its .env" line_is /vm/renovate/renovate/.env RENOVATE_TOKEN github_pat_NEWTOKEN456
 expect "... the VM's .env read through the guest agent" grep -qxF 'guest exec 111 --timeout 60 -- grep -Eq ^RENOVATE_TOKEN=(github_pat_|ghp_)[A-Za-z0-9_-]{8,}$ /opt/selfhost/renovate/.env' "${L}/qm"
+
+# --- 12. Mullvad's account changed --------------------------------------------------
+section "12. the media VM made before, holding Mullvad's key, the account changed"
+pi_run "VM=media" <<'STEPS'
+account on the VMs \[op\]: $
+
+The media VM's address \[192\.0\.2\.22\]: $
+
+Has the Mullvad account changed\? \[y/N\] $
+y
+The new account's number, 16 digits, kept nowhere, or Enter to keep the key it has: $
+123
+That is not 16 digits\..*number.*: $
+9876 5432 1098 7654
+op's password on the media VM, which its build showed, or Enter to type it at each sudo: $
+op-sudo-pw
+Go ahead\?.*\[Y/n\] $
+y
+STEPS
+v="$(log vm-media)"
+expect "the run passes" test "${rc}" = 0
+expect "... the number not asked for before the question" lacks "${out}" "Enter to type it when the VM asks"
+expect "... the plan names the new key" has "${out}" \
+  "The media VM at 192.0.2.22, VM 108 on the host already: its steps taken again, with a new key on the Mullvad account given."
+expect "... mullvad.sh --replace given the new number, without its spaces" has "${v}" "mullvad.sh --replace mullvad=9876543210987654"
+expect "... before its setup, which asked no number, the key held" bash -c 'r="$(grep -n "^mullvad.sh --replace" <<<"$1" | tail -n 1 | cut -d: -f1)"
+  p="$(grep -n "^prompt=" <<<"$1" | tail -n 1 | cut -d: -f1)"
+  [[ -n "${r}" && -n "${p}" && "${r}" -lt "${p}" && "$(grep -c "^mullvad=" <<<"$1")" == 1 ]]' _ "${v}"
+expect "... and the number shown nowhere" bash -c '[[ "$1" != *9876543210987654* && "$1" != *"9876 5432"* ]]' _ "${out}"
+
+# --- 13. Mullvad's account as it was ------------------------------------------------
+section "13. the media VM again, the account not changed"
+pi_run "VM=media" <<'STEPS'
+account on the VMs \[op\]: $
+
+The media VM's address \[192\.0\.2\.22\]: $
+
+Has the Mullvad account changed\? \[y/N\] $
+
+op's password on the media VM, which its build showed, or Enter to type it at each sudo: $
+op-sudo-pw
+Go ahead\? Each VM takes 20 minutes to an hour, and nothing more is asked\. \[Y/n\] $
+y
+STEPS
+v="$(log vm-media)"
+expect "the run passes" test "${rc}" = 0
+expect "... no number asked, no new key" bash -c '[[ "$1" != *"account number"* && "$1" != *"account'"'"'s number"* && "$1" != *"with a new key"* &&
+  "$(grep -c "^mullvad.sh" <<<"$2")" == 1 && "$(grep -c "^mullvad=" <<<"$2")" == 1 ]]' _ "${out}" "${v}"
 
 printf '\n%d passed, %d failed\n' "${passed}" "${failed}"
 (( failed == 0 ))

@@ -24,8 +24,11 @@
 # .env may set IMAGE_REGISTRY (ghcr.io/jadocee/purple-coral unless it does,
 # where CI publishes, ghcr.io/ and the repository's name in lower case), and
 # GHCR_USER and GHCR_TOKEN, a token that reads packages and nothing else. With
-# no token, every image is built here. The token goes to podman login on stdin,
-# never in an argument.
+# no token, or one the registry refuses, each image is pulled as anyone may
+# pull it, which GHCR allows while the packages are public (docs/registry.md),
+# and built here where the registry refuses it. A login left from an earlier
+# run goes first, so a revoked token never stands in the way. The token goes
+# to podman login on stdin, never in an argument.
 set -euo pipefail
 
 usage() { echo "usage: tools/images.sh <dir> [--list|--push|--build]" >&2; exit 2; }
@@ -167,23 +170,34 @@ fi
 user="$(env_value GHCR_USER)"
 token="$(env_value GHCR_TOKEN)"
 logged_in=0
-if [[ -n "${user}" && -n "${token}" ]]; then
-  if pm login "${registry%%/*}" -u "${user}" --password-stdin <<<"${token}" >/dev/null 2>&1; then
-    logged_in=1
-  else
-    echo "note: could not log in to ${registry%%/*} as ${user}, so every image is built here" >&2
-  fi
+if [[ -n "${user}" && -n "${token}" ]] &&
+  pm login "${registry%%/*}" -u "${user}" --password-stdin <<<"${token}" >/dev/null 2>&1; then
+  logged_in=1
+else
+  [[ -z "${user}" || -z "${token}" ]] ||
+    echo "note: could not log in to ${registry%%/*} as ${user}, so each image is pulled without a token" >&2
+  pm logout "${registry%%/*}" >/dev/null 2>&1 || true
 fi
 
+# Podman's words for the refusal: manifest unknown where the package has no
+# such tag, and a 401 or 403 for its token where the package is one this
+# login, or no login, may not read (observed).
 while IFS=$'\t' read -r name local ref context dockerfile args; do
   if pm image exists "${ref}"; then
     pm tag "${ref}" "${local}"
     echo "${name}: ${local} is ${ref}, already here"
-  elif [[ ${logged_in} -eq 1 ]] && pm pull -q "${ref}" >/dev/null 2>&1; then
+  elif why="$(pm pull -q "${ref}" 2>&1 >/dev/null)"; then
     pm tag "${ref}" "${local}"
     echo "${name}: ${local} pulled as ${ref}"
   else
-    echo "${name}: building ${local} here$([[ ${logged_in} -eq 1 ]] && echo ", the registry has none for these inputs")"
+    case "${why}" in
+      *"manifest unknown"*) why="the registry has none for these inputs" ;;
+      *" 401 "* | *" 403 "* | *denied* | *unauthorized*)
+        if (( logged_in )); then why="the registry refused ${user}'s token for it"
+        else why="the registry refused it without a token, as it does a private package and one never published"; fi ;;
+      *) why="the registry did not answer (${why##*: })" ;;
+    esac
+    echo "${name}: building ${local} here, ${why}"
     build_image "${local}" "${context}" "${dockerfile}" "${args}"
     pm tag "localhost/${local}" "${ref}"
   fi

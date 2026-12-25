@@ -1,5 +1,5 @@
 # The images each directory makes from its own Dockerfiles, built once here and
-# published to this repository's packages on GHCR, private as the repository
+# published to this repository's packages on GHCR, public as the repository
 # is, under references their inputs give (tools/images.sh). A host pulls one
 # only when it has exactly the files and the domain it was built from, and
 # builds it itself otherwise, as before. A reference is written once.
@@ -9,7 +9,7 @@
 # same images with a token that reads packages and writes none, so a release
 # that breaks a patch fails there, and no branch writes a reference first that
 # a reviewed change would then find published and every host would pull
-# (docs/decisions.md, "A private registry"). No other push or pull request
+# (docs/decisions.md, "A public registry"). No other push or pull request
 # starts a build, since Actions minutes are counted (docs/decisions.md, "CI on
 # a release candidate alone"), and a newer push to the release cancels the
 # build of the one before. A build can be started by hand on any other branch.
@@ -18,8 +18,9 @@
 #
 # Homarr's, BentoPDF's and Inbox Zero's images carry the household's own
 # origin, so they are published only once the repository variable
-# ESTATE_DOMAIN holds DOMAIN as the hosts' .env files have it. Until then the
-# hosts build those three.
+# ESTATE_DOMAIN holds DOMAIN as the hosts' .env files have it, and only while
+# the repository is private, since a public package would publish the domain.
+# Until then the hosts build those three.
 name: Images
 
 on:
@@ -85,13 +86,18 @@ jobs:
         if: matrix.dir == 'gateway'
         run: sudo podman run --privileged --rm docker.io/tonistiigi/binfmt:qemu-v10.2.3@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0 --install arm64
 
-      - name: The fixtures' .env, with the household's domain where it is set
+      # The household's domain only while the repository is private: its
+      # packages are public with it, and would publish the domain.
+      - name: The fixtures' .env, with the household's domain where it is set and the repository private
         env:
           ESTATE_DOMAIN: ${{ vars.ESTATE_DOMAIN }}
+          PRIVATE: ${{ github.event.repository.private }}
           DIR: ${{ matrix.dir }}
         run: |
           install -m 600 "tests/fixtures/${DIR}.env" "${DIR}/.env"
-          if [ -n "${ESTATE_DOMAIN}" ]; then
+          if [ -n "${ESTATE_DOMAIN}" ] && [ "${PRIVATE}" != true ]; then
+            echo "::notice::ESTATE_DOMAIN is set, but the repository is public, so the images that carry the household's domain are left to the hosts to build"
+          elif [ -n "${ESTATE_DOMAIN}" ]; then
             sed -i "s/^DOMAIN=.*/DOMAIN=${ESTATE_DOMAIN}/" "${DIR}/.env"
           fi
 
@@ -141,13 +147,18 @@ jobs:
         if: matrix.dir == 'gateway'
         run: sudo podman run --privileged --rm docker.io/tonistiigi/binfmt:qemu-v10.2.3@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0 --install arm64
 
-      - name: The fixtures' .env, with the household's domain where it is set
+      # The household's domain only while the repository is private: its
+      # packages are public with it, and would publish the domain.
+      - name: The fixtures' .env, with the household's domain where it is set and the repository private
         env:
           ESTATE_DOMAIN: ${{ vars.ESTATE_DOMAIN }}
+          PRIVATE: ${{ github.event.repository.private }}
           DIR: ${{ matrix.dir }}
         run: |
           install -m 600 "tests/fixtures/${DIR}.env" "${DIR}/.env"
-          if [ -n "${ESTATE_DOMAIN}" ]; then
+          if [ -n "${ESTATE_DOMAIN}" ] && [ "${PRIVATE}" != true ]; then
+            echo "::notice::ESTATE_DOMAIN is set, but the repository is public, so the images that carry the household's domain are left to the hosts to build"
+          elif [ -n "${ESTATE_DOMAIN}" ]; then
             sed -i "s/^DOMAIN=.*/DOMAIN=${ESTATE_DOMAIN}/" "${DIR}/.env"
           fi
 

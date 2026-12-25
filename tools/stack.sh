@@ -10,7 +10,11 @@
 #                                           secret file it binds or a render it
 #                                           reads did, restarted, and each
 #                                           waited for until it is healthy, as
-#                                           docker compose up -d --wait did
+#                                           docker compose up -d --wait did,
+#                                           what it still waits for said every
+#                                           30 seconds. The wait fails once a
+#                                           unit restarts twice, nothing comes
+#                                           up for 10 minutes or an hour passes
 #   tools/stack.sh <dir> down [service...]  stop the target, or the services named
 #   tools/stack.sh <dir> restart [service...]
 #   tools/stack.sh <dir> ps                 each unit's state and its container's
@@ -36,7 +40,7 @@
 set -euo pipefail
 
 TOOLS="$(cd "$(dirname "$0")" && pwd)"
-usage() { sed -n '2,30p' "${TOOLS}/stack.sh" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,/^# A service is named/p' "${TOOLS}/stack.sh" | sed '$d' | sed 's/^# \{0,1\}//' >&2; exit 2; }
 [[ $# -ge 2 ]] || usage
 ROOT="$(cd "$1" 2>/dev/null && pwd)" || { echo "No such directory: $1" >&2; exit 2; }
 cmd="$2"
@@ -82,12 +86,18 @@ case "${cmd}" in
       [[ " ${restart[*]} ${again[*]} " == *" ${u} "* ]] && continue
       [[ "$(pm_ctl is-active "${u}.service" 2>/dev/null)" == active ]] && restart+=("${u}")
     done < <(printf '%s\n' "${changed}"; stack_stale)
-    stack_up "$@"
+    # The starts and restarts are queued, and stack_wait waits for them,
+    # saying what it waits for: systemctl's own wait never ends while a unit
+    # that never turns healthy is restarted, and on a first start it takes
+    # minutes of health checks.
+    # shellcheck disable=SC2034  # read by tools/podman.sh's waits
+    STACK_SINCE=${SECONDS}
+    stack_queue start "$@"
     if (( ${#restart[@]} )); then
       echo "Restarting what changed: ${restart[*]}"
-      stack_restart "${restart[@]}"
+      stack_queue restart "${restart[@]}"
     fi
-    stack_wait 600 "${want[@]}"
+    stack_wait 3600 "${want[@]}"
     ;;
   down) stack_down "$@" ;;
   restart) stack_restart "$@" ;;

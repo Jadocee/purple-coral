@@ -15,12 +15,25 @@
 #     answer on.
 #
 # A key already in .env is left alone, and Mullvad is not asked whether it
-# is still a device, which would need the account. A relay list Mullvad does
-# not serve is noted, and nothing fails on it.
+# is still a device, which would need the account. With --replace, once the
+# account has changed, a new key is registered on the account given, written
+# over the old with its address, and then the old key's device is removed
+# from that account where it lists it. One on another account stays there,
+# for that account to remove. A relay list Mullvad does not serve is noted,
+# and nothing fails on it.
 #
-#   ./scripts/mullvad.sh     what setup.sh's vpn step runs
+#   ./scripts/mullvad.sh             what setup.sh's vpn step runs
+#   ./scripts/mullvad.sh --replace   a new key, as make proxmox-vm runs it
+#                                    once the operator says the account has
+#                                    changed. Then make reload
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+replace=0
+case "${1:-}" in
+  "") ;;
+  --replace) replace=1 ;;
+  *) echo "usage: ./scripts/mullvad.sh [--replace]" >&2; exit 2 ;;
+esac
 # shellcheck source=scripts/lib.sh
 source "${ROOT}/scripts/lib.sh"
 load_env "${ROOT}/.env"
@@ -33,12 +46,19 @@ fi
 
 account=""
 key="${WIREGUARD_PRIVATE_KEY:-}"
-if [[ -z "${key}" || "${key}" == from-your-vpn-provider ]]; then
+[[ "${key}" != from-your-vpn-provider ]] || key=""
+if (( replace )) || [[ -z "${key}" ]]; then
   account="${MULLVAD_ACCOUNT:-}"
   if [[ -z "${account}" && -t 0 ]]; then
-    echo "WIREGUARD_PRIVATE_KEY is empty. Give the Mullvad account's number, and this VM gets a key of its own,"
-    echo "registered as one of the account's devices. The number is used for that alone and kept nowhere."
-    echo "Or press Enter, and set the key and address from Mullvad's WireGuard configuration instead."
+    if (( replace )); then
+      echo "Give the Mullvad account's number, and this VM gets a new key, registered as one of its devices,"
+      echo "in place of the key .env holds. The number is used for that alone and kept nowhere."
+      echo "Or press Enter, and the key stays as it is."
+    else
+      echo "WIREGUARD_PRIVATE_KEY is empty. Give the Mullvad account's number, and this VM gets a key of its own,"
+      echo "registered as one of the account's devices. The number is used for that alone and kept nowhere."
+      echo "Or press Enter, and set the key and address from Mullvad's WireGuard configuration instead."
+    fi
     while :; do
       read -r -s -p "Mullvad account number: " account || { echo; exit 1; }
       echo
@@ -49,7 +69,7 @@ if [[ -z "${key}" || "${key}" == from-your-vpn-provider ]]; then
   fi
 fi
 
-MULLVAD_ACCOUNT="${account}" ENV_FILE="${ROOT}/.env" python3 - <<'PY'
+MULLVAD_ACCOUNT="${account}" MULLVAD_REPLACE="${replace}" ENV_FILE="${ROOT}/.env" python3 - <<'PY'
 import base64, ipaddress, json, os, re, socket, subprocess, sys, urllib.error, urllib.parse, urllib.request
 
 API = "https://api.mullvad.net"
@@ -141,7 +161,43 @@ def put(values):
         f.write("\n".join(lines) + "\n")
 
 
-def register(account):
+def public_of(private):
+    """The public half of a key .env holds, base64 as WireGuard writes it."""
+    raw = base64.b64decode(private, validate=True)
+    if len(raw) != 32:
+        raise ValueError("WIREGUARD_PRIVATE_KEY is not 32 bytes")
+    pub = subprocess.run(["openssl", "pkey", "-inform", "DER", "-pubout", "-outform", "DER"],
+                         input=PRIVATE_DER + raw, capture_output=True, check=True).stdout
+    return base64.b64encode(pub[12:]).decode()
+
+
+def retire(old, token):
+    """The old key's device removed from the account, where the account lists it."""
+    by_hand = "remove it on Mullvad's account page"
+    try:
+        pub = public_of(old)
+        status, devices = call("GET", "/accounts/v1/devices", token=token)
+        if status != 200 or not isinstance(devices, list):
+            print(f"Mullvad did not list the account's devices (HTTP {status}), so the old key's device may remain: {by_hand}.")
+            return
+        held = [d for d in devices if isinstance(d, dict) and d.get("pubkey") == pub]
+        if not held:
+            print("The account lists no device with the old key, so it stays on the account it was registered on,"
+                  " for that account's page to remove.")
+            return
+        name = held[0].get("name")
+        status, _ = call("DELETE", "/accounts/v1/devices/" + urllib.parse.quote(str(held[0].get("id", "")), safe=""), token=token)
+        if status in (200, 204):
+            print(f"removed the old key's device {name!r} from the account")
+        else:
+            print(f"Mullvad did not remove the old key's device {name!r} (HTTP {status}): {by_hand}.")
+    except (urllib.error.URLError, OSError) as e:
+        print(f"Mullvad's API did not answer ({unanswered(e)}), so the old key's device may remain: {by_hand}.")
+    except (ValueError, subprocess.CalledProcessError) as e:
+        print(f"The old key's public half could not be worked out ({e}), so its device may remain: {by_hand}.")
+
+
+def register(account, old=""):
     private, public = keypair()
     try:
         status, data = call("POST", "/auth/v1/token", {"account_number": account})
@@ -174,6 +230,9 @@ def register(account):
             pass
         sys.exit(f"The device Mullvad registered could not be written to .env ({e}), so it was removed again.")
     print(f"registered this VM as Mullvad's device {device.get('name')!r}, at {address}, and wrote its key and address to .env")
+    if old:
+        retire(old, token)
+        print("gluetun takes the new key at its next start, which make reload gives it.")
 
 
 def relays():
@@ -232,11 +291,16 @@ def port():
 
 account = env.get("MULLVAD_ACCOUNT", "").replace(" ", "")
 key = env.get("WIREGUARD_PRIVATE_KEY", "")
+if key == "from-your-vpn-provider":
+    key = ""
+replace = env.get("MULLVAD_REPLACE") == "1"
 if account:
     if not re.fullmatch(r"[0-9]{16}", account):
         sys.exit("MULLVAD_ACCOUNT is not 16 digits, the form of Mullvad's account numbers. Nothing was registered.")
-    register(account)
-elif not key or key == "from-your-vpn-provider":
+    register(account, key if replace else "")
+elif replace:
+    print("No account number was given, so the key .env holds stays as it is.")
+elif not key:
     print("WIREGUARD_PRIVATE_KEY is empty, and no account number was given: run ./scripts/setup.sh --only vpn on a"
           " terminal, or set the key and address from Mullvad's WireGuard configuration (docs/02-install.md, section 3).")
 relays()

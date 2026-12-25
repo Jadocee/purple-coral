@@ -21,8 +21,8 @@
 #
 # A reload is the same order with the install-only steps left out: it never
 # makes .env, though the sso and ntfy steps fill the keys it lacks. It skips
-# the preflight, the accounts' new passwords, the Proxmox host's own setup, the
-# VMs and the blocklists,
+# the registry's question, the preflight, the accounts' new passwords, the
+# Proxmox host's own setup, the VMs and the blocklists,
 # though not the robot vacuum's AdGuard rules, which follow .env, and runs the
 # firewall step only when what it would install differs from what is loaded.
 # Changing a value after the install is otherwise the same as installing it.
@@ -47,6 +47,7 @@ STEPS=(
   "env|no|Create .env: its secrets generated, its LAN and zone read from this host, and on a terminal the rest asked for, the Proxmox host's address among them"
   "sso|no|Each VM's seed, and every OpenID client's secret derived from it, where .env holds none (../tools/sso-secret.py)"
   "ntfy|no|The Pi's ntfy: its two passwords where .env holds none, and ALERT_URL and HOUSEHOLD_ALERT_URL pointed at it where each is empty (scripts/ntfy-setup.sh)"
+  "registry|no|GHCR_USER and GHCR_TOKEN, which every host pulls the estate's images with, asked on a terminal and checked with GitHub, or kept unless the token has changed. The packages are public, so Enter pulls them without one (../tools/images.sh)"
   "preflight|no|Check the tools, a 64-bit host, and that .env is private and describes this LAN"
   "validate|no|Check .env and what it makes, printing only what fails (scripts/validate.sh --install)"
   "host|yes|Networks, volumes, sysctls, Podman's settings and socket, the OS baseline (scripts/host-prep.sh)"
@@ -605,6 +606,115 @@ step_ntfy() {
     (docs/01-install.md, Being told when something fails).
 MOVED
   fi
+}
+
+# The account and token every host pulls the estate's images with
+# (../tools/images.sh): this Pi in its stack step, and each VM from the copy
+# make vm-env sends it. The packages are public, so both may stay empty
+# (docs/registry.md). GHCR takes a classic token alone, and each VM's .env
+# holds a copy, so the token must be GHCR_USER's, with read:packages alone, as
+# GitHub's API says of it, before .env keeps it. Both set are kept unless the
+# operator says the token has changed. Before preflight, as the sso and ntfy
+# steps, and left out of make reload, which asks nothing.
+check_GHCR_USER() {
+  LC_ALL=C grep -qxE '[A-Za-z0-9](-?[A-Za-z0-9]){0,38}' <<<"$1" && return 0
+  echo "not a GitHub account's name, which is letters, digits and single inner hyphens, 39 at most"
+  return 1
+}
+
+check_GHCR_TOKEN() {
+  if [[ "$1" == github_pat_* ]]; then
+    echo "a fine-grained token, which GHCR does not take: make a classic one with read:packages alone (docs/registry.md)"
+    return 1
+  fi
+  LC_ALL=C grep -qxE 'ghp_[A-Za-z0-9]{36}' <<<"$1" && return 0
+  echo "not a classic token, which is ghp_ and 36 letters and digits"
+  return 1
+}
+
+# What GitHub's API says of a token, from GET /user: 0 where it is $1's with
+# read:packages alone, 1 where it is not, saying why, and 2 where GitHub does
+# not answer. The token reaches python by its environment, never an argument.
+# SETUP_GITHUB_API points it at a stand-in.
+registry_verify() {
+  GH_USER="$1" GH_TOKEN="$2" python3 -I - <<'GH'
+import json, os, sys, urllib.error, urllib.request
+api = os.environ.get("SETUP_GITHUB_API", "https://api.github.com").rstrip("/")
+req = urllib.request.Request(api + "/user", headers={
+    "Authorization": "Bearer " + os.environ["GH_TOKEN"],
+    "Accept": "application/vnd.github+json",
+    "X-GitHub-Api-Version": "2022-11-28",
+    "User-Agent": "estate-setup",
+})
+try:
+    with urllib.request.urlopen(req, timeout=20) as r:
+        login = str(json.load(r).get("login") or "")
+        scopes = sorted(s.strip() for s in (r.headers.get("X-OAuth-Scopes") or "").split(",") if s.strip())
+except urllib.error.HTTPError as e:
+    print("GitHub refused the token (HTTP %d): it is revoked, expired or mistyped" % e.code)
+    sys.exit(1)
+except (urllib.error.URLError, OSError, ValueError) as e:
+    print("GitHub's API did not answer (%s)" % getattr(e, "reason", e))
+    sys.exit(2)
+if login.lower() != os.environ["GH_USER"].lower():
+    print("the token is %s's, not %s's" % (login or "no account", os.environ["GH_USER"]))
+    sys.exit(1)
+if scopes != ["read:packages"]:
+    print("its scopes are %s, and each VM's .env holds a copy: give it read:packages alone"
+          % (", ".join(scopes) or "none"))
+    sys.exit(1)
+GH
+}
+
+step_registry() {
+  local user token line rc why
+  user="$(env_value GHCR_USER)"
+  token="$(env_value GHCR_TOKEN)"
+  if [[ ${DRY_RUN} -eq 1 ]]; then
+    echo "    would ask for GHCR_USER and GHCR_TOKEN on a terminal, or where both are set whether the token has changed"
+    return 0
+  fi
+  if ! on_terminal; then
+    if [[ -n "${user}" && -n "${token}" ]]; then skip "not on a terminal, and GHCR_USER and GHCR_TOKEN are set"
+    else skip "not on a terminal, so every host pulls the estate's images without a token (docs/registry.md)"; fi
+    return 0
+  fi
+  if [[ -n "${user}" && -n "${token}" ]]; then
+    read -r -p "    GHCR_USER and GHCR_TOKEN hold ${user}'s token from an earlier run. Has it changed? [y/N] " line || line=n
+    if [[ "${line,,}" != y* ]]; then
+      echo "    kept as they are"
+      return 0
+    fi
+  else
+    cat <<'WHY'
+    GHCR_USER and GHCR_TOKEN, a GitHub account and its classic token with
+    read:packages alone, which every host pulls the estate's images with. The
+    packages are public, so Enter leaves both empty and each host pulls them
+    without one (docs/registry.md).
+WHY
+  fi
+  while :; do
+    line="$(ask GHCR_USER "GHCR_USER, the token's GitHub account" "${user}")"
+    rc=$?
+    if [[ ${rc} -eq 2 || -z "${line}" ]]; then echo "    .env is as it was"; return 0; fi
+    user="${line#*=}"
+    line="$(ask GHCR_TOKEN "GHCR_TOKEN, ${user}'s classic token, ghp_ and the rest (not shown)" "" hidden)"
+    rc=$?
+    if [[ ${rc} -eq 2 || -z "${line}" ]]; then echo "    .env is as it was"; return 0; fi
+    token="${line#*=}"
+    why="$(registry_verify "${user}" "${token}")"
+    case $? in
+      0)
+        env_put .env GHCR_USER "${user}" && env_put .env GHCR_TOKEN "${token}" || return 1
+        echo "    GHCR_USER=${user}, and GHCR_TOKEN its token, which GitHub says reads packages alone."
+        echo "    Each VM takes them from this Pi's make vm-env, as the vms step sends it."
+        return 0 ;;
+      2)
+        echo "    ${why}, so .env is as it was: make registry asks again"
+        return 0 ;;
+      *) echo "      ${why}" ;;
+    esac
+  done
 }
 
 step_preflight() {
@@ -1254,14 +1364,14 @@ for entry in "${STEPS[@]}"; do
   [[ -n "${FROM}" && "${name}" == "${FROM}" ]] && started=1
   [[ ${started} -eq 1 ]] || continue
   [[ -z "${ONLY}" || "${ONLY}" == "${name}" ]] || continue
-  [[ ${RELOAD} -eq 1 && " env preflight accounts proxmox vms " == *" ${name} "* ]] && continue
+  [[ ${RELOAD} -eq 1 && " env registry preflight accounts proxmox vms " == *" ${name} "* ]] && continue
   SELECTED+=("${entry}")
 done
 
 if [[ ${RELOAD} -eq 1 ]]; then
-  echo "Applying .env to the running install. The env, preflight, accounts, proxmox and"
-  echo "vms steps belong to an install and are left out, and the filters step writes the"
-  echo "topics and the rules alone, leaving the blocklists as they are."
+  echo "Applying .env to the running install. The env, registry, preflight, accounts,"
+  echo "proxmox and vms steps belong to an install and are left out, and the filters step"
+  echo "writes the topics and the rules alone, leaving the blocklists as they are."
 fi
 status=0
 

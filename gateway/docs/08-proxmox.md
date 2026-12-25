@@ -813,9 +813,11 @@ The gateway's setup offers the first as its `vms` step, after the host's own
    Mullvad's account number, SearXNG's contact for the apps VM, the Renovate
    VM's GitHub token and, with `omada` in `APPS_PROFILES`, the Omada devices.
    The number and the token are not shown as they are typed, and are kept
-   nowhere on the Pi. Enter keeps the token of a Renovate VM made before,
-   offered only where the guest agent finds a well-formed one in its `.env`. It
-   says the plan back, and asks to go ahead.
+   nowhere on the Pi. For a media VM made before whose `.env` holds Mullvad's
+   key, and a Renovate VM made before whose `.env` holds a well-formed token, as
+   the guest agent finds them, it asks instead whether the account or the token
+   has changed, no by default, and asks for the new one only then. Enter there
+   keeps what the VM holds. It says the plan back, and asks to go ahead.
 3. Removes each build that did not finish by `proxmox-vm.sh --remove`, and
    wipes each disk chosen for wiping by `proxmox-vm.sh --wipe`, below. Then,
    in one run of `make proxmox-host` (§6), makes `vmbr0` VLAN-aware where it
@@ -841,10 +843,13 @@ The gateway's setup offers the first as its `vms` step, after the host's own
    reaches the VM. One git cannot fast-forward is left as it is, and the run
    names both revisions. Then pipes `make vm-env` into its
    `make env-import`, and writes the operator's values into its `.env`.
-8. Runs its `make setup` over SSH. It answers sudo with the build's password,
-   on a prompt of its own, and Mullvad's question with the number. It answers
-   the firewall's `keep` and the question after it only once a fresh login
-   passes. sudo refusing the password leaves it to the operator to type.
+8. Runs its `make setup` over SSH. For a media VM whose Mullvad account has
+   changed, it runs `./scripts/mullvad.sh --replace` first, which registers a
+   new key on that account and removes the old key's device where the account
+   lists it. It answers sudo with the build's password, on a prompt of its
+   own, and Mullvad's question with the number. It answers the firewall's
+   `keep` and the question after it only once a fresh login passes. sudo
+   refusing the password leaves it to the operator to type.
 9. Writes Proxmox's firewall around it to `/etc/pve/firewall/<vmid>.fw`,
    printed on the Pi by the VM directory's own `proxmox-firewall.sh`, never by
    the VM (decisions.md). It keeps the file once a fresh login passes through
