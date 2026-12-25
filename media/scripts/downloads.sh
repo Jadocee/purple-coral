@@ -617,9 +617,10 @@ def declaration():
     requests = decl.get("requests") or {}
     for name in ("radarr", "sonarr"):
         wanted = ((requests.get(name) or {}) if isinstance(requests.get(name), dict) else {}).get("quality_profile")
-        if wanted in curated and "profilarr" not in profiles:
-            problems.append("requests' %s sends with %s, a profile Profilarr syncs, and the profilarr profile is off"
-                            % (name, wanted))
+        if wanted in curated and "requests" in profiles and "profilarr" not in profiles:
+            problems.append("requests' %s sends with %s, a profile Profilarr syncs, and the profilarr profile is off:"
+                            " add profilarr to COMPOSE_PROFILES, or name another profile under requests in"
+                            " config/static/downloads/downloads.yaml" % (name, wanted))
     subtitles = decl.get("subtitles")
     if subtitles is not None:
         if not isinstance(subtitles, dict) or set(subtitles) != {"languages", "providers"}:
