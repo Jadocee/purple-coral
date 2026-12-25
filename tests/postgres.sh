@@ -20,7 +20,8 @@
 #                             the image the stacks pin, pulled where absent
 set -uo pipefail
 
-ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+# shellcheck source=tests/lib.sh
+source "$(dirname "$0")/lib.sh"
 LIMIT=180
 command -v podman >/dev/null || { echo "Podman is not installed here." >&2; exit 2; }
 [[ "$(id -u)" -eq 0 ]] || { echo "Run it as root (sudo $0): each server's folder belongs to its stack's account." >&2; exit 2; }
@@ -38,19 +39,6 @@ cleanup() {
   rm -rf -- "${work:?}"
 }
 trap cleanup EXIT
-
-section() { printf '\n== %s\n' "$1"; }
-expect() {
-  local what="$1"
-  shift
-  if "$@"; then
-    printf 'PASS  %s\n' "${what}"
-  else
-    printf 'FAIL  %s\n' "${what}"
-    [[ -z "${out:-}" ]] || tail -n 15 <<<"${out}" | sed 's/^/      | /'
-  fi
-}
-has() { grep -qF -- "$2" <<<"$1"; }
 
 # Each Postgres of the stacks, from a copy of the tree that holds the fixtures'
 # .env files, and tools/ with it, as each start.sh is a link to the one there:

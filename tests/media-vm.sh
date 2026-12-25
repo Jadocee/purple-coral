@@ -24,12 +24,9 @@
 #                                    NVIDIA's repository signs its own
 set -uo pipefail
 
-IMAGE="docker.io/library/debian:trixie@sha256:db311a288aef4e4e0a3c2c1de9a948150774c7a16ac449fc117c899faff8902c"
-
+# shellcheck source=tests/lib.sh
+source "$(dirname "$0")/lib.sh"
 if [[ "${1:-}" != --inside ]]; then
-  ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-  engine="$(command -v podman || command -v docker)" ||
-    { echo "Neither Podman nor Docker is installed here." >&2; exit 2; }
   ca=()
   case "${1:-}" in
     "") ;;
@@ -37,31 +34,11 @@ if [[ "${1:-}" != --inside ]]; then
       ca=(-v "$(realpath "$2"):/ca.pem:ro") ;;
     *) echo "usage: tests/media-vm.sh [--ca FILE]" >&2; exit 2 ;;
   esac
-  "${engine}" run --rm --privileged --network host -e HTTP_PROXY -e HTTPS_PROXY -e NO_PROXY \
-    -e http_proxy -e https_proxy -e no_proxy "${ca[@]}" -v "${ROOT}:/tree:ro" "${IMAGE}" \
-    bash /tree/tests/media-vm.sh --inside
-  exit $?
+  in_debian --privileged --network host "${ca[@]}"
 fi
 
 # --- inside the container, as root -------------------------------------------
 W=/work/media
-passed=0
-failed=0
-skipped=0
-section() { printf '\n== %s\n' "$1"; }
-expect() {
-  local what="$1"
-  shift
-  if "$@"; then
-    passed=$((passed + 1)); printf 'PASS  %s\n' "${what}"
-  else
-    failed=$((failed + 1)); printf 'FAIL  %s\n' "${what}"
-    [[ -z "${out:-}" ]] || tail -n 15 <<<"${out}" | sed 's/^/      | /'
-  fi
-}
-skip() { skipped=$((skipped + 1)); printf 'SKIP  %s\n' "$1"; }
-has() { grep -qF -- "$2" <<<"$1"; }
-lacks() { ! grep -qF -- "$2" <<<"$1"; }
 # The files named hash as they did when sum was taken.
 unchanged() { [[ "$(sha256sum "$@")" == "${sum}" ]]; }
 run() { out="$(cd "${W}" && "$@" 2>&1)"; rc=$?; }
@@ -73,12 +50,8 @@ tune() { tune2fs -l "$1" | sed -n "s/^$2: *//p"; }
 envset() { sed -i "s|^$1=.*|$1=$2|" "${W}/.env"; }
 envget() { sed -n "s|^$1=||p" "${W}/.env"; }
 
-export DEBIAN_FRONTEND=noninteractive
-printf '#!/bin/sh\nexit 101\n' >/usr/sbin/policy-rc.d
-chmod 0755 /usr/sbin/policy-rc.d
-apt-get update -qq >/dev/null 2>&1 || { echo "apt-get update failed: is Debian's archive reachable?"; exit 2; }
-apt-get install -y -qq --no-install-recommends ca-certificates python3 fdisk e2fsprogs xfsprogs >/dev/null 2>&1 ||
-  { echo "apt-get could not install the tools the steps use"; exit 2; }
+apt_ready
+apt_get "the tools the steps use" ca-certificates python3 fdisk e2fsprogs xfsprogs
 if [[ -f /ca.pem ]]; then
   cp /ca.pem /usr/local/share/ca-certificates/test-proxy.crt
   update-ca-certificates >/dev/null 2>&1
@@ -90,47 +63,14 @@ cp /tree/tests/fixtures/media.env "${W}/.env"
 chmod 0600 "${W}/.env"
 FIXTURE="$(cat "${W}/.env")"
 fresh_env() { printf '%s\n' "${FIXTURE}" >"${W}/.env"; chmod 0600 "${W}/.env"; }
-FSTAB0='# UNCONFIGURED FSTAB FOR BASE SYSTEM'
 DEFAULT=/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_drive-scsi1
 
-# udev's part in a container: a node for each partition the kernel shows on
-# a loop device, made again each time, since a partition's minor is handed
-# out afresh.
-cat >/usr/local/bin/udevadm <<'STUB'
-#!/bin/bash
-for p in /sys/class/block/loop*p*; do
-  [[ -e "${p}/dev" ]] || continue
-  n="/dev/${p##*/}"
-  rm -f "${n}"
-  mknod "${n}" b $(tr ':' ' ' <"${p}/dev")
-done
-STUB
-chmod 0755 /usr/local/bin/udevadm
-
-LOOPS=()
-cleanup() {
-  local l
-  umount /srv/media/data /srv/backup 2>/dev/null
-  for l in "${LOOPS[@]}"; do losetup -d "${l}" 2>/dev/null; done
-}
-trap cleanup EXIT
+loop_begin
+unmount() { umount /srv/media/data /srv/backup 2>/dev/null; }
+trap 'unmount; loop_end' EXIT
 # A sparse disk of $2 on a loop device that scans its partitions, in DEV.
-disk() {
-  local f="/disks/$1.img"
-  truncate -s "$2" "${f}"
-  DEV="$(losetup -f)"
-  [[ -b "${DEV}" ]] || mknod "${DEV}" b 7 "${DEV#/dev/loop}"
-  losetup -P "${DEV}" "${f}" || { echo "losetup could not attach ${f}"; exit 2; }
-  LOOPS+=("${DEV}")
-  udevadm settle
-}
-undisk() {
-  umount /srv/media/data /srv/backup 2>/dev/null
-  losetup -d "${DEV}"
-  rm -f /run/blkid/blkid.tab "${DEV}"p[0-9]* "${DEFAULT}"
-  rm -f /disks/*.img
-  printf '%s\n' "${FSTAB0}" >/etc/fstab
-}
+disk() { loop_disk "$@"; }
+undisk() { unmount; loop_undisk "${DEFAULT}"; }
 by_id() { mkdir -p "${DEFAULT%/*}"; ln -sfn "${DEV}" "${DEFAULT}"; }
 label_of() { blkid -p -o value -s LABEL "$1" 2>/dev/null; }
 src_of() { findmnt -nro SOURCE --mountpoint "$1" 2>/dev/null; }
@@ -288,12 +228,6 @@ Components: main
 Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
 SOURCES
 SB="/fake/sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c"
-pci() {
-  local d="/fake/sys/bus/pci/devices/$1"
-  mkdir -p "${d}"
-  echo "$2" >"${d}/class"
-  echo "$3" >"${d}/vendor"
-}
 # Another apt, as its locks show it: all three held for $1 seconds.
 hold_apt() {
   python3 -I -c '
@@ -639,5 +573,4 @@ expect "without dev at /dev/dri, it is made and could not open the card" \
   eval '(( rc != 0 )) && has "${out}" "lacks a card it can open"'
 umount /proc/driver
 
-printf '\n%s passed, %s failed, %s skipped\n' "${passed}" "${failed}" "${skipped}"
-(( failed == 0 ))
+finish

@@ -83,7 +83,8 @@
 # Run it as root: a box is a privileged container, as Podman in a box needs.
 set -uo pipefail
 
-ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+# shellcheck source=tests/lib.sh
+source "$(dirname "$0")/lib.sh"
 SELF="${ROOT}/tests/sandbox.sh"
 SANDBOX="${ROOT}/tests/sandbox"
 IMAGE=localhost/estate-sandbox:trixie
@@ -259,18 +260,6 @@ start_box() {
   podman exec "${name}" journalctl -b -u estate-sandbox.service -o cat --no-pager 2>/dev/null |
     grep -v -E '^(Starting|Finished) ' | sed 's/^/note  /'
   return 0
-}
-
-# Each KEY= line of a file set over an .env's, as tests/validate.sh sets
-# gateway-failover.env over the gateway's fixture.
-overlay_env() {
-  local target="$1" line key
-  while IFS= read -r line || [[ -n "${line}" ]]; do
-    [[ "${line}" =~ ^([A-Za-z_][A-Za-z0-9_]*)= ]] || continue
-    key="${BASH_REMATCH[1]}"
-    sed -i "/^${key}=/d" "${target}"
-    printf '%s\n' "${line}" >>"${target}"
-  done <"$2"
 }
 
 # The box's .env: the fixture's, or the box's own when it has one, with each

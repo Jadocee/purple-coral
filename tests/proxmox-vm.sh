@@ -274,17 +274,21 @@ KNOWN = {"name", "ostype", "machine", "bios", "efidisk0", "cpu", "cores", "memor
          "scsi0", "net0", "agent", "ide2", "boot", "onboot", "description", "cicustom", "hostpci0", "scsi1",
          "tablet", "serial0"}
 
+
 def die(msg, code=255):
     sys.stderr.write(msg + "\n")
     sys.exit(code)
 
+
 def path(vmid, what):
     return "%s/%s.%s" % (STATE, vmid, what)
+
 
 # A thin volume of storage hdd, by its name. It outlives the VM's own files,
 # as the HDD's pool outlives a lost SSD.
 def volume(name):
     return "%s/hdd-%s.raw" % (STATE, name)
+
 
 def load(vmid):
     if not os.path.exists(path(vmid, "json")):
@@ -292,12 +296,15 @@ def load(vmid):
     with open(path(vmid, "json")) as f:
         return json.load(f)
 
+
 def save(vmid, conf):
     with open(path(vmid, "json"), "w") as f:
         json.dump(conf, f, indent=1)
 
+
 def vmids():
     return sorted(int(n[:-5]) for n in os.listdir(STATE) if re.fullmatch(r"\d+\.json", n))
+
 
 def pid(vmid):
     try:
@@ -308,11 +315,13 @@ def pid(vmid):
     except (OSError, ValueError, IndexError):
         return None
 
+
 def storage():
     if os.path.exists(STATE + "/storage.json"):
         with open(STATE + "/storage.json") as f:
             return json.load(f)
     return {"content": "backup,iso,vztmpl", "digest": "0" * 40, "path": VZ, "storage": "local", "type": "dir"}
+
 
 def options(args, allowed):
     opts, i = {}, 0
@@ -326,6 +335,7 @@ def options(args, allowed):
         i += 2
     return opts
 
+
 def snippet(volid):
     m = re.fullmatch(r"local:snippets/([^/]+)", volid)
     if not m:
@@ -333,6 +343,7 @@ def snippet(volid):
     if "snippets" not in storage()["content"].split(","):
         die("400 Parameter verification failed.\ncicustom: storage 'local' does not support content-type 'snippets'")
     return "%s/snippets/%s" % (VZ, m.group(1))
+
 
 def cicustom(value):
     parts = dict(p.split("=", 1) for p in value.split(","))
@@ -342,9 +353,11 @@ def cicustom(value):
         snippet(v)
     return parts
 
+
 def size_of(disk):
     info = json.loads(subprocess.check_output(["qemu-img", "info", "--output=json", disk]))
     return info["virtual-size"] // (1 << 30)
+
 
 def qga(vmid, command, arguments=None, timeout=10):
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -378,10 +391,12 @@ def qga(vmid, command, arguments=None, timeout=10):
                 raise OSError(reply["error"].get("desc", "agent error"))
             return reply.get("return")
 
+
 def need_running(vmid):
     load(vmid)
     if not pid(vmid):
         die("VM %s is not running" % vmid)
+
 
 def seed(vmid, conf):
     parts = cicustom(conf["cicustom"])
@@ -410,6 +425,7 @@ def seed(vmid, conf):
     subprocess.check_call(["genisoimage", "-quiet", "-output", iso, "-volid", "cidata", "-joliet", "-rock",
                            "%s/user-data" % work, "%s/meta-data" % work, "%s/network-config" % work])
     return iso
+
 
 def start(vmid):
     conf = load(vmid)
@@ -480,6 +496,7 @@ def start(vmid):
     with open(path(vmid, "port"), "w") as f:
         f.write(str(port))
     subprocess.check_call(cmd)
+
 
 def qm(args):
     if not args:
@@ -645,6 +662,7 @@ def qm(args):
     else:
         die("fake: qm %s is not in this test" % cmd)
 
+
 def pvesh(args):
     if args[:1] != ["get"] or len(args) < 2:
         die("fake: pvesh get alone in this test")
@@ -663,6 +681,7 @@ def pvesh(args):
         print(json.dumps(storage(), separators=(",", ":"), sort_keys=True))
     else:
         die("fake: pvesh get %s is not in this test" % where)
+
 
 def pvesm(args):
     if args == ["status", "--storage", "hdd"]:
@@ -690,6 +709,7 @@ def pvesm(args):
         print("%s/snippets/%s" % (VZ, m.group(1)))
     else:
         die("fake: pvesm %s is not in this test" % " ".join(args))
+
 
 os.makedirs(STATE, exist_ok=True)
 {"qm": qm, "pvesh": pvesh, "pvesm": pvesm}[sys.argv[1]](sys.argv[2:])

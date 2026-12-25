@@ -31,27 +31,13 @@ case "${1:-}" in
   *) echo "usage: $0 [--ca FILE]" >&2; exit 2 ;;
 esac
 
-ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+# shellcheck source=tests/lib.sh
+source "$(dirname "$0")/lib.sh"
 CONTAINERFILE="${ROOT}/tools/go/Containerfile"
 IMAGE="$(sed -n 's/^FROM \([^ ]*\) AS build$/\1/p' "${CONTAINERFILE}")"
 command -v podman >/dev/null || { echo "Podman is not installed here." >&2; exit 2; }
 [[ -n "${IMAGE}" ]] || { echo "${CONTAINERFILE} names no build stage." >&2; exit 2; }
 
-passed=0
-failed=0
-section() { printf '\n== %s\n' "$1"; }
-expect() {
-  local what="$1"
-  shift
-  if "$@"; then
-    passed=$((passed + 1)); printf 'PASS  %s\n' "${what}"
-  else
-    failed=$((failed + 1)); printf 'FAIL  %s\n' "${what}"
-    [[ -z "${out:-}" ]] || tail -n 15 <<<"${out}" | sed 's/^/      | /'
-  fi
-}
-has() { grep -qF -- "$2" <<<"$1"; }
-lacks() { ! grep -qF -- "$2" <<<"$1"; }
 both_said() { has "${out}" "$1" && has "${out}" "$2"; }
 taken() { out="$(printf '%s\n' "$1" | python3 -I "${ROOT}/tools/age_recipient.py")"; }
 refused() { ! taken "$1" && has "${out}" "$2"; }
@@ -79,7 +65,7 @@ out="$(podman build --network host --layers=false --iidfile "${iid}" "${ca[@]}" 
 expect "tools/go/Containerfile built ${mod} at ${ver}" test -x "${work}/bin/age" -a -x "${work}/bin/age-keygen"
 echo "the build took $(( SECONDS - start )) seconds"
 out=""
-[[ -x "${work}/bin/age" ]] || { printf '\n%d passed, %d failed\n' "${passed}" "${failed}"; exit 1; }
+[[ -x "${work}/bin/age" ]] || finish
 expect "... nothing but the two commands in its result" test "$(find "${work}/bin" -mindepth 1 | wc -l)" = 2
 static() {
   python3 -I - "$1" <<'PY'
@@ -196,5 +182,4 @@ section "6. make age-key, on the two commands built"
 out=""
 expect "tests/age-key.sh passes" "${ROOT}/tests/age-key.sh" "${work}/bin"
 
-printf '\n%d passed, %d failed\n' "${passed}" "${failed}"
-(( failed == 0 ))
+finish

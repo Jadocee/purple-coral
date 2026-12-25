@@ -48,7 +48,8 @@
 # profile on, whose later steps make the keys some of them read.
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+# shellcheck source=tests/lib.sh
+source "$(dirname "$0")/lib.sh"
 DIRS=(gateway standby media apps personal renovate)
 INSTALLS=(gateway-install gateway-vms standby-install media-install media-profiles apps-install personal-install renovate-install)
 ALL=(standby media apps personal renovate gateway gateway-failover gateway-pi "${INSTALLS[@]}")
@@ -100,7 +101,7 @@ reached_since() {
       git -C "${ROOT}" ls-files -z --others --exclude-standard; } |
     while IFS= read -r -d '' path; do
       case "${path}" in
-        tools/* | tests/validate.sh | tests/fixtures/* | .github/workflows/ci.yml) printf '%s\n' "${ALL[@]}" ;;
+        tools/* | tests/lib.sh | tests/validate.sh | tests/fixtures/* | .github/workflows/ci.yml) printf '%s\n' "${ALL[@]}" ;;
         tests/install-env.sh) printf '%s\n' "${INSTALLS[@]}" ;;
         standby/*) printf '%s\n' standby standby-install gateway-failover ;;
         gateway/*) printf '%s\n' gateway gateway-failover gateway-pi "${INSTALLS[@]}" ;;
@@ -152,17 +153,6 @@ for patch in "${patches[@]}"; do
     { echo "${patch} does not apply to the tree as it is." >&2; exit 2; }
   echo "== planted: ${patch}"
 done
-
-# Each KEY= line of a file set over an .env's, in place of the line it had.
-overlay_env() {
-  local line key
-  while IFS= read -r line || [[ -n "${line}" ]]; do
-    [[ "${line}" =~ ^([A-Za-z_][A-Za-z0-9_]*)= ]] || continue
-    key="${BASH_REMATCH[1]}"
-    sed -i "/^${key}=/d" "$1"
-    printf '%s\n' "${line}" >>"$1"
-  done <"$2"
-}
 
 failover_env() {
   local cert="${work}/standby-adguard.crt"

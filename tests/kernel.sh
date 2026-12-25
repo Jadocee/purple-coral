@@ -40,7 +40,8 @@
 set -uo pipefail
 
 IMAGE="docker.io/library/debian:trixie@sha256:db311a288aef4e4e0a3c2c1de9a948150774c7a16ac449fc117c899faff8902c"
-ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+# shellcheck source=tests/lib.sh
+source "$(dirname "$0")/lib.sh"
 BOX=localhost/estate-sandbox:trixie
 GUEST=localhost/estate-kernel:trixie
 NAME=estate-kernel
@@ -61,24 +62,8 @@ log="$(mktemp)"
 trap 'podman stop -t 2 "${NAME}" >/dev/null 2>&1; rm -f "${log}"' EXIT
 trap 'exit 130' INT TERM
 
-passed=0
-failed=0
-out=""
-told=""
-section() { printf '\n== %s\n' "$1"; }
-# A case and the test that holds it. A failure shows what was read, once.
-expect() {
-  local what="$1"
-  shift
-  if "$@"; then
-    passed=$((passed + 1)); printf 'PASS  %s\n' "${what}"
-  else
-    failed=$((failed + 1)); printf 'FAIL  %s\n' "${what}"
-    [[ "${out}" == "${told}" ]] || tail -n 15 <<<"${out}" | cut -c1-200 | sed 's/^/      | /'
-    told="${out}"
-  fi
-}
-has() { grep -qF -- "$2" <<<"$1"; }
+# A failure shows what was read, once.
+shown() { [[ "${out}" == "${last_shown}" ]] || tail -n 15 <<<"${out}" | cut -c1-200; }
 line() { grep -qxF -- "$1" <<<"${out}"; }
 fixture() { sed -n "s/^$1=//p" "${ROOT}/tests/fixtures/media.env" | tail -n 1; }
 

@@ -18,45 +18,22 @@
 # environment names is reachable.
 set -uo pipefail
 
-IMAGE="docker.io/library/debian:trixie@sha256:db311a288aef4e4e0a3c2c1de9a948150774c7a16ac449fc117c899faff8902c"
-
+# shellcheck source=tests/lib.sh
+source "$(dirname "$0")/lib.sh"
 if [[ "${1:-}" != --inside ]]; then
-  ROOT="$(cd "$(dirname "$0")/.." && pwd)"
   [[ $# -eq 1 && -x "$1/age" && -x "$1/age-keygen" ]] ||
     { echo "usage: $0 DIR, a directory that holds age and age-keygen" >&2; exit 2; }
   built="$(cd "$1" && pwd)"
-  engine="$(command -v podman || command -v docker)" ||
-    { echo "Neither Podman nor Docker is installed here." >&2; exit 2; }
-  "${engine}" run --rm --network host -e HTTP_PROXY -e HTTPS_PROXY -e NO_PROXY \
-    -e http_proxy -e https_proxy -e no_proxy -v "${ROOT}:/tree:ro" \
-    -v "${built}/age:/usr/local/bin/age:ro" -v "${built}/age-keygen:/built/age-keygen:ro" "${IMAGE}" \
-    bash /tree/tests/age-key.sh --inside
-  exit $?
+  in_debian --network host -v "${built}/age:/usr/local/bin/age:ro" -v "${built}/age-keygen:/built/age-keygen:ro"
 fi
 
 # --- inside the container, as root -------------------------------------------
-passed=0
-failed=0
-section() { printf '\n== %s\n' "$1"; }
-expect() {
-  local what="$1"
-  shift
-  if "$@"; then
-    passed=$((passed + 1)); printf 'PASS  %s\n' "${what}"
-  else
-    failed=$((failed + 1)); printf 'FAIL  %s\n' "${what}"
-    sed 's/^/      | /' <<<"${out:-}"
-  fi
-}
-has() { grep -qF -- "$2" <<<"$1"; }
-lacks() { ! grep -qF -- "$2" <<<"$1"; }
+shown() { cat <<<"${out}"; }
 # A text in words, whichever lines it was wrapped on.
 says() { has "$(tr -s ' \n' ' ' <<<"$1")" "$2"; }
 
-export DEBIAN_FRONTEND=noninteractive
-apt-get update -qq >/dev/null 2>&1 || { echo "apt-get update failed: is Debian's archive reachable?"; exit 2; }
-apt-get install -y -qq --no-install-recommends make procps python3 tmux >/dev/null 2>&1 ||
-  { echo "apt-get could not install make, procps, Python and tmux"; exit 2; }
+apt_ready
+apt_get "make, procps, Python and tmux" make procps python3 tmux
 
 # The Pi's checkout, its account's own, and that account on a terminal: tmux
 # keeps a screen and a scrollback as the operator's terminal does.
@@ -380,5 +357,4 @@ sees 'Which? [0]' && enter 1
 expect "no age-keygen yet: make packages named" kept 1 "make packages builds it beside age"
 tm kill-server 2>/dev/null
 
-printf '\n%d passed, %d failed\n' "${passed}" "${failed}"
-(( failed == 0 ))
+finish

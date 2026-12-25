@@ -14,38 +14,18 @@
 #                         container, and Debian's archive over HTTP
 set -uo pipefail
 
-IMAGE="docker.io/library/debian:trixie@sha256:db311a288aef4e4e0a3c2c1de9a948150774c7a16ac449fc117c899faff8902c"
-
+# shellcheck source=tests/lib.sh
+source "$(dirname "$0")/lib.sh"
 if [[ "${1:-}" != --inside ]]; then
-  ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-  engine="$(command -v podman || command -v docker)" ||
-    { echo "Neither Podman nor Docker is installed here." >&2; exit 2; }
   [[ -z "${1:-}" ]] || { echo "usage: tests/lan-smoke.sh" >&2; exit 2; }
-  "${engine}" run --rm --privileged --network host -e HTTP_PROXY -e HTTPS_PROXY -e NO_PROXY \
-    -e http_proxy -e https_proxy -e no_proxy -v "${ROOT}:/tree:ro" "${IMAGE}" \
-    bash /tree/tests/lan-smoke.sh --inside
-  exit $?
+  in_debian --privileged --network host
 fi
 
 # --- inside the container, as root -------------------------------------------
-passed=0
-failed=0
-section() { printf '\n== %s\n' "$1"; }
-expect() {
-  local what="$1"
-  shift
-  if "$@"; then
-    passed=$((passed + 1)); printf 'PASS  %s\n' "${what}"
-  else
-    failed=$((failed + 1)); printf 'FAIL  %s\n' "${what}"
-    [[ -z "${out:-}" ]] || sed 's/^/      | /' <<<"${out}"
-  fi
-}
+shown() { cat <<<"${out}"; }
 
-export DEBIAN_FRONTEND=noninteractive
-apt-get update -qq >/dev/null 2>&1 || { echo "apt-get update failed: is Debian's archive reachable?"; exit 2; }
-apt-get install -y -qq --no-install-recommends python3 iproute2 nftables dnsmasq-base iputils-arping >/dev/null 2>&1 ||
-  { echo "apt-get could not install the tools the test uses"; exit 2; }
+apt_ready
+apt_get "the tools the test uses" python3 iproute2 nftables dnsmasq-base iputils-arping
 echo "dnsmasq $(dpkg-query -W -f '${Version}' dnsmasq-base), iputils-arping $(dpkg-query -W -f '${Version}' iputils-arping), python3 $(dpkg-query -W -f '${Version}' python3)"
 
 # The LAN: a bridge in its own namespace, and the Pi, two servers, two VMs
@@ -214,5 +194,4 @@ expect "a device beside a VM at its address fails, naming both" \
   says "FAIL  2 devices answer ARP for 192.0.2.23, the personal VM's address: 02:00:00:00:00:22, BC:24:11:0A:0B:0D."
 expect "an address nothing holds is noted" says "note  nothing answers ARP for 192.0.2.24, the Renovate VM's address"
 
-printf '\n%d passed, %d failed\n' "${passed}" "${failed}"
-(( failed == 0 ))
+finish

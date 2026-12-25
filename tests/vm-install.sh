@@ -94,40 +94,15 @@
 # and device nodes, for the host's /dev/kvm.
 set -uo pipefail
 
-IMAGE="docker.io/library/debian:trixie@sha256:db311a288aef4e4e0a3c2c1de9a948150774c7a16ac449fc117c899faff8902c"
-
-if [[ "${1:-}" != --inside ]]; then
-  ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-  engine="$(command -v podman || command -v docker)" ||
-    { echo "Neither Podman nor Docker is installed here." >&2; exit 2; }
-  "${engine}" run --rm --network host --cap-add SYS_ADMIN --cap-add MKNOD -e HTTP_PROXY -e HTTPS_PROXY -e NO_PROXY \
-    -e http_proxy -e https_proxy -e no_proxy -v "${ROOT}:/tree:ro" "${IMAGE}" \
-    bash /tree/tests/vm-install.sh --inside
-  exit $?
-fi
+# shellcheck source=tests/lib.sh
+source "$(dirname "$0")/lib.sh"
+[[ "${1:-}" == --inside ]] || in_debian --network host --cap-add SYS_ADMIN --cap-add MKNOD
 
 # --- inside the container, as root -------------------------------------------
-passed=0
-failed=0
-section() { printf '\n== %s\n' "$1"; }
-expect() {
-  local what="$1"
-  shift
-  if "$@"; then
-    passed=$((passed + 1)); printf 'PASS  %s\n' "${what}"
-  else
-    failed=$((failed + 1)); printf 'FAIL  %s\n' "${what}"
-    # The run's whole transcript at its first failure, a pointer after.
-    if [[ -n "${out:-}" && "${out}" != "${shown:-}" ]]; then
-      sed 's/^/      | /' <<<"${out}"
-      shown="${out}"
-    elif [[ -n "${out:-}" ]]; then
-      echo "      | (the run's transcript is above)"
-    fi
-  fi
+# The run's whole transcript at its first failure, a pointer after.
+shown() {
+  if [[ "${out}" == "${last_shown}" ]]; then echo "(the run's transcript is above)"; else cat <<<"${out}"; fi
 }
-has() { grep -qF -- "$2" <<<"$1"; }
-lacks() { ! grep -qF -- "$2" <<<"$1"; }
 times() { [[ "$(grep -cF -- "$2" <<<"$1")" == "$3" ]]; }
 # Each mark in the text, one after another.
 in_order() {
@@ -140,14 +115,10 @@ for mark in sys.argv[2:]:
 }
 line_is() { [[ "$(sed -n "s/^$2=//p" "$1" | tail -n 1)" == "$3" ]]; }
 
-export DEBIAN_FRONTEND=noninteractive
-printf '#!/bin/sh\nexit 101\n' >/usr/sbin/policy-rc.d
-chmod 0755 /usr/sbin/policy-rc.d
-apt-get update -qq >/dev/null 2>&1 || { echo "apt-get update failed: is Debian's archive reachable?"; exit 2; }
+apt_ready
 /tree/tools/host-packages.sh /tree/media --sources >/dev/null ||
   { echo "tools/host-packages.sh --sources could not write Debian's backports and their pin"; exit 2; }
-apt-get install -y -qq --no-install-recommends openssh-server openssh-client make python3 python3-yaml git sudo sudo-rs \
-  >/dev/null 2>&1 || { echo "apt-get could not install OpenSSH, make, Python, git, sudo and sudo-rs"; exit 2; }
+apt_get "OpenSSH, make, Python, git, sudo and sudo-rs" openssh-server openssh-client make python3 python3-yaml git sudo sudo-rs
 grep -qx ssh-mldsa44-ed25519 < <(ssh -Q HostKeyAlgorithms) ||
   { echo "This OpenSSH takes no post-quantum host key: are trixie's backports reachable?"; exit 2; }
 RS=/usr/lib/cargo/bin/sudo
@@ -2163,5 +2134,4 @@ expect "... nor a command at work on the host, a VM or this Pi" let_go
 
 expect "in none of these runs did the terminal show the marker of sudo's prompt" bash -c '[[ -s "$1" ]] && ! grep -q "\[estate-" "$1"' _ /tmp/transcripts
 
-printf '\n%d passed, %d failed\n' "${passed}" "${failed}"
-(( failed == 0 ))
+finish

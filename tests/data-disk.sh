@@ -15,36 +15,11 @@
 #                         over HTTP
 set -uo pipefail
 
-IMAGE="docker.io/library/debian:trixie@sha256:db311a288aef4e4e0a3c2c1de9a948150774c7a16ac449fc117c899faff8902c"
-
-if [[ "${1:-}" != --inside ]]; then
-  ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-  engine="$(command -v podman || command -v docker)" ||
-    { echo "Neither Podman nor Docker is installed here." >&2; exit 2; }
-  "${engine}" run --rm --privileged --network host -e HTTP_PROXY -e HTTPS_PROXY -e NO_PROXY \
-    -e http_proxy -e https_proxy -e no_proxy -v "${ROOT}:/tree:ro" "${IMAGE}" \
-    bash /tree/tests/data-disk.sh --inside
-  exit $?
-fi
+# shellcheck source=tests/lib.sh
+source "$(dirname "$0")/lib.sh"
+[[ "${1:-}" == --inside ]] || in_debian --privileged --network host
 
 # --- inside the container, as root -------------------------------------------
-passed=0
-failed=0
-skipped=0
-section() { printf '\n== %s\n' "$1"; }
-expect() {
-  local what="$1"
-  shift
-  if "$@"; then
-    passed=$((passed + 1)); printf 'PASS  %s\n' "${what}"
-  else
-    failed=$((failed + 1)); printf 'FAIL  %s\n' "${what}"
-    [[ -z "${out:-}" ]] || tail -n 15 <<<"${out}" | sed 's/^/      | /'
-  fi
-}
-skip() { skipped=$((skipped + 1)); printf 'SKIP  %s\n' "$1"; }
-has() { grep -qF -- "$2" <<<"$1"; }
-lacks() { ! grep -qF -- "$2" <<<"$1"; }
 W=/work/apps
 run() { out="$(cd "${W}" && ../tools/data-disk.sh . "$@" 2>&1)"; rc=$?; }
 done_with() { (( rc == 0 )) && has "${out}" "$1"; }
@@ -59,12 +34,8 @@ src_of() { findmnt -nro SOURCE --mountpoint "$1" 2>/dev/null; }
 # a privileged container has it only where its engine does.
 resource_cap() { (( (0x$(sed -n 's/^CapEff:[[:space:]]*//p' /proc/self/status) >> 24) & 1 )); }
 
-export DEBIAN_FRONTEND=noninteractive
-printf '#!/bin/sh\nexit 101\n' >/usr/sbin/policy-rc.d
-chmod 0755 /usr/sbin/policy-rc.d
-apt-get update -qq >/dev/null 2>&1 || { echo "apt-get update failed: is Debian's archive reachable?"; exit 2; }
-apt-get install -y -qq --no-install-recommends fdisk e2fsprogs xfsprogs procps python3 >/dev/null 2>&1 ||
-  { echo "apt-get could not install the tools the step uses"; exit 2; }
+apt_ready
+apt_get "the tools the step uses" fdisk e2fsprogs xfsprogs procps python3
 
 mkdir -p /work /disks
 cp -a /tree/apps /tree/personal /tree/tools /work/
@@ -72,7 +43,6 @@ for vm in apps personal; do
   cp "/tree/tests/fixtures/${vm}.env" "/work/${vm}/.env"
   chmod 0600 "/work/${vm}/.env"
 done
-FSTAB0='# UNCONFIGURED FSTAB FOR BASE SYSTEM'
 DD=/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_drive-scsi1
 H=/var/lib/selfhost-apps/podman
 B=/srv/backup
@@ -80,48 +50,17 @@ DROPIN=/etc/systemd/system/user@2000.service.d/selfhost-data-disk.conf
 groupadd -g 2000 apps
 useradd -u 2000 -g 2000 -M -d "${H}" -s /usr/sbin/nologin apps
 
-# udev's part in a container: a node for each partition the kernel shows on
-# a loop device, made again each time, since a partition's minor is handed
-# out afresh.
-cat >/usr/local/bin/udevadm <<'STUB'
-#!/bin/bash
-for p in /sys/class/block/loop*p*; do
-  [[ -e "${p}/dev" ]] || continue
-  n="/dev/${p##*/}"
-  rm -f "${n}"
-  mknod "${n}" b $(tr ':' ' ' <"${p}/dev")
-done
-STUB
-chmod 0755 /usr/local/bin/udevadm
-
-LOOPS=()
+loop_begin
 unmount() { umount "${H}" "${B}" /var/lib/selfhost-personal/podman 2>/dev/null; }
-cleanup() {
-  local l
-  unmount
-  for l in "${LOOPS[@]}"; do losetup -d "${l}" 2>/dev/null; done
-}
-trap cleanup EXIT
+trap 'unmount; loop_end' EXIT
 # A sparse disk of $2 on a loop device that scans its partitions, in DEV,
 # under the name Proxmox gives scsi1.
 disk() {
-  local f="/disks/$1.img"
-  truncate -s "$2" "${f}"
-  DEV="$(losetup -f)"
-  [[ -b "${DEV}" ]] || mknod "${DEV}" b 7 "${DEV#/dev/loop}"
-  losetup -P "${DEV}" "${f}" || { echo "losetup could not attach ${f}"; exit 2; }
-  LOOPS+=("${DEV}")
-  udevadm settle
+  loop_disk "$@"
   mkdir -p "${DD%/*}"
   ln -sfn "${DEV}" "${DD}"
 }
-undisk() {
-  unmount
-  losetup -d "${DEV}"
-  rm -f /run/blkid/blkid.tab "${DEV}"p[0-9]* "${DD}"
-  rm -f /disks/*.img
-  printf '%s\n' "${FSTAB0}" >/etc/fstab
-}
+undisk() { unmount; loop_undisk "${DD}"; }
 # A partition table of $@'s sizes in MiB, an empty one taking the rest.
 table() {
   local s spec="label: gpt"
@@ -356,5 +295,4 @@ expect "exit 0, podman at the personal account's home" bash -c '[[ $1 -eq 0 && "
 expect "... and its manager made to wait for it" test "$(tail -n 1 "${DROPIN}")" = "RequiresMountsFor=/var/lib/selfhost-personal/podman"
 undisk
 
-printf '\n%d passed, %d failed, %d skipped\n' "${passed}" "${failed}" "${skipped}"
-(( failed == 0 ))
+finish

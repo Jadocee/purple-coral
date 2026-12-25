@@ -23,24 +23,20 @@
 # may make device nodes, which stand for the host's disks, but not open them.
 set -uo pipefail
 
-IMAGE="docker.io/library/debian:trixie@sha256:db311a288aef4e4e0a3c2c1de9a948150774c7a16ac449fc117c899faff8902c"
 KEY_URL="https://enterprise.proxmox.com/debian/proxmox-archive-keyring-trixie.gpg"
 KEY_SHA256="136673be77aba35dcce385b28737689ad64fd785a797e57897589aed08db6e45"
 
+# shellcheck source=tests/lib.sh
+source "$(dirname "$0")/lib.sh"
 if [[ "${1:-}" != --inside ]]; then
-  ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-  engine="$(command -v podman || command -v docker)" ||
-    { echo "Neither Podman nor Docker is installed here." >&2; exit 2; }
+  needs_engine
   keydir="$(mktemp -d)"
   trap 'rm -rf "${keydir:?}"' EXIT
   curl -fsS -o "${keydir}/proxmox-archive-keyring.gpg" "${KEY_URL}" ||
     { echo "Proxmox's archive key could not be fetched from ${KEY_URL}." >&2; exit 2; }
   [[ "$(sha256sum "${keydir}/proxmox-archive-keyring.gpg" | cut -d' ' -f1)" == "${KEY_SHA256}" ]] ||
     { echo "Proxmox's archive key is not the one its page names (sha256 ${KEY_SHA256})." >&2; exit 2; }
-  "${engine}" run --rm --network host --cap-add MKNOD -e HTTP_PROXY -e HTTPS_PROXY -e NO_PROXY \
-    -e http_proxy -e https_proxy -e no_proxy -v "${ROOT}:/tree:ro" -v "${keydir}:/pvekey:ro" "${IMAGE}" \
-    bash /tree/tests/proxmox-host.sh --inside
-  exit $?
+  in_debian --network host --cap-add MKNOD -v "${keydir}:/pvekey:ro"
 fi
 
 # --- inside the container, as root -------------------------------------------
@@ -52,21 +48,6 @@ sed "s#^BRIDGE_SYS=/sys/class/net/vmbr0/bridge\$#BRIDGE_SYS=${NET}#" /tree/gatew
 grep -qx "BRIDGE_SYS=${NET}" "${S}" || { echo "The script names vmbr0's bridge files on no line this test can move."; exit 2; }
 D=/etc/apt/sources.list.d
 DROPIN=/etc/ssh/sshd_config.d/00-selfhost.conf
-passed=0
-failed=0
-section() { printf '\n== %s\n' "$1"; }
-expect() {
-  local what="$1"
-  shift
-  if "$@"; then
-    passed=$((passed + 1)); printf 'PASS  %s\n' "${what}"
-  else
-    failed=$((failed + 1)); printf 'FAIL  %s\n' "${what}"
-    [[ -z "${out:-}" ]] || tail -n 15 <<<"${out}" | sed 's/^/      | /'
-  fi
-}
-has() { grep -qF -- "$2" <<<"$1"; }
-lacks() { ! grep -qF -- "$2" <<<"$1"; }
 # The script as the admin machine sends it: bash -s, the script on stdin.
 apply() { bash -s "$@" <"${S}" 2>&1; }
 up() { local p; p="$(cat /run/sshd.pid 2>/dev/null)"; [[ -n "${p}" ]] && kill -0 "${p}" 2>/dev/null; }
@@ -76,12 +57,8 @@ login() {
 }
 sums() { sha256sum "${D}"/* /etc/apt/preferences.d/selfhost-backports /etc/apt/apt.conf.d/52selfhost-unattended-upgrades "${DROPIN}" 2>/dev/null; }
 
-export DEBIAN_FRONTEND=noninteractive
-printf '#!/bin/sh\nexit 101\n' >/usr/sbin/policy-rc.d
-chmod 0755 /usr/sbin/policy-rc.d
-apt-get update -qq >/dev/null 2>&1 || { echo "apt-get update failed: is Debian's archive reachable?"; exit 2; }
-apt-get install -y -qq --no-install-recommends openssh-server openssh-client make python3 perl >/dev/null 2>&1 ||
-  { echo "apt-get could not install trixie's OpenSSH, make, Python and Perl"; exit 2; }
+apt_ready
+apt_get "trixie's OpenSSH, make, Python and Perl" openssh-server openssh-client make python3 perl
 # ssh.service as systemd would run it, for the script's reload, and a restart
 # as the Pi sees one: sshd gone, then back on a new boot ID, which
 # /run/fake-boot-id stands for. With /run/no-return, it stays gone.
@@ -1831,5 +1808,4 @@ expect "unattended-upgrades to install: exit 1, nothing installed, saying so" ba
   ! grep -q "^apt-get install" /tmp/calls && ! dpkg-query -W unattended-upgrades >/dev/null 2>&1' _ "${rc}" "${out}"
 expect "... and no resolver named" has "${out}" "asking no resolver (/tmp/resolv.conf)."
 
-printf '\n%d passed, %d failed\n' "${passed}" "${failed}"
-(( failed == 0 ))
+finish

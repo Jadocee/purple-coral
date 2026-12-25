@@ -20,7 +20,8 @@
 # are stand-ins, so that nothing here reaches a gateway this machine runs.
 set -uo pipefail
 
-ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+# shellcheck source=tests/lib.sh
+source "$(dirname "$0")/lib.sh"
 [[ $EUID -eq 0 ]] || { echo "Run it as root (sudo $0), as the script it runs asks for." >&2; exit 2; }
 PODMAN="$(command -v podman)" || { echo "Podman is not installed here." >&2; exit 2; }
 
@@ -34,20 +35,6 @@ cleanup() {
 }
 trap cleanup EXIT
 
-passed=0
-failed=0
-section() { printf '\n== %s\n' "$1"; }
-expect() {
-  local what="$1"
-  shift
-  if "$@"; then
-    passed=$((passed + 1)); printf 'PASS  %s\n' "${what}"
-  else
-    failed=$((failed + 1)); printf 'FAIL  %s\n' "${what}"
-    [[ -z "${out:-}" ]] || sed 's/^/      | /' <<<"${out}" | tail -n 15
-  fi
-}
-has() { grep -qF -- "$2" <<<"$1"; }
 is() { [[ "$1" == "$2" ]] || { out+=$'\n'"got  $1"$'\n'"want $2"; return 1; }; }
 
 # --- the tree, and what stands in for the host ---------------------------------
@@ -257,5 +244,4 @@ expect "it goes on to up where that fails" is "${ran}" "pg-upgrade.sh,wg-easy-co
 stack_step 130
 expect "Ctrl-C there ends it" is "${rc}|${ran}" "130|pg-upgrade.sh,wg-easy-config.sh --first-start,"
 
-printf '\n%d passed, %d failed\n' "${passed}" "${failed}"
-[[ ${failed} -eq 0 ]]
+finish

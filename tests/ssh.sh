@@ -24,41 +24,19 @@
 # PerSourcePenalties holds a refused one against the address it came from.
 set -uo pipefail
 
-IMAGE="docker.io/library/debian:trixie@sha256:db311a288aef4e4e0a3c2c1de9a948150774c7a16ac449fc117c899faff8902c"
-
-if [[ "${1:-}" != --inside ]]; then
-  ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-  engine="$(command -v podman || command -v docker)" ||
-    { echo "Neither Podman nor Docker is installed here." >&2; exit 2; }
-  exec "${engine}" run --rm --network host -e HTTP_PROXY -e HTTPS_PROXY -e NO_PROXY \
-    -e http_proxy -e https_proxy -e no_proxy -v "${ROOT}:/tree:ro" "${IMAGE}" \
-    bash /tree/tests/ssh.sh --inside
-fi
+# shellcheck source=tests/lib.sh
+source "$(dirname "$0")/lib.sh"
+[[ "${1:-}" == --inside ]] || in_debian --network host
 
 # --- inside the container, as root -------------------------------------------
 B=/tree/tools/host-baseline.sh
 H=/work/h
 DROPIN=/etc/ssh/sshd_config.d/00-selfhost.conf
 LOG=/var/log/sshd.log
-passed=0
-failed=0
-section() { printf '\n== %s\n' "$1"; }
-expect() {
-  local what="$1"
-  shift
-  if "$@"; then
-    passed=$((passed + 1)); printf 'PASS  %s\n' "${what}"
-  else
-    failed=$((failed + 1)); printf 'FAIL  %s\n' "${what}"
-    [[ -z "${out:-}" ]] || tail -n 15 <<<"${out}" | sed 's/^/      | /'
-  fi
-}
-has() { grep -qF -- "$2" <<<"$1"; }
 # The function above is this test's. Expect, the program that answers the
 # prompts, is called as command expect.
 # A line of its own, as a command's output has it.
 said() { grep -qxF -- "$2" < <(tr -d '\r' <<<"$1"); }
-lacks() { ! grep -qF -- "$2" <<<"$1"; }
 matches() { grep -qE -- "$2" <<<"$1"; }
 up() { local p; p="$(cat /run/sshd.pid 2>/dev/null)"; [[ -n "${p}" ]] && kill -0 "${p}" 2>/dev/null; }
 same() { cmp -s "$1" "$2"; }
@@ -82,9 +60,6 @@ KbdInteractiveAuthentication no
 PermitRootLogin no'
 old_policy() { printf '%s\n' "${OLD_POLICY}" >"${DROPIN}"; chmod 0644 "${DROPIN}"; reload; }
 
-printf '#!/bin/sh\nexit 101\n' >/usr/sbin/policy-rc.d
-chmod 0755 /usr/sbin/policy-rc.d
-export DEBIAN_FRONTEND=noninteractive
 # Whether the policy is in place when apt hands dpkg openssh-server's
 # package, so before it is unpacked, let alone started.
 cat >/usr/local/sbin/policy-before-dpkg <<HOOK
@@ -94,11 +69,10 @@ if [ -e ${DROPIN} ]; then echo yes; else echo no; fi >>/tmp/policy-before-dpkg
 HOOK
 chmod 0755 /usr/local/sbin/policy-before-dpkg
 printf 'DPkg::Pre-Install-Pkgs { "/usr/local/sbin/policy-before-dpkg"; };\n' >/etc/apt/apt.conf.d/99policy-before-dpkg
-apt-get update -qq >/dev/null 2>&1 || { echo "apt-get update failed: is Debian's archive reachable?"; exit 2; }
+apt_ready
 /tree/tools/host-packages.sh /tree/media --sources >/dev/null ||
   { echo "tools/host-packages.sh --sources could not write Debian's backports and their pin"; exit 2; }
-apt-get install -y -qq --no-install-recommends sudo openssh-client iproute2 expect bsdutils python3 >/dev/null 2>&1 ||
-  { echo "apt-get could not install the test's tools"; exit 2; }
+apt_get "the test's tools" sudo openssh-client iproute2 expect bsdutils python3
 rm -f /tmp/policy-before-dpkg
 useradd -m -s /bin/bash -G sudo owner && echo 'owner:owner-pw' | chpasswd
 useradd -m -s /bin/bash guest && echo 'guest:guest-pw' | chpasswd
@@ -488,5 +462,4 @@ expect "... --check fails, naming 10.6" has "${out}" "has no post-quantum host k
 out="$(login 35 owner owner 'id -un')"
 expect "... and owner still logs in" said "${out}" owner
 
-printf '\n%d passed, %d failed\n' "${passed}" "${failed}"
-(( failed == 0 ))
+finish

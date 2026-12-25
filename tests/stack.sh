@@ -35,8 +35,9 @@
 # every other question on.
 set -uo pipefail
 
+# shellcheck source=tests/lib.sh
+source "$(dirname "$0")/lib.sh"
 if [[ "${1:-}" != --inside ]]; then
-  ROOT="$(cd "$(dirname "$0")/.." && pwd)"
   IMAGE=localhost/estate-sandbox:trixie
   BOX=estate-stack-test
   [[ $EUID -eq 0 ]] || { echo "Run it as root: a box is a privileged container." >&2; exit 2; }
@@ -66,19 +67,7 @@ fi
 # --- inside the box, as root --------------------------------------------------
 PLANT=/opt/plant
 SECRET='correct horse+battery/staple'
-passed=0
-failed=0
-section() { printf '\n== %s\n' "$1"; }
-expect() {
-  local what="$1"
-  shift
-  if "$@"; then
-    passed=$((passed + 1)); printf 'PASS  %s\n' "${what}"
-  else
-    failed=$((failed + 1)); printf 'FAIL  %s\n' "${what}"
-    [[ -z "${out:-}" ]] || sed 's/^/      | /' <<<"${out}"
-  fi
-}
+shown() { cat <<<"${out}"; }
 is() { [[ "$1" == "$2" ]]; }
 # Whether the output has a line like each pattern, and whether it has none of
 # the texts.
@@ -914,6 +903,5 @@ told rk-once
 expect "a one-off for another user has them copied before it runs, says so and uses that copy" is \
   "${rc} $(copying once) ${out##*$'\n'}" "0 3 1 ran"
 
-printf '\n%d passed, %d failed\n' "${passed}" "${failed}"
 : >/run/plant/ended
-(( failed == 0 ))
+finish

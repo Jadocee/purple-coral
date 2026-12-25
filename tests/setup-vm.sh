@@ -25,36 +25,16 @@
 #   tests/setup-vm.sh     needs Podman, or Docker, and no network
 set -uo pipefail
 
-IMAGE="docker.io/library/debian:trixie@sha256:db311a288aef4e4e0a3c2c1de9a948150774c7a16ac449fc117c899faff8902c"
-
-if [[ "${1:-}" != --inside ]]; then
-  ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-  engine="$(command -v podman || command -v docker)" ||
-    { echo "Neither Podman nor Docker is installed here." >&2; exit 2; }
-  exec "${engine}" run --rm --network none -v "${ROOT}:/tree:ro" "${IMAGE}" \
-    bash /tree/tests/setup-vm.sh --inside
-fi
+# shellcheck source=tests/lib.sh
+source "$(dirname "$0")/lib.sh"
+[[ "${1:-}" == --inside ]] || in_debian --network none
 
 # --- inside the container, as root -------------------------------------------
 E=/opt/selfhost
 M="${E}/media"
 RAN=/tmp/ran
 FAILS=/tmp/fails
-passed=0
-failed=0
-section() { printf '\n== %s\n' "$1"; }
-expect() {
-  local what="$1"
-  shift
-  if "$@"; then
-    passed=$((passed + 1)); printf 'PASS  %s\n' "${what}"
-  else
-    failed=$((failed + 1)); printf 'FAIL  %s\n' "${what}"
-    [[ -z "${out:-}" ]] || tail -n 25 <<<"${out}" | sed 's/^/      | /'
-  fi
-}
-has() { grep -qF -- "$2" <<<"$1"; }
-lacks() { ! grep -qF -- "$2" <<<"$1"; }
+shown() { tail -n 25 <<<"${out}"; }
 
 # The media VM's late steps, each with the script it runs, in the order they
 # come.
@@ -460,5 +440,4 @@ restore_end media
 expect "media: Homarr with no account: left out, and the rest restored" bash -c '[[ $1 == 0 && "$2" == *"Restored. "* ]] &&
   tail -n 1 /tmp/ran | grep -qx "stack $3 up without media-homarr"' _ "${rc}" "${out}" "${E}/media"
 
-printf '\n%d passed, %d failed\n' "${passed}" "${failed}"
-(( failed == 0 ))
+finish
