@@ -114,7 +114,8 @@ backup_field=NONE
 [[ -n "${newest}" ]] && backup_field="${age} old"
 
 # What the resources check crossed, from the list host-health.sh leaves:
-# sizes and per cents, no name of a file or an app.
+# sizes, per cents and the names of mounts, containers and the system's own
+# files, never of what the apps hold.
 crossed=""
 if [[ "${UNIT}" == gateway-health.service && -s /run/selfhost-health/gateway.breaches ]]; then
   crossed="$(printf '\ncrossed: %s' "$(paste -sd '|' /run/selfhost-health/gateway.breaches | sed 's/|/. /g')")"

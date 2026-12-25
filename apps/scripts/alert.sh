@@ -82,8 +82,9 @@ if [[ "${job}" == dependency || "${job}" == timeout ]] && (( ${ended:-0} > ${cha
     [[ "${state}" == active* ]] || what+=". ${dep} is ${state}"
   done
 fi
-# What it crossed, from the list host-health.sh leaves: sizes and per cents, no
-# name of a file or an app.
+# What it crossed, from the list host-health.sh leaves: sizes, per cents and
+# the names of mounts, containers and the system's own files, never of what
+# the apps hold.
 if [[ "${unit}" == apps-health.service && -s /run/selfhost-health/apps.breaches ]]; then
   what="crossed a threshold: $(paste -sd '|' /run/selfhost-health/apps.breaches | sed 's/|/. /g')"
 fi
