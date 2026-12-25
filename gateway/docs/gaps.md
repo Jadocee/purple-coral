@@ -95,8 +95,11 @@ standby while it holds `${DNS_VIP}`. `make inventory` names it, and
 - Whether this unit's firmware holds the one-way rules statefully, and a rule to
   the WAN scoped by port, is read from TP-Link's FAQs, not seen. docs/09-iot.md
   §10.2 shows the first, and §10.1's `dig @1.1.1.1` the second.
-- That the standby's `.env` names the Pi's `IOT_SUBNET` is checked by neither
-  host, as neither reads the other's `.env`. The Pi's `make validate` says so.
+- That the standby's `.env` names the Pi's `IOT_SUBNET` is checked only through
+  the rules the sync takes there. The standby's `make smoke` fails while they
+  name the vacuum or the television at an address it does not answer. Until the
+  Pi's `.env` names either, neither host can tell, and the Pi's `make validate`
+  says so.
 
 ### 30. The geoblock has not been through a boot on the Pi
 

@@ -450,9 +450,11 @@ declare the network dead, which is indistinguishable from a real fault
 `IOT_SUBNET`, the segment as well. Its `make validate` holds the grant to
 exactly those, and its `make firewall` loads it. The Pi's `make validate`
 checks that the standby's checkout can take the range, but it cannot see
-the standby's `.env`, so it reminds you rather than proving it. Left empty
-there, the segment resolves nothing while the standby holds `${DNS_VIP}`,
-and its appliances lose their cloud until the Pi takes the address back.
+the standby's `.env`, so it reminds you rather than proving it. The standby's
+`make smoke` fails once the sync has brought it the vacuum's or the
+television's rules for an address it does not answer. Left empty there, the
+segment resolves nothing while the standby holds `${DNS_VIP}`, and its
+appliances lose their cloud until the Pi takes the address back.
 
 **What the tools say about it:**
 

@@ -36,6 +36,8 @@ skip() {
 source "${ROOT}/scripts/lib.sh"
 # shellcheck source=../tools/smoke-lib.sh
 source "${STACK_TOOLS}/smoke-lib.sh"
+# shellcheck source=scripts/dns-clients.sh
+source "${ROOT}/scripts/dns-clients.sh"
 load_env "${ROOT}/.env"
 
 need() { command -v "$1" >/dev/null 2>&1; }
@@ -246,12 +248,13 @@ else
     printf '      no longer match its account, 000 that nothing answered on %s:3000, 307 that\n' "${agh_ip}"
     printf '      force_https is on (make adguard turns it off)\n'
   else
+    dns_clients 2>/dev/null || true
     verdict="$(python3 - "${agh_dir}" "${DOMAIN}" "${PI_LAN_IP}" "${LISTS}" "${STANDBY_LAN_IP}" \
-                 "${ROOT}/tls/adguard.crt" 2>&1 <<'AGHPY'
-import base64, datetime, json, os, socket, ssl, sys
+                 "${ROOT}/tls/adguard.crt" "${DNS_CLIENTS:-}" 2>&1 <<'AGHPY'
+import base64, datetime, ipaddress, json, os, re, socket, ssl, sys
 
 where, domain, pi, lists = sys.argv[1], sys.argv[2].lower().rstrip("."), sys.argv[3], sys.argv[4]
-standby, cert = sys.argv[5], sys.argv[6]
+standby, cert, clients = sys.argv[5], sys.argv[6], sys.argv[7]
 # docs/decisions.md, the lean blocklists: where a rebuild stays inside the
 # memory AdGuard has on a Zero, with room for the lists' own daily swings.
 BUDGET = 380000
@@ -355,6 +358,28 @@ else:
           "AdGuard does not hold %s, which config/static/adguard/filters.tsv names: make adguard adds it"
           % ", ".join(absent))
 
+# The gateway's rules name one device, or the work network, by its address, and
+# the sync brings them. One the firewall here does not answer is in a network
+# the gateway's .env names and this one does not, which nothing else shows
+# before a takeover leaves it with no DNS.
+answered = [ipaddress.ip_network(n) for n in clients.split(", ") if n]
+theirs, named = False, set()
+for rule in filtering.get("user_rules") or []:
+    if re.match(r"! (BEGIN|END) selfhost-gateway ", rule):
+        theirs = rule.startswith("! BEGIN")
+    found = re.search(r"\$client=([0-9.]+(?:/[0-9]+)?)(?:,|$)", rule)
+    if theirs and found:
+        named.add(ipaddress.ip_network(found[1], strict=False))
+strangers = sorted(str(n).removesuffix("/32") for n in named if not any(n.subnet_of(a) for a in answered))
+if named:
+    check(not strangers,
+          "the firewall here answers every address the gateway's rules name",
+          "the gateway's rules name %s, which the firewall here does not answer: give IOT_SUBNET and WORK_SUBNET "
+          "the values the gateway's .env has, then make firewall" % ", ".join(strangers))
+else:
+    print("NOTE the sync has brought no rule that names an address, so IOT_SUBNET and WORK_SUBNET are compared with "
+          "nothing")
+
 # The settings this standby owns: a short query log on an SD card, and neither
 # log nor statistics filled with keepalived's probe every two seconds.
 check(querylog.get("interval") == QUERYLOG_MS,
@@ -432,6 +457,7 @@ AGHPY
           OK*)   pass "AdGuard: ${line#OK   }" ;;
           FAIL*) bad "AdGuard: ${line#FAIL }" ;;
           SKIP*) skip "AdGuard: ${line#SKIP }" ;;
+          NOTE*) note "AdGuard: ${line#NOTE }" ;;
         esac
       done <<<"${verdict}"
     fi

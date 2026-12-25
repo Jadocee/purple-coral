@@ -571,8 +571,9 @@ through it. What surrounds it:
    [README](../../standby#readme). Its `setup.sh` installs the packages and
    stops once it has created `.env`. In that `.env`:
    - `DOMAIN`, `LAN_SUBNET`, `ROUTER_IP`, `PI_LAN_IP`, `STANDBY_LAN_IP`,
-     `DNS_VIP`, `ADMIN_SUBNET` and `IOT_SUBNET` match this Pi's exactly.
-     `IOT_SUBNET` stays empty while this Pi has no IoT network. Copy `TZ` too.
+     `DNS_VIP`, `ADMIN_SUBNET`, `IOT_SUBNET` and `WORK_SUBNET` match this Pi's
+     exactly. `IOT_SUBNET` stays empty while this Pi has no IoT network, and
+     `WORK_SUBNET` while it has no work network. Copy `TZ` too.
    - `LAN_IF` is the Zero's USB adapter (`ip -br link`). `ADGUARD_USER` and
      `ADGUARD_PASSWORD` are the account `setup.sh` generated, never this Pi's.
    - `ALERT_URL` is the standby's own ntfy topic, never a service published
@@ -642,6 +643,12 @@ through it. What surrounds it:
    reports "standby parity NOT checked", not a pass. With failover off it
    compares nothing and says the comparison is not needed, which is why step 1's
    `make validate` comes after both addresses are set.
+
+   It reads the standby's checkout, never its `.env`. Of the values the two
+   share, only `IOT_SUBNET` and `WORK_SUBNET` break nothing when they differ
+   until a takeover leaves that network with no DNS. The standby's `make smoke`
+   fails once the sync has brought it a rule for an address it does not answer:
+   the work network's, the vacuum's or the television's.
 6. **Switch the LAN over.** Lower the DHCP lease time at least one lease
    period ahead, then advertise `${DNS_VIP}` alone (docs/05-router.md §2).
    Run `client-check.sh` from a wired and a wireless client.

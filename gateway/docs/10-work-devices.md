@@ -370,8 +370,9 @@ reinstalled or failing, the standby answers the segment at `${DNS_VIP}`, once
 its own `.env` names the same `WORK_SUBNET`. adguardhome-sync carries the rules
 and the client to it, so a takeover changes nothing the devices see. The Pi's
 `make validate` checks that the standby's checkout can take the range, and the
-standby's holds its DNS grant to it. With failover off there is no fallback: the
-segment resolves nothing while AdGuard is down, as the LAN does.
+standby's holds its DNS grant to it. The standby's `make smoke` fails while the
+rules name a range its own `.env` does not. With failover off there is no
+fallback: the segment resolves nothing while AdGuard is down, as the LAN does.
 
 ## 8. The Pi
 

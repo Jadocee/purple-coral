@@ -271,9 +271,13 @@ during a takeover, and would cut every work device's.
   names stay refused.
 
 **Do not** leave `IOT_SUBNET` or `WORK_SUBNET` empty here while the gateway
-sets it. It is silent until a takeover: neither host reads the other's
-`.env`. Nor admit a segment anywhere but the DNS grant, `admin_nets` above
-all, which would hand an appliance or a work device SSH here.
+sets it: that network would have no DNS in a takeover. Neither host reads the
+other's `.env`, so `make smoke` goes by the gateway's rules that the sync
+brings, and fails while one names an address the firewall here does not
+answer. The work network's always do. The IoT network's do once the gateway
+names its vacuum or television, and until then nothing tells. Nor admit a
+segment anywhere but the DNS grant, `admin_nets` above all, which would hand
+an appliance or a work device SSH here.
 
 ### AdGuard's API from `PI_LAN_IP` alone, over HTTPS (2026-10-03)
 
