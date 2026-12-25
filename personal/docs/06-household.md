@@ -577,7 +577,9 @@ partner's Up token and nothing of Actual's. It
 asks `api.up.com.au`, with GET requests alone, for the accounts that partner
 names. It fetches their settled transactions from the last 30 days (once a
 day the last 90, never before the partner's cut-over date) and every hold,
-for the balance check below. It writes one file per partner to
+for the balance check below. After more than 60 days without a read, as when
+a token was revoked for a season, it starts 30 days before the last one, so
+that nothing is left out. It writes one file per partner to
 `CONFIG_ROOT/household/feeds/<A|B>`, mode 0600, and mounts nothing else.
 Then the job, on `personal_apps`, with Actual's token and no Up token,
 imports what the files hold into each partner's budget and deletes them.

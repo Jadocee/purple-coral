@@ -16,7 +16,8 @@ use crate::log::Log;
 
 const HOUR: i64 = 3_600_000;
 const DAY: i64 = 24 * HOUR;
-/// Days read on every run: a hold settling late is still within them.
+/// Days read on every run, and before the last read after a silence: a hold
+/// settling late is still within them.
 const WINDOW_DAYS: i64 = 30;
 /// Days read once a day, for a transaction settling later still.
 const LONG_WINDOW_DAYS: i64 = 90;
@@ -105,7 +106,8 @@ struct Window {
 fn window(state: &State, cut_over: &str, now: i64, tz: &TimeZone) -> Window {
     let long = !time(state.last_long.as_ref()).is_some_and(|t| t > now - DAY);
     let days = if long { LONG_WINDOW_DAYS } else { WINDOW_DAYS };
-    let start = Timestamp::from_millisecond(now - days * DAY)
+    let last = time(state.last_ok.as_ref()).unwrap_or(now);
+    let start = Timestamp::from_millisecond((now - days * DAY).min(last - WINDOW_DAYS * DAY))
         .expect("a time within jiff's range")
         .to_zoned_datetime(tz.clone())
         .date()
@@ -620,7 +622,7 @@ mod tests {
 
     fn state(last_long: Option<&str>) -> State {
         State {
-            last_ok: None,
+            last_ok: last_long.map(|t| Value::String(t.into())),
             last_long: last_long.map(|t| Value::String(t.into())),
         }
     }
@@ -665,6 +667,16 @@ mod tests {
 
         let w = window(&state(Some("not a time")), "2026-12-01", now, &tz);
         assert!(w.long);
+
+        let silent = state(Some("2026-08-23T03:00:00.000Z"));
+        let w = window(&silent, "2026-01-01", now, &tz);
+        assert!(w.long);
+        assert_eq!(
+            w.from, "2026-07-24",
+            "silent for 120 days, from 30 before the last read"
+        );
+        let w = window(&silent, "2026-08-01", now, &tz);
+        assert_eq!(w.from, "2026-08-01", "never before the cut-over");
     }
 
     #[test]

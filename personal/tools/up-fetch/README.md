@@ -31,8 +31,9 @@ accounts are read once, with the first partner's token that sees them. For
 each, a run reads:
 
 - the settled transactions of the last 30 days, or of the last 90 once a
-  day, never from before the cut-over date, so a hold that settles late is
-  still read
+  day, so a hold that settles late is still read. After a longer silence it
+  reads from 30 days before the last read. Nothing is read from before the
+  cut-over date
 - every hold, whatever its age, and each account's settled balance, which
   is Up's balance less its holds
 
