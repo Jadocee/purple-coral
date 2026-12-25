@@ -1662,6 +1662,9 @@ make pg-upgrade DROP_OLD=1
    - **`cache_ttl_min` 0**, the minimum-TTL override, with optimistic caching
      off. keepalived's Unbound probe is a TTL-0 record, and either setting
      would let AdGuard answer it from cache after Unbound had died.
+   - **`use_private_ptr_resolvers` off**, so the household's private addresses
+     are never looked up outside it (docs/decisions.md, The containers resolve
+     through `1.1.1.1`, then `9.9.9.9`).
    - **The rewrite `*.<domain>` -> `<PI_LAN_IP>`**, and rewrites and filtering
      on.
    - **The household's look**: the liquid glass of the admin dashboard, light or

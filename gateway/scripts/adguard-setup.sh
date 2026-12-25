@@ -22,6 +22,8 @@
 #     browser's page load passes. AdGuard drops a query over it unanswered.
 #   no minimum TTL and no optimistic cache, so keepalived's TTL-0 probe is
 #     never answered for an Unbound that has died.
+#   no reverse lookup of a private address: AdGuard would ask its container's
+#     resolvers, 1.1.1.1 and 9.9.9.9, for each device it meets.
 #   the *.DOMAIN rewrite to PI_LAN_IP, enabled, with rewrites and filtering on.
 # Everything else in AdGuard is the household's own: the blocklists are
 # adguard-filters.sh's, added and never forced, and the query log, the
@@ -89,7 +91,7 @@ domain = os.environ["DOMAIN"].rstrip(".").lower()
 pi = os.environ["PI_LAN_IP"]
 rewrite = "*." + domain
 HELD = {"upstream_dns": ["172.28.1.53:53"], "ratelimit": 1000, "ratelimit_subnet_len_ipv4": 32,
-        "cache_ttl_min": 0, "cache_optimistic": False}
+        "cache_ttl_min": 0, "cache_optimistic": False, "use_private_ptr_resolvers": False}
 failures = []
 
 

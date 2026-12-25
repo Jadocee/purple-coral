@@ -3501,6 +3501,19 @@ and the names AdGuard's query log held a second later.
 - Not run: on the Pi, with a browser's own page loads or over TCP, which AdGuard
   never limits.
 
+### AdGuard's lookups of private addresses (2026-12-25)
+
+AdGuard Home v1.0.3 with a stand-in at Unbound's address and at each of its
+container's resolvers, `1.1.1.1` and `9.9.9.9`, writing down what it was asked.
+
+- As AdGuard ships, the first question from a device it had not met made it ask
+  `1.1.1.1` for the name of that device's address, and a device's own reverse
+  lookup of another private address went to `9.9.9.9`.
+- Once `adguard-setup.sh` had run, neither was asked anything, by a device met
+  before or a new one. The reverse lookup was answered NXDOMAIN, as it had been,
+  and that of a public address went to Unbound.
+- Not run: on the Pi.
+
 ### adguardhome-sync (2026-12-25)
 
 v0.10.4, read against v0.10.3 and taken before the three days the estate waits

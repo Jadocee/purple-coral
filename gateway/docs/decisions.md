@@ -1633,10 +1633,13 @@ the second resolver unused.
 
 The cost is accepted: Cloudflare and Quad9 see the containers' infrastructure
 lookups (the hub, ACME and the plugin registry), as the host's last-resort line
-already allowed, and `LOG_REMOTE_URL` must be a public name or an address. A
-container keeps the resolver settings it was created with, so a change needs
-each restarted, which `make up` does for every one that started before the
-settings last changed.
+already allowed, and `LOG_REMOTE_URL` must be a public name or an address. They
+do not see the household's addresses. AdGuard sends a reverse lookup of a
+private address to its container's resolvers, one for each device it meets, so
+`adguard-setup.sh` holds `use_private_ptr_resolvers` off, and AdGuard answers
+NXDOMAIN itself, as they did. A container keeps the resolver settings it was
+created with, so a change needs each restarted, which `make up` does for every
+one that started before the settings last changed.
 
 ### AdGuard is configured through its API (2026-10-03)
 

@@ -783,6 +783,10 @@ check(dns.get("upstream_dns") == ["172.28.1.53:53"],
       "upstream_dns is %s, not [\"172.28.1.53:53\"]: AdGuard resolves an upstream name through "
       "its public bootstrap servers, never its container's resolvers, and the sync copies this to the standby"
       % json.dumps(dns.get("upstream_dns")))
+check(dns.get("use_private_ptr_resolvers") is False,
+      "use_private_ptr_resolvers is off, so no private address is looked up outside the house",
+      "use_private_ptr_resolvers is %s: AdGuard asks 1.1.1.1 and 9.9.9.9, its container's resolvers, for the "
+      "name of each private address it meets: make adguard" % json.dumps(dns.get("use_private_ptr_resolvers")))
 check(filtering.get("enabled") is True,
       "filtering is enabled",
       "filtering is disabled: nothing is blocked, and the *.%s rewrite is switched off with it" % domain)
