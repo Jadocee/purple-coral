@@ -480,8 +480,8 @@ archive that day: 94 of 94.
 ### Every package's files read each week (2026-12-12)
 
 `tests/host-health.sh` in a Debian 13 container with dpkg 1.22.22 and 79
-packages, on 2026-12-15: 34 of 34. On 2026-12-12, before its check of the
-filesystems `/etc/fstab` mounts, 29 of 29.
+packages, on 2026-12-25: 40 of 40. On 2026-12-15, before it passed over a
+file its own package's script writes into, 34 of 34.
 
 - The first run read every package once, finished the sweep and passed.
   The next run read none.
@@ -494,6 +494,11 @@ filesystems `/etc/fstab` mounts, 29 of 29.
   nothing held.
 - A changed configuration file, a changed file under `/etc` and a missing
   file under `/usr` passed, while `dpkg --verify` named all three.
+- A stand-in for rpi-usb-gadget 1.0.6, built with `dpkg-deb`, its
+  `g_ether.conf` as that release ships it and its postinst writing a serial
+  number in. The run passed and named no file, while `dpkg --verify` saw the
+  checksum differ. Another change to the file failed the run, naming it and
+  the package. Installed again, the next run passed.
 - With each read slowed to half a second, the first run stopped at its 20
   seconds, having read packages in order, and kept the next one's name. Later
   runs went on from there and finished the sweep, each package read once.

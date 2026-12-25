@@ -191,12 +191,32 @@ PKGS=/var/lib/selfhost-health/packages
 SWEEP_EVERY=$(( 7 * 86400 ))
 SWEEP_BUDGET=20
 
+# Files a package's own maintainer script writes into as it installs, so that
+# dpkg's checksum, taken of the file as shipped, never matches. Each is passed
+# over while undoing that write gives dpkg's checksum back, so any other change
+# to it still shows. rpi-usb-gadget 1.0's postinst puts the board's serial
+# number from /proc/cpuinfo in place of g_ether.conf's <serial>, and 1.1 ships
+# no such file.
+declare -A STAMPED=(
+  ["rpi-usb-gadget /usr/lib/modprobe.d/g_ether.conf"]='s/iSerialNumber=[0-9A-Fa-f]*/iSerialNumber=<serial>/g'
+)
+stamped() {
+  local undo="${STAMPED["$1 $2"]:-}" want
+  [[ -n "${undo}" ]] || return 1
+  want="$(dpkg-query --control-show "$1" md5sums 2>/dev/null | awk -v f="${2#/}" '$2 == f { print $1 }')"
+  [[ -n "${want}" && "$(sed -E "${undo}" "$2" 2>/dev/null | md5sum)" == "${want}  -" ]]
+}
+
 # A package's files under /usr whose checksum is not dpkg's, from dpkg
 # --verify's fixed columns: the third flag is the checksum's, the eleventh
 # character marks a configuration file, and the path starts at the thirteenth.
 changed_files() {
+  local f
   nice -n 19 dpkg --verify "$1" </dev/null 2>/dev/null |
-    awk 'substr($0, 3, 1) == "5" && substr($0, 11, 1) != "c" && substr($0, 13) ~ /^\/usr\// { print substr($0, 13) }'
+    awk 'substr($0, 3, 1) == "5" && substr($0, 11, 1) != "c" && substr($0, 13) ~ /^\/usr\// { print substr($0, 13) }' |
+    while IFS= read -r f; do
+      stamped "$1" "${f}" || printf '%s\n' "${f}"
+    done
 }
 read_package() {
   local changed

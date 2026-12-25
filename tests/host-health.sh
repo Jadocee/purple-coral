@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # tools/host-health.sh's read of every package's files under /usr, run in a
 # Debian 13 container: the first sweep, a sweep not yet due, a file changed
-# and put back, what it passes over, a package removed while changed, and a
-# sweep that outlasts a run's budget and resumes at the next. Then its check
+# and put back, what it passes over, a package removed while changed, a file
+# its own package's script writes into and a sweep that outlasts a run's
+# budget, resuming at the next. Then its check
 # of the filesystems /etc/fstab mounts at boot. Each case
 # states what it expects, and the run exits 1 if any does not hold. Packages
 # come from Debian's archive as it is that day. Run it when the read changes
@@ -124,7 +125,36 @@ expect "a configuration file, a file outside /usr and a missing one: exit 0" tes
 expect "... none named" lacks "${out}" "FAIL  "
 expect "dpkg itself sees all three, and nothing else" test "$(/usr/bin/dpkg --verify | wc -l)" -eq 3
 
-section "7. a sweep longer than a run's budget"
+section "7. a file its own package's script writes into"
+# rpi-usb-gadget 1.0 as Raspberry Pi OS ships it: g_ether.conf with
+# <serial>, which its postinst replaces with the board's serial number.
+G=/usr/lib/modprobe.d/g_ether.conf
+mkdir -p /tmp/gadget/DEBIAN /tmp/gadget/usr/lib/modprobe.d
+printf 'Package: rpi-usb-gadget\nVersion: 1.0.4\nArchitecture: all\nMaintainer: Test <test@example.test>\nDescription: stand-in\n' \
+  >/tmp/gadget/DEBIAN/control
+printf '#!/bin/sh\nset -e\nsed -i "s/<serial>/10000000abcdef12/g" %s\n' "${G}" >/tmp/gadget/DEBIAN/postinst
+chmod 0755 /tmp/gadget/DEBIAN/postinst
+printf 'options g_ether idVendor=0x2E8A idProduct=0x0013 iManufacturer="Raspberry Pi Ltd." bcdDevice=0x0100 iProduct="Raspberry Pi USB Gadget" iSerialNumber=<serial>\n' \
+  >/tmp/gadget/usr/lib/modprobe.d/g_ether.conf
+dpkg-deb --build --root-owner-group /tmp/gadget /tmp/gadget.deb >/dev/null
+dpkg -i /tmp/gadget.deb >/dev/null
+due
+run
+expect "the serial number its postinst wrote: exit 0" test "${rc}" -eq 0
+expect "... the file not named" lacks "${out}" "g_ether.conf"
+expect "... though dpkg itself sees its checksum differ" eval '[[ "$(/usr/bin/dpkg --verify rpi-usb-gadget)" == ??5*" ${G}" ]]'
+sed -i 's/idVendor=0x2E8A/idVendor=0x1D6B/' "${G}"
+due
+run
+expect "another change to it: exit 1" test "${rc}" -eq 1
+expect "... naming it and its package" \
+  has "${out}" "FAIL  1 file under /usr differs from what dpkg installed: ${G} (rpi-usb-gadget)."
+dpkg -i /tmp/gadget.deb >/dev/null
+run
+expect "installed again, the next run passes it" eval '(( rc == 0 )) && [[ ! -e "${P}/changed/rpi-usb-gadget" ]]'
+dpkg --purge rpi-usb-gadget >/dev/null
+
+section "8. a sweep longer than a run's budget"
 touch /tmp/slow
 due
 start=${SECONDS}
@@ -145,7 +175,7 @@ expect "every package read once in the sweep" test "$(sed '/^$/d' <<<"${all}" | 
 expect "... and the next sweep waits a week" eval '(( $(cat "${P}/started") > $(date +%s) - 300 ))'
 rm -f /tmp/slow
 
-section "8. a filesystem /etc/fstab mounts at boot, not mounted"
+section "9. a filesystem /etc/fstab mounts at boot, not mounted"
 cp /etc/fstab /tmp/fstab.orig
 mkdir -p /srv/library
 printf '%s\n' 'LABEL=media /srv/library ext4 defaults,noatime,nofail 0 2' \

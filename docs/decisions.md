@@ -1105,9 +1105,11 @@ seconds and keeps its place in `/var/lib/selfhost-health/packages`, so a
 sweep ends within a few hours of its start, and the next starts a week after.
 A file whose checksum differs fails the unit, which alerts as any breach does,
 naming the file, its package and the reinstall that puts it back. The package
-is read again at every run, so the breach stands until then. `make smoke`
-reads the last result without reading a package. The Proxmox host runs no
-health check, so its files go unread.
+is read again at every run, so the breach stands until then. A file that its
+own package's script writes into as it installs passes while undoing that
+write gives dpkg's checksum back. `STAMPED` in the script names each such file
+and its undoing. `make smoke` reads the last result without reading a
+package. The Proxmox host runs no health check, so its files go unread.
 
 **Why.**
 
@@ -1119,6 +1121,10 @@ health check, so its files go unread.
 - A few packages a run keep the health unit inside its two minutes, the Zero
   included, and need no unit of their own on any host.
 - How To Secure A Linux Server asks for AIDE to this end (above).
+- rpi-usb-gadget 1.0's postinst writes the Pi's serial number into
+  `/usr/lib/modprobe.d/g_ether.conf`, so every Pi failed the read from its
+  first sweep. A reinstall writes the number again, and 1.1 ships no such
+  file.
 
 **Weighed and set aside:**
 
@@ -1131,6 +1137,8 @@ health check, so its files go unread.
   change on purpose. Debian keeps `/usr` read-only.
 - Missing files. dpkg's path-exclude leaves files out by design, and a program
   that lacks one fails where it is used.
+- Passing over a file its package's script writes into, whole. Any other
+  change to it would go unseen.
 
 **Do not:**
 
@@ -1138,6 +1146,8 @@ health check, so its files go unread.
   rewrite dpkg's checksums as well.
 - Raise `SWEEP_BUDGET` past a minute. The rest of the check and one large
   package share the unit's two minutes.
+- Add a file to `STAMPED` that its package's own script does not write.
+  Anything else that changes a file under `/usr` is what the read looks for.
 
 ### Each off-box copy read back twice a month (2026-11-06)
 
