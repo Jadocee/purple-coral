@@ -22,7 +22,7 @@ packages: ## Podman and Debian's other packages at their floors, and age and age
 # setup.sh's own order with the install-only steps left out, so the order stays
 # in one place. RENUMBER=1 also moves wg-easy's peers to WG_SUBNET, which breaks
 # every configuration they imported.
-reload: ## Apply a changed .env to the running gateway: containers, wg-easy, firewall, host units
+reload: ## Apply a changed .env or a new checkout to the running gateway: containers, wg-easy, firewall, host units
 	@./scripts/setup.sh --reload $(if $(filter 1,$(RENUMBER)),--renumber)
 
 validate: ## Pre-flight checks: variables, rendering, the stacks, nftables, invariants

@@ -12,6 +12,8 @@ set -Eeuo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 # shellcheck source=scripts/lib.sh
 source "${ROOT}/scripts/lib.sh"
+# shellcheck source=scripts/pg-lib.sh
+source "${ROOT}/scripts/pg-lib.sh"
 load_env "${ROOT}/.env"
 
 DEST="${1:-${BACKUP_DEST:-/srv/backup/gateway}}"
@@ -195,8 +197,7 @@ fi
 # passing through it while wg-easy writes collects pages from two transactions.
 # The tag is recorded because its schema migrates forward only.
 WG_EASY_DB_STATE='absent: no database in gw_wg_easy at backup time'
-WG_EASY_TAG="$(sed -n 's/^[[:space:]]*image:[[:space:]]*ghcr\.io\/wg-easy\/wg-easy:\([^@[:space:]]*\)\(@sha256:[0-9a-f]\{64\}\)\{0,1\}$/\1/p' \
-               "${ROOT}/stacks/access.yaml" | head -n1)"
+WG_EASY_TAG="$(pin_tag access.yaml ghcr.io/wg-easy/wg-easy)"
 WG_EASY_DATA="$(volume_path gw_wg_easy)"
 if [[ -e "${WG_EASY_DATA}/wg-easy.db" || -L "${WG_EASY_DATA}/wg-easy.db" ]]; then
   sqlite_snapshot "${WG_EASY_DATA}" wg-easy.db "${OUT}/wg-easy.db"
@@ -271,7 +272,7 @@ cat > "${OUT}/MANIFEST" <<MANIFEST
 created=${STAMP}
 host=$(hostname)
 domain=${DOMAIN}
-authentik_tag=$(sed -nE 's#^[[:space:]]+image:[[:space:]]+ghcr\.io/goauthentik/server:([^@[:space:]]+).*#\1#p' "${ROOT}/stacks/identity.yaml" | head -n1)
+authentik_tag=$(pin_tag identity.yaml ghcr.io/goauthentik/server)
 volumes=${VOLUMES[*]}
 postgres_dump=authentik.sql.gz
 postgres_major=${pg_major}

@@ -1529,5 +1529,5 @@ fi
 # make reinstall's record (gateway-ctl.sh), left by one whose setup stopped and
 # was gone on with by hand.
 unfinished=/var/lib/gateway-reinstall/unfinished
-if [[ ${status} -eq 0 && -z "${ONLY}" ]] && as_root grep -qsx phase=setup "${unfinished}"; then as_root rm -f "${unfinished}"; fi
+if [[ ${status} -eq 0 && -z "${ONLY}" && -d "${unfinished%/*}" ]] && as_root grep -qsx phase=setup "${unfinished}"; then as_root rm -f "${unfinished}"; fi
 exit "${status}"

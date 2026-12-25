@@ -43,7 +43,6 @@ esac
 
 KEYGEN=/usr/local/bin/age-keygen
 say() { printf '%s\n' "$*" | fmt -w 80; }
-env_value() { sed -n "s/^$1=//p" .env | tail -n 1; }
 # Whether the backups take RECIPIENT, printing why not when they do not. It
 # travels on standard input, since what is given may be a private key.
 takes() { printf '%s\n' "$1" | python3 -I ../tools/age_recipient.py; }

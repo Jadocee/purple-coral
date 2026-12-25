@@ -158,26 +158,8 @@ fi
 # The switch leaves LAN_IF holding PI_LAN_IP and keepalived's DNS_VIP alone. A
 # terminal that reached this Pi at any other address freezes with the prompts
 # in it, and the step reverts unanswered. Under tmux or screen the run outlives
-# that terminal and is answered from a login to PI_LAN_IP. sudo drops the
-# login's SSH_CONNECTION and the multiplexer's TMUX or STY, so they are read
-# from this run's ancestry.
-SESSION_ADDR=""
-MULTIPLEXER=""
-pid=$$
-while [[ "${pid}" =~ ^[0-9]+$ ]] && ((pid > 1)); do
-  environ="$(tr '\0' '\n' 2>/dev/null <"/proc/${pid}/environ" || true)"
-  if [[ -z "${SESSION_ADDR}" ]]; then
-    SESSION_ADDR="$(sed -n 's/^SSH_CONNECTION=[^ ]* [^ ]* \([^ ]*\) .*/\1/p' <<<"${environ}")"
-  fi
-  if [[ -z "${MULTIPLEXER}" ]]; then
-    if grep -q '^TMUX=' <<<"${environ}"; then
-      MULTIPLEXER=tmux
-    elif grep -q '^STY=' <<<"${environ}"; then
-      MULTIPLEXER=screen
-    fi
-  fi
-  pid="$(awk '/^PPid:/ { print $2 }' "/proc/${pid}/status" 2>/dev/null || true)"
-done
+# that terminal and is answered from a login to PI_LAN_IP.
+session_read
 SESSION_GOES=0
 if [[ -n "${SESSION_ADDR}" && "${SESSION_ADDR}" != "${PI_LAN_IP}" && "${SESSION_ADDR}" != "${DNS_VIP:-}" ]] &&
    grep -q . < <(ip -4 -o addr show dev "${LAN_IF}" to "${SESSION_ADDR}/32" 2>/dev/null); then

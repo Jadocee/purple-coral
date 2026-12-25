@@ -1,6 +1,7 @@
 # shellcheck shell=bash
-# The gateway's helpers for Authentik's Postgres, shared by restore.sh,
-# pg-upgrade.sh and smoke.sh. Sourced after lib.sh, never executed. Kept
+# The gateway's helpers for Authentik's Postgres and the pins a backup records,
+# shared by backup.sh, restore.sh, pg-upgrade.sh, smoke.sh and validate.sh.
+# Sourced after lib.sh, never executed. Kept
 # out of lib.sh, which the standby holds byte for byte and runs no Postgres.
 
 # Authentik's Postgres image, as stacks/identity.yaml pins it: what a restore
@@ -8,6 +9,16 @@
 pg_image() {
   sed -n 's/^[[:space:]]*image:[[:space:]]*\(docker\.io\/library\/postgres:[^[:space:]]*\)$/\1/p' \
     "${ROOT}/stacks/identity.yaml" | head -n1
+}
+
+# Where that image's volume is mounted, and the tag a stack pins an image at.
+# A line neither can read gives nothing, which each caller refuses.
+pg_mount() {
+  sed -n 's/^[[:space:]]*-[[:space:]]*authentik-db:\(\/[^[:space:]:]*\).*$/\1/p' "${ROOT}/stacks/identity.yaml" | head -n1
+}
+pin_tag() {  # pin_tag STACK IMAGE
+  sed -nE 's|^[[:space:]]*image:[[:space:]]*'"${2//./\\.}"':([^@[:space:]]+)(@sha256:[0-9a-f]{64})?$|\1|p' \
+    "${ROOT}/stacks/$1" | head -n1
 }
 
 # The capabilities stacks/identity.yaml adds back to Authentik's Postgres,

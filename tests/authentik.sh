@@ -121,6 +121,13 @@ differs "a provider's sign-in anyone may open" \
   "household-source-authentication lacks household-source-authentication-if-sso"
 check 's["source_sign_in"]["gates"]["10 default-authentication-mfa-validation"] = ["planted sha256:0"]'
 differs "a policy on its second factor" "runs only when planted allows it"
+check 's["source_sign_in"].update(designation="enrollment", authentication="none")'
+differs "a provider's sign-in open to whoever is signed in already" \
+  "household-source-authentication's authentication is none, not require_unauthenticated"
+expect "  and its designation beside it" has "${out}" \
+  "household-source-authentication's designation is enrollment, not authentication"
+check 's["source_sign_in"] = None'
+differs "a provider's sign-in with no flow" "there is no household-source-authentication flow"
 check 's["settings"]["impersonation"] = True'
 differs "impersonation switched on" "Authentik lets an administrator act as any other account"
 check 's["settings"].update(reputation_lower_limit=-5, reputation_upper_limit=5)'

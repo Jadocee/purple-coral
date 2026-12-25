@@ -150,3 +150,26 @@ half_partitioned() {
   [[ -z "$(wipefs --noheadings "${parts[0]}" 2>/dev/null)" ]] ||
     [[ "$(dumpe2fs -h "${parts[0]}" 2>/dev/null | sed -n 's/^Last mount time: *//p')" == n/a ]]
 }
+
+# A variable of .env, as the file has it, for a script that runs without
+# load_env's checks.
+env_value() { sed -n "s/^${1}=//p" "${ROOT}/.env" 2>/dev/null | tail -n 1; }
+
+# Sets SESSION_ADDR to the Pi's address this SSH session reached, empty at the
+# console, and MULTIPLEXER to tmux or screen where the run is inside one. sudo
+# drops the login's SSH_CONNECTION and the multiplexer's TMUX or STY, so they
+# are read from this run's ancestry.
+session_read() {
+  local pid=$$ environ
+  SESSION_ADDR="" MULTIPLEXER=""
+  while [[ "${pid}" =~ ^[0-9]+$ ]] && (( pid > 1 )); do
+    environ="$(tr '\0' '\n' 2>/dev/null <"/proc/${pid}/environ" || true)"
+    [[ -n "${SESSION_ADDR}" ]] ||
+      SESSION_ADDR="$(sed -n 's/^SSH_CONNECTION=[^ ]* [^ ]* \([^ ]*\) .*/\1/p' <<<"${environ}")"
+    if [[ -n "${MULTIPLEXER}" ]]; then :
+    elif grep -q '^TMUX=' <<<"${environ}"; then MULTIPLEXER=tmux
+    elif grep -q '^STY=' <<<"${environ}"; then MULTIPLEXER=screen
+    fi
+    pid="$(awk '/^PPid:/ { print $2 }' "/proc/${pid}/status" 2>/dev/null || true)"
+  done
+}

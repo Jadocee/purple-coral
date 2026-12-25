@@ -133,8 +133,7 @@ PG_CAPS="$(pg_caps)"
 # The mount target moves with the major: 18 refuses to start with a volume at
 # 16's /var/lib/postgresql/data. Read from the same file as the image, so a
 # drill cannot pair one major's image with another's path.
-PG_MOUNT="$(sed -n 's/^[[:space:]]*-[[:space:]]*authentik-db:\(\/[^[:space:]:]*\).*$/\1/p' \
-            "${ROOT}/stacks/identity.yaml" | head -n1)"
+PG_MOUNT="$(pg_mount)"
 : "${PG_MOUNT:=/var/lib/postgresql}"
 
 fail=0
@@ -142,6 +141,11 @@ step() { printf '\n==> %s\n' "$1"; }
 ok()   { printf '    ok    %s\n' "$1"; }
 note() { printf '    note  %s\n' "$1"; }
 err()  { printf '    FAIL  %s\n' "$1"; fail=1; }
+# What a backup of a gateway set up never lacks: a drill fails on it, while
+# later generations still hold it, and a restore says it and goes on.
+lost() {
+  if [[ ${DRILL} -eq 1 ]]; then err "$1"; else printf '    WARN  %s\n' "$1"; fi
+}
 
 echo "Backup:   ${FROM}"
 tr -d '\000-\010\013-\037\177' < "${FROM}/MANIFEST" | sed 's/^/          /'
@@ -203,6 +207,16 @@ for vol in "${VOLUMES[@]}"; do
 
   RESTORE_VOLUMES+=("${vol}")
 
+  # What each of the two cannot be without on a gateway set up: a drill that
+  # passed them over would go on until no generation held them.
+  must=""
+  case "${vol}" in
+    gw_adguard_conf) must=AdGuardHome.yaml ;;
+    gw_traefik_acme) must=acme.json ;;
+  esac
+  [[ -z "${must}" || $'\n'"${listing}"$'\n' == *$'\n'"./${must}"$'\n'* ]] ||
+    lost "${vol}: the archive holds no ${must}"
+
   # backup.sh excludes each live SQLite database from its archive and snapshots
   # it separately. If an exclusion is ever dropped, the archive silently goes
   # back to carrying a torn copy that restores and is wrong, so the absence is
@@ -236,7 +250,7 @@ manifest_db="$(manifest crowdsec_db)"
 if [[ -z "${manifest_db}" ]]; then
   err "MANIFEST has no crowdsec_db line, which backup.sh always writes: the backup is damaged"
 elif [[ "${manifest_db}" == absent* ]]; then
-  ok "no CrowdSec database existed when this backup was taken"
+  lost "no CrowdSec database existed when this backup was taken"
 elif [[ ! -f "${FROM}/crowdsec.db" ]]; then
   err "MANIFEST records '${manifest_db}' but crowdsec.db is not in the backup"
 # 2>&1 because every verdict below is reported through sys.exit(), which writes
@@ -292,7 +306,7 @@ manifest_wg="$(manifest wg_easy_db)"
 if [[ -z "${manifest_wg}" ]]; then
   err "MANIFEST has no wg_easy_db line, which backup.sh always writes: the backup is damaged"
 elif [[ "${manifest_wg}" == absent* ]]; then
-  ok "no wg-easy database existed when this backup was taken"
+  lost "no wg-easy database existed when this backup was taken, so it holds no tunnel"
 elif [[ ! -f "${FROM}/wg-easy.db" ]]; then
   err "MANIFEST records '${manifest_wg}' but wg-easy.db is not in the backup"
 elif ! wg_summary="$(python3 - "${FROM}/wg-easy.db" 2>&1 <<'VERIFY'
@@ -532,7 +546,7 @@ fi
 # replays into a throwaway Postgres and never meets this, so it gates only a
 # real restore.
 dump_tag="$(manifest authentik_tag)"
-authentik_pin="$(sed -nE 's#^[[:space:]]+image:[[:space:]]+ghcr\.io/goauthentik/server:([^@[:space:]]+).*#\1#p' "${ROOT}/stacks/identity.yaml" | head -n1)"
+authentik_pin="$(pin_tag identity.yaml ghcr.io/goauthentik/server)"
 if [[ -n "${dump_tag}" && "${dump_tag}" != "${authentik_pin}" ]]; then
   if [[ "$(printf '%s\n%s\n' "${dump_tag}" "${authentik_pin}" | sort -V | tail -n1)" == "${dump_tag}" ]]; then
     echo "This backup's Authentik dump is from ${dump_tag}, but stacks/identity.yaml pins the older ${authentik_pin}." >&2
@@ -544,8 +558,7 @@ fi
 
 # wg-easy's schema migrates forward only, and nothing in it refuses an older
 # image, so a database from a newer tag is refused here, before anything stops.
-wg_pin="$(sed -n 's/^[[:space:]]*image:[[:space:]]*ghcr\.io\/wg-easy\/wg-easy:\([^@[:space:]]*\)\(@sha256:[0-9a-f]\{64\}\)\{0,1\}$/\1/p' \
-          "${ROOT}/stacks/access.yaml" | head -n1)"
+wg_pin="$(pin_tag access.yaml ghcr.io/wg-easy/wg-easy)"
 wg_dump="$(manifest wg_easy_tag)"
 if [[ -f "${FROM}/wg-easy.db" && -z "${wg_pin}" ]]; then
   echo "Cannot read the wg-easy tag from stacks/access.yaml. Refusing rather than skipping the downgrade check." >&2

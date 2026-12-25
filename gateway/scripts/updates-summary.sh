@@ -356,7 +356,6 @@ check() {
 # into the unit from .env. Each only while .env gives its VM an address, read
 # here as that one value: nothing else in .env reaches this script or the
 # checks. Those it runs run at once.
-env_value() { sed -n "s/^${1}=//p" "${ROOT}/.env" 2>/dev/null | tail -n 1; }
 fronted="gateway"
 check gateway "${ROOT}" &
 for vm in media apps personal; do

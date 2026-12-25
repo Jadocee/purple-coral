@@ -724,6 +724,10 @@ def declared():
         "authentication": flow["attrs"].get("authentication"), "stages": stages, "gates": gates}
 
     require = load("require-mfa.yaml")
+    for e in require:
+        if e["model"].startswith("authentik_stages_") and (e["state"] != "present" or e["conditions"]):
+            sys.exit("require-mfa.yaml: the %s entry %s has a state or conditions, so an apply may leave Authentik as it "
+                     "is: the second factor is always applied" % (e["model"], e["id"] or e["identifiers"]))
     mfa = next(e for e in require
                if e["model"] == "authentik_stages_authenticator_validate.authenticatorvalidatestage"
                and e["identifiers"].get("name") == "default-authentication-mfa-validation")
@@ -827,27 +831,35 @@ def declared():
     state["recovery"] = {"slug": flow["identifiers"]["slug"], "on": flow["state"] == "present",
                          "parts": sorted(e["identifiers"]["name"] for e in recovery
                                          if str(e["identifiers"].get("name", "")).startswith(PARTS))}
-    if state["recovery"]["on"]:
-        def stage_of(model):
-            return next(e for e in recovery if e["model"] == model and e["id"])
-        email, mfa, ident = (stage_of("authentik_stages_email.emailstage"),
-                             stage_of("authentik_stages_authenticator_validate.authenticatorvalidatestage"),
-                             stage_of("authentik_stages_identification.identificationstage"))
-        state["recovery"].update({
-            "designation": flow["attrs"].get("designation"), "authentication": flow["attrs"].get("authentication"),
-            "title": flow["attrs"].get("title"),
-            "stages": ["%d %s" % b for b in sorted(
-                (e["identifiers"]["order"], label(e["identifiers"]["stage"], rids)) for e in recovery
-                if e["model"] == "authentik_flows.flowstagebinding")],
-            "email": {k: email["attrs"].get(k) for k in RECOVERY_EMAIL},
-            "mfa": {"not_configured_action": mfa["attrs"].get("not_configured_action"),
-                    "last_auth_threshold": mfa["attrs"].get("last_auth_threshold"),
-                    "device_classes": sorted(mfa["attrs"].get("device_classes") or [])},
-            "identification": {k: ident["attrs"].get(k) for k in ("pretend_user_exists", "show_matched_user")},
-            "validation_policies": sorted(policy(v, rids) for e in recovery
-                                          if e["model"] == "authentik_stages_prompt.promptstage"
-                                          for v in e["attrs"].get("validation_policies") or []),
-            "creation": stage_of("authentik_stages_user_write.userwritestage")["attrs"].get("user_creation_mode")})
+    # While it is off its conditions skip its parts, so it is read once more as
+    # if on, for make validate to judge before it is turned on.
+    if not state["recovery"]["on"]:
+        ENV["EMAIL_SEND_FROM"] = "on"
+        recovery = load("recovery.yaml")
+        ENV["EMAIL_SEND_FROM"] = ""
+        rids = {e["id"]: e for e in recovery if e["id"]}
+        flow = rids["flow"]
+    def stage_of(model):
+        return next(e for e in recovery if e["model"] == model and e["id"])
+
+    email, mfa, ident = (stage_of("authentik_stages_email.emailstage"),
+                         stage_of("authentik_stages_authenticator_validate.authenticatorvalidatestage"),
+                         stage_of("authentik_stages_identification.identificationstage"))
+    state["recovery"].update({
+        "designation": flow["attrs"].get("designation"), "authentication": flow["attrs"].get("authentication"),
+        "title": flow["attrs"].get("title"),
+        "stages": ["%d %s" % b for b in sorted(
+            (e["identifiers"]["order"], label(e["identifiers"]["stage"], rids)) for e in recovery
+            if e["model"] == "authentik_flows.flowstagebinding")],
+        "email": {k: email["attrs"].get(k) for k in RECOVERY_EMAIL},
+        "mfa": {"not_configured_action": mfa["attrs"].get("not_configured_action"),
+                "last_auth_threshold": mfa["attrs"].get("last_auth_threshold"),
+                "device_classes": sorted(mfa["attrs"].get("device_classes") or [])},
+        "identification": {k: ident["attrs"].get(k) for k in ("pretend_user_exists", "show_matched_user")},
+        "validation_policies": sorted(policy(v, rids) for e in recovery
+                                      if e["model"] == "authentik_stages_prompt.promptstage"
+                                      for v in e["attrs"].get("validation_policies") or []),
+        "creation": stage_of("authentik_stages_user_write.userwritestage")["attrs"].get("user_creation_mode")})
     # The password policy's check against breached passwords.
     pw = next((e for e in files["enrollment.yaml"] if e["model"] == "authentik_policies_password.passwordpolicy"),
               None)
@@ -969,7 +981,7 @@ def compare(want, have, check=False):
             out.append(("-", "Authentik has not finished its setup and akadmin has no password, so %s/ offers "
                              "anyone who opens it, any lan-only client, akadmin's password and a superuser's "
                              "session. Set AUTHENTIK_BOOTSTRAP_PASSWORD in .env, then: sudo ../tools/stack.sh . "
-                             "restart authentik-worker, whose start records the setup, and then sudo "
+                             "up authentik-worker, whose start records the setup, and then sudo "
                              "../tools/stack.sh . exec authentik-worker ak create_recovery_key 15 akadmin, to set "
                              "akadmin's password from the link it prints" % auth))
         else:
