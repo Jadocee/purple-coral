@@ -91,7 +91,8 @@ Not run: recursion, for want of upstream DNS on the test host. On the Zero.
 On 2026-12-25, `tools/stack.sh up` ran in boxes of
 `localhost/estate-sandbox:trixie`, on systemd 257.13, Podman 5.4.2 and crun
 1.21 with no network. `tests/stack.sh` repeats what it says of a unit that
-fails, and not these:
+fails, and not these, which ran before `up` exited 3 rather than 1 where a
+service is not up:
 
 - Before its starts were queued, with a unit whose start never turned healthy,
   restarted always, and two units ordered after it: `systemctl start` of their
