@@ -149,9 +149,9 @@ def text(raw):
     return raw.decode(errors="replace").strip()[:300]
 
 
-def call(method, path, body=None):
+def call(method, path, body=None, timeout=30):
     try:
-        status, raw = request(method, path, body)
+        status, raw = request(method, path, body, timeout=timeout)
     except (urllib.error.URLError, OSError) as exc:
         die("%s %s: %s" % (method, path, getattr(exc, "reason", exc)))
     if status in (401, 403, 429):
@@ -246,7 +246,9 @@ say("OK", "AdGuard %s takes the account .env names, %s" % (version, user))
 dns = call("GET", "/control/dns_info")
 change = {k: v for k, v in HELD.items() if dns.get(k) != v}
 if change and not check:
-    call("POST", "/control/dns_config", change)
+    # AdGuard answers once the download of its own default list lets go of the
+    # server. With no way out, that is half a minute after the wizard.
+    call("POST", "/control/dns_config", change, timeout=120)
     dns = call("GET", "/control/dns_info")
 for key, want in HELD.items():
     if dns.get(key) == want:
