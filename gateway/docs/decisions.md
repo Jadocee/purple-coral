@@ -2659,7 +2659,14 @@ directory leaves the container the old value after a rotation. Leaving the
 writing to the host step alone means `make up` after a pull creates none of the
 four, and starts Authentik and Traefik on a value `.env` no longer holds. The
 other secrets stay in environments because their applications read them nowhere
-else (docs/secrets.md).
+else (docs/secrets.md), but for each client's secret and each provider's, which
+Authentik's blueprints could read from files. An empty file would leave a client
+with an empty secret, and Authentik then takes a token request that carries
+none, where an empty variable stops the stack and the apply. The server, which
+every browser reaches, shares the worker's directory and is never given them, so
+they would need one of the worker's own. None opens anything alone: a client
+trades only a code Authentik sent to its own address, and a provider's secret
+only a code sent to Authentik.
 
 ### `akadmin` comes from the bootstrap password, and is deactivated, never deleted (2026-10-03)
 

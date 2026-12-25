@@ -2608,6 +2608,20 @@ run's own, each case with every score cleared first.
   were judged under either pair of limits, since each still had its first try.
 - Not run: through Traefik, whose own rate limit does not cover the sign-in.
 
+### A client's secret from a file (2026-12-25)
+
+On the same Authentik 2026.11.1, with a client made for the run whose secret its
+blueprint read by `!File`:
+
+- The file's text, without its line break, became the client's secret, and a
+  changed file the new one. With the file gone the apply was refused and the old
+  secret stayed.
+- An empty file was applied and left the client an empty secret. A token request
+  with a made-up code and no secret then failed on the code alone
+  (`invalid_grant`). With a secret set again, the same request was refused as
+  from no client (`invalid_client`).
+- An empty variable, read by `!Env`, was refused.
+
 ### The personal VM's clients, as an upgrade (2026-12-04)
 
 In a box at Authentik 2026.11.0, restored to a gateway converged before the
