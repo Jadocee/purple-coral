@@ -153,8 +153,10 @@ services:
     networks:
       folio:
         ipv4_address: 172.29.4.10
+    # Over TCP, which the image's temporary server during initdb never
+    # listens on, so only the real server passes.
     healthcheck:
-      test: ["CMD", "pg_isready", "-U", "ghostfolio", "-d", "ghostfolio"]
+      test: ["CMD", "pg_isready", "-q", "-h", "127.0.0.1", "-U", "ghostfolio", "-d", "ghostfolio"]
       interval: 120s
       start_interval: 5s
       timeout: 10s

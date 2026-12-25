@@ -193,8 +193,10 @@ services:
     networks:
       inbox:
         ipv4_address: 172.29.7.10
+    # Over TCP, which the image's temporary server during initdb never
+    # listens on, so only the real server passes.
     healthcheck:
-      test: ["CMD", "pg_isready", "-U", "inboxzero", "-d", "inboxzero"]
+      test: ["CMD", "pg_isready", "-q", "-h", "127.0.0.1", "-U", "inboxzero", "-d", "inboxzero"]
       interval: 120s
       start_interval: 5s
       timeout: 10s

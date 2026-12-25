@@ -402,7 +402,7 @@ ensure_postgres() {
     refuse "" "Postgres did not start (above), so nothing has been backed up or changed. Name an" \
            "earlier backup with FROM=, or go without one with NO_BACKUP=1."
   local waited=0
-  until podman_root exec gw-authentik-postgres pg_isready -q -U authentik -d authentik 2>/dev/null; do
+  until podman_root exec gw-authentik-postgres pg_isready -q -h 127.0.0.1 -U authentik -d authentik 2>/dev/null; do
     [[ ${waited} -lt 120 ]] ||
       refuse "gw-authentik-postgres was not ready after 120 s. Nothing has been backed up or changed."
     sleep 2

@@ -96,8 +96,10 @@ services:
     networks:
       db:
         ipv4_address: 172.30.4.10
+    # Over TCP, which the image's temporary server during initdb never
+    # listens on, so only the real server passes.
     healthcheck:
-      test: ["CMD", "pg_isready", "-U", "jfstat", "-d", "jfstat"]
+      test: ["CMD", "pg_isready", "-q", "-h", "127.0.0.1", "-U", "jfstat", "-d", "jfstat"]
       interval: 120s
       start_interval: 5s
       timeout: 10s

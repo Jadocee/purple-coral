@@ -179,6 +179,10 @@ older than 18, whose `PGDATA` is elsewhere. A directory below
 `/var/lib/postgresql` that is not a major's number is not looked at, so a
 cluster set aside is renamed out of the way.
 
+Each server's health check asks `pg_isready` over TCP. The image's temporary
+server listens on its socket alone, and over the socket it would pass before
+the app's database exists.
+
 It sizes the server to its host. `PG_MEMORY_PERCENT`, set in each stack, is
 the share of the host's memory, or of the container's limit where that is
 smaller, the server plans for: a quarter of it as `shared_buffers`, three
@@ -198,8 +202,8 @@ writes are the wear. The queries are an app's short ones, where JIT's compile
 costs more than it saves, and flash makes a random read nearly as cheap as a
 sequential one. Planning by share keeps each server inside what its host
 has, and `tools/estate.py postgres` fails a server that does not start
-through the script or names no share, and a host whose shares pass half its
-memory.
+through the script, names no share or has its health asked otherwise, and a
+host whose shares pass half its memory.
 
 A major moves with its data carried across: on the Pi by `pg-upgrade.sh`
 (gateway/docs/decisions.md, Postgres 19, carried between majors by

@@ -43,8 +43,10 @@ services:
     networks:
       identity:
         ipv4_address: 172.28.2.10
+    # Over TCP, which the image's temporary server during initdb never listens
+    # on, so only the real server passes.
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U authentik -d authentik"]
+      test: ["CMD", "pg_isready", "-q", "-h", "127.0.0.1", "-U", "authentik", "-d", "authentik"]
       interval: 120s
       start_interval: 5s
       timeout: 5s

@@ -165,8 +165,10 @@ services:
     networks:
       nutrition:
         ipv4_address: 172.29.9.10
+    # Over TCP, which the image's temporary server during initdb never
+    # listens on, so only the real server passes.
     healthcheck:
-      test: ["CMD", "pg_isready", "-U", "opennutrition", "-d", "opennutrition"]
+      test: ["CMD", "pg_isready", "-q", "-h", "127.0.0.1", "-U", "opennutrition", "-d", "opennutrition"]
       interval: 120s
       start_interval: 5s
       timeout: 10s

@@ -21,8 +21,9 @@
                                       whose copies no longer match
     tools/estate.py postgres          fail a Postgres that does not start
                                       through start.sh with its share of the
-                                      host's memory, or a host whose shares
-                                      add up past half of it
+                                      host's memory, or whose health is not
+                                      asked over TCP, or a host whose shares
+                                      add up past half of its memory
     tools/estate.py health            fail a health check, on any host,
                                       without a start-up check of 1 to 10
                                       seconds, or run more often than every
@@ -811,7 +812,9 @@ def cmd_parity():
 # Every Postgres starts through its directory's copy of start.sh, which
 # refuses an empty cluster beside an older major's and sizes the server to its
 # host (config/static/postgres/start.sh). Each names its share of the host's
-# memory, and a host's shares together leave the most of it to the rest.
+# memory, and a host's shares together leave the most of it to the rest. Its
+# health check asks over TCP, which the image's temporary server never listens
+# on.
 POSTGRES_IMAGE = "docker.io/library/postgres:"
 POSTGRES_START = "config/static/postgres/start.sh"
 POSTGRES_ENTRY = ["/bin/sh", "/estate/start.sh"]
@@ -853,6 +856,10 @@ def cmd_postgres():
                     why.append("names no PG_MEMORY_PERCENT from 1 to 99")
                 else:
                     shares.append(int(share))
+                test = (svc.get("healthcheck") or {}).get("test") or []
+                if test[:2] != ["CMD", "pg_isready"] or ("-h", "127.0.0.1") not in zip(test, test[1:]):
+                    why.append("does not ask its health with pg_isready -h 127.0.0.1, so the image's temporary "
+                               "server would pass too")
                 if why:
                     found += 1
                     report("error", rel, line, "%s %s" % (name, ", and ".join(why)))
@@ -861,7 +868,8 @@ def cmd_postgres():
             report("error", "%s/stacks" % d, 1, "its Postgres servers plan for %d%% of the host's memory together, "
                    "past the %d%% that leaves the most to the rest" % (sum(shares), POSTGRES_SHARES))
     if not found:
-        print("OK    %d Postgres servers start through start.sh, each with its share of its host's memory" % total)
+        print("OK    %d Postgres servers start through start.sh, each with its share of its host's memory and its "
+              "health asked over TCP" % total)
 
 
 def duration(text):

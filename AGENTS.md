@@ -78,8 +78,8 @@ holds for all of them.
 - the copies kept in several directories, and the diagrams
 - the host packages' list and keys, every timer's zone, and no unit with
   `tools/unit-sandbox.conf` running Podman
-- each Postgres's start, and every health check's startup check and two-minute
-  pace
+- each Postgres's start and its health asked over TCP, and every health check's
+  startup check and two-minute pace
 - the workflows' grants, pins, triggers, scripts and checkouts
 
 **Each directory stands alone on its host.** Its scripts find their tree from

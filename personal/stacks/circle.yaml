@@ -145,8 +145,10 @@ services:
     networks:
       circle:
         ipv4_address: 172.29.8.10
+    # Over TCP, which the image's temporary server during initdb never
+    # listens on, so only the real server passes.
     healthcheck:
-      test: ["CMD", "pg_isready", "-U", "nametag", "-d", "nametag"]
+      test: ["CMD", "pg_isready", "-q", "-h", "127.0.0.1", "-U", "nametag", "-d", "nametag"]
       interval: 120s
       start_interval: 5s
       timeout: 10s
