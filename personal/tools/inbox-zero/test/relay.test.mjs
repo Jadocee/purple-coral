@@ -45,7 +45,7 @@ test("pushBody shapes a pulled message as Pub/Sub's push", () => {
   });
 });
 
-function google({ messages = [], webhook = () => 200, pull = 200 } = {}) {
+function google({ messages = [], webhook = () => 200, pull = 200, ack = 200 } = {}) {
   const seen = { acked: [], posted: [], tokens: 0 };
   const fetchImpl = async (url, init) => {
     if (url === TOKEN_URI) {
@@ -58,7 +58,7 @@ function google({ messages = [], webhook = () => 200, pull = 200 } = {}) {
     }
     if (url === `${PUBSUB}/${SUB}:acknowledge`) {
       seen.acked.push(...JSON.parse(init.body).ackIds);
-      return Response.json({});
+      return Response.json({}, { status: ack });
     }
     if (url.startsWith("http://inbox-zero:3000/api/google/webhook")) {
       const body = JSON.parse(init.body);
@@ -94,6 +94,13 @@ test("a refused pull is an error", async () => {
   const { fetchImpl } = google({ pull: 403 });
   const tokens = new Tokens(parseKey(keyFile()), fetchImpl);
   await assert.rejects(pullOnce({ tokens, subscription: SUB, webhook: "http://inbox-zero:3000/api/google/webhook?token=v", fetchImpl }), /PERMISSION_DENIED/);
+});
+
+test("a refused acknowledgement is an error, as what the webhook took comes back", async () => {
+  const { seen, fetchImpl } = google({ messages: [{ ackId: "ack-1", message: { data: "", messageId: "1" } }], ack: 503 });
+  const tokens = new Tokens(parseKey(keyFile()), fetchImpl);
+  await assert.rejects(pullOnce({ tokens, subscription: SUB, webhook: "http://inbox-zero:3000/api/google/webhook?token=v", fetchImpl }), /acknowledgement: 503/);
+  assert.deepEqual([seen.posted.length, seen.acked], [1, ["ack-1"]]);
 });
 
 test("told to stop, it ends the delivery it waits on, posts no more and acknowledges what the webhook took", async () => {
