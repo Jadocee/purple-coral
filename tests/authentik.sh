@@ -1,0 +1,131 @@
+#!/usr/bin/env bash
+# gateway/scripts/authentik-blueprints.sh --check in a Debian 13 container,
+# against a stand-in for Authentik's worker that answers what a case gives it.
+# Authentik as the blueprints declare it first, then one thing changed at a
+# time: each difference named, with the exit status make smoke reads, from one
+# read of the worker and nothing asked of it after. Each case states what it
+# expects, and the run exits 1 if any does not hold. Run it when the script's
+# comparison or a blueprint it reads changes (the estate's AGENTS.md,
+# section 2).
+#
+#   tests/authentik.sh     needs Podman, or Docker, and Debian's archive over
+#                          HTTP
+#
+# How the script reads a worker is Authentik's own code, which this cannot
+# show: gateway/docs/records.md, under Authentik, has the runs against one.
+set -uo pipefail
+
+# shellcheck source=tests/lib.sh
+source "$(dirname "$0")/lib.sh"
+[[ "${1:-}" == --inside ]] || in_debian --network host
+
+# --- inside the container, as root -------------------------------------------
+G=/opt/selfhost/gateway
+STATE=/tmp/state.json
+ASKED=/tmp/asked
+
+apt_ready
+apt_get "Python and PyYAML" python3 python3-yaml
+
+install -d /opt/selfhost
+cp -a /tree/gateway /tree/tools /opt/selfhost/
+install -m 600 /tree/tests/fixtures/gateway.env "${G}/.env"
+# A provider and recovery's mail on, so that both are compared.
+printf '%s\n' GOOGLE_CLIENT_ID=fixture-id GOOGLE_CLIENT_SECRET=fixture-secret \
+  EMAIL_SEND_FROM=gateway@mail.fixture.test >/tmp/on.env
+overlay_env "${G}/.env" /tmp/on.env
+
+# The worker: a read answers with the case's state, or with nothing where the
+# case has none. Anything else asked of it is a change.
+cat >/usr/local/bin/podman <<STUB
+#!/bin/bash
+case "\$*" in
+  *'print("STATE='*) echo read >>${ASKED}; [[ ! -s ${STATE} ]] || { echo -n STATE=; cat ${STATE}; } ;;
+  *) echo "change \$*" | head -n 1 >>${ASKED} ;;
+esac
+STUB
+chmod 0755 /usr/local/bin/podman
+
+# Authentik once every blueprint has applied and akadmin has enrolled.
+cat >/tmp/applied.py <<'PY'
+import json, sys
+want = json.load(open(sys.argv[1]))
+login, look, page, enrol = want["login"], want["look"], want["passkey"], want["enrollment"]
+profile = want["oidc"]["Jellyfin"]["profiles"][0]
+mfa = {"40 " + want["mfa"]["name"]: ["asks-for-mfa sha256:upstream"]}
+have = {
+    "ready": True, "unapplied": 0, "applying": 0, "applied": {name: "successful" for name in want["blueprints"]},
+    "setup": True, "akadmin": "usable", "bootstrap": {"enabled": False}, "same_name": [],
+    "superusers": [{"username": "akadmin", "gateway_admin": True, "device": True}],
+    "groups": want["groups"], "parents": {name: sorted(above) for name, above in want["parents"].items()},
+    "inactive": want["kept"], "forward_auth": want["forward_auth"], "outpost": want["outpost"],
+    "oidc": want["oidc"], "upstream_profile": profile.replace('"sso-" + ', ""), "federated": want["federated"],
+    "enrollment": enrol, "invitable": {name: False for name in enrol["invitable"]},
+    "sources": {slug: dict(source, keys=1) for slug, source in want["sources"].items() if source["on"]},
+    "source_buttons": sorted(slug for slug, source in want["sources"].items() if source["on"]),
+    "mfa": want["mfa"], "flows": look["flows"],
+    "login": {"brand": "authentik-default", "flow": login["flow"], "css": look["css"],
+              "look": {"brand": look["brand"], "attributes": look["attributes"]}, "mfa_first": True, "shipped": mfa,
+              "gates": dict(mfa, **login["own_gates"]), "flags": login["own_flags"],
+              "identification": [dict(want["identification"], name=page["identification"], passwordless_flow=None,
+                                      passkey={k: page[k] for k in ("stage", "user_verification", "device_classes")})]},
+    "recovery": dict(want["recovery"], page=want["recovery"]["slug"], brand=want["recovery"]["slug"], gates={}),
+    "passkey_setup": {want["passkey_setup"]["name"]: want["passkey_setup"]},
+    "app_setup": {want["app_setup"]["name"]: want["app_setup"]},
+    "reputation": want["reputation"], "password": want["password"], "alerts": want["alerts"],
+    "settings": want["settings"]}
+print(json.dumps(have))
+PY
+"${G}/scripts/authentik-blueprints.sh" --expected >/tmp/expected.json || exit 2
+python3 -I /tmp/applied.py /tmp/expected.json >/tmp/applied.json || exit 2
+
+# One case: the state as applied, changed by each Python statement given,
+# where s is the state.
+check() {
+  python3 -I - "$@" >"${STATE}" <<'PY'
+import json, sys
+s = json.load(open("/tmp/applied.json"))
+for change in sys.argv[1:]:
+    exec(change)
+print(json.dumps(s))
+PY
+  asked
+}
+asked() { : >"${ASKED}"; out="$("${G}/scripts/authentik-blueprints.sh" --check 2>&1)"; rc=$?; }
+only_read() { [[ "$(cat "${ASKED}")" == read ]]; }
+# A case that differs: named, 1 to whoever asked, and nothing changed.
+differs() {
+  expect "$1" has "${out}" "$2"
+  expect "  exit 1" test "${rc}" -eq 1
+  expect "  and nothing asked of the worker after it" only_read
+}
+
+section "1. Authentik as the blueprints declare it"
+check
+expect "exit 0" test "${rc}" -eq 0
+expect "nothing said" test -z "${out}"
+expect "one read and no more" only_read
+
+section "2. a difference an apply would mend"
+check 's["mfa"]["not_configured_action"] = "skip"'
+differs "the second factor switched off" "the MFA stage says 'skip', not 'configure'"
+check 's["settings"]["impersonation"] = True'
+differs "impersonation switched on" "Authentik lets an administrator act as any other account"
+
+section "3. what only a person puts right"
+check 's["superusers"][0]["device"] = False'
+expect "a superuser with no second factor is named" has "${out}" "account: akadmin can sign in as a superuser"
+expect "  exit 3" test "${rc}" -eq 3
+expect "  and nothing asked of the worker after it" only_read
+check 's["superusers"][0]["device"] = False' 's["mfa"] = None'
+expect "beside a difference, both are named" has "${out}" "account: akadmin can sign in as a superuser"
+differs "the difference" "there is no default-authentication-mfa-validation stage"
+
+section "4. a worker that does not answer"
+: >"${STATE}"
+asked
+expect "it says so" has "${out}" "could not read Authentik"
+expect "  exit 2" test "${rc}" -eq 2
+expect "  and nothing asked of the worker after it" only_read
+
+finish

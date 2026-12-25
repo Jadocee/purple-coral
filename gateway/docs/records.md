@@ -899,9 +899,7 @@ commands stand-ins that logged each call and exited as each case set:
   that day had printed the words and offered nothing. The check now prints a
   line alone.
 - Not run: the step against a live wg-easy and Authentik, whose checks ran
-  apart from it (`akadmin`'s password by command). Nor the blueprint check
-  naming a superuser with no second factor apart from the blueprints, or the
-  apply's note of it, against a live Authentik.
+  apart from it (`akadmin`'s password by command).
 
 ### Every host's health checks at two minutes, and the Pi's radios (2026-12-12)
 
@@ -2550,6 +2548,23 @@ converge found Authentik matching.
   hosts to sign in: with no session, with the cookie's signature altered and
   with the cookie as issued.
 - Not run: on the Pi.
+
+### A check that changes nothing (2026-12-25)
+
+Authentik 2026.11.1's server, worker and Postgres at the pins, in one pod under
+Podman 4.9.3, converged with the fixture's `.env` and the gateway's blueprints.
+
+- With the MFA stage set by hand to skip, `authentik-blueprints.sh --check`
+  named it and exited 1 in 19 seconds. The stage still said skip, and
+  `require-mfa.yaml`'s last apply kept its time. Before the check ended where it
+  reports, the same run went on into the apply, put the stage back and exited 0,
+  after which `make smoke` passed it.
+- With the stage as declared and `akadmin` without a device, it printed the
+  account's line alone and exited 3. `smoke.sh`'s own lines then passed what the
+  blueprints declare and failed the account. The converge before it had printed
+  the same account as a note.
+- `tests/authentik.sh` found the fault where the check went on, and held it to
+  one read of the worker once it ended.
 
 ### The personal VM's clients, as an upgrade (2026-12-04)
 

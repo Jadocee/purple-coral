@@ -1833,6 +1833,7 @@ if [[ ${MODE} == check ]]; then
   awk -F'\t' '$1 != "account"' <<<"${drift}" | cut -f2-
   awk -F'\t' '$1 == "account" { print "account: " $2 }' <<<"${drift}"
   awk -F'\t' '$1 != "account" { found = 1 } END { exit found ? 1 : 3 }' <<<"${drift}"
+  exit $?
 fi
 
 # The embedded outpost and the signing key are created as Authentik starts,
