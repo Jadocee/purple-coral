@@ -21,7 +21,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 source "${ROOT}/scripts/lib.sh"
 # The sandbox of each unit here that runs no container
 # (../tools/unit-sandbox.conf), its directives alone.
-SANDBOX="$(sed '/^#/d;/^$/d' "$(cd "${ROOT}/.." && pwd)/tools/unit-sandbox.conf")"
+SANDBOX="$(sed '/^#/d;/^$/d' "${STACK_TOOLS}/unit-sandbox.conf")"
 
 require_root
 load_env "${ROOT}/.env"
@@ -133,10 +133,8 @@ systemctl enable --now standby-smoke.timer
 # Resources every five minutes, by the estate's tools/host-health.sh: each
 # filesystem's space and inodes, the memory available, the SoC's temperature
 # and the firmware's throttling, against .env's HEALTH_* thresholds. alert.sh
-# holds the first failure and reports the second, then hourly. Where tools/
-# is not checked out it is removed, saying so.
-if [[ -x "$(cd "${ROOT}/.." && pwd)/tools/host-health.sh" ]]; then
-  cat >/etc/systemd/system/standby-health.service <<HEALTH
+# holds the first failure and reports the second, then hourly.
+cat >/etc/systemd/system/standby-health.service <<HEALTH
 [Unit]
 Description=Check the Zero's disks, memory and temperature against their thresholds
 ${ONFAILURE}
@@ -144,12 +142,12 @@ ${ONFAILURE}
 [Service]
 Type=oneshot
 WorkingDirectory=${ROOT}
-ExecStart=$(cd "${ROOT}/.." && pwd)/tools/host-health.sh ${ROOT}
+ExecStart=${STACK_TOOLS}/host-health.sh ${ROOT}
 ${CLEARCOUNT}
 TimeoutStartSec=2min
 HEALTH
 
-  cat >/etc/systemd/system/standby-health.timer <<'HEALTHTIMER'
+cat >/etc/systemd/system/standby-health.timer <<'HEALTHTIMER'
 [Unit]
 Description=Every five minutes, the Zero's disks, memory and temperature
 
@@ -162,14 +160,8 @@ AccuracySec=30s
 WantedBy=timers.target
 HEALTHTIMER
 
-  systemctl daemon-reload
-  systemctl enable --now standby-health.timer
-  HEALTHLINE="standby-health.timer                  every 5 minutes: disks, memory, PIDs, temperature (HEALTH_*)"
-else
-  systemctl disable --now standby-health.timer >/dev/null 2>&1 || true
-  rm -f /etc/systemd/system/standby-health.{service,timer}
-  HEALTHLINE="resources NOT watched                 tools/ is not checked out: git -C ${ROOT}/.. sparse-checkout add tools"
-fi
+systemctl daemon-reload
+systemctl enable --now standby-health.timer
 
 # The off-site heartbeat, guarded on HEARTBEAT_URL: a ping every five minutes
 # that says this standby could take DNS over, or what is wrong, so that silence
@@ -256,7 +248,7 @@ cat <<SUMMARY
 Installed:
   standby-watch.timer                   every 5 minutes: DNS_VIP held here, split-brain, keepalived
   standby-smoke.timer                   daily at 07:40, --strict
-  ${HEALTHLINE}
+  standby-health.timer                  every 5 minutes: disks, memory, PIDs, temperature (HEALTH_*)
   ${HEARTBEAT}
   ${ALERTS}
 

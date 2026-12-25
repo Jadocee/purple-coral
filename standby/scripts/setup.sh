@@ -32,8 +32,7 @@ cd "${ROOT}" || exit 1
 # shellcheck source=scripts/lib.sh
 source "${ROOT}/scripts/lib.sh"
 # shellcheck source=../tools/progress.sh
-source "${ROOT}/../tools/progress.sh" ||
-  { echo "tools/ is not checked out beside this directory: git -C ${ROOT}/.. sparse-checkout add tools" >&2; exit 1; }
+source "${STACK_TOOLS}/progress.sh"
 
 # name|needs root|description
 STEPS=(
@@ -114,15 +113,7 @@ run() {
 
 # First: every later step runs something this installs. A changed pin moves
 # at the next make setup (../tools/host-packages.txt).
-step_packages() {
-  local tool
-  tool="$(cd "${ROOT}/.." && pwd)/tools/host-packages.sh"
-  if [[ ! -x "${tool}" ]]; then
-    echo "    tools/ is not checked out beside this directory: git -C ${ROOT}/.. sparse-checkout add tools" >&2
-    return 1
-  fi
-  run as_root "${tool}" "${ROOT}"
-}
+step_packages() { run as_root "${STACK_TOOLS}/host-packages.sh" "${ROOT}"; }
 
 step_env() {
   if [[ -f .env ]]; then
