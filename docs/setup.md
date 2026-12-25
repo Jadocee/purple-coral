@@ -76,16 +76,24 @@ step 4.
 
 ## 6. The Proxmox host
 
-Its page gives the order in short, from the firmware to whole-VM backups.
-Then set `PROXMOX_HOST` in the Pi's `.env` and `make reload` there.
+Its page gives the order in short, from the firmware to whole-VM backups. The
+Pi's `make setup` sets the host up over SSH once `PROXMOX_HOST` is set there,
+and `make proxmox-host` on the Pi does the same later.
 [gateway/docs/08-proxmox.md](../gateway/docs/08-proxmox.md), and §13 for the
 Pi's side.
 
 ## 7. Each VM
 
-One at a time, in any order. The apps VM is the smallest, and the quickest
-proof of the path from the Pi to a guest. For Renovate's, run the Pi's
-`make renovate-key` first, so its key reaches the VM with the rest. The
+The Pi's `make setup` offers to make and install each VM once the host is set
+up, and `make proxmox-vm VM=<the VM>` on the Pi does so later, or takes a
+stopped one's steps again
+([gateway/docs/08-proxmox.md](../gateway/docs/08-proxmox.md) §10). That leaves
+the reservation of its address on the router and its first run, app by app (its
+`docs/02-install.md`, section 4).
+
+By hand instead, one at a time and in any order. The apps VM is the smallest,
+and the quickest proof of the path from the Pi to a guest. For Renovate's, run
+the Pi's `make renovate-key` first, so its key reaches the VM with the rest. The
 personal VM needs the Pi's `BACKUP_AGE_RECIPIENT`, which `make age-key` there
 sets if setup's `agekey` step was passed over. For each:
 

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The progress bar each host's scripts/setup.sh draws: sourced by it, never
-# run. Each step's heading carries the run's progress, the step's number
+# run. The gateway's vm-install.sh sources it as well, for progress_keep_sudo
+# alone. Each step's heading carries the run's progress, the step's number
 # among those the run selected, a bar of the steps already done, the time
 # since the run began and the step's name, with what it does on the line
 # below. The run's last line is the bar again, full when every step passed,

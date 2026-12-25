@@ -8062,7 +8062,8 @@ again (docs/08-proxmox.md §10).
 - **The Proxmox host knows which VMs are installed.** A VM's setup enables its
   daily smoke timer once its services run, which its guest agent sees. The
   account that runs the setup asks, as its key opens root there. Root on the Pi
-  holds no such key, so `make monitors` and `make smoke` still name each monitor.
+  holds no such key, so `make monitors` and `make smoke` still name each
+  monitor.
 - **The run ends with the real state.** Kuma asks each monitor once a minute,
   so its last answer may be from before a VM came up. The look has Kuma ask
   each that is not up at once, as **Resume** in its UI does, and waits.
