@@ -142,6 +142,14 @@ if [[ "${HOST}" == standby ]]; then
   expect "... and is among what the watch reports" watch
   systemctl restart keepalived
   expect "once it is restarted, the step passes and the watch reports no such thing" eval 'step failover && ! watch'
+  # A boot whose USB adapter comes up late.
+  ip link set dev eth0 down
+  ip link set dev eth0 name late0
+  systemctl restart keepalived 2>/dev/null || true
+  expect "without its interface, keepalived does not run" eval '! systemctl is-active --quiet keepalived'
+  ip link set dev late0 name eth0 up
+  runs() { for _ in $(seq 30); do ! systemctl is-active --quiet keepalived || return 0; sleep 1; done; return 1; }
+  expect "... and it is started again once the interface is there" runs
 
   section "standby: what stops AdGuard while DNS_VIP is here"
   # No gateway answers on this LAN, so keepalived takes the address.

@@ -580,6 +580,22 @@ own AdGuard dies, not 6.
 The gateway's parity check fails another `adguard` interval, and an `unbound` or
 `clock` probe that differs from the Pi's.
 
+### keepalived is started again when it ends (2026-12-25)
+
+`60-standby.conf`, its drop-in, has `Restart=on-failure` and `RestartSec=10`,
+which Debian's unit lacks.
+
+**Why.** keepalived ends as a configuration error where its interface does not
+exist (`vrrp_if.c` and `vrrp_daemon.c`). A boot whose USB adapter came up after
+`network-online.target` had given up on it left the LAN without a standby until
+somebody ran `make failover`. So did a crash.
+
+**Do not:**
+
+- Shorten `RestartSec`. systemd gives up after five starts in ten seconds, and
+  the adapter may take longer.
+- Set `dynamic_interfaces` in its place. It covers a late adapter and no crash.
+
 ### A static address under systemd-networkd that keeps `DNS_VIP` (2026-09-26)
 
 `12-lan.network` sets `KeepConfiguration=static`. NetworkManager is told to

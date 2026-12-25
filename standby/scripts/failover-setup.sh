@@ -44,9 +44,14 @@ render_trees "${ROOT}" "${STAGE}" keepalived >/dev/null
   { echo "The keepalived template rendered nothing." >&2; exit 1; }
 cat >"${STAGE}/60-standby.conf" <<'DROPIN'
 # Written by scripts/failover-setup.sh. A filter rebuild or a runaway container
-# must cost the kernel a container, never the process bidding for DNS_VIP.
+# must cost the kernel a container, never the process bidding for DNS_VIP. That
+# process ends where LAN_IF does not exist, as at a boot whose USB adapter comes
+# up late, so it is started again until it is there. At 10 s a try, systemd's
+# limit of 5 starts in 10 s never ends that.
 [Service]
 OOMScoreAdjust=-900
+Restart=on-failure
+RestartSec=10
 DROPIN
 
 if [[ "${1:-}" == --check ]]; then
