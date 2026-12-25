@@ -46,6 +46,8 @@ esac
 
 SYS=/sys
 TOOLS="$(cd "${ROOT}/.." && pwd)/tools"
+# shellcheck source=../tools/apt-lock.sh
+source "${TOOLS}/apt-lock.sh"
 RELEASE=trixie
 SB_VAR="${SYS}/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c"
 MODULES=/proc/modules
@@ -268,9 +270,14 @@ PY
 updated=0
 apt_update() {
   (( updated )) && return 0
+  wait_for_apt || exit 1
   echo "Fetching apt's package lists"
-  apt-get update -q >/dev/null || die "apt-get update failed: run it by hand to see why."
+  apt-get update -q >/dev/null || die "apt-get update failed, as it says above."
   updated=1
+}
+apt_install() {
+  wait_for_apt || exit 1
+  apt-get install -y -q --no-install-recommends -o DPkg::Lock::Timeout=60 "$@"
 }
 install_missing() {
   local p missing=()
@@ -278,7 +285,7 @@ install_missing() {
   (( ${#missing[@]} )) || return 0
   apt_update
   echo "Installing ${missing[*]}"
-  apt-get install -y -q --no-install-recommends "${missing[@]}"
+  apt_install "${missing[@]}"
 }
 sources_for() {
   local changed
@@ -306,8 +313,15 @@ else
     apt_update
     apt-cache show "${headers}" >/dev/null 2>&1 && need+=("${headers}")
   fi
-  install_missing "${need[@]}" ||
-    die "apt-get could not install NVIDIA's driver. A module DKMS could not build names its log above, under /var/lib/dkms."
+  since="${EPOCHSECONDS}"
+  install_missing "${need[@]}" || {
+    # Where DKMS leaves the log of a build that failed.
+    for log in /var/lib/dkms/nvidia-current/*/build/make.log; do
+      (( $(stat -c %Y "${log}" 2>/dev/null || echo 0) < since )) ||
+        die "apt-get could not install NVIDIA's driver: DKMS could not build its module, and ${log} says why."
+    done
+    die "apt-get could not install NVIDIA's driver, as it says above."
+  }
 
   if sb_on; then
     install_missing mokutil
@@ -360,7 +374,8 @@ MOK
   if [[ "$(dpkg-query -W -f='${Version}' "${TOOLKIT}" 2>/dev/null)" != "${pin}" ]] || ! installed "${TOOLKIT}"; then
     apt-cache show "${TOOLKIT}=${pin}" >/dev/null 2>&1 || { updated=0; apt_update; }
     echo "Installing ${TOOLKIT} ${pin}, ../tools/host-packages.txt's pin"
-    apt-get install -y -q --no-install-recommends --allow-change-held-packages "${TOOLKIT}=${pin}"
+    apt_install --allow-change-held-packages "${TOOLKIT}=${pin}" ||
+      die "apt-get could not install ${TOOLKIT} ${pin}, as it says above."
   fi
   apt-mark hold "${TOOLKIT}" >/dev/null
 

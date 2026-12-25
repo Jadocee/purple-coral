@@ -5,13 +5,15 @@
 # and a backup and a drill are run with the backup partition unmounted.
 # gpu.sh reads a PCI bus made of files and installs, for real, trixie's GPU
 # firmware, NVIDIA's driver built by DKMS against trixie's kernel headers,
-# and NVIDIA's container toolkit at its pin. What needs the card itself,
-# modprobe, nvidia-smi, mokutil and systemd, is stubbed. The toolkit writes
-# its own spec, with NVML's answers and the card's nodes stood in for, and
-# Debian's Podman makes a container on it with the root of each unit given the
-# card, so NVIDIA's hooks run for real. Each case states what it expects, and
-# the run exits 1 if any does not hold. Run it when either script or
-# compose.gpu-nvidia.yaml changes, or the toolkit's pin moves.
+# and NVIDIA's container toolkit at its pin. It meets another apt at work, a
+# package apt cannot install and a module DKMS cannot build on the way. What
+# needs the card itself, modprobe, nvidia-smi, mokutil and systemd, is
+# stubbed. The toolkit writes its own spec, with NVML's answers and the
+# card's nodes stood in for, and Debian's Podman makes a container on it with
+# the root of each unit given the card, so NVIDIA's hooks run for real. Each
+# case states what it expects, and the run exits 1 if any does not hold. Run
+# it when either script or compose.gpu-nvidia.yaml changes, or the toolkit's
+# pin moves.
 #
 #   tests/media-vm.sh [--ca FILE]    needs Podman, or Docker, that can run a
 #                                    privileged container with loop devices,
@@ -292,6 +294,18 @@ pci() {
   echo "$2" >"${d}/class"
   echo "$3" >"${d}/vendor"
 }
+# Another apt, as its locks show it: all three held for $1 seconds.
+hold_apt() {
+  python3 -I -c '
+import fcntl, sys, time
+held = [open(f, "a") for f in ("/var/lib/dpkg/lock-frontend", "/var/lib/dpkg/lock", "/var/lib/apt/lists/lock")]
+for f in held:
+    fcntl.lockf(f, fcntl.LOCK_EX)
+open("/stub/held", "w").close()
+time.sleep(int(sys.argv[1]))' "$1" &
+  until [[ -e /stub/held ]]; do sleep 0.1; done
+  rm -f /stub/held
+}
 bus() {
   rm -rf /fake/sys/bus/pci/devices
   mkdir -p /fake/sys/bus/pci/devices
@@ -423,7 +437,11 @@ bus
 fresh_env
 pci 0000:01:00.0 0x030000 0x8086
 cp /etc/apt/sources.list.d/debian.sources /stub/debian.sources.orig
+hold_apt 8
 run "${G}"
+expect "another apt at work is named and waited for" \
+  eval 'has "${out}" " holds apt'"'"'s lock, as the daily update does just after a boot. Waiting" && has "${out}" "apt'"'"'s lock is free after "'
+wait
 expect "GPU is set to the card's maker" eval '[[ "$(envget GPU)" == intel ]]'
 expect "non-free-firmware joins main in each of the release's stanzas" \
   eval '(( $(grep -c "^Components: main non-free-firmware$" /etc/apt/sources.list.d/debian.sources) == 2 ))'
@@ -462,6 +480,25 @@ ln -s ../card1 /dev/dri/by-path/pci-0000:01:00.0-card
 ln -s ../renderD128 /dev/dri/by-path/pci-0000:01:00.0-render
 mkdir -p "${SB%/*}"
 printf '\x06\x00\x00\x00\x01' >"${SB}"
+printf 'Package: nvidia-smi\nPin: release *\nPin-Priority: -1\n' >/etc/apt/preferences.d/planted
+run "${G}"
+expect "a package apt cannot install is refused, in apt's own words" \
+  eval 'refused "apt-get could not install NVIDIA'"'"'s driver, as it says above." && has "${out}" "nvidia-smi" && lacks "${out}" DKMS'
+rm -f /etc/apt/preferences.d/planted
+# Ahead of the package's own on the PATH apt gives dpkg, so DKMS builds none.
+printf 'DPkg::Path "/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";\n' >/etc/apt/apt.conf.d/planted
+printf '#!/bin/sh\necho "planted: make fails"\nexit 2\n' >/usr/local/bin/make
+chmod 0755 /usr/local/bin/make
+run "${G}"
+expect "a module DKMS cannot build is refused, naming its log" refused "DKMS could not build its module, and /var/lib/dkms/nvidia-current/"
+log="$(sed -n 's/.*its module, and \(.*\) says why\.$/\1/p' <<<"${out}")"
+expect "... which holds why" grep -qF "planted: make fails" "${log:-/nowhere}"
+rm -f /usr/local/bin/make
+# apt ends before it calls dpkg where this fails.
+echo 'DPkg::Pre-Invoke { "echo planted; exit 1"; };' >/etc/apt/apt.conf.d/planted
+run "${G}"
+expect "... and is not blamed for the next run's failure, another" refused "apt-get could not install NVIDIA's driver, as it says above."
+rm -f /etc/apt/apt.conf.d/planted
 run "${G}"
 expect "contrib and non-free join the release's sources" \
   eval '(( $(grep -c "^Components: main non-free-firmware contrib non-free$" /etc/apt/sources.list.d/debian.sources) == 2 ))'

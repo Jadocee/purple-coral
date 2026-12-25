@@ -39,7 +39,7 @@ RUN printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d && chmod 755 /usr/sbi
 
 # What the list takes from Debian's backports, OpenSSH, through the source
 # and pin tools/host-packages.sh writes on every host, which the box keeps.
-COPY --from=tools host-packages.sh host-packages.txt /tmp/estate-tools/
+COPY --from=tools apt-lock.sh host-packages.sh host-packages.txt /tmp/estate-tools/
 RUN if [ -n "${BACKPORTS}" ]; then \
       printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d && chmod 755 /usr/sbin/policy-rc.d && \
       mkdir -p /tmp/estate-host/media && \

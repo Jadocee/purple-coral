@@ -145,7 +145,7 @@ image_label() { podman image inspect -f "{{index .Labels \"$2\"}}" "$1" 2>/dev/n
 source_id() {
   { cat "${SANDBOX}/Containerfile" "${SANDBOX}/init.sh" "${SANDBOX}/boot.sh" \
       "${SANDBOX}/estate-sandbox.service" "${ROOT}/tools/host-packages.txt" "${ROOT}/tools/host-packages.sh" \
-      "${ROOT}/tools/go/Containerfile"
+      "${ROOT}/tools/apt-lock.sh" "${ROOT}/tools/go/Containerfile"
     shellcheck_pin; } |
     sha256sum | cut -c1-16
 }

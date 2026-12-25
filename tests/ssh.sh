@@ -1,16 +1,17 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2016  # expanded in the container's shells, not here
 # tools/host-baseline.sh's SSH part run in a Debian 13 container, as a host
-# takes it: the server installed with the policy in place before it, keys
-# checked and added, the policy read back by sshd -T and by --check, then
-# logins tried against it, what it admits and what it refuses, and the
-# earlier policy put back when a fresh login fails. Each case states what it
-# expects, and the run exits 1 if any does not hold. The packages come from
-# Debian's archive as it is that day, OpenSSH's from its backports through the
-# source and pin tools/host-packages.sh writes, so a run tests what the hosts
-# would install. The last section takes OpenSSH back to trixie's own build,
-# as a host stands before its packages step. Run it when the baseline's SSH
-# part changes or OpenSSH's floor moves (the estate's AGENTS.md, section 6).
+# takes it: the server installed once another apt at work is done, with the
+# policy in place before it, keys checked and added, the policy read back by
+# sshd -T and by --check, then logins tried against it, what it admits and
+# what it refuses, and the earlier policy put back when a fresh login fails.
+# Each case states what it expects, and the run exits 1 if any does not hold.
+# The packages come from Debian's archive as it is that day, OpenSSH's from
+# its backports through the source and pin tools/host-packages.sh writes, so
+# a run tests what the hosts would install. The last section takes OpenSSH
+# back to trixie's own build, as a host stands before its packages step. Run
+# it when the baseline's SSH part or tools/apt-lock.sh changes, or OpenSSH's
+# floor moves (the estate's AGENTS.md, section 6).
 #
 #   tests/ssh.sh             needs Podman, or Docker, and Debian's archive
 #                            over HTTP
@@ -96,7 +97,7 @@ printf 'DPkg::Pre-Install-Pkgs { "/usr/local/sbin/policy-before-dpkg"; };\n' >/e
 apt-get update -qq >/dev/null 2>&1 || { echo "apt-get update failed: is Debian's archive reachable?"; exit 2; }
 /tree/tools/host-packages.sh /tree/media --sources >/dev/null ||
   { echo "tools/host-packages.sh --sources could not write Debian's backports and their pin"; exit 2; }
-apt-get install -y -qq --no-install-recommends sudo openssh-client iproute2 expect bsdutils >/dev/null 2>&1 ||
+apt-get install -y -qq --no-install-recommends sudo openssh-client iproute2 expect bsdutils python3 >/dev/null 2>&1 ||
   { echo "apt-get could not install the test's tools"; exit 2; }
 rm -f /tmp/policy-before-dpkg
 useradd -m -s /bin/bash -G sudo owner && echo 'owner:owner-pw' | chpasswd
@@ -150,8 +151,18 @@ printf 'HOST_REBOOT_TIME=01:30\nADMIN_SSH_KEYS=\n' >"${H}/.env"
 cp "${H}/.env" "${H}/.env.example"
 
 section "1. a host with no SSH server, and no key"
+# Another apt at work, as its locks show it, for eight seconds.
+python3 -I -c '
+import fcntl, time
+held = [open(f, "a") for f in ("/var/lib/dpkg/lock-frontend", "/var/lib/dpkg/lock", "/var/lib/apt/lists/lock")]
+for f in held:
+    fcntl.lockf(f, fcntl.LOCK_EX)
+open("/tmp/held", "w").close()
+time.sleep(8)' &
+until [[ -e /tmp/held ]]; do sleep 0.1; done
 out="$(apply)"
 expect "exit 0" test $? -eq 0
+expect "another apt at work named and waited for" matches "${out}" "^Process [0-9]+ .* holds apt's lock, as the daily update does just after a boot. Waiting"
 expect "openssh-server installed by the step" test "$(dpkg-query -W -f '${db:Status-Abbrev}' openssh-server 2>/dev/null)" = "ii "
 echo "openssh-server $(dpkg-query -W -f '${Version}' openssh-server), openssh-client $(dpkg-query -W -f '${Version}' openssh-client)"
 expect "the policy was in place before dpkg unpacked the server" test "$(cat /tmp/policy-before-dpkg 2>/dev/null)" = yes

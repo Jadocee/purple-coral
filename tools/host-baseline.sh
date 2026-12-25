@@ -71,6 +71,8 @@ mode="${2:-apply}"
 env_value() { sed -n "s/^$1=//p" "${dir}/.env" 2>/dev/null | tail -n1; }
 
 TOOLS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=tools/apt-lock.sh
+source "${TOOLS}/apt-lock.sh"
 DROPIN=/etc/ssh/sshd_config.d/00-selfhost.conf
 UUCONF=/etc/apt/apt.conf.d/52selfhost-unattended-upgrades
 STAMP=/var/lib/apt/periodic/upgrade-stamp
@@ -630,12 +632,20 @@ if [[ "${mode}" == --check ]]; then
 fi
 
 # --- apply ---------------------------------------------------------------------
+# One package, from the lists apt holds or, where those lack it, from new ones.
+install_package() {
+  local get=(apt-get -y -q -o DPkg::Lock::Timeout=60)
+  export DEBIAN_FRONTEND=noninteractive
+  wait_for_apt || exit 1
+  "${get[@]}" install --no-install-recommends "$1" >/dev/null 2>&1 && return 0
+  wait_for_apt || exit 1
+  "${get[@]}" update >/dev/null && "${get[@]}" install --no-install-recommends "$1" >/dev/null && return 0
+  echo "apt-get could not install $1, as it says above." >&2
+  exit 1
+}
 if ! grep -q 'ok installed' < <(dpkg-query -W -f '${Status}' unattended-upgrades 2>/dev/null); then
   echo "Installing unattended-upgrades"
-  export DEBIAN_FRONTEND=noninteractive
-  apt-get install -y -q --no-install-recommends unattended-upgrades >/dev/null 2>&1 ||
-    { apt-get update -q >/dev/null && apt-get install -y -q --no-install-recommends unattended-upgrades >/dev/null; } ||
-    { echo "Could not install unattended-upgrades: apt-get install unattended-upgrades says why." >&2; exit 1; }
+  install_package unattended-upgrades
 fi
 
 # After the package's 50unattended-upgrades and the 20auto-upgrades its
@@ -754,10 +764,7 @@ if [[ ! -x "${SSHD}" ]]; then
   policy >"${DROPIN}"
   chmod 0644 "${DROPIN}"
   echo "Installing the SSH server, which takes keys alone from its first start"
-  export DEBIAN_FRONTEND=noninteractive
-  apt-get install -y -q --no-install-recommends openssh-server >/dev/null 2>&1 ||
-    { apt-get update -q >/dev/null && apt-get install -y -q --no-install-recommends openssh-server >/dev/null; } ||
-    { echo "Could not install openssh-server: apt-get install openssh-server says why." >&2; exit 1; }
+  install_package openssh-server
 fi
 # Debian's package makes the host keys the configuration names, so on a host
 # that had no SSH server, the Ed25519 key alone. One missing is made here.

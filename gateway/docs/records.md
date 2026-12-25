@@ -449,15 +449,16 @@ They also cover either sudo's removal refused by apt and dpkg, `--undo` and
   original, kept as `sudo.ws`, not setuid (The Pi's install under Podman).
 - Not run: on a VM over SSH.
 
-### SSH on every host (2026-12-07)
+### SSH on every host (2026-12-25)
 
 `tests/ssh.sh` in a Debian 13 container, with OpenSSH from trixie-backports at
 1:10.6p2-1~bpo13+1 through the source and pin `tools/host-packages.sh --sources`
-writes: 123 of 123 checks.
+writes: 124 of 124 checks.
 
-- On a host with no server, the step installed 10.6 with the policy in place
-  before dpkg unpacked it, and the package made the ML-DSA-44 and Ed25519 host
-  keys alone.
+- On a host with no server, another process held dpkg's and apt's locks for
+  eight seconds. The step named it and waited, then installed 10.6 with the
+  policy in place before dpkg unpacked it, and the package made the ML-DSA-44
+  and Ed25519 host keys alone. The baseline as it was before gave up at once.
 - From `ADMIN_SSH_KEYS`, RSA of 2048 bits and unreadable lines were refused.
   ML-DSA-44 with Ed25519, Ed25519, ECDSA and RSA of 3072 bits were added, once
   each, and each logged in.

@@ -211,7 +211,7 @@ Not run: the whole of this VM's `setup.sh` after a purge.
 
 `tests/media-vm.sh` ran the `storage` and `gpu` steps in a privileged
 container of the pinned `debian:trixie` image, with trixie's own archive, on
-kernel 6.18: 104 passed, 0 failed, 0 skipped. The container's sources were
+kernel 6.18: 109 passed, 0 failed, 0 skipped. The container's sources were
 the cloud image's, naming the archive in mirror lists.
 
 - `storage`, on loop disks. With no disk it changed nothing and said so. A
@@ -238,7 +238,8 @@ the cloud image's, naming the archive in mirror lists.
 - Intel's card: `non-free-firmware` joined `main` in each of the release's
   stanzas, the original kept, and `firmware-intel-graphics` 20250410-2 was
   installed. With no render node it asked for a reboot, and with one it
-  named `compose.gpu-intel.yaml`.
+  named `compose.gpu-intel.yaml`. Another process held dpkg's and apt's locks
+  for eight seconds as the step began, which named it, waited and went on.
 - NVIDIA's card: `contrib` and `non-free` joined the sources, and the
   driver's packages were installed at 550.163.01-2. DKMS 3.2.2 built the
   module for `linux-headers-amd64` 6.12.122-1. With Secure Boot on, DKMS's
@@ -251,6 +252,13 @@ the cloud image's, naming the archive in mirror lists.
   ran. A second run installed and changed nothing. `--check` failed a
   missing spec and a refresh disabled, and the step refused a refresh that
   failed.
+- The driver's install failing three ways first. With `nvidia-smi` held back
+  from apt, the step stopped on apt's own words. With a `make` that fails it
+  named the log DKMS left, which held why. With apt then failing for another
+  reason, that log stayed there and was not named. The run after built the
+  module.
+- `gpu.sh` as it was before gave up at once on the held lock, and blamed DKMS
+  for each of the three failures.
 - The toolkit wrote its own spec from those packages, and Debian's Podman
   5.4.2 and crun 1.21 made a container on it with the root options of each
   unit given the card. NVIDIA's hooks did their work on each: the writable
