@@ -99,6 +99,17 @@ test('a charge falls before a payment the same day, and payments outside the spa
   assert.throws(() => rentBook(terms({ statement: '2026-03-20' }), [], '2026-03-19'), RangeError);
 });
 
+test('a weekly rent that is no whole number of cents a day is counted to the cent', () => {
+  // 450.00 a week is 64.2857 a day.
+  const at = (owing) => rentBook(terms({ weekly: 45000, owing }), [], '2026-03-09');
+  assert.equal(at(6428).paidTo, '2026-03-15', 'under a day owed, so its last day is part paid');
+  assert.equal(at(6429).paidTo, '2026-03-14', 'over a day');
+  assert.equal(at(45000).paidTo, '2026-03-08');
+  assert.equal(at(-45000).paidTo, '2026-03-22');
+  assert.equal(at(45000).accrued, 6429, 'the first of the week\'s seven days');
+  assert.equal(at(45000).usual, 90000);
+});
+
 test('an account charged nothing weekly has a balance and no day paid to', () => {
   const book = rentBook(terms({ owing: 31000, weekly: 0 }), [paid('2026-03-20', 1000)], '2026-03-25');
   assert.equal(book.balance, 30000);
@@ -169,6 +180,24 @@ test('a payment just made is announced once, with how it falls against whole wee
   assert.equal(loud[1].body, 'A rent payment on Thu 9 Apr 2026 is in. Rent is paid to Thu 9 Apr 2026, still 1 day behind. It was $905.00. That is $5.00 short of 2 weeks\' rent, so the account drifts.');
   const whole = notices(rentBook(terms(), [paid('2026-03-12', 182000, 'w')], '2026-03-13'), { remind: 2, amounts: false });
   assert.equal(whole.find((n) => n.key === 'paid:w').body, 'A rent payment on Thu 12 Mar 2026 is in. Rent is paid to Thu 26 Mar 2026, 13 days ahead.');
+});
+
+test('a payment that makes up what was behind is no drift, and another is measured to the week', () => {
+  // On the statement's day the card says 715.00 is owed to today and 1,105.00
+  // to the week's end, and to pay 1,625.00 once or 1,267.50 twice.
+  const said = (amount, extra) => {
+    const payment = paid('2026-03-10', amount, 'p');
+    const book = rentBook(terms(extra), [payment], '2026-03-10');
+    const [plain, full] = [false, true].map((amounts) => notices(book, { remind: 2, amounts }).find((n) => n.key === 'paid:p').body);
+    const card = overview(book, { history: [payment] }).match(/^- \*\*Last payment:\*\* \S+ on Tue 10 Mar 2026(.*)$/m)[1];
+    return [/drifts/.test(plain), full.match(/That is (.*), so the account drifts\.$/)?.[1], card.slice(2) || undefined];
+  };
+  for (const amount of [162500, 126750, 102917]) assert.deepEqual(said(amount), [false, undefined, undefined], `${amount}, as the card offers`);
+  for (const amount of [71500, 78000, 110500]) assert.deepEqual(said(amount), [false, undefined, undefined], `${amount}, as was owed`);
+  const drift = (miss) => [true, miss, miss];
+  assert.deepEqual(said(90500), drift('$5.00 short of 2 weeks\' rent'), 'behind, and less than the usual payment');
+  assert.deepEqual(said(50000), drift('$45.00 over 1 week\'s rent'));
+  assert.deepEqual(said(100000, { owing: -13000 }), drift('$90.00 over 2 weeks\' rent'), 'with nothing behind to make up');
 });
 
 test('funds short of the usual payment are named near the day it is due, once', () => {

@@ -81,6 +81,7 @@ function floorDiv(a, b) {
  * @property {string} date YYYY-MM-DD
  * @property {number} amount cents paid, positive
  * @property {string|null} account the account it was paid from, by name
+ * @property {boolean} [madeUp] of one a book counts, whether it made up what was behind
  */
 
 /**
@@ -128,11 +129,15 @@ export function rentBook(terms, payments, today) {
   // the statement's day is in its balance.
   let end = from - ((weekdayOf(from) - chargeDay + 7) % 7) + 7;
   const paidThrough = (balance) => (weekly > 0 ? end - 1 - floorDiv(balance * 7, weekly) : null);
+  // Of a balance, what the days to one of them come to.
+  const owedTo = (day, balance) => (weekly > 0 ? balance - Math.round(((end - 1 - day) * weekly) / 7) : balance);
   const dated = (day) => (day === null ? null : dateOf(day));
+  const usual = Math.round((every * weekly) / 7);
 
   const counted = payments
     .filter((p) => dayOf(p.date) > from && dayOf(p.date) <= now)
-    .sort((x, y) => x.date.localeCompare(y.date) || x.id.localeCompare(y.id));
+    .sort((x, y) => x.date.localeCompare(y.date) || x.id.localeCompare(y.id))
+    .map((p) => ({ ...p }));
   const events = [];
   for (let day = end; weekly > 0 && day <= now; day += 7) events.push({ day, amount: weekly });
   for (const p of counted) events.push({ day: dayOf(p.date), amount: -p.amount, payment: p });
@@ -142,6 +147,12 @@ export function rentBook(terms, payments, today) {
   let balance = owing;
   const rows = [{ date: statement, kind: 'statement', amount: owing, balance, paidTo: dated(paidThrough(balance)), account: null }];
   for (const e of events) {
+    if (e.payment) {
+      // More than the usual payment, or just what was owed: to that day, to
+      // the day before, whose card it was read from, or to the week's end.
+      const owed = owedTo(e.day, balance);
+      e.payment.madeUp = owed > 0 && (-e.amount > usual || [owed, owedTo(e.day - 1, balance), balance].includes(-e.amount));
+    }
     balance += e.amount;
     if (!e.payment) end = e.day + 7;
     rows.push({
@@ -161,13 +172,13 @@ export function rentBook(terms, payments, today) {
     today,
     terms,
     balance,
-    accrued: weekly > 0 ? balance - Math.round(((end - 1 - now) * weekly) / 7) : balance,
+    accrued: owedTo(now, balance),
     paidTo: dated(paidTo),
     ahead: paidTo === null ? null : paidTo - now,
     due: paidTo === null ? null : dateOf(paidTo + 1),
     weekEnds: dateOf(weekBegan + 6),
     lastCharge: dateOf(weekBegan),
-    usual: Math.round((every * weekly) / 7),
+    usual,
     rows,
     payments: counted,
   };
@@ -183,6 +194,19 @@ export function rentBook(terms, payments, today) {
 export function weeksOf(amount, weekly) {
   const weeks = Math.max(1, Math.round(amount / weekly));
   return { weeks, off: amount - weeks * weekly };
+}
+
+/**
+ * How a payment misses whole weeks of rent, by which the account drifts.
+ * @param {Payment} p
+ * @param {number} weekly cents
+ * @returns {string} such as $5.00 short of 2 weeks' rent, and nothing for whole weeks or for one
+ *   that made up what was behind
+ */
+function missOf(p, weekly) {
+  const { weeks, off } = weeksOf(p.amount, weekly);
+  if (!off || p.madeUp) return '';
+  return `${money(Math.abs(off))} ${off < 0 ? 'short of' : 'over'} ${weeks === 1 ? '1 week\'s' : `${weeks} weeks'`} rent`;
 }
 
 /**
@@ -279,14 +303,10 @@ export function notices(book, { remind, amounts, funds = null, other = null }) {
   const now = dayOf(today);
   for (const p of book.payments.filter((x) => now - dayOf(x.date) < RECENT_DAYS)) {
     const where = ahead > 0 ? `, ${plural(ahead, 'day')} ahead` : ahead < 0 ? `, still ${plural(-ahead, 'day')} behind` : ', which is today';
-    const { weeks, off } = weeksOf(p.amount, book.terms.weekly);
+    const miss = missOf(p, book.terms.weekly);
     let body = `A rent payment on ${longDate(p.date)} is in. Rent is paid to ${longDate(paidTo)}${where}.`;
     if (amounts) body += ` It was ${money(p.amount)}.`;
-    if (off) {
-      body += amounts
-        ? ` That is ${money(Math.abs(off))} ${off < 0 ? 'short of' : 'over'} ${plural(weeks, 'week')}' rent, so the account drifts.`
-        : ' It is not a whole number of weeks\' rent, so the account drifts.';
-    }
+    if (miss) body += ` ${amounts ? `That is ${miss}` : 'It is not a whole number of weeks\' rent'}, so the account drifts.`;
     out.push({ key: `paid:${p.id}`, title: 'Rent payment in', priority: 3, tags: 'white_check_mark', body });
   }
 
@@ -357,9 +377,8 @@ export function overview(book, { history, funds = null, other = null }) {
   lines.push(`- **Rent:** ${money(terms.weekly)} a week, charged on ${WEEKDAYS[terms.chargeDay]}s`);
   const last = [...history].sort((x, y) => y.date.localeCompare(x.date))[0];
   if (last) {
-    const { weeks, off } = weeksOf(last.amount, terms.weekly);
-    const miss = off ? `, ${money(Math.abs(off))} ${off < 0 ? 'short of' : 'over'} ${plural(weeks, 'week')}' rent` : '';
-    lines.push(`- **Last payment:** ${money(last.amount)} on ${longDate(last.date)}${miss}`);
+    const miss = missOf(book.payments.find((p) => p.id === last.id) ?? last, terms.weekly);
+    lines.push(`- **Last payment:** ${money(last.amount)} on ${longDate(last.date)}${miss && `, ${miss}`}`);
   }
   const year = paidOver(history, book.today);
   if (year.count) {

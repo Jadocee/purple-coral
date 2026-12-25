@@ -808,7 +808,9 @@ rent is paid to Thursday 26 February, 11 days behind. A payment of $910.00
 on Thursday 12 March then pays it to that day. The usual payment is the
 rent for the days between payments, here $910.00 a fortnight. A payment of
 another amount leaves the account short, or ahead, by the difference, which
-the overview and the payment's notice name.
+the overview and the payment's notice name. Neither says so of one that
+makes up what was behind: one above the usual payment, or one of just what
+was owed.
 
 **Setting it up.**
 
