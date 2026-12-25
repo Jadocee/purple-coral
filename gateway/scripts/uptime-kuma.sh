@@ -448,7 +448,8 @@ async function main() {
         const beats = state.beats[m.id] || [];
         const last = beats[beats.length - 1];
         if (m.active && last && last.status === 0) {
-            say("DOWN", d.name + ": " + String(last.msg || "down").replace(/\s+/g, " ") + (d.job ? "\t" + d.job : ""));
+            say("DOWN", [d.name, String(last.msg || "down").replace(/\s+/g, " "), d.job || "-",
+                         input.groups[d.group] || d.group || "-"].join("\t"));
         }
     }
 
@@ -648,21 +649,48 @@ quiet_job() {
 
 indent=""
 [[ ${MODE} == converge ]] && indent="    "
+# Monitors down for the same reason in the same group are named on one line: a
+# VM not installed yet, or asleep, has every one of its services time out.
+down_keys=() down_names=() down_count=()
+down_notes() {
+  local i key
+  for ((i = 0; i < ${#down_keys[@]}; i++)); do
+    key="${down_keys[i]}"
+    if ((down_count[i] == 1)); then
+      echo "${indent}note: down now: ${down_names[i]}: ${key#*$'\t'}"
+    else
+      echo "${indent}note: down now in ${key%%$'\t'*}, ${down_count[i]} monitors: ${down_names[i]}: ${key#*$'\t'}"
+    fi
+  done
+  down_keys=() down_names=() down_count=()
+}
 while IFS= read -r line; do
   case "${line}" in
     CHANGED=*) echo "${indent}${line#CHANGED=}" ;;
     DRIFT=*)   echo "${indent}${line#DRIFT=}" ;;
     PAUSED=*)  echo "${indent}note: paused in the UI, and left paused: ${line#PAUSED=}" ;;
-    DOWN=*$'\t'*)
-      line="${line#DOWN=}"
-      echo "${indent}note: down now: ${line%$'\t'*}"
-      while IFS= read -r why; do echo "${indent}  ${why}"; done < <(quiet_job "${line##*$'\t'}") ;;
-    DOWN=*)    echo "${indent}note: down now: ${line#DOWN=}" ;;
+    DOWN=*)
+      IFS=$'\t' read -r name why job group <<<"${line#DOWN=}"
+      if [[ "${job}" != "-" ]]; then
+        echo "${indent}note: down now: ${name}: ${why}"
+        while IFS= read -r reason; do echo "${indent}  ${reason}"; done < <(quiet_job "${job}")
+      else
+        key="${group}"$'\t'"${why}"
+        for ((i = 0; i < ${#down_keys[@]}; i++)); do
+          [[ "${down_keys[i]}" == "${key}" ]] && break
+        done
+        if ((i == ${#down_keys[@]})); then
+          down_keys+=("${key}") down_names+=("") down_count+=(0)
+        fi
+        down_count[i]=$((down_count[i] + 1))
+        down_names[i]+="${down_names[i]:+, }${name}"
+      fi ;;
     NOTE=*)    echo "${indent}note: ${line#NOTE=}" ;;
     REFUSED=*) echo "${indent}Uptime Kuma refused the login: ${line#REFUSED=}" >&2 ;;
     ERROR=*)   echo "${indent}Uptime Kuma: ${line#ERROR=}" >&2 ;;
-    DONE=0)    [[ ${MODE} == converge ]] && echo "${indent}Uptime Kuma already matches its monitors" ;;
-    DONE=*)    [[ ${MODE} == converge ]] && echo "${indent}Uptime Kuma matches its monitors" ;;
+    DONE=0)    down_notes; [[ ${MODE} == converge ]] && echo "${indent}Uptime Kuma already matches its monitors" ;;
+    DONE=*)    down_notes; [[ ${MODE} == converge ]] && echo "${indent}Uptime Kuma matches its monitors" ;;
   esac
 done <<<"${result}"
+down_notes
 exit "${status}"
