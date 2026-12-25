@@ -472,7 +472,7 @@ stack_tell() {
   started="$(pm container inspect -f '{{.State.StartedAt.Unix}}' "${s}" 2>/dev/null)" || started=""
   if [[ "${started}" =~ ^[0-9]+$ ]] && (( started < since )); then since="${started}"; fi
   { printf '%s\n' "${STACK_HEALTH[${s}]:-}"; (( ${#STACK_SEEN[@]} == 0 )) || printf '%s\n' "${!STACK_SEEN[@]}"; } |
-    python3 -I "${STACK_TOOLS}/stack-why.py" "${s}" "${since}" "${uid}" "${STACK_ENV_DIR:?}" "${ROOT}/.env" >&2 || true
+    timeout -k 5 120 python3 -I "${STACK_TOOLS}/stack-why.py" "${s}" "${since}" "${uid}" "${STACK_ENV_DIR:?}" "${ROOT}/.env" >&2 || true
 }
 
 # One look at the units given. STACK_LEFT holds each not yet up and healthy
@@ -481,19 +481,21 @@ stack_tell() {
 # none, with how often systemd has restarted it since the wait began, those it
 # has restarted first. A unit with a job still queued is not up, whatever its
 # state: a restart queued finds it active until the job runs. Nor is one
-# without a health check until STACK_SETTLE seconds after its last start, as it
-# is active between any two failures. STACK_IDLE holds the name of each left
-# that has not started. STACK_LOOPING holds each restarted twice, or five times
-# where it has no health check, as often as systemd allows in ten seconds.
-# STACK_FAILED holds each systemd has given up restarting, and STACK_TRIED each
-# other that was restarted, is unhealthy or has been starting for a minute. A
-# oneshot's unit stays active, as exited, once its container has finished and
-# gone.
-STACK_SETTLE=30
+# without a health check until its container has run for STACK_SETTLE seconds,
+# as it is active between any two failures. That is longer than the 30 that
+# Decluttarr sleeps before it exits on keys that were all refused. STACK_IDLE
+# holds the name of each left that has not started. STACK_LOOPING holds each
+# restarted twice, or five times where it has no health check, as often as
+# systemd allows in ten seconds. STACK_FAILED holds each systemd has given up
+# restarting, and STACK_TRIED each other that was restarted, is unhealthy or
+# has been starting for a minute. A oneshot's unit stays active, as exited,
+# once its container has finished and gone. One the operator masked is not
+# waited for, as nothing starts it.
+STACK_SETTLE=45
 declare -gA STACK_BASE=() STACK_NEEDS=() STACK_CHECKED=()
 stack_poll() {
-  local s line id="" a="" r="" j="" g="" t="" n age state
-  local -A active=() restarts=() job=() group=() begun=()
+  local s line id="" a="" r="" j="" g="" t="" e="" l="" n age state
+  local -A active=() restarts=() job=() group=() begun=() entered=() load=()
   local -a restarted=() rest=() running=()
   STACK_LOOPING=() STACK_FAILED=() STACK_TRIED=() STACK_IDLE=()
   # One block a unit, a service's properties ahead of a unit's, so each is
@@ -503,10 +505,12 @@ stack_poll() {
       Id=*) id="${line#Id=}" ;;
       ActiveState=*) a="${line#*=}" ;;
       SubState=exited) a=exited ;;
+      LoadState=*) l="${line#*=}" ;;
       NRestarts=*) r="${line#*=}" ;;
       Job=*) j="${line#*=}" ;;
       ControlGroup=*) g="${line#*=}" ;;
       InactiveExitTimestamp=*) t="${line#*=@}" ;;
+      ActiveEnterTimestamp=*) e="${line#*=@}" ;;
       "")
         if [[ -n "${id}" ]]; then
           active[${id%.service}]="${a}"
@@ -514,11 +518,13 @@ stack_poll() {
           job[${id%.service}]="${j}"
           group[${id%.service}]="${g}"
           begun[${id%.service}]="${t}"
+          entered[${id%.service}]="${e}"
+          load[${id%.service}]="${l}"
         fi
-        id="" a="" r="" j="" g="" t="" ;;
+        id="" a="" r="" j="" g="" t="" e="" l="" ;;
     esac
-  done < <(pm_ctl show --timestamp=unix -p Id -p ActiveState -p SubState -p NRestarts -p Job \
-             -p ControlGroup -p InactiveExitTimestamp "${@/%/.service}" 2>/dev/null; echo)
+  done < <(pm_ctl show --timestamp=unix -p Id -p ActiveState -p SubState -p LoadState -p NRestarts -p Job \
+             -p ControlGroup -p InactiveExitTimestamp -p ActiveEnterTimestamp "${@/%/.service}" 2>/dev/null; echo)
   for s in "$@"; do
     r="${restarts[${s}]:-0}"
     [[ "${r}" =~ ^[0-9]+$ ]] || r=0
@@ -526,7 +532,8 @@ stack_poll() {
     # 0 at a start asked for, which then counts from there.
     if [[ -z "${STACK_BASE[${s}]:-}" ]] || (( r < STACK_BASE[${s}] )); then STACK_BASE[${s}]="${r}"; fi
     n=$(( r - STACK_BASE[${s}] ))
-    # How long ago its last start began.
+    # How long ago its last start began. That may have pulled its image, so
+    # its container has run only since the unit turned active.
     t="${begun[${s}]:-0}"
     [[ "${t}" =~ ^[0-9]+$ ]] || t=0
     age=$(( EPOCHSECONDS - t ))
@@ -538,10 +545,13 @@ stack_poll() {
         state="$(pm inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "${s}" 2>/dev/null)" || state="no container"
         [[ "${state}" == healthy ]] && continue
         if [[ "${state}" == none ]]; then
-          (( age >= 0 && age < STACK_SETTLE )) || continue
+          e="${entered[${s}]}"
+          [[ "${e}" =~ ^[0-9]+$ ]] || e=0
+          (( EPOCHSECONDS >= e && EPOCHSECONDS - e < STACK_SETTLE )) || continue
           state="just started"
         fi ;;
       failed) STACK_FAILED+=("${s}"); continue ;;
+      inactive) [[ "${load[${s}]:-}" != masked ]] || continue; state="${a}" ;;
       *) state="${a}" ;;
     esac
     if [[ -n "${group[${s}]:-}" ]]; then

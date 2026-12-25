@@ -606,9 +606,10 @@ its container's health from Podman. Every 30 seconds it says what it still
 waits for. A unit systemd has restarted twice is given up, and with it each
 that has not started and waits for it. The rest are waited for until each is
 up, no unit has come up for 10 minutes or an hour has passed. A unit without a
-health check is up 30 seconds after its last start, and is given up at its
-fifth restart. A service named to `up` is waited for with those it depends on.
-Whatever is not up at the end is named, and `up` exits 3 (the next section).
+health check is up once its container has run for 45 seconds, and is given up
+at its fifth restart. A service named to `up` is waited for with those it
+depends on, and a unit the operator masked is not waited for. Whatever is not
+up at the end is named, and `up` exits 3 (the next section).
 
 Each unit that keeps failing, has failed, is unhealthy or has been starting for
 a minute is then named with the commands that show its logs, and with why, as
@@ -651,7 +652,9 @@ has the shape of a secret.
   step gives up. gluetun's second restart comes about 10 minutes after the step
   starts it.
 - A service without a health check that dies seconds after each start is
-  running at most looks, so the wait took it for up. It has five restarts
+  running at most looks, so the wait took it for up. The 45 seconds count from
+  when its container runs, and outlast the 30 that Decluttarr sleeps before it
+  exits with every key refused. It has five restarts
   rather than two, as one that dies until its database answers is on its way
   up. They are counted whatever a look finds. Counted only where it found the
   unit running, a unit that would have lasted from its third start was given up

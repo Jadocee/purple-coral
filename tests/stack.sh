@@ -32,12 +32,14 @@ if [[ "${1:-}" != --inside ]]; then
   [[ $EUID -eq 0 ]] || { echo "Run it as root: a box is a privileged container." >&2; exit 2; }
   podman image exists "${IMAGE}" || { echo "No box image yet: tests/sandbox.sh build" >&2; exit 2; }
   work="$(mktemp -d)"
-  trap 'podman stop -t 10 "${BOX}" >/dev/null 2>&1; rm -rf -- "${work:?}"' EXIT
+  trap 'rm -rf -- "${work:?}"' EXIT
   # With it, tests/sandbox/boot.sh lifts the limits the box's Podman cannot set.
   echo 'BOX_NETWORK=none' >"${work}/box.env"
   podman run -d --rm --name "${BOX}" --hostname plant --privileged --systemd=always --network none \
     -v /var/lib/containers -v /var/lib/plant -v /var/lib/plant2 -v "${work}/box.env:/etc/estate-sandbox/box.env:ro" \
     -v "${ROOT}:/tree:ro" "${IMAGE}" >/dev/null || exit 2
+  # Only now, as a box of that name before was another run's.
+  trap 'podman stop -t 10 "${BOX}" >/dev/null 2>&1; rm -rf -- "${work:?}"' EXIT
   for _ in $(seq 180); do
     case "$(podman exec "${BOX}" systemctl is-system-running --wait 2>/dev/null)" in running | degraded) break ;; esac
     sleep 1
@@ -71,7 +73,7 @@ lacks() { local one; for one in "$@"; do ! grep -qF -- "${one}" <<<"${out}" || r
 
 section "1. what is hidden, what is left and what AppArmor's records say"
 out="$(python3 -I - 2>&1 <<'PY'
-import importlib.util, json, os, sys, tempfile
+import importlib.util, json, os, sys, tempfile, time
 from urllib.parse import quote, quote_plus
 
 sys.dont_write_bytecode = True
@@ -131,6 +133,19 @@ check("a long line keeps its two ends, in 200 characters", (long[:6], long[-4:],
 check("escapes, blank lines, rules and frames go, and a repeat is counted",
       why.tail(["\x1b[31m12:00:01 up\x1b[0m", "", "-----", "12:00:09 up\r\n", "Error: x\n    at y (z.js:1)"], secrets),
       ["12:00:09 up (2 times)", "Error: x"])
+check("a Go program's trace goes, and its reason stays",
+      why.tail(["fatal error: newosproc", "", "runtime stack:", "runtime.throw({0x1b27ff0?, 0x7ffd144e0?})",
+                "\t/usr/local/go/src/runtime/panic.go:1101 +0x48 fp=0x7f", "goroutine 1 gp=0x4000002380 m=0 [running]:",
+                "runtime.systemstack_switch()", "\t/usr/local/go/src/runtime/asm_arm64.s:201 +0x8", "main.(*server).run(...)",
+                "main.main()", "created by runtime.gcenable in goroutine 1", "r0      0x0", "rip    0x46ecc1"], secrets),
+      ["fatal error: newosproc"])
+check("what Node lists as undefined of an error goes, and the error stays",
+      why.tail(['error: database "app" does not exist', "    at y (z.js:1) {", "  code: '3D000',", "  where: undefined,",
+                "  routine: undefined", "}"], secrets),
+      ['error: database "app" does not exist', "code: '3D000',"])
+began = time.monotonic()
+why.tail(["." * (1 << 17) + " done"], secrets)
+check("a line of 128 KiB of dots takes no time", time.monotonic() - began < 5, True)
 check("ten lines at most", why.tail(["line " + c * 2 for c in "abcdefghijkl"], secrets), ["line " + c * 2 for c in "cdefghijkl"])
 
 record = ('audit: type=1400 audit(1798181633.552:161): apparmor="DENIED" operation="%s" class="%s" profile="p" pid=%d comm=%s '
@@ -159,7 +174,8 @@ cat >"${PLANT}/plant.sh" <<'SH'
 case "$1" in
   exits) echo "config: /etc/app.conf is missing" >&2; echo "giving up"; exit 3 ;;
   dies) echo "listening on 8080"; sleep 3; echo "Error: lost the queue" >&2; exit 1 ;;
-  never) echo "waiting for the database"; exec sleep 3600 ;;
+  pulls) sleep 6; echo "Error: no key" >&2; exit 1 ;;
+  never | held) echo "waiting for the database"; exec sleep 3600 ;;
   renders) [ ! -e /state/rendered ] || { echo "template: VM_HOST is not set" >&2; exit 1; }; echo >/state/rendered ;;
   settles)
     n="$(cat /state/starts 2>/dev/null || echo 0)"
@@ -213,7 +229,7 @@ YAML
     (( $# == 0 )) || printf '    %s\n' "$@"
   } >>"${PLANT}/${p}/compose.yaml"
   service refused planted '"/bin/nosuch"'
-  for one in exits dies settles tells; do service "${one}" planted '"/bin/sh", "/plant.sh", "'"${one}"'"'; done
+  for one in exits dies pulls settles tells; do service "${one}" planted '"/bin/sh", "/plant.sh", "'"${one}"'"'; done
   service renders planted '"/bin/sh", "/plant.sh", "renders"' 'restart: "no"'
   service uses planted '"/bin/sleep", "3600"' 'depends_on: {renders: {condition: service_completed_successfully}}'
   # A unit's start waits for health only where another service does.
@@ -223,6 +239,10 @@ YAML
   # Not healthy until it is defined anew.
   service turns unwell '"/bin/sh", "/plant.sh", "never"'
   service follows planted '"/bin/sleep", "3600"' 'depends_on: {turns: {condition: service_healthy}}'
+  # Restarted with the one that shares its fate, which takes ten seconds to stop.
+  service held planted '"/bin/sh", "/plant.sh", "held"' \
+    'healthcheck: {test: ["CMD", "/bin/sh", "-c", "exit 0"], interval: 1s, timeout: 3s, retries: 2, start_period: 1s}'
+  service shares planted '"/bin/sleep", "3600"' 'depends_on: {held: {condition: service_healthy, restart: true}}'
   # Twenty seconds to turn healthy, where a service of the estate has 300.
   d="/etc/systemd/$([[ ${p} == pl ]] && echo system || echo user)/${p}-never.service.d"
   mkdir -p "${d}"
@@ -232,6 +252,10 @@ done
 # failure and its third start.
 mkdir -p /etc/systemd/system/pl-settles.service.d
 printf '[Service]\nExecStartPre=/bin/sleep 8\n' >/etc/systemd/system/pl-settles.service.d/planted.conf
+# A first start of 50 seconds, as one that pulls its image has.
+mkdir -p /etc/systemd/system/pl-pulls.service.d
+printf '[Service]\nExecStartPre=/bin/sh -c "[ -e %s/pulled ] || { sleep 50; echo >%s/pulled; }"\n' "${PLANT}" "${PLANT}" \
+  >/etc/systemd/system/pl-pulls.service.d/planted.conf
 
 # An image of a shell, sleep and cat, made from the box's own.
 image="$(mktemp -d)"
@@ -335,7 +359,7 @@ up() {
   timeout 400 "${PLANT}/tools/stack.sh" "${PLANT}/${p}" up "${service}" >"${PLANT}/$1.log" 2>&1
   echo "$?" >>"${PLANT}/$1.rc"
 }
-for one in pl-exits pl-refused pl-never pl-sick pl-dies pl-settles pl-tells rl-exits rl-refused rl-never; do up "${one}" & done
+for one in pl-exits pl-refused pl-never pl-sick pl-dies pl-pulls pl-settles pl-tells rl-exits rl-refused rl-never; do up "${one}" & done
 { up pl-uses; up pl-uses; } &
 
 # Up with three images missing, with a service then in place moved to another
@@ -449,6 +473,9 @@ expect "... once, though its unit's journal has them too" is "$(grep -c 'VM_HOST
 told pl-dies
 expect "pl-dies: up exits 3, though its unit is active between two failures" is "${rc}" 3
 expect "... and names it, with its last words" like '^pl-dies keeps failing to start' "^    Error: lost the queue ${often}"
+told pl-pulls
+expect "pl-pulls: up exits 3, though its first start took longer than the settle" is "${rc}" 3
+expect "... and names it, with its last words" like '^pl-pulls keeps failing to start' "^    Error: no key ${often}"
 told pl-settles
 expect "pl-settles: up passes once its third start has lasted" is "${rc}" 0
 expect "... and says nothing of it" lacks journalctl
@@ -467,10 +494,20 @@ for _ in $(seq 300); do
   sleep 0.2
 done
 sed -i "s/echo 'no answer on 5432' >&2; exit 1/exit 0/" "${PLANT}/pl/compose.yaml"
-out="$(timeout 150 "${PLANT}/tools/stack.sh" "${PLANT}/pl" up turns follows 2>&1)"
+out="$(timeout 300 "${PLANT}/tools/stack.sh" "${PLANT}/pl" up turns follows 2>&1)"
 expect "pl-turns, changed while it was still starting: up passes" is "$?" 0
 expect "... as it restarts it" like '^Restarting what changed: pl-turns$'
 wait
+
+# A restart queued for one waits until those that stop with it have stopped,
+# and finds it active and healthy until then.
+timeout 400 "${PLANT}/tools/stack.sh" "${PLANT}/pl" up shares >/dev/null 2>&1
+before="$(podman container inspect -f '{{.Id}}' pl-held 2>&1)"
+sed -i 's/"held"\]/"held", "anew"]/' "${PLANT}/pl/compose.yaml"
+out="$(timeout 300 "${PLANT}/tools/stack.sh" "${PLANT}/pl" up held 2>&1)"
+expect "pl-held, changed while one that stops with it runs: up passes" is "$?" 0
+after="$(podman container inspect -f '{{.Id}}' pl-held 2>/dev/null)" || after=""
+expect "... only once its new container is healthy" [ -n "${after}" -a "${after}" != "${before}" ]
 
 section "3. rootless, as a service account"
 cases rl 'sudo journalctl _SYSTEMD_USER_UNIT=NAME\.service \+ USER_UNIT=NAME\.service'

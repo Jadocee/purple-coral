@@ -60,7 +60,7 @@ NAMED = re.compile(r"(?i)((?:pass(?:word|wd|phrase)|secret|token|api[_-]?key|pri
                    r"[\w.-]{0,40}[\"']?\s{0,3}(?:=>?|:)\s{0,3})([\"']?)([^\s\"',;&}\]]+)")
 SPOKEN = re.compile(r"(?i)(\b(?:basic|bearer|pass(?:word|phrase)|secret|token|key)\b(?:[^:=]{0,60}:)?\s{1,3})"
                     r"([^\s\"',;]+)")
-ALONE = re.compile(r"\W*[\w.-]+:\s+\S+$")
+ALONE = re.compile(r"\W*\w[\w.-]*:\s+\S+$")
 RUN = re.compile(r"(sha256:)?([A-Za-z0-9+/_=~-]{20,})")
 HEX = re.compile(r"[0-9a-fA-F-]{32,}")
 
@@ -70,8 +70,11 @@ ESCAPES = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)?
 VARIES = re.compile(r"\d{4}[-/]\d\d[-/]\d\d([T ]\d\d:\d\d(:\d\d)?([.,]\d+)?)?( ?Z| ?[+-]\d\d:?\d\d| UTC)?"
                     r"|\d\d:\d\d:\d\d([.,]\d+)?|(?<=\[)\d+(?=\])|(?i:\bpid|\bprocess)[ =:]+\d+|\b0x[0-9a-f]+\b"
                     r"|\b[0-9a-f]{12,}\b|\b\d{6,}(\.\d+)?\b|\b\d+(\.\d+)?\s?(ns|us|µs|ms|s|secs?|seconds?)\b")
-# A frame of a stack trace, which stands between an error and the log's end.
-FRAME = re.compile(r"\s+at \S|\s+from \S+:\d+|\s+\d+: \S+$|\s*\S+\.go:\d+|goroutine \d+")
+# A frame of a stack trace, which stands between an error and the log's end,
+# and a field that Node lists of an error though it holds nothing.
+FRAME = re.compile(r"\s+at \S|\s+from \S+:\d+|\s+\d+: \S+$|\s+\S+\.(go|s):\d+"
+                   r"|goroutine \d+|runtime stack:$|created by \S+|\S+\((0x[0-9a-f]+|[{}, _.?])*\)$"
+                   r"|[a-z][a-z0-9]+\s+0x[0-9a-f]+$|\s+\w+: undefined,?$")
 # What systemd says of every start and stop, and the ID podman run prints.
 ROUTINE = re.compile(r"(Starting|Started|Stopping|Stopped) |\S+: (Scheduled restart job|Consumed |Killing process )"
                      r"|[0-9a-f]{64}$")
