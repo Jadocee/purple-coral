@@ -869,17 +869,23 @@ missing brings both back.
 Before it reads the shares, each run splits, as rule S or G would, every
 whole purchase on `HOUSEHOLD_<X>_ACCOUNTS`, dated on or after
 `HOUSEHOLD_SINCE`, that is in a `Shared` category without `#theirs` (S) or
-carries the tag `#theirs` in any case, matched as rule G's `hasTags` matches
-it (G). It never touches a split, a split's line, a transfer, a starting
-balance, a zero amount or a section in the IOU account (`split.js`).
+carries the tag `#theirs` in any case (G). It never touches a split, a
+split's line, a transfer, a starting balance, a zero amount or a row in the
+IOU account (`split.js`).
 
 **Why.** Actual runs rules only on a transaction being created or imported.
-The web interface asks for `rules-run` only for a section with a temporary
+The web interface asks for `rules-run` only for a row with a temporary
 ID, the phone's editor the same, and the engine's `batchUpdateTransactions`
 runs none. An Australian bank's OFX or CSV arrives uncategorised, so a
 purchase categorised or tagged `#theirs` afterwards stayed whole, with no
 share and no copy, while the zero-sum check still agreed. The harness
 reproduced that before the fix.
+
+The job's tag ends at anything but a letter, a digit, `_` or `-`, where rule
+G's `hasTags` wants a space, a `#` or the end. S leaves out every purchase
+whose notes hold `#theirs`, so one tagged `#theirs.` or `(#theirs)` is taken
+by neither rule, and would be left whole for good if the job matched it as G
+does. No rule takes it, so nothing splits it twice.
 
 Line 1 is `Math.round(amount * share / 100)`, or 0 for `#theirs`, in the
 purchase's category. Line 2 is the rest, with the IOU account's transfer

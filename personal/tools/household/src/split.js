@@ -23,13 +23,14 @@ import { SHARED_GROUP, THEIRS_TAG } from './config.js';
 import { accountNamed, api, query, sync, writeTransactions } from './actual.js';
 
 /**
- * Whether notes carry a tag, as rule G's hasTags matches one: in any case,
- * not part of a longer tag, anywhere in the notes.
+ * Whether notes carry a tag: in any case, not part of a longer tag, anywhere
+ * in the notes. Rule G's hasTags wants a space, a # or the end after it, so
+ * no rule splits a purchase tagged `#theirs.` or `(#theirs)`, and this does.
  * @param {string} notes already in lower case
  * @param {string} tag in lower case, with its #
  */
 export function hasTag(notes, tag) {
-  return new RegExp(`(?<!#)${tag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([\\s#]|$)`).test(notes);
+  return new RegExp(`(?<!#)${tag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}_-])`, 'u').test(notes);
 }
 
 /**

@@ -697,7 +697,8 @@ test('an encrypted budget opens with its password, and its new sync ID re-keys t
 // uncategorised, so the household categorises its purchases, or tags one
 // #theirs, after the import. Each case below has a twin given the same
 // category or notes at import, which rule S or G splits, for the split the
-// job's must equal.
+// job's must equal. And no rule takes #theirs with a comma, a full stop or a
+// bracket after it, even at import.
 test('purchases categorised or tagged after their import: the edit runs no rule', async () => {
   await headroom(150);
   let b = await open(A);
@@ -725,6 +726,10 @@ test('purchases categorised or tagged after their import: the edit runs no rule'
     { date: day(12), amount: -3333, payee_name: 'KMART 0101', imported_id: 'b21', category: 'Dining out' },
     { date: day(3), amount: -1234, payee_name: 'MYER 0200', imported_id: 'b22' },
     { date: day(12), amount: -1234, payee_name: 'MYER 0201', imported_id: 'b23', notes: 'birthday #Theirs' },
+    { date: day(4), amount: -6000, payee_name: 'TARGET 0300', imported_id: 'b24', category: 'Dining out', notes: 'birthday #theirs, wrapped' },
+    { date: day(4), amount: -7000, payee_name: 'TARGET 0301', imported_id: 'b25', category: 'Dining out', notes: 'card (#theirs)' },
+    { date: day(4), amount: -8000, payee_name: 'TARGET 0302', imported_id: 'b26', notes: 'a jumper, #theirs.' },
+    { date: day(4), amount: -900, payee_name: 'TARGET 0303', imported_id: 'b27', notes: 'a tag of its own, #theirs-too' },
   ]);
   await api.sync();
   b = await open(B);
@@ -749,6 +754,7 @@ test('purchases categorised or tagged after their import: the edit runs no rule'
   assert.equal(parentOf(rows, 'b20').subtransactions.length, 0);
   assert.equal(parentOf(rows, 'b22').subtransactions.length, 0, 'tagged after: no rule ran');
   assert.equal(parentOf(rows, 'b22').notes, 'birthday #Theirs');
+  for (const id of ['b24', 'b25', 'b26', 'b27']) assert.equal(parentOf(rows, id).subtransactions.length, 0, `${id}: no rule took its tag`);
 });
 
 test('mirror --dry-run counts the splits it would make, and writes nothing', async () => {
@@ -756,9 +762,9 @@ test('mirror --dry-run counts the splits it would make, and writes nothing', asy
   const r = await job(['mirror', '--dry-run']);
   assert.equal(r.code, 0, r.out);
   assert.match(r.out, /note  Alice's budget: would split 1 shared purchase the rules left whole/);
-  assert.match(r.out, /note  Bob's budget: would split 2 shared purchases the rules left whole/);
+  assert.match(r.out, /note  Bob's budget: would split 5 shared purchases the rules left whole/);
   assert.match(r.out, /Alice's shares in Bob's IOU Alice: would add 2, change 0, delete 0/);
-  assert.match(r.out, /Bob's shares in Alice's IOU Bob: would add 4, change 0, delete 0/);
+  assert.match(r.out, /Bob's shares in Alice's IOU Bob: would add 7, change 0, delete 0/);
   assert.match(r.out, /IOU Bob and IOU Alice agree/, 'checked as the run would leave them');
   quiet(r.out);
   let b = await open(A);
@@ -778,9 +784,9 @@ test('mirror splits them as S and G split their twins, and shares them both ways
   const r = await job(['mirror']);
   assert.equal(r.code, 0, r.out);
   assert.match(r.out, /SET   Alice's budget: split 1 shared purchase the rules left whole/);
-  assert.match(r.out, /SET   Bob's budget: split 2 shared purchases the rules left whole/);
+  assert.match(r.out, /SET   Bob's budget: split 5 shared purchases the rules left whole/);
   assert.match(r.out, /Alice's shares in Bob's IOU Alice: 2 added, 0 changed, 0 deleted/);
-  assert.match(r.out, /Bob's shares in Alice's IOU Bob: 4 added, 0 changed, 0 deleted/);
+  assert.match(r.out, /Bob's shares in Alice's IOU Bob: 7 added, 0 changed, 0 deleted/);
   assert.match(r.out, /OK {4}IOU Bob and IOU Alice agree/);
   quiet(r.out);
 
@@ -798,12 +804,15 @@ test('mirror splits them as S and G split their twins, and shares them both ways
   assert.equal(parentOf(rows, 'a3').subtransactions.length, 0, 'in no Shared category: left whole');
   assert.ok(parentOf(rows, 'a9').transfer_id && !parentOf(rows, 'a9').is_parent, 'a settlement tagged #theirs: left a transfer');
   assert.ok(iou.every((t) => !t.is_parent), 'nothing in the IOU account is split, the copies in Shared categories included');
-  const fromB = (await b.copies('IOU Bob')).filter((t) => /Kmart|Myer/.test(t.notes)).map((t) => [t.amount, b.categoryName(t.category), t.notes]).sort();
+  const fromB = (await b.copies('IOU Bob')).filter((t) => /Kmart|Myer|Target/.test(t.notes)).map((t) => [t.amount, b.categoryName(t.category), t.notes]).sort();
   assert.deepEqual(fromB, [
     [-2000, 'Dining out', 'Bob paid: Kmart 0100'],
     [-2000, 'Dining out', 'Bob paid: Kmart 0101'],
     [-1234, null, 'Bob paid: Myer 0200 - birthday #Theirs'],
     [-1234, null, 'Bob paid: Myer 0201 - birthday #Theirs'],
+    [-6000, 'Dining out', 'Bob paid: Target 0300 - birthday #theirs, wrapped'],
+    [-7000, 'Dining out', 'Bob paid: Target 0301 - card (#theirs)'],
+    [-8000, null, 'Bob paid: Target 0302 - a jumper, #theirs.'],
   ].sort());
 
   b = await open(B);
@@ -813,6 +822,10 @@ test('mirror splits them as S and G split their twins, and shares them both ways
   assert.deepEqual(lines(b, rows, 'b20'), lines(b, rows, 'b21'), 'categorised by the API\'s own edit, split as S split its twin');
   assert.deepEqual(lines(b, rows, 'b22'), [[0, false, null, null], [-1234, true, null, "Alice's share"]]);
   assert.deepEqual(lines(b, rows, 'b22'), lines(b, rows, 'b23'), 'tagged in another case, split as G split its twin');
+  for (const [id, amount, category] of [['b24', -6000, 'Dining out'], ['b25', -7000, 'Dining out'], ['b26', -8000, null]]) {
+    assert.deepEqual(lines(b, rows, id), [[0, false, category, null], [amount, true, null, "Alice's share"]], 'split as G would have');
+  }
+  assert.equal(parentOf(rows, 'b27').subtransactions.length, 0, 'a longer tag is another tag');
   assert.ok((await b.rows('IOU Alice')).every((t) => !t.is_parent));
   const fromA = (await b.copies('IOU Alice')).filter((t) => /Woolworths 123/.test(t.notes)).map((t) => [t.amount, b.categoryName(t.category), t.notes]).sort();
   assert.deepEqual(fromA, [[-1333, 'Groceries', 'Alice paid: Woolworths 1234'], [-1333, 'Groceries', 'Alice paid: Woolworths 1235']]);
