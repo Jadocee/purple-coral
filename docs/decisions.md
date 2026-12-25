@@ -1050,7 +1050,8 @@ VM's host step.
 Each host's input chain ends by dropping the broadcast and multicast that no
 rule above it accepted, without a line in the log. Only then does it log what
 is left, at 5 lines a minute. `tools/estate.py check` fails a template whose
-chain ends otherwise.
+chain ends otherwise, or could once a render leaves a guarded block out
+(`# block requires:` on the Pis, `#% if` on the VMs).
 
 **Why.** The limit counts lines, whatever they say. A LAN's televisions,
 phones and network devices announce themselves to every host at once, and those

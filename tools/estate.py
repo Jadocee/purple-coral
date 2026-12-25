@@ -769,6 +769,9 @@ INPUT_END = [re.compile(p) for p in (
     r'meta pkttype \{ broadcast, multicast \} counter drop comment "[^"]+"',
     r'limit rate 5/minute log prefix "[a-z]+-input-drop " level info',
     r'counter comment "dropped-input"')]
+# What a render guard may leave out, by the marks each render.sh reads: the
+# Pis' '# block requires: VAR', or requires-any, and the VMs' '#% if NAME'.
+GUARDED = re.compile(r"^(?:[ \t]*# block requires(?:-any)?:.*?^[ \t]*# end block[ \t]*|#% if .*?^#% end)\n", re.M | re.S)
 
 
 def cmd_parity():
@@ -817,15 +820,18 @@ def cmd_parity():
     for d in DIRS:
         rel = "%s/config/templates/nftables/%s.nft.tmpl" % (d, d)
         text = (ROOT / rel).read_text(encoding="utf-8")
-        m = re.search(r"^  chain input \{\n(.*?)^  \}$", text, re.M | re.S)
-        rules = [r.strip() for r in m.group(1).splitlines() if r.strip()[:1] not in ("", "#")] if m else []
-        end = rules[-len(INPUT_END):]
-        if len(end) < len(INPUT_END) or not all(p.fullmatch(r) for p, r in zip(INPUT_END, end)) or \
-                any("pkttype" in r for r in rules[:-len(INPUT_END)]):
-            found += 1
-            report("error", rel, text.count("\n", 0, m.start()) + 1 if m else 1,
-                   "its input chain does not end as every host's does: broadcast and multicast dropped with no line "
-                   "in the log, a line for the rest at 5 a minute, and the counter")
+        at = text.find("\n  chain input {\n")
+        for kept, when in ((text, ""), (GUARDED.sub("", text), " while its render guards leave out what they may")):
+            m = re.search(r"^  chain input \{\n(.*?)^  \}$", kept, re.M | re.S)
+            rules = [r.strip() for r in m.group(1).splitlines() if r.strip()[:1] not in ("", "#")] if m else []
+            end = rules[-len(INPUT_END):]
+            if len(end) < len(INPUT_END) or not all(p.fullmatch(r) for p, r in zip(INPUT_END, end)) or \
+                    any("pkttype" in r for r in rules[:-len(INPUT_END)]):
+                found += 1
+                report("error", rel, text.count("\n", 0, at + 1) + 1,
+                       "its input chain does not end as every host's does%s: broadcast and multicast dropped with no "
+                       "line in the log, a line for the rest at 5 a minute, and the counter" % when)
+                break
     # validate.sh takes example.com in a value for one nobody has set, and a
     # real name would stand in a public repository, so no message repeats it.
     for d in DIRS:

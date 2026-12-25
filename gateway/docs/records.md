@@ -976,6 +976,10 @@ a connection to a port nothing serves.
 - As they are, the 13 were dropped with no line and the connection was logged,
   on all six.
 - A DHCP answer sent by broadcast reached port 68 on the four VMs both times.
+- `tools/estate.py check` failed each of 11 faults planted in the apps VM's and
+  the Pi's templates: the drop missing, an accept between the last three rules
+  or after them, and eight with some of the ending inside a render guard. It
+  passed seven of those eight before it read the guards.
 - Not run: IPv6, which the build machine's kernel lacks, so neighbour discovery
   above the drop is read, not run. No table was loaded on a host.
 
