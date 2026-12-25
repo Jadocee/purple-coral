@@ -141,7 +141,7 @@ Not run: the whole of this VM's `setup.sh` after a purge.
 
 `tests/media-vm.sh` ran the `storage` and `gpu` steps in a privileged
 container of the pinned `debian:trixie` image, with trixie's own archive, on
-kernel 6.18: 88 passed, 0 failed, 0 skipped. The container's sources were
+kernel 6.18: 93 passed, 0 failed, 0 skipped. The container's sources were
 the cloud image's, naming the archive in mirror lists.
 
 - `storage`, on loop disks. With no disk it changed nothing and said so. A
@@ -217,6 +217,13 @@ host's restart.
   the step took no such source for Debian's, so it added `contrib` and
   `non-free` nowhere. It now reads the lists, which `tests/media-vm.sh`
   gives the image's sources to.
+- The same run printed `Could not execute systemctl` as apt set up
+  `nvidia-persistenced`. Its package starts the daemon before DKMS has built
+  the module, and the daemon reaches the card through `libnvidia-cfg`, so it
+  stayed stopped until a reboot (read in Debian's 550.163.01-1 packaging and
+  the daemon's source). The step now starts it once `nvidia-smi` names the
+  card, and `--check` fails while it is stopped. The test started it once
+  over two runs, and refused a start that failed.
 - Not run: the card's driver in the VM and `make transcode`, which the
   install takes next (docs/gaps.md, item 5).
 

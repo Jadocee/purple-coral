@@ -417,6 +417,10 @@ nvidia-smi --query-gpu=name,driver_version --format=csv,noheader
 # NVIDIA GeForce GTX 1070 Ti, 550.163.01
 ```
 
+It then starts `nvidia-persistenced`, which keeps the card set up between
+transcodes. Its package starts it before the module is built, when it cannot
+reach the card, so a first install would leave it stopped until a reboot.
+
 On a VM given the card by hand, `nouveau` may hold it already. The driver's
 package keeps `nouveau` off from the next boot, so the step says to reboot
 the VM and run `make gpu` again.
