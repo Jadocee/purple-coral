@@ -241,11 +241,12 @@ http:
     # Audiobookshelf's requests that carry a token in the query, a router of
     # their own only to write no access log. A browser's player and image
     # tags send no header, so the web client and the phone apps add ?token=
-    # to each cover, file and stream they fetch: an access token, good for an
+    # to each cover, file and stream they fetch, and a sign-in through
+    # Authentik ends at /login?accessToken=: an access token, good for an
     # hour, or an API key, good until revoked (server/Auth.js at v3.0.1),
     # which the log, its archive and Vector's copies would otherwise hold.
     audiobookshelf-token:
-      rule: 'Host(`audiobooks.${DOMAIN}`) && QueryRegexp(`token`, `.*`)'
+      rule: 'Host(`audiobooks.${DOMAIN}`) && (QueryRegexp(`token`, `.*`) || QueryRegexp(`accessToken`, `.*`))'
       entryPoints:
         - websecure
       service: audiobookshelf

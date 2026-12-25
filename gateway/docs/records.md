@@ -3288,6 +3288,10 @@ a certificate made for it:
   line. An empty one answered 401 and wrote none. `TOKEN`, `tokenx` and `x`
   reached `audiobookshelf`, wrote a line each and answered 401. `/status` and
   `/login` were logged as on any route.
+- On 2026-12-25, `/login?accessToken=`, where a sign-in through Authentik ends,
+  wrote a line with the token whole. With `accessToken` in the rule it wrote
+  none, the key first, last or percent-encoded, and `/init` with it answered
+  418.
 - Its Authentik button, asked through Traefik, returned to
   `/auth/openid/callback` on the host it was asked at, and the phone apps'
   request to `/auth/openid/mobile-redirect`.

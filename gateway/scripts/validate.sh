@@ -6930,13 +6930,14 @@ if os.environ.get("VM_MEDIA_HOST") and aurral_host not in waiting and next(
 # audiobooks.${DOMAIN} by a router on noop@internal, in any case and with a
 # trailing slash, and Audiobookshelf's own pages, API and sign-in by none. A
 # request with a token in its query, as its web client and its phone apps
-# send for each cover, file and stream, is taken by audiobookshelf-token,
-# which writes no access log: the token signs in as its account, for an hour
-# or, an API key, until revoked (server/auth/ at v3.0.1).
+# send for each cover, file and stream, and as a sign-in through Authentik
+# ends with, is taken by audiobookshelf-token, which writes no access log: the
+# token signs in as its account, for an hour or, an API key, until revoked
+# (server/auth/ at v3.0.1).
 abs_host = "audiobooks.%s" % domain
 for method, path, query, refused in (
         ("POST", "/init", {}, True), ("POST", "/INIT/", {}, True), ("GET", "/Init", {}, True),
-        ("POST", "/init", {"token": ["t"]}, True),
+        ("POST", "/init", {"token": ["t"]}, True), ("POST", "/init", {"accessToken": ["t"]}, True),
         ("GET", "/", {}, False), ("GET", "/login", {}, False), ("POST", "/login", {}, False),
         ("GET", "/status", {}, False), ("GET", "/auth/openid", {"callback": ["/login"]}, False),
         ("GET", "/auth/openid/callback", {"code": ["c"], "state": ["s"]}, False),
@@ -6944,13 +6945,14 @@ for method, path, query, refused in (
         ("GET", "/initx", {}, False), ("GET", "/init/x", {}, False), ("GET", "/api/me", {"tokenx": ["t"]}, False),
         ("GET", "/api/items/i/cover", {"token": ["t"]}, False), ("GET", "/hls/s/output.m3u8", {"token": ["t"]}, False),
         ("GET", "/api/items/i/file/f", {"ts": ["1"], "token": ["t"]}, False),
+        ("GET", "/login", {"accessToken": ["t"], "state": ["s"]}, False),
         ("GET", "/api/items/i/cover", {"token": [""]}, False)):
     if not os.environ.get("VM_MEDIA_HOST") or abs_host in waiting:
         break
     what = "%s %s%s on %s" % (method, path, "?" + "&".join("%s=%s" % (k, v) for k, vs in query.items() for v in vs)
                               if query else "", abs_host)
     winner, why = taken({"host": abs_host, "path": path, "method": method, "headers": {}, "query": query})
-    token = "token" in query
+    token = "token" in query or "accessToken" in query
     if winner is None:
         problems.append("whether %s is %s cannot be read from Traefik's routers: %s"
                         % (what, "refused" if refused else "Audiobookshelf's", why))

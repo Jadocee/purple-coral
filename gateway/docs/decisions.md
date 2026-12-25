@@ -4521,9 +4521,8 @@ it with its own tokens, which forward auth would refuse. Its `/init` makes a
 root account for whoever asks while it has none (`server/Server.js` at v3.0.1).
 The media VM makes that account on a one-off before Audiobookshelf serves, so no
 page here needs `/init`, and a database reset there never offers it through the
-gateway. Priority 500 keeps the refusal ahead of every other router on the
-host, `audiobookshelf-token` among them, whose rule is a single character
-shorter than its own, a margin any edit to either would undo.
+gateway. Priority 500 keeps the refusal ahead of every other router on the host,
+`audiobookshelf-token` among them, whose rule is longer than its own.
 
 **What a naive change would break.** Dropping `audiobookshelf-refused`: a reset
 Audiobookshelf hands its root account to the first visitor. A rule without
@@ -4535,26 +4534,29 @@ and `make smoke` asks two spellings from the Pi.
 ### Audiobookshelf's tokens in a query write no access log (2026-12-22)
 
 `audiobookshelf-token` takes every request at `audiobooks.${DOMAIN}` with
-`token` in its query, `QueryRegexp` on that key with any value, for the same
-service and chains as `audiobookshelf`, and writes no access log. Uptime Kuma's
-`audiobookshelf` monitor names both routers.
+`token` or `accessToken` in its query, `QueryRegexp` on each key with any value,
+for the same service and chains as `audiobookshelf`, and writes no access log.
+Uptime Kuma's `audiobookshelf` monitor names both routers.
 
 **Why.** Audiobookshelf's web client and phone apps put the session's token in
 the query of each cover, file and stream they fetch, as `?token=`, which it
-reads beside a bearer header (`server/Auth.js` at v3.0.1). A token signs in as
+reads beside a bearer header, and a sign-in through Authentik sends the browser
+back to `/login?accessToken=` (`server/Auth.js` at v3.0.1). A token signs in as
 its account for an hour, or for an API key's whole life, so an access log would
-hold one for each cover and stream, in the log, its archive and Vector's
-archive on the Pi, where only the off-box copy blanks it. A bearer header is no
-risk there, as the log keeps no header but `User-Agent`. Traefik reads the query as Go does, the key decoded and in its
-own case, and so does Audiobookshelf, so a key spelt otherwise is no token to
-either and is logged and refused 401 as any other request.
+hold one for each cover and stream, in the log, its archive and Vector's archive
+on the Pi, where only the off-box copy blanks it. A bearer header is no risk
+there, as the log keeps no header but `User-Agent`. Traefik reads the query as
+Go does, the key decoded and in its own case, and so does Audiobookshelf, so a
+key spelt otherwise is no token to either and is logged and refused 401 as any
+other request.
 
 **What a naive change would break.** Folding `audiobookshelf-token` into
 `audiobookshelf`, or giving it an access log: every listener's token lands in
 the log and its archives on the Pi. A rule on the key in another case: the
 tokens are logged again. `make validate` sends requests with a token in their
-query, an empty one among them, to `audiobookshelf-token` alone and every other
-request to `audiobookshelf`. It fails the router with an access log.
+query, an empty one and a sign-in's among them, to `audiobookshelf-token` alone
+and every other request to `audiobookshelf`. It fails the router with an access
+log.
 
 ### Audiobookshelf signs in through its own OpenID client (2026-12-22)
 
