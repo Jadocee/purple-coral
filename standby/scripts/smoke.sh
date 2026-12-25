@@ -17,6 +17,9 @@
 # counted and named at the end rather than passing quietly, and with --strict
 # a skipped check is a failure.
 set -uo pipefail
+# Bash goes on from a child that takes Ctrl-C and exits by itself, as podman
+# exec does, and would read it as a failed check.
+trap 'exit 130' INT
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "${ROOT}" || exit 1

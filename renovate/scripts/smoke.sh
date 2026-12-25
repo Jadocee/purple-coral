@@ -11,6 +11,9 @@
 # Renovate's own image, which is pinned and already here, so nothing else
 # is pulled to test with.
 set -uo pipefail
+# Bash goes on from a child that takes Ctrl-C and exits by itself, as podman
+# exec does, and would read it as a failed check.
+trap 'exit 130' INT
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 # shellcheck source=scripts/lib.sh

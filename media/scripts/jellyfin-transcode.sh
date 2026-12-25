@@ -140,7 +140,8 @@ SH
 )"
 
 rc=0
-probe="$(timeout -k 10 900 podman exec -u "${PUID}:${PGID}" -e DECODE="${decode}" -e ENCODE="${encode}" \
+# In the foreground, as Ctrl-C would not reach the probe otherwise.
+probe="$(timeout --foreground -k 10 900 podman exec -u "${PUID}:${PGID}" -e DECODE="${decode}" -e ENCODE="${encode}" \
           media-jellyfin sh -c "${PROBE_SH}" </dev/null 2>&1)" || rc=$?
 gpu="$(sed -n 's/^GPU=//p' <<<"${probe}")"
 if [[ -z "${gpu}" ]]; then

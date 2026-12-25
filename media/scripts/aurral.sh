@@ -98,6 +98,8 @@ if [[ "${mode}" == onboard ]]; then
   # Not started again after a failure: it has no account yet, so its first
   # visitor could claim it. The up that follows takes its unit out instead.
   trap 'pm rm -f media-aurral-onboard >/dev/null 2>&1 || true' EXIT
+  # Podman ends an exec at Ctrl-C with 1, which would read as not healthy yet.
+  trap 'exit 130' INT
   echo "      onboarding Aurral on a one-off that publishes nothing"
   if [[ -e "$(stack_unit_dir)/media-aurral.container" ]]; then
     out="$(stack_down aurral 2>&1)" || { printf '%s\n' "${out}" >&2; exit 1; }
@@ -159,7 +161,7 @@ print(json.dumps({"user": os.environ["ACCOUNT"], "password": os.environ["PASSWOR
   if [[ -e "$(stack_unit_dir)/media-aurral.container" ]]; then
     out="$(stack_up aurral 2>&1)" || { printf '%s\n' "${out}" >&2; exit 1; }
   fi
-  trap - EXIT
+  trap - EXIT INT
   exit 0
 fi
 

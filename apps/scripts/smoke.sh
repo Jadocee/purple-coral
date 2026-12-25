@@ -25,6 +25,9 @@
 # SEARXNG_SECRET, reaches python on its standard input, as an argument is in
 # a /proc cmdline every local account can read.
 set -uo pipefail
+# Bash goes on from a child that takes Ctrl-C and exits by itself, as podman
+# exec does, and would read it as a failed check.
+trap 'exit 130' INT
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 # shellcheck source=scripts/lib.sh
