@@ -2814,6 +2814,33 @@ the standby's ran side by side, each set up by its own scripts.
 - Not run: on the Pi or the Zero, on arm64, with the real blocklists or with
   Unbound behind AdGuard.
 
+### AdGuard's menu in liquid glass (2026-12-25)
+
+AdGuard Home v1.0.3 at its pinned digest in a scratch container, its wizard
+completed through the API and its statistics filled with 734 queries. Chromium
+drew the dashboard light and dark, with the theme served at AdGuard's stylesheet
+addresses as Traefik serves it, at 390 by 844 with the drawer open and at 1440
+by 900.
+
+- Each menu row's text was measured against what lies behind it, drawn again
+  with the text hidden, at the worst pixel in each glyph's box. Before, rows in
+  the drawer fell to 1.0:1 in both themes where the page's text crossed them,
+  and icons to 1.0:1. On the columns the page's own link held 2.3:1 in the dark
+  and 3.8:1 in the light. After, the page's own link held 5.4:1 or more, every
+  other row 11.8:1 or more and every icon 4.7:1 or more.
+- With Settings open, its five links held the same, and on its General page
+  that link took the capsule. A window 1100 pixels wide had the drawer.
+- Reduced transparency took the blur away and tinted the pane to 97 per cent.
+  More contrast did the same and outlined the pane and the page's own link.
+  Reduced motion stopped the drawer's slide and its dimming's fade. Forced
+  colours outlined both in the system's colours. No pane overflowed at 600
+  pixels tall.
+- `adguard-setup.sh --check` found both ids in AdGuard's script. Through a
+  proxy renaming the column's id, it failed naming `menu`, and a converge noted
+  it and exited 0.
+- The sign-in page drew as before.
+- Not run: in Safari or Firefox, on a phone or on the Pi.
+
 ### adguardhome-sync (2026-12-14)
 
 - On 2026-12-14, v0.10.3, read against v0.10.2 and taken before the three days

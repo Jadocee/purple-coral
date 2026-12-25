@@ -1887,11 +1887,22 @@ Custom filtering rules brings both back. Its maintainer marks one Switch host,
 `sprofile-lp1.cdn.nintendo.net`, as of unknown use, so a game that fails on the
 Switch at home may need it excepted too.
 
-### AdGuard wears the household's liquid glass (2026-12-01)
+### AdGuard wears the household's liquid glass (2026-12-25)
 
-AdGuard's look is the household's liquid glass, set by its design tokens alone.
-`gw-adguard-theme` serves it at AdGuard's own stylesheet addresses, failing over
-to AdGuard's own.
+AdGuard's look is the household's liquid glass, set by its design tokens, with
+its menu found by what the menu's markup means. `gw-adguard-theme` serves it at
+AdGuard's own stylesheet addresses, failing over to AdGuard's own.
+
+The menu is the page's navigation layer, so it alone is Apple's Liquid Glass,
+in the regular variant: a pane tinted to 76 per cent, blurred 28 pixels with its
+colours saturated, lit along its upper edge and lifted by a shadow. It floats
+inset from the window's edges, its rows inset again with concentric corners,
+and the page's own link sits in a violet capsule. From 1200 pixels wide it is
+the column `#menu` beside the page. Narrower, it is the drawer in `#header`,
+which dims the page beneath it as Apple's sheets do. Reduced transparency and
+more contrast make the pane opaque, the latter with outlines, and reduced motion
+stops the drawer's slide. The latest run is in docs/records.md, under AdGuard's
+menu in liquid glass.
 
 **Why.** AdGuard names its classes anew at every build, so a theme written
 against them breaks at the next release. It sets 224 design tokens, and its dark
@@ -1904,10 +1915,24 @@ AdGuard. Any 4xx or 5xx from the theme server, or its health check failing,
 sends the request to AdGuard, so after an update renames the stylesheets, or
 with the theme server down, the page loses only its look.
 
+The menu needs more than tokens. Its drawer took the sidebar's tint, which the
+tokens had made white at 5 per cent in the dark theme and 42 per cent in the
+light, so the page's text read through it at 1:1 where it crossed the menu's. A
+token cannot blur, round or float a pane. So the menu is found by the ids
+AdGuard's templates give it, `nav`, `aria-current="page"` on the page's own link
+and Log out's address, which name what the markup is for and outlive a release's
+new class names. `adguard-setup.sh --check`, and so `make smoke`, fails while
+AdGuard's script gives no element either id. Apple keeps glass to the navigation
+layer, and gives the regular variant, with a dimming layer over busy content,
+for legibility.
+
 **What a naive change would break.** A theme written against AdGuard's classes
 breaks at every release. One fixed file at a rewritten path cannot fail over,
 since the fallback is asked for that path too and AdGuard answers 401. A browser
-extension styles one person's browser alone.
+extension styles one person's browser alone. A menu tinted below about 70 per
+cent lets the dashboard's figures through the drawer. `aria-current` matched
+outside `nav` reaches the logo, which AdGuard marks as the page's link too. The
+pane's blur on the page's own panes would put glass on glass.
 
 ### `make vacuum-report` names no `limit` when it pages the query log (2026-12-02)
 

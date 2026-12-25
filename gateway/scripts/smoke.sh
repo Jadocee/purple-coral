@@ -821,8 +821,9 @@ AGHPY
         bad "AdGuard: the topics, the blocked services and the rules for the appliances, the work network and the media VM were not checked: ./scripts/adguard-filters.sh --check says why"
       fi
       # Its look, under the names of the release it runs, which make adguard
-      # writes again after an update (scripts/adguard-setup.sh). The settings
-      # it also holds are judged above.
+      # writes again after an update, and the two ids it finds the menu by
+      # (scripts/adguard-setup.sh). The settings it also holds are judged
+      # above.
       said=0
       while IFS= read -r line; do
         case "${line}" in
