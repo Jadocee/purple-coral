@@ -893,9 +893,10 @@ cut Authentik off from its own database, and `gw-logs` Traefik off from Dozzle.
 `gw-ddns` meets drops of its own first, which leave it public HTTPS and DNS
 alone (`${WG_HOST}`'s A record is kept by a DDNS client with a token of its
 own), and so does `gw-dozzle`, which leaves it the VMs on 7007 and 2375 (Dozzle
-is kept apart). The `oifname` accept also requires `ct status dnat` (Into the
-container bridges, `forward` admits only what was DNAT'd), and the check counts
-it only in that shape.
+is kept apart). `gw-dns` and `gw-security` meet theirs too (AdGuard, Unbound and
+CrowdSec reach no private address). The `oifname` accept also requires
+`ct status dnat` (Into the container bridges, `forward` admits only what was
+DNAT'd), and the check counts it only in that shape.
 
 **What a naive change would break.** A bridge's name is fixed at creation and
 Podman cannot rename one, so a network made under another name refuses to work
@@ -963,20 +964,20 @@ could lock the sync out indefinitely.
 
 The Pi's `forward` chain therefore drops `tcp dport 22` to `${STANDBY_LAN_IP}`
 and to `${DNS_VIP}`, which is the standby's address while it holds it. It drops
-`tcp dport 3000` to `${STANDBY_LAN_IP}` from everything, `gw-dns` included, so a
+`tcp dport 3000` to `${STANDBY_LAN_IP}` from everything, the sync included, so a
 sync pointed back at plain HTTP stops at this Pi. It drops `tcp dport 3443` to
-`${STANDBY_LAN_IP}` unless `iifname` is `gw-dns`. All four sit in
-`standby_forward`, which `standby.nft` fills while failover is on and `forward`
-jumps to above the `wg0` rules and the bridge accepts, and `make validate`
-asserts each of them and its order.
+`${STANDBY_LAN_IP}` from all but the sync, which it knows by its source on
+`gw-dns`: the sync alone takes an address from `172.28.1.128/25`, the range
+Podman gives them out of there. AdGuard's and Unbound's are fixed below it, and
+a container without `NET_RAW` or `NET_ADMIN` sends from no other. All of it sits
+in `standby_forward`, which `standby.nft` fills while failover is on and
+`forward` jumps to above the `wg0` rules, the drops of every private address and
+the bridge accepts, and `make validate` asserts each of them and its order.
 
 At the standby, `${PI_LAN_IP}` on 22 then means the Pi host: an `ssh -J` hop, or
 a process in the host's network such as wg-easy. On 3443 it means the Pi host or
-a `gw_dns` container: the sync, `gw-adguardhome` or `gw-unbound`. That residual
-risk is accepted: a compromised Unbound or AdGuard on the Pi can lock the sync
-out with bad logins, or reach the wizard during a standby rebuild. Narrowing it
-needs the sync on a pinned `gw_dns` address, and so an `--ip-range` and a
-recreated network, and is not taken.
+the sync, so an Unbound or AdGuard taken over on the Pi can neither lock the
+sync out with bad logins nor reach the wizard during a standby rebuild.
 
 The reverse holds too. The Pi's `input` chain drops the standby's address to 22
 and 51821 above `trusted_admin`, and its `forward` chain drops it to everything
@@ -990,7 +991,8 @@ reads the same and admits every container masqueraded to the Pi. Dropping the
 the standby's own `ip daddr` test between every such container and its sshd. A
 rule on another LAN host that treats `${PI_LAN_IP}` as "the Pi" repeats the
 mistake. Pointing the standby's `ALERT_URL` at a service behind this Pi's
-Traefik loses every alert it sends.
+Traefik loses every alert it sends. Another range for `gw_dns` in `host-prep.sh`
+without `standby.nft` stops the sync, and `make validate` fails it.
 
 ### The router's management answers `${ADMIN_SUBNET}` alone (2026-10-03)
 
@@ -1042,7 +1044,7 @@ and notes a `*.ts.net` name, which it does not resolve. `HEARTBEAT_URL` is not
 refused, since only `heartbeat.sh` sends to it, from the host, which the drop
 does not cover.
 
-A container still reaches every other LAN host, arriving as
+A container on `gw_edge` still reaches every other LAN host, arriving as
 `${PI_LAN_IP}`, and the Pi's own connection to the router, which `make smoke`
 makes, is untouched. `validate.sh` walks `forward` with every TCP and UDP port
 and ICMP from each bridge and `podman0` to both, so it fails the rule's absence,
@@ -1053,6 +1055,43 @@ of.
 whatever its next advisory fixes, to any container on the Pi.
 
 ### The VMs are dropped from the Pi's sshd and wg-easy's API (2026-10-06)
+### AdGuard, Unbound and CrowdSec reach no private address (2026-12-25)
+
+`forward` drops what `gw-dns` and `gw-security` send out `${LAN_IF}` or
+`${DMZ_IF}` to a private, shared or link-local address, above the bridges'
+accept. It drops the same from AdGuard's two addresses on `gw-edge`. The one way
+left is the sync's to the standby's 3443, which `standby_forward` grants first.
+
+**Why.** Unbound reads answers from any server on the internet, AdGuard those
+answers, every device's queries and the lists it fetches, and CrowdSec what
+Traefik is sent. The bridges' accept would let one of them, taken over, open any
+port on Proxmox, the VMs, the IoT and work networks and every DMZ host. It would
+arrive as `${PI_LAN_IP}`, which Proxmox's own firewall admits to its web UI and
+SSH, and each VM's but the Renovate VM's to every port. None of the three needs
+a private address. Unbound asks public servers, AdGuard asks Unbound on their
+own bridge and fetches public lists, and CrowdSec fetches its hub and the
+community blocklist.
+
+AdGuard is on `gw_edge` as well, where Traefik, Squid, Homepage and Uptime Kuma
+find it. It leaves by `gw_dns`, the first by name, but a process may bind its
+socket to the other interface with no capability, so its addresses are held to
+the same there. The rest of `gw_edge` keeps its way to the LAN, since Traefik,
+Homepage and Uptime Kuma ask the VMs and Proxmox. Traefik is on `gw_security` as
+well, for the LAPI, and leaves by `gw_edge`.
+
+`make validate` walks `forward` with every protocol from the two bridges, and
+from AdGuard's addresses on `gw-edge`, to every private address by either
+interface, and fails one that may get through. It fails a public address refused
+on 443 or 53 too, and the sync refused the standby. The rendered ruleset ran in
+network namespaces (docs/records.md, under The rendered firewall, walked in
+namespaces).
+
+**What a naive change would break.** An upstream, a list or a log target at home
+set in AdGuard or CrowdSec is never reached. AdGuard at other addresses, or one
+of the three on another network, leaves the drop behind, and `make validate`
+fails the first of these. A default route for Traefik by `gw_security` costs it
+every VM and DMZ host.
+
 
 `input` drops `${VM_MEDIA_HOST}`, `${VM_APPS_HOST}` and `${VM_PERSONAL_HOST}` at
 TCP 22 and 51821, to every address of the Pi's, above the `trusted_admin`

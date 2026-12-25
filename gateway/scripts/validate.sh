@@ -3123,10 +3123,10 @@ if svc.get("depends_on"):
     problems.append("depends_on is set: compose run would start, and could recreate, gw-adguardhome")
 if svc.get("ports"):
     problems.append("ports are published: the run needs none")
-nets = sorted((svc.get("networks") or {}).keys())
-if nets != ["dns"]:
-    problems.append("networks are %s, not [dns] - gateway.nft lets only gw-dns reach the standby's "
-                    "admin port" % nets)
+nets = svc.get("networks") or {}
+if sorted(nets) != ["dns"] or (nets["dns"] or {}).get("ipv4_address"):
+    problems.append("networks are %s, not dns alone with an address of Podman's choosing: gateway.nft knows "
+                    "the sync, which alone reaches the standby's admin port, by the range that comes from" % nets)
 print("\n".join(problems) if problems else "CLEAN")
 SYNCPY
 )"
@@ -4054,7 +4054,7 @@ def walk(rules, pkt, grant=False, raw=False, whole=False):
 lan = ipaddress.ip_network(env["LAN_SUBNET"], strict=False)
 docker = [ipaddress.ip_network(env["DOCKER_SUBNET"], strict=False)]
 peers = [("wg0", [ipaddress.ip_network(env["WG_SUBNET"], strict=False)])]
-bridges = []
+bridges, pools = [], {}
 block = re.search(r"^NETWORKS=\((.*?)^\)", open("scripts/host-prep.sh").read(), re.S | re.M)
 for row in (block.group(1).splitlines() if block else []):
     row = row.strip().strip('"').split("|")
@@ -4062,6 +4062,7 @@ for row in (block.group(1).splitlines() if block else []):
         bridges.append((row[4], [ipaddress.ip_network(row[1], strict=False)]))
 if not bridges:
     out.append("FAIL could not read the container bridges from host-prep.sh's NETWORKS")
+        pools[row[4]] = ipaddress.ip_network(row[2], strict=False)
 host = lambda a: [ipaddress.ip_network(a + "/32")]
 # With failover off the standby has no address yet. Any LAN host stands in, so
 # a jump that would sit below what it must precede fails now, not on the day.
@@ -4281,7 +4282,8 @@ if failover:
     with cleared():
         must_drop(order, "input", inp, stops_in, lambda p: "the standby to %s%s" % (to(p), later))
     # Plain HTTP to the standby's AdGuard from anything forwarded, gw_dns
-    # included: the sync speaks HTTPS on 3443, and only gw_dns may.
+    # included: the sync speaks HTTPS on 3443. Whether it alone of gw_dns may is
+    # asked with the rest of what that bridge reaches, below.
     must_drop(order, "forward", fwd, packets(peers + bridges, host(standby), "tcp", [22]) +
               packets(peers + bridges, host(vip), "tcp", [22]) +
               packets(peers + bridges, host(standby), "tcp", [3000]) +
@@ -4680,6 +4682,46 @@ for pkt in packets(updater, routable, "tcp", [443], dnat=False) + \
     verdict, at = walk(fwd, pkt, grant=True)
     if verdict != "accept":
         egress.append("forward %s the DDNS updater's %s to public addresses%s" % (
+# Unbound, AdGuard and CrowdSec read what the internet sends them, so their
+# bridges reach public addresses and no private one, where the bridge accept
+# would have them arrive as PI_LAN_IP, which Proxmox and every VM admit. One
+# way is left through, the sync's to the standby's 3443, from the range Podman
+# gives gw_dns's addresses out of: the two resolvers' lie outside it. AdGuard
+# is on gw_edge too, and a process may bind its socket to that interface, so
+# both its addresses are asked there as well.
+inward = []
+sheltered = [b for b in bridges if b[0] in ("gw-dns", "gw-security")]
+block = re.search(r"^  adguardhome:\n(.*?)^  \w", open("stacks/dns.yaml").read(), re.S | re.M)
+adguard = re.findall(r"^\s+ipv4_address: ([\d.]+)$", block.group(1) if block else "", re.M)
+if len(sheltered) != 2 or len(adguard) != 2:
+    inward.append("host-prep.sh or stacks/dns.yaml does not give gw-dns, gw-security and AdGuard's two addresses, so "
+                  "what they reach is unverified")
+else:
+    from_adguard = [("gw-edge", [n for a in adguard for n in host(a)])]
+    away = [n for p in private for n in (addr_cut(p, host(standby)[0]) if standby else [p])]
+    sync = [("gw-dns", [pools["gw-dns"]])]
+    rest = [("gw-dns", addr_cut(dict(sheltered)["gw-dns"][0], pools["gw-dns"]))] + \
+        [b for b in sheltered if b[0] != "gw-dns"] + from_adguard
+    asked = [("a private address", every(away, oif, senders=sheltered + from_adguard))
+             for oif in (env["LAN_IF"], env["DMZ_IF"])]
+    grants = [("public addresses", p) for proto, port in (("tcp", 443), ("tcp", 53), ("udp", 53))
+              for p in packets(sheltered, routable, proto, [port], dnat=False)]
+    if standby:
+        asked += [("the standby", every(host(standby), env["LAN_IF"], tcp=("1-3442", "3444-65535"),
+                                        senders=sheltered + from_adguard)),
+                  ("the standby", packets(rest, host(standby), "tcp", [3443]))]
+        grants += [("the standby", p) for p in packets(sync, host(standby), "tcp", [3443], dnat=False)]
+    for where, pkts in asked:
+        must_drop(inward, "forward", fwd, pkts, lambda p, w=where: "%s (%s) to %s, %s via %s" % (
+            who(p), ",".join(map(str, p["saddr"])), w, to(p).split(" ", 1)[1], p["oif"]))
+    for where, pkt in grants:
+        verdict, at = walk(fwd, pkt, grant=True)
+        if verdict != "accept":
+            inward.append("forward %s %s's %s to %s%s" % (
+                {"drop": "drops", "maybe": "may not grant", "policy": "never grants"}[verdict], pkt["iif"],
+                to(pkt).split(" ", 1)[1], where, " at '%s', above any grant" % fwd[at] if at is not None else ""))
+print("\n".join("INWARD " + m for m in inward))
+
             {"drop": "drops", "maybe": "may not grant", "policy": "never grants"}[verdict],
             to(pkt).split(" ", 1)[1], " at '%s', above any grant" % fwd[at] if at is not None else ""))
 print("\n".join("DDNS " + e for e in egress))
@@ -4837,12 +4879,14 @@ ORDERPY
   dozzle_egress="$(sed -n 's/^DOZZLE //p' <<<"${order}")"
   media="$(sed -n 's/^MEDIA //p' <<<"${order}")"
   public="$(sed -n 's/^PUBLIC //p' <<<"${order}")"
+    order+=$'\nINWARD what gw-dns and gw-security reach is unverified'
   services="$(sed -n 's/^HOST //p' <<<"${order}")"
   direct="$(sed -n 's/^DIRECT //p' <<<"${order}")"
   admins="$(sed -n 's/^ADMIN //p' <<<"${order}")"
   adminok="$(sed -n 's/^ADMINOK //p' <<<"${order}")"
   iots="$(sed -n 's/^IOT //p' <<<"${order}")"
   iotok="$(sed -n 's/^IOTOK //p' <<<"${order}")"
+  inward="$(sed -n 's/^INWARD //p' <<<"${order}")"
   geos="$(sed -n 's/^GEO //p' <<<"${order}")"
   geook="$(sed -n 's/^GEOOK //p' <<<"${order}")"
   order="$(sed -n 's/^ORDER //p' <<<"${order}")"
@@ -4985,6 +5029,18 @@ ORDERPY
     while IFS= read -r line; do
       [[ -n "${line}" ]] && bad "${line}"
     done <<<"${dozzle_egress}"
+  # Unbound, AdGuard and CrowdSec read what the internet sends them, and
+  # nothing they do needs a private address but the sync's push. What one of
+  # them opened at home would arrive as PI_LAN_IP, which Proxmox's firewall
+  # and every VM's admit.
+  if [[ -n "${inward}" ]]; then
+    while IFS= read -r line; do
+      [[ -n "${line}" ]] && bad "${line}"
+    done <<<"${inward}"
+  else
+    pass "gw-dns and gw-security reach public addresses alone$( ((FAILOVER)) && printf ', and the sync the standby on 3443'), and AdGuard no private address by gw-edge either"
+  fi
+
   else
     pass "forward passes gw-dozzle to the VMs on 7007 and 2375 alone, and nothing else by any protocol, and this host opens Dozzle's port on neither of its bridges"
   fi

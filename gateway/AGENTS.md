@@ -130,10 +130,10 @@ Raspberry Pi 4 ── eth0    192.168.0.2   LAN
 | Network | Purpose | Internal |
 |---|---|---|
 | `gw_edge` | Traefik ↔ routed services | no |
-| `gw_dns` | AdGuard ↔ Unbound (fixed at 172.28.1.53), and the standby sync's run container | no |
+| `gw_dns` | AdGuard ↔ Unbound (fixed at 172.28.1.53), and the standby sync's run container, to public addresses and the sync's standby alone | no |
 | `gw_identity` | Authentik ↔ Postgres | yes |
-| `gw_socket` | Vector ↔ socket proxy | yes |
-| `gw_security` | Traefik ↔ CrowdSec LAPI + AppSec | no |
+| `gw_socket` | Traefik/Vector ↔ socket proxy | yes |
+| `gw_security` | Traefik ↔ CrowdSec LAPI + AppSec, to public addresses alone | no |
 | `gw_ddns` | the DDNS updater alone, to public HTTPS and DNS and nothing else | no |
 | `gw_logs` | Traefik and Uptime Kuma ↔ Dozzle, and nothing else | yes |
 | `gw_dozzle` | Dozzle alone, to its agents and remote hosts on the VMs on 7007 and 2375, and to nothing else | no |

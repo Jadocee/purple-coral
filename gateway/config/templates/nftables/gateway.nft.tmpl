@@ -248,6 +248,19 @@ table inet gateway {
     jump standby_forward
     jump iot_forward
 
+    # gw_dns holds Unbound, AdGuard and the standby's sync, and gw_security
+    # CrowdSec. Each reads what the internet sends it, and none needs a private
+    # address but the sync, which standby_forward has already let through to the
+    # standby. The bridge accept below would let one taken over open any port on
+    # Proxmox, the VMs, the IoT and work networks and the DMZ, as ${PI_LAN_IP},
+    # which Proxmox and the VMs admit. AdGuard is on gw_edge as well, where
+    # Traefik and Squid find it. It leaves by gw_dns, but any process may bind
+    # its socket to the other interface, so its addresses are held to the same
+    # there.
+    iifname "gw-dns" oifname { "${LAN_IF}", "${DMZ_IF}" } ip daddr { 10.0.0.0/8, 100.64.0.0/10, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16 } drop comment "the resolvers reach no private address"
+    iifname "gw-security" oifname { "${LAN_IF}", "${DMZ_IF}" } ip daddr { 10.0.0.0/8, 100.64.0.0/10, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16 } drop comment "nor does CrowdSec"
+    iifname "gw-edge" ip saddr { 172.28.0.12, 172.28.1.10 } oifname { "${LAN_IF}", "${DMZ_IF}" } ip daddr { 10.0.0.0/8, 100.64.0.0/10, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16 } drop comment "nor AdGuard by its other network"
+
     # Nothing is published: the router forwards the WireGuard port alone. A
     # forward to 80 or 443 put back by mistake brings callers in on LAN_IF from
     # outside the LAN, and they stop here rather than at Traefik's allowlists.

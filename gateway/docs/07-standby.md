@@ -108,7 +108,7 @@ flowchart TB
   PKA <-->|"ENFORCED: VRRP v2, unicast, protocol 112, TTL 255,<br/>admitted from the peer's own address only, ahead of conntrack,<br/>in table inet gateway and table inet standby"| SKA
   PKA -.->|"adds or removes"| VIP
   SKA -.->|"adds or removes"| VIP
-  PSY ==>|"ENFORCED: HTTPS to :3443, pinning ${STANDBY_ADGUARD_CERT}.<br/>This Pi forwards only gw_dns traffic there, none to :3000"| SAG
+  PSY ==>|"ENFORCED: HTTPS to :3443, pinning ${STANDBY_ADGUARD_CERT}.<br/>This Pi forwards the sync alone there, nothing to :3000"| SAG
   SWT -.->|"OnFailure, through standby-alert@.service,<br/>to the standby's own ntfy topic"| OPS(["the operator"])
 ```
 
@@ -118,8 +118,8 @@ make a LAN device use it. The VRRP edge is *enforced* at both ends, and it is
 the only thing that decides where `${DNS_VIP}` sits. The sync edge is
 *enforced* too, by rules at both ends. The port it reaches is an
 administrative API, spoken over HTTPS with the standby's own certificate
-pinned here, and those rules keep everything off it but the Pi and its
-`gw_dns` containers (§7).
+pinned here, and those rules keep everything off it but the Pi and the sync
+(§7).
 
 The two AdGuards never talk to each other at query time. Each serves from its
 own Unbound, at the same address on its own host, and neither forwards to the
@@ -433,8 +433,7 @@ Pi's `forward` chain drops:
 
 - anything it would route to port 22 at `${STANDBY_LAN_IP}`, or at `${DNS_VIP}`,
   which is the standby's address too while it holds it
-- port 3443 at `${STANDBY_LAN_IP}`, unless the packet came in on `gw-dns`, the
-  bridge the sync runs on
+- port 3443 at `${STANDBY_LAN_IP}`, from all but the sync
 - port 3000 there, from everything
 
 All four drops sit above the `wg0` rules and the bridge accepts, and
@@ -447,15 +446,13 @@ internet alone).
 
 At the standby, `${PI_LAN_IP}` on port 22 therefore means the Pi host itself: an
 `ssh -J` hop, or any host-network process on the Pi, wg-easy among them. On port
-3443 it means the Pi host or a container on `gw_dns`. That is the sync, and also
-`gw-adguardhome` and `gw-unbound`, which share the bridge. This is a **residual
-risk, recorded rather than closed.** A compromised Unbound, which parses answers
-from arbitrary servers on the internet, or a compromised AdGuard on the Pi can
-reach the standby's admin API. It could lock the sync out with bad logins, or
-reach the setup wizard during a standby rebuild before `adguard-setup.sh` does.
-Closing it would take a pinned address for the sync on `gw_dns` and a drop for
-every other source. The pinned address needs an `--ip-range` there, and so a
-recreated network.
+3443 it means the Pi host or the sync. The rule knows the sync by its address:
+of `gw_dns`, it alone takes one from the range Podman gives them out of
+(`172.28.1.128/25`, `scripts/host-prep.sh`), and AdGuard's and Unbound's are
+fixed below it. So an Unbound taken over, which parses answers from arbitrary
+servers on the internet, or an AdGuard, cannot lock the sync out with bad
+logins, nor reach the setup wizard during a standby rebuild before
+`adguard-setup.sh` does.
 
 **The standby is not an administrator here.** Its address is inside `lan-only`,
 and inside `trusted_admin` unless `TRUSTED_ADMIN_NARROW=1`. The Pi's `input`
