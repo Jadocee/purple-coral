@@ -545,10 +545,24 @@ sandbox's image under systemd 257 with no network. The script's wait was cut to
 - Not run: a Pi with keepalived and the standby, a real login or SSH session,
   or the router's own reboot.
 
-### The kernel's settings on every host (2026-12-11)
+### The kernel's settings on every host (2026-12-25)
 
-`tools/host-baseline.sh` in a privileged Debian 13 container with systemd 257,
-on the build machine's kernel, 6.18, which lacks Yama, kexec and IPv6.
+On 2026-12-25, Debian 13's own kernel, 6.12.122, booted under QEMU with its
+console on a serial line, `systemd-sysctl` 257 applied
+`tools/kernel-hardening.conf`, and the two functions `--check` reads the
+settings with, taken from `tools/host-baseline.sh`, read them back.
+
+- Before the file was applied, a line of the firewall's log, an AppArmor denial
+  and an error each reached the console. After, the error alone did, and the
+  kernel's own log held all three each time.
+- The kernel had all 23 settings and held them all. With `kernel.printk` set
+  back by hand, the check said `kernel.printk 7 4 1 7, not 4 4 1 7`.
+- A panic then printed whole on the console, its call trace included.
+- Not run: the host step and `make smoke` on that kernel.
+
+On 2026-12-11, `tools/host-baseline.sh` ran in a privileged Debian 13 container
+with systemd 257, on the build machine's kernel, 6.18, which lacks Yama, kexec
+and IPv6. The file then held 22 settings.
 
 - As a container, the apply wrote nothing and said the kernel was left to the
   machine, and `--check` noted the same.

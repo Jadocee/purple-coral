@@ -259,12 +259,17 @@ kernel_text() {
 # which tools/estate.py check holds equal to this one. The leading '-' lets
 # systemd-sysctl pass over a setting the running kernel lacks, and --check
 # names each one passed over. Why each is set, and what not to undo, is in
-# docs/decisions.md, "The kernel is hardened on every host".
+# docs/decisions.md, "The kernel hardened on every host".
 
 # Kernel addresses hidden from every account, root's included, and the
 # kernel's log from accounts without CAP_SYSLOG.
 -kernel.kptr_restrict = 2
 -kernel.dmesg_restrict = 1
+
+# Only errors and worse on the console, where an operator logs in, and not
+# each notice of the firewall or AppArmor. The journal keeps every line, and
+# a kernel that panics or oopses still prints it all.
+-kernel.printk = 4 4 1 7
 
 # ptrace of a process's own descendants alone (Yama).
 -kernel.yama.ptrace_scope = 1
@@ -313,16 +318,17 @@ KERNEL
 # "missing key" for one this kernel lacks, as tools/host-baseline.sh reads it.
 kernel_wanted() {
   local key value path found
+  local -a words
   while IFS='=' read -r key value; do
     key="${key//[[:space:]]/}"
     key="${key#-}"
     [[ -n "${key}" && "${key}" != \#* ]] || continue
-    value="${value//[[:space:]]/}"
+    read -r -a words <<<"${value}"
     found=0
     for path in /proc/sys/${key//.//}; do
       [[ -e "${path}" ]] || continue
       found=1
-      printf '%s %s\n' "${path}" "${value}"
+      printf '%s %s\n' "${path}" "${words[*]}"
     done
     (( found )) || printf 'missing %s\n' "${key}"
   done < <(kernel_text)
@@ -331,10 +337,11 @@ kernel_wanted() {
 # Each setting the kernel holds otherwise, as "name value, not wanted".
 kernel_differs() {
   local path want have
+  local -a words
   while read -r path want; do
     [[ "${path}" != missing ]] || continue
-    read -r have <"${path}" 2>/dev/null || have=unreadable
-    have="${have//[[:space:]]/}"
+    read -r -a words <"${path}" 2>/dev/null || words=(unreadable)
+    have="${words[*]}"
     [[ "${have}" == "${want}" ]] && continue
     path="${path#/proc/sys/}"
     printf '%s %s, not %s\n' "${path//\//.}" "${have}" "${want}"
@@ -1883,7 +1890,7 @@ if [[ "${mode}" == check ]]; then
     else bad "${KERNEL_CONF} is not the estate's kernel settings, so a boot does not apply them: this script without --check writes it"; fi
     differ="$(kernel_differs)"
     if [[ -z "${differ}" ]]; then
-      ok "the kernel holds the estate's settings: its addresses and log hidden, ptrace, BPF, perf, kexec and userfaultfd held to root, no keystroke pushed into a terminal, shared directories protected and no ICMP redirect taken or sent"
+      ok "the kernel holds the estate's settings: its addresses and log hidden, errors alone on the console, ptrace, BPF, perf, kexec and userfaultfd held to root, no keystroke pushed into a terminal, shared directories protected and no ICMP redirect taken or sent"
     else
       n="$(wc -l <<<"${differ}")"
       found="$(head -n 3 <<<"${differ}" | paste -sd'|' | sed 's/|/, then /g')"

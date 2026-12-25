@@ -1292,8 +1292,10 @@ and applies them at once. A boot applies the file again. They hold to root what
 a compromised service's own account could otherwise reach: kernel addresses and
 the kernel's log, ptrace of its neighbours, BPF, perf events, kexec,
 userfaultfd and keystrokes pushed into a terminal. They protect files and FIFOs
-in shared directories such as `/tmp`, and take and send no ICMP redirect. Why
-each is set, and the Kernel Self Protection Project's settings left out, is in
+in shared directories such as `/tmp`, and take and send no ICMP redirect. Only
+errors and worse reach the host's console, and the journal keeps every line
+(`journalctl -k`). Why each is set, and the Kernel Self Protection Project's
+settings left out, is in
 [../../docs/decisions.md](../../docs/decisions.md#the-kernel-hardened-on-every-host-2026-12-11).
 
 `make smoke` reads each value back and fails one that differs. A setting the

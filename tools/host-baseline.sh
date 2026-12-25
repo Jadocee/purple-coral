@@ -335,16 +335,17 @@ in_container() {
 # match among them, or "missing key" for one this kernel lacks.
 kernel_wanted() {
   local key value path found
+  local -a words
   while IFS='=' read -r key value; do
     key="${key//[[:space:]]/}"
     key="${key#-}"
     [[ -n "${key}" && "${key}" != \#* ]] || continue
-    value="${value//[[:space:]]/}"
+    read -r -a words <<<"${value}"
     found=0
     for path in /proc/sys/${key//.//}; do
       [[ -e "${path}" ]] || continue
       found=1
-      printf '%s %s\n' "${path}" "${value}"
+      printf '%s %s\n' "${path}" "${words[*]}"
     done
     (( found )) || printf 'missing %s\n' "${key}"
   done <"${TOOLS}/kernel-hardening.conf"
@@ -354,10 +355,11 @@ kernel_wanted() {
 # a line. A file the kernel will not let this read counts as differing.
 kernel_differs() {
   local path want have
+  local -a words
   while read -r path want; do
     [[ "${path}" != missing ]] || continue
-    read -r have <"${path}" 2>/dev/null || have=unreadable
-    have="${have//[[:space:]]/}"
+    read -r -a words <"${path}" 2>/dev/null || words=(unreadable)
+    have="${words[*]}"
     [[ "${have}" == "${want}" ]] && continue
     path="${path#/proc/sys/}"
     printf '%s %s, not %s\n' "${path//\//.}" "${have}" "${want}"
@@ -530,7 +532,7 @@ if [[ "${mode}" == --check ]]; then
       bad "${KERNEL_CONF} is not tools/kernel-hardening.conf, so a boot does not apply the estate's kernel settings: make reload writes it"
     fi
     if [[ -z "${differ}" ]]; then
-      ok "the kernel holds ${count}: its addresses and log hidden, ptrace, BPF, perf, kexec and userfaultfd held to root, no keystroke pushed into a terminal, shared directories protected and no ICMP redirect taken or sent (tools/kernel-hardening.conf)"
+      ok "the kernel holds ${count}: its addresses and log hidden, errors alone on the console, ptrace, BPF, perf, kexec and userfaultfd held to root, no keystroke pushed into a terminal, shared directories protected and no ICMP redirect taken or sent (tools/kernel-hardening.conf)"
     else
       n="$(wc -l <<<"${differ}")"
       found="$(head -n 3 <<<"${differ}" | paste -sd'|' | sed 's/|/, then /g')"

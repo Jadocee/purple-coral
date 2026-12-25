@@ -886,6 +886,8 @@ equal to the file. The settings:
 
 - Kernel addresses hidden from every account, root's included, and the
   kernel's log from accounts without `CAP_SYSLOG`.
+- Only errors and worse on the console, where an operator logs in. The journal
+  keeps every line.
 - ptrace of a process's own descendants alone (Yama's scope 1).
 - No BPF without `CAP_BPF` until the next boot, its compiler hardened for
   every caller, and no perf events without `CAP_PERFMON`.
@@ -918,9 +920,16 @@ and the tests' containers neither write nor read the settings.
 - Debian's defaults leave several of these open: kernel addresses shown to
   root, Yama's scope 0, redirects accepted and `protected_fifos` and
   `protected_regular` at 1.
-- The values are the Kernel Self Protection Project's recommended settings
-  (`https://kspp.github.io/Recommended_Settings`, read on 2026-12-11), less
-  those set aside below.
+- The kernel prints its notices on the console too, each line the firewall logs
+  and each AppArmor denial among them. On a VM they scrolled over the command
+  and the password being typed there.
+- No fault is hidden with them. A disk's errors still reach the console, and a
+  kernel that panics or oopses raises the console's level itself, so all of it
+  prints. A VM's first boot, whose console `gateway/scripts/proxmox-vm.sh`
+  reads when it fails, comes before the host step that writes the file.
+- The values but the console's are the Kernel Self Protection Project's
+  recommended settings (`https://kspp.github.io/Recommended_Settings`, read on
+  2026-12-11), less those set aside below.
 
 **Weighed and set aside:**
 
