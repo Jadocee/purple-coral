@@ -74,7 +74,7 @@ FROM=""
 RELOAD=0
 RENUMBER=0
 
-usage() { sed -n '2,/^[^#]/p' "$0" | sed '$d' | sed 's/^# \?//'; }
+usage() { sed -n '2,/^[^#]/p' "${ROOT}/scripts/${0##*/}" | sed '$d' | sed 's/^# \?//'; }
 
 list_steps() {
   printf '%-10s %-5s %s\n' STEP ROOT DESCRIPTION
