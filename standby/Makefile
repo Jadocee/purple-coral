@@ -124,8 +124,10 @@ update: ## Pull and apply the pinned images, then prune (refuses without the fir
 # The install removed and made again, as the gateway's make purge and make
 # reinstall do for the Pi (../tools/reinstall.sh). The Pi's sync then pushes
 # its settings here again.
-purge: ## Stop, then remove what the install made, keeping .env and the certificate in tls/ (YES=1)
+purge: ## Stop, then remove what the install made, keeping .env and the certificate in tls/ (YES=1, and refuses while holding DNS_VIP, which FORCE=1 overrides)
+	@$(VIP_GUARD)
 	@../tools/reinstall.sh . purge $(if $(filter 1,$(YES)),--yes)
 
-reinstall: ## Purge, then install again from nothing (YES=1)
+reinstall: ## Purge, then install again from nothing (YES=1, and refuses while holding DNS_VIP, which FORCE=1 overrides)
+	@$(VIP_GUARD)
 	@../tools/reinstall.sh . reinstall $(if $(filter 1,$(YES)),--yes)

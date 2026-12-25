@@ -749,10 +749,11 @@ standby. That is expected, and it is the same alert a real outage sends.
   minutes apart, pages from the standby.
 - **The standby.** While the Pi holds `${DNS_VIP}`, the standby can be
   restarted, updated or rebooted freely. The only cost is having no failover
-  while it is away. Its `make restart`, `make update` and `make down` refuse
-  while it holds `${DNS_VIP}`, unless `FORCE=1`, because at that point it is
-  the LAN's only resolver. Its `make up`, `make restart` and `make update`
-  also refuse while `table inet standby` is not loaded (§7).
+  while it is away. Its `make restart`, `make update`, `make down`,
+  `make purge` and `make reinstall` refuse while it holds `${DNS_VIP}`, unless
+  `FORCE=1`, because at that point it is the LAN's only resolver. Its `make up`,
+  `make restart` and `make update` also refuse while `table inet standby` is not
+  loaded (§7).
 
 ### 9.3 Editing AdGuard
 

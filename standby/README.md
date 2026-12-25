@@ -239,10 +239,11 @@ the gateway's own does for the main Pi (`../tools/reinstall.sh`).
    The firewall stayed, so its step asks nothing unless something differs.
 
 It keeps `.env`, the keys in `/etc/selfhost-standby` beside the stack's
-environment, the certificate in `tls/`, which the Pi's sync trusts, the
-firewall, the images and the packages. A run that stops part way is recorded,
-and the next goes on from where it stopped. `make purge` stops and removes
-alone. `YES=1` asks nothing, for either.
+environment, the certificate in `tls/`, which the Pi's sync trusts, keepalived,
+the firewall, the images and the packages. A run that stops part way is
+recorded, and the next goes on from where it stopped. `make purge` stops and
+removes alone. `YES=1` asks nothing, for either. Both refuse while this host
+holds `DNS_VIP`, which `FORCE=1` overrides.
 
 ## Then, on the gateway
 
@@ -288,11 +289,12 @@ Until then `make smoke`, and the daily run, fail on each file, rule and
 container that is not as the checkout gives it, and name the target that
 applies it.
 
-`down`, `restart` and `update` refuse while this host holds `DNS_VIP`, because
-it is then the LAN's only resolver. `up`, `restart` and `update` also refuse
-unless `table inet standby` is loaded, because AdGuard on a fresh volume would
-serve its setup wizard to the whole LAN. As a user, that check runs `nft`
-through `sudo -n`, so run `sudo -v` first. `FORCE=1` overrides both guards.
+`down`, `restart`, `update`, `purge` and `reinstall` refuse while this host
+holds `DNS_VIP`, because it is then the LAN's only resolver. `up`, `restart` and
+`update` also refuse unless `table inet standby` is loaded, because AdGuard on a
+fresh volume would serve its setup wizard to the whole LAN. As a user, that
+check runs `nft` through `sudo -n`, so run `sudo -v` first. `FORCE=1` overrides
+both guards.
 Pins move here first, then on the gateway, while the Pi 4 holds `DNS_VIP`.
 `up` and `update` restart Unbound when a pull has changed `gateway.conf` or
 `unbound.conf` since it started, and AdGuard stays up (docs/decisions.md, An

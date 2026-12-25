@@ -20,7 +20,8 @@
 # makes again at a cost: .env, BACKUP_DEST, the media VM's DATA_ROOT, the
 # keys under /etc/selfhost-<dir> beside the stack's environment, such as the
 # VPN's and Dozzle's pairing, the standby's certificate, which the Pi's sync
-# trusts, the packages, the firewall and the service account with its images.
+# trusts, and its keepalived, the packages, the firewall and the service account
+# with its images.
 #
 # reinstall takes a backup and drills it before it stops anything, on the
 # hosts that keep backups, so that what it removes can come back. It refuses
@@ -292,7 +293,7 @@ listed() { fold -s -w 64 <<<"$1" | sed '1!s/^/            /'; }
 removed_data=""
 [[ -z "${CONFIG}" ]] || removed_data="${CONFIG} with every app's data, "
 kept_extra=""
-[[ "${DIR}" != standby ]] || kept_extra=", the certificate in tls/ that the Pi's sync trusts"
+[[ "${DIR}" != standby ]] || kept_extra=", the certificate in tls/ that the Pi's sync trusts, keepalived"
 images="the images"
 [[ "$(source "${ROOT}/scripts/lib.sh" >/dev/null 2>&1; printf '%s' "${STACK_ROOTLESS:-0}")" != 1 ]] ||
   images="the service account with its images"

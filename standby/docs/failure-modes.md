@@ -58,7 +58,7 @@ covers what the two hosts share, such as packages and SSH.
 | The watch says the Pi's AdGuard answers but its Unbound does not | A correct takeover: the Pi's Unbound failed and it yielded | Repair Unbound on the Pi, which then takes `DNS_VIP` back |
 | The watch says this host holds `DNS_VIP` while the Pi answers, "split-brain not confirmed" | The Pi's clock probe fails, it was handed over or VRRP is not reaching it. Without iputils' `arping` here, a real split-brain reads this way too (§5) | `make failover-status` on the Pi says which |
 | `DNS_VIP` vanishes for a second when networkd restarts, or after `nmcli` on `LAN_IF` | `KeepConfiguration=static` is missing, or NetworkManager still manages `LAN_IF` | `make firewall` writes both again |
-| `make down`, `restart` or `update` refuse: this host holds `DNS_VIP`, or they cannot tell | This host is the LAN's only resolver, or `DNS_VIP` in `.env` is not a dotted quad | Bring the Pi back first (`make status`), or `FORCE=1`. `make validate` names a bad value |
+| `make down`, `restart`, `update`, `purge` or `reinstall` refuse: this host holds `DNS_VIP`, or they cannot tell | This host is the LAN's only resolver, or `DNS_VIP` in `.env` is not a dotted quad | Bring the Pi back first (`make status`), or `FORCE=1`. `make validate` names a bad value |
 | The USB adapter drops out and the standby flaps | Under-voltage | A better supply. `make smoke` reads `vcgencmd get_throttled` |
 
 ## Alerts and access

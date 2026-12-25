@@ -3,7 +3,8 @@
 # sandbox's image on a stand-in LAN, as a Pi runs them. Each installs its
 # firewall with an operator's answers. What the host then runs is asked after
 # as setup.sh and smoke.sh ask: as installed, when a second firewall step must
-# ask nothing, and with one thing changed at a time, which must be named.
+# ask nothing, and with one thing changed at a time, which must be named. While
+# the standby holds DNS_VIP, whatever would stop its AdGuard must refuse.
 #
 # Each case states what it expects, and the run exits 1 if any does not hold.
 # Run it when a script of either Pi's that it runs, or tools/in-force.sh,
@@ -71,6 +72,7 @@ differs() {
   for part in "$@"; do has "${out}" "${part}" || return 1; done
 }
 envset() { sed -i "s|^$1=.*|$1=$2|" .env; }
+refuses() { ! out="$(runuser -u pi -- make "$1" YES=1 2>&1 </dev/null)" && has "${out}" "Refusing: this standby holds DNS_VIP"; }
 
 case "${HOST}" in
   gateway)
@@ -129,6 +131,13 @@ if [[ "${HOST}" == standby ]]; then
   echo ': another probe' >>config/static/keepalived/dns-health.sh
   expect "a template and a probe that a pull changed are each named" \
     differs "/etc/keepalived/keepalived.conf is not as" "/etc/keepalived/dns-health.sh is not as"
+
+  section "standby: what stops AdGuard while DNS_VIP is here"
+  # No gateway answers on this LAN, so keepalived takes the address.
+  for _ in $(seq 30); do [[ -z "$(ip -4 -o addr show to 192.168.0.53)" ]] || break; sleep 1; done
+  for target in down restart update purge reinstall; do
+    expect "make ${target} refuses" refuses "${target}"
+  done
 fi
 
 finish

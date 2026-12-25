@@ -55,7 +55,9 @@ exists. The gateway now automates its own wizard the same way.
 - Open port 3000 to `ADMIN_SUBNET` "so the wizard can be done in a browser".
   See "AdGuard's API from `PI_LAN_IP` alone, over HTTPS" below.
 
-### `down`, `restart` and `update` refuse while this host holds `DNS_VIP` (2026-09-26)
+### What stops AdGuard refuses while this host holds `DNS_VIP` (2026-12-25)
+
+These are `make down`, `restart`, `update`, `purge` and `reinstall`.
 
 **Why.** This host is then the LAN's only resolver, so stopping or recreating
 AdGuard is an outage for every DHCP client, at the one time the standby matters.
@@ -111,8 +113,9 @@ volumes and AdGuard's own settings, which the Pi's sync pushes again. So all of
 it goes. What the checkout cannot make again, or makes again only at a cost,
 stays. That is `.env`, the keys beside the stack's environment, the images and
 the packages. It also keeps the certificate in `tls/`, which the Pi's sync
-trusts, and the firewall, which keeps SSH reachable. A run stopped part way is
-recorded, and the next goes on from there.
+trusts, the firewall, which keeps SSH reachable, and keepalived, which bids at
+its floor until its probes answer again. A run stopped part way is recorded, and
+the next goes on from there.
 
 **Do not** remove the images or the firewall. Pulling the images again is slow,
 and SSH could go with the firewall. Nor keep the stack's units or the schedule:
