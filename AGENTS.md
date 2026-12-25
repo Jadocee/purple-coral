@@ -84,6 +84,8 @@ holds for all of them.
   and workflows run among them, and the tags of images built here at their
   upstream release
 - every relative link, and the typography of pages, comments and messages
+- no page, comment or message that has sudo run `setup.sh`, or a make target
+  that does, as `.env` must stay the operator's
 - the copies kept in several directories, how each host's input chain ends, and
   the diagrams
 - the host packages' list and keys, every timer's zone, and no unit with

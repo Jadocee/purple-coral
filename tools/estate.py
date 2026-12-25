@@ -11,6 +11,9 @@
                                       beside an image's name, on a page of
                                       current state that is not its pin
     tools/estate.py links             fail a relative link to nothing
+    tools/estate.py operator          fail a page, a comment or a message that
+                                      has sudo run setup.sh, or a make target
+                                      that does, which are the operator's
     tools/estate.py typography        fail an em dash, a semicolon or a spaced
                                       dash in a page's prose or a diagram's
                                       labels, records and history aside, an
@@ -582,6 +585,41 @@ def cmd_links():
                 if not resolved.exists():
                     report("error", page, n, "the link to %s leads nowhere" % target)
     print("OK    %d relative links checked" % count)
+
+
+# sudo before setup.sh or a make target, the command wrapped or not.
+AS_ROOT = re.compile(r"\bsudo[\s#]+(?:-\S+[\s#]+)*(?:make[\s#]+(?:(?:-C[\s#]+\S+|-\S+|[A-Z_]+=\S+)[\s#]+)*([a-z][a-z-]*)|(?:\./)?scripts/setup\.sh\b)")
+
+
+def cmd_operator():
+    """.env must stay the operator's, so they run every setup.sh, and each
+    VM's refuses root. No line has sudo run one, or a make target that does:
+    one of its own directory's, or outside the six, of any directory's."""
+    own = {}
+    for d in DIRS:
+        text = (ROOT / d / "Makefile").read_text(encoding="utf-8")
+        own[d] = set(re.findall(r"(?m)^([a-z][a-z-]*):(?!=).*\n(?:\t.*\n)*?\t.*(?<!sudo )\./scripts/setup\.sh\b", text))
+        # A target that has one of those among what it needs runs it as well.
+        needs = [(target, set(names.split())) for target, names in re.findall(r"(?m)^([a-z][a-z-]*):(?!=)([^#\n]*)", text)]
+        while more := {target for target, names in needs if names & own[d]} - own[d]:
+            own[d] |= more
+        if "setup" not in own[d]:
+            report("error", d + "/Makefile", 1, "setup runs no ./scripts/setup.sh that this check can find")
+    every = set.union(*own.values())
+    found = 0
+    for f in tracked():
+        try:
+            text = (ROOT / f).read_text(encoding="utf-8")
+        except (UnicodeDecodeError, OSError):
+            continue
+        for m in AS_ROOT.finditer(text):
+            if m.group(1) is None or m.group(1) in own.get(f.split("/")[0], every):
+                found += 1
+                report("error", f, text.count("\n", 0, m.start()) + 1,
+                       "\"%s\" runs setup.sh as root, and .env must stay the operator's: write it without sudo"
+                       % re.sub(r"[\s#]+", " ", m.group(0)))
+    if not found:
+        print("OK    nothing has sudo run setup.sh, or a make target that does: %s" % ", ".join(sorted(every)))
 
 
 # An image built here whose tag names another pin than its Dockerfile's
@@ -1711,8 +1749,8 @@ def cmd_floors(write, as_json, cache):
 
 
 def main(argv):
-    if not argv or argv[0] not in ("facts", "citations", "links", "typography", "parity", "postgres", "health", "diagrams",
-                                   "digests", "packages", "schedules", "workflows", "sync-local-tags", "floors",
+    if not argv or argv[0] not in ("facts", "citations", "links", "operator", "typography", "parity", "postgres", "health",
+                                   "diagrams", "digests", "packages", "schedules", "workflows", "sync-local-tags", "floors",
                                    "vm-image", "check"):
         print(__doc__.strip(), file=sys.stderr)
         return 2
@@ -1723,6 +1761,8 @@ def main(argv):
         cmd_citations()
     if cmd in ("links", "check"):
         cmd_links()
+    if cmd in ("operator", "check"):
+        cmd_operator()
     if cmd in ("typography", "check"):
         cmd_typography()
     if cmd in ("parity", "check"):

@@ -155,7 +155,7 @@ fi
 key_file=/etc/selfhost-media/wireguard_private_key
 key_state="$(stat -c '%U %a' "${key_file}" 2>/dev/null)"
 if [[ "${key_state}" != "root 600" ]]; then
-  bad "gluetun's key in ${key_file} is not root's, 0600 (${key_state:-missing}): sudo make reload, whose host step writes it"
+  bad "gluetun's key in ${key_file} is not root's, 0600 (${key_state:-missing}): make reload, whose host step writes it"
 else
   # .env's key from the environment load_env exported, never an argument.
   # gluetun's image declares WIREGUARD_PRIVATE_KEY empty (its Dockerfile at
@@ -174,11 +174,11 @@ print(", ".join("%s as %s" % (c["Name"].lstrip("/"), name)
 ' "${key_file}")"
   key_started="$(pm inspect -f '{{.State.StartedAt.Unix}}' media-gluetun 2>/dev/null)"
   if [[ "$(head -n1 <<<"${key_seen}")" != same ]]; then
-    bad "${key_file} is not .env's WIREGUARD_PRIVATE_KEY: sudo make reload writes it, and recreates gluetun on it"
+    bad "${key_file} is not .env's WIREGUARD_PRIVATE_KEY: make reload writes it, and recreates gluetun on it"
   elif [[ -n "$(sed -n 2p <<<"${key_seen}")" ]]; then
     bad "the tunnel's key is in a container's environment, which inspect hands to whoever reads the API: $(sed -n 2p <<<"${key_seen}")"
   elif [[ "${key_started}" =~ ^[0-9]+$ ]] && (( key_started < $(stat -c %Y "${key_file}") )); then
-    bad "media-gluetun started before its key last changed, so it holds the old one: sudo make reload recreates it"
+    bad "media-gluetun started before its key last changed, so it holds the old one: make reload recreates it"
   else
     pass "gluetun reads .env's key from ${key_file}, root's and 0600, and no container's environment carries it"
   fi
@@ -196,11 +196,11 @@ except OSError:
 print("same" if held == (key + "\n" if key else "") else "differ")' "${psk_file}")"
 psk_started="$(pm inspect -f '{{.State.StartedAt.Unix}}' media-gluetun 2>/dev/null)"
 if [[ "${psk_state}" != "root 600" ]]; then
-  bad "gluetun's preshared key in ${psk_file} is not root's, 0600 (${psk_state:-missing}): sudo make reload, whose host step writes it"
+  bad "gluetun's preshared key in ${psk_file} is not root's, 0600 (${psk_state:-missing}): make reload, whose host step writes it"
 elif [[ "${psk_same}" != same ]]; then
-  bad "${psk_file} is not .env's WIREGUARD_PRESHARED_KEY: sudo make reload writes it, and recreates gluetun on it"
+  bad "${psk_file} is not .env's WIREGUARD_PRESHARED_KEY: make reload writes it, and recreates gluetun on it"
 elif [[ "${psk_started}" =~ ^[0-9]+$ ]] && (( psk_started < $(stat -c %Y "${psk_file}") )); then
-  bad "media-gluetun started before its preshared key last changed, so it holds the old one: sudo make reload recreates it"
+  bad "media-gluetun started before its preshared key last changed, so it holds the old one: make reload recreates it"
 elif [[ -n "${WIREGUARD_PRESHARED_KEY:-}" ]]; then
   pass "gluetun mixes .env's preshared key into every handshake, from ${psk_file}, root's and 0600"
 else
@@ -664,7 +664,7 @@ if profile_on qui; then
   qui_file=/etc/selfhost-media/qui_session_secret
   qui_state="$(stat -c '%U %g %a' "${qui_file}" 2>/dev/null)"
   if [[ "${qui_state}" != "root ${PGID} 440" ]]; then
-    bad "qui's session secret in ${qui_file} is not root's, group ${PGID}, 0440 (${qui_state:-missing}): sudo make reload, whose host step writes it"
+    bad "qui's session secret in ${qui_file} is not root's, group ${PGID}, 0440 (${qui_state:-missing}): make reload, whose host step writes it"
   else
     # .env's secret from the environment load_env exported, never an argument.
     mapfile -t every < <(pm ps -aq --filter name='^media-')
@@ -681,11 +681,11 @@ print(", ".join("%s as %s" % (c["Name"].lstrip("/"), name)
 ' "${qui_file}")"
     qui_started="$(pm inspect -f '{{.State.StartedAt.Unix}}' media-qui 2>/dev/null)"
     if [[ "$(head -n1 <<<"${qui_seen}")" != same ]]; then
-      bad "${qui_file} is not .env's QUI_SESSION_SECRET: sudo make reload writes it, and recreates qui on it"
+      bad "${qui_file} is not .env's QUI_SESSION_SECRET: make reload writes it, and recreates qui on it"
     elif [[ -n "$(sed -n 2p <<<"${qui_seen}")" ]]; then
       bad "qui's session secret is in a container's environment, which inspect hands to whoever reads the API: $(sed -n 2p <<<"${qui_seen}")"
     elif [[ "${qui_started}" =~ ^[0-9]+$ ]] && (( qui_started < $(stat -c %Y "${qui_file}") )); then
-      bad "media-qui started before its session secret last changed, so it holds the old one: sudo make reload recreates it"
+      bad "media-qui started before its session secret last changed, so it holds the old one: make reload recreates it"
     else
       pass "qui reads .env's session secret from ${qui_file}, root's and its group's to read, and no container's environment carries it"
     fi
@@ -832,7 +832,7 @@ POLICY
   pair_dir=/etc/selfhost-media/dozzle-pair
   pair_state="$(stat -c '%U %a' "${pair_dir}" "${pair_dir}/cert.pem" "${pair_dir}/key.pem" 2>/dev/null | tr '\n' ' ')"
   if [[ "${pair_state}" != "root 700 root 644 root 600 " ]]; then
-    bad "the agent's pair in ${pair_dir} is not root's, 0700 with the key 0600 (${pair_state:-missing}): sudo make reload, whose host step writes it"
+    bad "the agent's pair in ${pair_dir} is not root's, 0700 with the key 0600 (${pair_state:-missing}): make reload, whose host step writes it"
   fi
   # The pair from the environment load_env exported, never an argument, which
   # every local account can read in /proc.
@@ -874,12 +874,12 @@ with tempfile.TemporaryDirectory() as tmp:
 TLS
 )"
   if [[ "${tls}" != *"files same"* ]]; then
-    bad "the agent's pair in ${pair_dir} is not .env's DOZZLE_AGENT_CERT and DOZZLE_AGENT_KEY: sudo make reload"
+    bad "the agent's pair in ${pair_dir} is not .env's DOZZLE_AGENT_CERT and DOZZLE_AGENT_KEY: make reload"
   fi
   case "${tls}" in
     *"bare refused"*"paired answered"*) pass "the Dozzle agent on ${VM_MEDIA_HOST}:7007 serves .env's pair, answers a client holding it, and refuses one holding none" ;;
     *"bare answered"*) bad "the Dozzle agent on ${VM_MEDIA_HOST}:7007 answered a client holding no certificate" ;;
-    *foreign*) bad "the Dozzle agent on ${VM_MEDIA_HOST}:7007 serves another pair than .env's. It started before the pair changed, or without its files: sudo make reload" ;;
+    *foreign*) bad "the Dozzle agent on ${VM_MEDIA_HOST}:7007 serves another pair than .env's. It started before the pair changed, or without its files: make reload" ;;
     *) bad "the Dozzle agent on ${VM_MEDIA_HOST}:7007 did not answer as it should: $(tr '\n' ';' <<<"${tls}")" ;;
   esac
 fi
@@ -1022,7 +1022,7 @@ for path in sorted(above | apps):
 ')" && [[ -z "${loose}" ]]; then
   pass "CONFIG_ROOT and each folder above an app's are root's, and no app's folder is a link: no container can redirect another's mount"
 else
-  bad "the config tree is not as host-prep.sh leaves it, so a container may redirect another's mount: sudo make reload"
+  bad "the config tree is not as host-prep.sh leaves it, so a container may redirect another's mount: make reload"
   [[ -z "${loose}" ]] || printf '%s\n' "${loose}" | sed 's/^/      /'
 fi
 # DATA_ROOT, each folder below it that holds another and each folder below
@@ -1054,7 +1054,7 @@ for path in sorted(want.keys() | made):
 ')" && [[ -z "${loose}" ]]; then
   pass "DATA_ROOT and each folder in it that holds another are root's, and no folder host-prep.sh makes is a link: no container can redirect another's mount"
 else
-  bad "the data tree is not as host-prep.sh leaves it, so a container may redirect another's mount: sudo make reload"
+  bad "the data tree is not as host-prep.sh leaves it, so a container may redirect another's mount: make reload"
   [[ -z "${loose}" ]] || printf '%s\n' "${loose}" | sed 's/^/      /'
 fi
 
