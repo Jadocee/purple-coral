@@ -1148,8 +1148,10 @@ runs, as the drill does. It stops there if that fails. Then it copies
 initialise a cluster, replays the dump in one transaction and checks it again.
 The copy is the way back. A restore that stops part way says so. Run it again
 and it keeps that copy and starts the database from empty. Until it finishes,
-the nightly backup refuses to run. Once Authentik works on the restored
-database, remove the copy. The next restore refuses while it exists:
+the nightly backup refuses to run. A service that does not come up at the end
+does not leave it unfinished. The restore names it and exits 3, and `make up`
+tries it again. Once Authentik works on the restored database, remove the copy.
+The next restore refuses while it exists:
 
 ```bash
 sudo podman volume rm gw_authentik_db_prerestore

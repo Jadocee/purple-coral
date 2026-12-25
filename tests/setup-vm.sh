@@ -14,9 +14,9 @@
 # be made is alone left out. Then make reinstall's restore over a setup that
 # went on without a step, none over one that stopped, one whose own restore
 # stopped taken again, and its refusal of an archive that the backup at setup's
-# end would delete before it is restored. Last, the end of each VM's restore.sh:
-# whole though a service does not come up, and unfinished where up did not do
-# its work.
+# end would delete before it is restored. Last, the end of the gateway's and of
+# each VM's restore.sh: whole though a service does not come up, and unfinished
+# where up did not do its work.
 # Each case states what it expects, and the run exits 1 if any does not hold.
 # Run it when a setup.sh's steps or its end, tools/setup-vm.sh,
 # tools/reinstall.sh or tools/progress.sh change (the estate's AGENTS.md,
@@ -421,29 +421,38 @@ archive="${dest}/media-20261224-030000.tar.gz"
 reinstall --restore
 expect "BACKUP_KEEP=1: 1 even for the newest" refused
 
-section "the end of each VM's restore"
+section "the end of the gateway's and of each VM's restore"
 # From the stack's start on, once every app's data is back.
 state=/tmp/restore-state
+mkdir -p "${E}/gateway/scripts"
+ln -s /usr/local/bin/stand-in "${E}/gateway/scripts/failover-ctl.sh"
 restore_end() {
   touch "${state}"
-  out="$({ printf 'set -euo pipefail\nROOT=%q aside=/tmp/aside earlier="" restoring=true MEDIA_RESTORE_STATE=%q RESTORE_STATE=%q\n' \
+  out="$({ printf 'set -euo pipefail\nROOT=%q aside=/tmp/aside earlier="" restoring=true MEDIA_RESTORE_STATE=%q RESTORE_STATE=%q NO_STANDBY=0 PRERESTORE=none\n' \
              "${E}/$1" "${state}" "${state}"
-           sed -n '/^up=0$/,$p' "/tree/$1/scripts/restore.sh"; } | bash 2>&1)"
+           echo 'step() { echo "$1"; }; pm() { false; }; stack() { "${ROOT}/../tools/stack.sh" "${ROOT}" "$@"; }'
+           sed -n '/^\(without=""\|up=0\)$/,$p' "/tree/$1/scripts/restore.sh"; } | bash 2>&1)"
   rc=$?
 }
-for vm in media apps personal; do
+for vm in gateway media apps personal; do
   mend
   restore_end "${vm}"
-  expect "${vm}: all up: 0, and restored" bash -c '[[ $1 == 0 && "$2" == *"Restored. Check the apps"* ]]' _ "${rc}" "${out}"
+  expect "${vm}: all up: 0, and restored" bash -c '[[ $1 == 0 && "$2" == *"Restored. "* ]]' _ "${rc}" "${out}"
   fails "stack ${E}/${vm} up" 3
   restore_end "${vm}"
-  expect "${vm}: a service not up: 3, and restored all the same" bash -c '[[ $1 == 3 && "$2" == *"Restored. Check the apps"* ]]' _ "${rc}" "${out}"
+  expect "${vm}: a service not up: 3, and restored all the same" bash -c '[[ $1 == 3 && "$2" == *"Restored. "* ]]' _ "${rc}" "${out}"
+  [[ "${vm}" != gateway ]] || expect "... with DNS taken back from the standby" has "${out}" "failover-ctl reclaim says what it did."
   [[ "${vm}" == apps ]] || expect "... with no mark of an unfinished one" test ! -e "${state}"
   fails "stack ${E}/${vm} up" 1
   restore_end "${vm}"
   expect "${vm}: up did not do its work: 1, and not restored" bash -c '[[ $1 == 1 && "$2" != *"Restored."* ]]' _ "${rc}" "${out}"
   [[ "${vm}" == apps ]] || expect "... with the mark in place" test -e "${state}"
 done
+mend
+fails "homarr --bootstrap" 1
+restore_end media
+expect "media: Homarr with no account: left out, and the rest restored" bash -c '[[ $1 == 0 && "$2" == *"Restored. "* ]] &&
+  tail -n 1 /tmp/ran | grep -qx "stack $3 up without media-homarr"' _ "${rc}" "${out}" "${E}/media"
 
 printf '\n%d passed, %d failed\n' "${passed}" "${failed}"
 (( failed == 0 ))

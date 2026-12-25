@@ -547,7 +547,8 @@ PLAN
     if [[ ${FAILOVER} -eq 1 ]]; then
       note "keepalived is stopped here, so DNS_VIP stays with the standby, whatever restore.sh says of it"
     fi
-    as_root ./scripts/restore.sh --from "${BACKUP}" --yes
+    # It exits 3 where a service is not up, which setup's stack step tries again.
+    as_root ./scripts/restore.sh --from "${BACKUP}" --yes || (( $? == 3 ))
     say "The rest of the install, the host steps restore.sh lists among them"
     ./scripts/setup.sh --reload
   else

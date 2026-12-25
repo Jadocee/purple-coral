@@ -716,7 +716,8 @@ for vol in "${RESTORE_VOLUMES[@]}"; do
 done
 
 step "Restoring the Authentik database"
-stack up authentik-postgres
+# Its own 3, for a service not up, would say here that the restore is whole.
+stack up authentik-postgres || exit 1
 if ! pg_ready gw-authentik-postgres; then
   err "Postgres never became ready: the volumes are restored but the database is not."
   echo "      Investigate with: ../tools/stack.sh . logs authentik-postgres" >&2
@@ -734,7 +735,11 @@ if [[ ${fail} -ne 0 ]]; then
 fi
 
 step "Bringing the gateway back up"
-stack up
+# Every volume and the database are back by now, so a service that up names as
+# not up leaves the restore finished all the same.
+up=0
+stack up || up=$?
+(( up == 0 || up == 3 )) || exit "${up}"
 rm -f "${RESTORE_STATE}"
 
 if [[ ${NO_STANDBY} -eq 0 ]]; then
@@ -776,3 +781,4 @@ Authentik works on the restored one, as the next restore refuses while it exists
   sudo podman volume rm ${PRERESTORE}
 KEPT
 fi
+exit "${up}"
