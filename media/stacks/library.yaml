@@ -66,7 +66,9 @@ services:
       - "soularr:172.30.3.20"
       - "aurral:172.30.3.21"
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost:8096/health"]
+      # While it starts, Jellyfin's setup server answers /health with 200 and
+      # the word Degraded, then goes before the server itself listens.
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8096/health | grep -qx Healthy"]
       interval: 120s
       start_interval: 5s
       timeout: 10s
