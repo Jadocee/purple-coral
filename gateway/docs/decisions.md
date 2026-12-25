@@ -2239,10 +2239,16 @@ There are three probes. The first is AdGuard's own answer to
 limiter acts on UDP only. The second is `alive.gw-health`, a `local-data` record
 with a TTL of 0 asked of Unbound directly, which a cache can never serve,
 because dnsproxy never caches an answer carrying such a record while
-`cache_ttl_min` is 0, which `make smoke` asserts. The third is
-`NTPSynchronized`, because Unbound checks signature times against the clock,
-allowing a skew of 10% of the signature's lifetime, clamped to between one hour
-and one day.
+`cache_ttl_min` is 0, which `make smoke` asserts. The third is that NTP has set
+the clock, because Unbound checks signature times against it, allowing a skew of
+10% of the signature's lifetime, clamped to between one hour and one day. It
+goes by the file timesyncd leaves in `/run` at each adjustment, which stays
+until the reboot or timesyncd's restart. `NTPSynchronized` lapses 32,000 s after
+a node's last poll, once the kernel's `maxerror` reaches 16 s (systemd 257's
+`timedated.c`), so it answers only where that file is gone. Asked alone, it
+would let an outage of nine hours move the VIP and back, as the two nodes poll
+up to 34 minutes apart. It also started a `timedatectl` every 10 s and kept
+`systemd-timedated` running for it.
 
 A public-name probe was rejected: each node's cache expires the answer at a
 different moment, so a WAN outage would move the VIP to the lean-list standby

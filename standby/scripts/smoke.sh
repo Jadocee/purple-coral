@@ -575,13 +575,15 @@ else
   fi
 fi
 
+# keepalived's clock probe asks only whether NTP has set the clock since the
+# boot, so a clock that NTP no longer keeps shows here alone.
 if ! need timedatectl; then
   skip "the clock: timedatectl is not available"
 elif [[ "$(timedatectl show -p NTPSynchronized --value 2>/dev/null)" == yes ]]; then
   pass "the clock is NTP-synchronised, so DNSSEC validates"
 else
-  bad "the clock is not NTP-synchronised: Unbound's DNSSEC fails against a stale clock, and"
-  printf '      keepalived'"'"'s clock probe costs this standby 60 priority\n'
+  bad "the clock is not NTP-synchronised: NTP has not set it since the boot, or has not answered"
+  printf '      for nine hours. DNSSEC fails against a stale clock (timedatectl timesync-status)\n'
 fi
 
 # Under-voltage on a Zero shows first as the USB network adapter dropping out,

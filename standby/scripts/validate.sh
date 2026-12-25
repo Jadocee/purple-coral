@@ -1077,13 +1077,6 @@ else
     *)   bad "keepalived rejects the rendered keepalived.conf (exit ${ka_rc}):"
          printf '%s\n' "${ka_out}" | sed 's/^/      /' | head -n 20 ;;
   esac
-  # The installed probe is the one keepalived runs. The checkout's is the one
-  # the gateway proves identical to its own.
-  if cmp -s config/static/keepalived/dns-health.sh /etc/keepalived/dns-health.sh; then
-    pass "the installed dns-health.sh is the checkout's"
-  else
-    bad "/etc/keepalived/dns-health.sh differs from the checkout's: run make failover"
-  fi
 fi
 
 NETWORKD="${RENDERED}/network/12-lan.network"

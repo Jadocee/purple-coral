@@ -142,7 +142,7 @@ nowhere to move it.
 |---|---|---|---|---|
 | `adguard` | the node's own AdGuard, over TCP: `vrrp-probe.${DOMAIN}` must answer `${PI_LAN_IP}`. That is the rewrite, AdGuard's own answer | 2 s, 3 s / 3, 5 | −120 | −90 |
 | `unbound` | Unbound directly at `172.28.1.53`: `alive.gw-health` must answer `127.0.0.53`. That is a TTL-0 `local-data` record, never cached and independent of the WAN | 5 s, 3 s / 3, 3 | −60 | −60 |
-| `clock` | `timedatectl show -p NTPSynchronized` is `yes`. It stands in for DNSSEC, which fails against a stale clock | 10 s, 3 s / 3, 3 | −60 | −60 |
+| `clock` | NTP has set the clock since the boot: timesyncd's `/run/systemd/timesync/synchronized`, or `NTPSynchronized` where a restart of timesyncd has taken that file. It stands in for DNSSEC, which fails against a stale clock | 10 s, 3 s / 3, 3 | −60 | −60 |
 | `handover` | `track_file /etc/keepalived/handover`: 1 means handed over | read when it changes | −100 | none |
 
 Every script is `init_fail`. At start each probe counts as failed until it has
@@ -175,8 +175,11 @@ The order that follows:
   against 40.
 - **The WAN is never probed.** An outage fails both nodes alike, and a probe
   of a public name would pass or fail on each node's cache at a different
-  moment, moving the VIP to the lean-list standby and back for nothing.
-  `make smoke` reports the WAN instead.
+  moment, moving the VIP to the lean-list standby and back for nothing. The
+  clock probe asks whether NTP has set the clock, not whether it still answers,
+  as `NTPSynchronized` lapses 32,000 s after each node's own last poll and a day
+  without the internet would move the VIP too. `make smoke` reports the WAN, and
+  a clock that NTP no longer keeps, instead.
 
 The standby's AdGuard weight is −90 rather than the Pi's −120 for arithmetic,
 not policy: 100 − 120 is below the floor and would only be clamped there. At
@@ -199,7 +202,7 @@ out, and takes over on the same timer.
 | keepalived stops cleanly on the Pi | at once: it sends a priority-0 advert, and the standby takes over after its skew, about 0.6 s | well under a second |
 | The Pi's AdGuard dies | 3 failed probes 2 s apart take the Pi to 30, then about 3.6 s | about 10 s of unanswered queries on `${DNS_VIP}` |
 | The Pi's Unbound dies | 3 failed probes 5 s apart, then about 3.6 s | up to about 20 s of SERVFAIL for names AdGuard has not cached |
-| The Pi's clock loses sync | 3 failed probes 10 s apart, then about 3.6 s | signed names failing validation meanwhile |
+| The Pi's timesyncd dies | 32,000 s after its last poll, 3 failed probes 10 s apart, then about 3.6 s | nothing: the clock has drifted by a few seconds |
 | `make handover` | keepalived reads the flag at once, and the standby takes over about 3.6 s later | nothing: both nodes answer throughout |
 | The Pi recovers, or `make reclaim` | the probes rise first (AdGuard 10 s, Unbound 15 s, clock 30 s), then `preempt_delay` 30 s, then about 3.4 s | nothing: both answer throughout |
 | A booting Pi, with the standby serving | it starts at the floor, hears the standby at 100 and stays BACKUP, then reclaims as for recovery | nothing |
