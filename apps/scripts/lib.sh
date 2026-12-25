@@ -29,12 +29,13 @@ load_env() {
 # firewall admits the Pi and the Omada devices to come from the stacks
 # themselves.
 render_trees() {
-  local root="${1:?}" out="${2:?}" ports pi omada omada_udp
+  local root="${1:?}" out="${2:?}" ports lists
   shift 2
   ports="$(published_ports)" || return 1
-  { IFS= read -r pi; IFS= read -r omada; IFS= read -r omada_udp; } <<< "${ports}"
-  RENDER_SRC="${root}/config/templates" RENDER_OUT="${out}" RENDER_TREES="$*" APPS_PORTS="${pi}" \
-    OMADA_PORTS="${omada}" OMADA_UDP_PORTS="${omada_udp}" sh "${root}/scripts/render.sh"
+  # The last two are empty while the omada profile is off, and $() drops them.
+  mapfile -t lists <<< "${ports}"
+  RENDER_SRC="${root}/config/templates" RENDER_OUT="${out}" RENDER_TREES="$*" APPS_PORTS="${lists[0]}" \
+    OMADA_PORTS="${lists[1]:-}" OMADA_UDP_PORTS="${lists[2]:-}" sh "${root}/scripts/render.sh"
 }
 
 # The stacks run rootless, as the account PUID names, in its own session:
