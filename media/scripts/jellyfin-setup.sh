@@ -62,16 +62,18 @@ if [[ "$(pm inspect -f '{{.State.Running}}' media-jellyfin 2>/dev/null)" != true
 fi
 jellyfin_wait_healthy
 
-API="http://${VM_MEDIA_HOST:?VM_MEDIA_HOST must be set in .env}:8096" ENV_FILE="${ROOT}/.env" \
+API="http://${VM_MEDIA_HOST:?VM_MEDIA_HOST must be set in .env}:8096" ENV_FILE="${ROOT}/.env" TOOLS="${ROOT}/../tools" \
   KEY="${JELLYFIN_API_KEY:-}" ADMIN="${JELLYFIN_ADMIN_USER:-}" PASSWORD="${JELLYFIN_ADMIN_PASSWORD:-}" \
   COUNTRY="${JELLYFIN_METADATA_COUNTRY:-}" LANGUAGE="${JELLYFIN_METADATA_LANGUAGE:-}" \
   JANITORR="$(profile_on janitorr && echo yes || echo no)" AURRAL="$(profile_on aurral && echo yes || echo no)" \
   J_USER="${JANITORR_JELLYFIN_USER:-}" \
   J_PASSWORD="${JANITORR_JELLYFIN_PASSWORD:-}" \
-  python3 -I - <<'PY'
+  python3 -I -B - <<'PY'
 import json, os, secrets, string, sys, time, urllib.error, urllib.parse, urllib.request
 
 env = os.environ
+sys.path.insert(0, env["TOOLS"])
+import envfile
 failed = False
 CLIENT = 'MediaBrowser Client="estate", Device="media VM", DeviceId="estate-jellyfin-setup", Version="1.0"'
 LIBRARIES = (("Movies", "movies", "/data/media/movies"), ("Shows", "tvshows", "/data/media/tv"),
@@ -113,32 +115,17 @@ def call(method, path, body=None, token=None, auth=None):
             raise
 
 
-def write_env(key, value):
-    # In place, so the file keeps its owner and mode.
-    path = env["ENV_FILE"]
-    with open(path) as f:
-        lines = f.read().splitlines()
-    for n, line in enumerate(lines):
-        if line.startswith(key + "="):
-            lines[n] = "%s=%s" % (key, value)
-            break
-    else:
-        lines.append("%s=%s" % (key, value))
-    with open(path, "w") as f:
-        f.write("\n".join(lines) + "\n")
-
-
 def wizard():
     admin = env["ADMIN"] or "admin"
     password = env["PASSWORD"]
     if admin.lower().startswith("sso-"):
         raise SystemExit("JELLYFIN_ADMIN_USER begins sso-, which the SSO plugin would take over: name it otherwise")
     if not env["ADMIN"]:
-        write_env("JELLYFIN_ADMIN_USER", admin)
+        envfile.put(env["ENV_FILE"], {"JELLYFIN_ADMIN_USER": admin})
     if not password:
         alnum = string.ascii_letters + string.digits
         password = "".join(secrets.choice(alnum) for _ in range(32))
-        write_env("JELLYFIN_ADMIN_PASSWORD", password)
+        envfile.put(env["ENV_FILE"], {"JELLYFIN_ADMIN_PASSWORD": password})
         say("SET", "JELLYFIN_ADMIN_PASSWORD in .env, generated for the administrator %s" % admin)
     # The account first, so a wizard begun by hand is refused before any of
     # its settings are changed.
@@ -309,7 +296,7 @@ try:
         if not made:
             raise SystemExit("Jellyfin made no key named estate when asked")
         key = max(made, key=lambda k: k.get("DateCreated") or "")["AccessToken"]
-        write_env("JELLYFIN_API_KEY", key)
+        envfile.put(env["ENV_FILE"], {"JELLYFIN_API_KEY": key})
         say("SET", "JELLYFIN_API_KEY in .env, Jellyfin's key estate")
         # Every other key named estate, one this replaced, is used by nothing
         # here now (ApiKeyController.cs, RevokeKey).

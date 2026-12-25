@@ -70,11 +70,13 @@ endpoint="https://auth.${DOMAIN}/application/o/homarr/"
 # where load_env put it, never as an argument.
 api() {
   MODE="$1" API="${API}" BOOT="${BOOT}" KEY="${HOMARR_API_KEY:-}" PROFILES="${COMPOSE_PROFILES:-}" \
-  KNOWN="${KNOWN_PROFILES}" DECLARATION="${ROOT}/config/static/homarr/dashboard.yaml" ENV_FILE="${ROOT}/.env" \
-    python3 - <<'PY'
+  KNOWN="${KNOWN_PROFILES}" DECLARATION="${ROOT}/config/static/homarr/dashboard.yaml" ENV_FILE="${ROOT}/.env" TOOLS="${ROOT}/../tools" \
+    python3 -I -B - <<'PY'
 import hashlib, http.cookiejar, json, os, re, secrets, string, subprocess, sys, time, urllib.error, urllib.parse, urllib.request
 
 env = os.environ
+sys.path.insert(0, env["TOOLS"])
+import envfile
 mode = env["MODE"]
 failed = False
 
@@ -947,32 +949,18 @@ def reset_password():
                 return found.group(1)
             seen.append(line.strip())
     if any("not found" in line for line in seen):
-        fail("this database was not made by homarr.sh, and has no %s: sudo rm -r %s/homarr, then make dashboard."
+        fail("this database was not made by homarr.sh, and has no %s: sudo rm -r %s/homarr/db, then make dashboard."
              " Everything in it is declared" % (ACCOUNT, env["CONFIG_ROOT"]))
     else:
         fail("Homarr's reset-password gave no password for %s: %s" % (ACCOUNT, " / ".join(seen[-3:]) or "no output"))
     return None
-
-def write_env(key, value):
-    # In place, so the file keeps its owner and mode.
-    path = env["ENV_FILE"]
-    with open(path) as f:
-        lines = f.read().splitlines()
-    for n, line in enumerate(lines):
-        if line.startswith(key + "="):
-            lines[n] = "%s=%s" % (key, value)
-            break
-    else:
-        lines.append("%s=%s" % (key, value))
-    with open(path, "w") as f:
-        f.write("\n".join(lines) + "\n")
 
 def bootstrap():
     api = Homarr(env["BOOT"])
     step = (api.q("onboard.currentStep") or {}).get("current")
     if step == "group":
         fail("Homarr's onboarding is at its group step, which only Homarr's own onboarding page with OpenID reaches:"
-             " this database was not made by homarr.sh: sudo rm -r %s/homarr, then make dashboard, as"
+             " this database was not made by homarr.sh: sudo rm -r %s/homarr/db, then make dashboard, as"
              " everything in it is declared" % env["CONFIG_ROOT"])
         return
     if step in ("start", "user"):
@@ -1015,7 +1003,7 @@ def bootstrap():
     if not re.fullmatch(r"[0-9a-f]{8}\.[0-9a-f]{48}", key):
         fail("Homarr made no API key of the form it should")
         return
-    write_env("HOMARR_API_KEY", key)
+    envfile.put(env["ENV_FILE"], {"HOMARR_API_KEY": key})
     api.request("POST", "/api/auth/signout", form={"csrfToken": csrf})
     say("SET", "%s, Homarr's only local account, with its API key in .env as HOMARR_API_KEY" % ACCOUNT)
 
@@ -1467,7 +1455,7 @@ def groups_part(api, want):
         return out
     have = read()
     if ADMINS not in have:
-        fail("Homarr has no credentials-admin group, so %s holds no admin: empty HOMARR_API_KEY, sudo rm -r %s/homarr,"
+        fail("Homarr has no credentials-admin group, so %s holds no admin: empty HOMARR_API_KEY, sudo rm -r %s/homarr/db,"
              " then make dashboard" % (ACCOUNT, env["CONFIG_ROOT"]))
     else:
         members = sorted(m.get("name") or "?" for m in have[ADMINS].get("members") or [])
@@ -1760,7 +1748,7 @@ def converge(want):
         return
     step = (api.q("onboard.currentStep") or {}).get("current")
     if step != "finish":
-        fail("Homarr's onboarding is at %s, not finished: this database was not made by homarr.sh. sudo rm -r %s/homarr,"
+        fail("Homarr's onboarding is at %s, not finished: this database was not made by homarr.sh. sudo rm -r %s/homarr/db,"
              " then make dashboard, as everything in it is declared" % (step, env["CONFIG_ROOT"]))
         return
     say("OK", "Homarr's onboarding is finished")
@@ -1893,8 +1881,13 @@ onboarding() {
       const path = "/config/homarr/db/db.sqlite";
       try { require("node:fs").statSync(path); } catch (e) { if (e.code === "ENOENT") { console.log("absent"); process.exit(0); } throw e; }
       const { DatabaseSync } = require("node:sqlite");
-      const row = new DatabaseSync(path, { readOnly: true, timeout: 5000 }).prepare("SELECT step FROM onboarding").get();
-      console.log(row ? row.step : "none");'
+      // A first start cut short leaves the table or its row out, and the next
+      // makes them.
+      let row;
+      try {
+        row = new DatabaseSync(path, { readOnly: true, timeout: 5000 }).prepare("SELECT step FROM onboarding").get();
+      } catch (e) { if (!/no such table/.test(e.message)) throw e; }
+      console.log(row ? row.step : "start");'
 }
 
 if [[ "${mode}" == check ]]; then

@@ -114,7 +114,7 @@ import json, os, re, sys, time, urllib.error, urllib.parse, urllib.request
 
 env = os.environ
 sys.path.insert(0, env["TOOLS"])
-import nofollow
+import envfile, nofollow
 apps = set(env["APPS"].split())
 failed = False
 JELLYFIN_CLIENT = 'MediaBrowser Client="estate", Device="media VM", DeviceId="estate-firstrun", Version="1.0"'
@@ -126,21 +126,6 @@ class Fail(Exception):
 
 def say(tag, text):
     print("%-5s %s" % (tag, text), flush=True)
-
-
-def write_env(key, value):
-    # In place, so the file keeps its owner and mode.
-    path = env["ENV_FILE"]
-    with open(path) as f:
-        lines = f.read().splitlines()
-    for n, line in enumerate(lines):
-        if line.startswith(key + "="):
-            lines[n] = "%s=%s" % (key, value)
-            break
-    else:
-        lines.append("%s=%s" % (key, value))
-    with open(path, "w") as f:
-        f.write("\n".join(lines) + "\n")
 
 
 def app_file(*parts):
@@ -273,7 +258,7 @@ def seerr_key(seerr, found):
         raise Fail("Seerr's settings hold no key, so no SEERR_API_KEY could be adopted")
     if found == key:
         raise Fail("Seerr refuses the key its own settings hold, so SEERR_API_KEY is left as it is")
-    write_env("SEERR_API_KEY", found)
+    envfile.put(env["ENV_FILE"], {"SEERR_API_KEY": found})
     say("SET", "SEERR_API_KEY in .env, adopted from Seerr's settings")
     return App("Seerr", seerr.base, {"X-Api-Key": found})
 
@@ -372,7 +357,7 @@ def jellystat():
             if k.get("name") == "estate" and k.get("key") not in before]
     if len(made) != 1:
         raise Fail("Jellystat made no key named estate when asked")
-    write_env("JELLYSTAT_API_KEY", made[0]["key"])
+    envfile.put(env["ENV_FILE"], {"JELLYSTAT_API_KEY": made[0]["key"]})
     say("SET", "JELLYSTAT_API_KEY in .env, Jellystat's key estate")
     for old in before:
         keys.call("DELETE", "/api/keys", {"key": old})
@@ -527,7 +512,7 @@ def bazarr():
         raise Fail("%s holds no key, so no BAZARR_API_KEY could be adopted" % path)
     if found.group(2) == key:
         raise Fail("Bazarr refuses the key its own settings hold, so BAZARR_API_KEY is left as it is")
-    write_env("BAZARR_API_KEY", found.group(2))
+    envfile.put(env["ENV_FILE"], {"BAZARR_API_KEY": found.group(2)})
     say("SET", "BAZARR_API_KEY in .env, adopted from Bazarr's settings")
 
 

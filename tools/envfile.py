@@ -48,3 +48,8 @@ def save(path, text, changes):
         if os.path.exists(part):
             os.unlink(part)
         raise
+
+
+def put(path, values):
+    """VALUES, each key's, saved in the .env at PATH as it stands now."""
+    save(path, load(path)[0], list(values.items()))
