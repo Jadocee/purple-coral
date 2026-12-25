@@ -15,7 +15,7 @@ holds for all of them.
 | `renovate/` | Renovate's VM: the estate's pins, proposed weekly | renovate/AGENTS.md |
 | `docs/` | the estate's own pages, listed in README.md | as needed |
 | `tests/`, `tools/` | the test runners and the scripts every host shares, below | before changing one |
-| `.github/workflows/` | CI and the image build on a release candidate, a pull request from `dev` into `main`, publishing on a push to `main`, and Renovate by hand | when one fails |
+| `.github/workflows/` | CI and the image build on a release candidate (a pull request from `dev` into `main`), publishing on a push to `main` and Renovate by hand | when one fails |
 
 **Tests.**
 

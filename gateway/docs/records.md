@@ -1244,7 +1244,7 @@ completed through the API.
   `www.samsung.com` and `www.youtube.com` resolved.
 - SearXNG's `searx/settings.yml` at its pinned commit turns its Bilibili,
   Flickr, iQIYI, Odysee and Grokipedia engines off.
-- Not run: `make reload` on the Pi, the topics' lists, or the television.
+- Not run: `make reload` on the Pi, the topics' lists or the television.
 
 ### The topics of names files (2026-12-14)
 

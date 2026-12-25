@@ -1,6 +1,6 @@
 # A release candidate, a pull request from dev into main, is checked here, on
 # the merge of the request into main: ShellCheck over every script, the
-# estate's own checks, and validate.sh against tests/fixtures for each run
+# estate's own checks and validate.sh against tests/fixtures for each run
 # the release's changes reach (tests/validate.sh --since). A pull request
 # from any other branch or from a fork runs nothing, and neither does a draft
 # (docs/decisions.md, "CI on a release candidate alone"). A pull request into
