@@ -3049,6 +3049,11 @@ hashed to the sum the `ADD` pins. Its own checks in the build passed.
   in each service's address, strategy and forwarded host. By label, `ntfy.`
   answered 404 while its container was starting or unhealthy, though it served.
   From the file it answered 200 throughout.
+- The same day, a body that took 75 seconds to send, on the rendered static
+  configuration. At `readTimeout: 60s` Traefik stopped at 1,245,184 of its
+  1,500,000 bytes, with 499 over HTTP/1.1 and 502 over HTTP/2. At `1h` both
+  arrived whole and answered 200. An answer that took 75 seconds to send came
+  whole over both at either setting. Not run: HTTP/3, or an hour.
 
 ### The CrowdSec plugin built into Traefik's image (2026-12-09)
 

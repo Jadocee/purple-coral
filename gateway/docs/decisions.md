@@ -4886,10 +4886,9 @@ them tested against it, so the warning stays, once per start.
 
 Traefik answers some requests before routing, so they reach neither the access
 log nor CrowdSec: a rootless request-target gets 400, a CONNECT 501 and a
-request carrying more than 500 header values 431. An HTTP/3 upload whose body
-takes longer than `readTimeout` (60 s) is cut off, as HTTP/1.1 and HTTP/2 always
-were. The CrowdSec plugin's manifest names no runtime, so Traefik runs it on
-Yaegi v1 (`defaultRuntimeVersion` in `pkg/config/static/experimental.go`).
+request carrying more than 500 header values 431. The CrowdSec plugin's manifest
+names no runtime, so Traefik runs it on Yaegi v1 (`defaultRuntimeVersion` in
+`pkg/config/static/experimental.go`).
 
 **What a naive change would break.** Removing `aliasHeadersStrategy` "because it
 only silences a warning" restores header spoofing past forward auth, and
@@ -4902,6 +4901,23 @@ fixes above and leaves the trailer path closed only by the chains. Raising
 `maxResponseBodySize` costs its whole size in memory on every forward-auth
 request. Setting `encodedCharacters` to `false` for hardening changes behaviour
 for every routed application and needs testing against each first.
+
+### A request may take an hour to arrive (2026-12-25)
+
+`websecure` sets `readTimeout: 1h`, where Traefik's default is a minute.
+
+**Why.** `readTimeout` bounds a whole request, its body included, over every
+version of HTTP. At a minute it cut off a video given to ConvertX, or an ISO
+sent to Proxmox through `pve.${DOMAIN}`, from any device too slow to send it in
+one, as a phone over WireGuard is. On a guest's route the 502 that followed
+became the waking page, as if the host were asleep. The default is there for
+clients that hold connections by sending slowly. No route here is public: the
+LAN, WireGuard's peers and the DMZ hosts alone reach this entry point, and one
+of them that meant harm could open another connection each minute as well.
+
+**What a naive change would break.** Putting the default back cuts off every
+upload of more than a minute. `0` sets no limit, so a client that stops halfway
+holds its connection, and the service's, for as long as it likes.
 
 ### Every router's `tls` block names the wildcard (2026-10-03)
 

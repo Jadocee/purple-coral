@@ -288,8 +288,8 @@ From a machine in `${ADMIN_SUBNET}`, open `https://${PROXMOX_HOST}:8006`.
   (`chain-admin`). It needs the gateway installed.
 - Large uploads, such as an ISO, go through the direct address, or by storage
   **local**'s **ISO Images > Download from URL**, which the host fetches
-  itself. Over HTTP/3, Traefik cuts off a request that takes more than a
-  minute to arrive ([failure-modes.md](failure-modes.md#traefik-and-the-routes)).
+  itself. Traefik cuts off a request that takes more than an hour to arrive
+  ([failure-modes.md](failure-modes.md#traefik-and-the-routes)).
 
 ## 5. The host's own settings
 

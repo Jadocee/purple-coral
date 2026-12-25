@@ -88,7 +88,11 @@ entryPoints:
       advertisedPort: 443
     transport:
       respondingTimeouts:
-        readTimeout: 60s
+        # How long a whole request may take to arrive, a phone's upload over
+        # the tunnel included. Traefik's minute, for clients from the
+        # internet, cut those off (docs/decisions.md, A request may take an
+        # hour to arrive).
+        readTimeout: 1h
         idleTimeout: 180s
 
 # Files alone, never the containers' labels: an image carries labels of its
