@@ -167,9 +167,9 @@ then do nothing, unnoticed.
 ### Every Postgres starts through one start script (2026-12-09)
 
 The seven Postgres servers, Authentik's on the Pi and six on the VMs,
-start through `config/static/postgres/start.sh`, the same file on each host,
-mounted read-only and run ahead of the image's own entrypoint. It does three
-things the image does not.
+start through `config/static/postgres/start.sh`, on each host a link to
+`tools/postgres-start.sh`, mounted read-only and run ahead of the image's own
+entrypoint. It does three things the image does not.
 
 It refuses a start that would make an empty cluster beside a full one. From
 18 the image keeps its cluster in `/var/lib/postgresql/<major>/docker`, so a

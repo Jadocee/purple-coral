@@ -2437,8 +2437,8 @@ The Zero checks out `standby/` alone, and parity is checked from here.
 or its scripts. Everything the two must agree on is compared by this directory's
 `validate.sh`, against `standby/` beside it (`STANDBY_REPO` overrides). It
 compares the AdGuard and Unbound pins and, byte for byte, `gateway.conf` against
-`unbound.conf` and `dns-health.sh`. Then it compares `lib.sh`, and `render.sh`
-apart from `VARS` and `is_secret`.
+`unbound.conf`, and the two `dns-health.sh`, `lib.sh` and `render.sh`, the last
+a link on each to `tools/render-pi.sh`.
 
 It compares keepalived's `vrrp_version`, VRID, `advert_int`, VIP block and
 scripts, and the priority order docs/07-standby.md §3 sets out: each instance's
@@ -7042,10 +7042,9 @@ bouncer presents. `$` has its own checks, for the variables where it bites.
 
 **What a naive change would break.** Teaching `load_env` to strip quotes looks
 kinder, but it reimplements that parser a piece at a time: escapes inside double
-quotes, interpolation and multi-line values would still differ, silently.
-`lib.sh` is also compared byte for byte with `standby/scripts/lib.sh`. Relaxing
-the check to a note lets the mismatch reach a first start, which for wg-easy is
-permanent.
+quotes, interpolation and multi-line values would still differ, silently. It is
+also every host's, in `tools/host-lib.sh`. Relaxing the check to a note lets the
+mismatch reach a first start, which for wg-easy is permanent.
 
 ### Required variables carry `:?` in the stack files (2026-11-27)
 

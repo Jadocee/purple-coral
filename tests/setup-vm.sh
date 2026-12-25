@@ -62,8 +62,8 @@ LATE=(jellyfin:jellyfin-setup firstrun:firstrun downloads:downloads seeding:qbit
       sso:jellyfin-sso plugins:jellyfin-plugins dashboard:homarr transcode:jellyfin-transcode ollama:ollama backup:backup)
 
 useradd -m -s /bin/bash op
-mkdir -p "${E}/tools"
-cp /tree/tools/podman.sh /tree/tools/progress.sh /tree/tools/setup-vm.sh "${E}/tools/"
+mkdir -p "${E}"
+cp -r /tree/tools "${E}/"
 cat >/usr/local/bin/stand-in <<'STANDIN'
 #!/usr/bin/env bash
 ran="$(basename "$0" .sh)${*:+ $*}"
@@ -97,7 +97,7 @@ cat >>"${E}/renovate/scripts/lib.sh" <<'LIB'
 stack_pull() { /usr/local/bin/pull; }
 LIB
 ln -s stand-in /usr/local/bin/pull
-for f in host-packages data-disk stack images; do ln -s /usr/local/bin/stand-in "${E}/tools/${f}.sh"; done
+for f in host-packages data-disk stack images; do ln -sf /usr/local/bin/stand-in "${E}/tools/${f}.sh"; done
 chown -R op "${E}"
 
 # setup WHAT...: a run as op with those options, of the media VM's or, with

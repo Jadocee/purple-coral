@@ -53,12 +53,13 @@ expect() {
 has() { grep -qF -- "$2" <<<"$1"; }
 
 # Each Postgres of the stacks, from a copy of the tree that holds the fixtures'
-# .env files: podman run's arguments as its unit starts it, and as the image's
-# own entrypoint does, with its health check. @NAME@ and @DATA@ are given at
-# each start.
+# .env files, and tools/ with it, as each start.sh is a link to the one there:
+# podman run's arguments as its unit starts it, and as the image's own
+# entrypoint does, with its health check. @NAME@ and @DATA@ are given at each
+# start.
 mkdir "${work}"/{tree,svc,log,pid,out,data,secrets}
 echo not-a-secret >"${work}/secrets/pg_pass"
-(cd "${ROOT}" && git ls-files -z --cached --others --exclude-standard -- gateway media personal |
+(cd "${ROOT}" && git ls-files -z --cached --others --exclude-standard -- gateway media personal tools |
   tar --null -T - -cf -) | tar -xf - -C "${work}/tree"
 image="$(python3 -I - "${ROOT}" "${work}" <<'PY'
 import pathlib

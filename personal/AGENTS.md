@@ -205,8 +205,8 @@ the bills' calendar's 8787:8080.
     run says so and does not count as a pass.
 15. **Proxmox's firewall around the VM drops by default both ways, ends each
     way in a drop of its own, and lists the internet it grants**, rendered
-    from `.env` by `proxmox_firewall` in `scripts/lib.sh` alone, byte for
-    byte as the media VM's for the same values. `validate.sh` walks it,
+    from `.env` by `proxmox_firewall` in `scripts/lib.sh`, through
+    `tools/vmfirewall.py`, and nowhere else. `validate.sh` walks it,
     at the ports the stacks publish and every port a rule names as well as a
     fixed set, from and to every address a rule names, at its edges and in
     its own family, IPv6 included, as well as a fixed few, a second time

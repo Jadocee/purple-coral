@@ -147,9 +147,8 @@ and the parity check in its `validate.sh`.
    different Unbound validates differently, and neither shows until the day
    this host takes over. The gateway's `validate.sh`:
    - compares the AdGuard and Unbound pins
-   - requires `gateway.conf`, `dns-health.sh` and `lib.sh` to be the
-     gateway's byte for byte, and `render.sh` apart from `VARS` and
-     `is_secret()`
+   - requires `gateway.conf`, `dns-health.sh`, `lib.sh` and `render.sh` to
+     be the gateway's byte for byte
    - holds the keepalived templates to the same `vrrp_version`, VRID,
      `advert_int`, VIP and probes, but for the `adguard` target and weight
    - fails a checkout that does not publish the sync's port on
@@ -235,12 +234,12 @@ here unchanged, as do the estate's writing rules (the estate's AGENTS.md
 - **Naming**: containers `sb-*`, networks and volumes `sb_*`, units
   `standby-*`, the table `inet standby`, the project `standby`. The word is
   *standby*, never *backup*, in code and prose.
-- **Four files are the gateway's**, copied from it and never edited here:
+- **Three files are the gateway's**, copied from it and never edited here:
   `config/static/unbound/gateway.conf`,
-  `config/static/keepalived/dns-health.sh`, `scripts/lib.sh` and
-  `scripts/render.sh` outside `VARS` and `is_secret()`. That includes
-  `render.sh`'s header, which names the gateway's callers and its default trees
-  on purpose. Every caller here names its trees explicitly.
+  `config/static/keepalived/dns-health.sh` and `scripts/lib.sh`. A fourth,
+  `scripts/render.sh`, is a link here and there to `tools/render-pi.sh`, whose
+  header names the gateway's callers and its default trees. Every caller here
+  names its trees explicitly.
 - **`scripts/setup.sh` owns the install order.** A new script under
   `scripts/` is either referenced there as `scripts/<name>.sh` or listed in
   `validate.sh`'s `outside` array, and is executable.

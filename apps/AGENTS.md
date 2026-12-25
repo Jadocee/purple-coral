@@ -197,7 +197,8 @@ VM's forward chain.
     pass.
 13. **Proxmox's firewall around the VM drops by default both ways, ends each
     way in a drop of its own, and lists the internet it grants**, rendered
-    from `.env` by `proxmox_firewall` in `scripts/lib.sh` alone.
+    from `.env` by `proxmox_firewall` in `scripts/lib.sh`, which adds this
+    VM's own rules to `tools/vmfirewall.py`'s, and nowhere else.
     `validate.sh` walks it, at the ports and protocols its rules name as
     well as a fixed set that includes every published port, a second time
     with both policies read as ACCEPT, and holds its internet to the

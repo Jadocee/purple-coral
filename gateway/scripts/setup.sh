@@ -980,7 +980,7 @@ rendered_state() {
   [[ -n "${out}" ]] || return 0
   printf '%s\n' "${out}"
   (cd "${ROOT}/config/static" && for f in "${STATIC_READS[@]#*|}"; do
-     sha256sum "${f}" | sed 's|  |  ./|'; stat -c '@ %Y %y ./%n' "${f}"; done)
+     sha256sum "${f}" | sed 's|  |  ./|'; stat -Lc '@ %Y %y ./%n' "${f}"; done)
 }
 
 # A reader's tree in a rendered_state listing, without Traefik's dynamic

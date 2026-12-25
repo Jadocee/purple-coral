@@ -213,7 +213,7 @@ def absolute(spec, workdir):
         path = str(path)
         if path.startswith("~"):
             path = os.path.expanduser(path)
-        return path if path.startswith("/") else str((Path(workdir) / path).resolve())
+        return path if path.startswith("/") else os.path.normpath(os.path.join(workdir, path))
     if isinstance(spec.get("build"), str):
         spec["build"] = {"context": resolve(spec["build"])}
     elif isinstance(spec.get("build"), dict) and "context" in spec["build"]:

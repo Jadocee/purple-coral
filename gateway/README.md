@@ -449,11 +449,10 @@ here routes to it, watches it or compares its directory. Setting it, then
 
 The fifth neighbour is the standby, [standby/](../standby), deployed to the
 Pi Zero 2 W. Its AdGuard and Unbound pins and its VRRP parameters must match
-these, as must its copies of `unbound.conf`, `dns-health.sh`, `lib.sh` and
-`render.sh`. `make validate` compares them against `standby/` beside this
-directory, or `STANDBY_REPO`. Each comparison says "not checked" when its
-directory is absent, and a VM's names what it could not compare when that
-directory has no `.env`.
+these, as must its copies of `unbound.conf`, `dns-health.sh` and `lib.sh`.
+`make validate` compares them against `standby/` beside this directory, or
+`STANDBY_REPO`. Each comparison says "not checked" when its directory is absent,
+and a VM's names what it could not compare when that directory has no `.env`.
 
 ## Documentation
 

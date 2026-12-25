@@ -26,8 +26,8 @@
 # through QEMU's user network.
 set -uo pipefail
 
-IMAGE="docker.io/library/debian:trixie@sha256:db311a288aef4e4e0a3c2c1de9a948150774c7a16ac449fc117c899faff8902c"
-
+# shellcheck source=tests/lib.sh
+source "$(dirname "$0")/lib.sh"
 if [[ "${1:-}" != --inside ]]; then
   quick=0
   case "${1:-}" in
@@ -35,10 +35,8 @@ if [[ "${1:-}" != --inside ]]; then
     --quick) quick=1 ;;
     *) echo "usage: tests/proxmox-vm.sh [--quick]" >&2; exit 2 ;;
   esac
-  ROOT="$(cd "$(dirname "$0")/.." && pwd)"
   S="${ROOT}/gateway/scripts/proxmox-vm.sh"
-  engine="$(command -v podman || command -v docker)" ||
-    { echo "Neither Podman nor Docker is installed here." >&2; exit 2; }
+  needs_engine
   url="$(sed -n 's/^IMAGE_URL="\(.*\)"$/\1/p' "${S}")"
   sha="$(sed -n 's/^IMAGE_SHA512="\(.*\)"$/\1/p' "${S}")"
   cache="${XDG_CACHE_HOME:-${HOME}/.cache}/estate"
@@ -51,10 +49,7 @@ if [[ "${1:-}" != --inside ]]; then
     pinned "${image}.part" || { rm -f "${image:?}.part"; echo "The image fetched is not the one the script pins." >&2; exit 2; }
     mv -f "${image}.part" "${image}"
   fi
-  "${engine}" run --rm --init --network host --cap-add NET_RAW --cap-add MKNOD -e QUICK="${quick}" -e HTTP_PROXY -e HTTPS_PROXY -e NO_PROXY \
-    -e http_proxy -e https_proxy -e no_proxy -v "${ROOT}:/tree:ro" -v "${cache}:/image:ro" "${IMAGE}" \
-    bash /tree/tests/proxmox-vm.sh --inside
-  exit $?
+  in_debian --init --network host --cap-add NET_RAW --cap-add MKNOD -e QUICK="${quick}" -v "${cache}:/image:ro"
 fi
 
 # --- inside the container, as root -------------------------------------------
@@ -68,28 +63,9 @@ grep -qx "BRIDGE_SYS=${BR}" "${S}" || { echo "proxmox-vm.sh names vmbr0's bridge
 mkdir -p "${BR}"
 echo 1 >"${BR}/vlan_filtering"
 FAKE=/var/lib/fakepve
-passed=0
-failed=0
-section() { printf '\n== %s\n' "$1"; }
-expect() {
-  local what="$1"
-  shift
-  if "$@"; then
-    passed=$((passed + 1)); printf 'PASS  %s\n' "${what}"
-  else
-    failed=$((failed + 1)); printf 'FAIL  %s\n' "${what}"
-    [[ -z "${out:-}" ]] || tail -n 15 <<<"${out}" | sed 's/^/      | /'
-  fi
-}
-has() { grep -qF -- "$2" <<<"$1"; }
-lacks() { ! grep -qF -- "$2" <<<"$1"; }
 # The script as the admin machine sends it: bash -s, the script on stdin.
 apply() { bash -s -- "$@" <"${S}" 2>&1; }
-finish() { printf '\n%d passed, %d failed\n' "${passed}" "${failed}"; (( failed == 0 )); exit $?; }
 
-export DEBIAN_FRONTEND=noninteractive
-printf '#!/bin/sh\nexit 101\n' >/usr/sbin/policy-rc.d
-chmod 0755 /usr/sbin/policy-rc.d
 cat >/etc/apt/sources.list.d/backports.sources <<'EOF'
 Types: deb
 URIs: http://deb.debian.org/debian/
@@ -97,12 +73,11 @@ Suites: trixie-backports
 Components: main
 Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
 EOF
-apt-get update -qq >/dev/null 2>&1 || { echo "apt-get update failed: is Debian's archive reachable?"; exit 2; }
+apt_ready
 pkgs=(openssl iproute2 iputils-ping python3 python3-yaml python3-netplan cloud-init)
 (( QUICK )) || pkgs+=(qemu-system-x86 qemu-utils ovmf genisoimage)
-apt-get install -y -qq --no-install-recommends "${pkgs[@]}" >/dev/null 2>&1 || { echo "apt-get could not install the tools"; exit 2; }
-apt-get install -y -qq --no-install-recommends -t trixie-backports openssh-client >/dev/null 2>&1 ||
-  { echo "apt-get could not install OpenSSH's client from trixie-backports"; exit 2; }
+apt_get "the tools" "${pkgs[@]}"
+apt_get "OpenSSH's client from trixie-backports" -t trixie-backports openssh-client
 
 mkdir -p /keys /root/.ssh
 ssh-keygen -q -t mldsa44-ed25519 -N '' -C admin@pq -f /keys/admin
@@ -214,13 +189,6 @@ FS=/tmp/proxmox-vm-fakesys.sh
 sed 's|^SYS=/sys$|SYS=/fake/sys|' "${S}" >"${FS}"
 grep -qx 'SYS=/fake/sys' "${FS}" || { echo "proxmox-vm.sh no longer sets SYS on a line of its own, which this test replaces."; exit 2; }
 applyf() { bash -s -- "$@" <"${FS}" 2>&1; }
-pci() {
-  local d="/fake/sys/bus/pci/devices/$1"
-  mkdir -p "${d}"
-  echo "$2" >"${d}/class"
-  echo "$3" >"${d}/vendor"
-  [[ -z "${4:-}" ]] || ln -sfn "../../../bus/pci/drivers/$4" "${d}/driver"
-}
 pci 0000:01:00.0 0x030000 0x10de vfio-pci
 pci 0000:01:00.1 0x040300 0x10de vfio-pci
 pci 0000:02:00.0 0x020000 0x8086 igb
@@ -306,21 +274,17 @@ KNOWN = {"name", "ostype", "machine", "bios", "efidisk0", "cpu", "cores", "memor
          "scsi0", "net0", "agent", "ide2", "boot", "onboot", "description", "cicustom", "hostpci0", "scsi1",
          "tablet", "serial0"}
 
-
 def die(msg, code=255):
     sys.stderr.write(msg + "\n")
     sys.exit(code)
 
-
 def path(vmid, what):
     return "%s/%s.%s" % (STATE, vmid, what)
-
 
 # A thin volume of storage hdd, by its name. It outlives the VM's own files,
 # as the HDD's pool outlives a lost SSD.
 def volume(name):
     return "%s/hdd-%s.raw" % (STATE, name)
-
 
 def load(vmid):
     if not os.path.exists(path(vmid, "json")):
@@ -328,15 +292,12 @@ def load(vmid):
     with open(path(vmid, "json")) as f:
         return json.load(f)
 
-
 def save(vmid, conf):
     with open(path(vmid, "json"), "w") as f:
         json.dump(conf, f, indent=1)
 
-
 def vmids():
     return sorted(int(n[:-5]) for n in os.listdir(STATE) if re.fullmatch(r"\d+\.json", n))
-
 
 def pid(vmid):
     try:
@@ -347,13 +308,11 @@ def pid(vmid):
     except (OSError, ValueError, IndexError):
         return None
 
-
 def storage():
     if os.path.exists(STATE + "/storage.json"):
         with open(STATE + "/storage.json") as f:
             return json.load(f)
     return {"content": "backup,iso,vztmpl", "digest": "0" * 40, "path": VZ, "storage": "local", "type": "dir"}
-
 
 def options(args, allowed):
     opts, i = {}, 0
@@ -367,7 +326,6 @@ def options(args, allowed):
         i += 2
     return opts
 
-
 def snippet(volid):
     m = re.fullmatch(r"local:snippets/([^/]+)", volid)
     if not m:
@@ -375,7 +333,6 @@ def snippet(volid):
     if "snippets" not in storage()["content"].split(","):
         die("400 Parameter verification failed.\ncicustom: storage 'local' does not support content-type 'snippets'")
     return "%s/snippets/%s" % (VZ, m.group(1))
-
 
 def cicustom(value):
     parts = dict(p.split("=", 1) for p in value.split(","))
@@ -385,11 +342,9 @@ def cicustom(value):
         snippet(v)
     return parts
 
-
 def size_of(disk):
     info = json.loads(subprocess.check_output(["qemu-img", "info", "--output=json", disk]))
     return info["virtual-size"] // (1 << 30)
-
 
 def qga(vmid, command, arguments=None, timeout=10):
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -423,12 +378,10 @@ def qga(vmid, command, arguments=None, timeout=10):
                 raise OSError(reply["error"].get("desc", "agent error"))
             return reply.get("return")
 
-
 def need_running(vmid):
     load(vmid)
     if not pid(vmid):
         die("VM %s is not running" % vmid)
-
 
 def seed(vmid, conf):
     parts = cicustom(conf["cicustom"])
@@ -457,7 +410,6 @@ def seed(vmid, conf):
     subprocess.check_call(["genisoimage", "-quiet", "-output", iso, "-volid", "cidata", "-joliet", "-rock",
                            "%s/user-data" % work, "%s/meta-data" % work, "%s/network-config" % work])
     return iso
-
 
 def start(vmid):
     conf = load(vmid)
@@ -528,7 +480,6 @@ def start(vmid):
     with open(path(vmid, "port"), "w") as f:
         f.write(str(port))
     subprocess.check_call(cmd)
-
 
 def qm(args):
     if not args:
@@ -694,7 +645,6 @@ def qm(args):
     else:
         die("fake: qm %s is not in this test" % cmd)
 
-
 def pvesh(args):
     if args[:1] != ["get"] or len(args) < 2:
         die("fake: pvesh get alone in this test")
@@ -713,7 +663,6 @@ def pvesh(args):
         print(json.dumps(storage(), separators=(",", ":"), sort_keys=True))
     else:
         die("fake: pvesh get %s is not in this test" % where)
-
 
 def pvesm(args):
     if args == ["status", "--storage", "hdd"]:
@@ -741,7 +690,6 @@ def pvesm(args):
         print("%s/snippets/%s" % (VZ, m.group(1)))
     else:
         die("fake: pvesm %s is not in this test" % " ".join(args))
-
 
 os.makedirs(STATE, exist_ok=True)
 {"qm": qm, "pvesh": pvesh, "pvesm": pvesm}[sys.argv[1]](sys.argv[2:])
@@ -1159,7 +1107,7 @@ section "8. the apps VM's data disk"
 D=/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_drive-scsi1 AH=/var/lib/selfhost-apps/podman
 out="$(vm_ssh 100 alex@127.0.0.1 "lsblk -ndbo SIZE ${D}")"
 expect "the data disk in the VM, 64 GiB under the name the step looks for" test "${out}" = 68719476736
-tar -C /tree -cf - apps/scripts/lib.sh tools/podman.sh tools/data-disk.sh | vm_ssh 100 alex@127.0.0.1 'mkdir -p t && tar -C t -xf -'
+tar -C /tree -cf - apps/scripts/lib.sh tools | vm_ssh 100 alex@127.0.0.1 'mkdir -p t && tar -C t -xf -'
 vm_ssh 100 alex@127.0.0.1 'cat >t/apps/.env' </tree/tests/fixtures/apps.env
 # The stack's account with its manager kept running by lingering, as the
 # host step leaves it, and what an image pull leaves in its home.
@@ -1212,7 +1160,7 @@ port="$(cat "${FAKE}/100.port")"
 awk -v p="[127.0.0.1]:${port}" '/for known_hosts:/ {k = 1; next} k && $2 ~ /^ssh-/ {print p, $2, $3; next} {k = 0}' <<<"${out}" >/tmp/known_hosts
 start=${SECONDS}
 until [[ "$(banner "${port}")" == SSH- ]] || (( SECONDS - start >= 600 )); do sleep 5; done
-tar -C /tree -cf - apps/scripts/lib.sh tools/podman.sh tools/data-disk.sh | vm_ssh 100 alex@127.0.0.1 'mkdir -p t && tar -C t -xf -'
+tar -C /tree -cf - apps/scripts/lib.sh tools | vm_ssh 100 alex@127.0.0.1 'mkdir -p t && tar -C t -xf -'
 vm_ssh 100 alex@127.0.0.1 'cat >t/apps/.env' </tree/tests/fixtures/apps.env
 printf '%s\n' "${op_pw}" | vm_ssh 100 alex@127.0.0.1 "sudo -S -p '' sh -c 'groupadd -g 2000 apps && install -d /var/lib/selfhost-apps && useradd -u 2000 -g 2000 -M -d ${AH} -s /usr/sbin/nologin apps && install -d -o 2000 -g 2000 -m 0700 ${AH} && loginctl enable-linger apps && for i in \$(seq 60); do [ -S /run/user/2000/bus ] && break; sleep 1; done'" >/dev/null
 out="$(printf '%s\n' "${op_pw}" | vm_ssh 100 alex@127.0.0.1 "sudo -S -p '' sh -c 't/tools/data-disk.sh t/apps && findmnt -nro TARGET -M ${AH} && findmnt -nro TARGET -M /srv/backup && systemctl is-active user@2000.service && cat ${AH}/.local/share/containers/storage/layer /srv/backup/apps/apps-20261214T020000.tar.gz'")"
@@ -1274,7 +1222,7 @@ expect "Secure Boot off" grep -qx secure-boot-off <<<"${out}"
 expect "the library disk under the name setup's storage step looks for" grep -qxE '/dev/sd[a-z]' <<<"${out}"
 # The guest's own storage step on that disk: udev, the guest's kernel and
 # the cloud image's tools, from the fixture's .env.
-tar -C /tree -cf - media/scripts/storage.sh media/scripts/lib.sh tools/podman.sh | vm_ssh 102 alex@127.0.0.1 'mkdir -p t && tar -C t -xf -'
+tar -C /tree -cf - media/scripts/storage.sh media/scripts/lib.sh tools | vm_ssh 102 alex@127.0.0.1 'mkdir -p t && tar -C t -xf -'
 vm_ssh 102 alex@127.0.0.1 'cat >t/media/.env' </tree/tests/fixtures/media.env
 out="$(printf '%s\n' "${media_pw}" | vm_ssh 102 alex@127.0.0.1 'sudo -S -p "" sh -c "t/media/scripts/storage.sh && t/media/scripts/storage.sh --check && findmnt -nro SOURCE,TARGET,FSTYPE -M /srv/media/data && findmnt -nro SOURCE,TARGET,FSTYPE -M /srv/backup && grep ^LABEL= /etc/fstab"')"
 expect "the storage step partitions and mounts the blank disk" has "${out}" "Partitioning /dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_drive-scsi1, which is blank: 4096 MiB labelled backup"

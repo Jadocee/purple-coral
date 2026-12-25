@@ -60,6 +60,11 @@ holds for all of them.
 | `tools/podman.sh`, `tools/stack.sh` | run a host's stacks under Podman, as root or as its service account ([docs/podman.md](docs/podman.md)) | every Makefile and `setup.sh`, and every script through its `lib.sh` |
 | `tools/stack-why.py` | says why a unit is not up: the last lines of its container's log and of its unit's journal, its last failed health check and what AppArmor refused it, the secrets in them hidden | `tools/podman.sh`, for each unit a wait names |
 | `tools/images.sh` | pulls the images made here where CI built them from the same files, and builds them otherwise, each tried three times and one that fails named past the rest | when an image is made |
+| `tools/host-lib.sh` | what every host's scripts need: `.env` read and written, a profile asked after, the backups' lock, names and unfinished restore, and an alert sent | each `scripts/lib.sh` |
+| `tools/render-pi.sh`, `tools/render-vm.sh` | render `config/templates`, the two Pis' and the VMs' | each `scripts/render.sh` is a link to one of them |
+| `tools/postgres-start.sh` | starts a Postgres sized to its host, and refuses an empty cluster beside a full one | each `config/static/postgres/start.sh` is a link to it |
+| `tools/vmfirewall.py`, `tools/vm-firewall.sh` | the values and rules every VM's two firewalls share, and a VM's own ruleset applied with a way back | each VM's `scripts/lib.sh` and `scripts/firewall.sh` |
+| `tests/lib.sh` | how a test counts and shows its cases, its Debian container and its loop disks | `tests/proxmox-vm.sh` and `tests/weekly-reboot.sh` |
 | `tools/host-packages.sh` | installs the host's packages at the versions `tools/host-packages.txt` gives, with Debian's backports as a source pinned to what the list takes from it, and builds its Go commands, age and on the Pi age-keygen, at their pins with `tools/go/Containerfile`. `--check` reports them, `--sources` writes the sources alone | each `setup.sh`'s first step and every `make reload`. Each `smoke.sh` reads it. `tests/ssh.sh` and the sandbox's image run `--sources` |
 | `tools/age_recipient.py` | holds `BACKUP_AGE_RECIPIENT`, read on its standard input, to age's post-quantum recipient, checked to its checksum, and says why another is refused | each `validate.sh` that backs up, and the gateway's `agekey` step |
 | `tools/apt-lock.sh` | waits while another apt holds its locks, as Debian's daily update does just after a boot, naming the process once, and refuses one that has held them for an hour or more | sourced by `tools/host-packages.sh`, `tools/host-baseline.sh` and `media/scripts/gpu.sh` before each call of apt's |
@@ -75,7 +80,7 @@ holds for all of them.
 | `tools/dhcp-offers.py` | sends one DHCP DISCOVER on an interface through a packet socket, which takes no lease and sees an offer before the firewall does, and prints each server's offer: its address, MAC and the DNS servers it hands out | the gateway's `smoke.sh` |
 | `tools/healthchecks.py` | makes a host's heartbeat check on healthchecks.io from `HEALTHCHECKS_API_KEY`, or finds it by its name, then stores its ping URL as `HEARTBEAT_URL` and empties the key | the gateway's and the standby's `heartbeat` step |
 | `tools/email-aliases.py` | keeps Cloudflare Email Routing for `EMAIL_ALIAS_DOMAIN` to `.env`, and makes, burns and lists the household's email aliases. While `EMAIL_SEND_FROM` is set, it keeps the domain's Email Sending for Authentik's password recovery, and makes each address `--members` reads a destination. `check` reports it to `make smoke`, naming no alias, no mailbox and no member | the gateway's `email` step, `make email`, `make alias`, `make alias-burn`, `make aliases` and `make smoke` |
-| `tools/envfile.py` | reads a host's `.env` and writes it back in one step, its owner and mode kept | `tools/sso-secret.py`, `tools/healthchecks.py`, `tools/email-aliases.py`, `tools/vm-env.py`, the media VM's `scripts/gpu.sh` and the gateway's `scripts/wg-record.py` |
+| `tools/envfile.py` | reads a host's `.env` and writes it back in one step, its owner and mode kept | `tools/host-lib.sh`, `tools/sso-secret.py`, `tools/healthchecks.py`, `tools/email-aliases.py`, `tools/vm-env.py`, the media VM's `scripts/gpu.sh` and the gateway's `scripts/wg-record.py` |
 | `tools/nofollow.py` | opens, as root, a file in a folder a container writes, through no link: a regular file read whole up to 64 MiB, a SQLite connection kept only to the file it checked, or a socket reached by its descriptor | the gateway's `heartbeat.sh`, `backup.sh`, `wg-easy-config.sh`, `wg-easy-totp.sh` and `smoke.sh`, the media VM's `setup.sh` and `firstrun.sh`, the apps VM's `setup.sh` and the personal VM's `smoke.sh` and `notices.py` |
 | `tools/reinstall.sh` | removes a host's install (`purge`) and makes it again (`reinstall`) | `make purge` and `make reinstall` on the standby and the VMs |
 
@@ -129,9 +134,9 @@ item 17" leads to the page through the briefing's stub.
   two equal (its invariant 16) by reading `../media`, `../apps` and
   `../personal`, or `MEDIA_REPO`, `APPS_REPO` and `PERSONAL_REPO`.
 - **The standby runs the gateway's DNS pins**, AdGuard Home and Unbound, with
-  copies of `gateway.conf`, `dns-health.sh`, `lib.sh` and `render.sh` and
-  keepalived's shared parameters. The gateway's `validate.sh` compares them
-  with `../standby` (`STANDBY_REPO`) while failover is on, and CI always does.
+  copies of `gateway.conf`, `dns-health.sh` and `lib.sh` and keepalived's
+  shared parameters. The gateway's `validate.sh` compares them with
+  `../standby` (`STANDBY_REPO`) while failover is on, and CI always does.
   A pin moves on the standby first, then on the Pi
   (gateway/docs/07-standby.md).
 - **The standby is optional.** With the gateway's `DNS_VIP` and

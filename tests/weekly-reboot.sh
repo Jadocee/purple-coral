@@ -13,36 +13,15 @@
 # /proc/uptime one the case writes, and its 30-minute wait cut to 3 seconds.
 set -uo pipefail
 
-IMAGE="docker.io/library/debian:trixie@sha256:db311a288aef4e4e0a3c2c1de9a948150774c7a16ac449fc117c899faff8902c"
-
-if [[ "${1:-}" != --inside ]]; then
-  ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-  engine="$(command -v podman || command -v docker)" ||
-    { echo "Neither Podman nor Docker is installed here." >&2; exit 2; }
-  exec "${engine}" run --rm --network none -v "${ROOT}:/tree:ro" "${IMAGE}" \
-    bash /tree/tests/weekly-reboot.sh --inside
-fi
+# shellcheck source=tests/lib.sh
+source "$(dirname "$0")/lib.sh"
+[[ "${1:-}" == --inside ]] || in_debian --network none
 
 # --- inside the container, as root -------------------------------------------
 G=/work/gateway
 S="${G}/scripts/weekly-reboot.sh"
 STUB=/tmp/stub
 LAST=/var/lib/gateway-reboot/last
-passed=0
-failed=0
-section() { printf '\n== %s\n' "$1"; }
-expect() {
-  local what="$1"
-  shift
-  if "$@"; then
-    passed=$((passed + 1)); printf 'PASS  %s\n' "${what}"
-  else
-    failed=$((failed + 1)); printf 'FAIL  %s\n' "${what}"
-    [[ -z "${out:-}" ]] || sed 's/^/      | /' <<<"${out}" | tail -n 15
-  fi
-}
-has() { grep -qF -- "$2" <<<"$1"; }
-lacks() { ! grep -qF -- "$2" <<<"$1"; }
 count() { grep -cF -- "$2" <<<"$1"; }
 is() { [[ "$1" == "$2" ]]; }
 run() { out="$("${S}" "$@" 2>&1)"; rc=$?; }
@@ -67,10 +46,10 @@ FAILOVER
   chmod 0755 "${G}/scripts/failover-ctl.sh"
 }
 
-mkdir -p "${G}/scripts" /work/tools /work/proc
+mkdir -p "${G}/scripts" /work/proc
 cp /tree/gateway/scripts/weekly-reboot.sh /tree/gateway/scripts/lib.sh "${G}/scripts/"
 cp /tree/gateway/compose.yaml "${G}/"
-cp /tree/tools/podman.sh /work/tools/
+cp -r /tree/tools /work/
 install -m 600 /tree/tests/fixtures/gateway.env "${G}/.env"
 sed -i -e 's|^PROC=/proc$|PROC=/work/proc|' -e 's|^WAIT=30$|WAIT=3|' -e 's|^MINUTE=60$|MINUTE=1|' "${S}"
 for want in 'PROC=/work/proc' 'WAIT=3' 'MINUTE=1'; do
@@ -224,5 +203,4 @@ run
 expect "a second run, while one waits, exits 1 and changes nothing" \
   eval '[[ ${rc} -eq 1 ]] && has "${out}" "Another weekly reboot is waiting already." && ! rebooted'
 
-printf '\n%d passed, %d failed\n' "${passed}" "${failed}"
-(( failed == 0 ))
+finish

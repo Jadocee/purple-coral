@@ -172,12 +172,11 @@ class Vm:
         self.root = pathlib.Path(tempfile.mkdtemp(dir=tmp))
         self.env = self.root / "media/.env"
         self.config = self.root / "config"
-        for folder in ("media/scripts", "tools", "standin", "config/seerr", "config/bazarr/config"):
+        for folder in ("media/scripts", "standin", "config/seerr", "config/bazarr/config"):
             (self.root / folder).mkdir(parents=True)
         shutil.copy(REPO / "media/scripts/firstrun.sh", self.root / "media/scripts/firstrun.sh")
         (self.root / "media/scripts/lib.sh").write_text(LIB)
-        for name in ("podman.sh", "nofollow.py"):
-            shutil.copy(REPO / "tools" / name, self.root / "tools" / name)
+        shutil.copytree(REPO / "tools", self.root / "tools")
         stack = self.root / "tools/stack.sh"
         stack.write_text('#!/bin/sh\necho "$@" >>"${STANDIN}/stack"\n')
         stack.chmod(0o755)

@@ -9986,22 +9986,8 @@ same_bytes("config/static/keepalived/dns-health.sh", "config/static/keepalived/d
            "a probe that differs breaks the priority order the weights were chosen for")
 same_bytes("scripts/lib.sh", "scripts/lib.sh", "scripts/lib.sh is byte-identical",
            "load_env must parse .env the same way on both hosts")
-
-# render.sh may differ only in what it substitutes and what it treats as secret.
-def render_core(path):
-    text = (read(path) or b"").decode(errors="replace")
-    text, v = re.subn(r"(?m)^VARS='[^']*'\n", "", text)
-    text, s = re.subn(r"(?ms)^is_secret\(\) \{\n.*?^\}\n", "", text)
-    return text if (v, s) == (1, 1) else None
-
-a, b = render_core(gw / "scripts/render.sh"), render_core(sb / "scripts/render.sh")
-if a is None or b is None:
-    print("FAIL could not find exactly one VARS='...' block and one is_secret() in %s scripts/render.sh"
-          % ("the gateway's" if a is None else "the standby's"))
-elif a != b:
-    print("FAIL the standby's scripts/render.sh differs from this one outside VARS and is_secret()")
-else:
-    print("OK   scripts/render.sh matches apart from VARS and is_secret()")
+same_bytes("scripts/render.sh", "scripts/render.sh", "scripts/render.sh is byte-identical",
+           "both are links to ../../tools/render-pi.sh, and a file in a link's place is a copy to keep in step")
 
 # keepalived: the parameters both instances must agree on, and the scripts that
 # must cost both nodes the same. ${VAR} is read as a token, so its braces do
@@ -11263,7 +11249,7 @@ followed = {("authentik-worker", "authentik/blueprints"), ("authentik-server", "
 mounted, missing = set(), []
 for name, svc in sorted(services.items()):
     for vol in svc.get("volumes") or []:
-        src = os.path.realpath(vol.get("source") or "")
+        src = os.path.abspath(vol.get("source") or "")
         if vol.get("type") != "bind" or not src.startswith(static):
             continue
         rel = src[len(static):]

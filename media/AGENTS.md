@@ -130,7 +130,8 @@ Pi (PI_LAN_IP) ──► VM_MEDIA_HOST:<port> ──► table inet media, forwar
     run says so and does not count as a pass.
 11. **Proxmox's firewall around the VM drops by default both ways, ends each
     way in a drop of its own, and lists the internet it grants**, rendered
-    from `.env` by `proxmox_firewall` in `scripts/lib.sh` alone.
+    from `.env` by `proxmox_firewall` in `scripts/lib.sh`, through
+    `tools/vmfirewall.py`, and nowhere else.
     `validate.sh` walks it at the ports and protocols its rules name and a
     fixed set, from and to every address a rule names and a fixed few, at
     its edges and in its own family, IPv6 included. It walks it again with

@@ -246,10 +246,10 @@ directories.
    firewall step, `uptime-kuma.sh`, `lan-inventory.sh` and `validate.sh`) goes
    through it. It derives two values itself, never set in `.env`: `VM_HOSTS` and
    `VM_CLIENT_IPS`, from the VMs whose addresses are set. A template part that
-   exists only with a variable sits in a block (§6, optional features). The
-   standby's directory carries a copy of `render.sh` whose `VARS` and
-   `is_secret` are its own, and `validate.sh` fails if anything else in it
-   differs. Adding a `${VAR}` to a template requires adding it to `VARS` in
+   exists only with a variable sits in a block (§6, optional features).
+   `scripts/render.sh` here and in the standby's directory is a link to
+   `tools/render-pi.sh`, so its `VARS` and `is_secret` name both hosts'
+   variables. Adding a `${VAR}` to a template requires adding it to `VARS` in
    `render.sh` *and* to the `config-render` environment if a container-side tree
    uses it. An unset variable fails the render rather than substituting empty.
    `validate.sh` proves both. Do not disable either check.

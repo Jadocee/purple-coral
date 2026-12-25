@@ -327,7 +327,7 @@ compares the two with the gateway's test values.
 │   ├── setup.sh              the install order: start here
 │   ├── lib.sh                .env parsing and rendering helpers, the gateway's byte for byte
 │   ├── dns-clients.sh        whom AdGuard answers: LAN_SUBNET, with IOT_SUBNET and WORK_SUBNET when set
-│   ├── render.sh             the gateway's renderer, with this host's variables
+│   ├── render.sh             the gateway's renderer too: a link to ../../tools/render-pi.sh
 │   ├── host-prep.sh          Podman's settings, sysctls, boot partition, resolver, clock and sb_dns
 │   ├── firewall-setup.sh     static address and table inet standby, with 120 s auto-revert
 │   ├── adguard-setup.sh      AdGuard's wizard, first-sync seed, blocklists, query log, statistics and the HTTPS certificate
@@ -348,11 +348,10 @@ compares the two with the gateway's test values.
 ```
 
 `config/templates/` is rendered and `config/static/` is not, as on the gateway.
-Four files are the gateway's, copied and never edited here. Three are copied
-whole: `config/static/unbound/gateway.conf`,
-`config/static/keepalived/dns-health.sh` and `scripts/lib.sh`. The fourth,
-`scripts/render.sh`, differs only in its variable list and `is_secret()`. Its
-header still names the gateway's callers, on purpose.
+Three files are the gateway's, copied and never edited here:
+`config/static/unbound/gateway.conf`,
+`config/static/keepalived/dns-health.sh` and `scripts/lib.sh`. Both hosts'
+`scripts/render.sh` is a link to one renderer, `tools/render-pi.sh`.
 
 ## Rebuilding, and the certificate
 

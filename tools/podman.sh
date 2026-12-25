@@ -490,7 +490,8 @@ stack_conf() {
 stack_stale() {
   local since s started image ran src newest static="" mislabelled=""
   since="$(stat -c %Y "$(stack_conf)" 2>/dev/null)" || since=0
-  # The units name a bind's source by its real path (tools/quadlet.py).
+  # The units name a bind's source below the directory's real path
+  # (tools/quadlet.py).
   if [[ "${STACK_STATIC:-0}" == 1 ]]; then
     static="$(cd "${ROOT}/config/static" 2>/dev/null && pwd -P)/" || static=""
   fi
