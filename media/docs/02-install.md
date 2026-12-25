@@ -10,9 +10,10 @@ installs every package the VM runs outside its containers, as
 `../tools/host-packages.txt` lists them and the estate's
 [docs/facts.md](../../docs/facts.md) shows them: Podman with netavark,
 aardvark-dns, crun, conmon and catatonit, then nftables, Python with PyYAML,
-curl, sudo, the guest agent, age, rclone and the rest. All are Debian's own,
-each at least the release the list names and newer as unattended-upgrades
-brings it. `make reload` runs the step again, so a floor raised in the
+curl, sudo, the guest agent, age, rclone and the rest. All but age are
+Debian's own, each at least the release the list names and newer as
+unattended-upgrades brings it, and age is built from its source at the
+list's pin. `make reload` runs the step again, so a floor raised in the
 repository reaches the VM at its next reload, and `make smoke` fails a
 package below its floor. A VM on any release but Debian 13 (trixie) is
 refused, as is one with Docker's engine.

@@ -27,13 +27,13 @@ installs every package the VM runs outside its containers, as
 aardvark-dns, crun, conmon and catatonit, then pasta, uidmap and
 dbus-user-session for a rootless account, then nftables, Python with PyYAML,
 curl, sudo, iproute2, kmod, procps, the guest agent, age, rclone and the
-rest. All are Debian's own, each at least the release the list names and
-newer as unattended-upgrades brings it. `make reload` runs the step again,
-so a floor raised in the repository reaches the VM at its next reload, and
-`make smoke` fails a package below its floor. A VM with Docker's engine is
-refused.
+rest. All but age are Debian's own, each at least the release the list names
+and newer as unattended-upgrades brings it, and age is built from its source
+at the list's pin. `make reload` runs the step again, so a floor raised in
+the repository reaches the VM at its next reload, and `make smoke` fails a
+package below its floor. A VM with Docker's engine is refused.
 
-Of Debian's, each has its use. `nft` loads the firewall. `python3-yaml` lets
+Each has its use. `nft` loads the firewall. `python3-yaml` lets
 `make validate` refuse a key given twice in SearXNG's settings, which SearXNG
 would read as the last, and without it or `yq` those settings go unchecked,
 which `make validate` notes. `ip`, `modprobe` and `sysctl` are what `setup.sh`
