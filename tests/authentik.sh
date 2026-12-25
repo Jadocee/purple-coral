@@ -111,6 +111,9 @@ check 's["mfa"]["not_configured_action"] = "skip"'
 differs "the second factor switched off" "the MFA stage says 'skip', not 'configure'"
 check 's["settings"]["impersonation"] = True'
 differs "impersonation switched on" "Authentik lets an administrator act as any other account"
+check 's["settings"].update(reputation_lower_limit=-5, reputation_upper_limit=5)'
+differs "the limits on a name's score as Authentik ships them" \
+  "keeps a name's score on a device between -5 and 5, not -1000 and 0"
 
 section "3. what only a person puts right"
 check 's["superusers"][0]["device"] = False'

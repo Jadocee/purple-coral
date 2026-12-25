@@ -886,27 +886,29 @@ own guide).
 **A device whose sign-ins keep failing is turned away.** Authentik scores each
 name a device gives: -1 for a wrong password, and -2 for a wrong code or for a
 name that matches no one. A sign-in that succeeds clears that name's failures on
-the device, or scores +1 where it has none, and no name's score goes below -5 or
-above +5. When a device's scores sum to -5, five wrong passwords on a device no
-one has signed in from within the hour, the sign-in page answers that device
-**Too many sign-ins from this device have failed. It can try again within the
-hour.** before it asks for a name: its first stage,
-`gateway-sign-in-turned-away`, runs only where the reputation policy
-`gateway-sign-in-reputation` passes (`require-mfa.yaml`). The policy judges the
-address alone, since a guesser who typed a member's name would otherwise turn
-that member away on every device. Authentik keeps one plan of the sign-in for
-every visitor not yet signed in (`flows/planner.py`), so the stage is judged as
-each device reaches it, never in the plan, where it would turn away all of them
-or none. A name's score on a device lasts an hour from its first failure or
-sign-in there, where Authentik keeps it a day (`AUTHENTIK_REPUTATION__EXPIRY` in
-`stacks/identity.yaml`), so a member's own mistyping costs an hour at most. Each
-LAN device and WireGuard peer keeps an address of its own as far as Authentik is
-concerned, since only Traefik may name the client
-(`AUTHENTIK_LISTEN__TRUSTED_PROXY_CIDRS`). An administrator lets a device back
-in sooner by deleting its address's scores, under **Customization > Reputation
-scores** in Authentik's admin interface.
-
-
+the device and no other's. When a device's scores sum to -5, as five wrong
+passwords make them, the sign-in page answers that device **Too many sign-ins
+from this device have failed. It can try again within the hour.** before it asks
+for a name: its first stage, `gateway-sign-in-turned-away`, runs only where the
+reputation policy `gateway-sign-in-reputation` passes (`require-mfa.yaml`). The
+policy judges the address alone, since a guesser who typed a member's name would
+otherwise turn that member away on every device. Authentik keeps one plan of the
+sign-in for every visitor not yet signed in (`flows/planner.py`), so the stage
+is judged as each device reaches it, never in the plan, where it would turn away
+all of them or none. A sign-in already at its password page ends there with the
+fifth failure, or with its own next one, so a script that opens many pages first
+has one password judged on each, and still meets the second factor.
+`authentik-blueprints.sh` keeps every score between -1000 and 0, two of
+Authentik's own settings, whose defaults let a device guess on after one early
+failure or one good sign-in (docs/decisions.md, Five failed sign-ins within the
+hour turn a device away). A name's score on a device lasts an hour from its
+first failure or sign-in there, where Authentik keeps it a day
+(`AUTHENTIK_REPUTATION__EXPIRY` in `stacks/identity.yaml`), so a member's own
+mistyping costs an hour at most. Each LAN device and WireGuard peer keeps an
+address of its own as far as Authentik is concerned, since only Traefik may name
+the client (`AUTHENTIK_LISTEN__TRUSTED_PROXY_CIDRS`). An administrator lets a
+device back in sooner by deleting its address's scores, under **Customization >
+Reputation scores** in Authentik's admin interface.
 
 **The sign-in page tells no one which names have accounts.** Upstream's page
 shows the account a name matched, its username and avatar, beside the password,

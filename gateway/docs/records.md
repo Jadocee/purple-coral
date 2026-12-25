@@ -2566,6 +2566,24 @@ Podman 4.9.3, converged with the fixture's `.env` and the gateway's blueprints.
 - `tests/authentik.sh` found the fault where the check went on, and held it to
   one read of the worker once it ended.
 
+### Each failed sign-in counted (2026-12-25)
+
+On the same Authentik 2026.11.1, through its own server from addresses of the
+run's own, each case with every score cleared first.
+
+- With Authentik's own limits on a name's score, -5 and 5, a device that failed
+  once and loaded the page again had 100 wrong passwords judged in 205 seconds,
+  and the right one then went on to the second factor. A member who had signed
+  in had 37 judged at another's name over five sign-ins, 8 in each after the
+  first, where the run stopped trying. Their own sign-in had left a score of 1
+  for the failures to use up.
+- The converge named the limits and set them to -1000 and 0. The first device
+  then had 5 judged after its reload and the member 5 in all, and every sign-in
+  either opened next was turned away before a name was asked.
+- With eight sign-ins open at the password page before the first failure, 12
+  were judged under either pair of limits, since each still had its first try.
+- Not run: through Traefik, whose own rate limit does not cover the sign-in.
+
 ### The personal VM's clients, as an upgrade (2026-12-04)
 
 In a box at Authentik 2026.11.0, restored to a gateway converged before the
@@ -2735,8 +2753,8 @@ rendered configuration, CrowdSec's plugin left out:
   against the caller's own.
 - Read back after each step, a wrong password scored -1, a wrong code -2 and a
   name that matches no one -2. A sign-in set its name's score to 0 from below,
-  then added 1. Each score kept the time of the failure or sign-in that first
-  set it, and an expiry an hour after it.
+  then added 1, which the limits held since keep at 0. Each score kept the time
+  of the failure or sign-in that first set it, and an expiry an hour after it.
 - When the address's scores summed to -5, it was turned away before a name was
   asked, while `pat` signed in from elsewhere. Once its scores were deleted, it
   was let in again.

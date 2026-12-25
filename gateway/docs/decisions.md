@@ -3311,7 +3311,9 @@ lets through two names that Python and .NET fold differently.
 A deny stage first in the sign-in flow, `gateway-sign-in-turned-away`, is gated
 by the reputation policy `gateway-sign-in-reputation` on the address alone, and
 judged as each device reaches it. A failure is kept an hour
-(`AUTHENTIK_REPUTATION__EXPIRY` 3600).
+(`AUTHENTIK_REPUTATION__EXPIRY` 3600), and a name's score at one address stays
+between -1000 and 0 (`reputation_lower_limit` and `reputation_upper_limit`, set
+by `authentik-blueprints.sh`).
 
 **Why.** Authentik's hardening guide offers the policy bound to a CAPTCHA or,
 negated, to the flow. A stage rather than the flow's own binding lets the page
@@ -3323,10 +3325,20 @@ not yet signed in, so the stage is judged on reaching it. An hour, where
 Authentik keeps a day, makes a member's own mistyping cost little. A name that
 matches no one scores twice, at the name and at the password.
 
+Authentik's own limits are -5 and +5, and each undid this. The password stage
+ends a sign-in once the name's score has fallen five since that sign-in began,
+so a score already at -5 let one sign-in guess without end. A good sign-in
+scored 1 more each time, for failures under another name to use up. A script
+that opens many password pages before its first failure still has one password
+judged on each, which the second factor and the refusal of breached passwords
+answer.
+
 **What a naive change would break.** A CAPTCHA would put Google's or
 Cloudflare's script on the page and send them every visitor. Judged in the plan,
 the stage would turn away every device or none. Scored by name as well, one
-guesser could lock a member out everywhere. Traefik moved without
+guesser could lock a member out everywhere. The policy bound to the password
+stage or the second factor's instead would open what it guards: Authentik skips
+a stage whose policy fails. Traefik moved without
 `AUTHENTIK_LISTEN__TRUSTED_PROXY_CIDRS` following makes every device one address
 (Authentik trusts `X-Forwarded-For` from loopback and Traefik alone).
 

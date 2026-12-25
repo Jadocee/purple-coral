@@ -120,7 +120,7 @@ services:
       # (authentik/lib/default.yml at 2026.11.1). Five from one address and
       # require-mfa.yaml turns the device away until then, so a mistyped
       # password costs a member an hour at most, and a guesser has five tries
-      # an hour.
+      # an hour, with one more on each password page open before the fifth.
       AUTHENTIK_REPUTATION__EXPIRY: "3600"
       # The sender a message names, which the server sets as it writes one
       # and the worker keeps as it sends (stages/email/tasks.py at

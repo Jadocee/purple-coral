@@ -190,17 +190,19 @@ entries:
   # wrong password scores -1 against the address and the name given, a wrong
   # code -2, the validation stage's own -1 beside the failed sign-in's, and a
   # name that matches no one -2, at the name and at the password its page asks
-  # for all the same. A sign-in sets its own name's score there to 0 when below
-  # zero, else adds 1, so failures under other names stand. Each name's score
-  # stays between -5 and +5 and lasts an hour from the failure or sign-in that
-  # first set it (AUTHENTIK_REPUTATION__EXPIRY in identity.yaml, a day by
-  # default), so five wrong passwords turn away a device no one has signed in
-  # from within the hour (policies/reputation/ and
-  # stages/authenticator_validate/stage.py at 2026.11.1). The address alone:
-  # judged before anyone is named, a username matches nothing. A stage rather
-  # than the flow's own binding, so the page says why. Every device keeps an
-  # address of its own as far as Authentik, a WireGuard peer included, so this
-  # turns one device away, never the household.
+  # for all the same. A sign-in clears its own name's failures there, and those
+  # under other names stand. Each score lasts an hour from the failure or
+  # sign-in that first set it, where Authentik keeps it a day
+  # (AUTHENTIK_REPUTATION__EXPIRY in identity.yaml, policies/reputation/ and
+  # stages/authenticator_validate/stage.py at 2026.11.1).
+  # authentik-blueprints.sh keeps each between -1000 and 0, since Authentik's
+  # own limits, -5 and +5, undo this: the password stage ends a sign-in once the
+  # name's score has fallen five since it began, which a score already at -5
+  # never does, and a sign-in that succeeds adds 1 for failures under another
+  # name to use up. The address alone: judged before anyone is named, a username
+  # matches nothing. A stage rather than the flow's own binding, so the page
+  # says why. Every device keeps an address of its own as far as Authentik, a
+  # WireGuard peer included, so this turns one device away, never the household.
   - model: authentik_policies_reputation.reputationpolicy
     id: reputation
     identifiers:

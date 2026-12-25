@@ -49,13 +49,15 @@
 # last apply of each blueprint succeeded: one that fails stops partway, and can
 # leave its status unknown rather than failed. Besides the blueprints, it holds
 # Authentik to having recorded its setup, which closes the initial-setup flow,
-# to its bootstrap blueprint being disabled and to three settings no blueprint
+# to its bootstrap blueprint being disabled and to the settings no blueprint
 # can reach, Authentik's system settings being internally managed
 # (blueprints/v1/importer.py is_model_allowed at 2026.11.1): impersonation off
 # and a reason asked for it should it be turned back on, both as the guide asks,
-# and avatars drawn from initials. Upstream's default asks Gravatar first, which
-# sends Gravatar a hash of each member's email (lib/avatars.py at 2026.11.1).
-# Those three it sets itself, outside any apply. The bootstrap blueprint
+# avatars drawn from initials, and each name's score on a device free to fall
+# far below the five failures that turn it away and never to rise above 0.
+# Upstream's default for avatars asks Gravatar first, which sends Gravatar a
+# hash of each member's email (lib/avatars.py at 2026.11.1). Those settings it
+# sets itself, outside any apply. The bootstrap blueprint
 # disabled stops the worker applying it on its own, not Authentik's events
 # blueprint applying it on an upgrade that changes that file, and then it makes
 # a missing akadmin again. So every account that can sign in as a superuser must
@@ -849,7 +851,11 @@ def declared():
             rules[target[1]]["actions"].append(aids[matcher[1]]["attrs"]["action"])
     state["alerts"] = {r["name"]: dict(r, actions=sorted(r["actions"])) for r in rules.values()}
     # Set outside any apply, since no blueprint can reach the system settings.
-    state["settings"] = {"impersonation": False, "impersonation_require_reason": True, "avatars": "initials"}
+    # The limits on a name's score at one address let every failure count:
+    # below, a guesser would otherwise reach the floor and guess on, and
+    # above, a sign-in would leave a score for failures to use up.
+    state["settings"] = {"impersonation": False, "impersonation_require_reason": True, "avatars": "initials",
+                         "reputation_lower_limit": -1000, "reputation_upper_limit": 0}
     return state
 
 
@@ -1352,7 +1358,7 @@ def compare(want, have, check=False):
                 name, ", ".join(ha["transports"]) or "nothing", ", ".join(wa["transports"]))))
         if ha["severity"] != wa["severity"]:
             out.append(("alerts.yaml", "%s says %s, not %s" % (name, ha["severity"], wa["severity"])))
-    # Three settings of Authentik's own, which this script sets itself.
+    # Settings of Authentik's own, which this script sets itself.
     hs = have.get("settings") or {}
     if hs.get("impersonation") != want["settings"]["impersonation"]:
         out.append(("settings", "Authentik %s an administrator act as any other account, impersonation under "
@@ -1363,6 +1369,11 @@ def compare(want, have, check=False):
     if hs.get("avatars") != want["settings"]["avatars"]:
         out.append(("settings", "Authentik draws avatars by %s, not by %s alone, under System, Settings"
                     % (hs.get("avatars"), want["settings"]["avatars"])))
+    limits = [(hs.get(k), want["settings"][k]) for k in ("reputation_lower_limit", "reputation_upper_limit")]
+    if any(h != w for h, w in limits):
+        out.append(("settings", "Authentik keeps a name's score on a device between %s and %s, not %s and %s, so a "
+                                "device may guess on past the failures that turn it away"
+                    % (limits[0][0], limits[1][0], limits[0][1], limits[1][1])))
     return out
 
 
@@ -1674,7 +1685,9 @@ state["alerts"] = {
 system = SystemSettings.objects.get(pk=True)
 state["settings"] = {"impersonation": system.impersonation,
                      "impersonation_require_reason": system.impersonation_require_reason,
-                     "avatars": system.avatars}
+                     "avatars": system.avatars,
+                     "reputation_lower_limit": system.reputation_lower_limit,
+                     "reputation_upper_limit": system.reputation_upper_limit}
 print("STATE=" + json.dumps(state))
 PY
 )"
@@ -1768,8 +1781,8 @@ print("DISABLED=%d" % BlueprintInstance.objects.filter(path="system/bootstrap.ya
 PY
 )"
 
-# The three settings no blueprint can reach, as declared() gives them in
-# SETTINGS, saved as Authentik's own settings page saves them.
+# The settings no blueprint can reach, as declared() gives them in SETTINGS,
+# saved as Authentik's own settings page saves them.
 SETTINGS_PY="$(cat <<'PY'
 import json, os
 from authentik.admin.models import SystemSettings
@@ -2052,7 +2065,7 @@ if [[ ${settings} -eq 1 ]]; then
     echo "    could not change Authentik's settings: $(unread)" >&2
     exit 1
   fi
-  [[ "${set_now}" == none ]] || echo "      set Authentik's ${set_now//,/ and }"
+  [[ "${set_now}" == none ]] || echo "      set Authentik's ${set_now//,/, }"
 fi
 
 # Refused means rolled back whole. A deadlock with a task the worker happened
