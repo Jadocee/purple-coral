@@ -3074,6 +3074,9 @@ hashed to the sum the `ADD` pins. Its own checks in the build passed.
   `validate.sh` failed by name a check on another profile, in no block and on
   another path, qui's in a block, and `config-render` without
   `PERSONAL_PROFILES`, the `ntfy` tree or `ADMIN_PEERS` as the host derives it.
+- The same day, by label, in a box with every service at work: eleven minutes
+  after a restore, `traefik.`, `admin.`, `status.` and `logs.` still answered
+  404, each container healthy since 8 to 38 seconds after Traefik's start.
 
 ### The CrowdSec plugin built into Traefik's image (2026-12-09)
 
@@ -3314,6 +3317,17 @@ made for it, which curl verified on every request:
 
 Not run: through the Pi, or from a phone on the LAN and the VPN
 (personal/docs/gaps.md, item 54).
+
+### Who may read ntfy (2026-12-25)
+
+`smoke.sh`'s check on ntfy, against ntfy 2.39.0 with the settings of
+`config/templates/ntfy/server.yml` and both accounts.
+
+- It passed as they ship: reader read the topic, and got 403 for sending, as
+  did estate for reading and a caller with no account for either.
+- With `auth-default-access` at `read-write` and no grants it failed, naming
+  all four. With a wrong reader password it failed on the 401.
+- Not run: on the Pi.
 
 ### Dawarich's routes (2026-12-25)
 

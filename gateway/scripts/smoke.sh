@@ -45,6 +45,10 @@ skipped=()
 STRICT=0
 [[ "${1:-}" == "--strict" ]] && STRICT=1
 
+# What .env leaves out is not a check that did not run: said, and never failing
+# --strict, which runs every morning.
+note() { printf 'NOTE  %s\n' "$1"; }
+
 # A check that did not run is not a check that passed.
 skip() {
   printf 'SKIP  %s\n' "$1"
@@ -352,7 +356,7 @@ else
     bad "this Pi's traffic to the internet leaves from ${src:-nowhere (no route)}, not ${PI_LAN_IP}"
   fi
   if [[ "${LAN_IF}" == wl* ]]; then
-    skip "Wi-Fi: LAN_IF is ${LAN_IF}, so the radio stays on"
+    note "Wi-Fi: LAN_IF is ${LAN_IF}, so the radio stays on"
   elif ! ip -o link show wlan0 >/dev/null 2>&1; then
     pass "wlan0 is absent (the radio is disabled)"
   elif grep -qE '<([^>]*,)?UP(,[^>]*)?>' < <(ip -o link show wlan0 2>/dev/null); then
@@ -817,6 +821,15 @@ check(dns.get("use_private_ptr_resolvers") is False,
 check(filtering.get("enabled") is True,
       "filtering is enabled",
       "filtering is disabled: nothing is blocked, and the *.%s rewrite is switched off with it" % domain)
+check(dns.get("protection_enabled") is True,
+      "AdGuard's protection is on",
+      "AdGuard's protection is off, so its blocklists block nothing: turn it on under the admin UI's dashboard, "
+      "and where Disable protection was given a time, it returns by itself")
+empty = [str(f.get("name") or f.get("url")) for f in filtering.get("filters") or []
+         if f.get("enabled") and not f.get("rules_count")]
+check(not empty, "every blocklist that is on holds rules",
+      "no rule is held from %s: its download failed or came empty, and AdGuard tries it again at its next "
+      "update: Filters, DNS blocklists, Check for updates" % ", ".join(empty))
 check(rewrites.get("enabled") is True,
       "DNS rewrites are enabled",
       "DNS rewrites are disabled: *.%s resolves to the public record" % domain)
@@ -976,7 +989,7 @@ fi
 # address.
 # ---------------------------------------------------------------------------
 if [[ -z "${VM_MEDIA_HOST:-}" ]]; then
-  skip "Homarr's refused endpoints: VM_MEDIA_HOST is empty, so no media route is rendered"
+  note "Homarr's refused endpoints: VM_MEDIA_HOST is empty, so no media route is rendered"
 elif need curl; then
   hr_pin=(--resolve "mediahub.${DOMAIN}:443:${PI_LAN_IP}")
   hr_asked=0
@@ -1010,7 +1023,7 @@ fi
 # whether or not the application runs: the media VM completes each itself, on
 # its own side of the gateway.
 if [[ -z "${VM_MEDIA_HOST:-}" ]]; then
-  skip "the refused first runs of Jellyfin, Aurral and Audiobookshelf: VM_MEDIA_HOST is empty, so no media route is rendered"
+  note "the refused first runs of Jellyfin, Aurral and Audiobookshelf: VM_MEDIA_HOST is empty, so no media route is rendered"
 elif need curl; then
   first="whoever asks first makes the administrator while there is none"
   refused_probes "media.${DOMAIN}" jellyfin-refused Jellyfin "Jellyfin's first-run API" "${first}" \
@@ -1031,7 +1044,7 @@ fi
 # The probes carry no session, so were the refusal gone, forward auth would
 # stop them before Ghostfolio.
 if [[ -z "${VM_PERSONAL_HOST:-}" ]]; then
-  skip "Ghostfolio's refused token sign-in: VM_PERSONAL_HOST is empty, so no personal route is rendered"
+  note "Ghostfolio's refused token sign-in: VM_PERSONAL_HOST is empty, so no personal route is rendered"
 elif need curl; then
   refused_probes "wealth.${DOMAIN}" ghostfolio-refused Ghostfolio "Ghostfolio's token sign-in and sign-up" \
     "a signed-in household member can make a token, or sign in as any account whose token they hold" \
@@ -1045,7 +1058,7 @@ fi
 # personal.yaml.tmpl). The probes carry no session, so were the refusal
 # gone, forward auth would stop them before Inbox Zero.
 if [[ -z "${VM_PERSONAL_HOST:-}" ]]; then
-  skip "Inbox Zero's refused webhooks: VM_PERSONAL_HOST is empty, so no personal route is rendered"
+  note "Inbox Zero's refused webhooks: VM_PERSONAL_HOST is empty, so no personal route is rendered"
 elif need curl; then
   refused_probes "inbox.${DOMAIN}" inbox-zero-refused "Inbox Zero" "Inbox Zero's webhooks and scheduled calls" \
     "a signed-in session reaches what only the relay should call" \
@@ -1059,7 +1072,7 @@ fi
 # probes carry no session, so were the refusal gone, forward auth would stop
 # them before Nametag.
 if [[ -z "${VM_PERSONAL_HOST:-}" ]]; then
-  skip "Nametag's refused routes: VM_PERSONAL_HOST is empty, so no personal route is rendered"
+  note "Nametag's refused routes: VM_PERSONAL_HOST is empty, so no personal route is rendered"
 elif need curl; then
   refused_probes "circle.${DOMAIN}" nametag-refused Nametag "Nametag's scheduled calls and unused sign-ins" \
     "a signed-in session reaches what only the VM's timer should call" \
@@ -1074,7 +1087,7 @@ fi
 # preflight must reach openNutrition, never forward auth's redirect, which no
 # fetch follows (config/templates/traefik/dynamic/personal.yaml.tmpl).
 if [[ -z "${VM_PERSONAL_HOST:-}" ]]; then
-  skip "openNutrition's routes: VM_PERSONAL_HOST is empty, so no personal route is rendered"
+  note "openNutrition's routes: VM_PERSONAL_HOST is empty, so no personal route is rendered"
 elif need curl; then
   refused_probes "nutrition.${DOMAIN}" opennutrition-refused openNutrition "openNutrition's AI settings and device sign-in" \
     "a signed-in admin could send the couple's meals to an outside provider" \
@@ -1100,7 +1113,7 @@ fi
 # reach Dawarich and be refused there (config/templates/traefik/dynamic/
 # personal-polled.yaml.tmpl).
 if [[ -z "${VM_PERSONAL_HOST:-}" ]]; then
-  skip "Dawarich's routes: VM_PERSONAL_HOST is empty, so no personal route is rendered"
+  note "Dawarich's routes: VM_PERSONAL_HOST is empty, so no personal route is rendered"
 elif need curl; then
   printf -v unmade '%064d' 0
   refused_probes "places.${DOMAIN}" dawarich-refused Dawarich "Dawarich's first-run page and a key off the phones' list" \
@@ -1379,7 +1392,7 @@ else
       printf '      any file in any container, WireGuard keys included: make validate names what is wrong. sudo ../tools/stack.sh . restart docker-socket-proxy applies the template\n'
     elif [[ "${post}" != 403 ]]; then
       bad "the socket proxy answered a POST to /_ping ${post}, not 403, so it passes writes to Podman: every gw_socket member may create a network and join a container to it"
-      printf '      make validate names a variable that turns it on. sudo ../tools/stack.sh . restart docker-socket-proxy applies stacks/core.yaml\n'
+      printf '      make validate names a variable that turns it on. sudo ../tools/stack.sh . up docker-socket-proxy applies stacks/core.yaml\n'
     elif [[ -n "${refused}" ]]; then
       bad "the socket proxy refuses what Vector needs: ${refused% }"
     else
@@ -1408,9 +1421,41 @@ else
   if [[ "${dz_setup}" == *'"windowOpen":false'* && "${dz_setup}" == *'"canWrite":false'* ]]; then
     pass "Dozzle's setup wizard is shut: /api/setup reports no window and nothing writable"
   elif [[ "${dz_setup}" == *'"windowOpen":true'* || "${dz_setup}" == *'"canWrite":true'* ]]; then
-    bad "Dozzle's setup wizard is open to anyone who reaches it: gw-dozzle runs without /data/dozzle.yml: sudo ../tools/stack.sh . restart dozzle"
+    bad "Dozzle's setup wizard is open to anyone who reaches it: gw-dozzle runs without /data/dozzle.yml: make validate names what its definition lacks, and once that is right, sudo ../tools/stack.sh . up dozzle, or restart in place of up where nothing was wrong with it"
   else
     skip "whether Dozzle's setup window is shut: /api/setup answered nothing readable: $(tail -n 1 <<<"${dz_setup}")"
+  fi
+fi
+
+# ---------------------------------------------------------------------------
+# ntfy's topics name what is down or out of date, so nobody reads one without
+# signing in, estate cannot read what the hosts send and reader cannot send.
+# Asked of ntfy itself, as its database holds the grants and outlives the
+# settings validate.sh reads. The passwords reach curl on a pipe.
+# ---------------------------------------------------------------------------
+ntfy_ip="$(stack_fixed_address ntfy gw_edge 2>/dev/null)"
+# ntfy_ask NAME PASSWORD CURL_ARGS...: the status, signed in where NAME is given.
+ntfy_ask() {
+  local name="$1" pass="${2//\\/\\\\}"
+  shift 2
+  { [[ -z "${name}" ]] || printf 'user = "%s:%s"\n' "${name}" "${pass//\"/\\\"}"; } |
+    curl -sS -K - -o /dev/null -w '%{http_code}' --max-time 10 "$@" 2>/dev/null
+}
+if ! need curl || [[ -z "${ntfy_ip}" || -z "${NTFY_PASSWORD:-}" || -z "${NTFY_READER_PASSWORD:-}" ]]; then
+  skip "who may read and send ntfy's alerts: curl, ntfy's address and both its passwords are needed"
+else
+  ntfy_url="http://${ntfy_ip}:8080/alerts" ntfy_wrong=()
+  ntfy_own="$(ntfy_ask reader "${NTFY_READER_PASSWORD}" "${ntfy_url}/json?poll=1&since=1s")"
+  [[ "$(ntfy_ask "" "" "${ntfy_url}/json?poll=1&since=1s")" == 403 ]] || ntfy_wrong+=("anyone may read them")
+  [[ "$(ntfy_ask "" "" -d "A smoke test's, which ntfy was to refuse" "${ntfy_url}")" == 403 ]] || ntfy_wrong+=("anyone may send one")
+  [[ "$(ntfy_ask reader "${NTFY_READER_PASSWORD}" -d "A smoke test's, which ntfy was to refuse" "${ntfy_url}")" == 403 ]] || ntfy_wrong+=("reader may send one")
+  [[ "$(ntfy_ask estate "${NTFY_PASSWORD}" "${ntfy_url}/json?poll=1&since=1s")" == 403 ]] || ntfy_wrong+=("estate may read them")
+  if [[ "${ntfy_own}" != 200 ]]; then
+    bad "ntfy answered reader ${ntfy_own:-000} on its alerts, so no phone reads them. 401 means NTFY_READER_PASSWORD is not its password: make reload sets it"
+  elif [[ ${#ntfy_wrong[@]} -gt 0 ]]; then
+    bad "ntfy's alerts are open wider than config/templates/ntfy/server.yml has them: $(IFS=,; echo "${ntfy_wrong[*]}" | sed "s/,/, /g"). sudo ../tools/stack.sh . restart ntfy grants them again"
+  else
+    pass "ntfy's alerts: reader alone reads them, and neither it nor a caller with no account sends one"
   fi
 fi
 
