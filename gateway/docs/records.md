@@ -3627,20 +3627,20 @@ while no Vector ran were not archived, the limit `docker_logs` has.
   shared range and a `CONNECT` to a private address. On TERM the new build
   logged `Exiting normally` and stopped within 5 seconds. Not run: the arm64
   build, which this machine cannot run.
-- In an isolated box (`tests/sandbox.sh up gateway --isolated --images`),
-  Podman 5.4.2 and netavark 1.14.0 with its nftables driver, the box's `eth0`
-  at 192.168.0.2 and the host step's networks: a stand-in DNS server that
-  answers every A query with 10.1.2.3, on `gw_edge` at 172.28.0.12 and
-  `gw_dns` at 172.28.1.10, publishing 192.168.0.2:53, in AdGuard's place. The
-  pinned Squid at 172.28.0.16 with `dns_nameservers 192.168.0.2`, and a second
-  at 172.28.0.17 with `dns_nameservers 172.28.0.12`. Each request for a new
-  name ended in `ERR_CONNECT_FAIL`, the box having no internet, so each lookup
-  was answered. The first Squid's queries arrived from a bridge's gateway at
-  one source port throughout, through netavark's DNAT and masquerade. The
-  second's arrived from 172.28.0.17 itself. Both resolved with the gateway's
-  rendered ruleset loaded, after the stand-in restarted, while `eth0` held no
-  address and after it was put back. So the failure on the Pi of 2026-12-13
-  was not reproduced (The Pi's install under Podman, above).
+- On 2026-12-13, in the box `tests/sandbox.sh up gateway --isolated --images`
+  makes, Podman 5.4.2 and netavark 1.14.0 with its nftables driver, the box's
+  `eth0` at 192.168.0.2 and the host step's networks: a stand-in DNS server that
+  answers every A query with 10.1.2.3, on `gw_edge` at 172.28.0.12 and `gw_dns`
+  at 172.28.1.10, publishing 192.168.0.2:53, in AdGuard's place. The pinned
+  Squid at 172.28.0.16 with `dns_nameservers 192.168.0.2`, and a second at
+  172.28.0.17 with `dns_nameservers 172.28.0.12`. Each request for a new name
+  ended in `ERR_CONNECT_FAIL`, the box having no internet, so each lookup was
+  answered. The first Squid's queries arrived from a bridge's gateway at one
+  source port throughout, through netavark's DNAT and masquerade. The second's
+  arrived from 172.28.0.17 itself. Both resolved with the gateway's rendered
+  ruleset loaded, after the stand-in restarted, while `eth0` held no address and
+  after it was put back. So the failure on the Pi of 2026-12-13 was not
+  reproduced (The Pi's install under Podman, above).
 - Not run: the firewall step itself under a running Squid, AdGuard loading
   the filters step's lists while Squid asks it and 172.28.0.12 on the Pi.
 - On 2026-12-02, with its logs on stderr, on Docker 29.9.2, each request's line
