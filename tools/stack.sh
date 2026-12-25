@@ -189,7 +189,7 @@ case "${cmd}" in
       [[ ! -e "${f}" || -e "${rendered}/${f##*/}" ]] || { echo "${f} is of a service the stacks no longer run."; rc=1; }
     done
     while IFS= read -r u; do
-      echo "${u} would restart, as its image, Podman's settings, a file it reads or its AppArmor label has changed since it started."
+      echo "${u} would restart, as something it runs from has changed since it started."
       rc=1
     done < <(stack_stale)
     ((rc)) || echo "every unit, its environment and what it runs are as .env and this checkout give them"
