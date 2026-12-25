@@ -3620,13 +3620,13 @@ while no Vector ran were not archived, the limit `docker_logs` has.
   rendered from `tests/fixtures/gateway.env`, exited 0 and printed the same
   five warnings. Under the unit's arguments each ran as `_daemon_` with no
   capability, on two networks of a test host: one in `DOCKER_SUBNET` with a
-  stand-in resolver at 172.28.0.12, and one at 198.51.100.0/24 with a web server.
-  Each fetched from the server by address and by name, gave 503 for a name that
-  does not exist and served a package again from its memory. Each refused with
-  403 a LAN host, a container by address, the DMZ, the carrier's shared range
-  and a `CONNECT` to a private address. On TERM the new build logged
-  `Exiting normally` and stopped within 5 seconds. Not run: the arm64 build,
-  which this machine cannot run.
+  stand-in resolver at 172.28.0.12 and one at 198.51.100.0/24 with a web
+  server. Each fetched from the server by address and by name, gave 503 for a
+  name that does not exist and served a package again from its memory. Each
+  refused with 403 a LAN host, a container by address, the DMZ, the carrier's
+  shared range and a `CONNECT` to a private address. On TERM the new build
+  logged `Exiting normally` and stopped within 5 seconds. Not run: the arm64
+  build, which this machine cannot run.
 - In an isolated box (`tests/sandbox.sh up gateway --isolated --images`),
   Podman 5.4.2 and netavark 1.14.0 with its nftables driver, the box's `eth0`
   at 192.168.0.2 and the host step's networks: a stand-in DNS server that

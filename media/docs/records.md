@@ -1156,8 +1156,8 @@ with no card, run as `PUID` on a read-only root with no capability and
   Ollama's count, which reads the CPU's share wrongly. A second `--check`
   passed the model and the alias. Each run left the model unloaded.
 
-Not run: the card, so neither Vulkan, its changes in 0.40.26 among it, nor
-the answer's speed was seen, the gateway's route, and Inbox Zero against it
+Not run: the gateway's route, Inbox Zero against it and the card, so neither
+what 0.40.26 changes in Vulkan nor the answer's speed was seen
 (docs/gaps.md, items 5 and 59).
 
 ### Ollama's unit on the card's spec (2026-12-25)
