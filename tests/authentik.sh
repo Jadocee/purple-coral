@@ -59,7 +59,7 @@ have = {
     "accounts": [{"username": "akadmin", "superuser": True, "groups": ["gateway-admins"], "signs_in": True,
                   "device": True},
                  {"username": "sam", "superuser": False, "groups": ["personal"], "signs_in": True, "device": True}],
-    "roles": [],
+    "roles": [], "tokens": [{"identifier": "ends", "username": "sam", "superuser": False, "lasts": False}],
     "groups": want["groups"], "parents": {name: sorted(above) for name, above in want["parents"].items()},
     "inactive": want["kept"], "forward_auth": want["forward_auth"], "outpost": want["outpost"],
     "oidc": want["oidc"], "upstream_profile": profile.replace('"sso-" + ', ""), "federated": want["federated"],
@@ -77,7 +77,7 @@ have = {
     "passkey_setup": {want["passkey_setup"]["name"]: want["passkey_setup"]},
     "app_setup": {want["app_setup"]["name"]: want["app_setup"]},
     "reputation": want["reputation"], "password": want["password"], "alerts": want["alerts"],
-    "settings": want["settings"]}
+    "settings": want["settings"], "permission_checks": [], "redirects": []}
 print(json.dumps(have))
 PY
 "${G}/scripts/authentik-blueprints.sh" --expected >/tmp/expected.json || exit 2
@@ -152,6 +152,10 @@ check 's["accounts"][1].update(device=False, signs_in=False)'
 expect "but not one with no way to sign in" test -z "${out}"
 check 's["roles"] = [["Helpers", ["sam"]]]'
 named "a role someone holds" 'the role "Helpers" gives permissions in Authentik to sam'
+check 's["tokens"][0].update(username="akadmin", superuser=True)'
+named "a superuser's token" "akadmin's token \"ends\" gives a superuser's rights over Authentik, and"
+check 's["tokens"][0]["lasts"] = True'
+named "a token that never ends" "sam's token \"ends\" never expires, and"
 check 's["accounts"][0]["device"] = False' 's["mfa"] = None'
 expect "beside a difference, both are named" has "${out}" "account: akadmin can sign in as a superuser"
 differs "the difference" "there is no default-authentication-mfa-validation stage"

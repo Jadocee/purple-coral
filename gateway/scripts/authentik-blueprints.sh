@@ -66,11 +66,12 @@
 # a missing akadmin again. So every account that can sign in as a superuser must
 # be in gateway-admins, and with everyone in a group no invitation may name must
 # have a second factor too. No role made in Authentik is anyone's either, since
-# one can let a member reset another's password. An apply notes each that is
-# not so, and make smoke fails it. akadmin is deactivated, never deleted or
-# renamed. Membership of the groups is Authentik's to keep, and is not compared.
-# Their parents are, so one added in the UI is named until it is removed there
-# or declared.
+# one can let a member reset another's password, and no token a person made is a
+# superuser's or lasts for good, since it is used with no second factor. An
+# apply notes each that is not so, and make smoke fails it. akadmin is
+# deactivated, never deleted or renamed. Membership of the groups is Authentik's
+# to keep, and is not compared. Their parents are, so one added in the UI is
+# named until it is removed there or declared.
 #
 # Upstream, every save of a provider an outpost serves rebuilds that outpost's
 # permissions for all of its providers, and queues the worker a task that
@@ -915,14 +916,27 @@ def outside(account, have):
 def unsecured(have):
     """What only a person puts right, and no blueprint declares: an account
     that reaches past a member's own with no second factor enrolled, akadmin as
-    an install leaves it until its first sign-in, and one that holds a role."""
-    return ["%s can sign in as %s and has no second factor enrolled, so whoever signs in first with its password "
-            "enrols one: sign in as it and enrol, or deactivate it"
-            % (a["username"], "a superuser" if a["superuser"] else "a member of " + " and ".join(a["groups"]))
-            for a in have["accounts"] if a["signs_in"] and not a["device"] and not outside(a, have)] + [
-        "the role %s gives permissions in Authentik to %s, and nothing here gives anyone one: a role can let a member "
-        "reset another's password. Take it from them, or delete it, under Directory, Roles"
-        % (json.dumps(role), ", ".join(holders)) for role, holders in sorted(have.get("roles") or [])]
+    an install leaves it until its first sign-in, one that holds a role, and a
+    token that gives a superuser's rights or never ends."""
+    out = []
+    for a in have["accounts"]:
+        if a["signs_in"] and not a["device"] and not outside(a, have):
+            out.append("%s can sign in as %s and has no second factor enrolled, so whoever signs in first with its "
+                       "password enrols one: sign in as it and enrol, or deactivate it"
+                       % (a["username"], "a superuser" if a["superuser"]
+                          else "a member of " + " and ".join(a["groups"])))
+    for role, holders in have["roles"]:
+        out.append("the role %s gives permissions in Authentik to %s, and nothing here gives anyone one: a role can "
+                   "let a member reset another's password. Take it from them, or delete it, under Directory, Roles"
+                   % (json.dumps(role), ", ".join(holders)))
+    for t in have["tokens"]:
+        wrong = ["gives a superuser's rights over Authentik"] * t["superuser"] + ["never expires"] * t["lasts"]
+        if wrong:
+            out.append("%s's token %s %s, and whoever holds it needs no second factor: delete it under Directory, "
+                       "Tokens and App passwords, and make any still needed %swith an expiry"
+                       % (t["username"], json.dumps(t["identifier"]), " and ".join(wrong),
+                          "for an account that is no superuser, " if t["superuser"] else ""))
+    return out
 
 
 def compare(want, have, check=False):
@@ -1421,13 +1435,13 @@ def compare(want, have, check=False):
                                 "server runs (the flag rbac_custom_permissions, under System, Settings)"))
     # What Traefik refuses a write to and nothing here makes, so one that
     # stands was made around it. Only a person can say whose session did.
-    for name in have.get("permission_checks") or []:
+    for name in have["permission_checks"]:
         out.append(("-", "Authentik holds the permission check %s, Python its server runs once permission checks are "
                          "on, and nothing here makes one: whoever did held an administrator's session. Delete every "
                          "one with: sudo ../tools/stack.sh . exec authentik-worker ak shell -c 'from "
                          "authentik.rbac.models import PermissionCheck as P; P.objects.all().delete()'"
                     % json.dumps(name)))
-    for flow, binding in sorted(have.get("redirects") or []):
+    for flow, binding in sorted(have["redirects"]):
         out.append(("-", "the flow %s runs the redirect stage %s, which sends whoever reaches it to any address, a "
                          "script's among them, and nothing here makes one: delete that binding in Authentik, under "
                          "Flows and Stages, Flows" % (flow, json.dumps(binding))))
@@ -1458,7 +1472,7 @@ from authentik.admin.models import SystemSettings
 from authentik.blueprints.models import BlueprintInstance
 from authentik.brands.utils import get_brand_for_request
 from authentik.core.apps import Setup
-from authentik.core.models import Application, Group, User, UserSourceConnection
+from authentik.core.models import Application, Group, Token, TokenIntents, User, UserSourceConnection
 from authentik.stages.authenticator import devices_for_user
 from authentik.crypto.models import CertificateKeyPair
 from authentik.events.models import NotificationRule
@@ -1599,12 +1613,19 @@ state["accounts"] = sorted(
 # (core/models.py at 2026.11.1).
 state["roles"] = []
 for role in Role.objects.exclude(managed__startswith="ak-managed-role--").filter(
-        Q(rolemodelpermission__isnull=False) | Q(roleobjectpermission__isnull=False)).distinct():
+        Q(rolemodelpermission__isnull=False) | Q(roleobjectpermission__isnull=False)).distinct().order_by("name"):
     holders = sorted(u.username for u in User.objects.filter(is_active=True).filter(
         Q(roles=role) | Q(groups__in=Group.objects.filter(roles=role).with_descendants())).distinct()
         if not u.is_superuser)
     if holders:
         state["roles"].append((role.name, holders))
+# Every API token and app password a person made, never its key. Authentik marks
+# its own, an outpost's, as managed.
+state["tokens"] = [
+    {"identifier": t.identifier, "username": t.user.username, "superuser": t.user.is_superuser, "lasts": not t.expiring}
+    for t in Token.objects.filter(intent__in=[TokenIntents.INTENT_API, TokenIntents.INTENT_APP_PASSWORD],
+                                  managed__isnull=True, user__is_active=True)
+    .select_related("user").order_by("identifier")]
 # Usernames Jellyfin would take for one account: it compares them upper-cased.
 same = {}
 for name in User.objects.values_list("username", flat=True):

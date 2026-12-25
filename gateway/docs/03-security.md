@@ -1041,31 +1041,21 @@ guide and PurpleCoral's look).
 - TLS to PostgreSQL: the database is on `gw_identity`, an internal bridge that
   Authentik's containers alone share, so its traffic never leaves the Pi.
 - The embedded outpost stays on: forward auth runs on it.
-- Tokens and app passwords, which skip the second factor, are reviewed by hand
-  rather than refused (below). No blueprint makes one, and forward auth never
-  sends the outpost an `Authorization` header (docs/decisions.md, The outpost is
-  never sent `Authorization`).
+- Tokens and app passwords, which skip the second factor, are named rather than
+  refused (below). No blueprint makes one, and forward auth never sends the
+  outpost an `Authorization` header (docs/decisions.md, The outpost is never
+  sent `Authorization`).
 
 In place before the guide was read: the secret key from a file, the trusted
 proxies narrowed to Traefik, the log at `info` and error reporting off.
 `security-headers` already sent HSTS, a referrer policy and `nosniff`.
 
-**Review tokens and app passwords by hand.** A working gateway holds one token,
-the embedded outpost's own, which Authentik manages. Any other was made by
-someone, under **Directory > Tokens and App passwords** in the admin interface
-or in a member's own settings. List them from the gateway's directory on the Pi:
-
-```sh
-../tools/stack.sh . exec authentik-worker ak shell <<'PY'
-from authentik.core.models import Token
-for t in Token.objects.select_related("user").order_by("intent"):
-    print(t.intent, t.identifier, t.user.username, t.expires, t.managed)
-PY
-```
-
-Delete one that `managed` leaves empty and no one can account for. Give any that
-must stay an expiry, and make it again under an account outside
-`gateway-admins`, so that it reaches less of the API.
+**`make smoke` names each token or app password that is a superuser's or never
+expires.** A working gateway holds one token, the embedded outpost's own, which
+Authentik manages. Any other was made by someone, under **Directory > Tokens and
+App passwords** in the admin interface or in a member's own settings. Delete one
+no one can account for there, and make any that must stay again for an account
+that is no superuser, with an expiry.
 
 ## Who reaches what
 

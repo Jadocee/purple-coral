@@ -2440,7 +2440,8 @@ esac
 # enrolled: Authentik makes akadmin again, with neither, whenever its bootstrap
 # blueprint runs and no account has that name. So must everyone in a group no
 # invitation may name, as whoever has their password would enrol the first. No
-# role made in Authentik may be anyone's.
+# role made in Authentik may be anyone's, and no token made there a superuser's
+# or one that never ends.
 # ---------------------------------------------------------------------------
 akcheck="$("${ROOT}/scripts/authentik-blueprints.sh" --check 2>&1)"
 akrc=$?

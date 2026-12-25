@@ -2582,6 +2582,9 @@ exited 1 in 42 seconds and changed nothing.
   `gateway-admins` with a password and no device, and a role with the right to
   reset a password, held by two members. An account in `personal` with no way to
   sign in was not named, nor a role no one held.
+- **Tokens.** One of a member's that never expired, and two of `akadmin`'s, one
+  of which did. A member's with an expiry was not named, nor were the
+  outpost's own.
 
 ### Each failed sign-in counted (2026-12-25)
 
