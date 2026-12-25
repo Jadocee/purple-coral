@@ -84,7 +84,8 @@ systemctl enable --now --quiet podman.socket
 
 # What every container writes, in the journal, which Vector reads through the
 # API and archives, held near what Docker's json-file gave them together:
-# 10 MB three times each.
+# 10 MB three times each. The cap counts on the disk alone, where the baseline
+# at the end of this script keeps the journal, as Raspberry Pi OS would not.
 mkdir -p /etc/systemd/journald.conf.d
 cat >/etc/systemd/journald.conf.d/60-gateway.conf <<'JOURNAL'
 [Journal]

@@ -18,6 +18,8 @@
 #   - Every setting of tools/kernel-hardening.conf is in force, after a boot
 #     over what Raspberry Pi OS ships for one to apply, and a PID and a memory
 #     limit reach a container's cgroup.
+#   - The journal is on the disk over Raspberry Pi OS's setting, which keeps
+#     it in memory, and the next boot reads it.
 #   - All of it holds once Debian's apparmor is installed again, and after a
 #     reboot.
 #
@@ -304,6 +306,15 @@ guest sudo bash -s <<'EOF'
 printf '%s\n' 'kernel.printk = 3 4 1 3' 'vm.min_free_kbytes = 16384' 'net.ipv4.ping_group_range = 0 2147483647' >/etc/sysctl.d/98-rpi.conf
 cp /opt/selfhost/tools/kernel-hardening.conf /etc/sysctl.d/60-selfhost-hardening.conf
 EOF
+# Its journal too, in memory alone.
+guest sudo bash -s <<'EOF'
+install -d /usr/lib/systemd/journald.conf.d
+printf '[Journal]\nStorage=volatile\n' >/usr/lib/systemd/journald.conf.d/40-rpi-volatile-storage.conf
+systemctl restart systemd-journald
+EOF
+baseline="sudo ${CHECKOUT}/tools/host-baseline.sh ${CHECKOUT}/media --check"
+out="$(guest "${baseline}" 2>&1 </dev/null)"
+expect "before it the journal is in memory, as on a Pi, and the baseline's check fails that" has "${out}" "FAIL  the journal is in memory alone"
 setup="cd ${CHECKOUT}/media && ./scripts/setup.sh --only host"
 up="sudo timeout 600 ${CHECKOUT}/tools/stack.sh ${CHECKOUT}/media up"
 out="$(guest "${setup}" 2>&1 </dev/null)"; rc=$?
@@ -311,6 +322,8 @@ expect "it runs to its end" test "${rc}" -eq 0
 expect "... and turns Debian's profile for crun off" has "${out}" "Turned off AppArmor's empty profile for crun"
 out="$(guest ls /etc/sysctl.d </dev/null)"
 expect "... and leaves its kernel settings one file, read last" test "$(grep selfhost <<<"${out}")" = zz-selfhost-hardening.conf
+out="$(guest "logger -t estate 'written before the reboot'; ${baseline}" 2>&1 </dev/null)"
+expect "... and the journal on the disk" has "${out}" "OK    the journal is kept on the disk"
 
 section "3. jellystat's Postgres, from an empty folder"
 out="$(guest "${up} jellystat-db" 2>&1 </dev/null)"; rc=$?
@@ -381,7 +394,9 @@ guest 'sudo systemctl reboot' </dev/null 2>/dev/null
 booted "${boot}"
 holds
 expect "the socket proxy too, as the boot started it" line "media-dozzle-socket-proxy: Podman's profile alone"
-baseline="sudo ${CHECKOUT}/tools/host-baseline.sh ${CHECKOUT}/media --check"
+out="$(guest 'sudo journalctl -q -b -1 -t estate -o cat' 2>&1 </dev/null)"
+expect "journalctl -b -1 reads what the boot before wrote" line "written before the reboot"
+
 section "7. files that would undo a kernel setting at the next boot"
 out="$(guest "${baseline}" 2>&1 </dev/null)"
 expect "the baseline's check says a boot keeps every setting" has "${out}" "of the estate's settings, and a boot keeps them: "

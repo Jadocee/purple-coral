@@ -185,7 +185,9 @@ NTP
 systemctl restart systemd-timesyncd 2>/dev/null || true
 
 # An SD card and 512 MB: the journal is capped so it never competes with
-# AdGuard's work volume for the card, or grows without limit.
+# AdGuard's work volume for the card, or grows without limit. The cap counts on
+# the card alone, where the baseline at the end of this script keeps the
+# journal, as Raspberry Pi OS would keep it in memory.
 mkdir -p /etc/systemd/journald.conf.d
 cat >/etc/systemd/journald.conf.d/60-standby.conf <<'JOURNAL'
 [Journal]

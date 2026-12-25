@@ -469,8 +469,8 @@ reads it with `--check`. It sets:
   operator's choice on the Pi, which also reboots once a week by its own
   timer (gateway/docs/decisions.md, The Pi reboots once a week, after the
   router)
-- the SSH policy, sudo-rs, su for the group `sudo` and the kernel's settings,
-  each a section below
+- the SSH policy, sudo-rs, su for the group `sudo`, the kernel's settings and
+  the journal kept on the disk, each a section below
 
 **Why.** The containers were pinned and read release by release, while the
 systems under them were patched when someone remembered. On 2026-11-05 an
@@ -1463,6 +1463,56 @@ read.
 **Do not:** turn the events back on to watch health from `podman events`.
 `podman inspect` holds each container's last results, and `make smoke` reads
 them.
+
+### The journal is kept on the disk on every host (2026-12-25)
+
+`tools/host-baseline.sh` sets journald's `Storage=persistent` in
+`/etc/systemd/journald.conf.d/zz-selfhost.conf`, restarts journald where it
+wrote that, and has it flush, which moves the lines since the boot to
+`/var/log/journal`. `--check`, and so each host's `make smoke`, reads which
+file journald has open and fails one in memory. Each Pi's host step caps the
+journal, at 512 MB on the gateway and 32 MB on the standby. The VMs keep
+journald's own cap, a tenth of the disk and at most 4 GB.
+
+**Why.**
+
+- Raspberry Pi OS ships `Storage=volatile` (raspberrypi-sys-mods,
+  `40-rpi-volatile-storage.conf`), which keeps the journal in memory. So a Pi
+  that crashed came back with nothing of what led to it, though
+  gateway/docs/failure-modes.md sends the operator to `journalctl -b -1`.
+- Neither Pi's cap did anything. `SystemMaxUse` counts on the disk alone, and
+  on the standby the journal took its room from 512 MB of memory.
+- The cards can take it. On an ext4 disk of its own the journal wrote some
+  0.5 GB a day at five lines a minute, 1.2 GB at 60 and 5.7 GB at 600
+  (gateway/docs/records.md, The journal kept across a boot). At 60 a year
+  writes some 14 times a 32 GB card. The firewall logs at most five lines a
+  minute from each of its two chains and health checks log none (above), and
+  the gateway's card takes every container's lines already, in Vector's
+  archive.
+- Debian's own default, `auto`, keeps the journal on the disk where
+  `/var/log/journal` exists. Debian's systemd makes that folder on a new
+  install, and Proxmox's build of it does the same, so the VMs and the Proxmox
+  host had theirs. One setting on every host that runs the baseline holds each
+  to it, and one check reads them all.
+
+**Weighed and set aside:**
+
+- `Storage=persistent` in each Pi's own file, beside its cap. The VMs'
+  journals would still rest on a folder that nothing looked for.
+- log2ram, or `/var/log` on a tmpfs, which spares a card by writing the logs
+  out once a day and at a clean shutdown. What led to a crash is just what it
+  loses. The check fails a `/var/log` in memory.
+- A shorter `SyncIntervalSec`. A reset loses about the last half minute
+  (gateway/docs/records.md, The journal kept across a boot), as the kernel
+  holds a written page that long. journald writes one of priority `crit` or
+  above out at once, and doing so for every line would write the card once a
+  line.
+
+**Do not:**
+
+- Take a Pi's cap away. journald would then fill a tenth of the card.
+- Turn to raspi-config's own menu for it (Advanced Options, Logging). Its file
+  is read before the estate's, which wins.
 
 ### Resources checked every five minutes on every host (2026-11-06)
 

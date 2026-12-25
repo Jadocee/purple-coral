@@ -601,6 +601,45 @@ Earlier runs, whose findings stand:
 - Not run: on the Pi, the standby, a VM or a Proxmox host. Raspberry Pi's
   kernel may lack some settings, which `--check` then notes rather than fails.
 
+### The journal kept across a boot (2026-12-25)
+
+Debian 13 (kernel 6.12.122, systemd 257.13) under QEMU, with the
+`40-rpi-volatile-storage.conf` Raspberry Pi OS ships (raspberrypi-sys-mods).
+The gateway's whole host step ran on it, then the standby's on a second one,
+with real reboots between.
+
+- As the host steps were, journald wrote to `/run/log/journal` after the
+  gateway's as before it, and after a reboot the journal held one boot, the
+  current one.
+- As they are, `--check` failed that state first. After the gateway's host step
+  journald wrote to `/var/log/journal`, with the lines since the boot, and the
+  check passed. After a reboot `journalctl -b -1` held 1295 lines of the boot
+  before, one logged ahead of the host step and one after it among them.
+- The standby's whole host step on the same settings moved the journal from
+  `/run/log/journal` to `/var/log/journal`, the line logged before it kept. A
+  second one left it there. After a reboot `journalctl -b -1` read the lines
+  logged before the first, after it and after the second.
+- 150,000 lines of some 150 bytes under the standby's cap of 32 MB left 30.6 MB
+  of journals, which held the last 27,165.
+- The guest reset by sysrq, with nothing synced, 100 seconds into a line a
+  second: the journal kept the first 71.
+- `--check` passed beside a file of raspi-config's own that asks for a volatile
+  journal, which a boot reads first. It failed one read after the estate's, and
+  a `/var/log` on a tmpfs.
+- What lines cost, by the disk's own count of what it was given to write, the
+  journal alone on an ext4 file system mounted `noatime`:
+
+| Lines a minute | Bytes a line | Written in a day |
+|----------------|--------------|------------------|
+| 5              | 76,868       | 0.5 GB           |
+| 60             | 15,781       | 1.2 GB           |
+| 600            | 7,364        | 5.7 GB           |
+
+- Read, not run: Debian's and Proxmox's builds of systemd 257.13 make
+  `/var/log/journal` on a new install by the same script, and the VMs' pinned
+  cloud image has it.
+- Not run: Raspberry Pi OS itself, a card's own wear, or log2ram.
+
 ### su for the group sudo alone (2026-12-12)
 
 `tests/sudo-rs.sh` in its Debian 13 container, util-linux 2.41 from Debian's

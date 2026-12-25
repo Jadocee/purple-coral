@@ -270,6 +270,9 @@ from its own kernel, a box shows of the machine's or not at all:
   profile alone).
 - **The kernel's settings.** A box neither writes nor reads those of
   `tools/kernel-hardening.conf`, which would be the machine's.
+- **The journal across a boot.** Podman puts a tmpfs on a box's
+  `/var/log/journal`, so a box's journal goes with it, and the baseline
+  neither keeps nor checks it there.
 - **The kernel's version and modules**, which are the machine's.
 - **Limits**, where the machine mounts cgroup v1, as above.
 - **A reboot.** `down` and `up` start the box's systemd again, and the machine's

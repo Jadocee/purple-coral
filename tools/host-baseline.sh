@@ -35,6 +35,9 @@
 #     by its name (2026-12-25). --check reads each one back, notes a setting
 #     the kernel lacks and fails one that another file has a boot set
 #     otherwise.
+#   - the journal, kept on the disk, where it outlives a crash and a reboot
+#     (2026-12-25). Raspberry Pi OS keeps it in memory. Each Pi's host step
+#     caps its size.
 #   - the SSH server, installed if it is not, with the policy below in place
 #     before its first start, and started.
 #   - the keys ADMIN_SSH_KEYS in <dir>/.env gives, public keys as a .pub file
@@ -77,6 +80,7 @@ KERNEL_CONF=/etc/sysctl.d/zz-selfhost-hardening.conf
 # 98-rpi.conf.
 KERNEL_WAS=/etc/sysctl.d/60-selfhost-hardening.conf
 SYSCTL_APPLY=/usr/lib/systemd/systemd-sysctl
+JOURNAL_CONF=/etc/systemd/journald.conf.d/zz-selfhost.conf
 SU=/usr/bin/su
 # As dpkg-statoverride --list prints it.
 SU_OVERRIDE="root sudo 4750 ${SU}"
@@ -415,6 +419,16 @@ first_three() {
   (( n <= 3 )) || printf ', and %d more' "$((n - 3))"
 }
 
+# Whether journald writes the journal to the disk, by the file it has open. It
+# falls back to one in memory, under /run/log, where its settings say so or the
+# disk refuses it, and /var/log may be in memory itself.
+journal_kept() {
+  local pid file
+  pid="$(systemctl show -p MainPID --value systemd-journald.service 2>/dev/null)"
+  file="$(find "/proc/${pid:-0}/fd" -lname '*/system.journal' -printf '%l\n' 2>/dev/null | sort | head -n 1)"
+  [[ "${file}" == /var/log/journal/* && ! "$(findmnt -no SOURCE,FSTYPE -T "${file}")" =~ tmpfs|zram ]]
+}
+
 if [[ "${mode}" == --keys ]]; then
   echo "# $(hostname 2>/dev/null)'s SSH host keys, from tools/host-baseline.sh --keys on $(date +%F)"
   host_keys lines
@@ -598,6 +612,14 @@ if [[ "${mode}" == --check ]]; then
     done < <(grep '^missing ' <<<"${wanted}")
   fi
 
+  if in_container; then
+    note "this host is a container, so whether its journal outlives a boot is not read here"
+  elif journal_kept; then
+    ok "the journal is kept on the disk, so journalctl -b -1 reads the boot before, after a crash too"
+  else
+    bad "the journal is in memory alone, so a crash or a reboot loses it: make reload keeps it on the disk. If it does not, systemd-analyze cat-config systemd/journald.conf, findmnt -T /var/log/journal and systemctl status systemd-journald say why"
+  fi
+
   "${TOOLS}/sudo-rs.sh" --check
   if su_held; then
     ok "su runs for the group sudo alone, and dpkg keeps it so through util-linux's upgrades (dpkg-statoverride)"
@@ -696,6 +718,28 @@ else
     echo "Kernel: the estate's settings in force (tools/kernel-hardening.conf)."
   else
     echo "note: the kernel holds ${refused} of the estate's settings otherwise. make smoke names them, and ${SYSCTL_APPLY} ${KERNEL_CONF} says why" >&2
+  fi
+fi
+
+# --- the journal ---------------------------------------------------------------
+# On the disk. journald takes the setting at a restart and goes on in memory
+# until it is told to move, which moves this boot's lines too. --flush tells it
+# so once a boot, and one still in memory after that, as when its file could
+# not be opened, moves at another restart alone.
+if ! in_container; then
+  if [[ "$(cat "${JOURNAL_CONF}" 2>/dev/null)" != $'[Journal]\nStorage=persistent' ]]; then
+    install -d -m 0755 "${JOURNAL_CONF%/*}"
+    printf '[Journal]\nStorage=persistent\n' >"${JOURNAL_CONF}"
+  fi
+  for _ in 1 2; do
+    journal_kept && break
+    systemctl restart systemd-journald
+    journalctl --flush
+  done
+  if journal_kept; then
+    echo "Journal: kept on the disk across a boot."
+  else
+    echo "WARNING: the journal is still in memory alone, and make smoke fails until it is on the disk: systemctl status systemd-journald may say why." >&2
   fi
 fi
 
