@@ -10,12 +10,16 @@
 # installed, and the journal is read afterwards for the complaints that do not
 # stop it.
 #
-# Idempotent: safe to re-run after changing .env or the template.
+# Idempotent: safe to re-run after changing .env or the template. With --check
+# it changes nothing: it exits 0 where the files it installs are as .env and
+# this checkout give them, and otherwise says how they differ and exits 1.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 # shellcheck source=scripts/lib.sh
 source "${ROOT}/scripts/lib.sh"
+# shellcheck source=../tools/in-force.sh
+source "${STACK_TOOLS}/in-force.sh"
 
 require_root
 load_env "${ROOT}/.env"
@@ -28,12 +32,33 @@ CONF_DIR=/etc/keepalived
 CONF="${CONF_DIR}/keepalived.conf"
 CANDIDATE="${CONF_DIR}/keepalived.conf.candidate"
 HEALTH="${CONF_DIR}/dns-health.sh"
-DROPIN_DIR=/etc/systemd/system/keepalived.service.d
-DROPIN="${DROPIN_DIR}/60-standby.conf"
+DROPIN=/etc/systemd/system/keepalived.service.d/60-standby.conf
 # The complaints keepalived logs when it discards a script, or runs one it
 # should not, and keeps going. Any of them means an instance tracking less than
 # its configuration says.
 DANGER='Disabling track script|track script .* not found|SECURITY VIOLATION|Unsafe permissions|Unable to set default user|not executable for uid'
+
+# What it installs, made before anything changes.
+STAGE="$(mktemp -d)"
+trap 'rm -rf "${STAGE}"' EXIT
+render_trees "${ROOT}" "${STAGE}" keepalived >/dev/null
+[[ -s "${STAGE}/keepalived/keepalived.conf" ]] ||
+  { echo "The keepalived template rendered nothing." >&2; exit 1; }
+cat >"${STAGE}/60-standby.conf" <<'DROPIN'
+# Written by scripts/failover-setup.sh. A filter rebuild or a runaway container
+# must cost the kernel a container, never the process bidding for DNS_VIP.
+[Service]
+OOMScoreAdjust=-900
+DROPIN
+
+if [[ "${1:-}" == --check ]]; then
+  rc=0
+  same_file "${STAGE}/keepalived/keepalived.conf" "${CONF}" || rc=1
+  same_file "${ROOT}/config/static/keepalived/dns-health.sh" "${HEALTH}" || rc=1
+  same_file "${STAGE}/60-standby.conf" "${DROPIN}" || rc=1
+  ((rc)) || echo "keepalived's configuration, its probes and its unit are as .env and this checkout give them"
+  exit "${rc}"
+fi
 
 command -v nft >/dev/null ||
   { echo "Install nftables first: apt install nftables" >&2; exit 1; }
@@ -98,12 +123,6 @@ if ! id -u keepalived_script >/dev/null 2>&1; then
     --shell /usr/sbin/nologin keepalived_script
 fi
 
-STAGE="$(mktemp -d)"
-trap 'rm -rf "${STAGE}"; rm -f "${CANDIDATE}"' EXIT
-render_trees "${ROOT}" "${STAGE}" keepalived >/dev/null
-[[ -s "${STAGE}/keepalived/keepalived.conf" ]] ||
-  { echo "The keepalived template rendered nothing." >&2; exit 1; }
-
 # Copies, root-owned all the way down, never symlinks into the checkout: the
 # script runs as keepalived_script, and a path it could write would let it
 # rewrite the probe that decides who answers the LAN's DNS. keepalived 2.3.3
@@ -119,6 +138,7 @@ install -m 0755 -o root -g root "${ROOT}/config/static/keepalived/dns-health.sh"
 # Tested where it will live, beside the scripts and user it names, and moved
 # into place only once it passes, so a bad render never replaces a good file.
 # The test needs both: it resolves the interface and runs the script checks.
+trap 'rm -rf "${STAGE}"; rm -f "${CANDIDATE}"' EXIT
 install -m 0644 -o root -g root "${STAGE}/keepalived/keepalived.conf" "${CANDIDATE}"
 if ! test_out="$(keepalived -t -f "${CANDIDATE}" 2>&1)" ||
    grep -qE "${DANGER}" <<<"${test_out}"; then
@@ -134,16 +154,9 @@ else
   conf_changed=1
 fi
 
-mkdir -p "${DROPIN_DIR}"
-cat >"${STAGE}/60-standby.conf" <<'DROPIN'
-# Written by scripts/failover-setup.sh. A filter rebuild or a runaway container
-# must cost the kernel a container, never the process bidding for DNS_VIP.
-[Service]
-OOMScoreAdjust=-900
-DROPIN
 unit_changed=0
 if ! cmp -s "${STAGE}/60-standby.conf" "${DROPIN}" 2>/dev/null; then
-  install -m 0644 -o root -g root "${STAGE}/60-standby.conf" "${DROPIN}"
+  install -D -m 0644 -o root -g root "${STAGE}/60-standby.conf" "${DROPIN}"
   systemctl daemon-reload
   unit_changed=1
 fi

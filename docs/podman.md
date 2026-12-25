@@ -34,6 +34,7 @@ sudo for root when the caller is not.
 |---|---|
 | `make up` | brings the units up to date and starts the target. A unit that changed, or that started before a setting, a secret file it binds or a render it reads changed, restarts. Each is waited for until healthy, or until its container has run for 45 seconds where it has no health check, with a line every 30 seconds naming those still starting or not yet healthy, so that a first start's minutes of health checks never look like a hang. One that does not come up, or whose image cannot be had, is named and costs itself alone ([Running and restarting](#running-and-restarting)). On the media, apps and personal VMs it is setup's `stack` step, which first pulls or builds what is missing |
 | `make down`, `make restart` | stops every service and returns once each has stopped, or restarts every unit |
+| `../tools/stack.sh . check` | names each unit, environment file and running container that `make up` would change, and exits 1 where there is any. It changes nothing |
 | `make ps` | shows each unit's state and its container's, health included |
 | `make logs` | follows every container's log in the journal |
 | `../tools/stack.sh . logs <service>` | shows one service's log from every container its unit has run. The last 100 lines unless `-n`, `-f` or `--since` say otherwise |

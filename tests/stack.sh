@@ -306,7 +306,7 @@ x-planted: &planted
   command: ["/bin/sleep", "3600"]
 services:
   steady: {<<: *planted, container_name: ${p}-steady}
-  moves: {<<: *planted, container_name: ${p}-moves, image: "\${MOVES}"}
+  moves: {<<: *planted, container_name: ${p}-moves, image: "\${MOVES}", environment: {IMAGE: "\${MOVES}"}}
   made: {<<: *planted, container_name: ${p}-made, image: "plant-made:1", build: {context: ./built}}
   pulled: {<<: *planted, container_name: ${p}-pulled, image: "sb.test/${p}:1"}
   requires: {<<: *planted, container_name: ${p}-requires, depends_on: {made: {condition: service_started, restart: true}}}
@@ -402,11 +402,15 @@ for one in pl-exits pl-refused pl-never pl-sick pl-mute pl-dies pl-pulls pl-sett
 # Up with three images missing, with a service then in place moved to another
 # that is not here and one made to need a new one whose image is not, with all
 # of them here, with three it is told to leave out and with one that never
-# starts.
+# starts. Check, once up has left what it could not move and once all is here.
 missing() {
   local p="$1" lib="source ${PLANT}/$1/scripts/lib.sh"
   whole() {
     timeout 1500 "${PLANT}/tools/stack.sh" "${PLANT}/${p}" up >"${PLANT}/${p}-$1.log" 2>&1
+    echo "$?" >"${PLANT}/${p}-$1.rc"
+  }
+  asked() {
+    "${PLANT}/tools/stack.sh" "${PLANT}/${p}" check >"${PLANT}/${p}-$1.log" 2>&1
     echo "$?" >"${PLANT}/${p}-$1.rc"
   }
   id() { ROOT="${PLANT}/${p}" bash -c "${lib}; pm ps --format '{{.Names}} {{.ID}}' --filter name=^${p}-" | sort; }
@@ -415,9 +419,11 @@ missing() {
   echo "MOVES=sb.test/${p}:2" >"${PLANT}/${p}/.env"
   sed -i "s|^  steady: .*|  steady: {<<: *planted, container_name: ${p}-steady, depends_on: {joins: {condition: service_started, restart: true}}}\n  joins: {<<: *planted, container_name: ${p}-joins, image: \"sb.test/${p}:3\"}|" "${PLANT}/${p}/compose.yaml"
   whole moved
+  asked behind
   id >"${PLANT}/${p}-moved.ids"
   ROOT="${PLANT}/${p}" bash -c "${lib}; for i in localhost/plant-made:1 sb.test/${p}:{1,2,3}; do pm tag sb.test/plant \$i; done"
   whole here
+  asked current
   id >"${PLANT}/${p}-here.ids"
   # What comes before the start of three failed: one that runs, whose unit has
   # changed, and two that do not, a third requiring one of them.
@@ -777,11 +783,19 @@ for p in ph rh; do
     "^${p}-joins is left out, as its image is not here: sb\.test/${p}:3$" \
     "^${p}-steady stays as it is, as its new unit needs ${p}-joins, which is left out$"
   expect "... every container the same" is "$(cat "${PLANT}/${p}-moved.ids")" "$(cat "${PLANT}/${p}-new.ids")"
+  told "${p}-behind"
+  expect "${p}: check then exits 1" is "${rc}" 1
+  expect "... and names what is behind, a file of secrets by its name alone" like \
+    "/${p}-moves\.container is not as \.env and this checkout give it:$" "^/etc/selfhost-${p}/env/${p}-moves\.env is not as \.env gives it\.$" \
+    "/${p}-joins\.container is missing\.$"
+  expect "... with no line of it" lacks "IMAGE="
   told "${p}-here"
   expect "${p}: with every image here, up passes" is "${rc}" 0
   expect "... and restarts the one that moves" like "^Restarting what changed: .*${p}-moves"
   expect "... and runs all seven" is "$(cut -d ' ' -f 1 "${PLANT}/${p}-here.ids" | xargs)" \
     "${p}-joins ${p}-made ${p}-moves ${p}-pulled ${p}-requires ${p}-steady ${p}-wants"
+  told "${p}-current"
+  expect "... and check then finds nothing behind" is "${rc}" 0
   told "${p}-barred"
   expect "${p}: told to leave three out, up exits 3" is "${rc}" 3
   expect "... the one that runs said to stay, and the others out, with one that needs one of them" like \

@@ -282,6 +282,12 @@ make restart    # recreate both containers
 make down       # stop them, leaving the volumes
 ```
 
+After a `git pull` or a change to `.env`, run `make setup`. Each step applies
+what changed, and the firewall's asks for `keep` only where something of it did.
+Until then `make smoke`, and the daily run, fail on each file, rule and
+container that is not as the checkout gives it, and name the target that
+applies it.
+
 `down`, `restart` and `update` refuse while this host holds `DNS_VIP`, because
 it is then the LAN's only resolver. `up`, `restart` and `update` also refuse
 unless `table inet standby` is loaded, because AdGuard on a fresh volume would

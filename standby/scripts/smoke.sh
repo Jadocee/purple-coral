@@ -713,9 +713,9 @@ fi
 # ---------------------------------------------------------------------------
 # What is installed here against what this checkout and .env give. A git pull,
 # or a value changed in .env, reaches a running standby only through the step
-# that installs it. Until that has run, a takeover serves with the old rules,
-# and nothing above can tell. The firewall is compared rule by rule as it is
-# loaded, since one accept put ahead of the others opens this host.
+# that installs it. Until that has run, a takeover serves with the old rule,
+# probe or image, and nothing above can tell. The firewall is compared rule by
+# rule as it is loaded, since one accept put ahead of the others opens this host.
 # ---------------------------------------------------------------------------
 in_force() {  # WHAT TARGET CMD...  CMD, a check, finds what make TARGET installs
   local what="$1" target="$2" out
@@ -730,9 +730,11 @@ in_force() {  # WHAT TARGET CMD...  CMD, a check, finds what make TARGET install
 rootq=()
 [[ ${EUID} -eq 0 ]] || rootq=(sudo -n)
 if [[ ${EUID} -ne 0 ]] && ! sudo -n true 2>/dev/null; then
-  skip "the firewall against .env: it is root's. Re-run with sudo"
+  skip "the firewall, keepalived's files and the units against .env: they are root's. Re-run with sudo"
 else
   in_force "the firewall is" firewall "${ROOT}/scripts/firewall-setup.sh" --check
+  in_force "what keepalived runs is" failover "${ROOT}/scripts/failover-setup.sh" --check
+  in_force "what the units run is" up "${ROOT}/../tools/stack.sh" "${ROOT}" check
 fi
 
 # --- the operating system -----------------------------------------------------

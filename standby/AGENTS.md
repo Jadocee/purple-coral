@@ -298,8 +298,8 @@ fails that this page does not explain.
   `standby-heartbeat.*`, `standby-alert@.service`) name the checkout by
   absolute path. keepalived runs copies under `/etc/keepalived`, and
   `/etc/nftables.conf` is a copy of the rendered table. Moving the checkout
-  means running `schedule.sh` again, not editing units. A template change
-  means `make failover` or `make firewall` again.
+  means running `schedule.sh` again, not editing units. A change to a template,
+  a probe or a pin means `make setup`, and `make smoke` fails until it has run.
 - Outside the checkout the scripts also own:
   - Podman's settings, `/etc/containers/containers.conf.d/50-selfhost.conf`,
     the units in `/etc/containers/systemd/standby/` and their environment in

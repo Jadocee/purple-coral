@@ -30,6 +30,13 @@
 #                                           and each after it that does not set
 #                                           it. It exits 3 where any is not up
 #                                           or not moved, and all else is
+#   tools/stack.sh <dir> check              name what an up would change: each unit
+#                                           not in place, not as the stacks and
+#                                           .env give it, or no longer theirs, each
+#                                           environment that differs, by its name
+#                                           alone, and each running unit up would
+#                                           restart. It changes nothing, and exits
+#                                           1 where there is any
 #   tools/stack.sh <dir> down [service...]  stop the target, or the services named
 #   tools/stack.sh <dir> restart [service...]
 #   tools/stack.sh <dir> ps                 each unit's state and its container's
@@ -162,6 +169,30 @@ case "${cmd}" in
     fi
     # With no unit in place there is no stack for the caller to go on with.
     (( rc == 0 || $# || $(stack_services | wc -l) )) || rc=1
+    exit "${rc}"
+    ;;
+  check)
+    # shellcheck source=in-force.sh
+    source "${TOOLS}/in-force.sh"
+    rendered="$(mktemp -d)"
+    trap 'rm -rf "${rendered:?}"' EXIT
+    stack_render "${rendered}" >/dev/null
+    units="$(stack_unit_dir)" rc=0
+    for f in "${rendered}"/*.container; do
+      u="$(basename "${f}" .container)"
+      same_file "${f}" "${units}/${u}.container" || rc=1
+      env="${STACK_ENV_DIR}/${u}.env"
+      [[ -e "${rendered}/env/${u}.env" || -e "${env}" ]] || continue
+      cmp -s "${rendered}/env/${u}.env" "${env}" || { echo "${env} is not as .env gives it."; rc=1; }
+    done
+    for f in "${units}"/*.container; do
+      [[ ! -e "${f}" || -e "${rendered}/${f##*/}" ]] || { echo "${f} is of a service the stacks no longer run."; rc=1; }
+    done
+    while IFS= read -r u; do
+      echo "${u} would restart, as its image, Podman's settings, a file it reads or its AppArmor label has changed since it started."
+      rc=1
+    done < <(stack_stale)
+    ((rc)) || echo "every unit, its environment and what it runs are as .env and this checkout give them"
     exit "${rc}"
     ;;
   down) stack_down "$@" ;;

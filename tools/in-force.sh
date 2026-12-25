@@ -1,7 +1,7 @@
 # shellcheck shell=bash
-# What a Pi runs, held against what its checkout and .env give. Sourced, never
-# executed, by the scripts that install its firewall and keepalived, for their
-# --check, which setup.sh and smoke.sh run.
+# What a host runs, held against what its checkout and .env give. Sourced, never
+# executed, by the scripts that install a Pi's firewall and keepalived, for
+# their --check, and by stack.sh's check. setup.sh and smoke.sh run them.
 #
 #   same_file WANTED INSTALLED
 #                    comments and blank lines aside, as neither changes what a

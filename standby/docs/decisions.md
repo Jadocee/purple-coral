@@ -495,6 +495,24 @@ on the Pi, while the Pi holds `DNS_VIP`.
 parity check then fails, and its sync fails on `Versions do not match` every
 15 minutes until the Pi follows.
 
+### `make smoke` holds what runs here to the checkout (2026-12-25)
+
+`make smoke`, and so the daily run, compares what is installed with what `.env`
+and the checkout give: the firewall, rule by rule (The firewall step asks only
+where something differs), what keepalived runs (`failover-setup.sh --check`)
+and each container's unit, environment and image (`tools/stack.sh . check`). A
+difference fails, with its lines and the target that applies it.
+
+**Why.** Nothing asks this host for anything until the Pi is gone. A `git pull`,
+or a value changed in `.env`, reaches it only through the step that installs it,
+and `make up` installs neither a rule nor a probe. With a work network named in
+`.env` and `make firewall` not run, every check here passed, and the first
+takeover would have left each work device without DNS. The gateway's parity
+check compares the two checkouts, never what runs here.
+
+**Do not** have the smoke test apply what differs. The daily run would then
+restart AdGuard, or change who answers `DNS_VIP`, with nobody there.
+
 ## Failover
 
 ### Weights, never FAULT: `adguard` costs 90 here (2026-09-26)

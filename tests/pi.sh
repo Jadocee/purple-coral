@@ -118,4 +118,17 @@ expect "nftables.service left to Debian's stop, and not loaded at boot, is named
 expect "the step then runs again" applies $'y\nkeep'
 expect "and puts both back" agrees
 
+if [[ "${HOST}" == standby ]]; then
+  section "standby: keepalived, asked after"
+  CHECK=(./scripts/failover-setup.sh --check)
+  expect "before it is installed, what is missing is named" \
+    differs "/etc/keepalived/keepalived.conf is missing." "/etc/keepalived/dns-health.sh is missing."
+  expect "the step installs it" step failover
+  expect "it is then as .env and the checkout give it" agrees
+  sed -i 's/^    interval 5$/    interval 6/' config/templates/keepalived/keepalived.conf.tmpl
+  echo ': another probe' >>config/static/keepalived/dns-health.sh
+  expect "a template and a probe that a pull changed are each named" \
+    differs "/etc/keepalived/keepalived.conf is not as" "/etc/keepalived/dns-health.sh is not as"
+fi
+
 finish
