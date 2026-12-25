@@ -771,8 +771,9 @@ absolute path:
 - `/etc/logrotate.d/gateway-traefik`.
 - `crowdsec-firewall-bouncer`.
 - `keepalived`, when failover is on, whose `/etc/keepalived/keepalived.conf`
-  and `dns-health.sh` are copies rendered and installed from the root, with an
-  `OOMScoreAdjust` drop-in. With failover off `failover-setup.sh` removes them.
+  and `dns-health.sh` are copies rendered and installed from the root, with a
+  drop-in that keeps it from the OOM killer and starts it again when it ends.
+  With failover off `failover-setup.sh` removes them.
 
 Moving the deployment means re-running the installers, not editing the units.
 The file `STANDBY_ADGUARD_CERT` names is outside the backup, which archives

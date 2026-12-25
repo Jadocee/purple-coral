@@ -201,9 +201,14 @@ fi
 mkdir -p "${DROPIN_DIR}"
 cat >"${STAGE}/60-gateway.conf" <<'DROPIN'
 # Written by scripts/failover-setup.sh. A filter rebuild or a runaway container
-# must cost the kernel a container, never the process holding DNS_VIP.
+# must cost the kernel a container, never the process holding DNS_VIP. Should it
+# end all the same, it is started again, or DNS_VIP would stay with the standby
+# until somebody ran make failover. At 10 s a try, systemd's limit of 5 starts in
+# 10 s never ends that.
 [Service]
 OOMScoreAdjust=-900
+Restart=on-failure
+RestartSec=10
 DROPIN
 unit_changed=0
 if ! cmp -s "${STAGE}/60-gateway.conf" "${DROPIN}" 2>/dev/null; then
