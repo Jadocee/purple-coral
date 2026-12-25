@@ -710,7 +710,7 @@ that no later step rests on: the media VM's from `firstrun` to `ollama`, the
 personal VM's `household`, Renovate's `pull` and each VM's first archive. The
 run names each as it fails, takes the rest, exits 3 and ends with a line for
 each, saying what tries it again. Any other step that fails stops it, and it
-exits 1.
+exits 1. `tools/reinstall.sh` goes on from a 3 to the restore, and exits 3 too.
 
 **Why.**
 

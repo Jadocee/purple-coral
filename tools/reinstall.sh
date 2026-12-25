@@ -29,6 +29,9 @@
 # than what it removed. The standby and Renovate keep no backup: the Pi's sync
 # makes the standby's settings again, and Renovate's cache is a cache.
 #
+# A setup that ends in 3 took every step and named those that did not pass, so
+# the reinstall goes on to the restore, and ends in 3 as well.
+#
 # Run as the user who owns the checkout: it asks sudo for each step that needs
 # root, and runs setup.sh as that user, as make setup does.
 set -euo pipefail
@@ -409,7 +412,9 @@ PLAN
   do_stop_and_remove
 
   say "Installing ${DIR} again"
-  "${ROOT}/scripts/setup.sh"
+  local ended=0
+  "${ROOT}/scripts/setup.sh" || ended=$?
+  (( ended == 0 || ended == 3 )) || exit "${ended}"
   if [[ ${MODE} == restore ]]; then
     say "Restoring ${ARCHIVE}"
     printf 'restore\n' | as_root "${ROOT}/scripts/restore.sh" "${ARCHIVE}"
@@ -426,6 +431,10 @@ PLAN
       echo "${DIR} as it was is in ${ARCHIVE}, until the backups' own pruning takes it."
       echo "To go back to it: make restore ARCHIVE=${ARCHIVE}"
     fi
+  fi
+  if (( ended )); then
+    echo "Setup went on without the steps it named at its end, each there with what tries it again."
+    exit "${ended}"
   fi
 }
 

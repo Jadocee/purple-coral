@@ -162,7 +162,7 @@ as the gateway's own does for the Pi (`../tools/reinstall.sh`).
    failure counters and `CONFIG_ROOT`, every app's data with it.
 3. It runs `setup.sh` from the start, so every app starts empty, as on a
    first install. With `RESTORE=1` it then restores the archive over the new
-   install.
+   install. A step that setup went on without does not hold that back.
 
 It keeps `.env`, the backups, the keys in `/etc/selfhost-apps` beside the
 stack's environment, the firewall, the service account with its images and

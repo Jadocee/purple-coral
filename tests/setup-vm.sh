@@ -11,10 +11,11 @@
 # run from the Pi leaves it to read. Then, on each: a stack step that gets all
 # up but one service, or cannot get an image, costs no later step, one that
 # puts nothing in place stops the run, and an app whose first account cannot
-# be made is alone left out. Each case states what it expects, and the run
-# exits 1 if any does not hold. Run it when a setup.sh's steps or its end,
-# tools/setup-vm.sh or tools/progress.sh change (the estate's AGENTS.md,
-# section 6).
+# be made is alone left out. Last, make reinstall's restore over a setup that
+# went on without a step, and none over one that stopped. Each case states what
+# it expects, and the run exits 1 if any does not hold. Run it when a
+# setup.sh's steps or its end, tools/setup-vm.sh, tools/reinstall.sh or
+# tools/progress.sh change (the estate's AGENTS.md, section 6).
 #
 #   tests/setup-vm.sh     needs Podman, or Docker, and no network
 set -uo pipefail
@@ -309,6 +310,40 @@ VM=renovate setup --from validate
 expect "renovate: no image pulled: 3, with the timers" bash -c \
   '[[ $1 == 3 && "$2" == "  pull        make pull" && "$3" == schedule ]]' _ "${rc}" "$(last)" "$(tail -n 1 "${RAN}")"
 VM=""
+
+section "make reinstall"
+# reinstall.sh itself, run by root as the checkout's owner. What its phases
+# would stop and remove is not here, so the engine and systemd say nothing.
+mend
+cp /tree/tools/reinstall.sh "${E}/tools/"
+printf '#!/bin/sh\n' | tee /usr/local/bin/podman >/usr/local/bin/systemctl
+chmod 0755 /usr/local/bin/podman /usr/local/bin/systemctl
+ln -sf /usr/local/bin/stand-in "${M}/scripts/setup.sh"
+chown -R root "${M}"
+archive=/tmp/media-1.tar.gz
+: >"${archive}"
+unfinished=/var/lib/selfhost-reinstall/media-unfinished
+reinstall() {
+  rm -f "${RAN}"
+  out="$("${E}/tools/reinstall.sh" "${M}" reinstall --from "${archive}" --yes "$@" 2>&1)"
+  rc=$?
+}
+fails setup 3
+reinstall --restore
+expect "setup went on without a step: the archive is restored over it all the same" test "$(tail -n 1 "${RAN}")" = "restore ${archive}"
+expect "... the run exits 3, with no reinstall left unfinished" test "${rc}" = 3 -a ! -e "${unfinished}"
+expect "... and its last line sends the reader to what setup named" test "$(last)" = \
+  "Setup went on without the steps it named at its end, each there with what tries it again."
+reinstall
+expect "... with no restore asked for: 3, and none made" bash -c '[[ $1 == 3 && "$2" == setup ]]' _ "${rc}" "$(tail -n 1 "${RAN}")"
+fails setup 1
+reinstall --restore
+expect "setup stopped: 1, with nothing restored over it" bash -c '[[ $1 == 1 && "$2" == setup ]]' _ "${rc}" "$(tail -n 1 "${RAN}")"
+expect "... and what goes on from there said last" test "$(last)" = "  make reinstall FROM=${archive} RESTORE=1"
+mend
+reinstall --restore
+expect "that run again, setup passing: 0, restored, with none left unfinished" bash -c \
+  '[[ $1 == 0 && "$2" == "restore $3" && ! -e "$4" ]]' _ "${rc}" "$(tail -n 1 "${RAN}")" "${archive}" "${unfinished}"
 
 printf '\n%d passed, %d failed\n' "${passed}" "${failed}"
 (( failed == 0 ))
