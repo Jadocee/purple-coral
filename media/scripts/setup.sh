@@ -56,13 +56,14 @@ declare -A WHAT=(
 )
 RELOAD_STEPS=(packages env vpn validate storage gpu host firewall seed stack jellyfin firstrun downloads seeding aurral audiobooks sso plugins dashboard transcode ollama schedule)
 # The stack serves without each of these, and most rest on something outside
-# the VM: Authentik, GitHub, an indexer, a registry. jellyfin is not one: it
-# completes the wizard that would hand Jellyfin to whoever opened it first,
-# and makes the key most of these read.
-LATE=(firstrun downloads seeding aurral audiobooks sso plugins dashboard transcode ollama backup)
+# the VM: Authentik, GitHub, an indexer, a registry. jellyfin is one as well: a
+# run that stopped there would leave its wizard as open, and cost the timers
+# too. Most of the others read the key it makes, so its line takes each again.
+LATE=(jellyfin firstrun downloads seeding aurral audiobooks sso plugins dashboard transcode ollama backup)
+AGAIN[jellyfin]="./scripts/setup.sh --from jellyfin   # most steps after it read the key it makes"
 # While firstrun's keys are missing, downloads and dashboard pass without what
 # reads them.
-AGAIN[firstrun]="make firstrun, then make downloads and make dashboard, which read the keys it makes"
+AGAIN[firstrun]="make firstrun downloads dashboard   # the last two read the keys it makes"
 
 as_root() { sudo "$@"; }
 

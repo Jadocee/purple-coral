@@ -6,7 +6,7 @@
 #   STEPS          every step's name, in order
 #   WHAT           an associative array: what each does, in a line
 #   RELOAD_STEPS   those a changed .env or checkout needs again, in order
-#   LATE           those that no later step rests on
+#   LATE           those the timers and the first archive do not rest on
 #   AGAIN          an associative array: what tries a late step again, where
 #                  that is not make and its name
 # and its last line is setup_run "$@".
@@ -14,10 +14,10 @@
 # A step that fails stops the run, with two exceptions. A late one is named and
 # passed over, as is stack where it exits 3, with all up but what it has named.
 # So a fault in one app, or in a site that does not answer, never costs the VM
-# its timers or its first archive. The run exits 0 with every step done, 1
-# where a step stopped it, 2 for an option or a step it does not know, and 3
-# where it went on past any, which its last lines name with what tries each
-# again.
+# its timers, nor its first archive but where a database that archive holds is
+# down. The run exits 0 with every step done, 1 where a step stopped it, 2 for
+# an option or a step it does not know, and 3 where it went on past any, which
+# its last lines name with what tries each again.
 
 # shellcheck source=progress.sh
 source "$(dirname "${BASH_SOURCE[0]}")/progress.sh"

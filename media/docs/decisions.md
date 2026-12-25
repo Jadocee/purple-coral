@@ -1221,7 +1221,7 @@ again: a newly enabled SABnzbd starts on 8080.
 
 ### Setup goes on past a step the stack serves without (2026-12-25)
 
-From `firstrun` to `ollama`, `setup.sh` names a step that fails and goes on to
+From `jellyfin` to `ollama`, `setup.sh` names a step that fails and goes on to
 the timers and the first archive (docs/decisions.md at the root, One service
 that cannot start costs itself alone). A reload does the same, but takes no
 archive.
@@ -1234,9 +1234,11 @@ lacked every feature after it as well. The archive ends the setup because
 that night's. The Pi's `make proxmox-vm` takes 3 as an installed VM and repeats
 what is left at its own end.
 
-**What a naive change would break.** Going on past `jellyfin`, which completes
-the wizard that would hand Jellyfin to whoever opened it first and makes the
-key most of these steps read.
+**What a naive change would break.** Stopping at `jellyfin`, for the wizard it
+completes, which would hand Jellyfin to whoever opened it first, and for the key
+most of these steps read. A run that stops there leaves the wizard as open, and
+the VM without its timers. Its line at the run's end takes each step after it
+again.
 
 ## Storage and backups
 

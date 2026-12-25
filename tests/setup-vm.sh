@@ -53,7 +53,7 @@ lacks() { ! grep -qF -- "$2" <<<"$1"; }
 
 # The media VM's late steps, each with the script it runs, in the order they
 # come.
-LATE=(firstrun:firstrun downloads:downloads seeding:qbittorrent-seeding aurral:aurral audiobooks:audiobookshelf
+LATE=(jellyfin:jellyfin-setup firstrun:firstrun downloads:downloads seeding:qbittorrent-seeding aurral:aurral audiobooks:audiobookshelf
       sso:jellyfin-sso plugins:jellyfin-plugins dashboard:homarr transcode:jellyfin-transcode ollama:ollama backup:backup)
 
 useradd -m -s /bin/bash op
@@ -141,7 +141,7 @@ expect "the run stops there with 1, whatever the step's own status" test "${rc}"
 expect "... nothing after it run" test "$(tail -n 1 "${RAN}")" = "stack ${M} up"
 expect "... and what goes on from there said" test "$(last)" = "Step 'stack' failed. Fix it, then: ./scripts/setup.sh --from stack"
 mend
-fails jellyfin-setup 3
+fails seed 3
 setup --from vpn
 expect "a step before the late ones that exits 3 stops the run with 1" test "${rc}" = 1
 expect "... no late step run after it" bash -c '! grep -qx firstrun "$1"' _ "${RAN}"
@@ -157,7 +157,7 @@ for pair in "${LATE[@]}"; do
   expect "... every step after it run, the timers and the archive among them" test "$(order)" = "${whole}"
   expect "... said as it happened" has "${out}" "Step '${step}' failed, as it says above, and the run goes on without it."
   expect "... the last bar short of full" bash -c '[[ "$1" == *"done, but for 1 of its steps" && "$1" != *"100%"* ]]' _ "$(bar)"
-  expect "... and the last line it alone, with what tries it again" bash -c '[[ "$1" == "  $2 "*" make $2"* && "$3" == *"What tries it again:" ]]' _ \
+  expect "... and the last line it alone, with what tries it again" bash -c '[[ "$1" == "  $2 "*" "@("make $2"|"./scripts/setup.sh --from $2")* && "$3" == *"What tries it again:" ]]' _ \
     "$(last)" "${step}" "$(tail -n 2 <<<"${out}" | head -n 1)"
 done
 mend
@@ -167,9 +167,9 @@ expect "downloads, only something outside not answering: the same, by 3" bash -c
 mend
 for pair in "${LATE[@]}"; do fails "${pair#*:}" 1; done
 setup --from vpn
-expect "all eleven at once: 3, with every step run, the timers' among them" bash -c '[[ $1 == 3 && "$2" == "$3" ]]' _ "${rc}" "$(order)" "${whole}"
-expect "... each named at the end, in the order to try them" test "$(tail -n 11 <<<"${out}" | awk '{print $1}' | paste -sd ' ')" = \
-  "firstrun downloads seeding aurral audiobooks sso plugins dashboard transcode ollama backup"
+expect "all twelve at once: 3, with every step run, the timers' among them" bash -c '[[ $1 == 3 && "$2" == "$3" ]]' _ "${rc}" "$(order)" "${whole}"
+expect "... each named at the end, in the order to try them" test "$(tail -n 12 <<<"${out}" | awk '{print $1}' | paste -sd ' ')" = \
+  "jellyfin firstrun downloads seeding aurral audiobooks sso plugins dashboard transcode ollama backup"
 mend
 
 section "a stop after a late step failed"
@@ -216,7 +216,7 @@ fails firstrun 1
 setup --from vpn
 expect "the run exits 3" test "${rc}" = 3
 expect "... and leaves the Pi what to try again" test "$(cat "${M}/.setup-left" 2>/dev/null)" = \
-"  firstrun    make firstrun, then make downloads and make dashboard, which read the keys it makes
+"  firstrun    make firstrun downloads dashboard   # the last two read the keys it makes
   sso         make sso"
 mend
 setup --from vpn

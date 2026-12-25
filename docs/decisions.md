@@ -708,7 +708,7 @@ says which it left and exits 3.
 
 `tools/setup-vm.sh` drives each VM's `scripts/setup.sh`. A `stack` step that
 exits 3 does not stop the run. Nor does a step in the directory's `LATE`, one
-that no later step rests on: the media VM's from `firstrun` to `ollama`, the
+the timers do not rest on: the media VM's from `jellyfin` to `ollama`, the
 personal VM's `household`, Renovate's `pull` and each VM's first archive. The
 run names each as it fails, takes the rest, exits 3 and ends with a line for
 each, saying what tries it again. Any other step that fails stops it, and it
@@ -747,8 +747,9 @@ alert on each run until it was.
 - Start an app whose first account could not be made. It would give the account
   to its first visitor, and at the next boot too, so `up` takes away the unit of
   one that does not run.
-- Put in `LATE` a step that claims an account a stranger could take first, or
-  one that a later step reads a key from.
+- Keep a step out of `LATE` for the account it claims or the key it makes. A run
+  that stops there leaves the account as open, and costs the timers too. `AGAIN`
+  names what to run again for each step that reads the key.
 - Call a step as a condition, in an `if` or before `||`. `set -e` is then off
   for the whole of it, so a command that fails part way through passes
   unnoticed. A late step runs in a shell of its own instead.
