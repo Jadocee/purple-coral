@@ -1910,7 +1910,9 @@ there.
 ### The LAN VMs made and installed from the Pi (2026-12-25)
 
 `tests/vm-install.sh` ran `make proxmox-vm` and the gateway setup's `vms` step
-as an account of the Pi's in a Debian 13 container: 103 of 103. On 2026-12-24,
+as an account of the Pi's in a Debian 13 container: 107 of 107. Earlier that
+day, before installs that did not finish were offered again, the dashboard's
+summary and the order of the driver's lines, 103 of 103. On 2026-12-24,
 without the sentence naming the operator's values, 102 of 102. Earlier that
 day, before the checkouts' fast-forward, the restart that did not come back and
 the missing token, 92 of 92, before and after setup gained its `accounts` step.
@@ -1939,10 +1941,12 @@ personal VM.
 - sudo was answered on the run's own prompt,
   `[estate-<16 hex digits>] password: `, and Mullvad's number without its
   spaces, shown nowhere. `keep` and the question after it were answered once a
-  fresh login passed. The firewall, printed on the Pi, was kept after a fresh
-  login through it. Then `make smoke` and `make transcode` as root, Start at
-  boot, the router's reservation with the VM's MAC, the passwords again and
-  the Pi's `make smoke`.
+  fresh login passed, the driver's line on the line after each answer. The
+  firewall, printed on the Pi, was kept after a fresh login through it. Then
+  `make smoke` and `make transcode` as root, Start at boot, the router's
+  reservation with the VM's MAC, the passwords again and the Pi's
+  `make smoke`, with no summary of the pins run first, as no Renovate VM was
+  installed.
 - The apps, Renovate and personal VMs in one run: each build took its own
   options, `--convert --omada` for the apps VM. The apps VM's `.env` took
   SearXNG's contact and the Omada devices, which a sentence after the Pi's
@@ -1963,13 +1967,16 @@ personal VM.
   Pi's revision, saying so. A rule admitting every source, appended to the
   Renovate VM's own `proxmox-firewall.sh`, stayed in its checkout and never
   reached the host, as the Pi printed the file from its own checkout. The apps
-  VM's file was unchanged, its devices offered as the default.
+  VM's file was unchanged, its devices offered as the default. Just before the
+  Pi's `make smoke`, the dashboard's summary of the pins was restarted as
+  root, the Renovate VM being installed.
 - The apps VM's build left unfinished: named and declined, it was left as it
   was and nothing was done. Offered with no VM named, it was removed by
   `proxmox-vm.sh --remove`, then storage `hdd` was made, with no restart, on
   the one free disk the media VM's library did not hold. Then the VM was
-  made, in that order. The plan said both, and the VMs made whole were left
-  to their own runs.
+  made, in that order. The plan said both. The VMs installed were left to
+  their own runs, and the personal VM, whose firewall a fresh login had
+  refused, was offered again.
 - The apps VM afresh on a host whose `vmbr0` was not VLAN-aware, the one free
   disk holding ext4: Enter at the wipe asked again, and `wipe` took it. The
   plan named the wipe, the bridge and the pool. The build was removed, the
@@ -1999,7 +2006,9 @@ personal VM.
 - The `vms` step: a dry run said what it would offer, off a terminal and with
   no host it left the VMs, and a host taking no key of the account's was left
   alone. With one that did, it ran the installer, and the real survey found
-  each VM made, so nothing was chosen.
+  each VM made. A VM whose smoke timer was not yet enabled, as an install that
+  did not finish leaves it, was offered again and its steps taken again once
+  taken up. One whose guest agent was silent was named and left alone.
 - The first runs found five faults, each fixed. `tee /dev/stderr` could not open
   another account's terminal. The apps VM's printer reads its ports through the
   whole model, which needs secrets only the VM holds, so the Pi gives those
@@ -2030,6 +2039,11 @@ personal VM.
   after the Pi's. In a Debian 13 container with systemd, the script's own
   install of netavark printed neither line and kept the rest. An install of a
   missing package there still exited 1 with apt's error.
+- The operator's `make setup` on 2026-12-25: its `vms` step passed over the
+  media, apps and personal VMs as made, though each install had stopped at
+  preflight. The Pi's smoke read the Renovate VM's tiles from the summary the
+  reload had run, before the VM held the Pi's key. The driver's line came
+  before the answer the VM echoed. Each is fixed as above.
 - Not run: a VM installed whole on the host (docs/gaps.md, item 56), or
   Mullvad's own account.
 
