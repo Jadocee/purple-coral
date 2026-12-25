@@ -5,13 +5,14 @@
 # the host its magic packet only while the host does not answer. It writes at
 # most once in 10 seconds, so a client retrying a guest that is down starts
 # scripts/wake.sh no more often, and the page's own retries, 20 seconds apart,
-# each still send a packet. Traefik keeps the original status and passes these
-# headers on (customerrors at v3.8.3).
+# each still send a packet. A time ahead of the clock, which a Pi leaves that
+# started before NTP set it back, holds nothing up. Traefik keeps the original
+# status and passes these headers on (customerrors at v3.8.3).
 now="$(date +%s)"
 was=""
 read -r was 2>/dev/null </run/wake/request
 case "${was}" in '' | *[!0-9]*) was=0 ;; esac
-[ $((now - was)) -lt 10 ] || echo "${now}" >/run/wake/request 2>/dev/null
+case "$((now - was))" in [0-9]) ;; *) echo "${now}" >/run/wake/request 2>/dev/null ;; esac
 printf 'Content-Type: text/html; charset=utf-8\r\n'
 printf 'Cache-Control: no-store\r\n'
 printf 'Retry-After: 20\r\n'
