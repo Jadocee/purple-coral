@@ -427,8 +427,15 @@ stack_up() {
   if (( $# )); then stack_units start "$@"; else pm_ctl start "${STACK_PROJECT}.target"; fi
 }
 
+# Every service of the stack, or those named, stopped, and waited for until each
+# has. A stop of the target alone returns while they are still stopping, and
+# fails where none is installed, as after a purge.
 stack_down() {
-  if (( $# )); then stack_units stop "$@"; else pm_ctl stop "${STACK_PROJECT}.target"; fi
+  local c units=()
+  (( $# == 0 )) || { stack_units stop "$@"; return; }
+  while IFS= read -r c; do units+=("${c}.service"); done < <(stack_services)
+  [[ ! -e "$(stack_target_dir)/${STACK_PROJECT}.target" ]] || units+=("${STACK_PROJECT}.target")
+  (( ${#units[@]} == 0 )) || pm_ctl stop "${units[@]}"
 }
 
 stack_restart() {

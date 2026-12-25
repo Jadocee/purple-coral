@@ -13,17 +13,18 @@
 # waited for until it is up. First, by themselves, what tools/stack-why.py
 # hides, what it leaves as it is and what it takes from AppArmor's records.
 # Then tools/images.sh past a download that fails once, one that fails each
-# time and a registry that says nothing. Last, a second up waits for the first, one cut short leaves no secret
-# behind, and what it had not restarted yet the next one does. An up of one
-# service leaves another's change alone. A registry that refuses for its
-# limit, or answers nothing, is asked for no other image, and none is asked
-# twice for the same one. The files of an image that a rootless service runs
-# under a user of its own are copied for it once, before its unit starts, and
-# by the unit's start where that fails. Each case states what it expects, and
-# the run exits 1 if any does not hold. Run it when tools/stack.sh's up, the
-# units' install or the wait in tools/podman.sh, health_cmd in
-# tools/quadlet.py, tools/stack-why.py or tools/images.sh changes (the
-# estate's AGENTS.md, section 1).
+# time and a registry that says nothing. A second up waits for the first, one
+# cut short leaves no secret behind, and what it had not restarted yet the
+# next one does. An up of one service leaves another's change alone. A
+# registry that refuses for its limit, or answers nothing, is asked for no
+# other image, and none is asked twice for the same one. The files of an image
+# that a rootless service runs under a user of its own are copied for it once,
+# before its unit starts, and by the unit's start where that fails. A down
+# returns once every container has stopped, and passes where none is
+# installed. Each case states what it expects, and the run exits 1 if any does
+# not hold. Run it when tools/stack.sh's up or down, the units' install or the
+# wait in tools/podman.sh, health_cmd in tools/quadlet.py, tools/stack-why.py
+# or tools/images.sh changes (the estate's AGENTS.md, section 1).
 #
 #   sudo tests/stack.sh   needs root's Podman and the image tests/sandbox.sh
 #                         build makes, and no network
@@ -692,6 +693,17 @@ cases() {
   expect "... and what its health check said" like '^  Its last failed health check exited 1:$' '^    no answer on 5432$'
 }
 
+# The whole stack stopped, one of whose services takes ten seconds to.
+stops() {
+  local p="$1" list="source ${PLANT}/$1/scripts/lib.sh; pm ps --format '{{.Names}}' --filter name=^$1-"
+  out="$(ROOT="${PLANT}/${p}" bash -c "${list}" | grep -cE -e '-(held|shares)$')"
+  expect "${p}: with the one that is slow to stop running" is "${out}" 2
+  out="$(timeout 300 "${PLANT}/tools/stack.sh" "${PLANT}/${p}" down 2>&1)"
+  expect "... down passes" is "$?" 0
+  out="$(ROOT="${PLANT}/${p}" bash -c "${list}")"
+  expect "... and has left none running by then" is "${out}" ""
+}
+
 section "2. under root's Podman"
 cases pl 'sudo journalctl -u NAME\.service'
 expect "... and what AppArmor refused it, another process's refusal left out" like \
@@ -748,8 +760,12 @@ expect "pl-held, changed while one that stops with it runs: up passes" is "$?" 0
 after="$(podman container inspect -f '{{.Id}}' pl-held 2>/dev/null)" || after=""
 expect "... only once its new container is healthy" [ -n "${after}" -a "${after}" != "${before}" ]
 
+stops pl
+
 section "3. rootless, as a service account"
 cases rl 'sudo journalctl _SYSTEMD_USER_UNIT=NAME\.service \+ USER_UNIT=NAME\.service'
+timeout 1500 "${PLANT}/tools/stack.sh" "${PLANT}/rl" up shares >/dev/null 2>&1
+stops rl
 
 section "4. an image that is not here"
 for p in ph rh; do
@@ -876,6 +892,8 @@ expect "... which the next up takes" like '^Restarting what changed: pt-web$'
 expect "... with nothing else left behind" is "${rc} $(cat "${PLANT}/pt-rest.turns")" "0 pt-app: sixth pt-base: sixth pt-web: sixth"
 told pe
 expect "a stack of which nothing could be put in place fails with 1" is "${rc}" 1
+out="$(timeout 300 "${PLANT}/tools/stack.sh" "${PLANT}/pe" down 2>&1)"
+expect "... and down finds nothing to stop there" is "$?|${out}" "0|"
 
 section "8. an image's files, copied for the user a rootless service runs as"
 copying() { grep -c "copying its image's files" "${PLANT}/rk-$1.log"; }
