@@ -66,6 +66,9 @@ mode="${2:-apply}"
 [[ "${mode}" == apply || "${mode}" == --check || "${mode}" == --keys ]] ||
   { echo "usage: tools/host-baseline.sh <dir> [--check | --keys]" >&2; exit 2; }
 [[ "${mode}" == --keys || $EUID -eq 0 ]] || { echo "Run as root: sshd -T and apt need it." >&2; exit 1; }
+# What applies this again. The standby has no reload: its setup does.
+again="make setup"
+! grep -q '^reload:' "${dir}/Makefile" 2>/dev/null || again="make reload"
 
 # The value .env gives a key, the last line's, as each host's load_env reads it.
 env_value() { sed -n "s/^$1=//p" "${dir}/.env" 2>/dev/null | tail -n1; }
@@ -482,7 +485,7 @@ if [[ "${mode}" == --check ]]; then
     if [[ "$(systemctl is-enabled ssh.service 2>/dev/null)" == masked ]]; then
       note "ssh.service is masked, so SSH is off here by choice"
     elif ! ssh_on; then
-      bad "SSH is not running, so this host takes no login over the network: make reload starts it, and systemctl status ssh says why it stopped"
+      bad "SSH is not running, so this host takes no login over the network: ${again} starts it, and systemctl status ssh says why it stopped"
     fi
     # The first three, which make SSH keys alone, then the rest of the
     # policy, each setting as sshd -T reads it against what the drop-in sets.
@@ -500,7 +503,7 @@ if [[ "${mode}" == --check ]]; then
     if (( keys_alone )); then
       ok "SSH takes keys alone: no passwords, no keyboard-interactive logins and no root (sshd -T)"
       [[ -n "${account}" ]] ||
-        bad "nobody can log in over SSH: no account that can sudo holds a key the policy takes. Put yours (ML-DSA-44, Ed25519, ECDSA or RSA of ${RSA_MIN} bits or more) in ADMIN_SSH_KEYS in .env, then run make reload"
+        bad "nobody can log in over SSH: no account that can sudo holds a key the policy takes. Put yours (ML-DSA-44, Ed25519, ECDSA or RSA of ${RSA_MIN} bits or more) in ADMIN_SSH_KEYS in .env, then run ${again}"
     fi
     if [[ -z "${differ}" ]]; then
       keys="Ed25519"
@@ -508,7 +511,7 @@ if [[ "${mode}" == --check ]]; then
       rsa_offered && keys+=" and RSA of $(rsa_host_bits) bits"
       ok "SSH holds the estate's policy: post-quantum key exchange alone, AES-GCM, no compression, host keys ${keys}, logins for the groups sudo and ${SSH_GROUP}, local forwarding alone, three tries and each login's key logged (sshd -T)"
       pq_host_key ||
-        bad "OpenSSH here, $("${SSHD}" -V 2>&1 | sed -n '1s/,.*//p'), has no post-quantum host key, which 10.6 from Debian's backports brings: make packages installs it, then make reload"
+        bad "OpenSSH here, $("${SSHD}" -V 2>&1 | sed -n '1s/,.*//p'), has no post-quantum host key, which 10.6 from Debian's backports brings: make packages installs it, then ${again}"
     else
       # Five settings by name, as sshd -T has them, and the rest counted.
       found=""
@@ -524,13 +527,13 @@ if [[ "${mode}" == --check ]]; then
       (( count > 5 )) && found+=" and $((count - 5)) other settings"
       found="SSH takes ${found}, not the estate's policy"
       if [[ -z "${account}" ]] && (( ! keys_alone )); then
-        bad "${found}: no account that can sudo holds a key it takes, so the host step leaves passwords on. Put yours (ML-DSA-44, Ed25519, ECDSA or RSA of ${RSA_MIN} bits or more) in ADMIN_SSH_KEYS in .env, then run make reload"
+        bad "${found}: no account that can sudo holds a key it takes, so the host step leaves passwords on. Put yours (ML-DSA-44, Ed25519, ECDSA or RSA of ${RSA_MIN} bits or more) in ADMIN_SSH_KEYS in .env, then run ${again}"
       elif cmp -s <(policy) "${DROPIN}"; then
         bad "${found}: another line under /etc/ssh decides it, which grep -rniE '$(paste -sd'|' <<<"${differ}")' /etc/ssh finds"
       elif [[ -z "${account}" ]]; then
         bad "${found}: no account that can sudo holds a key it takes, so the host step has not written it"
       else
-        bad "${found}, which the host step has not written since it changed: make reload writes it"
+        bad "${found}, which the host step has not written since it changed: ${again} writes it"
       fi
     fi
     if [[ -n "${account}" ]] && grep -q '^allowgroups ' <<<"${effective}" && ! admitted "${account}"; then
@@ -595,7 +598,7 @@ if [[ "${mode}" == --check ]]; then
     differ="$(kernel_differs)"
     kept=""
     if ! cmp -s "${TOOLS}/kernel-hardening.conf" "${KERNEL_CONF}"; then
-      bad "${KERNEL_CONF} is not tools/kernel-hardening.conf, so a boot does not apply the estate's kernel settings: make reload writes it"
+      bad "${KERNEL_CONF} is not tools/kernel-hardening.conf, so a boot does not apply the estate's kernel settings: ${again} writes it"
     else
       undone="$(kernel_undone)"
       if [[ -z "${undone}" ]]; then
@@ -607,7 +610,7 @@ if [[ "${mode}" == --check ]]; then
     if [[ -z "${differ}" ]]; then
       ok "the kernel holds ${count}${kept}: its addresses and log hidden, errors alone on the console, ptrace, BPF, perf, kexec and userfaultfd held to root, no keystroke pushed into a terminal, shared directories protected and no ICMP redirect taken or sent (tools/kernel-hardening.conf)"
     else
-      bad "the kernel differs from the estate's settings: $(first_three "${differ}"). make reload applies them, and sudo ${SYSCTL_APPLY} ${KERNEL_CONF} says what refuses one"
+      bad "the kernel differs from the estate's settings: $(first_three "${differ}"). ${again} applies them, and sudo ${SYSCTL_APPLY} ${KERNEL_CONF} says what refuses one"
     fi
     while read -r _ key; do
       note "this kernel has no ${key}, so it goes without that setting of tools/kernel-hardening.conf"
@@ -619,14 +622,14 @@ if [[ "${mode}" == --check ]]; then
   elif journal_kept; then
     ok "the journal is kept on the disk, so journalctl -b -1 reads the boot before, after a crash too"
   else
-    bad "the journal is in memory alone, so a crash or a reboot loses it: make reload keeps it on the disk. If it does not, systemd-analyze cat-config systemd/journald.conf, findmnt -T /var/log/journal and systemctl status systemd-journald say why"
+    bad "the journal is in memory alone, so a crash or a reboot loses it: ${again} keeps it on the disk. If it does not, systemd-analyze cat-config systemd/journald.conf, findmnt -T /var/log/journal and systemctl status systemd-journald say why"
   fi
 
   "${TOOLS}/sudo-rs.sh" --check
   if su_held; then
     ok "su runs for the group sudo alone, and dpkg keeps it so through util-linux's upgrades (dpkg-statoverride)"
   else
-    bad "su is $(stat -c '%U %G %a' "${SU}" 2>/dev/null), not root sudo 4750 under a dpkg-statoverride, so an account outside sudo, a service's among them, can try another's password through it: make reload holds it to the group sudo"
+    bad "su is $(stat -c '%U %G %a' "${SU}" 2>/dev/null), not root sudo 4750 under a dpkg-statoverride, so an account outside sudo, a service's among them, can try another's password through it: ${again} holds it to the group sudo"
   fi
   exit 0
 fi
@@ -858,7 +861,7 @@ if [[ -z "${account}" ]] && (( was_on )); then
   echo "WARNING: no account that can sudo has an SSH key the policy takes, in a" >&2
   echo "         ~/.ssh/authorized_keys that only it can write. Put your public key in" >&2
   echo "         ADMIN_SSH_KEYS in .env, an ML-DSA-44, Ed25519, ECDSA or RSA key of ${RSA_MIN} bits or more," >&2
-  echo "         or ssh-copy-id it, then make reload. make smoke fails until then." >&2
+  echo "         or ssh-copy-id it, then ${again}. make smoke fails until then." >&2
   if [[ -e "${DROPIN}" ]]; then
     echo "         SSH's policy stays as it was rather than lock you out, as the new one refuses" >&2
     echo "         an RSA key under ${RSA_MIN} bits and any key in authorized_keys2." >&2
@@ -939,7 +942,7 @@ elif (( changed )); then
       echo "Put the earlier SSH policy back. The new one refuses a login for its key exchange," >&2
       echo "which needs OpenSSH 9.0 or later or PuTTY 0.78 or later, its key, which must be Ed25519," >&2
       echo "ECDSA or RSA of ${RSA_MIN} bits or more, or its account, which must be in sudo or ${SSH_GROUP}." >&2
-      echo "The server's log says which: journalctl -u ssh -n 30. Then make reload again." >&2
+      echo "The server's log says which: journalctl -u ssh -n 30. Then ${again} again." >&2
       exit 1
     fi
   fi
@@ -948,7 +951,7 @@ rm -f "${old}"
 
 if [[ -z "${account}" ]]; then
   echo "SSH takes keys alone, and no account that can sudo holds one yet: put yours in"
-  echo "ADMIN_SSH_KEYS in .env, then make reload. make smoke fails until then."
+  echo "ADMIN_SSH_KEYS in .env, then ${again}. make smoke fails until then."
 elif (( changed )); then
   echo "SSH: the estate's policy now. Keys alone, post-quantum key exchange alone, logins for the"
   echo "groups sudo and ${SSH_GROUP}, no root (${account} holds a key)."
