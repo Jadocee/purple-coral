@@ -626,13 +626,25 @@ def tmpfs_option(entry, user, where):
     return "%s:%s" % (path, ",".join(kept))
 
 
-def health_cmd(test):
+# Podman 5.4.2 ends no check that hangs. It holds a check to its HealthTimeout
+# once the command has ended, and starts no other until then, so a container
+# whose server takes a connection and never answers keeps the health it had
+# for as long as the client waits: curl for good, GNU's wget 15 minutes a try,
+# 20 tries. So the two clients the stacks' checks use are given the check's
+# timeout themselves, ahead of the options the stack gives them, whose last
+# word counts. tools/estate.py check refuses any other that nothing ends.
+HEALTH_CLIENTS = {"curl": "--max-time %d", "wget": "-t 1 -T %d"}
+
+
+def health_cmd(test, timeout="30s"):
     if not test or test[0] == "NONE":
         return "none"
+    limit = {client: options % max(1, seconds(timeout)) for client, options in HEALTH_CLIENTS.items()}
     if test[0] == "CMD":
-        return json.dumps(test[1:])
+        return json.dumps([test[1], *limit.get(test[1], "").split(), *test[2:]])
     if test[0] == "CMD-SHELL":
-        return json.dumps(["CMD-SHELL", " ".join(test[1:])])
+        return json.dumps(["CMD-SHELL", re.sub(r"(?<![\w./-])(%s)(?=\s)" % "|".join(limit), lambda m: "%s %s" % (m[1], limit[m[1]]),
+                                               " ".join(test[1:]))])
     return json.dumps(test)
 
 
@@ -770,7 +782,8 @@ def container_unit(name, svc, model, opts, healthy, oneshot):
         ctr.append("Label=%s" % word("%s=%s" % (k, v)))
     hc = svc.get("healthcheck")
     if hc and not hc.get("disable"):
-        ctr.append("HealthCmd=%s" % literal(health_cmd(hc.get("test"))))
+        cmd = literal(health_cmd(hc.get("test"), hc.get("timeout", "30s")))
+        ctr.append("HealthCmd=%s" % cmd)
         for key, unit_key in (("interval", "HealthInterval"), ("timeout", "HealthTimeout"), ("start_period", "HealthStartPeriod")):
             if hc.get(key):
                 ctr.append("%s=%s" % (unit_key, hc[key]))
@@ -781,7 +794,7 @@ def container_unit(name, svc, model, opts, healthy, oneshot):
         # at that pace until it first passes, which marks the container
         # healthy and hands over to the check above.
         if hc.get("start_interval"):
-            ctr.append("HealthStartupCmd=%s" % literal(health_cmd(hc.get("test"))))
+            ctr.append("HealthStartupCmd=%s" % cmd)
             ctr.append("HealthStartupInterval=%s" % hc["start_interval"])
             if hc.get("timeout"):
                 ctr.append("HealthStartupTimeout=%s" % hc["timeout"])

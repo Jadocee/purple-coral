@@ -29,8 +29,9 @@
                                       add up past half of its memory
     tools/estate.py health            fail a health check, on any host,
                                       without a start-up check of 1 to 10
-                                      seconds, or run more often than every
-                                      two minutes
+                                      seconds, run more often than every two
+                                      minutes, or with nothing to end it when
+                                      its server never answers
     tools/estate.py diagrams          fail a mermaid block outside the six
                                       directories that GitHub cannot render
     tools/estate.py digests           fail an image pulled, or an upstream
@@ -88,11 +89,13 @@ import base64
 import datetime
 import functools
 import hashlib
+import itertools
 import json
 import lzma
 import os
 import pathlib
 import re
+import shlex
 import subprocess
 import sys
 import urllib.error
@@ -860,6 +863,18 @@ POSTGRES_START = "config/static/postgres/start.sh"
 POSTGRES_ENTRY = ["/bin/sh", "/estate/start.sh"]
 POSTGRES_SHARES = 50
 HEALTH_EVERY = 120
+# What ends a health check whose server takes the connection and never answers,
+# as Podman 5.4.2 ends none. Each of these was run at such a server and ended,
+# curl and wget by the timeout tools/quadlet.py gives them.
+HEALTH_ENDS = {"curl", "wget", "test", "pg_isready", "drill", "traefik", "/app/extra/healthcheck", "/gluetun-entrypoint"}
+# timeout ends any other, but BusyBox's leaves its timer to the container's
+# PID 1, and a server that is PID 1 itself may collect no process: each check
+# then leaves one, until pids_limit. In these containers none was left.
+HEALTH_TIMED = {"valkey-cli", "ollama"}
+# A script ends where its request names a limit.
+HEALTH_LIMITS = {"node": "AbortSignal.timeout(", "python3": "timeout="}
+# Dozzle's sets none, and its image holds nothing else that could.
+HEALTH_ENDLESS = {"/dozzle"}
 
 
 def cmd_postgres():
@@ -925,7 +940,10 @@ def cmd_health():
     """Each run of a check is a process of Podman's and an exec into the
     container, so the regular check runs every two minutes, and a start-up
     check at most 10 seconds apart marks the container healthy as soon as it
-    is (docs/decisions.md, Every host's health checks run every two minutes)."""
+    is (docs/decisions.md, Every host's health checks run every two minutes).
+    One that hangs leaves the container's health as it was and no other
+    starts, so each needs something that ends it (docs/decisions.md, A
+    health check ends by itself)."""
     try:
         import yaml
     except ImportError:
@@ -945,17 +963,34 @@ def cmd_health():
                     continue
                 total += 1
                 every, start = duration(hc.get("interval") or "30s"), duration(hc.get("start_interval"))
+                command = " ".join(map(str, test[1:])) if isinstance(test, list) else str(test)
+                # Each command of a shell's line, as a later one can hang behind a first that ends.
+                parts = [command.split()]
+                if str(first).upper() != "CMD":
+                    lexer = shlex.shlex(command, posix=True, punctuation_chars="&|;")
+                    lexer.whitespace_split = True
+                    parts = [list(g) for sep, g in itertools.groupby(lexer, lambda w: set(w) <= set("&|;")) if not sep]
+                timed = [p[2] for p in parts if p[0] == "timeout" and len(p) > 2]
+                endless = [p[0] for p in parts if p[0] not in HEALTH_ENDS | HEALTH_ENDLESS | {"timeout", "grep", "exit"} and
+                           HEALTH_LIMITS.get(p[0], "\0") not in " ".join(p)]
                 why = None
                 if start is None or not 0 < start <= 10:
                     why = "has no start_interval from 1s to 10s, so it reads starting for a whole interval after each start"
                 elif every is None or every < HEALTH_EVERY:
                     why = "runs every %s, more often than every %d seconds" % (hc.get("interval") or "30s", HEALTH_EVERY)
+                elif endless:
+                    why = ("runs %s with nothing to end it if its server never answers, and Podman ends no check. Give its "
+                           "request a limit, or ask over HTTP with curl or wget" % endless[0])
+                elif set(timed) - HEALTH_TIMED:
+                    why = ("runs %s through timeout, whose timer a container's PID 1 may never collect: count its processes "
+                           "in state Z after ten checks, then add it to HEALTH_TIMED" % sorted(set(timed) - HEALTH_TIMED)[0])
                 if why:
                     found += 1
                     at = re.search(r"^  %s:" % re.escape(name), text, re.M)
                     report("error", rel, text.count("\n", 0, at.start()) + 1 if at else 1, "%s's health check %s" % (name, why))
     if not found:
-        print("OK    %d health checks start within 10 seconds, then run every %d seconds or less often" % (total, HEALTH_EVERY))
+        print("OK    %d health checks start within 10 seconds, then run every %d seconds or less often, and each ends by "
+              "itself but Dozzle's" % (total, HEALTH_EVERY))
 
 
 def cmd_sync_local_tags():

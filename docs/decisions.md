@@ -1352,6 +1352,63 @@ The media, apps and personal VMs' fail one that reads starting at all.
 - Drop `start_interval`. The service then reads starting for two minutes after
   each start, and what waits on it waits too.
 
+### A health check ends by itself (2026-12-25)
+
+Every health check has something of its own that ends it when its server takes
+the connection and never answers. `tools/quadlet.py` gives curl and wget the
+check's own `timeout:` as it writes the units, `--max-time` to the one and
+`-t 1 -T` to the other, ahead of the options the stack gives, whose last word
+counts. Any other program has its limit in the stack: `timeout 8` ahead of
+`valkey-cli` and `ollama`, and `AbortSignal.timeout(8000)` in node's `fetch`.
+CrowdSec's asks its LAPI's `/health` through wget. `tools/estate.py check` fails
+a check with a program not known to end, a script whose request names no limit
+and `timeout` ahead of a program not tried with it.
+
+Dozzle's alone has none. Its `healthcheck` command waits for its answer for
+good, and its image holds nothing else that could end it.
+
+**Why.**
+
+- Podman 5.4.2, Debian 13's, ends no check that hangs. It runs the command,
+  and only once that has ended does it fail a check that took longer than its
+  `timeout:` (`runHealthCheck`, `libpod/healthcheck.go`). The next is due an
+  interval after that, so a check that hangs is the last its container has.
+  Podman ends one itself from 5.6.0 (its release notes, 26086).
+- It hid the fault it was there to show. A container whose server went mute
+  still read healthy 16 minutes later, and that is all `make smoke` asks. One
+  whose server was mute from its start still read starting a minute after the
+  server answered again, and a stack step waits on that. Each check that hung
+  held some 50 MB as well, most of it Podman's own process, a tenth of what the
+  standby has.
+- Each could hang. curl waits for good, and GNU's wget 15 minutes a try for 20
+  tries. Of the clients the stacks run, against a server that never answered
+  (gateway/docs/records.md, Health checks at a server that never answers),
+  `valkey-cli`, `cscli`, `ollama` and Dozzle's were still waiting when the run
+  ended, and node gave up after five minutes. Traefik's, gluetun's, Uptime
+  Kuma's, `pg_isready` and `drill` ended by themselves within 30 seconds.
+
+**Weighed and set aside:**
+
+- A limit for Profilarr's check alone, the one seen to hang. The other checks
+  through curl and wget hung alike, and the renderer's rule holds for one added
+  later too.
+- `timeout` ahead of every command, by the renderer. An image without one, as
+  Dozzle's, would then fail every check.
+- `timeout` ahead of `cscli` for CrowdSec. BusyBox's hands its timer process to
+  the container's PID 1, which there is CrowdSec, and CrowdSec collects none.
+  Ten checks left ten processes, 720 a day, so its `pids_limit` of 2048 would be
+  spent in three days. Every exec into it then fails, and it was seen to abort
+  as it could start no thread (gateway/docs/records.md, Health checks at a
+  server that never answers).
+
+**Do not:**
+
+- Take `-t 1` from wget. GNU's tries 20 times, so `-T` alone let one run on
+  for minutes.
+- Add a program to `HEALTH_ENDS` in `tools/estate.py` before it has been run at
+  a server that takes the connection and says nothing, or to `HEALTH_TIMED`
+  before its container has been read for processes left in state Z.
+
 ### Health checks write nothing to the journal (2026-12-12)
 
 The estate's Podman settings set `healthcheck_events = false` under `[engine]`

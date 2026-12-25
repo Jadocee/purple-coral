@@ -897,6 +897,53 @@ then with `healthcheck_events = false` in a drop-in under `[engine]`.
   host step, which the sandbox skips on this machine's kernel, and any real
   host.
 
+### Health checks at a server that never answers (2026-12-25)
+
+A server that takes each connection and says nothing, as an app that has hung
+does, and the checks' own command lines against it.
+
+- Podman 5.4.2 in a box, with checks every 2 seconds and a timeout of 3, by
+  curl, GNU's wget and busybox's. Without a limit of its own each check hung
+  and its container read healthy, 0 failed in a row, for the 960 seconds
+  watched, though busybox's gave up once, at its own 900. With the limit the
+  units now give, each read unhealthy within 20 seconds and its failures went
+  on being counted.
+- Each check that hung held a `podman healthcheck run` of 45 MB, a conmon of
+  2 MB and the client. Its container stopped as fast as one whose check ended.
+- Started while the server was mute, and the server then let answer: with the
+  limit the container read healthy 5 seconds later, and without it still
+  starting after 60, its first check waiting on the old connection.
+- `tests/stack.sh`, with a service whose check asks a socket that never answers:
+  44 of 44, up naming it unhealthy with curl's own message. With
+  `tools/quadlet.py` as it was, both of that service's cases failed, up naming
+  it as starting. There a third failed too, of a service this leaves as it was,
+  still stopping after 90 seconds on a machine under load.
+- The clients, each in its own image on the build machine. With the limit
+  `tools/quadlet.py` now gives, 2 seconds here, wget ended within 3.5 seconds
+  in 12 images, busybox's on musl and GNU's among them, and curl within 2.5 in
+  10. GNU wget's `-T` alone did not end it, as it tries 20 times, hence the
+  `-t 1`.
+- Clients that end by themselves: gluetun's in 4 seconds, `pg_isready` in 5,
+  Traefik's in 11, `drill` in 18 and Uptime Kuma's in 29.
+- Clients that do not: `valkey-cli ping`, 651 seconds and ended only with the
+  server, `cscli lapi status`, over 5 minutes, `ollama list` and Dozzle's, both
+  still running after 130 seconds. Node's `fetch` gave up at 307.
+  `valkey-cli` and `ollama` now run under `timeout` and each `fetch` under a
+  signal of its own. Dozzle's image holds nothing that could end its check.
+- `timeout` in CrowdSec's container, whose PID 1 is CrowdSec: ten checks left
+  ten processes named `timeout` in state Z. With `pids.max` lowered to 34, the
+  third check failed as it could start no thread, the ninth left no room for
+  another exec, and a burst of requests then ended CrowdSec with SIGABRT.
+  Through wget at `/health` ten checks left none. Ten checks beside Valkey's
+  `tini` and five beside Ollama, whose `timeout` is not BusyBox's, left none
+  either.
+- `tools/estate.py check` failed the ten lines of the stacks before the change
+  that could wait for ever, by name, and passed the tree.
+- Rendered from the fixtures before and after, 39 units differ, each in its
+  health command alone.
+- Not run: the clients of 14 images that were not at hand, among them janitorr,
+  Linkding and Ghostfolio, and any host.
+
 ### Health checks at two minutes (2026-12-09)
 
 The gateway's stack in an isolated sandbox box with 4 vCPUs on Podman 5.4.2,

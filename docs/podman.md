@@ -77,6 +77,11 @@ Debian 13's Podman under systemd.
   start costs itself alone).
 - **`../tools/stack.sh . up <service>` takes that service alone**, with those it
   waits for. Any other's change waits for the next `make up`.
+- **A health check that hangs would be the last.** Podman 5.4.2 reads a
+  check's `timeout:` once its command has ended, and starts no other until
+  then. So each ends by itself: the units give curl and wget the `timeout:`,
+  and any other program has a limit in the stack
+  ([decisions.md](decisions.md), A health check ends by itself).
 - **Dependencies.** A dependency the stacks mark `restart: true` restarts its
   dependents with it. Any other is wanted, not required, so one service's
   restart takes no other down. gluetun's members follow it, and

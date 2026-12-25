@@ -3,7 +3,8 @@
 # image, so under the hosts' systemd, Podman, crun and journal: as root, then
 # rootless as a service account. A command that exits at once, one crun
 # refuses to start, one that dies between two looks, one that never turns
-# healthy, with and without a service that waits for it, a one-shot that fails
+# healthy, with and without a service that waits for it, one whose server
+# takes its health check's connection and never answers, a one-shot that fails
 # when it runs again and one that logs its own secret are each named with the
 # lines that say why. One that stays up at its third start passes, and one
 # changed while it was still starting is restarted. One whose image is not
@@ -18,8 +19,9 @@
 # limit, or answers nothing, is asked for no other image, and none is asked
 # twice for the same one. Each case states what it expects, and the run exits
 # 1 if any does not hold. Run it when tools/stack.sh's up, the units' install
-# or the wait in tools/podman.sh, tools/stack-why.py or tools/images.sh
-# changes (the estate's AGENTS.md, section 1).
+# or the wait in tools/podman.sh, health_cmd in tools/quadlet.py,
+# tools/stack-why.py or tools/images.sh changes (the estate's AGENTS.md,
+# section 1).
 #
 #   sudo tests/stack.sh   needs root's Podman and the image tests/sandbox.sh
 #                         build makes, and no network
@@ -241,6 +243,10 @@ YAML
   service uses planted '"/bin/sleep", "3600"' 'depends_on: {renders: {condition: service_completed_successfully}}'
   # A unit's start waits for health only where another service does.
   service sick unwell '"/bin/sh", "/plant.sh", "never"'
+  # Podman ends no check that hangs, so the units give curl their timeout.
+  service mute unwell '"/bin/sh", "/plant.sh", "never"' 'healthcheck:' \
+    '  test: ["CMD", "curl", "-fsS", "--unix-socket", "/state/mute.sock", "http://mute/"]' \
+    '  interval: 1s' '  timeout: 3s' '  retries: 2' '  start_period: 1s'
   service never unwell '"/bin/sh", "/plant.sh", "never"'
   service waits planted '"/bin/sleep", "3600"' 'depends_on: {never: {condition: service_healthy}}'
   # Not healthy until it is defined anew.
@@ -264,11 +270,11 @@ mkdir -p /etc/systemd/system/pl-pulls.service.d
 printf '[Service]\nExecStartPre=/bin/sh -c "[ -e %s/pulled ] || { sleep 50; echo >%s/pulled; }"\n' "${PLANT}" "${PLANT}" \
   >/etc/systemd/system/pl-pulls.service.d/planted.conf
 
-# An image of a shell, sleep and cat, made from the box's own.
+# An image of a shell, sleep, cat and curl, made from the box's own.
 image="$(mktemp -d)"
 chmod 755 "${image}"
 mkdir "${image}/bin"
-for one in dash sleep cat; do
+for one in dash sleep cat curl; do
   cp "$(command -v "${one}")" "${image}/bin/"
   while read -r lib; do install -D "${lib}" "${image}${lib}"; done < <(ldd "$(command -v "${one}")" | grep -o '/[^ ]*')
 done
@@ -330,6 +336,11 @@ for p in pl rl rh; do
 done
 out=""
 
+# The server that never answers: systemd's socket takes each connection for a
+# sleep.
+systemd-run --quiet --unit=plant-mute --socket-property=ListenStream="${PLANT}/state/mute.sock" \
+  --socket-property=SocketMode=0666 sleep infinity 2>/dev/null
+
 # AppArmor's records, for the reader of pl-never's alone: four of its first
 # container's process, one of a process of that name no look saw and one of
 # another's.
@@ -360,13 +371,13 @@ up() {
   local p="${1%-*}" service="${1#*-}"
   case "$1" in
     pl-never) PATH="${PLANT}/bin:${PATH}" ;;
-    pl-sick) export PLANT_STALL=60 ;;
+    pl-sick | pl-mute) export PLANT_STALL=60 ;;
   esac
   [[ "${service}" != never ]] || service=waits
   timeout 400 "${PLANT}/tools/stack.sh" "${PLANT}/${p}" up "${service}" >"${PLANT}/$1.log" 2>&1
   echo "$?" >>"${PLANT}/$1.rc"
 }
-for one in pl-exits pl-refused pl-never pl-sick pl-dies pl-pulls pl-settles pl-tells rl-exits rl-refused rl-never; do up "${one}" & done
+for one in pl-exits pl-refused pl-never pl-sick pl-mute pl-dies pl-pulls pl-settles pl-tells rl-exits rl-refused rl-never; do up "${one}" & done
 { up pl-uses; up pl-uses; } &
 
 # Up with three images missing, with a service then in place moved to another
@@ -620,6 +631,10 @@ told pl-sick
 expect "pl-sick: up exits 3 once nothing has come up for long enough" is "${rc}" 3
 expect "... and names it, with what its health check said" like '^Not up and healthy after .*: pl-sick \(unhealthy\)$' \
   '^pl-sick is not up yet: sudo journalctl' '^    no answer on 5432$'
+told pl-mute
+expect "pl-mute: up fails, and names it unhealthy, not starting" like '^Not up and healthy after .*: pl-mute \(unhealthy\)$'
+expect "... with what its health check said, which nothing but its own limit ended" like \
+  '^    curl: \(28\) Operation timed out after 3[0-9]+ milliseconds'
 told pl-uses
 expect "pl-uses: up passes, then fails with the one-shot it runs again" is "${rc}" $'0\n1'
 expect "... and names the one-shot, with its last words" like '^pl-renders failed when it ran again: sudo journalctl' \

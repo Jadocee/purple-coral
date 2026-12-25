@@ -48,7 +48,7 @@ services:
     networks:
       ingress: {}
     healthcheck:
-      test: ["CMD", "ollama", "list"]
+      test: ["CMD", "timeout", "8", "ollama", "list"]
       interval: 120s
       start_interval: 5s
       timeout: 10s

@@ -673,7 +673,7 @@ services:
       # its command line either.
       REDISCLI_AUTH: ${DISPATCHARR_REDIS_PASSWORD}
     healthcheck:
-      test: ["CMD-SHELL", "valkey-cli ping | grep -qx PONG"]
+      test: ["CMD-SHELL", "timeout 8 valkey-cli ping | grep -qx PONG"]
       interval: 120s
       start_interval: 5s
       timeout: 10s
