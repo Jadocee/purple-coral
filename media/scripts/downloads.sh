@@ -1737,16 +1737,25 @@ def seerr_servers(requests):
         app, spec = ARRS[name], (decl.get("arrs") or {})[name]
         wanted = requests[name]["quality_profile"]
         try:
-            found = seerr("/settings/%s/test" % name, "POST", {"hostname": name, "port": app["port"],
-                                                                "apiKey": env[app["key"]], "useSsl": False, "baseUrl": ""})
-            profile = [x for x in found.get("profiles") or [] if x.get("name") == wanted]
+            # Seerr answers with what it read there up to an hour before, and
+            # reads it again, for its next answer, once that is ten seconds old
+            # (getRolling in externalapi.ts at v3.5.2). So what Profilarr has
+            # just synced there can take it twelve.
+            for look in range(2 if check else 7):
+                time.sleep(2 if look else 0)
+                found = seerr("/settings/%s/test" % name, "POST", {"hostname": name, "port": app["port"], "useSsl": False,
+                                                                    "apiKey": env[app["key"]], "baseUrl": ""})
+                profile = [x for x in found.get("profiles") or [] if x.get("name") == wanted]
+                roots = {str(f.get("path", "")).rstrip("/") for f in found.get("rootFolders") or []}
+                if profile and spec["root"] in roots or wanted in awaited:
+                    break
             if not profile and wanted in awaited:
                 say("FAIL", "Seerr sends %s no request until Profilarr syncs %s there" % (app["title"], wanted), waiting)
                 continue
             if not profile:
                 raise Refused("%s has no quality profile %s, only %s" % (app["title"], wanted, ", ".join(
                     str(x.get("name")) for x in found.get("profiles") or [])))
-            if spec["root"] not in {str(f.get("path", "")).rstrip("/") for f in found.get("rootFolders") or []}:
+            if spec["root"] not in roots:
                 raise Refused("%s has no root folder %s to send requests to" % (app["title"], spec["root"]))
             want = {"name": app["title"], "hostname": name, "port": app["port"], "apiKey": env[app["key"]],
                     "useSsl": False, "baseUrl": "", "activeProfileId": profile[0]["id"], "activeProfileName": wanted,

@@ -2322,6 +2322,9 @@ Soulseek's server, each answering or failing as told.
   outside. `--check` failed for those six alone.
 - With all of it answering after that, the next converge exited 0, the one
   after it set nothing and `--check` passed the same 80 checks.
+- Seerr answered with the profiles it had read in an \*arr up to an hour
+  before. With one renamed and named back, the script as it was failed on
+  that answer, and this one passed.
 - With sites that hung, that showed Cloudflare's page or its challenge and
   that answered 503, 429, nothing or garbage, in several mixes, the converge
   exited 0 with every indexer switched on in Prowlarr and every \*arr. It

@@ -483,8 +483,8 @@ class Seerr:
     title = "Seerr"
 
     def __init__(self):
-        self.main = {"mediaServerType": 2, "localLogin": True, "mediaServerLogin": True}
-        self.servers = {"radarr": [], "sonarr": []}
+        self.main, self.servers, self.read = {"mediaServerType": 2, "localLogin": True, "mediaServerLogin": True}, {
+            "radarr": [], "sonarr": []}, {}
 
     def answer(self, method, path, query, raw, headers):
         body, parts = json.loads(raw) if raw else None, path.split("/")[4:]
@@ -496,8 +496,12 @@ class Seerr:
             self.main.update(body or {})
             return self.main
         if parts[1:] == ["test"]:
+            # What it read there last, which it then reads again
+            # (externalapi.ts at v3.5.2).
             theirs = next(a for a in arrs if a.title.lower() == parts[0])
-            return {"profiles": theirs.plain["qualityprofile"], "rootFolders": theirs.held["rootfolder"]}
+            now = {"profiles": theirs.plain["qualityprofile"], "rootFolders": copy.deepcopy(theirs.held["rootfolder"])}
+            before, self.read[parts[0]] = self.read.get(parts[0], now), now
+            return before
         held = self.servers[parts[0]]
         if method == "POST":
             held.append(dict(body, id=len(held)))
@@ -749,7 +753,8 @@ for name in ("definitions", "github", "flaresolverr"):
 run()
 check("it exits 0 and names nothing at its end", last["status"] == 0 and not last["end"])
 check("every *arr holds every indexer, those whose latest releases its own test refuses among them", everywhere(NAMES))
-check("Seerr is given the profile Profilarr synced in the same run", [[x["activeProfileName"] for x in held] for held in seerr.servers.values()] == [["1080p Balanced"]] * 2)
+check("Seerr is given the profile Profilarr synced in the same run, though Seerr still told of the profiles before",
+      [[x["activeProfileName"] for x in held] for held in seerr.servers.values()] == [["1080p Balanced"]] * 2)
 run()
 check("a second converge changes nothing", last["status"] == 0 and not last["SET"] and not last["FAIL"])
 check("it fetches the definitions again and not their list", ("Prowlarr", "POST", "/api/v1/command") in calls and not fetches())
