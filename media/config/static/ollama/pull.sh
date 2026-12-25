@@ -9,7 +9,8 @@
 # the request for the pull is closed. So a request that brought something and
 # then nothing for 20 s is closed and made again, and so is one that failed
 # after some of the model came. Five minutes with nothing new end the pull, as
-# do two hours in all, 2.5 GB at 3 Mbit/s.
+# do two hours in all, 2.5 GB at 3 Mbit/s. So does a full disk, at once, and
+# what came goes, as every app's database is on that disk too.
 set -euo pipefail
 
 body="{\"model\":\"${MODEL:?}\"}"
@@ -75,7 +76,8 @@ server=$!
 for _ in {1..30}; do ollama list >/dev/null 2>&1 && break; sleep 1; done
 
 SECONDS=0 last=0
-while request; hang_up; [[ -d "/proc/${server}" ]] && (( came && SECONDS - last < 300 && SECONDS < 7200 )); do sleep 2; done
+full() { [[ "${why}" == *"no space left on device" ]]; }
+while request; hang_up; [[ -d "/proc/${server}" ]] && ! full && (( came && SECONDS - last < 300 && SECONDS < 7200 )); do sleep 2; done
 why="${why:-nothing more of it came for five minutes}"
 if [[ ! -d "/proc/${server}" ]]; then
   why="its server ended"
@@ -84,6 +86,13 @@ else
   (( SECONDS < 7200 )) || why="it was not done in two hours"
   grep -aE 'level=(WARN|ERROR)' "${log}" | tail -n 1 >&2 || true
 fi
-(( total == 0 )) || why+=", with ${now} of ${total} MB here"
+if full; then
+  kill "${server}"
+  wait "${server}" 2>/dev/null || true
+  rm -f "${OLLAMA_MODELS}"/blobs/*-partial*
+  why+=", so what came was removed again"
+elif (( total )); then
+  why+=", with ${now} of ${total} MB here"
+fi
 echo "${why}" >&2
 exit 1

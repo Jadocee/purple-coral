@@ -4,12 +4,12 @@
 # v0.40.25: it drops what a part brought once that part stalls, keeps it when
 # the request is closed, and cannot read a part file a kill cut short. A pull
 # that ends, one that stalls and one that fails after some of the model came,
-# each going on from there. Then nothing coming, a refusal, no answer at all,
-# the limit on the whole, a server that dies, a part file cut short, and
-# Ctrl-C, a stop and a lost session, each ending it with what came kept. Each
-# case states what it expects, and the run exits 1 if any does not hold. Run
-# it when pull.sh, ollama.sh's pull or Ollama's pin changes (the estate's
-# AGENTS.md, section 6).
+# each going on from there. Then a disk that fills, nothing coming, a refusal,
+# no answer at all, the limit on the whole, a server that dies, a part file cut
+# short, and Ctrl-C, a stop and a lost session, each ending it with what came
+# kept. Each case states what it expects, and the run exits 1 if any does not
+# hold. Run it when pull.sh, ollama.sh's pull or Ollama's pin changes (the
+# estate's AGENTS.md, section 6).
 #
 # Podman is stood in for, and pull.sh's limits are cut to seconds. Each case
 # has a port of its own at 127.0.0.72.
@@ -222,7 +222,17 @@ def fails_for_good(base):
     rc, out = case.run()
     return [("... and for good: 1 with the last reason and what came",
              rc == 1 and len(case.requests) > 2 and '\nGet "https://registry.test": EOF' in out and "MB here\nFAIL  the pull of qwen3:4b failed" in out),
-            ("... which stays for the next pull", case.kept() == 20 * MB and "make ollama tries again, from what came" in out)]
+            ("... which stays for the next pull", case.kept() == 20 * MB and out.rstrip().endswith("make ollama tries again"))]
+
+
+def disk_full(base):
+    said = "write /ollama/models/blobs/sha256-aaaa-partial: no space left on device"
+    case = Case(base, 10, "bring %d error %s" % (20 * MB, said))
+    (case.blobs / "sha256-cccc-partial").write_text("x")
+    rc, out = case.run()
+    return [("a disk that fills: 1 at once with the reason, by one request",
+             rc == 1 and len(case.requests) == 1 and "\n%s, so what came was removed again\n" % said in out),
+            ("... and no part of a model left on it", not [p for p in case.blobs.iterdir() if "-partial" in p.name])]
 
 
 def nothing(base):
@@ -273,7 +283,7 @@ def signalled(number, name):
     return run
 
 
-cases = (whole, stalls, fails_midway, fails_for_good, nothing, refused, hush, too_long, dies, cut_short,
+cases = (whole, stalls, fails_midway, fails_for_good, disk_full, nothing, refused, hush, too_long, dies, cut_short,
          signalled(signal.SIGINT, "Ctrl-C"), signalled(signal.SIGTERM, "a stop"), signalled(signal.SIGHUP, "a lost session"))
 failed = 0
 with tempfile.TemporaryDirectory(prefix="media-ollama-") as tmp, concurrent.futures.ThreadPoolExecutor(len(cases)) as pool:

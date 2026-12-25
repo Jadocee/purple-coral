@@ -126,7 +126,7 @@ pull() {
     -v "${ROOT}/config/static/ollama/pull.sh:/pull.sh:ro" --entrypoint /bin/bash "${image}" /pull.sh || rc=$?
   # Ctrl-C ends the run this is a step of, where a failure would not.
   (( rc != 130 )) || exit 130
-  (( rc == 0 )) || die "the pull of ${OLLAMA_MODEL} failed, as above: ollama.com and its registry are reached from media_direct. make ollama tries again, from what came"
+  (( rc == 0 )) || die "the pull of ${OLLAMA_MODEL} failed, as above: ollama.com and its registry are reached from media_direct. make ollama tries again"
 }
 
 digest="$(digest_now)"
