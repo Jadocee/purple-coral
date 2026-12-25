@@ -187,6 +187,9 @@ expect "a recipient the backups take: nothing to ask" ran 0 "BACKUP_AGE_RECIPIEN
 off ./scripts/age-key.sh --check
 expect "... --check exits 0" ran 0 "nothing to ask"
 expect "... .env as it was" same
+fresh "${given}"$'\r'
+off ./scripts/age-key.sh --check
+expect "... but not with a carriage return after it, which age refuses" ran 1 "a character is wrong or missing. make age-key settles it."
 off ./scripts/setup.sh --list
 expect "the step comes before every step that reads the recipient" \
   test "$(awk '$1 ~ /^(agekey|preflight|validate|schedule|vms)$/ {print $1}' <<<"${out}" | paste -sd ' ')" = "agekey preflight validate schedule vms"

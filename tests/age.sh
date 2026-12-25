@@ -131,6 +131,7 @@ print(hrp + "1" + "".join(C[d] for d in data + [(pm >> 5 * (5 - i)) & 31 for i i
 PY
 )"
 expect "a plugin's recipient, by its name" refused "${plugin}" "is a plugin's recipient (age1yubikey)"
+expect "one with a carriage return after it, as Windows ends a line" refused "${pq}"$'\r' "a character is wrong or missing"
 out="$(python3 -I "${ROOT}/tools/age_recipient.py" "${pq}" 2>&1 </dev/null)"
 expect "an argument, which the process list would show" has "${out}" "the recipient on standard input"
 

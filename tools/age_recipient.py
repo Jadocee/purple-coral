@@ -52,7 +52,9 @@ def reason(recipient):
 if __name__ == "__main__":
     if len(sys.argv) != 1:
         sys.exit("usage: tools/age_recipient.py, the recipient on standard input")
-    why = reason(sys.stdin.readline().rstrip("\r\n"))
+    # Its bytes, since a line of text would end at a carriage return too, which
+    # .env keeps in the value and age refuses.
+    why = reason(sys.stdin.buffer.read().decode("utf-8", "replace").removesuffix("\n"))
     if why:
         print(why)
         sys.exit(1)

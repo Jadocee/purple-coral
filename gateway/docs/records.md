@@ -339,14 +339,15 @@ set.
 
 On 2026-12-25 `tests/age-key.sh` ran `make age-key` and the setup's `agekey`
 step as an account of the Pi's on tmux's terminal, in a Debian 13 container,
-with the age and age-keygen 1.4.0 `tests/age.sh` had built: 71 of 71.
+with the age and age-keygen 1.4.0 `tests/age.sh` had built: 72 of 72.
 
 - Before the step was added, `tests/validate.sh` with `BACKUP_AGE_RECIPIENT`
   emptied failed the personal VM's run, naming it, while the gateway's passed
   with 131 checks OK and never named it.
 - Off a terminal the step said what an empty recipient costs and went on,
   leaving `.env` as it was. So it did for an X25519 one, saying why
-  `make validate` refuses it.
+  `make validate` refuses it. One with a carriage return after it, as Windows
+  ends a line, did not count as set.
 - An X25519 recipient given at the prompt was refused with the reason, as was
   a private key, which was not shown. A post-quantum one was taken with its
   label and two line breaks pasted in it, Enter pressed a second later.
@@ -626,7 +627,7 @@ file its own package's script writes into, 34 of 34.
 
 `tests/age.sh` built age and age-keygen with `tools/go/Containerfile` at the
 pin, v1.4.0, with Debian's Go 1.27.5 from trixie-backports, through Go's module
-proxy and its checksum database: 22 of 22, `tests/age-key.sh`
+proxy and its checksum database: 23 of 23, `tests/age-key.sh`
 ([above](#the-backups-key-pair-2026-12-25)) the last of them.
 
 - The result held the two commands and nothing else, each static.
@@ -635,9 +636,9 @@ proxy and its checksum database: 22 of 22, `tests/age-key.sh`
   `tools/age_recipient.py` took. An archive encrypted to it had one header
   stanza, `mlkem768x25519`, and opened again with the key.
 - `tools/age_recipient.py` refused an X25519 recipient, a post-quantum one with
-  a character changed or its last one gone, a private key's line and a plugin's
-  recipient, each with its reason, and any argument, as it reads its standard
-  input alone.
+  a character changed, its last one gone or a carriage return after it, a
+  private key's line and a plugin's recipient, each with its reason, and any
+  argument, as it reads its standard input alone.
 - `tools/host-packages.sh media --check` in Debian 13 failed age missing and age
   at v1.3.0, naming `make packages` and the module, and passed the build in
   `/usr/local/bin`. For the gateway it failed age-keygen missing too, and passed
