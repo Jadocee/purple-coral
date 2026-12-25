@@ -159,6 +159,11 @@ Debian 13 container, with a stand-in for each script their steps run.
   told to leave out that script's app and no other.
 - Under Debian's sudo on a terminal, Ctrl-C stopped the run in `sso`, which
   sudo runs, and in `downloads`, which the operator's account runs.
+- `../tools/reinstall.sh --restore` from the oldest of fourteen archives, with
+  the prune of `backup.sh` itself, came to the restore with that archive
+  already deleted by the backup setup ends with. So it did from the newest
+  with `BACKUP_KEEP` at 1. Both are now refused before anything is removed,
+  and each was restored with the number the refusal gives.
 
 Not run: the steps themselves, which the other entries hold.
 

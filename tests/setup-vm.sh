@@ -12,10 +12,12 @@
 # up but one service, or cannot get an image, costs no later step, one that
 # puts nothing in place stops the run, and an app whose first account cannot
 # be made is alone left out. Last, make reinstall's restore over a setup that
-# went on without a step, and none over one that stopped. Each case states what
-# it expects, and the run exits 1 if any does not hold. Run it when a
-# setup.sh's steps or its end, tools/setup-vm.sh, tools/reinstall.sh or
-# tools/progress.sh change (the estate's AGENTS.md, section 6).
+# went on without a step, none over one that stopped, and its refusal of an
+# archive that the backup at setup's end would delete before it is restored.
+# Each case states what it expects, and the run exits 1 if any does not hold.
+# Run it when a setup.sh's steps or its end, tools/setup-vm.sh,
+# tools/reinstall.sh or tools/progress.sh change (the estate's AGENTS.md,
+# section 6).
 #
 #   tests/setup-vm.sh     needs Podman, or Docker, and no network
 set -uo pipefail
@@ -365,6 +367,35 @@ mend
 reinstall --restore
 expect "that run again, setup passing: 0, restored, with none left unfinished" bash -c \
   '[[ $1 == 0 && "$2" == "restore $3" && ! -e "$4" ]]' _ "${rc}" "$(tail -n 1 "${RAN}")" "${archive}" "${unfinished}"
+# From here on, one of the archives that the backup at setup's end counts.
+dest="$(sed -n 's/^BACKUP_DEST=//p' "${M}/.env")"
+mkdir -p "${dest:?}"
+for day in {11..24}; do : >"${dest}/media-202612${day}-030000.tar.gz"; done
+keep() { sed -i "s/^BACKUP_KEEP=.*/BACKUP_KEEP=$1/" "${M}/.env"; }
+refused() { [[ "${rc}" == 1 && "$(<"${RAN}")" == validate ]]; }
+restored() { [[ "${rc}" == 0 && "$(tail -n 1 "${RAN}")" == "restore ${archive}" ]]; }
+keep 14
+archive="${dest}/media-20261211-030000.tar.gz"
+reinstall --restore
+expect "the oldest of BACKUP_KEEP's fourteen: 1, with nothing run but the validation" refused
+expect "... and the number that keeps it said last" test "$(tail -n 2 <<<"${out}")" = \
+"the newest BACKUP_KEEP=14, its own among them, and 13 here are newer. Set it to 15 or
+more in .env, then run this again. Nothing has been changed."
+keep 15
+reinstall --restore
+expect "... which then does: 0, and that archive restored" restored
+keep 14
+archive="${dest}/media-20261212-030000.tar.gz"
+reinstall --restore
+expect "the next oldest: 0, restored" restored
+cp "${dest}/media-20261211-030000.tar.gz" /tmp/
+archive=/tmp/media-20261211-030000.tar.gz
+reinstall --restore
+expect "a copy of the oldest kept elsewhere: 0, restored" restored
+keep 1
+archive="${dest}/media-20261224-030000.tar.gz"
+reinstall --restore
+expect "BACKUP_KEEP=1: 1 even for the newest" refused
 
 printf '\n%d passed, %d failed\n' "${passed}" "${failed}"
 (( failed == 0 ))

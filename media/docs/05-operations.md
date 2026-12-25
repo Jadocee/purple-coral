@@ -265,7 +265,9 @@ the gateway's own does for the Pi (`../tools/reinstall.sh`).
 
 1. It validates `.env`, then takes a backup and drills it, and stops before it
    changes anything if either fails. `FROM=<archive>` uses that archive
-   instead, and `NO_BACKUP=1` takes none.
+   instead, and `NO_BACKUP=1` takes none. It refuses an archive that the
+   backup at the install's end would delete, as the oldest of `BACKUP_KEEP`,
+   and says how far to raise that.
 2. It asks you to type `reinstall`, then stops the timers and the stack, and
    removes every `media-` container and `media_` volume and network, the
    stack's units, environment files and target, the schedule's units, the

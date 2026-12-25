@@ -23,7 +23,8 @@
 # trusts, the packages, the firewall and the service account with its images.
 #
 # reinstall takes a backup and drills it before it stops anything, on the
-# hosts that keep backups, so that what it removes can come back. One stopped
+# hosts that keep backups, so that what it removes can come back. It refuses
+# an archive that the backup setup.sh ends with would delete. One stopped
 # part way is recorded, and a second run refuses until it is told which
 # archive to go on with: a new one would hold what the first run left rather
 # than what it removed. The standby and Renovate keep no backup: the Pi's sync
@@ -321,6 +322,21 @@ newest_archive() {
   as_root find "${DEST}" -maxdepth 1 -type f -name "${DIR}-*.tar.gz" 2>/dev/null | sort | tail -n 1
 }
 
+# setup.sh ends with a backup of its own, which keeps the newest BACKUP_KEEP
+# archives and deletes the others. One it would delete, and so could not be
+# put back, is refused before anything is removed.
+outlasts_setup() {
+  local name="${ARCHIVE##*/}" keep newer
+  [[ "${name}" == "${DIR}"-*.tar.gz ]] && as_root test "${ARCHIVE%/*}" -ef "${DEST}" || return 0
+  keep="$(env_get BACKUP_KEEP)"
+  newer="$(as_root find "${DEST}" -maxdepth 1 -name "${DIR}-*.tar.gz" -printf '%f\n' |
+           awk -v name="${name}" '$0 > name' | wc -l)"
+  (( newer + 1 < keep )) ||
+    refuse "" "Setup ends with a backup, which would delete ${ARCHIVE}: it keeps" \
+           "the newest BACKUP_KEEP=${keep}, its own among them, and ${newer} here are newer. Set it to $((newer + 2)) or" \
+           "more in .env, then run this again. Nothing has been changed."
+}
+
 resume_line() {
   local mode="$1" archive="$2"
   if [[ "${archive}" == none ]]; then printf 'make reinstall'; (( BACKUPS )) && printf ' NO_BACKUP=1'
@@ -384,6 +400,7 @@ do_reinstall() {
       refuse "backup.sh finished, but no new archive is in ${DEST}. Nothing has been changed."
   fi
   if [[ -n "${ARCHIVE}" ]]; then
+    outlasts_setup
     say "Drilling ${ARCHIVE}"
     as_root "${ROOT}/scripts/restore.sh" --drill "${ARCHIVE}" ||
       refuse "" "${ARCHIVE} does not restore (above), so nothing has been changed."
