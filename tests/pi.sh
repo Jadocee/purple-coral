@@ -140,6 +140,26 @@ if [[ "${HOST}" == standby ]]; then
     expect "make ${target} refuses" refuses "${target}"
   done
 
+  section "standby: the reboot the host step needs"
+  # A Zero's boot partition, and its /sys: no memory controller and both radios.
+  boot=/boot/firmware sys=/fake/sys
+  mkdir -p "${boot}" "${sys}/fs/cgroup" "${sys}/class/net/wlan0/wireless" "${sys}/class/bluetooth/hci0"
+  echo "console=tty1 rootwait" >"${boot}/cmdline.txt"
+  echo "arm_64bit=1" >"${boot}/config.txt"
+  echo "cpuset cpu io pids" >"${sys}/fs/cgroup/cgroup.controllers"
+  sed -i "s|^SYS=/sys$|SYS=${sys}|" scripts/host-prep.sh
+  asks_reboot() {
+    step host && has "${out}" "- the memory cgroup controller (${boot}/cmdline.txt)" && has "${out}" "- radios off (${boot}/config.txt)" &&
+      has "${out}" "paused after host"
+  }
+  expect "the first run edits the boot partition and asks for it" asks_reboot
+  expect "... both files as the firmware reads them" test "$(cat "${boot}/cmdline.txt"; tail -n 3 "${boot}/config.txt" | paste -sd ' ')" = \
+    "console=tty1 rootwait cgroup_enable=memory cgroup_memory=1"$'\n'"[all] dtoverlay=disable-wifi dtoverlay=disable-bt"
+  expect "a second run before the reboot asks again" asks_reboot
+  echo "cpuset cpu io memory pids" >"${sys}/fs/cgroup/cgroup.controllers"
+  rm -r "${sys}/class/net/wlan0" "${sys}/class/bluetooth/hci0"
+  expect "after it, the step asks for none" eval 'step host && lacks "${out}" "REBOOT REQUIRED"'
+
   section "standby: AdGuard's certificate, through a purge"
   if ! python3 -I ../tools/quadlet.py config . --images | xargs -n 1 podman image exists; then
     skip "a purge and the next install: root's Podman does not hold the standby's two images"

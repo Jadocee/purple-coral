@@ -7,7 +7,7 @@
 #
 # Safe to re-run, including while the standby holds DNS_VIP: nothing here
 # restarts a container. The boot-partition edits take effect at the next
-# boot, and this says so when it makes one.
+# boot, and each run until then says so and stops the setup.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -21,6 +21,7 @@ for var in STANDBY_LAN_IP LAN_IF; do
   [[ -n "${!var:-}" ]] || { echo "${var} is unset in .env." >&2; exit 1; }
 done
 
+SYS=/sys
 reboot_needed=()
 
 # --- Podman, and where it came from -------------------------------------------
@@ -92,12 +93,14 @@ elif [[ -f "${CMDLINE}" ]]; then
     cp "${CMDLINE}" "${CMDLINE}.$(date +%Y%m%d%H%M%S).bak"
     printf '%s\n' "${kept[*]}" >"${CMDLINE}.new"
     mv -f "${CMDLINE}.new" "${CMDLINE}"
-    reboot_needed+=("the memory cgroup controller (${CMDLINE})")
   fi
-  if grep -qw memory /sys/fs/cgroup/cgroup.controllers 2>/dev/null; then
+  # Told by what is running, never by what this run edited: a second run before
+  # the reboot has nothing left to edit, and must still ask for it.
+  if grep -qw memory "${SYS}/fs/cgroup/cgroup.controllers" 2>/dev/null; then
     echo "Memory cgroup controller: active."
   elif ! grep -qw cgroup_enable=memory /proc/cmdline; then
     echo "Memory cgroup controller: off until the next boot, and mem_limit with it."
+    reboot_needed+=("the memory cgroup controller (${CMDLINE})")
   else
     echo "WARNING: the kernel booted with cgroup_enable=memory, yet the memory controller" >&2
     echo "         is off, so compose.yaml's memory limits do nothing. Check /proc/cmdline." >&2
@@ -122,6 +125,8 @@ if [[ -f "${CONFIG}" ]]; then
     # overlays would apply to that model only.
     printf '\n[all]\n' >>"${CONFIG}"
     printf '%s\n' "${add[@]}" >>"${CONFIG}"
+  fi
+  if compgen -G "${SYS}/class/net/*/wireless" >/dev/null || compgen -G "${SYS}/class/bluetooth/hci*" >/dev/null; then
     reboot_needed+=("radios off (${CONFIG})")
   fi
 else

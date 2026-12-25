@@ -217,8 +217,9 @@ is idempotent. Resume with `./scripts/setup.sh --from <step>`, run one with
 `--only` or see what would run with `--dry-run`.
 
 `host-prep.sh` edits `/boot/firmware/cmdline.txt` (the memory cgroup) and
-`config.txt` (the radios) on its first run, prints `REBOOT REQUIRED` and stops
-the run there. Reboot, then resume with `./scripts/setup.sh --from firewall`.
+`config.txt` (the radios) on its first run. Until the reboot has turned the one
+on and the other off, each run prints `REBOOT REQUIRED` and stops the setup
+there. Reboot, then resume with `./scripts/setup.sh --from firewall`.
 Carrying on first would start AdGuard with its memory limit unenforced and the
 Wi-Fi radio possibly still holding a `LAN_SUBNET` address. `make smoke` reports
 "reboot pending" for as long as the controller is inactive.
