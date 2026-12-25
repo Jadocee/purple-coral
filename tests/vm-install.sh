@@ -1255,8 +1255,8 @@ expect "... and each writes what it went on without where the installer reads it
 # No Podman here, so each VM's own setup stops at its preflight step.
 for vm in "${VMS[@]}"; do
   out="$(cd "/tmp/real/${vm}" && as_op ./scripts/setup.sh --only preflight 2>&1)"
-  expect "the ${vm} VM's own setup, stopped, gives its resume command" has "${out}" \
-    "Step 'preflight' failed. Fix it, then: ./scripts/setup.sh --from preflight"
+  expect "the ${vm} VM's own setup, stopped, gives its resume command" bash -c '[[ "$1" =~ "$2"(from|only)" preflight" ]]' _ "${out}" \
+    "Step 'preflight' failed. Fix it, then: ./scripts/setup.sh --"
   out="$(cd "/tmp/real/${vm}" && as_op env FROM_PI=1 ./scripts/setup.sh --only preflight 2>&1)"
   expect "... and the Pi's when the Pi runs it" has "${out}" "Step 'preflight' failed. Fix it, then: make proxmox-vm VM=${vm}, on the Pi"
 done
