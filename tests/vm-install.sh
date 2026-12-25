@@ -23,7 +23,8 @@
 #   2. the apps, Renovate and personal VMs named, the recipient given first:
 #      the apps VM installed, the Renovate VM's setup failing its fresh login,
 #      the personal VM's sudo refusing the build's password and its firewall
-#      refusing the login
+#      refusing the login. The media VM reloaded for the apps VM's links, on
+#      the password asked for with the rest
 #   3. the Renovate and apps VMs named again, made before, their steps taken
 #      again, a printer altered in the Renovate VM to widen its firewall
 #   3b. the apps VM's build left unfinished: kept when named and declined,
@@ -37,7 +38,8 @@
 #      VM's own setup says once it stops
 #   6. the apps VM made afresh on a host whose vmbr0 is not VLAN-aware, with
 #      storage hdd's disk holding ext4: wiped once wipe is typed, then the
-#      bridge and the pool made in one run of the host's script
+#      bridge and the pool made in one run of the host's script. The media VM,
+#      its own install not finished and declined, is not reloaded for it
 #   7. storage hdd not made, so the apps VM waits for it
 #   8. the apps VM's first boot reaching nothing, first with the personal VM
 #      left out for want of a recipient, its build that did not finish kept,
@@ -442,7 +444,8 @@ printf '#!/usr/bin/env bash\nread -r -s -p "Mullvad account number: " account; e
 # no fresh login passes. While late-<vm> exists, a VM's setup and its reload
 # go on without the steps it lists, as the media VM's does past one it serves
 # without: exit 3, with those lines in .setup-left. While stops-3-<vm> does,
-# a step whose own status is 3 stops the setup.
+# a step whose own status is 3 stops the setup. The reload's steps need sudo
+# as well.
 setup_fake() {
   local vm="$1" sudo="$2" extra="$3"
   cat <<SETUP
@@ -451,7 +454,13 @@ L=/tmp/log/vm-${vm}
 rm -f .setup-left
 . /usr/local/lib/hold.sh; hold setup-${vm}
 ended() { [[ ! -e /tmp/log/late-${vm} ]] || { cp /tmp/log/late-${vm} .setup-left; exit 3; }; exit 0; }
-if [[ "\${1:-}" == --reload ]]; then echo reload >>"\${L}"; [[ ! -e /tmp/log/reload-fails ]] || exit 1; ended; fi
+if [[ "\${1:-}" == --reload ]]; then
+  ${sudo} -k
+  ${sudo} true || exit 1
+  echo reload >>"\${L}"
+  [[ ! -e /tmp/log/reload-fails ]] || exit 1
+  ended
+fi
 [[ ! -e /tmp/log/stops-3-${vm} ]] || exit 3
 echo "prompt=\${SUDO_PROMPT:-}" >>"\${L}"
 echo "from_pi=\${FROM_PI:-}" >>"\${L}"
@@ -731,6 +740,8 @@ SearXNG's contact for Wikimedia, mailto:<address> or an https:// address: $
 mailto:ops@home.fixture.test
 The Omada devices' addresses, comma-separated: $
 192.0.2.4,192.0.2.5
+op's password on the media VM, reloaded at the end for its dashboard's links, or Enter to type it at each sudo: $
+op-sudo-pw
 Go ahead\?.*\[Y/n\] $
 n
 STEPS
@@ -792,7 +803,9 @@ GitHub token, github_pat_ and the rest: $
 nope
 That is no GitHub token: github_pat_.*for a classic one\..*the rest: $
 github_pat_TESTTOKEN123
-Go ahead\?.*\[Y/n\] $
+op's password on the media VM, reloaded at the end for its dashboard's links, or Enter to type it at each sudo: $
+op-sudo-pw
+Go ahead\? Each VM takes 20 minutes to an hour, and nothing more is asked\. \[Y/n\] $
 y
 sudo refused the password given, so it is yours to type\.\s+\[sudo\] password for op on the personal VM: $
 op-sudo-pw
@@ -832,6 +845,8 @@ expect "... its firewall put back when a fresh login fails through it" bash -c '
   "$1" == *"The personal VM stopped at Proxmox'"'"'s firewall around it."* ]] && test ! -e /etc/pve/firewall/110.fw' _ "${out}"
 expect "the media VM's dashboard given the apps VM to link" bash -c 'grep -qx LINK_APPS=apps,convert,omada /vm/media/media/.env &&
   [[ "$(grep -c "^reload$" /tmp/log/vm-media)" == 1 ]]'
+expect "... which the plan said, and its sudo answered with the password given then" bash -c '[[
+  "$1" == *"The media VM reloaded at the end, for its dashboard'"'"'s links."*"Go ahead?"* && "$1" != *"password for op on the media VM"* ]]' _ "${out}"
 expect "... and no Pi smoke after a failure" times "$(log pi)" "smoke uid=0" 1
 expect "... its monitors asked all the same, told the Renovate VM is not installed" test "$(log pi | tail -n 1)" = \
   "monitors uid=0 [--look] [--not-installed] [renovate]"
@@ -870,8 +885,12 @@ op's password on the Renovate VM, which its build showed, or Enter to type it at
 op-sudo-pw
 op's password on the apps VM, which its build showed, or Enter to type it at each sudo: $
 op-sudo-pw
-Go ahead\?.*\[Y/n\] $
+op's password on the media VM, reloaded at the end for its dashboard's links, or Enter to type it at each sudo: $
+
+Go ahead\? Each VM takes 20 minutes to an hour, and the VMs ask for what was left to type\. \[Y/n\] $
 y
+password for op on the media VM: $
+op-sudo-pw
 STEPS
 expect "the run passes" test "${rc}" = 0
 expect "... nothing made, the host's VMs taken again" bash -c '[[ "$1" == *"The Renovate VM at 192.0.2.24, VM 111 on the host already: its steps taken again."* &&
@@ -921,6 +940,8 @@ SearXNG's contact for Wikimedia, mailto:<address> or an https:// address: $
 mailto:ops@home.fixture.test
 The Omada devices' addresses, comma-separated: $
 192.0.2.4,192.0.2.5
+op's password on the media VM, reloaded at the end for its dashboard's links, or Enter to type it at each sudo: $
+op-sudo-pw
 Go ahead\?.*\[Y/n\] $
 y
 STEPS
@@ -1115,6 +1136,8 @@ The personal VM's address \[192\.0\.2\.23\]: $
 
 op's password on the personal VM, which its build showed, or Enter to type it at each sudo: $
 
+op's password on the media VM, reloaded at the end for its dashboard's links, or Enter to type it at each sudo: $
+
 This Pi's own sudo, .*password for op: $
 op-sudo-pw
 Go ahead\?.*\[Y/n\] $
@@ -1219,7 +1242,12 @@ rm -f /var/lib/fakeqm/hdd
 printf 'other\text4 labelled old' >/var/lib/fakeqm/holds-SPARE
 printf 'unaware\tvmbr0 is not VLAN-aware, so a VM'"'"'s VLAN tag 1 would send its traffic tagged and the VM would reach nothing. make proxmox-host makes it VLAN-aware (docs/08-proxmox.md §5)' \
   >/var/lib/fakeqm/bridge
+# As a media VM whose own setup stopped before its schedule step.
+mv /etc/systemd/system/timers.target.wants/media-smoke.timer /tmp/media-smoke.timer
+reloads="$(grep -c '^reload$' "${L}/vm-media")"
 pi_run <<'STEPS'
+The media VM is on the host, as VM 108, and its install did not finish\. Take its steps again\? \[Y/n\] $
+n
 The apps VM is on the host as VM 109, a build that did not finish\. Remove it and make the apps VM afresh\? \[Y/n\] $
 y
 The personal VM is on the host, as VM 110, and its install did not finish\. Take its steps again\? \[Y/n\] $
@@ -1259,6 +1287,10 @@ expect "... wiped by proxmox-vm.sh --wipe" test "$(log wiped)" = "--wipe /dev/di
 expect "... the host's script run once, with no restart" test "$(tail -n 1 "${L}/proxmox-ssh")" = "PROXMOX_RESTART=no --hdd /dev/disk/by-id/ata-SPARE"
 expect "... the bridge and the pool there after it" bash -c 'test ! -e /var/lib/fakeqm/bridge && test -e /var/lib/fakeqm/hdd'
 expect "... the VM installed" has "${out}" "The apps VM, VM 109, is installed at 192.0.2.21."
+mv /tmp/media-smoke.timer /etc/systemd/system/timers.target.wants/media-smoke.timer
+expect "... and the media VM, its own install not finished, neither reloaded for it nor asked about" bash -c '[[
+  "$1" != *"password on the media VM"* && "$1" != *"The media VM reloaded at the end"* && "$1" != *"its dashboard given the VMs it links"* && "$2" == "$3" ]]' \
+  _ "${out}" "$(grep -c '^reload$' "${L}/vm-media")" "${reloads}"
 
 # --- 7. storage hdd not made ----------------------------------------------------------
 section "7. storage hdd not made, so the apps VM waits for it"
@@ -1280,6 +1312,8 @@ SearXNG's contact for Wikimedia, mailto:<address> or an https:// address: $
 mailto:ops@home.fixture.test
 The Omada devices' addresses, comma-separated: $
 192.0.2.4,192.0.2.5
+op's password on the media VM, reloaded at the end for its dashboard's links, or Enter to type it at each sudo: $
+op-sudo-pw
 Go ahead\?.*\[Y/n\] $
 y
 STEPS
@@ -1313,6 +1347,8 @@ SearXNG's contact for Wikimedia, mailto:<address> or an https:// address: $
 mailto:ops@home.fixture.test
 The Omada devices' addresses, comma-separated: $
 192.0.2.4,192.0.2.5
+op's password on the media VM, reloaded at the end for its dashboard's links, or Enter to type it at each sudo: $
+op-sudo-pw
 Go ahead\?.*\[Y/n\] $
 y
 STEPS
@@ -1335,6 +1371,8 @@ SearXNG's contact for Wikimedia, mailto:<address> or an https:// address: $
 mailto:ops@home.fixture.test
 The Omada devices' addresses, comma-separated: $
 192.0.2.4,192.0.2.5
+op's password on the media VM, reloaded at the end for its dashboard's links, or Enter to type it at each sudo: $
+op-sudo-pw
 Go ahead\?.*\[Y/n\] $
 y
 STEPS
@@ -1360,6 +1398,8 @@ SearXNG's contact for Wikimedia, mailto:<address> or an https:// address: $
 mailto:ops@home.fixture.test
 The Omada devices' addresses, comma-separated: $
 192.0.2.4,192.0.2.5
+op's password on the media VM, reloaded at the end for its dashboard's links, or Enter to type it at each sudo: $
+op-sudo-pw
 Go ahead\?.*\[Y/n\] $
 y
 STEPS
@@ -1383,6 +1423,8 @@ account on the VMs \[op\]: $
 
 The personal VM's address \[192\.0\.2\.23\]: $
 
+op's password on the media VM, reloaded at the end for its dashboard's links, or Enter to type it at each sudo: $
+op-sudo-pw
 Go ahead\?.*\[Y/n\] $
 y
 STEPS
@@ -1403,6 +1445,8 @@ account on the VMs \[op\]: $
 
 The personal VM's address \[192\.0\.2\.23\]: $
 
+op's password on the media VM, reloaded at the end for its dashboard's links, or Enter to type it at each sudo: $
+op-sudo-pw
 Go ahead\?.*\[Y/n\] $
 y
 STEPS
@@ -1548,6 +1592,8 @@ account on the VMs \[op\]: $
 
 The personal VM's address \[192\.0\.2\.23\]: $
 
+op's password on the media VM, reloaded at the end for its dashboard's links, or Enter to type it at each sudo: $
+op-sudo-pw
 Go ahead\?.*\[Y/n\] $
 y
 STEPS
@@ -1685,6 +1731,8 @@ The Omada devices' addresses, comma-separated \[192\.0\.2\.4, 192\.0\.2\.5\]: $
 
 op's password on the apps VM, which its build showed, or Enter to type it at each sudo: $
 op-sudo-pw
+op's password on the media VM, reloaded at the end for its dashboard's links, or Enter to type it at each sudo: $
+op-sudo-pw
 Go ahead\?.*\[Y/n\] $
 y
 STEPS
@@ -1745,6 +1793,8 @@ account on the VMs \[op\]: $
 
 The personal VM's address \[192\.0\.2\.23\]: $
 
+op's password on the media VM, reloaded at the end for its dashboard's links, or Enter to type it at each sudo: $
+op-sudo-pw
 Go ahead\?.*\[Y/n\] $
 y
 At build-personal\.\s*$

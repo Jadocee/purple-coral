@@ -16,13 +16,14 @@
 # long work runs unattended: the recipient the backups are encrypted to, where
 # the personal VM needs one and .env holds none (scripts/age-key.sh), the
 # account, each VM's address, the media VM's card and library disk, storage
-# hdd's disk where the host has none, the values only the operator has and
-# this Pi's own sudo password where sudo asks for one. Those values are
-# Mullvad's account number for the media VM, SearXNG's contact for the apps VM
-# and the token for the Renovate VM. Each disk offered shows what it holds,
-# and one that holds what its use refuses is taken only once the operator
-# types wipe. A VM whose build did not finish is offered afresh, removed
-# first. Then:
+# hdd's disk where the host has none, the values only the operator has, the
+# account's password on each VM made before, and on the media VM where its
+# dashboard is to link one taken, and this Pi's own sudo password where sudo
+# asks for one. Those values are Mullvad's account number for the media VM,
+# SearXNG's contact for the apps VM and the token for the Renovate VM. Each
+# disk offered shows what it holds, and one that holds what its use refuses is
+# taken only once the operator types wipe. A VM whose build did not finish is
+# offered afresh, removed first. Then:
 #
 #  1. a VM whose build did not finish is removed, each disk chosen for wiping
 #     wiped, vmbr0 made VLAN-aware where it is not, storage hdd made on the
@@ -655,6 +656,21 @@ for vm in "${chosen[@]}"; do
   echo
   pass["${vm}"]="${p}"
 done
+# A media VM installed before, and not taken, is reloaded once the apps or
+# personal VM is in, so that its dashboard links it. One whose own install did
+# not finish is left to that, which gives it the same values.
+links=0
+if [[ " ${chosen[*]} " != *" media "* && " ${chosen[*]} " =~ " "(apps|personal)" " ]] &&
+  [[ -n "$(env_value VM_MEDIA_HOST)" && -n "${on_host[media]:-}" && -z "${left[media]:-}" ]]; then
+  rc=0
+  set_up media || rc=$?
+  if (( rc != 1 )); then
+    links=1
+    read -r -s -p "${account}'s password on the media VM, reloaded at the end for its dashboard's links, or Enter to type it at each sudo: " p || p=""
+    echo
+    pass[media]="${p}"
+  fi
+fi
 # This Pi's sudo, which its reload and the run's last steps need long after the
 # go-ahead: asked for with the rest where it wants a password, then kept fresh.
 if (( EUID )) && ! sudo -n true 2>/dev/null; then
@@ -687,8 +703,10 @@ for vm in "${chosen[@]}"; do
   fi
   echo "${line}."
 done
+(( ! links )) || echo "The media VM reloaded at the end, for its dashboard's links."
 later="nothing more is asked"
 (( ! mullvad_asked )) || [[ -n "${mullvad}" ]] || later="the VMs ask for what was left to type"
+(( ! links )) || [[ -n "${pass[media]}" ]] || later="the VMs ask for what was left to type"
 for vm in "${chosen[@]}"; do
   [[ -z "${on_host[${vm}]:-}" || -n "${pass[${vm}]}" ]] || later="the VMs ask for what was left to type"
 done
@@ -1094,10 +1112,8 @@ for vm in "${chosen[@]}"; do
 done
 
 status=0
-# A media VM installed before, not in this run, whose dashboard now has the
-# apps or personal VM to link.
-if [[ " ${chosen[*]} " != *" media "* && -n "$(env_value VM_MEDIA_HOST)" ]] &&
-  [[ "${result[apps]:-}" == ok || "${result[personal]:-}" == ok ]]; then
+# The media VM's dashboard, which has the apps or personal VM to link.
+if (( links )) && [[ "${result[apps]:-}" == ok || "${result[personal]:-}" == ok ]]; then
   addr[media]="$(env_value VM_MEDIA_HOST)"
   step media "its dashboard given the VMs it links" "make proxmox-vm VM=media on this Pi takes its steps again."
   if ! python3 -I ../tools/vm-env.py export media | vm_ssh media "cd ${CHECKOUT}/media && make -s env-import" ||

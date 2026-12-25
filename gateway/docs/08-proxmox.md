@@ -822,9 +822,10 @@ The gateway's setup offers the first as its `vms` step, after the host's own
    key, and a Renovate VM made before whose `.env` holds a well-formed token, as
    the guest agent finds them, it asks instead whether the account or the token
    has changed, no by default, and asks for the new one only then. Enter there
-   keeps what the VM holds. Last, where this Pi's own sudo wants a password, it
-   asks for that, and keeps the login fresh until the run ends. It says the plan
-   back, and asks to go ahead.
+   keeps what the VM holds. Then the operator's password on each VM made before,
+   and on the media VM where its dashboard is to link one taken. Last, where
+   this Pi's own sudo wants a password, it asks for that, and keeps the login
+   fresh until the run ends. It says the plan back, and asks to go ahead.
 3. Removes each build that did not finish by `proxmox-vm.sh --remove`, and
    wipes each disk chosen for wiping by `proxmox-vm.sh --wipe`, below. Then,
    in one run of `make proxmox-host` (§6), makes `vmbr0` VLAN-aware where it
@@ -872,7 +873,8 @@ The gateway's setup offers the first as its `vms` step, after the host's own
     boot** is set at once. Then, for each VM, runs its `make smoke`.
 
 A media VM made before and not taken in the run is given the apps and personal
-VMs just installed, for its dashboard to link, and reloaded. Once every VM taken
+VMs just installed, for its dashboard to link, and reloaded. One whose own setup
+has not finished is left to that, which gives it the same. Once every VM taken
 is installed, the Pi's `make smoke` runs. With the Renovate VM installed, the
 dashboard's summary of the pins runs first, a few minutes, since its last run
 asked the VM before it held the Pi's key. Then, whether or not a VM stopped,

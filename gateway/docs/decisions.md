@@ -8018,9 +8018,11 @@ SSH (docs/08-proxmox.md §10).
 - **The Pi holds nearly every value.** `make vm-env` carries the shared ones,
   and the operator's own, Mullvad's number, SearXNG's contact, the Omada
   devices and Renovate's token, are asked once before anything changes. A
-  build of an hour then needs nobody watching. A VM made before keeps the key
-  or token it holds unless the operator says it has changed, so a run taken
-  again asks for neither secret.
+  build of an hour then needs nobody watching. So is the operator's password on
+  each VM made before, and on a media VM only reloaded at the end, whose sudo
+  would otherwise wait at a prompt an hour after the go-ahead. A VM made before
+  keeps the key or token it holds unless the operator says it has changed, so a
+  run taken again asks for neither secret.
 - **A value a VM would refuse is settled first.** The personal VM requires
   `BACKUP_AGE_RECIPIENT`, so it is made only once the Pi or that VM has one,
   and one the backups refuse stops the run before anything is made

@@ -2107,7 +2107,7 @@ there.
 ### The LAN VMs made and installed from the Pi (2026-12-25)
 
 `tests/vm-install.sh` ran `make proxmox-vm` and the gateway setup's `vms` and
-`monitors` steps as an account of the Pi's in a Debian 13 container: 198 of 198.
+`monitors` steps as an account of the Pi's in a Debian 13 container: 200 of 200.
 A stand-in Proxmox host answered root's SSH with stand-ins for `qm`, `pvesm` and
 `pve-firewall`. Four stand-in VMs answered the operator's, each an sshd in a
 mount namespace of its own offering ML-DSA-44 and Ed25519 host keys. The host's
@@ -2157,9 +2157,13 @@ mount namespace of its own offering ML-DSA-44 and Ed25519 host keys. The host's
   `Authentication failed`, and the run left the password to the operator,
   who typed it at a prompt naming the account and the VM. A fresh login refused
   through the personal VM's firewall took the file away again. The media VM,
-  outside the run, was given the apps VM to link. No Pi smoke followed the
+  outside the run, was given the apps VM to link and reloaded, its sudo answered
+  with the password asked for before the go-ahead. No Pi smoke followed the
   failures. The run ended with where each of the two stopped and the command
   that goes on, and `make` exited 2.
+- Enter for that password: the go-ahead said that the VMs would ask for what was
+  left to type, and the media VM's sudo was typed at the end. While its own
+  setup had not finished, it was neither asked about nor reloaded.
 - Run again over the Renovate and apps VMs, once a pull on the Pi had taken a
   new commit: nothing was made and the Renovate VM's host key came from the
   guest agent. Asked whether its token had changed, Enter said no, and no
