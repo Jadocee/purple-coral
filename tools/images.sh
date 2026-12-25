@@ -129,21 +129,23 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 build_image() {
   local tag="$1" context="$2" dockerfile="$3" args="$4" rc=0 build_args=() kv pairs
+  why=""
   if [[ -n "${args}" ]]; then
     IFS=$'\t' read -r -a pairs <<<"${args}"
     for kv in "${pairs[@]}"; do build_args+=(--build-arg "${kv//\$\$/\$}"); done
   fi
   if [[ "${STACK_ROOTLESS:-0}" == 1 ]]; then
     stage="$(mktemp -d)" || return 1
+    # Called as a condition, so nothing here ends it by itself.
     cp -R "${context}/." "${stage}/" || { rm -rf -- "${stage}"; stage=""; return 1; }
     # By name: chown finds the login group a trailing colon asks for only
     # through a name, and refuses a bare UID's, "invalid spec" (observed).
-    chown -R "$(stack_account):" "${stage}"
-    chmod 0755 "${stage}"
+    { chown -R "$(stack_account):" "${stage}" && chmod 0755 "${stage}"; } || { rm -rf -- "${stage}"; stage=""; return 1; }
     dockerfile="${stage}/${dockerfile#"${context}/"}"
     context="${stage}"
   fi
-  pm build --quiet --platform "${platform}" --tag "${tag}" --file "${dockerfile}" "${build_args[@]}" "${context}" >/dev/null || rc=$?
+  why="$(pm build --quiet --platform "${platform}" --tag "${tag}" --file "${dockerfile}" "${build_args[@]}" "${context}" 2>&1 >/dev/null)" || rc=$?
+  [[ -z "${why}" ]] || printf '%s\n' "${why}" >&2
   [[ -z "${stage}" ]] || rm -rf "${stage:?}"
   stage=""
   return "${rc}"
@@ -191,6 +193,8 @@ build_again() {
   local wait
   for wait in 10 30; do
     build_image "$@" && return 0
+    # Docker Hub's limit on pulls, met by a base image: it lifts in hours.
+    [[ "${why}" != *toomanyrequests* ]] || return 1
     echo "The build failed, as above. It is tried again in ${wait} seconds." >&2
     sleep "${wait}"
   done

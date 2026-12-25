@@ -13,12 +13,13 @@
 # hides, what it leaves as it is and what it takes from AppArmor's records.
 # Then tools/images.sh past a download that fails once and one that fails each
 # time. Last, a second up waits for the first, one cut short leaves no secret
-# behind, and what it had not restarted yet the next one does. A registry that
-# refuses for its limit is asked for no other image, and none is asked twice
-# for the same one. Each case states what it expects, and the run exits 1 if
-# any does not hold. Run it when tools/stack.sh's up, the units' install or
-# the wait in tools/podman.sh, tools/stack-why.py or tools/images.sh changes
-# (the estate's AGENTS.md, section 1).
+# behind, and what it had not restarted yet the next one does. An up of one
+# service leaves another's change alone. A registry that refuses for its
+# limit, or answers nothing, is asked for no other image, and none is asked
+# twice for the same one. Each case states what it expects, and the run exits
+# 1 if any does not hold. Run it when tools/stack.sh's up, the units' install
+# or the wait in tools/podman.sh, tools/stack-why.py or tools/images.sh
+# changes (the estate's AGENTS.md, section 1).
 #
 #   sudo tests/stack.sh   needs root's Podman and the image tests/sandbox.sh
 #                         build makes, and no network
@@ -399,20 +400,30 @@ missing() {
   echo "$?" >"${PLANT}/${p}-one.rc"
   id >"${PLANT}/${p}-one.ids"
   ROOT="${PLANT}/${p}" bash -c "${lib}; ls \"\$(stack_unit_dir)\"" >"${PLANT}/${p}-one.units"
+  # One by hand, of the whole stack, which names none to leave out.
+  whole hand
+  id >"${PLANT}/${p}-hand.ids"
   echo 'COMPOSE_PROFILES=broken' >>"${PLANT}/${p}/.env"
   STACK_WITHOUT='' whole broken
   id >"${PLANT}/${p}-broken.ids"
 }
 for p in ph rh; do missing "${p}" & done
 
-# Images made here from a server that answers 503 once, or each time.
-mkdir -p "${PLANT}/pi/scripts" "${PLANT}"/pi/{never,once,plain}
+# Images made here from a server that answers 503 once, or each time, and one
+# on an image that a registry refuses for its limit.
+mkdir -p "${PLANT}/pi/scripts" "${PLANT}"/pi/{never,once,plain,limited}
 sed 's/STACK_PROJECT=pl/STACK_PROJECT=pi/; s/selfhost-pl/selfhost-pi/' "${PLANT}/pl/scripts/lib.sh" >"${PLANT}/pi/scripts/lib.sh"
 echo 'IMAGE_REGISTRY=127.0.0.1:9/none' >"${PLANT}/pi/.env"
 printf 'name: pi\nservices:\n' >"${PLANT}/pi/compose.yaml"
 for one in never once plain; do
   printf '  %s: {image: "plant-%s:1", build: {context: ./%s}}\n' "${one}" "${one}" "${one}" >>"${PLANT}/pi/compose.yaml"
   printf 'FROM scratch\nADD http://127.0.0.1:8998/%s /file\n' "${one}" >"${PLANT}/pi/${one}/Dockerfile"
+done
+echo '  limited: {image: "plant-limited:1", build: {context: ./limited}}' >>"${PLANT}/pi/compose.yaml"
+echo 'FROM limits.test:8998/limited-base:1' >"${PLANT}/pi/limited/Dockerfile"
+for one in holds limits; do
+  echo "127.0.0.1 ${one}.test" >>/etc/hosts
+  printf '[[registry]]\nlocation = "%s.test:8998"\ninsecure = true\n' "${one}" >>/etc/containers/registries.conf.d/planted.conf
 done
 # It is a registry too, which holds nothing: it answers for one image after ten
 # seconds, for one never and for any limited with its limit on pulls.
@@ -489,12 +500,11 @@ disown "${server}"
 
 # A stack whose images come from that registry, by two of its names, so that
 # the limit of the one is not the other's.
-mkdir -p "${PLANT}/pt/scripts" "${PLANT}/pt-tmp"
-sed 's/STACK_PROJECT=pl/STACK_PROJECT=pt/; s/selfhost-pl/selfhost-pt/' "${PLANT}/pl/scripts/lib.sh" >"${PLANT}/pt/scripts/lib.sh"
-for one in holds limits; do
-  echo "127.0.0.1 ${one}.test" >>/etc/hosts
-  printf '[[registry]]\nlocation = "%s.test:8998"\ninsecure = true\n' "${one}" >>/etc/containers/registries.conf.d/planted.conf
+mkdir -p "${PLANT}"/p{t,e}/scripts "${PLANT}/pt-tmp"
+for one in pt pe; do
+  sed "s/STACK_PROJECT=pl/STACK_PROJECT=${one}/; s/selfhost-pl/selfhost-${one}/" "${PLANT}/pl/scripts/lib.sh" >"${PLANT}/${one}/scripts/lib.sh"
 done
+echo 'STACK_PULL_LIMIT="${PLANT_PULL_LIMIT:-${STACK_PULL_LIMIT}}"' >>"${PLANT}/pt/scripts/lib.sh"
 # What web is told, then any services beside it.
 defined() {
   printf 'TURN=%s\nPLANT_PASSWORD=%s\n' "$1" "${SECRET}" >"${PLANT}/pt/.env"
@@ -514,6 +524,12 @@ YAML
 }
 web='web: {<<: *planted, container_name: pt-web}'
 turn() { podman container inspect -f '{{.Id}} {{range .Config.Env}}{{println .}}{{end}}' pt-web 2>/dev/null | grep -oE '^[0-9a-f]{12}|TURN=.*' | xargs; }
+turns() {
+  local c
+  for c in pt-app pt-base pt-web; do
+    echo "${c}: $(podman container inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "${c}" 2>/dev/null | sed -n 's/^TURN=//p')"
+  done | xargs
+}
 stack_pt() {
   timeout 400 "${PLANT}/tools/stack.sh" "${PLANT}/pt" "${@:2}" >"${PLANT}/pt-$1.log" 2>&1
   echo "$?" >"${PLANT}/pt-$1.rc"
@@ -547,6 +563,25 @@ stack_pt() {
   defined third "${web}" 'a: {<<: *planted, container_name: pt-a, image: "limits.test:8998/limited-a:1"}' \
     'b: {<<: *planted, container_name: pt-b, image: "limits.test:8998/limited-b:1"}'
   stack_pt limited pull
+  defined third "${web}" 'a: {<<: *planted, container_name: pt-a, image: "holds.test:8998/stalls:2"}' \
+    'b: {<<: *planted, container_name: pt-b, image: "holds.test:8998/unasked:1"}'
+  PLANT_PULL_LIMIT=8 stack_pt endless pull
+  # Three changed, and an up of one that waits for another.
+  pair=('base: {<<: *planted, container_name: pt-base}'
+    'app: {<<: *planted, container_name: pt-app, depends_on: {base: {condition: service_started}}}')
+  defined fifth "${web}" "${pair[@]}"
+  stack_pt five up
+  defined sixth "${web}" "${pair[@]}"
+  stack_pt app up app
+  turns >"${PLANT}/pt-app.turns"
+  stack_pt rest up
+  turns >"${PLANT}/pt-rest.turns"
+  # A stack with nothing in place, whose one image cannot be had.
+  printf 'name: pe\nservices:\n  gone: {image: "holds.test:8998/gone:1", container_name: pe-gone, network_mode: none, command: ["/bin/sleep", "3600"]}\n' \
+    >"${PLANT}/pe/compose.yaml"
+  : >"${PLANT}/pe/.env"
+  timeout 100 "${PLANT}/tools/stack.sh" "${PLANT}/pe" up >"${PLANT}/pe.log" 2>&1
+  echo "$?" >"${PLANT}/pe.rc"
 } &
 wait
 kill "${server}"
@@ -670,6 +705,9 @@ for p in ph rh; do
     "${rc} $(cat "${PLANT}/${p}-one.ids")" "0 $(cat "${PLANT}/${p}-barred.ids")"
   out="$(cat "${PLANT}/${p}-one.units")"
   expect "... nor puts back a unit of theirs, which the next boot would start" lacks "${p}-made" "${p}-requires" "${p}-wants"
+  told "${p}-hand"
+  expect "${p}: so does an up by hand that names none of them, which exits 3" is \
+    "${rc} $(cat "${PLANT}/${p}-hand.ids")" "3 $(cat "${PLANT}/${p}-barred.ids")"
 done
 
 section "5. one service that never starts, among others"
@@ -692,6 +730,9 @@ expect "... and is named, after three tries" like '^never: plant-never:1 could n
   '^The build failed, as above\. It is tried again in 10 seconds\.$' '^The build failed, as above\. It is tried again in 30 seconds\.$'
 out="$(grep -v '^/v2/' "${PLANT}/server.log" | sort | uniq -c | xargs)"
 expect "... the server asked three times, twice for the one that failed once and once for the rest" is "${out}" "3 /never 2 /once 1 /plain 1 /stalls"
+told pi
+expect "one whose base image a registry refuses for its limit is named" like '^limited: plant-limited:1 could not be built'
+expect "... and not tried again, unlike the one that failed" is "$(grep -c 'It is tried again in 10 seconds' <<<"${out}")" 2
 told pj
 expect "Ctrl-C at a build ends the run with 130, and it is not tried again" is "${rc} $(grep -c 'tried again' <<<"${out}")" "130 0"
 out="$(podman images --format '{{.Repository}}:{{.Tag}}' | grep '^localhost/plant-' | sort | xargs)"
@@ -729,6 +770,19 @@ expect "... named with what it said, and the next image for the same reason" lik
   '^could not pull limits\.test:8998/limited-a:1: .*(toomanyrequests|too many requests)' \
   '^could not pull limits\.test:8998/limited-b:1: limits\.test:8998 refuses or does not answer, as above$'
 expect "... for which it is not asked" is "$(grep -c limited-b "${PLANT}/server.log")" 0
+told pt-endless
+expect "so does one that never answers, at the limit of a pull" like \
+  '^could not pull holds\.test:8998/stalls:2: nothing came of it in 0 minutes$' \
+  '^could not pull holds\.test:8998/unasked:1: holds\.test:8998 refuses or does not answer, as above$'
+expect "... and it is asked for no other" is "$(grep -c '/unasked/' "${PLANT}/server.log")" 0
+told pt-app
+expect "an up of one service restarts it and what it waits for" like '^Restarting what changed: pt-(app pt-base|base pt-app)$'
+expect "... and leaves another's change alone" is "${rc} $(cat "${PLANT}/pt-app.turns")" "0 pt-app: sixth pt-base: sixth pt-web: fifth"
+told pt-rest
+expect "... which the next up takes" like '^Restarting what changed: pt-web$'
+expect "... with nothing else left behind" is "${rc} $(cat "${PLANT}/pt-rest.turns")" "0 pt-app: sixth pt-base: sixth pt-web: sixth"
+told pe
+expect "a stack of which nothing could be put in place fails with 1" is "${rc}" 1
 
 printf '\n%d passed, %d failed\n' "${passed}" "${failed}"
 : >/run/plant/ended

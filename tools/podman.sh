@@ -57,10 +57,14 @@ as_account() {
 # whoever calls it. This and pm_ctl say return $?, since a bare return run
 # from a trap gives the status the trap began with, not the command's.
 pm() {
-  [[ "${STACK_ROOTLESS:-0}" == 1 ]] || { podman "$@" 9>&-; return $?; }
   local uid
+  local -a run=(podman)
+  # Where a caller bounds it, as stack_fetch bounds a pull.
+  [[ -z "${PM_LIMIT:-}" ]] || run=(timeout --foreground "${PM_LIMIT}" podman)
+  # 9 is the lock tools/stack.sh holds, which nothing Podman leaves may keep.
+  [[ "${STACK_ROOTLESS:-0}" == 1 ]] || { "${run[@]}" "$@" 9>&-; return $?; }
   uid="$(stack_uid)" || return 1
-  if [[ "$(id -u)" == "${uid}" ]]; then podman "$@" 9>&-; else as_account podman "$@" 9>&-; fi
+  if [[ "$(id -u)" == "${uid}" ]]; then "${run[@]}" "$@" 9>&-; else as_account "${run[@]}" "$@" 9>&-; fi
 }
 
 # systemctl for the stacks' units: the system's, or the account's manager.
@@ -163,12 +167,13 @@ stack_install() {
   if [[ "${STACK_ROOTLESS:-0}" == 1 ]]; then
     owner="$(stack_account)" || { rm -rf "${rendered:?}"; return 1; }
   fi
+  (( ${#STACK_ASKED[@]} == 0 )) || stack_narrow "${rendered}" "${STACK_ASKED[@]}" || { rm -rf "${rendered:?}"; return 1; }
   install -d -m 0755 "${units}" "${target}"
   install -d -m 0700 -o "${owner}" "${env_dir}"
   stack_hold "${rendered}" "${units}"
   local f name
   for f in "${units}"/*.container; do
-    [[ -e "${f}" ]] || continue
+    [[ -e "${f}" && ${#STACK_ASKED[@]} -eq 0 ]] || continue
     name="$(basename "${f}" .container)"
     [[ -e "${rendered}/${name}.container" || " ${STACK_HELD[*]} " == *" ${name} "* ]] && continue
     pm_ctl stop "${name}.service" >/dev/null 2>&1 || true
@@ -203,6 +208,31 @@ stack_install() {
   return 0
 }
 
+# The render in $1 cut down to the services named and all they wait for, so
+# that up SERVICE pulls, puts in place and restarts those alone: it neither
+# takes another's change without a restart nor puts back one left out.
+declare -ga STACK_ASKED=()
+stack_narrow() {
+  local rendered="$1" s f need i
+  local -a keep=()
+  shift
+  for s in "$@"; do
+    f="${rendered}/${s}.container"
+    [[ -e "${f}" ]] || f="$(grep -lxF "Description=${STACK_PROJECT} ${s}" "${rendered}"/*.container | head -n1)" || true
+    [[ -n "${f}" ]] || { echo "${STACK_PROJECT} has no service ${s}, or COMPOSE_PROFILES leaves it off." >&2; return 1; }
+    keep+=("$(basename "${f}" .container)")
+  done
+  for (( i = 0; i < ${#keep[@]}; i++ )); do
+    while IFS= read -r need; do
+      [[ " ${keep[*]} " == *" ${need} "* || ! -e "${rendered}/${need}.container" ]] || keep+=("${need}")
+    done < <(sed -nE 's/^(Wants|Requires)=(.*)\.service$/\2/p' "${rendered}/${keep[i]}.container")
+  done
+  for f in "${rendered}"/*.container; do
+    s="$(basename "${f}" .container)"
+    [[ " ${keep[*]} " == *" ${s} "* ]] || rm -f -- "${f}" "${rendered}/env/${s}.env"
+  done
+}
+
 # The unit $2 out of those in $1, so that neither the target nor the next boot
 # starts it.
 stack_out() {
@@ -225,7 +255,7 @@ stack_hold() {
   local rendered="$1" units="$2" f name image how needs more=1
   STACK_HELD=() STACK_BARRED=()
   # The list holds until a caller gives another, empty once each is made:
-  # an up without one, as firstrun's of Janitorr or one by hand, reads it.
+  # an up without one, by hand, reads it.
   local list="${STACK_ENV_DIR%/*}/without"
   if [[ -v STACK_WITHOUT ]]; then
     printf '%s\n' "${STACK_WITHOUT}" >"${list}"
@@ -729,7 +759,11 @@ stack_wait() {
 # its limit on pulls is asked for no other in the same run: it would refuse
 # those too, each after two minutes of Podman's own tries.
 STACK_REFUSED=()
+# Each image that could not be pulled, asked for once in a run, so that the
+# services that share one stay on one release. No pull ends by itself where the
+# registry takes the request and answers nothing.
 declare -gA STACK_MISSED=()
+STACK_PULL_LIMIT=7200
 stack_fetch() {
   local image="$1" registry="${1%%/*}" why
   [[ -z "${STACK_MISSED[${image}]:-}" ]] || return 1
@@ -739,10 +773,12 @@ stack_fetch() {
     echo "could not pull ${image}: ${registry} refuses or does not answer, as above" >&2
     return 1
   fi
-  why="$(pm pull -q "${image}" 2>&1 >/dev/null </dev/null)" && { unset "STACK_MISSED[${image}]"; return 0; }
+  why="$(PM_LIMIT="${STACK_PULL_LIMIT}" pm pull -q "${image}" 2>&1 >/dev/null </dev/null)" && { unset "STACK_MISSED[${image}]"; return 0; }
+  (( $? != 124 )) || why="nothing came of it in $(( STACK_PULL_LIMIT / 60 )) minutes"
   why="${why##*$'\n'}"
   echo "could not pull ${image}: ${why#Error: }" >&2
-  case "${why,,}" in *toomanyrequests* | *"too many requests"* | *"i/o timeout"*) STACK_REFUSED+=("${registry}") ;; esac
+  # An address that drops each packet costs as long, and says i/o timeout.
+  case "${why,,}" in *toomanyrequests* | *"too many requests"* | *"i/o timeout"* | "nothing came"*) STACK_REFUSED+=("${registry}") ;; esac
   return 1
 }
 

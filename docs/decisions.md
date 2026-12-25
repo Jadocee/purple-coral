@@ -712,6 +712,9 @@ of another service included, until a run that sets it again. A service in place
 that would newly wait for one left out goes on as it was, and a new one starts
 without it.
 
+An `up` of named services takes those and what they wait for. It leaves any
+other's change alone, for the next whole `up` to take and restart.
+
 One `install` or `up` of a stack runs at a time. A second says that it waits,
 and goes on once the first has put its units in place and queued their starts,
 not once they are up. What a run changed and was stopped before it restarted,
@@ -738,6 +741,11 @@ exits 1. `tools/reinstall.sh` goes on from a 3 to the restore, and exits 3 too.
 - A registry that refuses one image for its limit on pulls refuses the next as
   well, each after two minutes of Podman's own tries. So it is asked for no
   other in the same run, nor is one that does not answer, and no image twice.
+- A pull never ends where the registry takes the request and then says nothing
+  (observed, Podman 5.4.2). `up` ends each at two hours.
+- An `up` of one service once put every changed unit in place and restarted
+  that one alone. The rest ran on under their old definitions, with nothing left
+  to tell the next `up`.
 - A run makes its units before it pulls. Two at once, and one that waited long
   for an image put its older units over those the other had just put there.
 - An image made here can take 41 files from npm and GitHub, one by one. Podman

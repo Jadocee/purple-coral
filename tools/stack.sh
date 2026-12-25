@@ -4,17 +4,17 @@
 #
 #   tools/stack.sh <dir> install            render the units and put them in place
 #   tools/stack.sh <dir> up [service...]    the units brought up to date, then the
-#                                           target started, or the services named,
-#                                           every running unit that changed, or
+#                                           target started, or only the services
+#                                           named and those they depend on, every
+#                                           running unit of them that changed, or
 #                                           started before Podman's settings, a
 #                                           secret file it binds or a render it
 #                                           reads did, or whose container has
 #                                           another AppArmor label than
 #                                           Podman's, restarted, and each
 #                                           waited for until it is healthy, as
-#                                           docker compose up -d --wait did,
-#                                           with those it depends on, what it
-#                                           still waits for said every
+#                                           docker compose up -d --wait did, what
+#                                           it still waits for said every
 #                                           30 seconds. A unit that restarts
 #                                           twice is given up, with those that
 #                                           wait for it, and the rest waited
@@ -87,6 +87,8 @@ case "${cmd}" in
     echo "${STACK_PROJECT}'s units are in $(stack_unit_dir)."
     ;;
   up)
+    # shellcheck disable=SC2034  # read by stack_install
+    STACK_ASKED=("$@")
     stack_install || exit 1
     # One named that was left out just now has no unit to start or wait for.
     want=() here=()
@@ -125,7 +127,7 @@ case "${cmd}" in
     restart=()
     while IFS= read -r u; do
       [[ -n "${u}" ]] || continue
-      (( $# == 0 )) || [[ " ${want[*]} " == *" ${u} "* ]] || continue
+      (( $# == 0 )) || [[ " ${want[*]} ${STACK_CHANGED[*]} " == *" ${u} "* ]] || continue
       [[ " ${restart[*]} ${again[*]} " == *" ${u} "* ]] && continue
       # A start queued for a unit that is still starting joins that start,
       # and would leave the container of its old definition running.
@@ -158,6 +160,8 @@ case "${cmd}" in
       echo "Not started, or left as it was, for want of its image: ${held[*]}. The next up tries each pull again, and make build builds one made here." >&2
       rc=3
     fi
+    # With no unit in place there is no stack for the caller to go on with.
+    (( rc == 0 || $# || $(stack_services | wc -l) )) || rc=1
     exit "${rc}"
     ;;
   down) stack_down "$@" ;;

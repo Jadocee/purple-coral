@@ -75,6 +75,8 @@ Debian 13's Podman under systemd.
   be made is held the same way. A second `make up` waits until the first has
   queued its starts ([decisions.md](decisions.md), One service that cannot
   start costs itself alone).
+- **`../tools/stack.sh . up <service>` takes that service alone**, with those it
+  waits for. Any other's change waits for the next `make up`.
 - **Dependencies.** A dependency the stacks mark `restart: true` restarts its
   dependents with it. Any other is wanted, not required, so one service's
   restart takes no other down. gluetun's members follow it, and
