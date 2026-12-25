@@ -786,7 +786,7 @@ gives the personal VM 4 GiB and leaves room for ZFS's mirror (§3).
 passes (§6), from the Pi's `gateway/`:
 
 ```bash
-make proxmox-vm                     # each VM not both on the host and in .env
+make proxmox-vm                     # each VM not installed yet
 make proxmox-vm VM='apps personal'  # these alone, made before or not
 ```
 
@@ -799,20 +799,23 @@ The gateway's setup offers the first as its `vms` step, after the host's own
    with what each holds and its storage `hdd`. A host that can start no VM, or
    has no `vmbr0`, stops the run here, before any question.
 2. Asks for everything before it changes anything: the VMs, the operator's
-   account on them and each VM's address, §1's plan by default. A VM whose
-   build did not finish is offered afresh, removed first. Then the media VM's
-   card and library disk, and a disk for storage `hdd` where the host has none
-   and the apps or personal VM is to be made. Each disk offered shows what it
-   holds. The library takes a blank disk or one with a filesystem labelled
-   `media`, and storage `hdd` a blank disk or one with an empty partition
-   table. A disk that holds anything else is taken only once the operator
-   types `wipe`, and Enter chooses again. Then Mullvad's account number,
-   SearXNG's contact for the apps VM, the Renovate VM's GitHub token and, with
-   `omada` in `APPS_PROFILES`, the Omada devices. The number and the token are
-   not shown as they are typed, and are kept nowhere on the Pi. Enter keeps
-   the token of a Renovate VM made before, offered only where the guest agent
-   finds a well-formed one in its `.env`. It says the plan back, and asks to go
-   ahead.
+   account on them and each VM's address, §1's plan by default. A VM whose build
+   did not finish is offered afresh, removed first. A VM on the host and in
+   `.env` is offered again while its install has not finished: the host holds no
+   firewall file the Pi wrote for it, or its guest agent tells that its smoke
+   test's timer is not yet enabled. One whose agent does not answer is named and
+   left to `make proxmox-vm`. Then the media VM's card and library disk, and a
+   disk for storage `hdd` where the host has none and the apps or personal VM is
+   to be made. Each disk offered shows what it holds. The library takes a blank
+   disk or one with a filesystem labelled `media`, and storage `hdd` a blank
+   disk or one with an empty partition table. A disk that holds anything else is
+   taken only once the operator types `wipe`, and Enter chooses again. Then
+   Mullvad's account number, SearXNG's contact for the apps VM, the Renovate
+   VM's GitHub token and, with `omada` in `APPS_PROFILES`, the Omada devices.
+   The number and the token are not shown as they are typed, and are kept
+   nowhere on the Pi. Enter keeps the token of a Renovate VM made before,
+   offered only where the guest agent finds a well-formed one in its `.env`. It
+   says the plan back, and asks to go ahead.
 3. Removes each build that did not finish by `proxmox-vm.sh --remove`, and
    wipes each disk chosen for wiping by `proxmox-vm.sh --wipe`, below. Then,
    in one run of `make proxmox-host` (§6), makes `vmbr0` VLAN-aware where it
@@ -851,8 +854,10 @@ The gateway's setup offers the first as its `vms` step, after the host's own
 
 It ends with each VM's address and MAC, for the router's reservation, the one
 step left by hand (docs/05-router.md §1). Then the passwords each build
-showed, and the Pi's `make smoke`. A step that fails stops its VM alone, but
-for those step 3 and step 4 name.
+showed, and the Pi's `make smoke`. With the Renovate VM installed, the
+dashboard's summary of the pins runs first, a few minutes, since its last run
+asked the VM before it held the Pi's key. A step that fails stops its VM alone,
+but for those step 3 and step 4 name.
 `make proxmox-vm VM=<vm>` takes each step again, every one safe to repeat, and
 asks for the operator's password on a VM made before. `tests/vm-install.sh`
 runs it against a stand-in host and four stand-in VMs (records.md).

@@ -402,12 +402,15 @@ the newer kernels in trixie-backports.
 
 The step adds `contrib`, `non-free` and `non-free-firmware` to Debian's
 sources for trixie, keeping each file it changes in
-`/var/backups/selfhost-apt` first. It installs the kernel's headers and the
-driver without a desktop's packages: `nvidia-kernel-dkms`, `nvidia-smi`,
-`libcuda1`, `libnvcuvid1`, `libnvidia-encode1` and `nvidia-persistenced`.
-The libraries are what the container toolkit hands Jellyfin: CUDA, NVDEC and
-NVENC. DKMS builds the module for each kernel installed, and the step loads
-it and has `nvidia-smi` name the card:
+`/var/backups/selfhost-apt` first. Debian's cloud image, which the VM runs,
+names the archive in mirror lists under `/etc/apt/mirrors`, and a source
+whose list names only Debian's archive counts as Debian's. It installs the
+kernel's headers and the driver without a desktop's packages:
+`nvidia-kernel-dkms`, `nvidia-smi`, `libcuda1`, `libnvcuvid1`,
+`libnvidia-encode1` and `nvidia-persistenced`. The libraries are what the
+container toolkit hands Jellyfin: CUDA, NVDEC and NVENC. DKMS builds the
+module for each kernel installed, and the step loads it and has `nvidia-smi`
+name the card:
 
 ```bash
 nvidia-smi --query-gpu=name,driver_version --format=csv,noheader

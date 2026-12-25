@@ -480,8 +480,8 @@ archive that day: 94 of 94.
 ### Every package's files read each week (2026-12-12)
 
 `tests/host-health.sh` in a Debian 13 container with dpkg 1.22.22 and 79
-packages, on 2026-12-15: 34 of 34. On 2026-12-12, before its check of the
-filesystems `/etc/fstab` mounts, 29 of 29.
+packages, on 2026-12-25: 40 of 40. On 2026-12-15, before it passed over a
+file its own package's script writes into, 34 of 34.
 
 - The first run read every package once, finished the sweep and passed.
   The next run read none.
@@ -494,6 +494,11 @@ filesystems `/etc/fstab` mounts, 29 of 29.
   nothing held.
 - A changed configuration file, a changed file under `/etc` and a missing
   file under `/usr` passed, while `dpkg --verify` named all three.
+- A stand-in for rpi-usb-gadget 1.0.6, built with `dpkg-deb`, its
+  `g_ether.conf` as that release ships it and its postinst writing a serial
+  number in. The run passed and named no file, while `dpkg --verify` saw the
+  checksum differ. Another change to the file failed the run, naming it and
+  the package. Installed again, the next run passed.
 - With each read slowed to half a second, the first run stopped at its 20
   seconds, having read packages in order, and kept the next one's name. Later
   runs went on from there and finished the sweep, each package read once.
@@ -696,8 +701,16 @@ commands stand-ins that logged each call and exited as each case set:
 - With `wg-easy-totp.sh` failing, it still offered `akadmin`'s command and ran
   it on Enter, then failed, naming `--only accounts` to resume.
 - A check that could not tell skipped, saying so, and `--dry-run` ran nothing.
+- On 2026-12-25, with `account_offer` alone and a check whose words broke
+  between `make` and `authentik-password`, as `authentik-password.sh --check`
+  wrapped them before: the words were read as one line and folded at 74
+  columns with the command kept whole, and the command ran. The operator's run
+  that day had printed the words and offered nothing. The check now prints a
+  line alone.
 - Not run: the step against a live wg-easy and Authentik, whose checks ran
-  apart from it (`akadmin`'s password by command).
+  apart from it (`akadmin`'s password by command). Nor the blueprint check
+  naming a superuser with no second factor apart from the blueprints, or the
+  apply's note of it, against a live Authentik.
 
 ### Every host's health checks at two minutes, and the Pi's radios (2026-12-12)
 
@@ -891,6 +904,27 @@ On a Debian 13 test host behind a provider's NAT, with no `.env`:
   failed as well.
 - Not run: on the Pi, behind a real carrier-grade or double NAT, or with a real
   `ping` meeting a router's time-exceeded reply.
+
+### `${WG_HOST}`'s record held DNS-only (2026-12-25)
+
+`tests/wg-record.sh` against a stand-in for Cloudflare's API on a loopback
+port: 18 of 18. The stand-in held two zones, one inside the other, and refused
+any token but the one it knew.
+
+- A proxied record and its duplicate, one named in capitals, were set
+  DNS-only in the zone nearest the name, each write `proxied` false and
+  nothing more. The AAAA record of the name, 150 other records and the outer
+  zone's record of the name were left as they were. The records were read
+  across two pages.
+- A second run said both were DNS-only and wrote nothing. A record DNS-only
+  already was said to be, and a name with no record yet left to the updater.
+- With no token nothing was sent. The token travelled in the header alone and
+  was never printed.
+- A token refused, a name in no zone the token reads and an empty `WG_HOST`
+  each exited 1. Answers of 429 and 500 exited 2 with nothing written. A
+  redirect was not followed. An API in clear off the host was refused before
+  anything was sent, and an API out of reach exited 2.
+- Not run: against Cloudflare itself, or in the vpn step on the Pi.
 
 ### Post-quantum WireGuard and TLS (2026-12-01)
 
@@ -1394,6 +1428,35 @@ An address outside the estate at 62% passed the router's line, with a note
 naming it as a likely relay. With 300 queries counted, and with none, it
 wrote no line. Not run: against a live AdGuard, or on the Pi.
 
+### The LAN's DHCP and the VMs' addresses, from the Pi (2026-12-25)
+
+`tests/lan-smoke.sh` in a privileged Debian 13 container, with dnsmasq
+2.91-1+deb13u2 and iputils-arping 20240905-3: 19 of 19. Network namespaces stood
+in for the Pi, the LAN's switch, two DHCP servers, two VMs with Proxmox's MAC
+prefix and a device. The Pi's input chain dropped at its policy, and counted
+what it dropped on port 68.
+
+- `tools/dhcp-offers.py` printed the one server's address, its MAC and the
+  DNS server it handed out. Its packet socket saw the offer the Pi's input
+  chain dropped, and no lease was made. A second resolver was printed in the
+  offer's order, and an offer with none as an empty list. Two servers were
+  printed once each, and with none it printed nothing and passed. A missing
+  interface, no `CAP_NET_RAW` and a time that is not a number each exited 2.
+- The smoke's checks, cut from `smoke.sh` and sourced as `make smoke` runs
+  them: the router handing out the Pi alone passed, and with failover on,
+  `DNS_VIP` alone. A second resolver failed, naming both and docs/05-router.md
+  §2. A second server failed by its address and MAC, while the router's offer
+  passed.
+- With no DHCP server it noted so. A VM alone at its address passed. A device
+  at a VM's address failed as not a Proxmox guest, and a device beside a VM
+  failed, naming both MACs. An address nothing answered for was noted.
+- Two faults were found before commit, each fixed. A Pi without failover held
+  no `arping`, so the check of the VMs' addresses skipped, which the daily
+  smoke fails under `--strict`. The packages step now installs
+  `iputils-arping` on every Pi. ShellCheck 0.12.0 named a race in the test's
+  own wait for each server.
+- Not run: on the Pi, against the router and the household's devices.
+
 ### The Proxmox host's script (2026-12-24)
 
 `tests/proxmox-host.sh` ran `scripts/proxmox-host.sh` in a Debian 13 container
@@ -1876,7 +1939,9 @@ there.
 ### The LAN VMs made and installed from the Pi (2026-12-25)
 
 `tests/vm-install.sh` ran `make proxmox-vm` and the gateway setup's `vms` step
-as an account of the Pi's in a Debian 13 container: 103 of 103. On 2026-12-24,
+as an account of the Pi's in a Debian 13 container: 107 of 107. Earlier that
+day, before installs that did not finish were offered again, the dashboard's
+summary and the order of the driver's lines, 103 of 103. On 2026-12-24,
 without the sentence naming the operator's values, 102 of 102. Earlier that
 day, before the checkouts' fast-forward, the restart that did not come back and
 the missing token, 92 of 92, before and after setup gained its `accounts` step.
@@ -1905,10 +1970,12 @@ personal VM.
 - sudo was answered on the run's own prompt,
   `[estate-<16 hex digits>] password: `, and Mullvad's number without its
   spaces, shown nowhere. `keep` and the question after it were answered once a
-  fresh login passed. The firewall, printed on the Pi, was kept after a fresh
-  login through it. Then `make smoke` and `make transcode` as root, Start at
-  boot, the router's reservation with the VM's MAC, the passwords again and
-  the Pi's `make smoke`.
+  fresh login passed, the driver's line on the line after each answer. The
+  firewall, printed on the Pi, was kept after a fresh login through it. Then
+  `make smoke` and `make transcode` as root, Start at boot, the router's
+  reservation with the VM's MAC, the passwords again and the Pi's
+  `make smoke`, with no summary of the pins run first, as no Renovate VM was
+  installed.
 - The apps, Renovate and personal VMs in one run: each build took its own
   options, `--convert --omada` for the apps VM. The apps VM's `.env` took
   SearXNG's contact and the Omada devices, which a sentence after the Pi's
@@ -1929,13 +1996,16 @@ personal VM.
   Pi's revision, saying so. A rule admitting every source, appended to the
   Renovate VM's own `proxmox-firewall.sh`, stayed in its checkout and never
   reached the host, as the Pi printed the file from its own checkout. The apps
-  VM's file was unchanged, its devices offered as the default.
+  VM's file was unchanged, its devices offered as the default. Just before the
+  Pi's `make smoke`, the dashboard's summary of the pins was restarted as
+  root, the Renovate VM being installed.
 - The apps VM's build left unfinished: named and declined, it was left as it
   was and nothing was done. Offered with no VM named, it was removed by
   `proxmox-vm.sh --remove`, then storage `hdd` was made, with no restart, on
   the one free disk the media VM's library did not hold. Then the VM was
-  made, in that order. The plan said both, and the VMs made whole were left
-  to their own runs.
+  made, in that order. The plan said both. The VMs installed were left to
+  their own runs, and the personal VM, whose firewall a fresh login had
+  refused, was offered again.
 - The apps VM afresh on a host whose `vmbr0` was not VLAN-aware, the one free
   disk holding ext4: Enter at the wipe asked again, and `wipe` took it. The
   plan named the wipe, the bridge and the pool. The build was removed, the
@@ -1965,7 +2035,9 @@ personal VM.
 - The `vms` step: a dry run said what it would offer, off a terminal and with
   no host it left the VMs, and a host taking no key of the account's was left
   alone. With one that did, it ran the installer, and the real survey found
-  each VM made, so nothing was chosen.
+  each VM made. A VM whose smoke timer was not yet enabled, as an install that
+  did not finish leaves it, was offered again and its steps taken again once
+  taken up. One whose guest agent was silent was named and left alone.
 - The first runs found five faults, each fixed. `tee /dev/stderr` could not open
   another account's terminal. The apps VM's printer reads its ports through the
   whole model, which needs secrets only the VM holds, so the Pi gives those
@@ -1996,6 +2068,11 @@ personal VM.
   after the Pi's. In a Debian 13 container with systemd, the script's own
   install of netavark printed neither line and kept the rest. An install of a
   missing package there still exited 1 with apt's error.
+- The operator's `make setup` on 2026-12-25: its `vms` step passed over the
+  media, apps and personal VMs as made, though each install had stopped at
+  preflight. The Pi's smoke read the Renovate VM's tiles from the summary the
+  reload had run, before the VM held the Pi's key. The driver's line came
+  before the answer the VM echoed. Each is fixed as above.
 - Not run: a VM installed whole on the host (docs/gaps.md, item 56), or
   Mullvad's own account.
 

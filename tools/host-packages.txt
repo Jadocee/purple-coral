@@ -92,8 +92,7 @@ debian   logrotate                           >=3.22.0-1                     gate
 debian   qrencode                            >=4.1.1-2                      gateway
 debian   keepalived                          >=1:2.3.3-1                    standby
 debian   keepalived                          >=1:2.3.3-1                    gateway  when=DNS_VIP
-debian   iputils-arping                      >=3:20240905-3                 standby
-debian   iputils-arping                      >=3:20240905-3                 gateway  when=DNS_VIP
+debian   iputils-arping                      >=3:20240905-3                 gateway,standby
 go       age                                 =v1.4.0                        gateway,media,apps,personal  mod=filippo.io/age
 debian   rclone                              >=1.60.1+dfsg-4                gateway,media,apps,personal
 debian   qemu-guest-agent                    >=1:10.0.13+ds-0+deb13u1       media,apps,personal,renovate

@@ -41,6 +41,7 @@ WRONG = re.compile(r"Sorry, try again|incorrect password|[Aa]uthentication faile
 QUIET = 0.15
 TAIL = 4096
 WINDOW = 400
+ECHO_WAIT = 1.0
 
 
 def say(text):
@@ -95,12 +96,16 @@ def main():
         tty.setraw(sys.stdin.fileno())
 
     started, tail, pending, since = False, "", None, 0.0
+    # What a keep or afresh answer did, said once the VM has echoed the answer,
+    # so the line follows the answer, or after ECHO_WAIT with no echo.
+    note, note_by = None, 0.0
     sudo_on, mullvad_on, window = bool(password), bool(account), None
     status = 255
     try:
         while True:
             watch = [fd] + ([sys.stdin.fileno()] if interactive else [])
-            timeout = max(0.0, since + QUIET - time.monotonic()) if pending else None
+            due = [t for t in (since + QUIET if pending else None, note_by if note else None) if t is not None]
+            timeout = max(0.0, min(due) - time.monotonic()) if due else None
             try:
                 ready, _, _ = select.select(watch, [], [], timeout)
             except InterruptedError:
@@ -127,6 +132,10 @@ def main():
                         os.write(sys.stdout.fileno(), rest.encode())
                         tail = rest
                     continue
+                if note and b"\n" in data:
+                    cut = data.index(b"\n") + 1
+                    data = data[:cut] + ("[vm-drive] %s\r\n" % note).encode() + data[cut:]
+                    note = None
                 os.write(sys.stdout.fileno(), data)
                 tail = (tail + text)[-TAIL:]
                 if window is not None:
@@ -152,6 +161,9 @@ def main():
                 else:
                     os.write(fd, typed)
                     pending = None
+            if note and time.monotonic() >= note_by:
+                say(note)
+                note = None
             if pending and time.monotonic() - since >= QUIET:
                 action, pending, tail = pending, None, ""
                 if action == "sudo":
@@ -163,12 +175,15 @@ def main():
                 else:
                     ok, why = fresh_login(dest)
                     if ok:
-                        say("a fresh login passed, so the change stays.")
                         os.write(fd, b"keep\r" if action == "keep" else b"y\r")
+                        note = "a fresh login passed, so the change stays."
                     else:
-                        say("a fresh login failed, so the change reverts: %s" % (why or "no reason given"))
                         os.write(fd, b"\r")
+                        note = "a fresh login failed, so the change reverts: %s" % (why or "no reason given")
+                    note_by = time.monotonic() + ECHO_WAIT
     finally:
+        if note:
+            say(note)
         if saved is not None:
             termios.tcsetattr(sys.stdin.fileno(), termios.TCSADRAIN, saved)
         if not started and tail:

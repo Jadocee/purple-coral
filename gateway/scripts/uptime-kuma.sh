@@ -491,7 +491,7 @@ async function main() {
         const wantIDs = d.groups.map((g) => parents[g]).filter((x) => x).sort((a, b) => a - b);
         const haveIDs = id ? ((await must("getMonitorMaintenance", id)).monitors || []).map((m) => m.id).sort((a, b) => a - b) : [];
         if (id && !same(haveIDs, wantIDs)) {
-            await change("maintenance " + d.title + " covers other groups", "set the groups maintenance " + d.title + " covers",
+            await change("maintenance " + d.title + " covers other groups", "updated maintenance " + d.title + ": the groups it covers",
                 () => must("addMonitorMaintenance", id, wantIDs.map((x) => ({ id: x }))));
         }
     }

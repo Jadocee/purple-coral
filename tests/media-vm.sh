@@ -262,6 +262,26 @@ sed -e 's|^SYS=/sys$|SYS=/fake/sys|' -e 's|^MODULES=/proc/modules$|MODULES=/fake
 chmod 0755 "${W}/scripts/gpu-fake.sh"
 grep -qx 'SYS=/fake/sys' "${W}/scripts/gpu-fake.sh" && grep -qx 'MODULES=/fake/modules' "${W}/scripts/gpu-fake.sh" ||
   { echo "gpu.sh no longer sets SYS and MODULES on lines of their own, which this test replaces."; exit 2; }
+# The sources of Debian's cloud image, which the VM runs, naming the archive
+# through mirror lists that apt reads by mirror+file (debian-cloud-images,
+# config_space/13/files/etc/apt). The lists name it over HTTP, as the
+# container's own sources did.
+install -d -m 0755 /etc/apt/mirrors
+echo http://deb.debian.org/debian >/etc/apt/mirrors/debian.list
+echo http://deb.debian.org/debian-security >/etc/apt/mirrors/debian-security.list
+cat >/etc/apt/sources.list.d/debian.sources <<'SOURCES'
+Types: deb deb-src
+URIs: mirror+file:///etc/apt/mirrors/debian.list
+Suites: trixie trixie-updates trixie-backports
+Components: main
+Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
+
+Types: deb deb-src
+URIs: mirror+file:///etc/apt/mirrors/debian-security.list
+Suites: trixie-security
+Components: main
+Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
+SOURCES
 SB="/fake/sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c"
 pci() {
   local d="/fake/sys/bus/pci/devices/$1"

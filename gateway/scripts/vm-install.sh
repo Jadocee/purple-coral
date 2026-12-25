@@ -78,7 +78,8 @@ env_value() { sed -n "s/^${1}=//p" .env | tail -n 1; }
 host_ssh() { ssh -n -o ConnectTimeout=10 -o BatchMode=yes root@"${host}" "$@"; }
 host_run() { ssh -o ConnectTimeout=10 -o BatchMode=yes root@"${host}" "$@"; }
 # A command run in a VM by its guest agent, from root on the host, passing or
-# failing as the command's own exit code does.
+# failing as the command's own exit code does, and 2 when the agent does not
+# answer, as a stopped VM's cannot.
 agent_run() {
   local id="$1"
   shift
@@ -86,8 +87,16 @@ agent_run() {
     python3 -I -c 'import json, sys
 try:
     sys.exit(0 if json.load(sys.stdin).get("exitcode") == 0 else 1)
-except ValueError:
-    sys.exit(1)'
+except (ValueError, AttributeError):
+    sys.exit(2)'
+}
+# Whether a VM made before was installed: its setup's schedule step enables
+# its daily smoke test, after every step that makes it serve, and the Pi then
+# writes its firewall on the host. As agent_run, 2 when its guest agent does
+# not answer.
+installed() {
+  host_ssh test -f "/etc/pve/firewall/${on_host[$1]}.fw" || return 1
+  agent_run "${on_host[$1]}" test -L "/etc/systemd/system/timers.target.wants/$1-smoke.timer"
 }
 # vm_ssh VM [-n] COMMAND: ssh joins COMMAND's words into one line for the
 # VM's shell, so a caller quotes what that shell must not split.
@@ -267,7 +276,15 @@ if (( ! ${#chosen[@]} )); then
       continue
     fi
     if [[ -n "${on_host[${vm}]:-}" && -n "$(env_value "VM_${vm^^}_HOST")" ]]; then
-      echo "${WHAT[${vm}]^} is on the host, as VM ${on_host[${vm}]}, and in .env: make proxmox-vm VM=${vm} takes its steps again."
+      rc=0
+      installed "${vm}" || rc=$?
+      case "${rc}" in
+        0) echo "${WHAT[${vm}]^} is on the host, as VM ${on_host[${vm}]}, and installed: make proxmox-vm VM=${vm} takes its steps again." ;;
+        2) echo "${WHAT[${vm}]^} is on the host, as VM ${on_host[${vm}]}, and its guest agent did not answer, so whether it was installed is not known: make proxmox-vm VM=${vm} takes its steps again." ;;
+        *)
+          read -r -p "${WHAT[${vm}]^} is on the host, as VM ${on_host[${vm}]}, and its install did not finish. Take its steps again? [Y/n] " answer || answer=n
+          [[ "${answer,,}" == n* ]] || chosen+=("${vm}") ;;
+      esac
       continue
     fi
     read -r -p "Make and install ${WHAT[${vm}]}? [Y/n] " answer || answer=n
@@ -812,6 +829,16 @@ for vm in "${chosen[@]}"; do
   fi
 done
 if (( ! status )); then
+  # The dashboard's Renovate tiles show what the summary of the pins last read
+  # there, and it last ran at the reload above, before the VM held this Pi's
+  # key. Its timer runs it every six hours. Once now, so the smoke reads what
+  # the dashboard will show: restarted, since a start joins a run already
+  # under way, which may have asked the VM too soon.
+  if [[ "${result[renovate]:-}" == ok ]]; then
+    printf '\n== the Pi: the dashboard'"'"'s summary of the pins, which now reads the Renovate VM, in a few minutes\n'
+    sudo systemctl restart gateway-updates-summary.service ||
+      echo "gateway-updates-summary.service failed: journalctl -u gateway-updates-summary.service says why." >&2
+  fi
   printf '\n== the Pi: make smoke, which now checks the VMs as well\n'
   sudo ./scripts/smoke.sh || status=1
 fi

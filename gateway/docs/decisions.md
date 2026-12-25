@@ -93,7 +93,10 @@ inside the house can see it. `make smoke` compares the record with the WAN
 address for exactly this reason, and with the address the DDNS updater last set
 while that runs. The updater creates the record DNS-only but leaves a proxy
 status as it finds it (`${WG_HOST}`'s A record is kept by a DDNS client with a
-token of its own), so it does not undo the orange cloud either.
+token of its own), so it does not undo the orange cloud either. The vpn step of
+`make setup` and `make reload` does, with the updater's token
+(`scripts/wg-record.py`), and the record is the operator's to keep grey while
+that token is empty.
 
 ### `${WG_HOST}`'s A record is kept by a DDNS client with a token of its own (2026-10-03)
 

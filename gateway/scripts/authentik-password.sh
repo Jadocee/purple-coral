@@ -84,9 +84,9 @@ if (( check )); then
         worker) who="The copy of AUTHENTIK_BOOTSTRAP_PASSWORD in the worker's environment, which Dozzle and Vector can read," ;;
         *) who="AUTHENTIK_BOOTSTRAP_PASSWORD, in .env and in the worker's environment, which Dozzle and Vector can read," ;;
       esac
-      echo "${who} opens akadmin, Authentik's superuser. make authentik-password, on a terminal, gives akadmin a password kept nowhere here." | fmt -w 80
+      echo "${who} opens akadmin, Authentik's superuser. make authentik-password, on a terminal, gives akadmin a password kept nowhere here."
       exit 1 ;;
-    *) echo "Could not tell whether AUTHENTIK_BOOTSTRAP_PASSWORD opens akadmin: gw-authentik-worker is down, or ak shell failed." | fmt -w 80
+    *) echo "Could not tell whether AUTHENTIK_BOOTSTRAP_PASSWORD opens akadmin: gw-authentik-worker is down, or ak shell failed."
        exit 2 ;;
   esac
 fi

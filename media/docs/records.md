@@ -137,12 +137,12 @@ planted.
 
 Not run: the whole of this VM's `setup.sh` after a purge.
 
-### The library disk and the card, by script (2026-12-15)
+### The library disk and the card, by script (2026-12-25)
 
 `tests/media-vm.sh` ran the `storage` and `gpu` steps in a privileged
 container of the pinned `debian:trixie` image, with trixie's own archive, on
-kernel 6.18: 88 passed, 0 failed, 0 skipped. Earlier the same day, before
-the library's mounts were `nofail`, 79 passed.
+kernel 6.18: 88 passed, 0 failed, 0 skipped. The container's sources were
+the cloud image's, naming the archive in mirror lists.
 
 - `storage`, on loop disks. With no disk it changed nothing and said so. A
   blank 20 GiB disk took a GPT table of `backup`, a fifth of it, and
@@ -211,7 +211,13 @@ host's restart.
   another function shares the bus, as the card's sound function does, and
   with no other method left the write fails with `ENOTTY`. That fits the
   warning, and the VM's start shows the card answered.
-- Not run: the card in the VM, `make gpu` and `make transcode`, which the
+- On 2026-12-25 the operator's `make proxmox-vm VM=media` stopped at the
+  `gpu` step: apt offered none of NVIDIA's packages. Debian's cloud image
+  names its archive in mirror lists that apt reads by `mirror+file:`, and
+  the step took no such source for Debian's, so it added `contrib` and
+  `non-free` nowhere. It now reads the lists, which `tests/media-vm.sh`
+  gives the image's sources to.
+- Not run: the card's driver in the VM and `make transcode`, which the
   install takes next (docs/gaps.md, item 5).
 
 ### sudo-rs in sudo's place (2026-11-23)
