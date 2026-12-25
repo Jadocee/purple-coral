@@ -19,12 +19,13 @@
 # registry that refuses for its limit, or answers nothing, is asked for no
 # other image, and none is asked twice for the same one. The files of an image
 # that a rootless service runs under a user of its own are copied for it once,
-# before its unit starts, and by the unit's start where that fails. A down
-# returns once every container has stopped, and passes where none is
-# installed. Each case states what it expects, and the run exits 1 if any does
-# not hold. Run it when tools/stack.sh's up or down, the units' install or the
-# wait in tools/podman.sh, health_cmd in tools/quadlet.py, tools/stack-why.py
-# or tools/images.sh changes (the estate's AGENTS.md, section 1).
+# before its unit starts or before a one-off run of it, and by that start
+# where the copy fails. A down returns once every container has stopped, and
+# passes where none is installed. Each case states what it expects, and the
+# run exits 1 if any does not hold. Run it when tools/stack.sh's up or down,
+# the units' install or the wait in tools/podman.sh, health_cmd in
+# tools/quadlet.py, tools/stack-why.py or tools/images.sh changes (the
+# estate's AGENTS.md, section 1).
 #
 #   sudo tests/stack.sh   needs root's Podman and the image tests/sandbox.sh
 #                         build makes, and no network
@@ -553,16 +554,18 @@ exec /usr/bin/podman "$@"
 SH
 chmod 755 "${PLANT}/full/podman"
 stack_rk() {
-  timeout 1500 "${PLANT}/tools/stack.sh" "${PLANT}/rk" up >"${PLANT}/rk-$1.log" 2>&1
+  timeout 1500 "${PLANT}/tools/stack.sh" "${PLANT}/rk" "${@:2}" >"${PLANT}/rk-$1.log" 2>&1
   echo "$? $(python3 -I "${PLANT}/copies.py")" >"${PLANT}/rk-$1.rc"
 }
 {
   owned 1234 3600
-  stack_rk first
+  stack_rk first up
   owned 1234 3601
-  stack_rk second
+  stack_rk second up
   owned 1235 3601
-  PATH="${PLANT}/full:${PATH}" stack_rk full
+  PATH="${PLANT}/full:${PATH}" stack_rk full up
+  owned 1236 3601
+  stack_rk once run owns /bin/sh -c 'echo ran'
 } &
 python3 -I "${PLANT}/server.py" >"${PLANT}/server.log" 2>&1 &
 server=$!
@@ -907,6 +910,9 @@ expect "a second, which starts both again, copies nothing and says nothing of it
 told rk-full
 expect "one that fails to copy them says so once, and passes as a unit's own start does it" is \
   "$(grep -c '^rk-beside: that failed, so its own start tries it: .*no space left on device$' <<<"${out}") ${rc} $(starts 3 | cut -d ' ' -f 1)" "1 0 2 1"
+told rk-once
+expect "a one-off for another user has them copied before it runs, says so and uses that copy" is \
+  "${rc} $(copying once) ${out##*$'\n'}" "0 3 1 ran"
 
 printf '\n%d passed, %d failed\n' "${passed}" "${failed}"
 : >/run/plant/ended

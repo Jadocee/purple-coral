@@ -197,7 +197,8 @@ Debian 13's Podman under systemd.
   container starts, and the store holds the image twice. It flushes each file
   and keeps the store locked meanwhile, which on a hard disk outlasts the 300
   seconds a unit has to start. So `tools/stack.sh up` makes the copy before it
-  starts any unit, and says so (`stack_copy` in `tools/podman.sh`).
+  starts any unit, and `stack_run` before a one-off. Each says so
+  (`stack_copy` in `tools/podman.sh`).
 - The host's table holds the account's egress by its UID.
 - Each unit waits for `network-online.target`. Debian reaches it only when
   some unit asks, so the host step has the system ask at every boot.

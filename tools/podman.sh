@@ -240,7 +240,8 @@ stack_narrow() {
 # With the store on a disk as slow as the host's HDD three of the apps VM's
 # four passed their 300 seconds, and a copy cut off there began again. So each
 # copy is made here, before any unit starts: for every container in the render
-# $1 whose image has none yet, by the store's own records.
+# $1 whose image has none yet, by the store's own records. stack_run has one
+# made too.
 #
 # overlayfs flushes each file it copies, which is most of that time, and does
 # not on a mount told volatile, as Podman mounts every --rm container's. The
@@ -919,7 +920,7 @@ print(("localhost/" if svc.get("build") or svc.get("image") in built else "") + 
 #   stack_run SERVICE [ARG...]
 #   stack_run -i -e KEY=VALUE -- SERVICE [ARG...]
 stack_run() {
-  local envf rc args=() extra=() opts=() run=(--rm)
+  local envf rc one image work args=() extra=() opts=() run=(--rm)
   if [[ "${1:-}" == -* ]]; then
     while (( $# )) && [[ "$1" != -- ]]; do opts+=("$1"); shift; done
     (( $# )) || { echo "stack_run: options end with --, then the service" >&2; return 2; }
@@ -938,6 +939,18 @@ stack_run() {
     rm -f -- "${envf}"
     return 1
   fi
+  # Its image's files copied as up copies a unit's. podman run would do it
+  # without a word and with a flush for each file, which took eleven minutes
+  # for openNutrition's 42,000 on a disk as slow as the host's HDD.
+  for one in "${args[@]}"; do
+    [[ "${one}" == keep-id:uid=* ]] || continue
+    image="$(stack_image "${svc}")"
+    [[ "${image}" == localhost/* ]] || stack_fetch "${image}" || { rm -f -- "${envf}"; return 125; }
+    work="$(mktemp -d)"
+    printf 'Image=%s\nUserNS=%s\n' "${image}" "${one}" >"${work}/${svc}.container"
+    stack_copy "${work}"
+    rm -rf -- "${work:?}"
+  done >&2
   pm run "${run[@]}" "${opts[@]}" "${args[@]}" "$@"
   rc=$?
   rm -f -- "${envf}"
