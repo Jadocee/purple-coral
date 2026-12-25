@@ -391,7 +391,7 @@ PERSONAL_DATABASES=(
 # every profile on.
 personal_dirs() {
   local app
-  for app in actual ghostfolio-db wallos wallos/db wallos/logos opengym household household/feeds household/calendar; do
+  for app in actual ghostfolio-db wallos opengym household household/feeds household/calendar; do
     printf '%s\n' "${CONFIG_ROOT}/${app}"
   done
   if profile_on inbox; then printf '%s\n' "${CONFIG_ROOT}/inbox-zero-db"; fi
@@ -414,13 +414,21 @@ personal_dirs() {
 #              worker then write. The image reads no PUID (bootstrap.sh at
 #              1.47.0), and its 33 is the account's subordinate ID 32 above
 #              its first on the VM (tools/podman.sh, stack_mapped_id)
-# host-prep.sh creates each at 0750 with the VM's owner, a parent before what it holds. A
-# restore puts every file back with the owner it was archived with (tar
-# --same-owner, and OWNERS for the SQLite snapshots), never a chown to PUID,
-# then runs host-prep.sh, which puts each of these tops back.
+#   wallos/db and wallos/logos
+#              Wallos runs as root the same way, and its startup.sh chowns
+#              both to www-data at every start, as which PHP then writes. It
+#              would renumber www-data to a PUID, which the stack leaves out:
+#              www-data keeps its image's 82 (startup.sh at 6.2.0)
+# host-prep.sh creates each at 0750 with the VM's owner, a parent before
+# what it holds. A restore puts every file back with the owner it was
+# archived with (tar --same-owner, and OWNERS for the SQLite snapshots),
+# never a chown to PUID, then runs host-prep.sh, which puts each of these
+# tops back.
 # shellcheck disable=SC2034  # read by host-prep.sh and validate.sh
 PERSONAL_IMAGE_OWNED=(
   "linkding|33:33"
+  "wallos/db|82:82"
+  "wallos/logos|82:82"
 )
 
 # Whether a Compose profile is in COMPOSE_PROFILES, as Compose would read it.

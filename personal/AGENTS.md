@@ -170,10 +170,10 @@ the bills' calendar's 8787:8080.
    server that is not running while it has no profile or its profile is on.
 9. **Every tree under `CONFIG_ROOT` has a declared owner**: `PUID:PGID` for
    `personal_dirs`, the image's own account for `PERSONAL_IMAGE_OWNED`
-   (33:33 for linkding). Every bind mount under `CONFIG_ROOT` is
-   one of them, written by a container that runs as its owner, and a
-   restore puts each file's owner back as recorded, never with
-   `chown -R`. `validate.sh` holds each service's `user:` to `RUNS_AS` and
+   (33:33 for linkding, 82:82 for Wallos's database and logos). Every bind
+   mount under `CONFIG_ROOT` is one of them, written by a container that
+   runs as its owner, and a restore puts each file's owner back as
+   recorded, never with `chown -R`. `validate.sh` holds each service's `user:` to `RUNS_AS` and
    each mount to its tree. The drill fails an archive whose `OWNERS` does
    not match its snapshots.
 10. **Actual's server, `@actual-app/api` and the household job's image move

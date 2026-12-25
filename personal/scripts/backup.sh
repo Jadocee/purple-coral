@@ -95,9 +95,9 @@ mkdir -p "${stage}/sqlite" "${stage}/postgres"
 EXCLUDES=(cache Cache logs log ghostfolio-db inbox-zero-db nametag-db opennutrition-db household/budgets household/feeds)
 
 # Each snapshot's owner and mode go into OWNERS, one line each, so a restore
-# gives it back the account its container writes as: linkding's 33, as the
-# VM numbers it (scripts/lib.sh, PERSONAL_IMAGE_OWNED), the stack's for the
-# rest. config.tar records every other file's itself.
+# gives it back the account its container writes as: linkding's 33 and
+# Wallos's 82, as the VM numbers them (scripts/lib.sh, PERSONAL_IMAGE_OWNED),
+# the stack's for the rest. config.tar records every other file's itself.
 python3 - "${CONFIG_ROOT}" "${stage}/sqlite" "${stage}/live.list" "${stage}/OWNERS" "${EXCLUDES[@]}" <<'SNAP'
 import os, sqlite3, stat, sys, urllib.parse
 

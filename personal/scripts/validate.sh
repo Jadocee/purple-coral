@@ -1503,6 +1503,13 @@ for name, s in sorted(services.items()):
     if s.get("user") != want:
         fail(f"{where} runs as {s.get('user') or 'its image account'}, not {want or 'its image account, root at first'}"
              ", so what it writes would not be what host-prep.sh and a restore give it")
+    # Root at first, it gives its folders to its image's own account. Wallos's
+    # start would renumber that account to a PUID, which the VM does not know
+    # as the PUID host-prep.sh gives folders to: only a container's root, or
+    # one keep-id maps, is the stack's account there.
+    if want is None and {"PUID", "PGID"} & set(s.get("environment") or {}):
+        fail(f"{where} is given a PUID or PGID, so it would write as an account that host-prep.sh does not give its"
+             " folders to (PERSONAL_IMAGE_OWNED in scripts/lib.sh): the next reload would lock it out of them")
     for v in s.get("volumes") or []:
         source = v.get("source") or ""
         if "docker.sock" in source or "podman.sock" in source:

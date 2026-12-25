@@ -96,7 +96,7 @@ alone, and holds:
 | `postgres/inbox-zero.dump` | Inbox Zero's Postgres, the same way, while the profile `inbox` is on: each mailbox's encrypted tokens, the rules, the assistant's history and memories. The tokens open only with `INBOX_ZERO_EMAIL_ENCRYPT_SECRET` and `_SALT`, which `env.age` carries |
 | `postgres/nametag.dump` | Nametag's Postgres, the same way, while the profile `circle` is on: the people, how they know one another, their groups, dates, notes and reminders. Their photos are files, in `config.tar` |
 | `postgres/opennutrition.dump` | openNutrition's Postgres, the same way, while the profile `nutrition` is on: each partner's diary, targets, recipes, supplements and weigh-ins, the foods it loaded or looked up, and the openGym session of each partner who linked the two, in plain text (docs/04-security.md). Meal photos are files, in `config.tar` |
-| `config.tar` | the rest of `CONFIG_ROOT` as files, each with its owner by number: 33 for linkding's, the stack's for the rest |
+| `config.tar` | the rest of `CONFIG_ROOT` as files, each with its owner by number: 33 for linkding's and 82 for Wallos's, as the VM numbers them, and the stack's for the rest |
 | `env.age` | `.env`, encrypted to `BACKUP_AGE_RECIPIENT` |
 
 `config.tar` leaves out caches and logs at any depth, the databases' data

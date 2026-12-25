@@ -1810,8 +1810,8 @@ seed would have the internet for nothing.
 ### Each service's account, declared (2026-10-09)
 
 Every service runs as `PUID:PGID`, with no capability and a read-only root,
-but two. Wallos runs as root at start, renumbering www-data to `PUID:PGID`,
-with six capabilities: CHOWN, DAC_OVERRIDE, FOWNER, KILL, SETGID and SETUID.
+but two. Wallos runs as root at start, its PHP as 82, with six
+capabilities: CHOWN, DAC_OVERRIDE, FOWNER, KILL, SETGID and SETUID.
 linkding runs as root at start, its servers as 33, with five: CHOWN,
 DAC_OVERRIDE, KILL, SETGID and SETUID. `validate.sh` holds each `user:` and
 `cap_add` to these.
@@ -1820,15 +1820,21 @@ DAC_OVERRIDE, KILL, SETGID and SETUID. `validate.sh` holds each `user:` and
 rest are named. Actual's image never switches account and writes only
 `/data`. Ghostfolio's runs as `node` and writes only `/tmp`. Postgres takes
 `user:`, with its socket directory on tmpfs. Wallos's `startup.sh` must run
-as root: it renumbers www-data to `PUID` and `PGID`, chowns the web root and
-starts nginx, php-fpm and cron. So its files are `PUID`'s, and those six
-capabilities are what that needs. linkding's bootstrap chowns its data to
-www-data at every start and reads no `PUID` (`bootstrap.sh`), so its tree is
-33's. Each running container's `/proc` showed these accounts and no other
-effective capability (docs/records.md).
+as root: it chowns the web root, its database and its logos to www-data and
+starts nginx, php-fpm and cron, and those six capabilities are what that
+needs. linkding's bootstrap chowns its data to www-data at every start too
+(`bootstrap.sh`). Both trees are therefore the image's own www-data's, 33's
+and 82's, as `PERSONAL_IMAGE_OWNED` says to the host step. Each running
+container's `/proc` showed these accounts and no other effective capability
+(docs/records.md).
 
 **What a naive change would break.** A `PUID` given to linkding locks it out
-of its own state. Another capability is reach a compromised container has
+of its own state. Given to Wallos, it renumbers www-data to an account that
+the VM knows by another number than `PUID`, since its root and no other
+account is the stack's there (rootless Podman). The host step, which every
+`make reload` runs, would then hand `wallos/db` to an account that PHP is
+not, and Wallos would show an error until its next restart while its health
+check still passed. Another capability is reach a compromised container has
 past itself.
 
 ### Every service has a PID limit of 2048 (2026-11-16)

@@ -215,9 +215,9 @@ restoring=true
 mv "${CONFIG_ROOT}" "${aside}"
 install -d -o "${PUID}" -g "${PGID}" -m 0750 "${CONFIG_ROOT}"
 # Each file and directory with the owner and mode it had, by number, as
-# backup.sh recorded them: linkding's 33, as the VM numbers it, the stack's
-# for the rest. A blanket chown would lock out whichever container writes as
-# another.
+# backup.sh recorded them: linkding's 33 and Wallos's 82, as the VM numbers
+# them, the stack's for the rest. A blanket chown would lock out whichever
+# container writes as another.
 tar -C "${CONFIG_ROOT}" --numeric-owner --same-owner --same-permissions -xf "${scratch}/config.tar"
 # The snapshots, each where its live database was, as the owner and mode
 # OWNERS gives it. Into the tree just unpacked, walked by descriptor and never

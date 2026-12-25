@@ -8,7 +8,7 @@
 | Ghostfolio | `personal-ghostfolio` | 3333 | internet only, and Authentik on the Pi's 443 from `172.29.1.13` | `PUID:PGID` | none |
 | Ghostfolio's Postgres | `personal-ghostfolio-db` | none | none, `personal_folio` only | `PUID:PGID` | `ghostfolio-db/` |
 | Ghostfolio's Valkey | `personal-ghostfolio-cache` | none | none, `personal_folio` only | `PUID:PGID` | nothing: it keeps no file |
-| Wallos | `personal-wallos` | 8282, its nginx's 80 | internet only, and Authentik on the Pi's 443 from `172.29.1.12` | root at start. PHP as `PUID:PGID` | `wallos/db/`, `wallos/logos/` |
+| Wallos | `personal-wallos` | 8282, its nginx's 80 | internet only, and Authentik on the Pi's 443 from `172.29.1.12` | root at start. PHP as 82 | `wallos/db/`, `wallos/logos/` |
 | linkding | `personal-linkding` | 9090 | internet only, and Authentik on the Pi's 443 from `172.29.1.11` | root at start. Its servers as 33 | `linkding/` |
 | openGym | `personal-opengym` | 8383, its nginx's 8080 | none: `personal_ingress`, and its server on `personal_gym` | `PUID:PGID` | nothing: it keeps no file |
 | openGym's server | `personal-opengym-api` | none | Authentik alone, on the Pi's 443 from `172.29.2.17`. Its web container on `personal_gym` | `PUID:PGID` | `opengym/` |
