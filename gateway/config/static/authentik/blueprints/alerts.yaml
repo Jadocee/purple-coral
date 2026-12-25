@@ -1,7 +1,7 @@
 # What Authentik tells gateway-admins, in its own notifications, the bell on
 # its pages: a failed sign-in and a suspicious request, as the security
 # hardening guide asks, a revoked token used again among the second
-# (providers/oauth2/ at 2026.11.0), and the configuration errors and exceptions
+# (providers/oauth2/ at 2026.11.1), and the configuration errors and exceptions
 # upstream's own rules mean to report. Those name their group by group, a
 # field Authentik renamed destination_group (events migration 0010), so on an
 # install made since they tell nobody (observed at 2026.11.0). These are the

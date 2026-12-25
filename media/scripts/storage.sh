@@ -13,8 +13,10 @@
 # filesystem labelled media, ext4 or XFS, keeps it as it is, with one
 # labelled backup beside it if it has one. Any other disk is refused
 # untouched. Each is mounted by its label from /etc/fstab, media at DATA_ROOT
-# and backup at BACKUP_DEST's parent. A VM with no such disk keeps both on
-# its own disk, and is told so.
+# and backup at BACKUP_DEST's parent, with nofail, so that a disk missing at
+# boot leaves the VM reachable and the containers that bind either waiting
+# for it (docs/decisions.md). A VM with no such disk keeps both on its own
+# disk, and is told so.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -62,8 +64,8 @@ labelled() {
   done
   return 0
 }
-# The fstab line for a label: its mount point and type, or nothing.
-fstab_of() { awk -v l="LABEL=$1" '$1 == l {print $2, $3; exit}' "${FSTAB}" 2>/dev/null; }
+# The fstab line for a label: its mount point, type and options, or nothing.
+fstab_of() { awk -v l="LABEL=$1" '$1 == l {print $2, $3, $4; exit}' "${FSTAB}" 2>/dev/null; }
 
 if [[ ! -b "${DISK}" ]]; then
   if [[ -z "${MEDIA_DISK:-}" ]]; then
@@ -99,6 +101,10 @@ if [[ "${mode}" == check ]]; then
     else
       bad "${part}, labelled ${label}, is mounted at ${at:-nothing}, not ${want}: make storage mounts it"
     fi
+    opts="$(fstab_of "${label}")"
+    opts="${opts##* }"
+    [[ -z "${opts}" || ",${opts}," == *,nofail,* ]] ||
+      bad "LABEL=${label}'s line in ${FSTAB} has no nofail, so a disk missing at boot stops the VM in emergency mode: make storage adds it"
   done
   exit 0
 fi
@@ -163,10 +169,14 @@ fstab_line() {
   if [[ -n "${have}" ]]; then
     [[ "${have%% *}" == "${at}" ]] ||
       die "${FSTAB} mounts LABEL=${label} at ${have%% *}, and .env wants it at ${at}: change one to match the other."
+    [[ ",${have##* }," == *,nofail,* ]] && return 0
+    sed -i -E "/^LABEL=${label}[[:space:]]/ s/^([^[:space:]]+[[:space:]]+[^[:space:]]+[[:space:]]+[^[:space:]]+[[:space:]]+)([^[:space:]]+)/\\1\\2,nofail/" "${FSTAB}"
+    echo "Added nofail to LABEL=${label}'s line in ${FSTAB}."
+    fstab_changed=1
     return 0
   fi
   grep -qxF "${FSTAB_MARK}" "${FSTAB}" 2>/dev/null || printf '%s\n' "${FSTAB_MARK}" >>"${FSTAB}"
-  printf 'LABEL=%-7s %s %s defaults,noatime 0 2\n' "${label}" "${at}" "${fs}" >>"${FSTAB}"
+  printf 'LABEL=%-7s %s %s defaults,noatime,nofail 0 2\n' "${label}" "${at}" "${fs}" >>"${FSTAB}"
   echo "Added LABEL=${label} at ${at} to ${FSTAB}."
   fstab_changed=1
 }

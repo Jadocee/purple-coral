@@ -61,7 +61,16 @@ host step run.
 
 Not run: the other readers under the stack's units, or this VM.
 
-### Setup from nothing, and after a purge (2026-12-07)
+### Setup from nothing, and after a purge (2026-12-24)
+
+On 2026-12-24, `fresh` ran preflight, validate, host and firewall again,
+each step as `estate` under the `PATH` OpenSSH's server gives an account
+but root on Debian, without `/usr/sbin`. Each passed, as did the login, the
+baseline's check, the purge and the host step and its check again. Before
+`scripts/lib.sh` added `/usr/sbin` to that `PATH`, preflight on the real VM
+named `nft` as missing. `host-packages.sh --check` failed one line: the
+image's sudo, built before sudo's floor last moved, which the packages
+step, not taken, upgrades. The run of 2026-12-14 follows.
 
 By `tests/sandbox.sh fresh` (`../docs/sandbox.md`), in a new isolated box,
 Debian 13 with OpenSSH 10.6p2 from the backports and Podman 5.4.2, with the
@@ -73,18 +82,45 @@ fixture's `.env` and the run's own Ed25519 key set over it as
 - `setup.sh` ran packages, preflight, validate, host and firewall from
   nothing. Preflight found `ens18`, the fixture's `LAN_IF`, holding the VM's
   address. The host step made the account, the trees, the 5 networks and the
-  secret files, put sudo-rs in place and applied the SSH policy. `estate`
-  then logged in over SSH by the key, and `host-baseline.sh --check` and
-  `host-packages.sh --check` passed with no FAIL line. The firewall step
-  applied `table inet media` and kept it.
+  secret files, put sudo-rs in place and applied the SSH policy. The firewall
+  step applied `table inet media` and kept it.
+- `estate` then logged in over SSH by the key from the admin's address on
+  the box's stand-in LAN, through that table, and `host-baseline.sh --check`
+  and `host-packages.sh --check` passed with no FAIL line.
 - `make purge YES=1` then removed the 5 networks and `CONFIG_ROOT`, and
   exited 0. The host step ran again from there, and the baseline's check
   passed again.
-- Found and fixed in `fresh`: the checks exit 0 whatever they find, and
-  their FAIL lines had gone unread. A FAIL line now fails its step. Of the
-  fixtures, this VM's alone gives a key, so its host step had applied the
-  SSH policy before. `fresh` now gives every box one.
-- Not run: the stack and the steps after it, which need the internet.
+- Not run: the stack and the steps after it, which the next entry ran.
+
+### The whole install in a box (2026-12-14)
+
+In the sandbox's media box, `--isolated --images`, on Ubuntu 24.04.5 with
+cgroup v1, with no internet and no gateway. The images were pulled on that
+machine, FlareSolverr's built there, and Aurral's and Bazarr's in the box.
+Each one-off run of a service with a PID limit had the test's own override
+of it (`../docs/sandbox.md`, "On a cgroup v1 machine").
+
+- The stack step made qui's and autobrr's accounts and Dispatcharr's secret,
+  then waited out its 600 seconds. gluetun, with no provider to reach, never
+  connected, so the 11 services in its namespace never started. Every other
+  unit came up healthy.
+- jellyfin, dashboard, transcode and schedule passed. firstrun stopped on
+  Bazarr, and downloads, seeding and aurral on the services behind gluetun.
+- With both plugins' archives served at their pins by `serve`, the plugins
+  step installed them and Jellyfin ran both. The sso step then waited for the
+  gateway's Authentik, which was not there, and was stopped after 15 minutes.
+- `make smoke` passed 51 checks. Each FAIL left came of gluetun's tunnel, the
+  gateway's absence, the firstrun step it stopped or the backup never pushed.
+- Found and fixed: `stack.sh run` added a one-off's arguments to the
+  service's own command, so qui's `serve` took `create-user`'s flags,
+  refused them as unknown and left qui's account unmade, as it would on the
+  VM. A run given arguments now runs them in place of the command
+  (`tools/quadlet.py run-args --no-command`).
+- Found and fixed in the sandbox: every build in the box stopped at its first
+  step, crun refusing Buildah's open-files and process limits, which the
+  box's root could not raise.
+- Not run: gluetun's tunnel and the services behind it, a sign-in through
+  Authentik, the GPU or the VM itself (docs/gaps.md, item 48).
 
 ### A clean install (2026-12-01)
 
@@ -101,18 +137,24 @@ planted.
 
 Not run: the whole of this VM's `setup.sh` after a purge.
 
-### The library disk and the card, by script (2026-12-10)
+### The library disk and the card, by script (2026-12-15)
 
 `tests/media-vm.sh` ran the `storage` and `gpu` steps in a privileged
 container of the pinned `debian:trixie` image, with trixie's own archive, on
-kernel 6.18: 79 passed, 0 failed, 0 skipped.
+kernel 6.18: 88 passed, 0 failed, 0 skipped. Earlier the same day, before
+the library's mounts were `nofail`, 79 passed.
 
 - `storage`, on loop disks. With no disk it changed nothing and said so. A
   blank 20 GiB disk took a GPT table of `backup`, a fifth of it, and
   `media`, the rest, ext4 with nothing reserved for root and an inode per
-  MiB, both mounted by label from `fstab` under one marker. A second run
-  changed nothing, and an unmounted library was mounted again from `fstab`.
-  Refused untouched: a disk under 16 GiB, one with another filesystem, one
+  MiB, both mounted by label from `fstab` with `nofail`, under one marker. A
+  second run changed nothing, and an unmounted library was mounted again
+  from `fstab`.
+- With both unmounted, `backup.sh` and `restore.sh --drill` refused,
+  naming `/srv/backup`, and nothing was written beneath it. Lines without
+  `nofail` failed `--check`, and the next run added it to both, their
+  columns kept.
+- Refused untouched: a disk under 16 GiB, one with another filesystem, one
   with a partition table and no filesystem, a `media` label on neither ext4
   nor XFS, a partition, an `fstab` mounting the label elsewhere and a mount
   over files. A whole-disk XFS labelled `media` was adopted as it was.
@@ -134,14 +176,43 @@ kernel 6.18: 79 passed, 0 failed, 0 skipped.
   step stopped. `nouveau` holding the card and a module that would not load
   were each refused, the second showing what DKMS built. NVIDIA's
   repository was written with the key kept here, and
-  `nvidia-container-toolkit-base` was installed at its pin, 1.20.2-1, held,
+  `nvidia-container-toolkit-base` was installed at its pin, 1.20.3-1, held,
   with `nvidia-cdi-refresh`'s service and path, which the step enabled and
   ran. A second run installed and changed nothing. `--check` failed a
   missing spec and a refresh disabled, and the step refused a refresh that
   failed.
+- On 2026-12-15, `nvidia-container-toolkit-base` 1.20.3-1, taken before the
+  three days the estate waits, installed in a Debian 13 container from
+  NVIDIA's repository with the key kept here. It gave its version, 1.20.3,
+  and holds the same refresh units. Its changes fix CDI's refresh for a
+  device group other than 0 and an iGPU's device beside a card, and limit
+  the GDS udev mount to the device database.
 - Not run: a card. `modprobe`, `nvidia-smi`, `mokutil` and the refresh
   were stood in for, the last writing a spec `nvidia-ctk` listed as
   `nvidia.com/gpu=all` (docs/gaps.md, item 5).
+
+### The card at the VM's start (2026-12-24)
+
+The operator's first run of the gateway setup's `vms` step, on the real
+host, made the media VM with NVIDIA's card, which `vfio-pci` held after the
+host's restart.
+
+- The VM's second start took the card as `hostpci0`. `qm start` warned
+  that writing `1` to the card's `reset` failed with "Inappropriate ioctl
+  for device", then "failed to reset PCI device", and the VM ran.
+- Read in qemu-server's `PCI.pm`: `prepare_pci_device` binds the card's
+  group to `vfio-pci`, then writes `1` to its `reset` where sysfs has one.
+  A failure there is a warning, and the start goes on. A card whose header
+  then reads `0xff` stops the start, "is not responding". pve-common's
+  `file_write` prints the first line of the warning.
+- Read in Linux's `drivers/pci/pci.c`: a function's reset methods are
+  probed as it is added, so a card's first function, alone on its bus then,
+  lists the bus reset. At a reset, the bus reset gives `-ENOTTY` while
+  another function shares the bus, as the card's sound function does, and
+  with no other method left the write fails with `ENOTTY`. That fits the
+  warning, and the VM's start shows the card answered.
+- Not run: the card in the VM, `make gpu` and `make transcode`, which the
+  install takes next (docs/gaps.md, item 5).
 
 ### sudo-rs in sudo's place (2026-11-23)
 
@@ -160,6 +231,184 @@ Through `../tests/validate.sh` on a copy of the tree, the fixture installed
 at mode 600 passed, and at 644, 640 and 604 each failed, naming the mode.
 
 Not run: on this VM.
+
+### The config tree's owners (2026-12-19)
+
+`host-prep.sh`'s trees step, cut out and run as root on scratch trees under
+Podman 4.9.3, then the whole script in the sandbox's media box on Podman
+5.4.2, built from this tree.
+
+- A bind follows a link. A container run as `PUID`, with the folder above an
+  app's mounted, renamed the app's folder and put a link to a host folder in
+  its place. A later container binding the app's folder read the host
+  folder's file.
+- Before the change, a link to a root-owned folder put at `sonarr` by a
+  container run as `PUID` was handed to `PUID` at 750 by the next run.
+- After it, a tree laid out as before took `CONFIG_ROOT`, `decluttarr`,
+  `janitorr`, `tdarr` and `rendered` as root's, group `PGID`, at 750. Each
+  app's folder stayed the account's at 750, `rendered`'s five at 700 and
+  `.empty` at 555, with every render kept. The data tree stayed the
+  account's at 2775. A second run changed nothing, and an empty tree came
+  out the same.
+- With links to root-owned folders put at `sonarr` and `tdarr` as `PUID`,
+  the run failed naming both. It changed neither target and still gave every
+  folder above an app's to root. A container run as `PUID` could then read
+  the tree and write within `rendered/unpackerr`, but put no link in
+  `CONFIG_ROOT`, `rendered` or `decluttarr`, and rename nothing in
+  `rendered`.
+- `render.sh` as `PUID` wrote all five trees into the new `rendered`, each
+  file the account's at 600. A sixth tree without its folder stopped it with
+  "Permission denied".
+- A restore's own steps, `config.tar` unpacked as root, `chown -R` and the
+  trees step, on a backup of each layout: the smoke check passed after both.
+- The smoke check passed on the new tree. It failed on the old one, naming
+  the five folders the account owned, and on the tree with links, naming
+  both.
+- `validate.sh` failed Tdarr binding `CONFIG_ROOT/tdarr`, `RENDER_TREES`
+  naming a tree with no folder and Unpackerr binding a folder inside
+  qBittorrent's.
+- In the box, every step of a run from nothing, and again after a purge,
+  passed but `packages` and `packages-check`, which could not reach Debian's
+  mirror. `CONFIG_ROOT`, `tdarr` and `rendered` were root's, group `media`,
+  at 750, `rendered/slskd` `media`'s at 700, `sonarr` `media`'s at 750 and
+  `.empty` at 555. With the old owners put back and links to `/etc` and
+  `/root` put at `sonarr` and `tdarr` as `media`, the script failed naming
+  both and left `/etc` and `/root` root's at 755 and 700. It gave
+  `CONFIG_ROOT`, `rendered` and `decluttarr` back to root, and `media` could
+  then put no link in `CONFIG_ROOT` or `rendered`.
+
+Not run: on this VM, a whole `restore.sh` with the stack, a bind through a
+link under Podman 5.4.2, or a race against the walk, which opens each
+folder as the data tree's did when it was raced (docs/decisions.md, the
+section on that walk).
+
+### The data tree's owners (2026-12-19)
+
+`host-prep.sh`'s trees step, cut out and run as root on scratch trees under
+Podman 4.9.3, with the line of Tdarr's start that owns `/temp` run from its
+image at 3.14.00, then the whole script in the sandbox's media box on
+Podman 5.4.2, built from this tree.
+
+- Before the change, a container run as `PUID` with `DATA_ROOT` mounted, as
+  an \*arr has it, renamed `transcode` and put a link to a root-owned folder
+  in its place. Tdarr's line (`find /temp ... -exec chown`), run as root
+  with `CHOWN` over the bind, then gave the folder and its file to `PUID`.
+- After it, `DATA_ROOT` was root's, group `PGID`, at 2755. `media`,
+  `torrents`, `usenet`, `usenet/complete` and `soulseek` were root's at
+  3775, the folders below them root's at 2775, and `transcode` and
+  `recordings` `PUID`'s at 2775. A second run changed nothing. A tree laid
+  out as before came out the same as an empty one, and the config tree as
+  it was.
+- In it, as `PUID` with `DATA_ROOT` mounted, these were refused: renaming
+  `transcode`, a link or a folder made in `DATA_ROOT`, renaming
+  `torrents/aurral`, `usenet/complete`, `usenet/complete/aurral`,
+  `media/music` or `soulseek/downloads`, removing `torrents/manual`, and a
+  chmod of `torrents` or `media/tv`. Making and removing its own entries in
+  `torrents`, `media` (a `leaving-soon` with a link in it) and
+  `usenet/complete` worked, as did renaming one, and writing in `transcode`
+  and `recordings`. A hardlink and a move from `torrents/tv` to `media/tv`
+  worked, the files in the group `PGID` and the folders setgid.
+- Tdarr's line over the new tree left a root-owned folder root's, though a
+  link to it had been put in `transcode`.
+- With a link put at `torrents/aurral` as `PUID` in a tree laid out as
+  before, the run failed naming it, left the folder it named root's and gave
+  every other folder its new owner. Put back, the next run passed.
+- A race: a container run as `PUID` with a second group, as linuxserver's
+  account in Sonarr's image has (`users`), swapped `transcode/x` between a
+  file in that group and a link to `/data/media`, while Tdarr's line ran
+  again and again with `media` and `transcode` mounted as in the stacks. The
+  seventh run gave `media` to `PUID`. With `CONFIG_ROOT/.empty` bound
+  read-only over `transcode`, as the stacks now have it, each of the
+  racer's writes failed with "Read-only file system", and 300 runs left
+  `media` root's.
+- Tdarr renaming a file from `/temp` into `/data/media` failed with
+  `EXDEV`: two mounts of one filesystem, so a finished transcode is copied.
+- The smoke check passed on the new tree and on one brought from the old
+  layout. It failed on the old layout, naming each folder and the link, on
+  `media` given to `PUID` and on a missing folder.
+- `validate.sh` failed Aurral mounting a folder below `torrents/aurral`,
+  `media_dirs` without `usenet/complete/aurral`, Tdarr mounting a folder in
+  `DATA_ROOT` that `media_dirs` does not name, Aurral mounting one in
+  `soulseek`, Radarr without `.empty` over `transcode`, Sonarr's writable
+  and Janitorr's at another path.
+- In the box, every step of a run from nothing, and again after a purge,
+  passed but `packages` and `packages-check`, which could not reach Debian's
+  mirror. The tree was as above. With the old owners put back and links to
+  `/etc` and `/root` put at `transcode` and `torrents/aurral` as `media`,
+  the script failed naming both and left `/etc` and `/root` root's at 755
+  and 700. `media` could then rename nothing in `DATA_ROOT` or `media`. Put
+  back, the next run through `sudo` passed with the same tree. A container
+  run as 2000 with `.empty` over `transcode` saw it empty and could not
+  write it, and wrote `torrents/tv`. A container binding a folder that one
+  run as 2000 had replaced with a link read the root-only file the link
+  named: Podman 5.4.2 follows the link too.
+
+Not run: on this VM, the stack on the new tree, linuxserver's and
+Dispatcharr's starts over it (their scripts were read), or Tdarr's whole
+start rather than its line.
+
+### Root's reads and writes in the apps' folders (2026-12-19)
+
+The changed code of `firstrun.sh`, the `env` step, `seed.sh`,
+`dispatcharr-db.sh` and `restore.sh`, cut out and run as root on scratch
+trees, then `dispatcharr-db.sh`, the `env` step, `backup.sh` and
+`restore.sh` whole in the sandbox's media box on Podman 5.4.2, built from
+this tree.
+
+- Before the change, `firstrun.sh`'s read of Seerr's and Bazarr's settings
+  read a root-only file through a link at the file and through one at
+  `bazarr/config`. It waited on a FIFO until it was killed and ran out of
+  memory on a link to `/dev/zero` under a memory limit. After it, each was
+  refused, the FIFO in 29 ms, and plain files were read as before. Bazarr's
+  adoption, run with the script's own code, put a plain file's key in `.env`
+  and failed naming the path for each link.
+- Before, the `env` step's reads followed a link at `config.xml` and one at
+  `qBittorrent`. A FIFO held them until they were killed at 5 s. After, each
+  failed naming the path, and plain files gave Sonarr's key, SABnzbd's NZB
+  key and qBittorrent's API key through the step's own parsing.
+- `seed.sh`'s read, before, waited on a FIFO at `qBittorrent.conf` until it
+  was killed at 5 s. After, it failed in 19 ms naming the path. A plain
+  file, a link and a missing file were read, refused and passed over as
+  before.
+- `dispatcharr-db.sh`, before, wrote Django's secret through a link at
+  `jwt.new` into the root-owned file it named and set that file's mode to
+  600. After, that file kept its text and mode 644, and `jwt` was made
+  `PUID`'s at 600. Each was refused: a link at `jwt`, a FIFO there, a folder
+  there and a link at `dispatcharr`. An empty `jwt` was replaced. The web's
+  own file, root's at 644, became `PUID`'s at 600 with its text kept, and a
+  second run kept the same secret.
+- `restore.sh`'s placement, with a link in a folder's place: `cp` refused,
+  and the new code failed with "Not a directory". With a link at a
+  snapshot's name, `cp` wrote the snapshot through it into the root-only
+  file it named, and the new code failed with "File exists", the file
+  untouched, as it did with a file there. A plain tree came out as `cp` left
+  it: files at 644 with the same contents, existing folders' modes kept and
+  a missing folder made at 755.
+- In the box, `host-prep.sh` through `sudo` left `CONFIG_ROOT` root's, group
+  `media`, at 750. The old `dispatcharr-db.sh`, with a link at `jwt.new` to
+  `/etc/victim` put there as `media`, left `/etc/victim` root's at 600
+  holding the secret. The new one left it at 644 with its text and made
+  `jwt` `media`'s at 600. A second run kept the secret. A link at `jwt` and
+  a FIFO there each failed the script, and the web's file, root's at 644,
+  became `media`'s at 600 with its text kept.
+- The `env` step, through `sudo` as the operator, adopted `SONARR_API_KEY`
+  from a plain `config.xml`. With a link there to a root-only file, it
+  failed naming the path and put no key in `.env`. A FIFO at `sabnzbd.ini`
+  failed it at once.
+- `backup.sh`, with the `stats` profile off, snapshotted three databases,
+  and `restore.sh` through `sudo` put the three back: `sonarr/sonarr.db`,
+  `radarr/radarr.db` and `jellyfin/data/data/jellyfin.db`, each `media`'s at
+  644 with its rows, with `CONFIG_ROOT` root's, group `media`, at 750 after
+  `host-prep.sh`.
+- The same day, with the reads of `firstrun.sh` and the `env` step moved to
+  `../tools/nofollow.py`, in Debian 13's image: a plain file, a link at it, a
+  link in a folder's place, a FIFO, a link to `/dev/zero`, a file of 64 MiB
+  and a byte and a missing file each gave what the code before the move
+  gave.
+
+Not run: `firstrun.sh` against Seerr and Bazarr themselves, which the box
+has no images for, and the restore's last step, the stack's start, which
+waited on those images until it was stopped.
 
 ### The secrets setup writes (2026-10-08)
 
@@ -235,6 +484,54 @@ and with a key listed it. `make validate` failed the file unbound, and a key
 that is none.
 
 Not run: a tunnel up on either key, which needs the provider's account.
+
+### Mullvad's device (2026-12-23)
+
+On 2026-12-23 the relay and port checks ran in a container whose resolver
+was AdGuard Home v1.0.3 with the default set's lists, which refuse
+`mullvad.net`. AdGuard answered `api.mullvad.net` with `0.0.0.0` and `::`,
+and each check said so, naming the gateway's `VM_MEDIA_HOST` and
+`make reload` as the way through. With the gateway's exception written for
+the container's address the name was not refused. With no upstream in the
+test it then failed as an unresolved name, which the checks report as they
+did before. The step exited 0 both times, since those checks only report.
+
+On 2026-12-15 `scripts/mullvad.sh` ran against a stand-in for
+`api.mullvad.net`, a TLS server under a test CA in a scratch network
+namespace, serving Mullvad's relay lists as fetched that day, with 512
+active WireGuard relays. It ran again in a Debian 13 container, on Python
+3.13.5 and OpenSSL 3.5.10. Each run passed 23 checks.
+
+- With a 16-digit number, spaced as Mullvad shows it, it registered the
+  key's public half with `hijack_dns` false and wrote the key and the
+  device's address to `.env`, which stayed 0600. The public key sent was the
+  one openssl derives from the key written. Neither the key nor the number
+  was printed.
+- A second run, with the key in `.env`, registered nothing. An unknown
+  account, a malformed number and an account at its limit each stopped with
+  `.env` untouched, the last naming each device with its date. A device
+  given no address was removed again.
+- `Amsterdm` failed, and so did Australia with Amsterdam, listing
+  Australia's five cities. `australia` with `sydney` passed, as gluetun
+  matches in any case. Port 60001 failed with Mullvad's ranges, and a relay
+  list answering 500 was noted.
+- On a terminal it asked without echoing, refused a short number and asked
+  again.
+
+Mullvad's own API answered `INVALID_ACCOUNT` for a number no account has and
+`INVALID_ACCESS_TOKEN` for a made-up token, in the form the step reads.
+OpenSSL's X25519 gave RFC 7748's public key for its test vector's private
+key, in the DER the step takes apart, on 3.0.13 and 3.5.10. `validate.sh`
+failed a short key, an IPv6 address, an address with a netmask, port 4000
+for Mullvad and the provider pia, each with its own message.
+
+The relay check then ran against Mullvad's live list the same day, 564
+WireGuard relays. Sweden with `OWNED_ONLY=on` counted 31 of Mullvad's own,
+and Malmö alone 9. Australia with it on failed, saying Mullvad owns none
+there, and with it off counted 18. Sweden with Amsterdam failed, listing
+Gothenburg, Malmö and Stockholm.
+
+Not run: a real account, and a tunnel on the device it registers.
 
 ### table inet media (2026-10-10)
 
@@ -314,7 +611,16 @@ backend (docs/gaps.md, item 27). pve-firewall 6.0.7's changes were read on
 
 ## The services
 
-### Jellyfin 12.4 (2026-12-09)
+### Jellyfin 12.4 (2026-12-23)
+
+Its build `12.4ubu2604-ls65`, on 2026-12-23 and taken before the three days
+the estate waits. Against `ls64` its package list moves Ubuntu's apt, dpkg,
+GnuPG and jq alone (apt 3.2.2ubuntu0.1, dpkg 1.23.7ubuntu1.1, GnuPG
+2.4.8-4ubuntu3.2 and jq 1.8.1-4ubuntu2.2), and Jellyfin's own packages are
+`ls64`'s, jellyfin-server 12.4 and jellyfin-ffmpeg 8.1.3. Under Podman 4.9.3
+with no network and the stack's capabilities, from an empty `/config`, it
+answered `/health` with `Healthy` in a second, gave 12.4.0 with its wizard not
+done, logged no error and left every file under `/config` `PUID`'s.
 
 Its build `12.4ubu2604-ls63` of 2026-12-08, under Podman 4.9.3 with the
 stack's flags. Against `ls62` its Kerberos, libexpat, SQLite, nghttp2,
@@ -581,6 +887,67 @@ wrapper around jellyfin-ffmpeg that answers NVENC and CUDA calls.
 
 Not run: a card (docs/gaps.md, item 5).
 
+### Trickplay's settings, against Jellyfin 12.4 (2026-12-12)
+
+`jellyfin-transcode.sh`'s API part run against the pinned
+`version-12.4ubu2604` image (12.4.0), its first run done through the API,
+with no card and no library.
+
+- `--check` failed both the transcoding and trickplay's two settings,
+  which 12.4 leaves off. A converge set both and said so. `--check` and a
+  second converge then passed, changing nothing.
+- With trickplay's two settings put back off by hand, a converge turned
+  them on. Every other key of the server's configuration, and of
+  `TrickplayOptions`, read the same before and after.
+- `system.xml` held both settings, and after a restart `--check` passed.
+- Against a stand-in API: a server that does not keep trickplay's settings
+  failed the run, naming them. One that does not keep the transcoding was
+  failed, and trickplay was left as it was.
+
+Not run: trickplay's task on a card, so neither the time saved nor the
+pictures themselves were seen (docs/gaps.md, item 5).
+
+### Ollama's step, on the CPU (2026-12-22)
+
+On 2026-12-22, 0.40.25, read at its tag, commit 8a71c43b, against 0.40.24.
+It reads a message's text that spells a control token as text, adds two
+models and moves llama.cpp to b13494. `discover/cuda_compat.go` and
+`envconfig/config.go` are as they were, and so is the default context by the
+card's memory in `server/routes.go`. Under Podman 4.9.3 as the stack runs
+it, `/api/version` answered 0.40.25 within a second. It logged Ollama's
+cloud as disabled, listened on `0.0.0.0:11434` and found the CPU alone, and
+`ollama list` answered, as `PUID` with no capability.
+
+On 2026-12-18, 0.40.24, taken before the three days the estate waits, from
+empty on Podman 4.9.3 as the stack runs it: `PUID`, read-only, no
+capability, 2 GB and `OLLAMA_NO_CLOUD` set. `/api/version` answered 0.40.24
+within 4 seconds, it listened on `0.0.0.0:11434` and found the CPU alone,
+and `ollama list`, the health check, answered. The step was not run again.
+
+On 2026-12-15, Ollama 0.40.22's image under rootful Podman on a test host
+with no card, run as `PUID` on a read-only root with no capability and
+`OLLAMA_NO_CLOUD` set, against `scripts/ollama.sh` and the API it calls.
+
+- The pinned model pulled from ollama.com, and `/api/tags` gave it the
+  pinned digest. A pull by digest was refused as an invalid name, so the
+  step holds the tag to its digest after the pull.
+- A second server on another network, over the same directory, pulled a
+  small model, and the first listed it at once, as the step's pull needs.
+- `/api/create` made `inbox-zero` from the model, with the model's own
+  parameters and `num_ctx` 16384. Loaded, it took 5.1 GiB, 2304 MiB of that
+  its context's cache.
+- The server logged Ollama's cloud as disabled and asked ollama.com for
+  nothing. `ollama list`, the health check, answered with `OLLAMA_HOST` at
+  `0.0.0.0:11434`.
+- With `OLLAMA_NUM_CTX` at 8192, `--check` failed the alias of 16384 tokens,
+  naming `make ollama`. The converge made it again at 8192, then failed the
+  answer, as it must with no card: 2.4 of its 4.0 GiB on the card by
+  Ollama's count, which reads the CPU's share wrongly. A second `--check`
+  passed the model and the alias. Each run left the model unloaded.
+
+Not run: the card, so neither Vulkan nor the answer's speed was seen, the
+gateway's route, and Inbox Zero against it (docs/gaps.md, items 5 and 59).
+
 ### Jellyfin moved across a release (2026-10-08)
 
 10.11.11 moved to 12.2 on its own tree of six accounts, the provider's links
@@ -607,14 +974,51 @@ Not run: a library's items migrated.
 
 Not run: TMDB, which the test network refused.
 
-### Homarr v2.16.0 (2026-12-06)
+### Homarr v2.17.1 (2026-12-22)
 
-In the sandbox's media box, on Podman 5.4.2 under systemd: Homarr under its
-unit with the stack's flags, `homarr.sh` as an install runs it, and
-stand-ins at the stack's pinned addresses for the five integrations the box's
-profiles keep, each checking its key, and for Authentik's discovery document
-under the run's CA. The box has no pids controller, so the run's override
-turned Homarr's PID limit off.
+Later on 2026-12-22, with Valkey 9.2.2 rebuilt for Debian 13 on 2026-12-21,
+the image was built with no network as below and passed its own checks. From
+an empty `/appdata`, with the stack's flags, Homarr was live in 6 seconds.
+Valkey's server ran as `PUID` with no capability and answered. A key it
+saved to `valkey.rdb` was there after a restart. An icon was served from
+Homarr's own origin as `image/svg+xml`. Nothing was logged as an error.
+
+On 2026-12-22, under Podman 4.9.3 on a test host, with the stack's flags and
+secrets: `homarr.sh`'s own API code against Homarr, and stand-ins for the
+five integrations the `homarr` profile keeps, each refusing a request without
+its key. A one-off with the credentials provider made the account, as an
+install's does. Nothing stood in for Authentik, so its discovery document was
+not read.
+
+- Both images, v2.16.0 from the committed tree and v2.17.1 from this one,
+  built with no network, each icon fetched beforehand and checked against the
+  sum its `ADD` pins, as Podman 4.9.3 refuses `ADD --checksum`. Each passed
+  its own checks.
+- v2.16.0 from empty: the bootstrap and the converge made everything, and a
+  check passed.
+- v2.17.1 over that data: live in 3 seconds, with migrations 0057 to 0059
+  applied, a board's container opacity, an instance ID on each item, which
+  the 13 items made before do not hold, and the table and trigger of a
+  board's save receipt. A check before any converge passed, and a converge
+  and a check changed nothing.
+- v2.17.1 from empty: the bootstrap and the converge made everything in 18
+  seconds, and a second converge and a check changed nothing. The stand-ins
+  answered every test with its key.
+- next-server, nginx and Valkey's server ran as `PUID` with no capability
+  left, and `/appdata` was `PUID`'s. An icon was served from Homarr's own
+  origin as `image/svg+xml`.
+- v2.17.1 ships DOMPurify 3.5.1, whose SVG element list no longer holds four
+  attribute names 3.4.17 listed there, and `homarr.sh`'s list follows it. It
+  still ships Redis 8.8.4, whose channel now sets its keys with `PXAT`, which
+  Valkey 9.2.2 serves. Its seeds, its Dockerfile but Node 24.24.0 and every
+  integration the estate uses, slskd's test among them, are as they were.
+
+On 2026-12-06, at v2.16.0, in the sandbox's media box, on Podman 5.4.2 under
+systemd: Homarr under its unit with the stack's flags and `homarr.sh` as an
+install runs it. Stand-ins stood at the stack's pinned addresses for the
+five integrations the box's profiles keep, each checking its key, and for
+Authentik's discovery document under the run's CA. The box has no pids
+controller, so the run's override turned Homarr's PID limit off.
 
 - Both images, v2.15.0 from the committed tree and v2.16.0 from this one,
   built with the hosts' Podman and passed their own checks: no file named
@@ -647,8 +1051,16 @@ turned Homarr's PID limit off.
   drops, or drawn with `<use>`, was refused at upload, and a `javascript:`
   link was gone from the served file. On a one-off, `reset-password` as
   `PUID` gave a password that signed in.
+- On 2026-12-14, `custom.css` in a stand-in page, in a `<style>` in its
+  head as v2.16.0's root layout puts it, in Chromium, light and dark. A
+  pane brightened over 0.45 seconds, past half its lift after a tenth of a
+  second, and its sheen's box stayed still, with no outline inside the
+  pane. The file before it snapped the fill at once and moved the sheen's
+  box 9.2 by 7.8 pixels, whose edge showed inside the pane. At rest the two
+  drew alike.
 
-Not run: on this VM, or against a real \*arr, Jellyfin, Seerr or Authentik.
+Not run: v2.17.1 under its unit or with Authentik's discovery document, on
+this VM or against a real \*arr, Jellyfin, Seerr or Authentik.
 
 ### Homarr's declaration and sign-in (2026-11-16)
 
@@ -671,12 +1083,50 @@ Not run: Homarr's integrations against the real services and a sign-in
 through Authentik itself. Nor was the banner seen in another browser or
 through the gateway (docs/gaps.md, item 39).
 
-### Dispatcharr 0.34.1 in modular mode (2026-12-09)
+### Dispatcharr 0.35.1 (2026-12-24)
 
-In a media box, Debian 13 with Podman 5.4.2 and no network, each container
-started with the flags `tools/quadlet.py run-args` renders from the stack, in
-a stand-in for gluetun's namespace. The box's cgroups have no pids
-controller, so `--pids-limit` was left out.
+On 2026-12-24, 0.35.1, read at its tag, commit 58da2fdf, against 0.35.0 and
+taken before the three days the estate waits, under Podman 4.9.3 in modular
+mode beside the pinned Postgres and Valkey, with the stack's capabilities.
+
+- Its 16 commits fix the live proxy's stops and failover, the guide's choice
+  among sources sharing a `tvg-id`, the DVR's file names when two recordings
+  start together and M3U streams with unusable hash keys. They add no
+  migration.
+- Its init now also gives `PUID` the EPG and M3U caches under `/app/media`,
+  in the container's own layer here. A warning of a small `/dev/shm` runs in
+  the all-in-one mode alone.
+- Of the files the estate cites, only `apps/channels/tasks.py` changed, and
+  its DVR still writes under `/data/recordings`.
+- From empty it answered, refused its API without a session with 401 and
+  applied its 191 migrations. Six processes ran as root with the five
+  capabilities the stack grants and fifteen as `dispatch` with none. It
+  stopped in 4 seconds with exit 0 and answered again after a start.
+
+On 2026-12-22, 0.35.0, read at its tag, commit 6e9e7420, against 0.34.1,
+under Podman 4.9.3 on a test host, the all-in-one image alone, as its own
+Postgres and Valkey run it.
+
+- 0.34.1 from empty, given an account, three channel groups and five
+  channels, then 0.35.0 over the same `/data`: it answered in 8 seconds and
+  applied two migrations, a sort order for each channel group, left empty for
+  the three, and the guide's compact dates, with no row to change. 191
+  migrations were applied and none left. The account signed in through the
+  API and its five channels came back.
+- Its nginx is 1.28.3-2ubuntu1.16, whose changelog holds Ubuntu's fixes from
+  1.13 to 1.16, so the image no longer lags Ubuntu's security updates, and
+  gap 47 is closed.
+- Every file the estate cites is as it was but `entrypoint.sh`, which exports
+  `SAFE_MODE`, off unless set, and `03-init`, whose IPv6 probe reads
+  `/proc/net/if_inet6`. Sign-in stays limited to 3 a minute, and the schema's
+  route gains a limit of 50. The guard on a stream's address now lets `HEAD`
+  through and still dials the address it checked.
+
+On 2026-12-09, at 0.34.1 in modular mode, in a media box, Debian 13 with
+Podman 5.4.2 and no network, each container started with the flags
+`tools/quadlet.py run-args` renders from the stack, in a stand-in for
+gluetun's namespace. The box's cgroups have no pids controller, so
+`--pids-limit` was left out.
 
 - The all-in-one image at 0.34.1 made its cluster, PostgreSQL 17, and an
   account and five channels were added to it. With that container still
@@ -726,41 +1176,59 @@ controller, so `--pids-limit` was left out.
   channel, loaded into 0.34.1's emptied schema, and after its restart 0.34.1
   migrated it with both kept. A dump cut in half failed and left the database
   as it was.
+- Later on 2026-12-22, the cache the stack gives Dispatcharr, Valkey 9.2.2
+  rebuilt on Alpine 3.25.1, with its flags and password as 1000:1000 on a
+  read-only root with no capability: it answered `PING` with the password
+  within a second and kept its 300-second idle limit. It refused a request
+  with no password as `NOAUTH` and one with a wrong password as `WRONGPASS`.
 
-Not run: on this VM, gluetun's own namespace, the stack's units starting the
-four in order, or a stream or a recording through Celery's DVR queue.
+Not run: 0.35.0 in modular mode, with the estate's Postgres and Valkey. On
+this VM, gluetun's own namespace, the stack's units starting the four in
+order, or a stream or a recording through Celery's DVR queue.
 
-### Tdarr 3.12.00 (2026-12-09)
+### Tdarr 3.14.00 (2026-12-18)
 
-Read against 3.11.00 from both images: its base layers, Ubuntu's packages,
-the init scripts and the jellyfin-ffmpeg8 8.1.2 they carry are 3.11.00's
-alike, and the page's new-library settings differ in minified names alone.
-The server's string tables add `seededAdminPassword`, the warning that the
-key signs in as `admin` without it, and `auth/reset-password`.
+Read against 3.13.00 from both images and taken before the three days the
+estate waits for a release. The first nine of their sixteen layers are the
+same, and so are their 431 packages and their init scripts, on Ubuntu
+24.04.5 with jellyfin-ffmpeg8 8.1.2-5 and HandBrake 1.10.2. Only Tdarr's own
+layers differ. Its page still takes monaco-editor 0.36.1, and the settings
+it gives a new library are 3.13.00's, setting for setting. The server's
+string tables still hold `create_seeded_api_key`, `seededAdminPassword` and
+`auth/reset-password`.
 
-As built here, in the media box under Podman 5.4.2, with the box's own file
-and process limits passed to the build: the `ADD`'s sha256 and the build's
-own checks passed. Its page asks `/monaco/vs` and no jsDelivr, and Tdarr
-answered Monaco's `loader.js` as JavaScript and its CSS as CSS.
+As built here under Podman 4.9.3, whose builder refuses `ADD --checksum`, so
+for this run alone the same tarball, checked against the same sha256, was
+copied in its place: the build's own checks passed. Its page,
+`main.5f821762.js`, asks `/monaco/vs` and no jsDelivr, and Tdarr answered
+Monaco's `loader.js` as JavaScript.
 
-- From empty with the stack's environment, it refused anonymous and wrong
-  key calls to the data API with 401 and took the key. `admin` signed in with
-  `TDARR_ADMIN_PASSWORD` and was refused with the key, every registration was
-  refused 403, and the internal node registered within 15 seconds.
-- A server made without `seededAdminPassword`, as one before 3.12.00 was,
-  let `admin` sign in with the key. `firstrun.sh`'s Tdarr step, run from the
-  file, moved it to `TDARR_ADMIN_PASSWORD`, then added the two libraries.
-  The key no longer signed in and kept the API. A second run said both were
-  done, one with neither password left `admin` as it was, and one with the
-  password empty failed and changed nothing.
-- Neither server logged the password.
+- From empty with the stack's environment and a key of the form `setup.sh`
+  makes, it refused anonymous calls to the data API with 401 and took the
+  key. `admin` signed in with `TDARR_ADMIN_PASSWORD` and was refused with
+  the key, and a registration was refused 403. The MCP endpoint refused a
+  call without the key with 401 and answered one with it 503, as it is off
+  until turned on. Neither the password nor the key reached the log.
+- A key without the `tapi_` prefix was refused, and the data API refused
+  it 401, as 3.13.00 did. `validate.sh` already holds the key to that form.
+- The internal node registered within 12 seconds.
+- `firstrun.sh`'s Tdarr step signed `admin` in with the password and added
+  Movies and Shows, with the transcode cache at `/temp`, unscanned. A second
+  run found both libraries and changed nothing.
 
-Not run: on this VM, `smoke.sh` whole or a transcode.
+Not run: on this VM, a server made before 3.12.00 moved to the password,
+`smoke.sh` whole or a transcode.
 
-### Unpackerr 1.1.0 (2026-12-02)
+### Unpackerr (2026-12-14)
 
-On the rendered file, against stand-ins for Sonarr and Radarr each holding
-one finished download, on a test host's Docker.
+On 2026-12-14, 1.1.1, read against 1.1.0 and taken before the three days
+the estate waits for a release. It changes ntfy's hooks and the hooks'
+help, adds an Arabic translation and moves its base to Alpine 3.25. The
+files the stack and `validate.sh` cite are unchanged. Under Podman 4.9.3
+it started as v1.1.1 and logged no error.
+
+On 2026-12-02, 1.1.0 on the rendered file, against stand-ins for Sonarr and
+Radarr each holding one finished download, on a test host's Docker.
 
 - Both were extracted within 15 seconds, at 664 and 775 under `UMASK` 002
   and at 644 and 755 under 022, every file `PUID`'s.
@@ -774,11 +1242,80 @@ one finished download, on a test host's Docker.
 
 Not run: against the real Starr apps.
 
-### The \*arrs and qBittorrent (2026-12-07)
+### The \*arrs and qBittorrent (2026-12-24)
 
 Each from an empty `/config`, with the stack's capabilities, account and Forms
 authentication, on a test host's Docker unless a line names Podman.
 
+- On 2026-12-24, Radarr 7.1.2's build ls332, read at its tag, commit
+  20851c9c, against 7.0.3 under Podman 4.9.3 with no network, taken before
+  the three days the estate waits.
+  Its 48 commits move .NET to 10.0.16, keep API keys in escaped query
+  strings and Slack's webhook out of its logs, update a vulnerable
+  cryptography library, time out ffprobe and keep housekeeping from running
+  beside other tasks. With the stack's API key and Forms authentication it
+  answered `/ping` in 5 seconds. Each of the 14 endpoints `downloads.sh`
+  reads answered 200 in 7.0.3's shape, and the schemas of download clients,
+  indexers and notifications held the same fields. Over 7.0.3's `/config` it
+  migrated and answered `/ping` in 3 seconds. It logged no error.
+- On 2026-12-23, Prowlarr 3.2.1's build ls174, read against 3.1.0 under
+  Podman 4.9.3 with no network and no account, taken before the three days
+  the estate waits.
+  Its 22 commits fix indexers, keep Telegram's and Slack's secrets out of its
+  logs, send each `Set-Cookie` header apart and keep housekeeping from running
+  beside other tasks, and add no migration. It answered `/ping` in 3 seconds.
+  Its status answered 401 without the key and with a wrong one, and 3.2.1.5871
+  with it. It logged no error, and `PUID` owned all of `/config` but the
+  read-only custom definitions.
+- On 2026-12-23, Lidarr 3.1.6's build ls54 and Bazarr 1.6.3's ls378, under
+  Podman 4.9.3 with no network and no account, taken before the three days
+  the estate waits.
+  Each moves Alpine's packages alone: apk-tools to 3.0.13 in both, BusyBox to
+  r35 and krb5's libraries to 1.22.5 in Lidarr's, BusyBox to r34 and SQLite's
+  package to r1 in Bazarr's. Lidarr answered `/ping` in 3 seconds, its status
+  401 without the key and with a wrong one and 3.1.6.5079 with it, and an XHR
+  without a session 401. It logged no error, and `PUID` owned all of `/config`
+  but the read-only plugins directory. Bazarr was built under
+  `images/bazarr`'s rewrite, which applied. It served its page with 200 and
+  refused its API without a key with 401. Its errors were its asks of GitHub,
+  for want of a network, and a bind to IPv6, after which it listened on IPv4.
+- On 2026-12-22, qBittorrent 5.3.1's build ls495, under Podman 4.9.3. Of
+  3,775 regular files, 11 changed and none is qBittorrent's: apk-tools
+  3.0.13, BusyBox's r35 and SQLite's package r1. It started, and its web
+  interface answered 401 without a session.
+- On 2026-12-19, Sonarr 4.0.20's build ls10, under Podman 4.9.3 with no
+  network, taken before the three days the estate waits. It changes
+  apk-tools to 3.0.12, krb5's libraries to 1.22.4 and SQLite's package to
+  3.54.1-r1, its library the same file, and its `/app/sonarr/bin` is ls9's
+  byte for byte. Its `lsiown` now changes a link's own owner, not its
+  target's (`chown -h`): with a link in `/config` to `/etc`, ls9's start
+  gave the container's `/etc` to `abc` and ls10's changed the link alone.
+  Every linuxserver image pinned here now carries that `lsiown`. It
+  answered `/ping` in 4 seconds, and its status 401 without the key and
+  4.0.20.3014 with it.
+- On 2026-12-15, Radarr 7.0.3's build ls331, taken before the three days the
+  estate waits. It changes apk-tools to 3.0.12 and SQLite's library to 3.54.1,
+  and its `lsiown` now changes a link's own owner, not its target's
+  (`chown -h`). It was not run.
+- On 2026-12-14, qBittorrent 5.3.1's build ls494, under Podman 4.9.3, taken
+  before the three days the estate waits. It changes apk-tools to 3.0.12
+  alone, and gave its version, v5.3.1.
+- On 2026-12-14, Bazarr 1.6.3's build ls377, built under `images/bazarr`'s
+  rewrite with Podman 4.9.3, taken before the three days the estate waits.
+  The rewrite applied and left no Python naming jsDelivr. From an empty
+  `/config` its page answered 200 in 15 seconds and its API 401 without a
+  key, and it asked GitHub for its announcements. Its new allowlist of host
+  names and its trusted proxies are both empty by default, so it answers
+  any host and takes `X-Forwarded-Proto` from any client, as before. Read,
+  not run: its sign-in by OpenID, its new translation services and its
+  backup upload, none of which the estate sets.
+- On 2026-12-12, qBittorrent 5.3.1's build ls493 and Sonarr 4.0.20's ls9,
+  under Podman 4.9.3, taken before the three days the estate waits.
+  Sonarr's changes SQLite's library to 3.54.1 and xz to 5.8.5 alone, and
+  answered `/ping` with 200. qBittorrent's changes libffi to 3.8.3, Python
+  to 3.14.11 and SQLite's library to 3.54.1, and its readiness check now
+  reads `[WebUI]`'s `Address`, which the estate seeds as `*` and the check
+  takes as `localhost`, as before. Its web interface answered 200.
 - On 2026-12-11, Prowlarr 3.1.0's build ls172 and SABnzbd 5.1.3's ls285,
   under Podman 4.9.3 with no network and the stack's capabilities, taken
   before the three days the estate waits. Each changes Alpine's packages:
@@ -800,11 +1337,6 @@ authentication, on a test host's Docker unless a line names Podman.
   sent to `/login`, an XHR without a session was answered 401, and it logged
   no error. `PUID` owned all of `/config` but the read-only plugins
   directory, which stayed empty.
-- On 2026-12-09, Bazarr 1.6.2's build ls376, under Podman 4.9.3 with no
-  network, which changes Alpine's packages alone: apk-tools 3.0.11, BusyBox
-  1.37.0-r31, libffi 3.8.3 and xz 5.8.5, its Python packages as they were.
-  Under `images/bazarr`'s rewrite its page answered in 18 seconds, and it
-  asked GitHub for its announcements.
 - On 2026-12-07, Radarr 7.0.3's and qBittorrent 5.3.1's builds of
   2026-12-06, under Podman 4.9.3 with no network, which change Alpine's
   packages alone: OpenSSL 3.5.10, apk-tools 3.0.11, BusyBox 1.37.0-r32 and
@@ -825,22 +1357,36 @@ authentication, on a test host's Docker unless a line names Podman.
 
 Not run: against real indexers or a real library, nor through the tunnel.
 
-### FlareSolverr (2026-12-06)
+### FlareSolverr (2026-12-22)
 
-Built here over Debian's current packages with Podman 4.9.3, and run with the
-stack's flags on a network with no route out.
+Built here over Debian's current packages with Podman 4.9.3.
 
+- On 2026-12-22, the floor moved to 156.0.8078.159-1~deb12u1. The build
+  installed that release of Chromium and ChromeDriver in 38 seconds and
+  passed its checks. On the machine's own network, with no capability and
+  `no_new_privs`, it was ready in 2 seconds, as `flaresolverr`. A plain page
+  served on loopback came back whole in 1.1 seconds, `Challenge not
+  detected!`. A page under a self-signed certificate came back as Chromium's
+  `ERR_CERT_AUTHORITY_INVALID` page in 1.2 seconds, and its server served no
+  request.
 - On 2026-11-16, upstream's image and this one side by side: upstream's loaded
   a page under a forged certificate, and this one answered it with Chromium's
   `ERR_CERT_AUTHORITY_INVALID`. Trivy found 2 CRITICAL and 7 HIGH with fixes,
   against upstream's 39 and 2,030, none of them reached here.
-- On Chromium and ChromeDriver 156.0.8078.129 it was ready in a second, as
+- On 2026-12-06, on Chromium and ChromeDriver 156.0.8078.129, with the
+  stack's flags on a network with no route out: ready in a second, as
   `flaresolverr` with no capability. A plain page loaded in 0.9 seconds and a
   trusted one in 1.1, and a forged certificate was refused with
   `ERR_CERT_AUTHORITY_INVALID` in 8.2, its page never served. Solving took 141
   tasks at most. Run beside another test on the same machine, one request for
   the forged page outran its 30-second limit and was answered 500, with no
   page.
+- On 2026-12-12, the floor moved to 156.0.8078.149-1~deb12u1, taken before
+  the three days the estate waits. The build installed that release of
+  Chromium and ChromeDriver and passed its checks. On the machine's own
+  network, FlareSolverr 3.5.2 found Chromium 156 at `/usr/bin/chromium` and
+  solved a plain page served on loopback, 200 with `Challenge not
+  detected!`.
 
 Not run: in gluetun's namespace, or against a Cloudflare challenge through the
 tunnel.
@@ -880,15 +1426,34 @@ the fixture's renders.
 Not run: Decluttarr acting on a download, Janitorr deleting anything, or
 Postgres under a memory limit.
 
-### qui (2026-12-01)
+### qui (2026-12-23)
 
+- The published v1.40.0, on 2026-12-23, read against v1.39.0 and taken
+  before the three days the estate waits. Its 55 commits fix and rework its
+  automations, cross-seeding, proxy, qBittorrent client and pages, and add no
+  migration. The files cited here are unchanged. Run as below, it applied 153
+  migrations to an empty `/config` and `/health` answered 200 in a second.
+  Over v1.39.0's `/config` it applied none and answered 200 at once, and a
+  `Host` outside `QUI__ALLOWED_HOSTS` was answered 400.
+- The published v1.39.0, on 2026-12-18, taken before the three days the
+  estate waits, as below: it applied 153 migrations to an empty `/config`
+  and `/health` answered 200. Over v1.38.0's `/config`, made by it with
+  150, it saved a copy of the database, applied the 3 new ones and
+  answered `/health` with 200, logging no error.
+- The published v1.38.0, on 2026-12-12, taken before the three days the
+  estate waits: on Podman 4.9.3 with the stack's command, the repository's
+  `config.toml` read-only and its environment, as 1000:1000, read-only and
+  with no capability, it applied 150 migrations to an empty `/config` and
+  `/health` answered 200. Signed in, every Problem report route answered
+  404 and a `PUT` to their switch 403, while `/api/application/info` read
+  `problemReports` true and no experimental feature, the switch's default.
+  `make validate` failed `QUI__EXPERIMENTAL_FEATURES` and `config.toml`'s
+  `experimentalFeatures` each naming `problemReports`.
 - The published v1.37.0, on 2026-11-30: healthy in 2 seconds by the stack's
-  check, as `PUID`, read-only and with no capability, its time Sydney's. A
-  Host outside `QUI__ALLOWED_HOSTS` was answered 400. `create-user`, as
-  `qui-account.sh` runs it, made the account, and the problem report route
-  answered 403.
+  check, its time Sydney's. A Host outside `QUI__ALLOWED_HOSTS` was answered
+  400, and `create-user`, as `qui-account.sh` runs it, made the account.
 - From an empty qui, `--check` failed its instance as missing, and the
-  converge made it by qBittorrent's API key with Local Filesystem Access and
+  converge made it by qBittorrent's API key with Local file access and
   set the orphan scan to 1440 minutes with Auto-cleanup off. Six faults
   planted were each reported and put back, and a wrong `QUI_PASSWORD` left
   qui alone with a note.
@@ -905,14 +1470,34 @@ Postgres under a memory limit.
 Not run: qui reaching Authentik through this VM's firewall, or its sign-in
 through the gateway's TLS in a real browser (docs/gaps.md, item 44).
 
-### autobrr v1.92.0 (2026-12-04)
+### autobrr v1.94.0 (2026-12-22)
 
-Over v1.91.1's `/config`, its schema found up to date, a key made on v1.91.1
-with the three scopes read the filters, the indexers and the feeds, 200
-each. It was refused a filter written and `/api/keys`, 403. Without a key
-autobrr answered 403, and with a wrong one 401. On 2026-11-19, a key made
-before v1.91.0 read the filters and was refused the indexers and the feeds,
-403, which is why such a key wants replacing.
+On 2026-12-22, the published v1.94.0, built that day and taken before the
+three days the estate waits, on Podman 4.9.3 as 1000:1000 with no capability
+and the stack's environment. From empty, `autobrrctl create-user` made the
+account. A second run failed with "only 1 user account is supported", which
+`autobrr-account.sh` takes as done. autobrr then answered
+`/api/healthz/liveness` with 200 within 2 seconds and `/api/auth/onboard`
+with 503, "user already registered". Over v1.93.0's `/config`, made by it
+with its account, it applied its one new migration, for one IRC network's
+settings. It then answered the same and logged no error. v1.94.0 checks for
+an account within the insert that makes one (`internal/database/user.go`),
+so two onboardings at once no longer make two.
+
+On 2026-12-18, the published v1.93.0, built on 2026-12-16 and taken before
+the three days the estate waits, on Podman 4.9.3 as 1000:1000 with no
+capability and the stack's environment. From empty, it applied its base
+schema and answered `/api/healthz/liveness` with 200 within 4 seconds. Over
+v1.92.0's `/config`, made by it, it applied the migrations it found and
+answered 200 the same, logging no error.
+
+On 2026-12-04, v1.92.0 over v1.91.1's `/config`, its schema found up to
+date, a key made on v1.91.1 with the three scopes read the filters, the
+indexers and the feeds, 200 each. It was refused a filter written and
+`/api/keys`, 403. Without a key autobrr answered 403, and with a wrong one
+401. On 2026-11-19, a key made before v1.91.0 read the filters and was
+refused the indexers and the feeds, 403, which is why such a key wants
+replacing.
 
 Not run: against its trackers.
 
@@ -940,11 +1525,50 @@ autobrr v1.92.0 on its pinned image, on Podman 4.9.3 in a test container.
 Not run: the script's own one-off through `../tools/stack.sh`, its stop of
 a running autobrr first, or this VM.
 
-### SABnzbd, slskd and soularr (2026-12-01)
+### SABnzbd, slskd and soularr (2026-12-24)
 
-In Docker in the sandbox, each on its pin, the namespace's members joined to
-a stand-in for gluetun's, with the stack's capabilities, users and read-only
-roots.
+On 2026-12-24, SABnzbd 5.2.0's build ls289, under Podman 4.9.3 with no network
+and the stack's capabilities. It moves Alpine's apk-tools to 3.0.13 and
+BusyBox to r35 alone. It started from an empty `/config`, and its page
+answered with a redirect, 302.
+
+On 2026-12-22, soularr v1.2.4, read against v1.2.3. Its image is built on
+Alpine, 3.25.1 with Python 3.11.18, in Debian's place. A request to slskd now
+gives up after 60 seconds, and soularr no longer clears every finished
+download from slskd's list, which its README leaves to slskd's own retention:
+`slskd.yml` now clears each a day after it ends, and `make validate` fails a
+state kept for ever or `retention.files` set. Under Podman 4.9.3, as `PUID`
+on its read-only root with no capability, the stack's command and the
+rendered `config.ini`, it read Lidarr's wanted list and queue from stand-ins
+with the rendered key, found nothing wanted and waited for its next round,
+its state written as `PUID`.
+
+On 2026-12-15, SABnzbd 5.2.0, read against 5.1.3 and taken before the three
+days the estate waits for a release. Its web server moves from CherryPy to
+Starlette, and it believes `X-Forwarded-For` only from the addresses in
+`xff_trusted_hosts`, or from every private address while the list is empty.
+It gives a script no arguments, refuses a download folder inside its program
+folder and drops five fields from its history, none of which the estate's
+scripts set or read. The functions cited here are unchanged. Under Podman
+4.9.3, from the `sabnzbd.ini` `seed.sh` writes:
+
+- It listened on 8085, gave its version without the key and passed its
+  health check. An anonymous queue was refused, the key opened it and its
+  page sent a request to `/login`.
+- With the list empty, a header from Podman's gateway naming a LAN client was
+  believed, and one naming a public address was refused 403, as at 5.1.3.
+  With the gateway's address listed alone the same held. With another address
+  listed, every request carrying the header was refused, and its log named
+  the peer as not in `xff_trusted_hosts`.
+- Its API answered a change to the list with the list unchanged, and SABnzbd
+  kept the seeded line as written, beside `verify_xff_header = 1`.
+- `seed.sh`'s SABnzbd part, run alone on test files, seeded the line, noted
+  an empty or wider list without failing, failed a wrong port and converged
+  all three.
+
+On 2026-12-01, in Docker in the sandbox, each on its pin, the namespace's
+members joined to a stand-in for gluetun's, with the stack's capabilities,
+users and read-only roots.
 
 - The seed step wrote `sabnzbd.ini` before SABnzbd's first start, and it
   came up on 8085. config-render rendered slskd's, soularr's and
@@ -971,14 +1595,55 @@ Not run: Soulseek's sign-in or a search, an album through soularr into
 Lidarr, a real Usenet provider or indexer and Homarr's SABnzbd integration
 (docs/gaps.md, items 50 and 51).
 
-### Aurral 3.3.0 (2026-12-08)
+### Aurral (2026-12-23)
 
-Under Podman in the sandbox, Aurral's image built from images/aurral and run
-as the stack runs it: as `PUID` on a read-only root with `/tmp` a tmpfs, no
-capability, and its plugin and Lidarr's root read-only. Beside it on a
-network of their own, each on its pin, ran qBittorrent, Prowlarr, Lidarr,
-SABnzbd, slskd and Jellyfin, with a stand-in name server for the stack's
-names.
+3.5.2, on 2026-12-23 and taken before the three days the estate waits, read
+against 3.4.1. Its covers now come through caa.aurral.org, a cache its
+author runs in front of the Cover Art Archive, before coverartarchive.org
+itself, for the server and the browser alike. Its trending lists, previews
+and shares no longer ask Deezer. Its new limits allow 5000 requests a
+quarter hour to an address, given back once signed in, and 5000 to an
+account, and the Subsonic API now counts each account's requests after
+signing it in. Its Subsonic sign-in keeps the one call the estate's patch
+guards, and its onboarding, folder browser, reading of a client's address,
+entrypoint and share tunnel are 3.4.1's, and upstream's image moves
+cloudflared to 2026.12.2 at the same path. Built from images/aurral under
+Podman 4.9.3 with no network, it removed cloudflared, applied its patch to
+`api-BDvGx2BM.mjs` and parsed every module. Run as 1000:1000 on a read-only
+root with no capability: Node v26.15.1, no cloudflared on `PATH`, and
+`/api/health/live` answered 200 in 3 seconds. Where onboarding stands read
+`absent`, `open` and `done` in turn. The onboarding request `aurral.sh
+--onboard` makes answered 200, after which none was required, a second was
+refused 401 and the password signed in. Ten wrong Subsonic passwords were
+answered with error 40 and the next two with 429. A preflight from
+music.aurral.org was given no CORS header and one from its own origin was.
+It logged no error or warning. The converge was not run again.
+
+3.4.1, on 2026-12-19 and taken before the three days the estate waits.
+Its one change from 3.4.0 moves upstream's image to Node 26.15.1, for a
+fix to `JSON.parse` (CVE-2026-143945). Its application, its lock file and
+every file cited here are 3.4.0's. Built from images/aurral under Podman
+4.9.3 with no network, it removed cloudflared, applied its patch once and
+parsed every module. Run as 1000:1000 on a read-only root with no
+capability: Node v26.15.1, no cloudflared on `PATH`, and
+`/api/health/live` answered 200 in 3 seconds. The onboarding request
+`aurral.sh --onboard` makes answered 200, after which no onboarding was
+required, a second was refused 401 and the password signed in.
+`onboardingComplete` read `true` from its database as the script reads it.
+Ten wrong Subsonic passwords were answered with error 40 and the next two
+with 429. It logged no error or warning. The converge below was not run
+again.
+
+3.4.0, on 2026-12-12, built the same way, its patch applied to
+`api-KwhZsbx9.mjs`. Its settings, plugin and health routes and the plugin
+API's version are as 3.3.0's.
+
+3.3.0, on 2026-12-08, under Podman in the sandbox: Aurral's image built
+from images/aurral and run as the stack runs it, as `PUID` on a read-only
+root with `/tmp` a tmpfs, no capability, and its plugin and Lidarr's root
+read-only. Beside it on a network of their own, each on its pin, ran
+qBittorrent, Prowlarr, Lidarr, SABnzbd, slskd and Jellyfin, with a
+stand-in name server for the stack's names.
 
 - The build removed cloudflared, and failed as it should with the program
   moved within upstream's image and with a second copy on `PATH`. Aurral
@@ -1097,33 +1762,126 @@ What it showed:
 Not run: any of it on the VM, through CrowdSec's plugin or the VM's
 firewall, and a sign-in by passkey.
 
-### Aurral's limit on Subsonic guesses (2026-12-09)
+### Aurral's limit on Subsonic guesses (2026-12-12)
 
-images/aurral built under Podman 4.9.3 on the test host, and its patch
-reported `api-WIKPpVc8.mjs` as the file it changed. Each image ran with a
-fresh `/config`, its onboarding completed by the same request
-`aurral.sh --onboard` makes, and `TRUST_PROXY` set to the loopback
-address, from which a probe named each client in `X-Forwarded-For` and
-called `/rest/ping.view` as a player does.
+At 3.4.0, which reshaped the call the patch looks for and added OpenSubsonic
+API keys, answered error 44 when wrong. images/aurral built under Podman
+4.9.3 on the test host, and its patch reported `api-KwhZsbx9.mjs` as the
+file it changed. Each image ran with `/config` empty on a tmpfs, its
+onboarding completed by the same request `aurral.sh --onboard` makes, and
+`TRUST_PROXY` set to the loopback address, from which a probe in the
+container named each client in `X-Forwarded-For` and called
+`/rest/ping.view` as a player does.
 
-- Upstream's image answered the eleventh wrong password from one address
-  with 200 and error 40, as the first ten, and then signed the right one
-  in.
+- Upstream's image answered the eleventh of each kind of wrong credential
+  below from one address as it answered the first ten, and signed the
+  right password in.
 - The built image answered ten wrong passwords with 200 and error 40, and
   the eleventh with 429 and a `Retry-After` of 900 seconds. The right
   password from that address was then refused 429 too, and was signed in
   from another address.
-- Wrong tokens, a name with no account and a password Aurral cannot decode
-  each counted, and the eleventh of each was refused. Fifteen calls missing
-  `u`, error 10, counted nothing, and the right password from that address
-  was signed in after them.
+- Wrong API keys, error 44, wrong tokens, error 41, a name with no account
+  and a password Aurral cannot decode each counted, and the eleventh of
+  each was refused. Fifteen calls missing `u`, error 10, counted nothing,
+  and the right password from that address was signed in after them.
 - Ten wrong passwords from `2001:db8:0:a::1` refused the next from
-  `2001:db8:0:b::9`, in the same /56.
+  `2001:db8:0:b::9`, in the same /56, and not one from `2001:db8:1::9`.
 - The patch failed, naming why, on a copy of Aurral's server with the call
-  reshaped, with the function's error for tokens renamed, and on its own
-  output run a second time.
+  in 3.3.0's shape, with the function's error for tokens renamed, with the
+  API key's error renumbered, and on its own output run a second time. The
+  patch before this change failed on 3.4.0's server, finding no call.
 - Not run: under Podman 5.4.2, the VM, or a player's whole session through
   the gateway.
+
+### Audiobookshelf (2026-12-23)
+
+3.0.1, on 2026-12-23, read against 3.0.0 and taken before the three days the
+estate waits. Its client, v1.1.0, says when it cannot rewrite its build and
+turns Next's disk caches off when it cannot write them, and batch scans and
+quick matches now check the library's access. Upstream's image now applies
+the base path `/audiobookshelf` as it builds, keeping its snapshot of the
+placeholder's files. The image built here from images/audiobookshelf with no
+network rewrote that build for the root from the snapshot, and the second
+rewrite, as every start makes, wrote nothing. Run as below on
+`media_direct`'s layout, it answered `/healthcheck` in 2 seconds, served
+from `/`, sent its home to `/login` and served a sign-in page naming neither
+`/audiobookshelf` nor the placeholder. Node v24.24.0.
+
+- Whether the database held a root account read `open`, then `done`.
+  `audiobookshelf.sh --init`'s request made the account `admin`, a second
+  found it done, and `/init` posted again was refused 500.
+- From empty, the script's `--check` failed for want of a library. The
+  converge made Books on `/data/media/books` and scanned it, and a second run
+  and `--check` found everything as given. The API listed a made-up book, a
+  second of silence made by the image's own ffmpeg, and nothing was written in
+  the books folder.
+- With a made-up client secret, `--check` named each OpenID setting that
+  differed. The converge set them, and its test of the Authentik button found
+  it led to Authentik with a return to
+  `https://audiobooks.<domain>/auth/openid/callback`. `--check` then passed.
+- It ran as 1000:1000 with no capability and `NoNewPrivs` 1, its root and its
+  client's build refused a write, and no line of its log held the password or
+  the secret.
+
+3.0.0, on 2026-12-22, under Podman 4.9.3 in the sandbox: the image built
+from images/audiobookshelf with no network and run as the stack runs it. It
+ran as 1000:1000 on a read-only root with no capability, with `/tmp` and the
+client's cache on tmpfs, on a network laid out as `media_direct` at
+`172.30.1.98`. A made-up book sat under a books folder mounted read-only.
+Node v24.24.0.
+
+- Upstream's image on the same read-only root stopped at start, its rewrite
+  of the client refused. On a writable root it served its client under
+  `/audiobookshelf`, and the smoke test's block failed it three times: no
+  account, its home leading to `/audiobookshelf/login` and the converge's
+  check. The image built here passed all three.
+
+- Whether the database holds a root account read `absent`, then `done`.
+  `audiobookshelf.sh --init` made the account `admin` on a one-off that
+  published nothing and left no container behind, and a second run changed
+  nothing. `/init` posted again was refused 500. In a scratch copy, an empty
+  password made a root account that signed in with none, which is why
+  `make validate` requires the password.
+
+- From empty, `--check` failed for want of a library. The converge made
+  Books on `/data/media/books` and scanned it. The API then listed the
+  made-up book, and nothing was written in the books folder. A second run,
+  and `--check`, found everything as given.
+
+- With a made-up client secret, `--check` named each OpenID setting that
+  differed. The converge set them. The Authentik button then led to
+  Authentik's authorize address with the client's ID, PKCE and a return to
+  `https://audiobooks.<domain>/auth/openid/callback`, and the phone apps'
+  request led there with a return to `/auth/openid/mobile-redirect`. A
+  changed secret was set with OpenID turned off and on, as Audiobookshelf's
+  log showed, and an emptied one turned OpenID off and cleared it, `/status`
+  then naming the form alone.
+
+- Drift planted: `storeCoverWithItem` turned on failed `--check` and was
+  converged back. A mobile return Audiobookshelf refuses, in a scratch copy
+  of the script, failed as a value it kept. A wrong password failed with
+  its remedy. A new server with no account failed `--check`, which made
+  none. With the profile off the script printed nothing.
+
+- Traefik v3.8.3 with the gateway's rendered media routes in front of it,
+  Audiobookshelf still without an account: `POST /init` in nine spellings,
+  case, slashes, dot segments and a query among them, was answered 418 by
+  `audiobookshelf-refused`, and the account was still not made. A request
+  with `token` in its query went to `audiobookshelf-token` and was not
+  logged, an empty one included. `TOKEN`, `tokenx` and other keys went to
+  `audiobookshelf`, were logged and were refused 401.
+
+- `make validate` failed each of 16 faults planted one at a time: in
+  `.env`, an account named `sso-` in two cases, a short password, none, a
+  client ID other than `audiobookshelf` and a quoted secret. In the service,
+  the books writable, `ALLOW_CORS` set, `ROUTER_BASE_PATH` set, the root
+  writable, `media_apps` joined, no user, the music folder mounted, another
+  `PORT`, another address and another tag.
+
+Not run: a sign-in completed through Authentik, in the browser or the phone
+apps, a book Bookshelf filed reaching Audiobookshelf through its watcher, a
+book streamed to a player and the timers' `make smoke` on the VM
+(docs/gaps.md, item 61).
 
 ### Every service's tasks (2026-11-16)
 
@@ -1136,6 +1894,52 @@ taken out of a stack file's `x-hardening`, and `host-health.sh` named a
 container at 9 tasks of its 10.
 
 Not run: under a transcode, a scan or an import.
+
+### Capabilities at each root start (2026-12-19)
+
+Each pinned image under Podman 4.9.3 with `ALL` dropped and the set its
+stack now adds, beside a run with the engine's set:
+
+- Jellystat 1.1.12 with none answered, made its 19 tables in a Postgres
+  beside it and restarted.
+- Profilarr v1.1.5 with `CHOWN`, `DAC_OVERRIDE`, `SETGID` and `SETUID`
+  answered, gave `PUID` a root-owned file in a folder of `PUID`'s at mode
+  700 and restarted, as with `DAC_READ_SEARCH` in its place. Without either
+  its `chown -R` stopped at that folder.
+- Dispatcharr 0.34.1 in modular mode, with its Postgres and Valkey, with
+  `CHOWN`, `DAC_OVERRIDE`, `KILL`, `SETGID` and `SETUID` answered, ran its
+  189 migrations, stopped in 3 seconds and restarted. Without `KILL` a stop
+  took 10. With `DAC_READ_SEARCH` for `DAC_OVERRIDE` it could not write its
+  key into `/data`. Without `FOWNER`, which linuxserver's images keep,
+  nothing changed.
+- Tdarr 3.14.00, upstream's image, with the same five answered, ran its
+  server and node as `abc`, stopped in 3 seconds and restarted. Without
+  `FOWNER` nothing changed either.
+- Under either set Tdarr's node was refused by its server after a restart,
+  with the seeded key alone and no firstrun step.
+- The drill's `pg_restore` parse, on Postgres 19.0's image with every
+  capability dropped, read a custom-format dump that root owns at mode 600
+  through its read-only mount, and returned 3 for one cut to 300 bytes.
+- gluetun v3.41.3 as a custom provider's WireGuard client of a wg-easy
+  beside it, on wireguard-go, as this kernel has no WireGuard, its health
+  checks aimed at wg-easy, with a member in its namespace. With
+  `NET_ADMIN` and `NET_BIND_SERVICE`, its server list in a folder root
+  owns at mode 700, `/tmp/gluetun` the stack's tmpfs and `PUID` and `PGID`
+  0, it passed its health check, served DNS on 53, applied
+  `post-rules.txt` and its OUTPUT policy of DROP, and wrote `servers.json`.
+  The member reached wg-easy through the tunnel and answered on a
+  published port. A restart did the same. Its three ERROR lines were the
+  engine's set's, each for want of the internet at a stop.
+- Without `NET_BIND_SERVICE` gluetun's DNS could not bind 53. With its
+  folder `PUID`'s at mode 750 it stopped at once, unable to read
+  `servers.json`. Without a DAC capability it could not open
+  `/tmp/gluetun/ip`, in the folder it makes at mode 644, and with
+  `DAC_OVERRIDE` but not `CHOWN` it could not give that file to its
+  default `PUID`, 1000.
+- Not run: anything on the VM, the stack's members in gluetun's namespace
+  or beside Dispatcharr's Celery container, or gluetun on the kernel's
+  WireGuard or through Mullvad. Nor a recording, a transcode, the card or
+  Profilarr's pull of its database.
 
 ## The download side
 
@@ -1233,6 +2037,49 @@ from their tags, with stand-ins for Prowlarr.
   `seed.sh` writes that section, and `--check` and a converge then held.
 
 Not run: a private tracker, or a download through the tunnel.
+
+### Working hours and the queue (2026-12-21)
+
+Against qBittorrent 5.3.1 on libtorrent 2.1.3, the pinned image, under
+Podman: one container seeding a 64 MiB public torrent, one with the
+estate's settings and one more peer. Prowlarr and autobrr were stand-ins
+serving their APIs from a file. The scripts ran from a copy of this
+directory with the fixture's `.env` and `TZ` at Australia/Sydney, on a
+Monday.
+
+- `downloads.sh` set the hours and the limits, and qBittorrent took its
+  alternative limits at once. `--check` passed. Switched off by hand, they
+  were noted, and the converge switched them back on.
+- With the hours moved to begin a minute on, the converge set the limits
+  off, and the scheduler switched them on 13 seconds after the hours began.
+- In Europe/London at 00:24 on a Monday and in Pago Pago at 13:25 on a
+  Sunday, the converge left the limits off and `--check` passed.
+- An empty `QBITTORRENT_WORK_DOWN_LIMIT` was set as no limit, with the
+  upload's kept.
+- `downloads.sh --expected` refused unquoted times, a `from` after its
+  `to`, an unknown day, a list of days, an unknown key, a limit of 2.5 and
+  one of 2097152.
+- Within the hours, the estate's container fetched the torrent at about
+  2.5 MB/s, its limit being 2,560,000 bytes a second. It showed `queuedUP`
+  1.5 seconds after it completed and `stoppedUP` 1.4 seconds later, having
+  uploaded nothing. The third peer, with the seeder stopped, stayed at 0%
+  for 30 seconds.
+- With the share limit off, the queue alone held the torrent at `queuedUP`
+  and the third peer at 0% for 30 seconds. Given three places for seeds,
+  it seeded at once, and `--check` failed the preferences. The converge
+  paused it within two seconds, and the share limit stopped it 11 seconds
+  after the converge.
+- Force-started, it seeded, and `--check` failed it.
+- Against a Prowlarr with an enabled private indexer and a Seed Ratio on a
+  public and a semi-private one, and an autobrr with a Ratio limit on one
+  action and two actions for the private tracker, `--check` failed all
+  four. With `seeding: true`, it failed the private indexer's missing Seed
+  Ratio, the public one's ratio and the private tracker's qBittorrent
+  action, and noted the semi-private one and the action outside
+  qBittorrent. The converge then gave the queue its three places back.
+
+Not run: a whole working day, Sonarr importing a queued torrent, the VM's
+own line or a private tracker.
 
 ## Backups and checks
 

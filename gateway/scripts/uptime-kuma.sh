@@ -34,6 +34,10 @@ cd "${ROOT}" || exit 1
 # shellcheck source=scripts/lib.sh
 source "${ROOT}/scripts/lib.sh"
 load_env "${ROOT}/.env"
+# The weekly reboots' windows render from the values the timer and make
+# validate keep (scripts/lib.sh, env_default).
+env_default "${ROOT}" WEEKLY_REBOOT
+env_default "${ROOT}" ROUTER_REBOOT
 
 KUMA_USER="admin"
 READY_TIMEOUT="${READY_TIMEOUT:-300}"
@@ -76,12 +80,12 @@ require_pyyaml "$(basename "$0")" || exit 2
 # defaults applied, and a VM's monitors whose profile is off there set aside as
 # skipped, where validate.sh still compares them.
 DECLARED_PY="$(cat <<'PY'
-import base64, glob, hashlib, json, os, re, sys
+import base64, glob, hashlib, json, os, re, sys, urllib.parse
 import yaml
 
 mode, tree, static = sys.argv[1], sys.argv[2], sys.argv[3]
 env = os.environ
-groups, monitors, unmonitored, defaults, pages = {}, {}, {}, {}, []
+groups, monitors, unmonitored, defaults, pages, windows = {}, {}, {}, {}, [], {}
 for path in sorted(glob.glob(os.path.join(tree, "*.yaml"))):
     doc = yaml.safe_load(open(path)) or {}
     defaults.update(doc.get("defaults") or {})
@@ -89,6 +93,10 @@ for path in sorted(glob.glob(os.path.join(tree, "*.yaml"))):
     unmonitored.update(doc.get("unmonitored") or {})
     if doc.get("status_page") is not None:
         pages.append(doc["status_page"])
+    for key, w in (doc.get("maintenance") or {}).items():
+        if key in windows:
+            sys.exit("maintenance %s is declared twice" % key)
+        windows[key] = w
     for key, m in (doc.get("monitors") or {}).items():
         if key in monitors:
             sys.exit("monitor %s is declared twice" % key)
@@ -157,7 +165,38 @@ PROFILES = {"media": "MEDIA_PROFILES", "apps": "APPS_PROFILES", "personal": "PER
 profiles = {group: {p.strip() for p in env.get(var, "").split(",") if p.strip()} for group, var in PROFILES.items()}
 password = env.get("UPTIME_KUMA_PASSWORD", "")
 out = {"groups": groups, "unmonitored": unmonitored, "monitors": {}, "skipped": {}, "status_page": page,
-       "order": {"groups": list(groups), "monitors": list(monitors)}}
+       "order": {"groups": list(groups), "monitors": list(monitors)}, "maintenance": []}
+
+# A window is HH:MM-HH:MM in the server's zone, which the settings below make
+# TZ's, every day. With weekly: in its place, a day and a time, as Sun 04:45,
+# it starts once a week and lasts its minutes:. Either is Kuma's cron
+# strategy, from its start for its length, whose day of the week counts from
+# Sunday as 0 (croner). It covers the groups it names, and Kuma holds a
+# group's monitors under their group's maintenance (server/model/monitor.js
+# L1602-L1624 at 2.5.13). A group its block left out, as one whose host is
+# unset, is passed over.
+DAYS = ("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat")
+for key, w in windows.items():
+    title = str(w.get("title") or "").strip()
+    if not title:
+        sys.exit("maintenance %s has no title" % key)
+    if "weekly" in w:
+        when, minutes = str(w.get("weekly") or ""), w.get("minutes")
+        hit = re.fullmatch(r"(%s) ([01]\d|2[0-3]):([0-5]\d)" % "|".join(DAYS), when)
+        if not hit or type(minutes) is not int or not 0 < minutes < 1440:
+            sys.exit("maintenance %s is weekly %r for %r minutes, not a day and a time, as Sun 04:45, for 1 to "
+                     "1439 minutes" % (key, when, minutes))
+        cron = "%d %d * * %d" % (int(hit.group(3)), int(hit.group(2)), DAYS.index(hit.group(1)))
+    else:
+        hours = str(w.get("window") or "")
+        hit = re.fullmatch(r"([01]\d|2[0-3]):([0-5]\d)-([01]\d|2[0-3]):([0-5]\d)", hours)
+        if not hit or hours[:5] == hours[6:]:
+            sys.exit("maintenance %s's window %r is not HH:MM-HH:MM, two different times" % (key, hours))
+        h1, m1, h2, m2 = (int(x) for x in hit.groups())
+        cron, minutes = "%d %d * * *" % (m1, h1), ((h2 * 60 + m2) - (h1 * 60 + m1)) % 1440
+    out["maintenance"].append({
+        "key": key, "title": title, "cron": cron, "durationMinutes": minutes,
+        "groups": [g for g in (w.get("groups") or []) if g in groups]})
 for key, m in monitors.items():
     kind = m.get("type", "http")
     d = {"name": m["name"], "type": kind, "group": m.get("group"), "routers": m.get("routers") or [],
@@ -171,7 +210,13 @@ for key, m in monitors.items():
                  ignore_tls=bool(m.get("ignore_tls")), expiry=bool(m.get("expiry")),
                  domain_expiry=bool(m.get("domain_expiry")))
     elif kind == "dns":
-        d.update(hostname=m["hostname"], server=m["server"], expect=m.get("expect"))
+        d.update(hostname=m["hostname"], server=m["server"], record=str(m.get("record", "A")),
+                 expect=m.get("expect"), suffix=m.get("suffix"))
+        # Kuma matches an MX record by its host alone (server/monitor-types/
+        # dns.js at 2.5.13), so an address to equal means nothing there.
+        if d["record"] not in ("A", "MX") or (d["record"] == "MX" and d["expect"]):
+            sys.exit("monitor %s asks for record %s%s: A, or MX with a suffix to match"
+                     % (key, d["record"], " to equal an address" if d["record"] == "MX" else ""))
     elif kind == "port":
         d.update(hostname=m["hostname"], port=int(m["port"]))
     elif kind == "push":
@@ -195,9 +240,24 @@ if mode == "input":
     alert = env.get("ALERT_URL", "")
     # A plain-text POST to ALERT_URL with a Title, as alert.sh sends: the
     # webhook type, not ntfy's own, so any ALERT_URL alert.sh accepts works.
+    # The Pi's own ntfy is posted to at its address on gw_edge, where Kuma's
+    # hosts line finds it: Kuma's containers resolve no name under DOMAIN,
+    # and through Traefik it would come from gw_edge, which lan-only refuses.
+    # That address replaces the URL's host and its user part with it, so the
+    # user part's password goes in an Authorization header, Basic, as curl
+    # sends it from ALERT_URL. axios, 0.32.0 in Kuma 2.5.13, would drop that
+    # header for a URL that kept a user part (lib/adapters/http.js).
+    headers = {"Title": "gateway: Uptime Kuma"}
+    url = urllib.parse.urlsplit(alert)
+    if url.username is not None:
+        headers["Authorization"] = "Basic " + base64.b64encode(
+            ("%s:%s" % (urllib.parse.unquote(url.username), urllib.parse.unquote(url.password or ""))).encode()).decode()
+        url = url._replace(netloc=url.netloc.rpartition("@")[2])
+    if url.hostname == "ntfy." + env["DOMAIN"]:
+        url = url._replace(scheme="http", netloc="ntfy:8080")
     out["notification"] = {
-        "name": "ALERT_URL", "type": "webhook", "webhookURL": alert, "webhookContentType": "custom",
-        "webhookCustomBody": "{{ msg }}", "webhookAdditionalHeaders": json.dumps({"Title": "gateway: Uptime Kuma"}),
+        "name": "ALERT_URL", "type": "webhook", "webhookURL": urllib.parse.urlunsplit(url), "webhookContentType": "custom",
+        "webhookCustomBody": "{{ msg }}", "webhookAdditionalHeaders": json.dumps(headers),
         "isDefault": True, "applyExisting": False, "active": True} if alert else None
 print(json.dumps(out, indent=None if mode == "input" else 2, sort_keys=True))
 PY
@@ -210,10 +270,11 @@ const { io } = require("socket.io-client");
 const input = JSON.parse(require("fs").readFileSync(0, "utf8"));
 const say = (key, value) => console.log(key + "=" + value);
 const socket = io("http://127.0.0.1:3001", { transports: ["websocket"], reconnection: false, timeout: 20000 });
-const state = { monitors: null, notifications: null, beats: {} };
+const state = { monitors: null, notifications: null, beats: {}, maintenance: null };
 socket.on("monitorList", (list) => { state.monitors = list; });
 socket.on("notificationList", (list) => { state.notifications = list; });
 socket.on("heartbeatList", (id, list) => { state.beats[id] = list; });
+socket.on("maintenanceList", (list) => { state.maintenance = list; });
 
 const call = (event, ...args) => new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error(event + " was not answered")), 60000);
@@ -226,12 +287,13 @@ const must = async (event, ...args) => {
 };
 const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 const TAG = "declared";
+const DECLARED = "Declared in config/templates/uptime-kuma: changed there, not here.";
 
 function payload(d, parent, notificationID) {
     const p = {
         name: d.name, type: d.type, parent, interval: d.interval, retryInterval: d.retryInterval,
         resendInterval: 0, maxretries: d.maxretries, timeout: d.timeout, upsideDown: false,
-        description: "Declared in config/templates/uptime-kuma: changed there, not here.",
+        description: DECLARED,
         notificationIDList: notificationID ? { [notificationID]: true } : {},
         accepted_statuscodes: d.accepted || ["200-299"], conditions: [],
     };
@@ -242,8 +304,9 @@ function payload(d, parent, notificationID) {
         });
     } else if (d.type === "dns") {
         Object.assign(p, {
-            hostname: d.hostname, port: 53, dns_resolve_server: d.server, dns_resolve_type: "A",
-            conditions: d.expect ? [{ type: "expression", andOr: "and", variable: "record", operator: "equals", value: d.expect }] : [],
+            hostname: d.hostname, port: 53, dns_resolve_server: d.server, dns_resolve_type: d.record,
+            conditions: [["equals", d.expect], ["ends_with", d.suffix]].filter(([, value]) => value)
+                .map(([operator, value]) => ({ type: "expression", andOr: "and", variable: "record", operator, value })),
         });
     } else if (d.type === "port") {
         Object.assign(p, { hostname: d.hostname, port: d.port });
@@ -384,7 +447,9 @@ async function main() {
         if (!m.active) say("PAUSED", d.name);
         const beats = state.beats[m.id] || [];
         const last = beats[beats.length - 1];
-        if (m.active && last && last.status === 0) say("DOWN", d.name + ": " + (last.msg || "down"));
+        if (m.active && last && last.status === 0) {
+            say("DOWN", d.name + ": " + String(last.msg || "down").replace(/\s+/g, " ") + (d.job ? "\t" + d.job : ""));
+        }
     }
 
     const wanted = new Set([...Object.keys(input.monitors), ...Object.keys(input.groups).map((k) => "group:" + k)]);
@@ -393,6 +458,46 @@ async function main() {
     for (const [, m] of leftovers) {
         await change(m.name + " is no longer declared", "removed " + m.name + ": no longer declared",
             () => must("deleteMonitor", m.id, false));
+    }
+
+    // Each declared maintenance, found by its title among those this made,
+    // whose description says so. One paused in the UI stays paused, as a
+    // monitor does. A run the window covers skips the check outright, so a
+    // guest asleep in it is neither asked nor reported
+    // (server/model/monitor.js L476-L478 at 2.5.13).
+    await must("getMaintenanceList");
+    const windows = Object.values(state.maintenance || {}).filter((w) => w.description === DECLARED);
+    for (const d of input.maintenance) {
+        const w = windows.find((x) => x.title === d.title);
+        const want = {
+            title: d.title, description: DECLARED, strategy: "cron", cron: d.cron, durationMinutes: d.durationMinutes,
+            timezoneOption: "SAME_AS_SERVER", intervalDay: 1, dateRange: [], weekdays: [], daysOfMonth: [],
+            timeRange: [{ hours: 0, minutes: 0 }, { hours: 0, minutes: 0 }],
+        };
+        let id = w && w.id;
+        if (!w) {
+            const res = await change("maintenance " + d.title + " is missing", "added maintenance " + d.title,
+                () => must("addMaintenance", { ...want, active: true }));
+            id = res && res.maintenanceID;
+        } else {
+            const diff = ["strategy", "cron", "durationMinutes", "timezoneOption"].filter((k) => !same(w[k], want[k]));
+            if (diff.length) {
+                await change("maintenance " + d.title + " differs: " + diff.join(", "),
+                    "updated maintenance " + d.title + ": " + diff.join(", "),
+                    () => must("editMaintenance", { ...want, id: w.id, active: w.active }));
+            }
+            if (!w.active) say("PAUSED", "maintenance " + d.title);
+        }
+        const wantIDs = d.groups.map((g) => parents[g]).filter((x) => x).sort((a, b) => a - b);
+        const haveIDs = id ? ((await must("getMonitorMaintenance", id)).monitors || []).map((m) => m.id).sort((a, b) => a - b) : [];
+        if (id && !same(haveIDs, wantIDs)) {
+            await change("maintenance " + d.title + " covers other groups", "set the groups maintenance " + d.title + " covers",
+                () => must("addMonitorMaintenance", id, wantIDs.map((x) => ({ id: x }))));
+        }
+    }
+    for (const w of windows.filter((x) => !input.maintenance.some((d) => d.title === x.title))) {
+        await change("maintenance " + w.title + " is no longer declared", "removed maintenance " + w.title + ": no longer declared",
+            () => must("deleteMaintenance", w.id));
     }
 
     // The status page lists every declared monitor under its group, shows no
@@ -511,6 +616,36 @@ if (( status == 124 || status == 137 )); then
   result="ERROR=Uptime Kuma had not finished answering after 10 minutes"
   status=2
 fi
+# Why a push monitor's job went quiet, from its own units: a timer that is not
+# running, or a last run that failed, with the first breach a health check
+# found, which it writes as it fails. Its push alone reports it, and only after
+# a run that passed.
+quiet_job() {
+  local job="$1" result file breaches=()
+  if ! systemctl is-active --quiet "${job}.timer" 2>/dev/null; then
+    echo "${job}.timer is not running, so nothing reports. setup's schedule step installs it."
+    return 0
+  fi
+  result="$(systemctl show -p Result --value "${job}.service" 2>/dev/null)" || result=""
+  case "${result}" in
+    success) echo "${job}.service's last run passed, so its report did not reach Uptime Kuma." ;;
+    timeout) echo "${job}.service's last run overran its time limit." ;;
+    exit-code) echo "${job}.service's last run failed." ;;
+    "") echo "systemd knows no ${job}.service." ;;
+    *) echo "${job}.service's last run ended in ${result}." ;;
+  esac
+  file="/run/selfhost-health/${job%-health}.breaches"
+  if [[ "${result}" == exit-code && "${job}" == *-health && -r "${file}" ]]; then
+    mapfile -t breaches <"${file}"
+    if (( ${#breaches[@]} > 1 )); then
+      echo "It found ${#breaches[@]} breaches, the first: ${breaches[0]}."
+    elif (( ${#breaches[@]} )); then
+      echo "It found a breach: ${breaches[0]}."
+    fi
+  fi
+  echo "journalctl -u ${job}.service says more."
+}
+
 indent=""
 [[ ${MODE} == converge ]] && indent="    "
 while IFS= read -r line; do
@@ -518,6 +653,10 @@ while IFS= read -r line; do
     CHANGED=*) echo "${indent}${line#CHANGED=}" ;;
     DRIFT=*)   echo "${indent}${line#DRIFT=}" ;;
     PAUSED=*)  echo "${indent}note: paused in the UI, and left paused: ${line#PAUSED=}" ;;
+    DOWN=*$'\t'*)
+      line="${line#DOWN=}"
+      echo "${indent}note: down now: ${line%$'\t'*}"
+      while IFS= read -r why; do echo "${indent}  ${why}"; done < <(quiet_job "${line##*$'\t'}") ;;
     DOWN=*)    echo "${indent}note: down now: ${line#DOWN=}" ;;
     NOTE=*)    echo "${indent}note: ${line#NOTE=}" ;;
     REFUSED=*) echo "${indent}Uptime Kuma refused the login: ${line#REFUSED=}" >&2 ;;

@@ -73,7 +73,7 @@ missing=()
 # iputils-arping, not another arping: standby-watch.sh's duplicate-VIP test
 # relies on its -D, which other implementations read differently.
 for pkg in keepalived bind9-dnsutils iputils-arping; do
-  dpkg-query -W -f='${Status}' "${pkg}" 2>/dev/null | grep -q 'install ok installed' ||
+  grep -q 'install ok installed' < <(dpkg-query -W -f='${Status}' "${pkg}" 2>/dev/null) ||
     missing+=("${pkg}")
 done
 if [[ ${#missing[@]} -gt 0 ]]; then

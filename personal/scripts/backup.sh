@@ -7,9 +7,9 @@
 #   The rest of the tree as files, each with the owner it had,
 #   .env, encrypted to BACKUP_AGE_RECIPIENT.
 #
-# The archive stays on the VM's own disk, for undoing a mistake made in an
-# app. backup-push.sh copies it off the VM, which is what survives the disk
-# (docs/05-operations.md, Backups).
+# The archive stays on this host, on the data disk from its HDD where the VM
+# has one, for undoing a mistake made in an app. backup-push.sh copies it off
+# the VM, which is what survives the host (docs/05-operations.md, Backups).
 #
 # A live database file is not copied with the rest. Read in one pass while the
 # application writes, it collects pages from different transactions and can
@@ -35,6 +35,7 @@ source "${ROOT}/scripts/lib.sh"
 
 require_root
 load_env "${ROOT}/.env"
+require_backup_dest
 # The timer runs this without validate.sh, and to the prune at the end 0 or
 # an empty value would mean keeping no archive, tonight's included.
 [[ "${BACKUP_KEEP:-}" =~ ^[1-9][0-9]*$ ]] ||

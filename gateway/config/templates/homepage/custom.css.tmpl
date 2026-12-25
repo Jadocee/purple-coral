@@ -1,20 +1,33 @@
 /*
- * The admin dashboard in liquid glass. Each pane is translucent, blurred and
- * saturated over what lies behind it, lit along its upper edge, with a soft
- * sheen and a shadow that lifts it off a slow field of the household's
- * colours: purplecoral's violet and coral, with orchid, amber and aqua. All
- * of it is drawn by CSS alone, the banner aside, so the browser asks
- * Homepage for nothing more (validate.sh holds that, and refuses a
- * backslash anywhere in this file but its comments).
+ * The admin dashboard in liquid glass, after Apple's: panes of translucent,
+ * blurred and saturated glass floating over a slow field of the household's
+ * colours (purplecoral's violet and coral, with orchid, amber and aqua). Each
+ * pane has a specular rim, bright where the light falls at its upper left and
+ * again, fainter, at its lower right, a lensing glow just inside its edge and
+ * a shadow that lifts it off the field. The banner is a pane of its own, and
+ * the Pi's figures and the clock sit below it as a row of separate tiles.
+ * All of it is drawn by CSS alone, the banner aside, so the browser asks
+ * Homepage for nothing more (validate.sh holds that, and refuses a backslash
+ * anywhere in this file but its comments).
  *
- * Homepage's own styles sit in cascade layers (Tailwind v4.3.3 at v2.10.0),
+ * Homepage's own styles sit in cascade layers (Tailwind v4.3.3 at v2.11.0),
  * which an unlayered rule outranks whatever its specificity, so plain
  * selectors win here without importance. Dark is the default
  * (settings.yaml), and light follows Homepage's own switch in the footer.
- * A browser asking for less transparency gets opaque panes, one asking for
- * more contrast firmer edges and text, and one asking for less motion a
- * still field.
+ * A browser asking for less transparency gets opaque panes. One asking for
+ * more contrast gets firmer edges and text, and one asking for less motion a
+ * still field and still panes.
  */
+
+/* --lg-lift carries a pane from rest to hover. Registered, it animates, so
+   the fill, the rim and the sheen brighten together while each layer stays
+   where it is: a moved layer would show its own rounded edge inside the
+   pane. */
+@property --lg-lift {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
 
 /* The palette and the material, light first. */
 :root {
@@ -23,44 +36,51 @@
   --lg-coral: 255 107 91;
   --lg-amber: 255 184 107;
   --lg-aqua: 56 189 248;
-  --lg-radius: 1.25rem;
+  --lg-radius: 1.375rem;
+  --lg-radius-tile: 1.125rem;
   --lg-radius-inner: 0.75rem;
-  --lg-blur: 22px;
+  --lg-radius-hero: 1.75rem;
+  --lg-blur: 26px;
   --lg-ease: cubic-bezier(0.22, 1, 0.36, 1);
-  --lg-spring: cubic-bezier(0.34, 1.45, 0.64, 1);
-  --lg-field: #f4f1ff;
-  --lg-orb: 0.32;
+  --lg-spring: cubic-bezier(0.34, 1.4, 0.64, 1);
+  --lg-field: #f3f0ff;
+  --lg-orb: 0.3;
   --lg-text: rgb(28 22 52);
-  --lg-text-dim: rgb(62 54 96 / 0.8);
-  --lg-fill-top: rgb(255 255 255 / 0.72);
-  --lg-fill-bottom: rgb(255 255 255 / 0.4);
-  --lg-fill-hover: rgb(255 255 255 / 0.86);
+  --lg-text-dim: rgb(62 54 96 / 0.78);
+  --lg-glass: 255 255 255;
+  --lg-fill-top: 0.66;
+  --lg-fill-bottom: 0.38;
+  --lg-fill-up: 0.16;
   --lg-solid: rgb(250 249 255 / 0.97);
-  --lg-edge: rgb(46 32 104 / 0.1);
-  --lg-rim: rgb(255 255 255 / 0.95);
-  --lg-rim-low: rgb(255 255 255 / 0.25);
-  --lg-sheen: rgb(255 255 255 / 0.55);
-  --lg-well: rgb(255 255 255 / 0.5);
+  --lg-edge: rgb(46 32 104 / 0.09);
+  --lg-rim: 0.95;
+  --lg-rim-low: 0.5;
+  --lg-lens: rgb(255 255 255 / 0.55);
+  --lg-sheen: 0.5;
+  --lg-well: rgb(255 255 255 / 0.55);
   --lg-well-edge: rgb(46 32 104 / 0.07);
-  --lg-shadow: 0 1px 1px rgb(46 32 104 / 0.05), 0 14px 32px -16px rgb(76 50 150 / 0.4);
-  --lg-shadow-lift: 0 2px 2px rgb(46 32 104 / 0.06), 0 22px 44px -18px rgb(76 50 150 / 0.5);
+  --lg-icon-well: linear-gradient(140deg, rgb(var(--lg-violet) / 0.16), rgb(var(--lg-coral) / 0.14));
+  --lg-shadow: 0 1px 1px rgb(46 32 104 / 0.05), 0 12px 30px -14px rgb(76 50 150 / 0.38);
+  --lg-shadow-lift: 0 2px 3px rgb(46 32 104 / 0.06), 0 24px 46px -18px rgb(76 50 150 / 0.5);
 }
 
 html.dark {
   --lg-field: #0b0918;
   --lg-orb: 0.58;
   --lg-text: rgb(246 244 255);
-  --lg-text-dim: rgb(218 213 244 / 0.74);
-  --lg-fill-top: rgb(255 255 255 / 0.13);
-  --lg-fill-bottom: rgb(255 255 255 / 0.04);
-  --lg-fill-hover: rgb(255 255 255 / 0.19);
+  --lg-text-dim: rgb(218 213 244 / 0.72);
+  --lg-fill-top: 0.12;
+  --lg-fill-bottom: 0.035;
+  --lg-fill-up: 0.07;
   --lg-solid: rgb(24 20 44 / 0.96);
-  --lg-edge: rgb(255 255 255 / 0.11);
-  --lg-rim: rgb(255 255 255 / 0.5);
-  --lg-rim-low: rgb(255 255 255 / 0.06);
-  --lg-sheen: rgb(255 255 255 / 0.16);
-  --lg-well: rgb(8 6 22 / 0.32);
+  --lg-edge: rgb(255 255 255 / 0.07);
+  --lg-rim: 0.55;
+  --lg-rim-low: 0.2;
+  --lg-lens: rgb(255 255 255 / 0.09);
+  --lg-sheen: 0.14;
+  --lg-well: rgb(8 6 22 / 0.3);
   --lg-well-edge: rgb(255 255 255 / 0.06);
+  --lg-icon-well: linear-gradient(140deg, rgb(var(--lg-violet) / 0.42), rgb(var(--lg-coral) / 0.3));
   --lg-shadow: 0 1px 1px rgb(0 0 0 / 0.25), 0 14px 34px -14px rgb(4 2 16 / 0.72);
   --lg-shadow-lift: 0 2px 3px rgb(0 0 0 / 0.3), 0 26px 50px -16px rgb(4 2 16 / 0.82);
 }
@@ -136,101 +156,215 @@ body::after {
   scrollbar-color: rgb(var(--lg-violet) / 0.45) transparent;
 }
 
-/* The material. Every pane takes these: a fill lighter at the top, blur and
-   saturation behind, a hairline edge, a lit upper rim and a lifting shadow.
-   isolation keeps each pane's sheen and rim beneath its own content. */
-#information-widgets,
+/* The material. Every pane takes these: a fill lighter at the top, blur,
+   saturation and a little light behind, a hairline edge, a lensing glow just
+   inside it and a lifting shadow. isolation keeps each pane's rim and sheen
+   beneath its own content. */
 .service-card,
+.information-widget-resource,
+.information-widget-datetime,
 #revalidate,
 dialog {
   position: relative;
   isolation: isolate;
   color: var(--lg-text);
-  background: linear-gradient(165deg, var(--lg-fill-top), var(--lg-fill-bottom));
-  -webkit-backdrop-filter: blur(var(--lg-blur)) saturate(1.8);
-  backdrop-filter: blur(var(--lg-blur)) saturate(1.8);
+  background: linear-gradient(165deg,
+    rgb(var(--lg-glass) / calc(var(--lg-fill-top) + var(--lg-lift) * var(--lg-fill-up))),
+    rgb(var(--lg-glass) / calc(var(--lg-fill-bottom) + var(--lg-lift) * var(--lg-fill-up) * 0.5)));
+  backdrop-filter: blur(var(--lg-blur)) saturate(1.9) brightness(1.04);
   box-shadow:
-    inset 0 1px 0 var(--lg-rim),
-    inset 0 -1px 0 var(--lg-rim-low),
     inset 0 0 0 1px var(--lg-edge),
+    inset 0 0 14px -4px var(--lg-lens),
     var(--lg-shadow);
 }
 
-/* The sheen, a soft light pooled at the upper left, and the rim, brightest
-   where that light falls and fading round the pane. */
-#information-widgets::after,
-.service-card::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  border-radius: inherit;
-  background: radial-gradient(120% 70% at 12% -12%, var(--lg-sheen), transparent 55%);
-  pointer-events: none;
-  transition: opacity 0.4s var(--lg-ease), transform 0.6s var(--lg-ease);
-}
-
-.service-card::before {
+/* The rim: a 1px ring, brightest at the upper left and again at the lower
+   right, clear along the sides between. Under the pointer it brightens and
+   its light swings a little, as glass turned towards a lamp would. */
+.service-card::before,
+.information-widget-resource::before,
+.information-widget-datetime::before {
   content: "";
   position: absolute;
   inset: 0;
   z-index: -1;
   padding: 1px;
   border-radius: inherit;
-  background: linear-gradient(140deg, var(--lg-rim), transparent 34%, transparent 66%, var(--lg-rim-low));
-  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-  -webkit-mask-composite: xor;
+  background: linear-gradient(calc(135deg + var(--lg-lift) * 18deg),
+    rgb(255 255 255 / calc(var(--lg-rim) + var(--lg-lift) * 0.3)),
+    rgb(255 255 255 / calc(var(--lg-rim) * 0.35)) 14%,
+    transparent 36%,
+    transparent 64%,
+    rgb(255 255 255 / calc(var(--lg-rim-low) * 0.5)) 86%,
+    rgb(255 255 255 / calc(var(--lg-rim-low) + var(--lg-lift) * 0.15)));
   mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
   pointer-events: none;
 }
 
-/* The banner panel: the household's mark above the Pi's gauges and the
-   clock, in one pane. */
-#information-widgets {
-  padding: 0.75rem 1rem 0.5rem;
-  border-radius: calc(var(--lg-radius) + 0.375rem);
+/* The sheen: a soft light pooled at the upper left. It never moves as a
+   box. Under the pointer the light inside it drifts and brightens. */
+.service-card::after,
+.information-widget-resource::after,
+.information-widget-datetime::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -2;
+  border-radius: inherit;
+  background: radial-gradient(130% 90% at calc(8% + var(--lg-lift) * 10%) calc(-20% + var(--lg-lift) * 8%),
+    rgb(255 255 255 / calc(var(--lg-sheen) * (1 + var(--lg-lift) * 0.6))), transparent 58%);
+  pointer-events: none;
 }
 
 /*
- * The household's banner: purplecoral's mark and wordmark, the image
- * config/static/homepage/purplecoral-header.jpg, which the homepage service
- * mounts where Homepage serves it, at /images/ (stacks/observability.yaml).
- *
- * It is the first line of the panel above, so it takes the panel's padding,
- * its corners follow the panel's own, a little inside them, and the widgets
- * keep their own layout on the line below.
+ * The household's banner, a pane of its own above the Pi's figures: the
+ * image config/static/homepage/purplecoral-header.jpg, which the homepage
+ * service mounts where Homepage serves it, at /images/
+ * (stacks/observability.yaml). #information-widgets holds the banner and the
+ * row of tiles below it, and is itself no pane, so the two read apart.
  *
  * The brand spans x 483 to 1586 and y 143 to 368 of the 2064 by 512 image, and
  * the edges are soft glow, which cover may crop: the brand stays whole in a
  * box 2.2 to 8.3 times as wide as it is tall. On a phone 3 to 1, so the brand
  * is larger there, up to 9rem tall. From 40rem, where Homepage's margins
- * widen, the image's own ratio, up to 15rem tall, which is 7.2 to 1 in the
- * widest column Homepage draws without fullWidth, 1720 px. Until the image
- * loads, the box shows the field's own colour.
+ * widen, 5 to 1, up to 15rem tall, which crops only glow and keeps the hero
+ * from dwarfing the tiles. Until the image loads, the box shows its own
+ * colour. Its rim is a 1px border showing the panes' rim gradient beneath the
+ * image, and a coloured glow beneath it lights the field.
  */
+#information-widgets {
+  align-items: stretch;
+  row-gap: 1rem;
+}
+
 #information-widgets::before {
   content: "";
   flex: 0 0 100%;
   aspect-ratio: 3 / 1;
   max-height: 9rem;
-  margin-bottom: 0.75rem;
-  border-radius: var(--lg-radius);
-  background: #171925 url("/images/purplecoral-header.jpg") center / cover no-repeat;
+  border: 1px solid transparent;
+  border-radius: var(--lg-radius-hero);
+  background:
+    url("/images/purplecoral-header.jpg") center / cover no-repeat padding-box,
+    linear-gradient(#171925, #171925) padding-box,
+    linear-gradient(135deg, rgb(255 255 255 / 0.6), rgb(255 255 255 / 0.12) 18%, rgb(255 255 255 / 0.04) 40%,
+      rgb(255 255 255 / 0.04) 60%, rgb(255 255 255 / 0.12) 84%, rgb(255 255 255 / 0.38)) border-box;
   box-shadow:
-    inset 0 0 0 1px rgb(255 255 255 / 0.08),
-    0 10px 30px -18px rgb(4 2 16 / 0.8);
+    inset 0 0 24px -6px rgb(255 255 255 / 0.14),
+    0 2px 4px rgb(4 2 16 / 0.25),
+    0 30px 60px -30px rgb(var(--lg-violet) / 0.7),
+    0 18px 40px -24px rgb(var(--lg-coral) / 0.45);
 }
 
 @media (min-width: 40rem) {
   #information-widgets::before {
-    aspect-ratio: 2064 / 512;
+    aspect-ratio: 5 / 1;
     max-height: 15rem;
   }
+}
+
+/* The row below the banner: the widget's label, Pi, as a title like the
+   groups', then the Pi's figures and the clock, each a tile in one row
+   that wraps. The widget's own boxes step aside (display: contents), so
+   the tiles and the clock share a line and its height. */
+#widgets-wrap {
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 0.75rem;
+}
+
+#information-widgets .widget-container:has(.information-widget-resource),
+#information-widgets .widget-container:has(.information-widget-resource) > div:first-child,
+#information-widgets-right {
+  display: contents;
+}
+
+.widget-container:has(.information-widget-resource) > div:last-child {
+  order: -1;
+  display: flex;
+  flex: 0 0 100%;
+  align-items: center;
+  margin: 0.25rem 0 -0.25rem;
+  padding: 0;
+  color: var(--lg-text);
+  font-size: 1.125rem;
+  font-weight: 680;
+  letter-spacing: -0.015em;
+  text-align: left;
+}
+
+.widget-container:has(.information-widget-resource) > div:last-child::before {
+  content: "";
+  flex: none;
+  width: 0.5rem;
+  height: 0.5rem;
+  margin: 0 0.625rem 0 0.25rem;
+  border-radius: 50%;
+  background: linear-gradient(135deg, rgb(var(--lg-violet)), rgb(var(--lg-coral)));
+  box-shadow: 0 0 10px rgb(var(--lg-orchid) / 0.7);
+}
+
+.information-widget-resource {
+  flex: 1 1 9.5rem;
+  min-width: 0;
+  margin: 0;
+  padding: 0.75rem 1rem 0.75rem 0.75rem;
+  border-radius: var(--lg-radius-tile);
+  transition: --lg-lift 0.45s var(--lg-ease);
+}
+
+.information-widget-resource:hover {
+  --lg-lift: 0.6;
+}
+
+/* Each figure's icon in a tinted glass well. */
+.information-widget-resource .resource-icon {
+  box-sizing: content-box;
+  flex: none;
+  width: 1.125rem;
+  height: 1.125rem;
+  padding: 0.5625rem;
+  border-radius: 50%;
+  color: var(--lg-text);
+  background: var(--lg-icon-well);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.3), inset 0 0 0 1px var(--lg-well-edge);
+}
+
+/* The figure's name above its value, then its gauge, across the tile. */
+.information-widget-resource > div {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.information-widget-resource .text-xs {
+  flex-direction: column-reverse;
+  align-items: flex-start;
+  gap: 0.125rem;
+  color: var(--lg-text);
+}
+
+.information-widget-resource .text-xs > div:last-child {
+  padding: 0;
+  color: var(--lg-text-dim);
+  font-size: 0.625rem;
+  font-weight: 650;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.information-widget-resource .resource-value {
+  padding: 0;
+  min-height: 1.25rem;
+  font-size: 0.9375rem;
+  font-weight: 620;
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
 }
 
 /* The gauges: each track a well, each fill the household's gradient. */
 .information-widget-resource .resource-usage {
   height: 0.3125rem;
+  margin-top: 0.4375rem;
   background: var(--lg-well);
   box-shadow: inset 0 0 0 1px var(--lg-well-edge);
 }
@@ -241,26 +375,37 @@ dialog {
   box-shadow: 0 0 10px rgb(var(--lg-orchid) / 0.55);
 }
 
-.information-widget-resource .resource-icon,
-.information-widget-resource .text-xs,
-.information-widget-datetime span {
-  color: var(--lg-text);
+/* The clock, a tile at the row's end. */
+.information-widget-datetime {
+  flex: 0 1 auto;
+  justify-content: center;
+  padding: 0.75rem 1.25rem;
+  border-radius: var(--lg-radius-tile);
+}
+
+.information-widget-datetime > div {
+  justify-content: flex-end;
 }
 
 .information-widget-datetime span {
-  font-weight: 600;
-  letter-spacing: -0.01em;
-  font-variant-numeric: tabular-nums;
-}
-
-/* Groups: a title lit by a small gradient bead, then the panes. */
-.service-group-name {
-  align-items: center;
   color: var(--lg-text);
   font-size: 1.0625rem;
   font-weight: 650;
-  letter-spacing: -0.01em;
-  text-shadow: 0 1px 14px rgb(var(--lg-violet) / 0.35);
+  letter-spacing: -0.015em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* Groups: a title lit by a small gradient bead, then the panes. Homepage
+   clips each group's panes to its panel for its collapse, which cuts their
+   shadows in a hard line, so the panel takes room for them around its
+   edges and gives it back to the layout. */
+.service-group-name {
+  align-items: center;
+  color: var(--lg-text);
+  font-size: 1.125rem;
+  font-weight: 680;
+  letter-spacing: -0.015em;
 }
 
 .service-group-name::before {
@@ -274,46 +419,48 @@ dialog {
   box-shadow: 0 0 10px rgb(var(--lg-orchid) / 0.7);
 }
 
+.services-group > [id^="headlessui-disclosure-panel"] {
+  margin: 0 -1rem -1.25rem;
+  padding: 0 1rem 1.25rem;
+}
+
 .services-list {
   row-gap: 0.25rem;
 }
 
-/* A pane rises a little under the pointer, its sheen brightening, and gives
-   a little when pressed, as glass on a spring would. */
+/* A pane rises a little under the pointer, its glass brightening and its
+   rim turning to the light, and gives a little when pressed, as glass on a
+   spring would. */
 .service-card {
   margin-bottom: 0.5rem;
   padding: 0.25rem;
   border-radius: var(--lg-radius);
   transition:
+    --lg-lift 0.45s var(--lg-ease),
     transform 0.5s var(--lg-spring),
-    box-shadow 0.35s var(--lg-ease),
-    background 0.35s var(--lg-ease);
+    box-shadow 0.4s var(--lg-ease);
 }
 
 .service-card:hover {
-  transform: translateY(-2px);
-  background: linear-gradient(165deg, var(--lg-fill-hover), var(--lg-fill-bottom));
+  --lg-lift: 1;
+  transform: translateY(-3px);
   box-shadow:
-    inset 0 1px 0 var(--lg-rim),
-    inset 0 -1px 0 var(--lg-rim-low),
     inset 0 0 0 1px var(--lg-edge),
+    inset 0 0 14px -4px var(--lg-lens),
     var(--lg-shadow-lift);
 }
 
-.service-card:hover::after {
-  transform: translate(4%, 6%);
-}
-
 .service-card:active {
-  transform: translateY(0) scale(0.985);
-  transition-duration: 0.12s;
+  transform: translateY(-1px) scale(0.985);
+  transition-duration: 0.45s, 0.12s, 0.4s;
 }
 
 .service-card:has(a:focus-visible),
 .service-card:has(button:focus-visible) {
+  --lg-lift: 1;
   box-shadow:
-    inset 0 1px 0 var(--lg-rim),
     inset 0 0 0 1px var(--lg-edge),
+    inset 0 0 14px -4px var(--lg-lens),
     0 0 0 2px rgb(var(--lg-aqua) / 0.9),
     var(--lg-shadow-lift);
 }
@@ -325,8 +472,8 @@ dialog {
 }
 
 .service-name {
-  font-weight: 600;
-  letter-spacing: -0.005em;
+  font-weight: 620;
+  letter-spacing: -0.01em;
 }
 
 .service-description {
@@ -367,16 +514,16 @@ dialog {
 }
 
 /* Inside a pane, the figures and rows sit in wells: recessed, darker in the
-   dark, paler in the light, with the pane's corners repeated inside it. */
+   dark, paler in the light, with corners concentric with the pane's. */
 .service-block,
 .service-container [class*="rounded-sm"] {
   background: var(--lg-well);
   border-radius: var(--lg-radius-inner);
-  box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.14), inset 0 0 0 1px var(--lg-well-edge);
+  box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.12), inset 0 0 0 1px var(--lg-well-edge);
 }
 
 .service-block-value {
-  font-weight: 550;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
 
@@ -401,8 +548,8 @@ dialog {
 #revalidate:hover {
   transform: rotate(-30deg) scale(1.06);
   box-shadow:
-    inset 0 1px 0 var(--lg-rim),
     inset 0 0 0 1px var(--lg-edge),
+    inset 0 0 14px -4px var(--lg-lens),
     var(--lg-shadow-lift);
 }
 
@@ -450,7 +597,6 @@ dialog li button:focus-visible {
 [role="dialog"] > .fixed.inset-0.bg-gray-500 {
   opacity: 1;
   background: rgb(244 241 255 / 0.4);
-  -webkit-backdrop-filter: blur(6px) saturate(1.2);
   backdrop-filter: blur(6px) saturate(1.2);
 }
 
@@ -458,33 +604,52 @@ html.dark [role="dialog"] > .fixed.inset-0.bg-gray-500 {
   background: rgb(8 6 22 / 0.4);
 }
 
-/* A phone draws less: a lighter blur, smaller corners. */
+/* A phone draws less: a lighter blur and smaller corners. Its figures and
+   the clock sit two to a line under the label. */
 @media (max-width: 40rem) {
   :root {
-    --lg-blur: 16px;
-    --lg-radius: 1rem;
+    --lg-blur: 18px;
+    --lg-radius: 1.125rem;
+    --lg-radius-tile: 1rem;
     --lg-radius-inner: 0.625rem;
+    --lg-radius-hero: 1.375rem;
+  }
+
+  .information-widget-resource,
+  .information-widget-datetime {
+    flex: 1 1 calc(50% - 0.375rem);
+  }
+
+  .information-widget-datetime {
+    padding: 0.75rem 1rem;
+  }
+
+  .information-widget-datetime span {
+    font-size: 0.9375rem;
+    white-space: normal;
+    text-align: right;
   }
 }
 
-/* Where backdrop-filter is missing, or less transparency is asked for, each
-   pane is near opaque, so its text never sits on an unblurred field. */
-@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  #information-widgets,
-  .service-card,
-  #revalidate,
-  dialog {
-    background: var(--lg-solid);
+/* Below 80rem Homepage keeps its content 952px wide, too narrow for the five
+   figures and the clock on one line, so they sit in two even lines of three
+   rather than leaving the clock alone on the second. */
+@media (min-width: 40.0625rem) and (max-width: 79.9375rem) {
+  .information-widget-resource,
+  .information-widget-datetime {
+    flex: 1 1 calc(33.333% - 0.5rem);
   }
 }
 
+/* Where less transparency is asked for, each pane is near opaque, so its
+   text never sits on an unblurred field. */
 @media (prefers-reduced-transparency: reduce) {
-  #information-widgets,
   .service-card,
+  .information-widget-resource,
+  .information-widget-datetime,
   #revalidate,
   dialog {
     background: var(--lg-solid);
-    -webkit-backdrop-filter: none;
     backdrop-filter: none;
   }
 
@@ -513,7 +678,7 @@ html.dark [role="dialog"] > .fixed.inset-0.bg-gray-500 {
   }
 
   .service-card,
-  .service-card::after,
+  .information-widget-resource,
   #revalidate {
     transition: none;
   }

@@ -13,7 +13,7 @@ x-hardening: &hardening
 services:
   privatebin:
     <<: *hardening
-    image: docker.io/privatebin/nginx-fpm-alpine:2.1.1@sha256:432163f3560adcb2179a2d73a4f94c9665fa17d8e2f73ea98e895bd5a459c83d
+    image: docker.io/privatebin/nginx-fpm-alpine:2.1.1@sha256:a5be065b001c7c1c17d3fbc1dda69f4eb2563068f6ac58196f1d1115d442e0e2
     container_name: apps-privatebin
     profiles: [paste]
     # The image runs as nobody:www-data, 65534:82. nginx, php-fpm and the s6
@@ -50,7 +50,8 @@ services:
       - ingress
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
-      interval: 30s
+      interval: 120s
+      start_interval: 5s
       timeout: 10s
       retries: 3
       start_period: 30s
@@ -83,16 +84,21 @@ services:
       UMASK: ${UMASK:?UMASK must be set in .env}
       HOME: /tmp
       UserInstallation: file:///tmp/libreoffice
-      # Signs the sign-in cookie. Unset, ConvertX makes a random one at
-      # every start, so each restart signs everyone out
+      # Signs each browser's cookie, which carries its identity. Unset,
+      # ConvertX makes a random one at every start, so each restart gives
+      # every browser a new identity and its files are out of reach
       # (src/services/user.ts at v0.20.0).
       JWT_SECRET: ${CONVERTX_JWT_SECRET:?CONVERTX_JWT_SECRET must be set in .env}
-      # One local account, behind the gateway's sign-in as well: the first,
-      # which ConvertX makes at /setup whatever this says, and which
-      # scripts/convertx-account.sh makes from .env the moment ConvertX
-      # serves. This refuses every one after it.
+      # The gateway's sign-in is the only one. Each browser it lets in is
+      # given an identity of its own for a day, a random number signed with
+      # JWT_SECRET, and reaches its own files alone. Without sharing, no two
+      # browsers are given the same one (src/pages/root.tsx at v0.20.0).
+      # ConvertX still makes its first account at /setup whatever
+      # registration says, so scripts/convertx-account.sh makes it from .env
+      # the moment ConvertX serves, and no visitor takes it. Registration
+      # refuses every one after it.
       ACCOUNT_REGISTRATION: "false"
-      ALLOW_UNAUTHENTICATED: "false"
+      ALLOW_UNAUTHENTICATED: "true"
       UNAUTHENTICATED_USER_SHARING: "false"
       # The cookie is marked Secure: the browser reaches ConvertX over the
       # gateway's HTTPS, never over plain HTTP.
@@ -122,11 +128,11 @@ services:
     # out.
     networks:
       - ingress
-    # / sends anyone not signed in to its sign-in page, and /healthcheck answers
-    # without one.
+    # / makes a job at every visit, and /healthcheck answers with none.
     healthcheck:
       test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost:3000/healthcheck"]
-      interval: 30s
+      interval: 120s
+      start_interval: 5s
       timeout: 10s
       retries: 3
       start_period: 60s
@@ -139,7 +145,7 @@ services:
     # two together. Nothing pulls it by this name: make build and setup's
     # stack step take it from the estate's registry where CI built it from
     # these files, or build it (../tools/images.sh).
-    image: apps-changedetection:0.71.2
+    image: apps-changedetection:0.71.5
     build:
       context: ../images/changedetection
     pull_policy: never
@@ -147,7 +153,8 @@ services:
     profiles: [watch]
     # Root in its image, with no account of its own and no PUID. As the
     # stack's account it needs to write the datastore and nothing else
-    # (tested at 0.70.2, 0.70.3, 0.70.4, 0.71.1 and 0.71.2).
+    # (tested at 0.70.2, 0.70.3, 0.70.4, 0.71.1, 0.71.2, 0.71.3, 0.71.4 and
+    # 0.71.5).
     user: ${PUID}:${PGID}
     init: true
     read_only: true
@@ -178,14 +185,14 @@ services:
       # for it, at /.well-known/oauth-* and /oauth/*, are not registered at
       # all. Without this both are one switch in its settings from open,
       # with a read-only mode that asks no sign-in (flask_app.py and
-      # blueprint/mcp at 0.71.2).
+      # blueprint/mcp at 0.71.5).
       DISABLE_MCP: "true"
       # Its default is DEBUG.
       LOGGER_LEVEL: INFO
       # Its password, as the hash its sign-in checks, which setup's env step
       # makes from CHANGEDETECTION_PASSWORD. It takes the place of one set in
       # its Settings, which can then neither change nor remove it
-      # (flask_app.py and blueprint/settings at 0.71.2): every page asks for
+      # (flask_app.py and blueprint/settings at 0.71.5): every page asks for
       # it from the first start on.
       SALTED_PASS: ${CHANGEDETECTION_SALTED_PASS:?CHANGEDETECTION_SALTED_PASS must be set in .env}
     volumes:
@@ -195,7 +202,7 @@ services:
     # It fetches the pages it watches, plainly, without a browser: a page
     # that needs JavaScript would need a Playwright browser beside it, which
     # this stack does not run. Upstream's fetcher takes any HTTPS page's
-    # certificate at 0.71.2 (verify=False in content_fetchers/requests.py,
+    # certificate at 0.71.5 (verify=False in content_fetchers/requests.py,
     # which no setting changes). The image built here checks it against its
     # own CA bundle, so a page served by anyone on the path, or by whatever
     # answers for the site's name, is refused rather than recorded and
@@ -206,7 +213,8 @@ services:
     # page once a password is set, which urlopen follows.
     healthcheck:
       test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/', timeout=8)"]
-      interval: 30s
+      interval: 120s
+      start_interval: 5s
       timeout: 10s
       retries: 3
       start_period: 60s

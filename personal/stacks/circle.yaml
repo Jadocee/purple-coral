@@ -11,7 +11,7 @@ x-hardening: &hardening
 services:
   nametag:
     <<: *hardening
-    image: ghcr.io/mattogodoy/nametag:0.69.0@sha256:d54f529e0416a038a2fdd958f9301cdb21b2bcb4caf182e5e95d03389018addd
+    image: ghcr.io/mattogodoy/nametag:0.70.0@sha256:59e05df23686a7b38e76b0002aae077afa7031f18973620ac86c50297ef6371b
     container_name: personal-nametag
     profiles: [circle]
     # Its image runs as nextjs (1001). Its entrypoint migrates the database,
@@ -49,7 +49,7 @@ services:
       # password form, its sign-up and its reset all refuse. Each partner's
       # first sign-in makes their account, keyed on their address, and a
       # sign-in whose email_verified is not true is refused
-      # (handleOAuthSignIn in lib/auth.ts at 0.69.0): the gateway's client
+      # (handleOAuthSignIn in lib/auth.ts at 0.70.0): the gateway's client
       # sends true only for an address an administrator has vouched for, and
       # admits the personal group alone. Registration's switch governs the
       # password sign-up alone, and is off as well.
@@ -102,10 +102,11 @@ services:
     depends_on:
       nametag-db:
         condition: service_healthy
-    # 200 only while its database answers (app/api/health at 0.69.0).
+    # 200 only while its database answers (app/api/health at 0.70.0).
     healthcheck:
       test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:3000/api/health"]
-      interval: 30s
+      interval: 120s
+      start_interval: 5s
       timeout: 10s
       retries: 3
       start_period: 180s
@@ -114,7 +115,7 @@ services:
     <<: *hardening
     # Held at 19 (scripts/check-tags.sh, HELD): a major moves once its data
     # is carried to a new cluster, which start.sh insists on, not with a tag.
-    image: docker.io/library/postgres:19.0-alpine@sha256:5ff02674c0b20dbb699e58729e56619dec69c9f3f691f303b629c0326f552c89
+    image: docker.io/library/postgres:19.0-alpine@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8
     container_name: personal-nametag-db
     # start.sh first: it refuses an empty cluster beside an older major's
     # and sizes the server to the VM, then runs the image's entrypoint
@@ -146,7 +147,8 @@ services:
         ipv4_address: 172.29.8.10
     healthcheck:
       test: ["CMD", "pg_isready", "-U", "nametag", "-d", "nametag"]
-      interval: 30s
+      interval: 120s
+      start_interval: 5s
       timeout: 10s
       retries: 5
       start_period: 30s

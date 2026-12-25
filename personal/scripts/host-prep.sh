@@ -39,7 +39,7 @@ if ! getent group "${PGID}" >/dev/null; then
   echo "Created group personal (${PGID})."
 fi
 install -d -m 0755 /var/lib/selfhost-personal
-stack_account_prepare "${STACK_ACCOUNT}" /var/lib/selfhost-personal/podman "${PUID}" "${PGID}"
+stack_account_prepare "${STACK_ACCOUNT}" "${STACK_HOME}" "${PUID}" "${PGID}"
 account="$(getent passwd "${PUID}" | cut -d: -f1)"
 group="$(getent group "${PGID}" | cut -d: -f1)"
 
@@ -110,8 +110,8 @@ for row in rows:
     os.close(fd)
 TREES
 
-# Neither VM disk has a second: BACKUP_DEST on CONFIG_ROOT's filesystem is the
-# design, and the copy off the VM is what survives the disk. backup.sh makes
+# A VM made without a data disk keeps BACKUP_DEST on CONFIG_ROOT's filesystem,
+# where the copy off the VM is all that survives the disk. backup.sh makes
 # BACKUP_DEST at its first run. Until then, the nearest directory that exists
 # is the filesystem it will land on.
 backup_on="${BACKUP_DEST}"

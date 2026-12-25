@@ -49,7 +49,7 @@ if ! getent passwd renovate-status >/dev/null; then
 fi
 usermod -p '*' renovate-status
 getent group ssh-users >/dev/null || groupadd --system ssh-users
-id -nG renovate-status | tr ' ' '\n' | grep -qx ssh-users || usermod -aG ssh-users renovate-status
+grep -qx ssh-users < <(id -nG renovate-status | tr ' ' '\n') || usermod -aG ssh-users renovate-status
 install -d -m 0755 -o root -g root "${status_home}" "${status_home}/.ssh"
 if [[ -n "${GATEWAY_STATUS_KEY:-}" ]]; then
   printf 'restrict,command="%s" %s\n' "${ROOT}/scripts/status.sh" "${GATEWAY_STATUS_KEY}" |

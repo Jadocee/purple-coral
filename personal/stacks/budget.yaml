@@ -83,7 +83,8 @@ services:
     # ask. This says it, and fails the same way unless the answer is UP.
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5006/health').then(r => r.json()).then(j => process.exit(j.status === 'UP' ? 0 : 1), () => process.exit(1))"]
-      interval: 30s
+      interval: 120s
+      start_interval: 5s
       timeout: 10s
       retries: 3
       start_period: 30s
@@ -159,10 +160,32 @@ services:
       HOUSEHOLD_B_UP_SINCE: ${HOUSEHOLD_B_UP_SINCE:-}
       HOUSEHOLD_JOINT_UP_ACCOUNTS: ${HOUSEHOLD_JOINT_UP_ACCOUNTS:-}
       HOUSEHOLD_JOINT_UP_SINCE: ${HOUSEHOLD_JOINT_UP_SINCE:-}
+      # The rent book (docs/06-household.md, section 13), kept in the budget
+      # HOUSEHOLD_RENT_BUDGET names. Empty while HOUSEHOLD_RENT is false, and
+      # the job's own defaults where one is left empty.
+      HOUSEHOLD_RENT_BUDGET: ${HOUSEHOLD_RENT_BUDGET:-}
+      HOUSEHOLD_RENT_REFERENCE: ${HOUSEHOLD_RENT_REFERENCE:-}
+      HOUSEHOLD_RENT_STATEMENT: ${HOUSEHOLD_RENT_STATEMENT:-}
+      HOUSEHOLD_RENT_OWING: ${HOUSEHOLD_RENT_OWING:-}
+      HOUSEHOLD_RENT_WEEKLY: ${HOUSEHOLD_RENT_WEEKLY:-}
+      HOUSEHOLD_RENT_CHARGE_DAY: ${HOUSEHOLD_RENT_CHARGE_DAY:-}
+      HOUSEHOLD_RENT_EVERY: ${HOUSEHOLD_RENT_EVERY:-}
+      HOUSEHOLD_RENT_REMIND: ${HOUSEHOLD_RENT_REMIND:-}
+      HOUSEHOLD_RENT_FUNDS: ${HOUSEHOLD_RENT_FUNDS:-}
+      HOUSEHOLD_RENT_OTHER_REFERENCE: ${HOUSEHOLD_RENT_OTHER_REFERENCE:-}
+      HOUSEHOLD_RENT_OTHER_OWING: ${HOUSEHOLD_RENT_OTHER_OWING:-}
+      HOUSEHOLD_RENT_OTHER_WEEKLY: ${HOUSEHOLD_RENT_OTHER_WEEKLY:-}
+      # The bills (docs/06-household.md, section 14), read from the budgets
+      # HOUSEHOLD_BILLS_BUDGETS names, the job's own defaults where one is
+      # left empty.
+      HOUSEHOLD_BILLS_BUDGETS: ${HOUSEHOLD_BILLS_BUDGETS:-}
+      HOUSEHOLD_BILLS_REMIND: ${HOUSEHOLD_BILLS_REMIND:-}
+      HOUSEHOLD_BILLS_CREDIT: ${HOUSEHOLD_BILLS_CREDIT:-}
     volumes:
-      # The API's copy of each budget, the job's lock, and the Up feed's
-      # files in feeds/, kept between runs so a run downloads only what
-      # changed.
+      # The API's copy of each budget, the job's lock, the Up feed's files in
+      # feeds/, the rent book's rent.json, and the bills' bills.json and
+      # their calendar in calendar/, kept between runs so a run downloads
+      # only what changed.
       - ${CONFIG_ROOT}/household:/data
       # The shared model the job converges on, such as the Shared group's
       # categories, from the repository, read-only.
@@ -176,17 +199,58 @@ services:
       actual:
         condition: service_healthy
 
+  # The bills' calendar (docs/06-household.md, section 14): the
+  # calendar/bills.ics the job's bills command writes each morning, served to
+  # the household's phones at its secret address, which the Pi routes from
+  # the LAN and the VPN alone. The job's own image, running its small server
+  # in place of the job, on the calendar's folder alone, read only, with
+  # nothing of Actual's or Up's. ../tools/images.sh builds the image once for
+  # both.
+  bills:
+    <<: *hardening
+    image: personal-household:26.12.0
+    build:
+      context: ../tools/household
+    container_name: personal-bills
+    profiles: [bills]
+    entrypoint: ["node", "/app/src/calendar.js"]
+    user: ${PUID}:${PGID}
+    init: true
+    read_only: true
+    cap_drop:
+      - ALL
+    pids_limit: 64
+    environment:
+      HOUSEHOLD_BILLS_CALENDAR_TOKEN: ${HOUSEHOLD_BILLS_CALENDAR_TOKEN:-}
+    volumes:
+      - ${CONFIG_ROOT}/household/calendar:/calendar:ro
+    ports:
+      - ${VM_PERSONAL_HOST:?VM_PERSONAL_HOST must be set in .env}:8787:8080
+    # Ingress: it answers the Pi, and reaches nothing.
+    networks:
+      - ingress
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/health').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 120s
+      start_interval: 5s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
   # Up's feed (docs/06-household.md, section 11): each partner's settled Up
   # transactions, read from api.up.com.au with their own token and written
-  # to CONFIG_ROOT/household/feeds, which the household job imports. The
-  # job's own image with its second entrypoint, run by scripts/household.sh
-  # before the job, never by up. It holds the Up tokens and no Actual token,
-  # mounts the feeds and nothing else, and is on personal_direct alone: the
-  # internet, and no address at home, Actual's included.
+  # to CONFIG_ROOT/household/feeds, which the household job imports. A Rust
+  # binary alone in its image, run by scripts/household.sh before the job,
+  # never by up. It holds the Up tokens and no Actual token, and mounts the
+  # feeds alone. It is on personal_direct alone: the internet, and no
+  # address at home, Actual's included.
   up-fetch:
-    image: personal-household:26.12.0
-    # Built by make household, as the job's. Never fetched from a registry,
-    # where no image of this name is the household's.
+    image: personal-up-fetch:1.100.1-alpine
+    # Built here by make household from tools/up-fetch, and tagged with the
+    # Rust release it builds with. Never fetched from a registry, where no
+    # image of this name is the household's.
+    build:
+      context: ../tools/up-fetch
     pull_policy: never
     container_name: personal-up-fetch
     profiles: [jobs]
@@ -194,14 +258,11 @@ services:
     user: ${PUID}:${PGID}
     init: true
     read_only: true
-    tmpfs:
-      - /tmp
     cap_drop:
       - ALL
     security_opt:
       - no-new-privileges:true
     pids_limit: 2048
-    entrypoint: ["node", "/app/src/up-fetch.js"]
     environment:
       TZ: ${TZ}
       HOUSEHOLD_FEEDS_DIR: /feeds

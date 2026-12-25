@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # The operating system under each host's stack: security updates applied
-# unattended, sudo-rs as sudo, and SSH by key alone, hardened
-# (docs/decisions.md). The containers are pinned and read
-# release by release. This is what is under them, which until 2026-11-06 was
-# patched when someone remembered.
+# unattended, sudo-rs as sudo, su for its group alone and SSH by key alone,
+# hardened (docs/decisions.md). The containers are pinned and read release by
+# release. This is what is under them, which until 2026-11-06 was patched when
+# someone remembered.
 #
 #   tools/host-baseline.sh <dir>            apply. Each host-prep.sh runs it
 #   tools/host-baseline.sh <dir> --check    report. Each smoke.sh reads it
@@ -26,6 +26,13 @@
 #     (tools/sudo-rs.sh, 2026-11-23). It is switched only once sudo-rs reads
 #     the host's policy cleanly and lets every account that can sudo do so.
 #     Until then the original stays, the step goes on, and --check fails.
+#   - su for the group sudo alone, as sudo is: /usr/bin/su root's, of the
+#     group sudo and mode 4750, under a dpkg-statoverride, which dpkg applies
+#     to the su each upgrade of util-linux unpacks (2026-12-12).
+#   - the kernel's settings in tools/kernel-hardening.conf, written to
+#     /etc/sysctl.d/60-selfhost-hardening.conf and applied at once by
+#     systemd-sysctl, which applies the file at every boot (2026-12-11).
+#     --check reads each one back, and notes a setting the kernel lacks.
 #   - the SSH server, installed if it is not, with the policy below in place
 #     before its first start, and started.
 #   - the keys ADMIN_SSH_KEYS in <dir>/.env gives, public keys as a .pub file
@@ -63,6 +70,11 @@ DROPIN=/etc/ssh/sshd_config.d/00-selfhost.conf
 UUCONF=/etc/apt/apt.conf.d/52selfhost-unattended-upgrades
 STAMP=/var/lib/apt/periodic/upgrade-stamp
 SSHD=/usr/sbin/sshd
+KERNEL_CONF=/etc/sysctl.d/60-selfhost-hardening.conf
+SYSCTL_APPLY=/usr/lib/systemd/systemd-sysctl
+SU=/usr/bin/su
+# As dpkg-statoverride --list prints it.
+SU_OVERRIDE="root sudo 4750 ${SU}"
 
 # The SSH policy's choices, which the drop-in sets and --check reads back.
 # Every key exchange is a hybrid of a post-quantum one with X25519: ML-KEM,
@@ -88,7 +100,7 @@ KEY_RE='(ssh-ed25519|ssh-mldsa44-ed25519|ssh-rsa|ecdsa-sha2-nistp(256|384|521)|s
 # from Debian's backports (tools/host-packages.txt). An older one refuses
 # the algorithm's name, so the policy leaves it out until the packages step
 # has run.
-pq_host_key() { ssh -Q HostKeyAlgorithms 2>/dev/null | grep -qx "${SSH_PQ_ALG}"; }
+pq_host_key() { grep -qx "${SSH_PQ_ALG}" < <(ssh -Q HostKeyAlgorithms 2>/dev/null); }
 hostkey_algs() {
   if pq_host_key; then
     echo "${SSH_PQ_ALG},ssh-ed25519,rsa-sha2-512,rsa-sha2-256"
@@ -187,8 +199,14 @@ keyed_account() {
   return 1
 }
 
+# Whether su is for the group sudo alone, and held there through upgrades.
+su_held() {
+  [[ "$(dpkg-statoverride --list "${SU}")" == "${SU_OVERRIDE}" &&
+     "$(stat -c '%U %G %a' "${SU}" 2>/dev/null)" == "root sudo 4750" ]]
+}
+
 # Whether the policy's AllowGroups admits an account.
-admitted() { id -nG "$1" 2>/dev/null | tr ' ' '\n' | grep -qxE "sudo|${SSH_GROUP}"; }
+admitted() { grep -qxE "sudo|${SSH_GROUP}" < <(id -nG "$1" 2>/dev/null | tr ' ' '\n'); }
 
 # The RSA host key's size, and whether the policy offers it, from RSA_MIN
 # bits. A smaller one is left on disk and not offered, rather than replaced,
@@ -299,6 +317,51 @@ host_keys() {
       printf '  %s\n' "${fp}"
     fi
   done
+}
+
+# Whether this runs in a container, as the sandbox's boxes and the tests do.
+# A container shares its machine's kernel, and no host of the estate is one,
+# so there the kernel's settings are the machine's, and left to it.
+in_container() {
+  if command -v systemd-detect-virt >/dev/null 2>&1; then
+    systemd-detect-virt --container --quiet
+  else
+    [[ -e /run/.containerenv || -e /.dockerenv ]]
+  fi
+}
+
+# The kernel's settings as tools/kernel-hardening.conf gives them: a line of
+# "path value" for each file under /proc/sys a setting names, a pattern's every
+# match among them, or "missing key" for one this kernel lacks.
+kernel_wanted() {
+  local key value path found
+  while IFS='=' read -r key value; do
+    key="${key//[[:space:]]/}"
+    key="${key#-}"
+    [[ -n "${key}" && "${key}" != \#* ]] || continue
+    value="${value//[[:space:]]/}"
+    found=0
+    for path in /proc/sys/${key//.//}; do
+      [[ -e "${path}" ]] || continue
+      found=1
+      printf '%s %s\n' "${path}" "${value}"
+    done
+    (( found )) || printf 'missing %s\n' "${key}"
+  done <"${TOOLS}/kernel-hardening.conf"
+}
+
+# Each setting the kernel holds otherwise, as "name value, not wanted", one to
+# a line. A file the kernel will not let this read counts as differing.
+kernel_differs() {
+  local path want have
+  while read -r path want; do
+    [[ "${path}" != missing ]] || continue
+    read -r have <"${path}" 2>/dev/null || have=unreadable
+    have="${have//[[:space:]]/}"
+    [[ "${have}" == "${want}" ]] && continue
+    path="${path#/proc/sys/}"
+    printf '%s %s, not %s\n' "${path//\//.}" "${have}" "${want}"
+  done < <(kernel_wanted)
 }
 
 if [[ "${mode}" == --keys ]]; then
@@ -412,7 +475,7 @@ if [[ "${mode}" == --check ]]; then
     fi
   fi
 
-  if ! dpkg-query -W -f '${Status}' unattended-upgrades 2>/dev/null | grep -q 'ok installed'; then
+  if ! grep -q 'ok installed' < <(dpkg-query -W -f '${Status}' unattended-upgrades 2>/dev/null); then
     bad "unattended-upgrades is not installed: security updates wait for a person. Make setup's host step installs it"
   else
     eval "$(apt-config shell lists APT::Periodic::Update-Package-Lists runs APT::Periodic::Unattended-Upgrade)"
@@ -451,12 +514,45 @@ if [[ "${mode}" == --check ]]; then
     fi
   fi
 
+  # The kernel, as tools/kernel-hardening.conf sets it at each boot and each
+  # host step. A setting this kernel lacks is noted, not failed: a Pi's kernel
+  # is Raspberry Pi's build, and leaves some out.
+  if in_container; then
+    note "this host is a container, whose kernel is its machine's, so the estate's kernel settings are neither written nor read here"
+  else
+    wanted="$(kernel_wanted)"
+    total="$(grep -cE '^-?[a-z]' "${TOOLS}/kernel-hardening.conf")"
+    lacks="$(grep -c '^missing ' <<<"${wanted}")"
+    count="all ${total} of the estate's settings"
+    (( lacks == 0 )) || count="the estate's settings it has, $((total - lacks)) of ${total}"
+    differ="$(kernel_differs)"
+    if ! cmp -s "${TOOLS}/kernel-hardening.conf" "${KERNEL_CONF}"; then
+      bad "${KERNEL_CONF} is not tools/kernel-hardening.conf, so a boot does not apply the estate's kernel settings: make reload writes it"
+    fi
+    if [[ -z "${differ}" ]]; then
+      ok "the kernel holds ${count}: its addresses and log hidden, ptrace, BPF, perf, kexec and userfaultfd held to root, no keystroke pushed into a terminal, shared directories protected and no ICMP redirect taken or sent (tools/kernel-hardening.conf)"
+    else
+      n="$(wc -l <<<"${differ}")"
+      found="$(head -n 3 <<<"${differ}" | paste -sd'|' | sed 's/|/, then /g')"
+      (( n > 3 )) && found+=", and $((n - 3)) more"
+      bad "the kernel differs from the estate's settings: ${found}. make reload applies them, and sudo ${SYSCTL_APPLY} ${KERNEL_CONF} says what refuses one"
+    fi
+    while read -r _ key; do
+      note "this kernel has no ${key}, so it goes without that setting of tools/kernel-hardening.conf"
+    done < <(grep '^missing ' <<<"${wanted}")
+  fi
+
   "${TOOLS}/sudo-rs.sh" --check
+  if su_held; then
+    ok "su runs for the group sudo alone, and dpkg keeps it so through util-linux's upgrades (dpkg-statoverride)"
+  else
+    bad "su is $(stat -c '%U %G %a' "${SU}" 2>/dev/null), not root sudo 4750 under a dpkg-statoverride, so an account outside sudo, a service's among them, can try another's password through it: make reload holds it to the group sudo"
+  fi
   exit 0
 fi
 
 # --- apply ---------------------------------------------------------------------
-if ! dpkg-query -W -f '${Status}' unattended-upgrades 2>/dev/null | grep -q 'ok installed'; then
+if ! grep -q 'ok installed' < <(dpkg-query -W -f '${Status}' unattended-upgrades 2>/dev/null); then
   echo "Installing unattended-upgrades"
   export DEBIAN_FRONTEND=noninteractive
   apt-get install -y -q --no-install-recommends unattended-upgrades >/dev/null 2>&1 ||
@@ -510,6 +606,42 @@ case $? in
   *) exit 1 ;;
 esac
 
+# --- su ------------------------------------------------------------------------
+# For the group sudo alone. The override replaces any other on su, and sets
+# the file as it is added.
+if ! su_held; then
+  dpkg-statoverride --remove "${SU}" >/dev/null 2>&1
+  dpkg-statoverride --update --add root sudo 4750 "${SU}"
+fi
+if su_held; then
+  echo "su: for the group sudo alone (dpkg-statoverride)."
+else
+  echo "WARNING: su still runs for every account, and make smoke fails until it does not: dpkg-statoverride says why." >&2
+fi
+
+# --- the kernel ----------------------------------------------------------------
+# tools/kernel-hardening.conf where a boot applies it, and applied now by the
+# same program. A setting the kernel lacks is passed over, and --check names
+# it.
+if in_container; then
+  echo "Kernel: this host is a container, whose kernel is its machine's, so the estate's settings are left to the machine."
+else
+  if ! cmp -s "${TOOLS}/kernel-hardening.conf" "${KERNEL_CONF}"; then
+    if ! install -m 0644 "${TOOLS}/kernel-hardening.conf" "${KERNEL_CONF}.new" ||
+       ! mv -f "${KERNEL_CONF}.new" "${KERNEL_CONF}"; then
+      echo "Could not write ${KERNEL_CONF}." >&2
+      exit 1
+    fi
+  fi
+  [[ -x "${SYSCTL_APPLY}" ]] && "${SYSCTL_APPLY}" "${KERNEL_CONF}"
+  refused="$(kernel_differs | wc -l)"
+  if (( refused == 0 )); then
+    echo "Kernel: the estate's settings in force (tools/kernel-hardening.conf)."
+  else
+    echo "note: the kernel holds ${refused} of the estate's settings otherwise. make smoke names them, and ${SYSCTL_APPLY} ${KERNEL_CONF} says why" >&2
+  fi
+fi
+
 # --- SSH ---------------------------------------------------------------------
 # With no SSH server running, nobody is logged in over SSH, so the policy goes
 # in place whether or not a key does, and the server then starts on it.
@@ -534,7 +666,7 @@ if [[ ! -s "${ED_KEY}" ]]; then
 fi
 # OpenSSH 10.6's package makes the post-quantum one at its upgrade. One that
 # is missing, or that an earlier, experimental build left, is made here.
-if pq_host_key && ! ssh-keygen -l -f "${PQ_KEY}.pub" 2>/dev/null | grep -q '(MLDSA44-ED25519)$'; then
+if pq_host_key && ! grep -q '(MLDSA44-ED25519)$' < <(ssh-keygen -l -f "${PQ_KEY}.pub" 2>/dev/null); then
   rm -f "${PQ_KEY}" "${PQ_KEY}.pub"
   ssh-keygen -q -t mldsa44-ed25519 -N '' -f "${PQ_KEY}" </dev/null
   echo "Made the post-quantum host key, ${PQ_KEY}."

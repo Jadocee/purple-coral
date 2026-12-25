@@ -3,32 +3,39 @@
 The gaps still open on the personal VM. Each keeps its number, so a
 reference such as "section 7, item 17" reads here. A gap that closes is
 removed, and its fix is described where it now lives. A new gap takes the
-next number, 51.
+next number, 55.
 
-### 3. Only openGym's sign-in here has run through Authentik itself
+### 3. Five apps' sign-ins here have not run through Authentik itself
 
 openGym's ran through the pinned Authentik behind the gateway's own forward
-authentication, clicked in Chromium (item 39). A stand-in serving
-Authentik's paths over TLS under a test CA, its clients bound to `personal`
-as the gateway's blueprint binds them, signed both partners in to Actual,
-Ghostfolio, Wallos and linkding, each app making its code exchange from its
-own fixed address, and refused an account outside `personal`. The gateway's
-blueprint has since been applied to the pinned Authentik from empty and as
-an upgrade. Its `Personal email` and `Wallos household account` mappings ran
-for both partners and an account outside `personal` (the gateway's
-docs/records.md). Nametag's sign-in has run against neither. Not run: a
-sign-in through Authentik itself into Actual, Ghostfolio, Wallos, linkding
-or Nametag, and any with the gateway's wildcard certificate in front. Each
-of theirs was driven over HTTP by a script, never clicked in a browser.
+authentication, clicked in Chromium (item 39). Inbox Zero's ran through the
+pinned Authentik given the gateway's `access.yaml`, from an empty database
+and as an upgrade, clicked in Chromium from `/` to Google's consent, but
+with neither the gateway's routes nor its forward authentication in front
+(docs/records.md, Inbox Zero's sign-in through Authentik). A stand-in
+serving Authentik's paths over TLS under a test CA, its clients bound to
+`personal` as the gateway's blueprint binds them, signed both partners in to
+Actual, Ghostfolio, Wallos and linkding, each app making its code exchange
+from its own fixed address, and refused an account outside `personal`. The
+gateway's blueprint has since been applied to the pinned Authentik from
+empty and as an upgrade. Its `Personal email` and `Wallos household account`
+mappings ran for both partners and an account outside `personal` (the
+gateway's docs/records.md). Nametag's sign-in has run against neither. Not
+run: a sign-in through Authentik itself into Actual, Ghostfolio, Wallos,
+linkding or Nametag, and any but openGym's with the gateway's wildcard
+certificate in front. Each of those five was driven over HTTP by a script,
+never clicked in a browser.
 
-### 5. The household job's image has not been built on the VM
+### 5. The household job's and Up's fetch's images have not been built on the VM
 
 Build containers here reach npm's registry only through the test
-environment's proxy, so each build here used a copy of the Dockerfile
-differing only in its `npm ci` line, which read an npm cache filled from the
-lock, `--offline`, with no network (docs/records.md). On the VM the build's
-steps leave through pasta as the account's own sockets, which table inet
-personal's output chain holds to `DNS_SERVERS`, the Pi's 443 and the
+environment's proxy, so each build of the job's image here used a copy of
+the Dockerfile differing only in its `npm ci` line, which read an npm cache
+filled from the lock, `--offline`, with no network. Up's fetch's image was
+built here from its own Dockerfile, on the host's network with the proxy's
+certificate mounted over the image's own (docs/records.md). On the VM each
+build's steps leave through pasta as the account's own sockets, which table
+inet personal's output chain holds to `DNS_SERVERS`, the Pi's 443 and the
 internet, and then through Proxmox's grant of the internet. That path was
 read from the template and walked by `validate.sh`, not run on a VM. `make
 setup` on the VM is the proof (item 41).
@@ -48,13 +55,6 @@ A Debian 13 test host under systemd 257 as PID 1 ran the whole install,
 five minutes after start, and a failed drill reached `alert.sh` through
 `OnFailure=`, which alerted a stand-in for `ALERT_URL` with the unit and its
 result (docs/records.md). No calendar timer was left to fire at its time.
-
-### 8. `nftables.service` has not loaded the firewall at a boot
-
-The whole install changed a Debian 13 test host itself: its account,
-Podman's settings, the firewall (applied and kept) and the units (item 41).
-`nftables.service` has not loaded the file at a boot. Proxmox's firewall is
-item 12.
 
 ### 11. The copy off the VM has not run against B2
 
@@ -132,11 +132,13 @@ with the Pi on its LAN (docs/records.md):
 - a backup and its drill
 - `make smoke`, 35 checks passing
 
-Inbox Zero and Nametag, added since, ran in this container under Docker, not
-on the account's units. Not run there:
+On 2026-12-14 it ran whole again in a sandbox box on its LAN, with no
+gateway, the box's Podman reaching the internet through a relay to its
+machine's proxy (docs/records.md). The household job's image built in the
+account's store, and every unit came up healthy, Inbox Zero and Nametag
+among them, but Inbox Zero's relay, whose fixture key is no key. Not run in
+either:
 
-- the household job's image built by the account, whose `npm ci` wants the
-  internet
 - the single sign-on and egress checks, which want the gateway and the
   internet
 - each partner's first sign-in, which makes their accounts, and
@@ -182,9 +184,11 @@ build`, whose checks and tests read the new release (docs/decisions.md).
 Its image, its 213 migrations, the bridge with the real Upstash client and
 the scheduled calls ran here against Valkey, Postgres and a stand-in for
 Google's token endpoint and Pub/Sub, under a test CA, as did the relay's
-signed assertion, pull, delivery and acknowledgement (docs/records.md). Not
-run: a Google sign-in, the list of allowed addresses refusing another, a
-mailbox's watch with Gmail, a real notification and a mail read by a model.
+signed assertion, pull, delivery and acknowledgement (docs/records.md). The
+sign-in through Authentik reached Google's consent for linking a mailbox,
+and the list of allowed addresses refused another. Not run: Google's
+consent and the linking's return, Google's own sign-in, a mailbox's watch
+with Gmail, a real notification and a mail read by a model.
 The first mailbox linked on the VM is the proof, and `make smoke` then fails
 a lapsed watch or a relay whose pulls Google stops answering.
 
@@ -199,7 +203,7 @@ token passed another way needs a change upstream.
 
 ### 49. Nametag's and Inbox Zero's Next.js lack upstream's fixes
 
-Nametag 0.69.0 runs Next.js 16.1.6 and Inbox Zero 2.30.0 runs 16.2.6, each
+Nametag 0.70.0 runs Next.js 16.1.6 and Inbox Zero 2.30.0 runs 16.2.6, each
 the newest release of its app. Both carry flaws of code execution that
 Next.js 16.4.1 fixes: an AVIF image optimised through `sharp`'s `libheif`,
 a `use cache` function returning typed arrays and, in Inbox Zero,
@@ -208,8 +212,9 @@ apply, as both images are Alpine's. Each app is reached through the
 gateway's `chain-personal` alone, so by a member of `personal` signed in to
 Authentik from the LAN or a WireGuard peer, and the VM's firewall takes
 their ports from the Pi alone. Trivy 0.76.2 read them on 2026-12-06 (the
-gateway's docs/records.md, the estate audited). Each closes with a release of its app on a fixed Next.js, which
-Renovate moves in. Inbox Zero's waits on a numbered release (item 44).
+gateway's docs/records.md, the estate audited). Each closes with a release
+of its app on a fixed Next.js, which Renovate moves in. Inbox Zero's waits
+on a numbered release (item 44).
 
 ### 50. openNutrition has not run with openGym through Authentik
 
@@ -222,3 +227,45 @@ redeeming a code and reading the summary through the gateway, the
 gateway's smoke check of the summary's preflight through the Pi, and
 openNutrition's phone apps, which forward auth should turn away. Each
 closes with a run on the VM.
+
+### 51. Inbox Zero has not asked Ollama
+
+Inbox Zero's settings for `ollama` were read in its 2.30.0 source, and `make
+validate` holds its fixed address, the firewall's exception for it and the
+gateway's route to one another. The media VM's step ran on the CPU (the
+media VM's docs/records.md, Ollama's step). Not run: Inbox Zero asking the
+media VM's `inbox-zero` through the gateway, its tools called by that model,
+and how well a 4B model sorts and drafts the couple's mail beside a
+provider's. It closes with a run on the VMs, where Inbox Zero's log names
+the model each answer came from.
+
+### 52. The data disk has not run on the host's HDD
+
+`../tools/data-disk.sh` ran on loop disks and on a VM booted from the pinned
+image, its data disk a file, and grew `podman` into a loop disk that grew
+(apps/docs/records.md, The data disk, by script). Not run: on a thin volume
+of storage `hdd` on the host's HDD, or on one grown there by `qm resize`. It
+closes with a run on the host.
+
+### 53. The rent book has not run on the VM or through ntfy
+
+The job's `rent` ran against actual-server 26.12.0 and its page and
+schedule were read back in Actual's own web app. `scripts/notices.py`, which
+`scripts/rent.sh` runs, sent its notices to a stand-in for ntfy on a
+loopback port (`../tests/notices.sh`). Not
+run: `personal-rent.timer` on the VM. `household.sh rent` through
+`stack_run`, with Up's feed fetched first. A notice through ntfy.sh to a
+phone. The first mornings on the VM settle each, with `make rent DRY_RUN=1`
+read beside the landlord's latest statement.
+
+### 54. The bills have not run on the VM, nor on a phone
+
+The job's `bills` ran against actual-server 26.12.0, with schedules made
+through Actual's API and a payment linked by its own rule, and its calendar
+was served from the job's image (docs/records.md). `scripts/notices.py` sent
+the bills' notices to a stand-in for ntfy (`../tests/notices.sh`). Not run:
+`personal-bills.timer` on the VM. The calendar through the Pi's route, and
+subscribed on an iPhone and in ICSx⁵. A schedule the household made in
+Actual's web app, whose amount or date may take a form the API's own did
+not. The first mornings settle each, with `make bills DRY_RUN=1` read beside
+the Schedules page in Actual.

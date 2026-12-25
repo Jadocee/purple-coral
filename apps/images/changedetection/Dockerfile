@@ -1,7 +1,7 @@
 # changedetection.io as the household runs it: upstream's image with the two
 # scripts its diff page takes from cdn.jsdelivr.net, html2canvas 1.4.1 and
 # piexifjs 1.0.6, which draw a diff as a picture to save
-# (blueprint/ui/templates/diff.html at 0.71.2), served from its own static
+# (blueprint/ui/templates/diff.html at 0.71.5), served from its own static
 # files instead. Each (MIT) is fetched from the npm registry and checked
 # against its sha256 before any step runs, so no step here reaches the
 # network. piexifjs ships no minified copy, which jsDelivr makes on request,
@@ -10,7 +10,7 @@
 # Two of upstream's defaults are changed as well (the architecture review's
 # F12). Its requests fetcher, the only one here, passes verify=False on each
 # request and each redirect it follows (content_fetchers/requests.py, lines
-# 142 and 180 at 0.71.2), so whatever answered for a watched site's name was
+# 108 and 149 at 0.71.5), so whatever answered for a watched site's name was
 # recorded and notified as that site. It now checks the certificate against
 # the image's own CA bundle, and a page that fails says why. And a fresh
 # datastore no longer starts watching news.ycombinator.com and upstream's
@@ -21,12 +21,12 @@
 # sys.exit(), after which Python joins every thread still running, a check's
 # fetch among them, and a fetch may take 45 seconds a try with six retries
 # (sigshutdown_handler in changedetectionio/__init__.py and
-# content_fetchers/requests.py at 0.71.2). So a stop during a check waited
+# content_fetchers/requests.py at 0.71.5). So a stop during a check waited
 # for Podman's kill. The handler now also starts a daemon timer that ends the
 # process, with status 0, five seconds after the signal if nothing else has.
 # stacks/extras.yaml builds this as apps-changedetection, tagged with the
 # release upstream names: move the two together.
-FROM docker.io/dgtlmoon/changedetection.io:0.71.2@sha256:23357234e071a2a436d5e52d2b38687d29bedb724cc2376e36ab3777e524db67 AS upstream
+FROM docker.io/dgtlmoon/changedetection.io:0.71.5@sha256:ec6510a6f983c9e472f88ab063c2b74b50d498b39ca57d0a1dd9c6051222b9be AS upstream
 
 # The site stage rewrites. The image is upstream's with only the files that
 # stage added or changed copied over it.

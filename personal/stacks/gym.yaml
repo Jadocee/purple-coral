@@ -12,17 +12,18 @@ services:
   # timer and workout-day reminders fail on the server, which logs each one.
   opengym-api:
     <<: *hardening
-    image: ghcr.io/duartesantos8/opengym-api:1.4.6@sha256:1913df42d97a3187a02281359b4b8b4835c844ea0f6665cb17cca07e74ec7f00
+    image: ghcr.io/duartesantos8/opengym-api:1.4.7@sha256:a3ce0f7d77d6b7f5a4bc4388b366094621eb22ada1c0c49b8611af750fe89fb7
     container_name: personal-opengym-api
     profiles: [gym]
     # The image runs as root, which it needs only for the Coach's jobs to drop
-    # to an account of their own (api/coach/adapters/spawn.js at 1.4.6), and
+    # to an account of their own (api/coach/adapters/spawn.js at 1.4.7), and
     # the Coach is off.
     user: ${PUID:?PUID must be set in .env}:${PGID:?PGID must be set in .env}
-    # Node as the first process ignores SIGTERM, and the server sets no
-    # handler for it, so every stop waited out Podman's ten seconds for
-    # SIGKILL (10.4 s, against 0.4 s with an init, on 2026-12-08). Its files
-    # are written whole or not at all (api/durable.js at 1.4.6), so a prompt
+    # The init reaps what the server leaves and hands the stop signal on.
+    # From 1.4.7 the server stops on SIGTERM itself, finishing the requests
+    # in flight for up to five seconds (api/shutdown.js at 1.4.7). Before
+    # it, every stop waited out Podman's ten seconds for SIGKILL. Its files
+    # are written whole or not at all (api/durable.js at 1.4.7), so a prompt
     # stop loses nothing.
     init: true
     read_only: true
@@ -50,7 +51,7 @@ services:
       # sign-in to any profile but an admin's. INVITE_ONLY makes every other
       # sign-up need a code, which only an admin makes, while a sign-in
       # through Authentik makes a profile for whom the claim below places in
-      # personal, invite or not (api/oidc at 1.4.6). The gateway's scope
+      # personal, invite or not (api/oidc at 1.4.7). The gateway's scope
       # opengym sends that claim, counting inherited groups, which
       # upstream's groups claim does not.
       OIDC_ISSUER: https://auth.${DOMAIN}/application/o/opengym/
@@ -75,7 +76,7 @@ services:
       # profile is made admin by nothing (FIRST_USER_ADMIN is off).
       ADMIN_UIDS: ${OPENGYM_ADMIN_UIDS:-}
       # Off, as by default from 1.4.5: on, the dashboard would show an admin
-      # every profile's workouts and body weight too (api/server.js at 1.4.6).
+      # every profile's workouts and body weight too (api/server.js at 1.4.7).
       ADMIN_DATA_VIEW: "0"
       # The AI Coach would hand workouts to a model's provider. This outranks
       # the admin dashboard's switch.
@@ -90,7 +91,7 @@ services:
       # Off by default, and written down for the same reason as Ghostfolio's:
       # on, openGym serves OAuth sign-in and discovery for an AI assistant's
       # connector, and trainer and gym accounts that members share their
-      # data with (api/server.js at 1.4.6).
+      # data with (api/server.js at 1.4.7).
       MCP: "0"
       TRAINERS: "0"
     volumes:
@@ -109,7 +110,8 @@ services:
         ipv4_address: 172.29.6.10
     healthcheck:
       test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:3000/api/health"]
-      interval: 30s
+      interval: 120s
+      start_interval: 5s
       timeout: 5s
       retries: 3
       start_period: 20s
@@ -118,7 +120,7 @@ services:
   # ceremony needs the two on one origin.
   opengym:
     <<: *hardening
-    image: ghcr.io/duartesantos8/opengym-web:1.4.6@sha256:0090133859add25df7e53d707176071d10654bac4611ab57924430b76f6b0d53
+    image: ghcr.io/duartesantos8/opengym-web:1.4.7@sha256:f513e0e257cfdc729a032bbb76e6c2edd2a634bb02f4ef657de0321c9d0d8ea9
     container_name: personal-opengym
     profiles: [gym]
     # nginx-unprivileged, as the stack's account: its master writes nothing
@@ -156,7 +158,8 @@ services:
     # written.
     healthcheck:
       test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8080/api/health"]
-      interval: 30s
+      interval: 120s
+      start_interval: 5s
       timeout: 5s
       retries: 3
       start_period: 20s

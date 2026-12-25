@@ -1,6 +1,11 @@
 # shellcheck shell=bash
 # Shared helpers for the host-side scripts. Sourced, never executed.
 
+# Debian gives /usr/sbin, where nft and runuser are, to root's PATH alone,
+# in a login and in a command ssh runs alike. Steps run as root find them
+# through sudo's secure_path, and the operator's checks find them here.
+case ":${PATH}:" in *:/usr/sbin:*) ;; *) PATH="${PATH}:/usr/sbin" ;; esac
+
 # .env is a Compose env file, not a shell script. Sourcing it would execute
 # anything it contains and expand a doubled '$$' into a process ID, so every
 # script parses it literally through here. media/scripts/lib.sh
@@ -41,6 +46,10 @@ render_trees() {
 STACK_PROJECT=apps STACK_ROOTLESS=1 STACK_ACCOUNT=apps STACK_ENV_DIR=/etc/selfhost-apps/env
 # shellcheck disable=SC2034  # read by ../tools/podman.sh
 STACK_NETNS_NFT=/etc/selfhost-apps/netns.nft
+# The account's home, where its images and containers are kept: on the data
+# disk where the VM has one (../tools/data-disk.sh).
+# shellcheck disable=SC2034  # read by host-prep.sh and ../tools/data-disk.sh
+STACK_HOME=/var/lib/selfhost-apps/podman
 # shellcheck source=../../tools/podman.sh
 source "${ROOT}/../tools/podman.sh" 2>/dev/null || {
   echo "tools/ is not checked out beside this directory, and the stacks run through it:" >&2
@@ -209,6 +218,20 @@ PVEFW
 
 require_root() {
   [[ $EUID -eq 0 ]] || { echo "Run as root." >&2; exit 1; }
+}
+
+# Refuses a BACKUP_DEST whose filesystem /etc/fstab mounts and is not mounted
+# now. Its disk missing at boot, nofail leaves the empty directory beneath it,
+# on the OS disk: the timer's archives would fill that disk, and a drill or a
+# restore would find none there (../tools/data-disk.sh).
+require_backup_dest() {
+  local target
+  while read -r target; do
+    [[ "${target}" == /* && "${target}" != / && "${BACKUP_DEST%/}/" == "${target%/}/"* ]] || continue
+    mountpoint -q "${target}" ||
+      { echo "${target}, where /etc/fstab mounts BACKUP_DEST's filesystem, is not mounted. Nothing was done: make storage mounts it." >&2; exit 1; }
+  done < <(findmnt -s -n -l -o TARGET 2>/dev/null)
+  return 0
 }
 
 # One backup, drill or restore at a time, and what a run killed outright left

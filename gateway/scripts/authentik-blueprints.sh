@@ -51,10 +51,10 @@
 # Authentik to having recorded its setup, which closes the initial-setup flow,
 # to its bootstrap blueprint being disabled and to three settings no blueprint
 # can reach, Authentik's system settings being internally managed
-# (blueprints/v1/importer.py is_model_allowed at 2026.11.0): impersonation off
+# (blueprints/v1/importer.py is_model_allowed at 2026.11.1): impersonation off
 # and a reason asked for it should it be turned back on, both as the guide asks,
 # and avatars drawn from initials. Upstream's default asks Gravatar first, which
-# sends Gravatar a hash of each member's email (lib/avatars.py at 2026.11.0).
+# sends Gravatar a hash of each member's email (lib/avatars.py at 2026.11.1).
 # Those three it sets itself, outside any apply. The bootstrap blueprint
 # disabled stops the worker applying it on its own, not Authentik's events
 # blueprint applying it on an upgrade that changes that file, and then it makes
@@ -66,7 +66,7 @@
 #
 # Upstream, every save of a provider an outpost serves rebuilds that outpost's
 # permissions for all of its providers, and queues the worker a task that
-# rebuilds them again (outposts/signals.py at 2026.11.0). Applying access.yaml
+# rebuilds them again (outposts/signals.py at 2026.11.1). Applying access.yaml
 # as it stands saves each provider twice: minutes of rebuilds, and at 2026.8.3
 # the queued ones deadlocked against the apply's own transaction (observed).
 # Since 2026.11.0 a rebuild writes only the rows that change, upstream's own
@@ -96,10 +96,12 @@ load_env "${ROOT}/.env"
 require_pyyaml "$(basename "$0")" || exit 2
 
 # Dependency order: enrollment binds the stage require-mfa sets, and the
-# sign-in providers enrol through enrollment's flow. The look needs none, but
-# comes after both, which put upstream's heading back on the sign-in flow. The
-# alerts need only the group access.yaml makes.
-BLUEPRINTS=(require-mfa.yaml access.yaml enrollment.yaml sources.yaml look.yaml alerts.yaml)
+# sign-in providers enrol through enrollment's flow. Recovery's prompt holds
+# the password policy enrollment adds to. The look needs none, but comes after
+# all of them: three put upstream's heading back on the sign-in flow, and
+# recovery makes a flow look.yaml gives a reef. The alerts need only the group
+# access.yaml makes.
+BLUEPRINTS=(require-mfa.yaml access.yaml enrollment.yaml sources.yaml recovery.yaml look.yaml alerts.yaml)
 BLUEPRINT_DIR="${ROOT}/config/static/authentik/blueprints"
 READY_TIMEOUT="${READY_TIMEOUT:-3600}"
 STALL_TIMEOUT="${STALL_TIMEOUT:-600}"
@@ -131,15 +133,17 @@ ENV = {"GATEWAY_DOMAIN": os.environ.get("DOMAIN", ""),
        "HOMARR_OIDC_CLIENT_SECRET": os.environ.get("HOMARR_OIDC_CLIENT_SECRET", ""),
        "QUI_OIDC_CLIENT_SECRET": os.environ.get("QUI_OIDC_CLIENT_SECRET", ""),
        "AURRAL_OIDC_CLIENT_SECRET": os.environ.get("AURRAL_OIDC_CLIENT_SECRET", ""),
+       "AUDIOBOOKSHELF_OIDC_CLIENT_SECRET": os.environ.get("AUDIOBOOKSHELF_OIDC_CLIENT_SECRET", ""),
        "ACTUAL_OIDC_CLIENT_SECRET": os.environ.get("ACTUAL_OIDC_CLIENT_SECRET", ""),
        "GHOSTFOLIO_OIDC_CLIENT_SECRET": os.environ.get("GHOSTFOLIO_OIDC_CLIENT_SECRET", ""),
        "WALLOS_OIDC_CLIENT_SECRET": os.environ.get("WALLOS_OIDC_CLIENT_SECRET", ""),
        "LINKDING_OIDC_CLIENT_SECRET": os.environ.get("LINKDING_OIDC_CLIENT_SECRET", ""),
        "NAMETAG_OIDC_CLIENT_SECRET": os.environ.get("NAMETAG_OIDC_CLIENT_SECRET", ""),
-       "OPENGYM_OIDC_CLIENT_SECRET": os.environ.get("OPENGYM_OIDC_CLIENT_SECRET", "")}
+       "OPENGYM_OIDC_CLIENT_SECRET": os.environ.get("OPENGYM_OIDC_CLIENT_SECRET", ""),
+       "INBOX_ZERO_OIDC_CLIENT_SECRET": os.environ.get("INBOX_ZERO_OIDC_CLIENT_SECRET", "")}
 ENV.update({key: os.environ.get(key, "") for key in (
     "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "APPLE_SERVICES_ID", "APPLE_TEAM_ID", "APPLE_KEY_ID",
-    "APPLE_PRIVATE_KEY", "GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET")})
+    "APPLE_PRIVATE_KEY", "GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET", "EMAIL_SEND_FROM")})
 
 
 class Tag:
@@ -172,11 +176,20 @@ def resolve(value, context):
             return ENV.get(key) or default
         if value.kind == "KeyOf":
             return ("ref", value.value)
+        # A choice on .env alone, made as Authentik makes it (If in
+        # blueprints/v1/common.py at 2026.11.1). Any other stays a tag.
+        if value.kind == "If" and isinstance(value.value[0], Tag) and value.value[0].kind == "Env":
+            key = value.value[0].value if isinstance(value.value[0].value, str) else value.value[0].value[0]
+            if key not in ENV:
+                sys.exit("an !If reads %s, which the worker is not given here, so its choice cannot be judged: "
+                         "give the worker it in stacks/identity.yaml and add it to ENV in this script" % key)
+            branches = value.value[1:] if len(value.value) == 3 else [True, False]
+            return resolve(branches[0] if resolve(value.value[0], context) else branches[1], context)
         if value.kind == "Find":
             return ("find", value.value[0], value.value[1][0], resolve(value.value[1][1], context))
         # A file beside the blueprints, which the worker reads under
         # /blueprints/custom and trims (File in blueprints/v1/common.py at
-        # 2026.11.0), or else its default.
+        # 2026.11.1), or else its default.
         if value.kind == "File":
             path, default = (value.value, None) if isinstance(value.value, str) else value.value[:2]
             if not path.startswith("/blueprints/custom/"):
@@ -198,21 +211,35 @@ def resolve(value, context):
 
 # Whether an entry's conditions hold, where each reads .env alone: Authentik
 # applies an entry only when every one resolves to something true
-# (check_all_conditions_match in blueprints/v1/common.py at 2026.11.0), and a
+# (check_all_conditions_match in blueprints/v1/common.py at 2026.11.1), and a
 # !Env resolves to the worker's value or else its default. None for any other
 # condition, which only Authentik can judge.
+# Authentik applies an entry only while every condition holds, so one read
+# from .env that does not decides it, whatever another beside it would say. An
+# !If on .env is judged by the branch it takes, unless that branch asks
+# Authentik.
 def conditions_hold(conditions, name):
     if not conditions:
         return True
-    if not isinstance(conditions, list) or not all(isinstance(c, Tag) and c.kind == "Env" for c in conditions):
+    if not isinstance(conditions, list):
         return None
+    known = []
     for c in conditions:
-        key = c.value if isinstance(c.value, str) else c.value[0]
-        if key not in ENV:
-            sys.exit("%s: a condition reads %s, which the worker is not given here, so whether it holds cannot be "
-                     "judged: give the worker it in stacks/identity.yaml and add it to ENV in this script"
-                     % (name, key))
-    return all(resolve(c, {}) for c in conditions)
+        if isinstance(c, Tag) and c.kind == "Env":
+            key = c.value if isinstance(c.value, str) else c.value[0]
+            if key not in ENV:
+                sys.exit("%s: a condition reads %s, which the worker is not given here, so whether it holds cannot "
+                         "be judged: give the worker it in stacks/identity.yaml and add it to ENV in this script"
+                         % (name, key))
+            known.append(bool(resolve(c, {})))
+        elif isinstance(c, Tag) and c.kind == "If" and isinstance(c.value[0], Tag) and c.value[0].kind == "Env":
+            value = resolve(c, {})
+            known.append(None if isinstance(value, tuple) else bool(value))
+        else:
+            known.append(None)
+    if False in known:
+        return False
+    return True if all(known) else None
 
 
 # The entries each file's conditions skip with this .env, by file.
@@ -238,24 +265,32 @@ def load(name):
         if met is False:
             if e.get("id"):
                 skipped.add(e["id"])
-            entry["unmet"] = sorted(c.value if isinstance(c.value, str) else c.value[0] for c in e["conditions"])
+            entry["unmet"] = sorted(c.value if isinstance(c.value, str) else c.value[0] for c in e["conditions"]
+                                    if isinstance(c, Tag) and c.kind == "Env")
             SKIPPED.setdefault(name, []).append(entry)
             continue
         entries.append(entry)
     # Authentik resolves a !KeyOf only to an entry it has already applied,
     # walking the file in order, and refuses the whole file otherwise
     # (KeyOf.resolve in blueprints/v1/common.py, _apply_models in importer.py at
-    # 2026.11.0). An entry its conditions skip is never applied.
-    applied = set()
+    # 2026.11.1). An entry its conditions skip is never applied.
+    # Nor to one it deletes, which it never saves: it refuses a file that names
+    # one, or keeps an entry it was to delete with it.
+    applied, absent = set(), set()
     for e in entries:
         for ref in sorted(refs([e["identifiers"], e["attrs"]]) - applied):
+            if ref in absent:
+                sys.exit("%s: the %s entry %s names !KeyOf %s, which this .env deletes, so Authentik cannot resolve "
+                         "it: name it by !Find" % (name, e["model"], e["id"] or e["identifiers"], ref))
             if ref in skipped:
                 sys.exit("%s: the %s entry %s names !KeyOf %s, which its conditions skip with this .env, so "
                          "Authentik refuses the whole file: give it the same conditions"
                          % (name, e["model"], e["id"] or e["identifiers"], ref))
             sys.exit("%s: the %s entry %s names !KeyOf %s before any entry with that id, so Authentik refuses the "
                      "whole file: put the entry it names first" % (name, e["model"], e["id"] or e["identifiers"], ref))
-        if e["id"]:
+        if e["id"] and e["state"] == "absent":
+            absent.add(e["id"])
+        elif e["id"]:
             applied.add(e["id"])
     return entries
 
@@ -293,7 +328,7 @@ def label(value, by_id):
 # negated, and none when disabled or deleted. One whose effect cannot be told
 # from the file is refused, not guessed at. Bindings cannot be made to expire
 # from a blueprint: expiring and expires are read-only in PolicyBindingSerializer
-# at 2026.11.0. An application's bindings are kept in access.yaml beside it, the
+# at 2026.11.1. An application's bindings are kept in access.yaml beside it, the
 # file the comparison applies when one differs. One in another blueprint is
 # refused rather than missed.
 def application(target, ids):
@@ -350,7 +385,7 @@ def others(blueprint):
 
 
 # Each group a blueprint declares, and those it inherits from. A group binding
-# admits the members of every descendant (User.all_groups at 2026.11.0), so a
+# admits the members of every descendant (User.all_groups at 2026.11.1), so a
 # household group under gateway-admins passes every chain-admin binding. The
 # relation is read only as the child's parents, the field Authentik reads back:
 # a group's children are refused, since whether a blueprint can set them was
@@ -425,7 +460,7 @@ def shown(lines):
 # (AGENTS.md §5). Judged as well as compared: an access.yaml that hands Jellyfin
 # the bare username would otherwise apply, and then compare clean. Authentik
 # merges every profile scope a client lists, ordered by scope name alone
-# (2026.11.0 providers/oauth2/views/userinfo.py), so a second one may decide the
+# (2026.11.1 providers/oauth2/views/userinfo.py), so a second one may decide the
 # claim. With check, the copy is held to upstream's too: an upgrade that
 # changes upstream's leaves the copy as it was, still matching what was applied
 # from it.
@@ -470,7 +505,7 @@ def profile_drift(oidc, upstream, check):
 
 
 # Instances that apply Authentik's bootstrap blueprint: itself, and the events
-# blueprint, whose first entry applies it by path (2026.11.0
+# blueprint, whose first entry applies it by path (2026.11.1
 # blueprints/default/events-default.yaml).
 BOOTSTRAPS = {("name", "authentik Bootstrap"), ("path", "system/bootstrap.yaml"),
               ("name", "Default - Events Transport & Rules"), ("path", "default/events-default.yaml")}
@@ -514,7 +549,7 @@ def declared():
     # readily as its name, and Authentik's own events blueprint applies it
     # first. An entry that names an instance any other way may be either.
     files = {name: load(name) for name in ("access.yaml", "alerts.yaml", "enrollment.yaml", "look.yaml",
-                                           "require-mfa.yaml", "sources.yaml")}
+                                           "recovery.yaml", "require-mfa.yaml", "sources.yaml")}
     state["blueprints"] = sorted(files)
     state["bootstrap"] = {
         "applied_by": sorted({name for name, entries in files.items() for e in entries
@@ -595,7 +630,7 @@ def declared():
     # The write's binding, and when its policies are judged: as the stage is
     # reached, after the invitation is taken, and never at the plan, before
     # any is. Authentik's defaults when a blueprint names neither
-    # (flows/models.py at 2026.11.0).
+    # (flows/models.py at 2026.11.1).
     write_binding = next((e for e in bound if label(e["identifiers"]["stage"], by_id)
                           == write["identifiers"]["name"]), None)
     # The groups an invitation may name, as the blueprints mark them. An apply
@@ -751,6 +786,44 @@ def declared():
         sys.exit("require-mfa.yaml and sources.yaml set the sign-in page's show_matched_user or "
                  "pretend_user_exists differently, so each apply undoes the other's: %s" % pages)
     state["identification"] = pages.get("require-mfa.yaml")
+    # The fields it matches a name against, which recovery.yaml states as well,
+    # since Authentik refuses the stage without them.
+    fields = {name: e["attrs"].get("user_fields") for name in ("recovery.yaml", "require-mfa.yaml", "sources.yaml")
+              for e in files[name] if e["model"] == "authentik_stages_identification.identificationstage"
+              and e["identifiers"].get("name") == "default-authentication-identification"}
+    if len({json.dumps(v) for v in fields.values()}) > 1:
+        sys.exit("the blueprints that declare the sign-in page give it different user_fields, so each apply "
+                 "undoes another's: %s" % fields)
+    # Password recovery by email: on while .env sets EMAIL_SEND_FROM, and then
+    # the flow as recovery.yaml declares it, which the sign-in page and the
+    # brand link. Off, no flow by its slug, and no link to one.
+    recovery = files["recovery.yaml"]
+    rids = {e["id"]: e for e in recovery if e["id"]}
+    flow = rids["flow"]
+    state["recovery"] = {"slug": flow["identifiers"]["slug"], "on": flow["state"] == "present",
+                         "parts": sorted(e["identifiers"]["name"] for e in recovery
+                                         if str(e["identifiers"].get("name", "")).startswith(PARTS))}
+    if state["recovery"]["on"]:
+        def stage_of(model):
+            return next(e for e in recovery if e["model"] == model and e["id"])
+        email, mfa, ident = (stage_of("authentik_stages_email.emailstage"),
+                             stage_of("authentik_stages_authenticator_validate.authenticatorvalidatestage"),
+                             stage_of("authentik_stages_identification.identificationstage"))
+        state["recovery"].update({
+            "designation": flow["attrs"].get("designation"), "authentication": flow["attrs"].get("authentication"),
+            "title": flow["attrs"].get("title"),
+            "stages": ["%d %s" % b for b in sorted(
+                (e["identifiers"]["order"], label(e["identifiers"]["stage"], rids)) for e in recovery
+                if e["model"] == "authentik_flows.flowstagebinding")],
+            "email": {k: email["attrs"].get(k) for k in RECOVERY_EMAIL},
+            "mfa": {"not_configured_action": mfa["attrs"].get("not_configured_action"),
+                    "last_auth_threshold": mfa["attrs"].get("last_auth_threshold"),
+                    "device_classes": sorted(mfa["attrs"].get("device_classes") or [])},
+            "identification": {k: ident["attrs"].get(k) for k in ("pretend_user_exists", "show_matched_user")},
+            "validation_policies": sorted(policy(v, rids) for e in recovery
+                                          if e["model"] == "authentik_stages_prompt.promptstage"
+                                          for v in e["attrs"].get("validation_policies") or []),
+            "creation": stage_of("authentik_stages_user_write.userwritestage")["attrs"].get("user_creation_mode")})
     # The password policy's check against breached passwords.
     pw = next((e for e in files["enrollment.yaml"] if e["model"] == "authentik_policies_password.passwordpolicy"),
               None)
@@ -776,6 +849,14 @@ def declared():
     # Set outside any apply, since no blueprint can reach the system settings.
     state["settings"] = {"impersonation": False, "impersonation_require_reason": True, "avatars": "initials"}
     return state
+
+
+# The prefix of the stages and prompts recovery.yaml makes, which it keeps
+# while the flow is there and deletes with it.
+PARTS = "gateway-recovery-"
+# What recovery.yaml's mail stage holds that the comparison reads.
+RECOVERY_EMAIL = ("use_global_settings", "activate_user_on_success", "token_expiry", "recovery_max_attempts",
+                  "recovery_cache_timeout", "template", "subject")
 
 
 def judged(flags):
@@ -810,7 +891,7 @@ def compare(want, have, check=False):
     # it lost, leaves its status otherwise, and what that file declares may
     # be missing however the rest reads: an apply that raised what the
     # importer does not catch leaves the status as it was, unknown for a file
-    # it has only found (blueprints/v1/tasks.py apply_blueprint at 2026.11.0,
+    # it has only found (blueprints/v1/tasks.py apply_blueprint at 2026.11.1,
     # observed at 2026.8.7).
     said = {None: "has not begun, the worker not having found the file",
             "unknown": "has not finished, or ended in an error Authentik did not record",
@@ -1063,7 +1144,7 @@ def compare(want, have, check=False):
             out.append(("require-mfa.yaml", "the MFA stage says %r, not %r: a login with no second factor "
                         "gets through" % (hm["not_configured_action"], wm["not_configured_action"])))
         # Judged too: above zero, a browser that presented a factor within the
-        # threshold skips the stage on a cookie (stage.py:373-419 at 2026.11.0).
+        # threshold skips the stage on a cookie (stage.py:373-419 at 2026.11.1).
         if wm["last_auth_threshold"] != "seconds=0":
             out.append(("require-mfa.yaml", "require-mfa.yaml sets the MFA stage's last_auth_threshold to %r, not "
                         "'seconds=0': a browser that presented a second factor within it signs in without one"
@@ -1151,7 +1232,7 @@ def compare(want, have, check=False):
                     out.append(("require-mfa.yaml", "%s's %s is %r, not %r"
                                 % (ws["name"], key.replace("_", " "), hs[key], ws[key])))
     # A passkey the sign-in page takes skips the password and the second
-    # factor alike (upstream's policies on the default flow, at 2026.11.0), so
+    # factor alike (upstream's policies on the default flow, at 2026.11.1), so
     # it counts as both only where it proves the device's PIN or biometric as
     # well: user verification required, whatever a blueprint says. Any
     # passwordless flow the page links signs people in by a flow no blueprint
@@ -1206,6 +1287,36 @@ def compare(want, have, check=False):
                 "stops at a name that matches no one, so the page tells which names exist"
                 if not hi.get("pretend_user_exists") else "leads a name that matches no one on to a password, "
                                                           "which require-mfa.yaml does not ask"))))
+    wr, hr = want["recovery"], have.get("recovery") or {}
+    link = wr["slug"] if wr["on"] else None
+    if wr["on"] and not hr.get("on"):
+        out.append(("recovery.yaml", "there is no %s flow, so a forgotten password has no way back but an "
+                                     "administrator, though EMAIL_SEND_FROM is set" % wr["slug"]))
+    elif not wr["on"] and hr.get("on"):
+        out.append(("recovery.yaml", "the %s flow is still there, though EMAIL_SEND_FROM is empty and nothing "
+                                     "sends its mail" % wr["slug"]))
+    elif not wr["on"] and set(hr.get("parts") or []) & set(wr["parts"]):
+        out.append(("recovery.yaml", "Authentik still holds %s, which recovery.yaml deletes with the %s flow"
+                    % (", ".join(sorted(set(hr["parts"]) & set(wr["parts"]))), wr["slug"])))
+    elif wr["on"]:
+        for key in ("designation", "authentication", "title", "stages", "email", "mfa", "identification",
+                    "validation_policies", "creation"):
+            if hr.get(key) != wr[key]:
+                out.append(("recovery.yaml", "%s's %s is %s, not %s"
+                            % (wr["slug"], key.replace("_", " "), hr.get(key), wr[key])))
+        gate_drift(wr["slug"], {}, hr.get("gates") or {}, out, "recovery.yaml")
+        if set(wr["parts"]) - set(hr.get("parts") or []):
+            out.append(("recovery.yaml", "there is no %s, which recovery.yaml makes for the %s flow"
+                        % (", ".join(sorted(set(wr["parts"]) - set(hr.get("parts") or []))), wr["slug"])))
+    for where, key in (("the sign-in page", "page"), ("the brand that answers for %s" % auth, "brand")):
+        if hr.get(key) == link:
+            continue
+        if hr.get(key) in (None, wr["slug"]):
+            out.append(("recovery.yaml", "%s links %s for a forgotten password, not %s"
+                        % (where, hr.get(key) or "nothing", link or "nothing")))
+        else:
+            out.append(("-", "%s links %s for a forgotten password, which no blueprint declares: clear it in "
+                             "Authentik%s" % (where, hr[key], ", and recovery.yaml links its own" if link else "")))
     wpw, hpw = want.get("password"), have.get("password")
     if wpw and not hpw:
         out.append(("enrollment.yaml", "there is no %s, the policy a chosen password is held to" % wpw["name"]))
@@ -1271,7 +1382,7 @@ from authentik.core.models import Application, Group, User
 from authentik.stages.authenticator import devices_for_user
 from authentik.crypto.models import CertificateKeyPair
 from authentik.events.models import NotificationRule
-from authentik.flows.models import Flow, FlowStageBinding
+from authentik.flows.models import Flow, FlowStageBinding, Stage
 from authentik.lib.config import CONFIG
 from authentik.outposts.models import Outpost
 from authentik.policies.event_matcher.models import EventMatcherPolicy
@@ -1285,9 +1396,10 @@ from authentik.sources.oauth.models import OAuthSource
 from authentik.stages.authenticator_validate.models import AuthenticatorValidateStage
 from authentik.stages.authenticator_totp.models import AuthenticatorTOTPStage
 from authentik.stages.authenticator_webauthn.models import AuthenticatorWebAuthnStage
+from authentik.stages.email.models import EmailStage
 from authentik.stages.identification.models import IdentificationStage
 from authentik.stages.invitation.models import InvitationStage
-from authentik.stages.prompt.models import PromptStage
+from authentik.stages.prompt.models import Prompt, PromptStage
 from authentik.stages.user_login.models import UserLoginStage
 from authentik.stages.user_write.models import UserWriteStage
 from authentik.tasks.models import Task
@@ -1386,7 +1498,7 @@ state["bootstrap"] = {"enabled": BlueprintInstance.objects.filter(path="system/b
 # Every account that can sign in as a superuser, through any group it inherits,
 # and whether it has a second factor. A password is a device since 2026.11.0,
 # but not one devices_for_user yields (stages/authenticator/__init__.py
-# device_classes at 2026.11.0).
+# device_classes at 2026.11.1).
 state["superusers"] = sorted(
     ({"username": u.username, "gateway_admin": u.all_groups().filter(name="gateway-admins").exists(),
       "device": next(devices_for_user(u), None) is not None}
@@ -1500,6 +1612,35 @@ if login:
                          "device_classes": sorted(i.webauthn_stage.device_classes)} if i.webauthn_stage else None}
             for i in IdentificationStage.objects.filter(pk__in=[b.stage.pk for b in bound])
             .select_related("webauthn_stage", "passwordless_flow").order_by("name")]})
+# Password recovery's flow, and what the sign-in page and the brand link
+# for a forgotten password.
+flow = Flow.objects.filter(slug="gateway-recovery").first()
+state["recovery"] = {"on": bool(flow), "page": page.recovery_flow.slug if page and page.recovery_flow else None,
+                     "brand": brand.flow_recovery.slug if brand.flow_recovery else None,
+                     "parts": sorted([s.name for s in Stage.objects.filter(name__startswith="gateway-recovery-")]
+                                     + [p.name for p in Prompt.objects.filter(name__startswith="gateway-recovery-")])}
+if flow:
+    bound = list(FlowStageBinding.objects.filter(target=flow).order_by("order").select_related("stage"))
+    pks = [b.stage.pk for b in bound]
+    email = EmailStage.objects.filter(pk__in=pks).first()
+    check = AuthenticatorValidateStage.objects.filter(pk__in=pks).first()
+    ident = IdentificationStage.objects.filter(pk__in=pks).first()
+    write = UserWriteStage.objects.filter(pk__in=pks).first()
+    state["recovery"].update({
+        "designation": flow.designation, "authentication": flow.authentication, "title": flow.title,
+        "stages": ["%d %s" % (b.order, b.stage.name) for b in bound],
+        "email": {k: getattr(email, k) for k in ("use_global_settings", "activate_user_on_success", "token_expiry",
+                                                 "recovery_max_attempts", "recovery_cache_timeout", "template",
+                                                 "subject")} if email else None,
+        "mfa": {"not_configured_action": check.not_configured_action,
+                "last_auth_threshold": check.last_auth_threshold,
+                "device_classes": sorted(check.device_classes)} if check else None,
+        "identification": {"pretend_user_exists": ident.pretend_user_exists,
+                           "show_matched_user": ident.show_matched_user} if ident else None,
+        "validation_policies": sorted(policy(v) for p in PromptStage.objects.filter(pk__in=pks)
+                                      for v in p.validation_policies.all()),
+        "creation": write.user_creation_mode if write else None,
+        "gates": gates(flow)})
 state["passkey_setup"] = {
     s.name: {"friendly_name": s.friendly_name, "user_verification": s.user_verification,
              "resident_key_requirement": s.resident_key_requirement}
@@ -1530,7 +1671,7 @@ PY
 # hash it applied and the worker's hourly discovery does not apply it again.
 # The hash is Authentik's own, which covers what the file's !Env and !File
 # tags read as well, keyed with the secret key (blueprints/v1/hash.py at
-# 2026.11.0), so it is made here in the worker, which reads them as its
+# 2026.11.1), so it is made here in the worker, which reads them as its
 # discovery does.
 APPLY_PY="$(cat <<'PY'
 import os
@@ -1571,7 +1712,7 @@ for path in os.environ["BLUEPRINTS"].split():
         except Refused:
             pass
         # The importer catches IntegrityError alone (blueprints/v1/importer.py
-        # at 2026.11.0). A deadlock is an OperationalError, and a delete of what
+        # at 2026.11.1). A deadlock is an OperationalError, and a delete of what
         # an absent entry did not find raised RelatedObjectDoesNotExist
         # (observed at 2026.8.7). Either would otherwise end ak shell with a
         # traceback and leave nothing here to say why, or to retry on.
@@ -1602,7 +1743,7 @@ PY
 # the worker applies it whenever an upgrade changes it unless it is disabled.
 # Disabled, Authentik's events blueprint still applies it by path whenever an
 # upgrade changes that one: the meta entry never asks whether an instance is
-# enabled (apply_blueprint.py at 2026.11.0, observed at 2026.8.3). The account
+# enabled (apply_blueprint.py at 2026.11.1, observed at 2026.8.3). The account
 # it makes is what compare() then names.
 # A blueprint cannot disable it: an entry for the instance must name its path,
 # and the serializer then waits on a worker task the open transaction hides
@@ -1843,23 +1984,24 @@ fi
 
 # require-mfa.yaml applies upstream's sign-in flow again, enrollment.yaml
 # applies require-mfa.yaml and sources.yaml applies both, so each puts back the
-# heading look.yaml gives that flow. Each takes look.yaml with it, which
-# BLUEPRINTS applies after all three.
+# heading look.yaml gives that flow. recovery.yaml makes a flow afresh, which
+# has no reef until look.yaml gives it one. Each takes look.yaml with it, which
+# BLUEPRINTS applies after all four.
 paths=()
 heading=0
 for bp in "${BLUEPRINTS[@]}"; do
-  if [[ ${MODE} == force ]] || cut -f1 <<<"${drift}" | grep -qx "${bp}" ||
+  if [[ ${MODE} == force ]] || grep -qx "${bp}" < <(cut -f1 <<<"${drift}") ||
        [[ ${bp} == look.yaml && ${heading} -eq 1 ]]; then
     paths+=("custom/${bp}")
-    [[ ${bp} == require-mfa.yaml || ${bp} == enrollment.yaml || ${bp} == sources.yaml ]] && heading=1
+    case "${bp}" in require-mfa.yaml | enrollment.yaml | sources.yaml | recovery.yaml) heading=1 ;; esac
   fi
 done
 disable=0
-if [[ ${MODE} == force ]] || cut -f1 <<<"${drift}" | grep -qx bootstrap; then
+if [[ ${MODE} == force ]] || grep -qx bootstrap < <(cut -f1 <<<"${drift}"); then
   disable=1
 fi
 settings=0
-if [[ ${MODE} == force ]] || cut -f1 <<<"${drift}" | grep -qx settings; then
+if [[ ${MODE} == force ]] || grep -qx settings < <(cut -f1 <<<"${drift}"); then
   settings=1
 fi
 if [[ ${#paths[@]} -eq 0 && ${disable} -eq 0 && ${settings} -eq 0 ]]; then

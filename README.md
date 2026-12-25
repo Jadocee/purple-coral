@@ -26,6 +26,9 @@ The Proxmox host itself is configured by hand, from
 [gateway/docs/08-proxmox.md](gateway/docs/08-proxmox.md). No directory runs on
 it.
 
+**Setting it up from nothing:** [docs/setup.md](docs/setup.md) gives the order
+across the machines, and what each step needs before it.
+
 ## Optional hosts
 
 - **The standby.** Failover is off while the gateway's `DNS_VIP` and
@@ -53,14 +56,14 @@ each with `tools/`, the scripts the hosts share.
 sudo mkdir -p /opt/selfhost && sudo chown "$USER": /opt/selfhost
 
 # the Pi
-git clone https://github.com/Jadocee/Estate.git /opt/selfhost
+git clone https://github.com/Jadocee/purple-coral.git /opt/selfhost
 
 # the Zero, if there is one
-git clone --filter=blob:none --sparse https://github.com/Jadocee/Estate.git /opt/selfhost
+git clone --filter=blob:none --sparse https://github.com/Jadocee/purple-coral.git /opt/selfhost
 git -C /opt/selfhost sparse-checkout set standby tools
 
 # each VM: <dir> is media, apps, personal or renovate
-git clone --filter=blob:none --sparse https://github.com/Jadocee/Estate.git /opt/selfhost
+git clone --filter=blob:none --sparse https://github.com/Jadocee/purple-coral.git /opt/selfhost
 git -C /opt/selfhost sparse-checkout set <dir> tools
 ```
 
@@ -68,15 +71,20 @@ Each directory's install page takes it from there, on a clean Debian 13. A
 host is never moved in place: it is installed again from nothing, and its
 backup restored where it holds anything worth keeping.
 
+A checkout cloned while the repository was named `Estate` still fetches,
+through GitHub's redirect. `git -C /opt/selfhost remote set-url origin
+https://github.com/Jadocee/purple-coral.git` names it directly.
+
 ## Changing it
 
 1. Read [AGENTS.md](AGENTS.md), then the briefing of each directory the change
    touches.
-2. Make one branch and one pull request per change, however many directories
-   it touches.
+2. Make one branch from `dev` and one pull request into `dev` per change,
+   however many directories it touches. `dev` is released to `main` by a pull
+   request of its own, the release candidate.
 3. Run `tests/validate.sh --strict` and `python3 tools/estate.py check` before
-   pushing. Neither touches a real `.env`. CI runs the same on a pull request
-   into `main`.
+   pushing. Neither touches a real `.env`. CI runs the same on a release
+   candidate alone, for what its changes reach.
 4. Run a change on a host's own stacks in the sandbox before a host does
    ([docs/sandbox.md](docs/sandbox.md)).
 
@@ -89,6 +97,7 @@ person to read and merge ([renovate/](renovate/)).
 
 | Page | What it holds |
 |---|---|
+| [docs/setup.md](docs/setup.md) | the order to set the machines up in, from nothing, each step's page named |
 | [AGENTS.md](AGENTS.md) | the briefing across directories: layout, contracts, workflow, conventions |
 | [docs/decisions.md](docs/decisions.md) | the decisions in force across the estate, and why |
 | [docs/operator-checklist.md](docs/operator-checklist.md) | what only the operator can do: settings outside the repository, values to choose, drills |
@@ -99,3 +108,4 @@ person to read and merge ([renovate/](renovate/)).
 | [docs/sandbox.md](docs/sandbox.md) | each host as a box of Debian 13 under systemd, to install into, snapshot, break and restore |
 | [docs/secrets.md](docs/secrets.md) | every secret: where it lives, who can read it and how to rotate it |
 | [docs/upstream.md](docs/upstream.md) | what each image made here changes in upstream's, and what would retire it |
+| [docs/plans/work-vlan.md](docs/plans/work-vlan.md) | the work network's open changes: isolation, the router under several tunnels, the employer's VPN and Netskope's data centre |

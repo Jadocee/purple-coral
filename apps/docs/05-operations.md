@@ -21,7 +21,7 @@ make smoke
 Nothing is held on purpose today (`HELD` in `scripts/check-tags.sh` is
 empty). A hold there names the newest tag it covers, so it never hides a
 release made after it. One pin is not in a stack file: the smoke test's probe,
-`docker.io/library/alpine:3.25.0`, on the `PROBE=` line of
+`docker.io/library/alpine:3.25.1`, on the `PROBE=` line of
 `scripts/smoke.sh`, which `make check-tags` reads and reports with the
 rest. Move it there.
 
@@ -56,8 +56,8 @@ was made under is set, so a change of password signs every member out, and a
 notification that fails is tried again over two hours, then kept 15 days
 among its failed notifications for a retry.
 
-An image a pin moved away from stays on the disk, and ConvertX's alone is
-5.6 GB. Once `make smoke` passes, with the stack up,
+An image a pin moved away from stays on the data disk, and ConvertX's alone
+is 5.6 GB. Once `make smoke` passes, with the stack up,
 `../tools/stack.sh . podman image prune -a` removes every image no
 container uses, the replaced ones among them. An image still pinned that it
 removes, an optional service's switched off or the smoke test's probe, comes
@@ -267,12 +267,13 @@ same figures, and fails while the timer is not running.
 | `make smoke` says SearXNG signs with a key other than `.env`'s | `SEARXNG_SECRET` changed and its unit has not restarted since: `make up`, which restarts each unit whose environment changed. A results page already open loses its thumbnails |
 | The browser will not add SearXNG as a search engine, or offers no suggestions | Both are fetched without the page's cookies, and forward auth answers them with its sign-in: add the engine by hand (docs/02-install.md, section 4, step 1) |
 | `make smoke` says PrivateBin cannot read its configuration, or every member is told to wait ten seconds after anyone else's paste | `config/static/privatebin/conf.php` is unreadable by `PUID`, and PrivateBin runs on its defaults, keeping one limit for the whole household on the Pi's address: `chmod 644` it, then `../tools/stack.sh . restart privatebin` |
-| `make smoke` says ConvertX has no account yet | `scripts/convertx-account.sh` has not run since `convert` was turned on: `make up`, which makes it from `.env` |
+| `make smoke` says ConvertX has no account yet | `scripts/convertx-account.sh` has not run since `convert` was turned on, and whoever opens its setup first would take the account: `make up`, which makes it from `.env` |
 | `make up` says ConvertX took another account a moment before, or `make smoke` says ConvertX refuses `CONVERTX_EMAIL` with `CONVERTX_PASSWORD` | The account was made before them, by a first visitor or in ConvertX's account page, and ConvertX holds no other: put that account's address and password in `.env` |
 | `make smoke` says ConvertX does not run `/usr/bin/soffice` through `config/static/convertx/soffice`, or documents converted together fail one of each pair, the log saying `Command failed: soffice` | Two LibreOffice conversions ran at once on the one profile they share. The wrapper is not mounted at `/usr/local/bin/soffice`, is not executable (`chmod 755` it, as git checks it out, then `../tools/stack.sh . restart convertx`), or the image's `PATH` no longer puts `/usr/local/bin` ahead of its own `soffice`, or it has no `flock`, as a moved pin can do. `make validate` names the first two. An image with no `/usr/bin/soffice` for the wrapper to run fails every document instead |
 | Document conversions in ConvertX wait for up to 16 minutes, then run | A LibreOffice conversion that hung holds the lock the rest wait on until the wrapper's time limit, 15 minutes and then a kill a minute on, ends it (docs/decisions.md). `../tools/stack.sh . restart convertx` ends it at once |
 | Every LibreOffice conversion fails, its log saying `User installation could not be completed` | `UserInstallation` is missing from ConvertX's environment in `stacks/extras.yaml`: LibreOffice needs it for an account with no entry in the image |
-| ConvertX signs everyone out | `CONVERTX_JWT_SECRET` changed, as a `make reload` after emptying it does. Sign in again |
+| ConvertX shows none of the files converted earlier | Each browser's identity lasts a day, and ConvertX deletes files after a day in any case. Sooner, `CONVERTX_JWT_SECRET` changed, as a `make reload` after emptying it does, and every browser was given a new identity. Convert the file again |
+| `make smoke` says ConvertX gave a visit no identity, or gave two browsers one | `ALLOW_UNAUTHENTICATED` or `UNAUTHENTICATED_USER_SHARING` in `stacks/extras.yaml` was changed, which `make validate` names: put it back, then `make up` |
 | `make smoke` says changedetection.io's API answers without its key | Its "access token" check in **Settings > API** was unticked: tick it |
 | changedetection.io refuses a password set in its Settings, or its Settings offer no way to change or remove it | `SALTED_PASS` from `.env` takes the place of a password set there (docs/decisions.md): change `CHANGEDETECTION_PASSWORD`, then `make reload` |
 | A watch never fetches, or fails to connect | It names a port other than 80 or 443, or an address at home, which the firewall refuses by design, or a name that does not resolve through `DNS_SERVERS` |
@@ -286,6 +287,7 @@ same figures, and fails while the timer is not running.
 | A device never shows as pending in the Omada controller | Its Inform URL is not `VM_APPS_HOST`, or its address is not in `OMADA_DEVICES`, so the input chain or Proxmox's firewall drops it. Its discovery broadcast never reaches the controller, whatever the firewall holds (docs/03-services.md, The Omada controller). After a change to `OMADA_DEVICES`, `make reload`, then write Proxmox's firewall afresh |
 | An adopted device goes back to pending or disconnected | The controller's **Controller Hostname/IP** is not `VM_APPS_HOST`, so it told the device to call back an address the device cannot reach, or the device's reserved address changed and `OMADA_DEVICES` still names the old one |
 | `backup.sh` or `make smoke` says the Omada controller has written no backup | **Backup Schedule** is off, or has not run since it was turned on. It writes to `CONFIG_ROOT/omada/data/autobackup` (docs/03-services.md, The Omada controller) |
+| The Omada controller stops at its start after its pin moved, its log saying the upgrade precheck failed | It was not run on the release before long enough to write `CONFIG_ROOT/omada/data/db/upgrade_precheck.json`, or that file counts devices whose firmware the new release drops. Move the pin back, start it, update those devices' firmware from it, then move the pin again. Its data is left as it was |
 | Stopping the Omada controller takes the whole minute | Its own scheduler holds the stop after its database has closed, and Podman kills it at the grace period. Its MongoDB logs its shutdown in `CONFIG_ROOT/omada/logs/mongod.log` first (docs/records.md) |
 | The disk fills | Superseded images (`../tools/stack.sh . podman image prune -a`, under Updating), a day of ConvertX's uploads and results, or `BACKUP_KEEP` archives that have grown. `df -h /`, `../tools/stack.sh . podman system df` and `sudo du -sh CONFIG_ROOT BACKUP_DEST` say which |
 | Every command that renders the stacks stops with `required variable ... is missing a value` | `.env` lacks a variable a newer stack requires: `make reload` generates the secrets. Anything else, copy from `.env.example` |

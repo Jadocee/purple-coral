@@ -1,11 +1,11 @@
 # Bazarr as the household runs it: upstream's image with its announcements,
 # fetched every six hours, asked of GitHub instead of cdn.jsdelivr.net
 # (AGENTS.md section 5). Bazarr already falls back to the same file on
-# GitHub when jsDelivr fails (bazarr/app/announcements.py at v1.6.2), so the
+# GitHub when jsDelivr fails (bazarr/app/announcements.py at v1.6.3), so the
 # fallback becomes the first address. Nothing is fetched to build it.
 # stacks/vpn.yaml builds this as media-bazarr, tagged with the release
 # upstream names: move the two together.
-FROM ghcr.io/linuxserver/bazarr:1.6.2@sha256:0cefde35456b7091f6431186d125f70b979584f1761b88e06656384a8e53fada AS upstream
+FROM ghcr.io/linuxserver/bazarr:1.6.3@sha256:80949d78aac6b9b1fb7a242b480e74b0370a80be966fc14bdd2133ecd93098fa AS upstream
 
 # The site stage rewrites. The image is upstream's with only the file that
 # stage changed copied over it.

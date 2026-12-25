@@ -61,7 +61,7 @@ AdGuard, and that is not worth an exception in their rules:
 |---|---|---|
 | DMZ hosts | `${PI_LAN_IP}`, **enforced** | `gateway.nft` lets the DMZ resolve only at the Pi's AdGuard and drops DMZ→LAN outright (docs/decisions.md, The DMZ may resolve only through AdGuard). The Pi routes the DMZ, so with the Pi down a resolver elsewhere would serve hosts that reach nothing |
 | WireGuard peers | `${PI_LAN_IP}`, written into each `.conf` | `wg0` ends on the Pi, and moving the value would mean every existing peer importing its `.conf` again. `make smoke` asserts the value |
-| Squid | `dns_nameservers ${PI_LAN_IP}` | it runs on the Pi |
+| Squid | `dns_nameservers 172.28.0.12`, AdGuard's own address on `gw_edge` | it runs on the Pi, on AdGuard's bridge (docs/decisions.md, Squid resolves at AdGuard's address on `gw_edge`) |
 | The Pi's own resolver | `${PI_LAN_IP}`, then `${STANDBY_LAN_IP}` while failover is on, then `1.1.1.1` | two named resolvers, without depending on keepalived (docs/decisions.md, NTP is configured by address) |
 | The Pi's containers | `1.1.1.1`, then `9.9.9.9`, from Podman's settings | none needs the rewrite, and inheriting the Pi's own list made every lookup wait on AdGuard and the standby (docs/decisions.md, The containers resolve through `1.1.1.1`, then `9.9.9.9`) |
 | The probes | the address under test | `make smoke`, `client-check.sh` and keepalived each ask a specific node on purpose |
@@ -232,7 +232,7 @@ and adguardhome-sync's feature switches in `stacks/dns.yaml` draw the line.
 | DNS rewrites, and the rewrite switch | **Pi** | mirrored, and the standby's copies are replaced. A rewrite present only on the standby is deleted |
 | Custom filtering rules | **Pi** | mirrored whole |
 | Allowlists | **Pi** | mirrored. An allowlist present only on the standby is deleted |
-| Persistent clients, blocked services, access lists | **Pi** | mirrored. The blocked services are what the Pi's `ADGUARD_BLOCK` gives, and its topics' lists are not mirrored, so the standby blocks a topic by its services alone |
+| Persistent clients, blocked services, access lists | **Pi** | mirrored. The blocked services are what the Pi's `ADGUARD_BLOCK` gives, and its topics' lists are not mirrored, so the standby blocks a topic of a list by its services alone. A topic of names is Custom filtering rules, mirrored with the rest |
 | DNS server settings: upstream `172.28.1.53:53`, bootstrap, rate limit and `ratelimit_subnet_len_ipv4` 32, cache size, `cache_ttl_min` 0, `cache_optimistic` off, blocking mode, DNSSEC, protection | **Pi** | mirrored as one object whenever anything in it differs |
 | The global filtering switch and the list-update interval | **Pi** | mirrored with the rules. The standby's lean lists refresh at the Pi's interval |
 | Parental control, safe browsing, safe search | **Pi** | mirrored, but **not read back** by `standby-sync.sh`, so neither its guard nor its post-verify sees them |
@@ -424,8 +424,8 @@ it could not stop the attack that matters. Any LAN host can already claim
 risk is a LAN host that forges TTL-255 adverts from a spoofed source, which sits
 at exactly the trust level every LAN host already has.
 
-**`${PI_LAN_IP}` as a source is more than the Pi.** The firewall masquerades every
-VPN peer to it, and netavark masquerades every container on a non-internal
+**`${PI_LAN_IP}` as a source is more than the Pi.** The firewall masquerades
+every VPN peer to it, and netavark masquerades every container on a non-internal
 bridge to it. The standby accepts SSH from `${PI_LAN_IP}` addressed to
 `${STANDBY_LAN_IP}` only, and AdGuard's HTTPS on :3443 from `${PI_LAN_IP}`
 alone. It admits AdGuard's plain HTTP on :3000 from nothing on the LAN. So the
@@ -572,7 +572,9 @@ through it. What surrounds it:
    - `LAN_IF` is the Zero's USB adapter (`ip -br link`). `ADGUARD_USER` and
      `ADGUARD_PASSWORD` are the account `setup.sh` generated, never this Pi's.
    - `ALERT_URL` is the standby's own ntfy topic, never a service published
-     through this Pi's Traefik, which drops the standby's traffic (§7).
+     through this Pi's Traefik, which drops the standby's traffic (§7), so
+     never this Pi's own ntfy either. The standby's `make validate` fails a
+     URL under `DOMAIN`.
    - `HEARTBEAT_URL` is optional: a healthchecks check of the Zero's own, never
      this Pi's, since a check pinged by both stays up while either lives. A
      read-write key of the project in `HEALTHCHECKS_API_KEY` has the Zero's
@@ -737,7 +739,10 @@ standby. That is expected, and it is the same alert a real outage sends.
   the standby takes over about 10 s later. Run `make handover` first if the
   gap matters.
 - **Rebooting the Pi.** `make handover && sudo reboot`. The Pi reclaims by
-  itself once it is healthy.
+  itself once it is healthy. `gateway-reboot.timer` does the same each week,
+  once nothing holds it (docs/decisions.md, The Pi reboots once a week, after
+  the router). A takeover that spans two of the standby's watch runs, five
+  minutes apart, pages from the standby.
 - **The standby.** While the Pi holds `${DNS_VIP}`, the standby can be
   restarted, updated or rebooted freely. The only cost is having no failover
   while it is away. Its `make restart`, `make update` and `make down` refuse
@@ -808,7 +813,9 @@ version reports a setting differently from the value the last push recorded.
 Leave it and move the Pi: the next sync passes, because the standby then holds
 what the Pi sends. `FORCE=1` in between would push the old version's value,
 which the new one may refuse. The same order holds for everything else the
-parity check compares (§8, step 5).
+parity check compares (§8, step 5). For Unbound's file, that is `git pull` and
+`make up` on the Zero, which restarts `sb-unbound` once `gateway.conf` has
+changed, then `make reload` here, which restarts `gw-unbound`.
 
 adguardhome-sync's own pin exists only here. `make pull` fetches it, through
 the profile.

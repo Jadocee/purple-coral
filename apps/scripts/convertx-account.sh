@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
-# ConvertX's one account. ConvertX gives its first to whoever opens it first,
-# while it holds none, and with ACCOUNT_REGISTRATION false refuses every one
-# after (src/pages/user.tsx at v0.20.0). It has no command that makes one,
-# and makes its database as it starts, so this makes the account the moment
-# ConvertX serves: CONVERTX_EMAIL, with CONVERTX_PASSWORD, by the same form
-# its first visitor would send. An account that exists is left alone, its
-# password with it, whatever .env holds: smoke.sh says when the two differ.
+# ConvertX's one account. Nobody needs it to convert, as each browser the
+# gateway lets in is given an identity of its own, but ConvertX gives its
+# first account to whoever opens /setup first, while it holds none, and with
+# ACCOUNT_REGISTRATION false refuses every one after (src/pages/user.tsx at
+# v0.20.0). It has no command that makes one, and makes its database as it
+# starts, so this makes the account the moment ConvertX serves:
+# CONVERTX_EMAIL, with CONVERTX_PASSWORD, by the same form its first visitor
+# would send. An account that exists is left alone, its password with it,
+# whatever .env holds: smoke.sh says when the two differ.
 #
 #   ./scripts/convertx-account.sh   make up, make update, make restart and
 #                                   setup's stack step run it once the stack
@@ -62,24 +64,25 @@ def fail(text):
     sys.exit(1)
 
 
-# / sends an anonymous visitor to /setup while ConvertX holds no account, and
-# to /login once it does (src/pages/root.tsx at v0.20.0). The stack has
-# waited for it to answer its health check, and a restart is given a minute.
+# /setup answers its form while ConvertX holds no account, and sends the
+# visitor to /login once it does (src/pages/user.tsx at v0.20.0). The stack
+# has waited for it to answer its health check, and a restart is given a
+# minute.
 deadline = time.monotonic() + 60
 while True:
     try:
-        code, where = visit("GET", "/")
+        code, where = visit("GET", "/setup")
         break
     except urllib.error.HTTPError as exc:
-        fail("ConvertX answered an anonymous visit to / with HTTP %d" % exc.code)
+        fail("ConvertX answered /setup with HTTP %d" % exc.code)
     except (urllib.error.URLError, OSError) as exc:
         if time.monotonic() > deadline:
             fail("ConvertX did not answer at %s: %s" % (env["URL"], getattr(exc, "reason", exc)))
         time.sleep(3)
 if where.endswith("/login"):
     sys.exit(0)
-if not where.endswith("/setup"):
-    fail("ConvertX answered an anonymous visit to / with %d%s, neither its setup nor its sign-in"
+if code != 200 or where:
+    fail("ConvertX answered /setup with %d%s, neither its form nor its sign-in"
          % (code, " to " + where if where else ""))
 try:
     code, where = visit("POST", "/register", {"email": env["EMAIL"], "password": env["PASSWORD"]})

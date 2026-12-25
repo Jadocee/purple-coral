@@ -62,8 +62,8 @@ otherwise ([registry.md](registry.md)).
 - The images are not neutral. Homarr's and BentoPDF's carry the household's
   domain, and the set of them says what the household runs.
 - GHCR's packages take the repository's access. CI publishes on a push to
-  `main` alone, with the workflow's own token and no stored secret. A pull
-  request into `main` builds the same images and publishes nothing.
+  `main` alone, with the workflow's own token and no stored secret. A release
+  candidate builds the same images and publishes nothing.
 - A host reads with a token that can read packages and nothing else, or has
   no token and builds.
 - An image's reference is a hash of its inputs: its files, its build
@@ -83,19 +83,74 @@ otherwise ([registry.md](registry.md)).
   that wrote it first, before the reviewed change merged, would be what every
   host ran.
 
+### The images made here are published, not built on each host (2026-11-06)
+
+CI builds each image made here once, from the reviewed files, and publishes it
+to the private registry above. A host pulls the image built from exactly its
+own inputs, and builds it only when the registry has none or the host holds no
+token ([registry.md](registry.md)).
+
+**Why.**
+
+- **Checked once, before any host.** Each patch's build asserts what it
+  changes and fails when upstream moves it. The Images workflow runs that on
+  each release candidate, so a release that breaks a patch fails there, not on
+  a host halfway through `make update`.
+- **The same bytes on every host.** A reference names its inputs, and CI
+  writes each once. Every host with the same files runs the same image, and an
+  image a host ran before can be pulled again by its reference.
+- **One source at deploy time.** A build fetches from npm, GitHub, Debian's
+  archive and upstream's registry. A pull needs GHCR alone, so a host deploys
+  while any of those is down or slow.
+- **Less work on the hosts.** The Pi is the household's DNS, VPN and sign-in,
+  and a build there takes the CPU, memory and storage those need.
+  FlareSolverr's build upgrades Debian's packages over upstream's image and
+  Inbox Zero's rewrites every page it serves. A pull writes the layers alone.
+  CI builds the Pi's images for `linux/arm64` under QEMU.
+
+**Weighed and set aside:**
+
+- Each host building every image. Each would need every build's sources and
+  time, and a broken patch would show first on whichever host built it.
+- A public registry, Docker Hub's or GHCR's public packages. The images carry
+  the household's domain, and the set of them says what it runs (the section
+  above).
+- Sending every change upstream instead. Where a change fixes upstream's bug,
+  [upstream.md](upstream.md) names what would retire it. The rest are this
+  estate's own rules, such as no third-party fetch and no tunnel past the
+  gateway, which an upstream serving everyone has no reason to take.
+
+**Do not:**
+
+- Give a host a token that can write packages. A reference is written once,
+  so the first image pushed under it, checked or not, is what every host would
+  pull.
+- Drop a patch's assertion to make CI's build pass (the next section).
+
 ### Patched upstream images are kept (2026-11-06)
 
-Fourteen of the fifteen images made here change upstream's image. Nine serve a
-file from the household's own origin that a page or job asked a third party
-for. The others run Valkey in Redis's place, Debian's current Chromium or Inbox
-Zero on a read-only root, leave out Aurral's tunnel program and limit guesses at
-its Subsonic API, or carry Traefik's CrowdSec plugin. Each change is small, and
-its build asserts what it changes ([upstream.md](upstream.md)).
+Fourteen of the sixteen images made here change upstream's image, and the other
+two, the personal VM's household job and its Up fetch, are this tree's own. Nine
+serve a file from the household's own origin that a page or job asked a third
+party for. Beyond that, Homarr's runs Valkey in Redis's place and FlareSolverr's
+runs Debian's current Chromium. Inbox Zero's and Audiobookshelf's run on a
+read-only root. Aurral's leaves out its tunnel program and limits guesses at its
+Subsonic API, and Traefik's carries its CrowdSec plugin. Each change is small,
+and its build asserts what it changes ([upstream.md](upstream.md)).
 
-**Why.** Apps that need no patch were weighed against the two that need the
-most, changedetection.io and BentoPDF. Each patch is small, and its build
-fails when upstream moves what it changes, so a release cannot silently undo
-it.
+**Why.**
+
+- A page that asks a third party for a script, a font or an icon tells it the
+  household's address and when the app is in use. A script it serves runs
+  with the app's own session, so whoever controls that address controls the
+  page.
+- Some upstream images run what the estate refuses everywhere else: a
+  Chromium months behind its fixes loading indexers' pages, a tunnel from the
+  internet past the gateway, a start that fetches code from a plugin
+  catalogue, or a root that must stay writable.
+- Apps that need no patch were weighed against the two that need the most,
+  changedetection.io and BentoPDF. Each patch is small, and its build fails
+  when upstream moves what it changes, so a release cannot silently undo it.
 
 **Do not** drop a patch's assertion to make a build pass. The patch would
 then do nothing, unnoticed.
@@ -210,6 +265,12 @@ password is the way back in through Proxmox's console when sudo or SSH fails.
   advertisement.
 - Secure Boot is on, with Microsoft's keys enrolled in the EFI disk, as
   Proxmox's wizard sets it.
+- No USB tablet (`--tablet 0`). It places a pointer on a graphical console,
+  and the VMs have none, only a text console whose keyboard stays. Proxmox
+  names the gain: a host of console-only guests saves "some context
+  switches" (`qm(1)`, `tablet`). `qm set <vmid> --tablet 0` takes it out of
+  a VM made before, at once where USB hotplug is on, as Proxmox has it by
+  default.
 
 **Why.** The clean install is run again and again until the estate is stable,
 and the installer was the part of it done at a console by hand, a screen at a
@@ -242,6 +303,112 @@ installer.
 - Hand a VM over without the agent's check. A first boot that half failed
   would leave one with no operator, no agent or OpenSSH below its floor.
 
+### The rootless VMs' bulk on a data disk from the HDD (2026-12-15)
+
+- `gateway/scripts/proxmox-host.sh --hdd` makes the Proxmox host's second HDD an
+  LVM thin pool, `hdd/hdd`, sized as Proxmox's own Disks > LVM-Thin sizes one,
+  and adds it as storage `hdd`. It adopts a pool made there by hand. `--check`
+  fails any thin pool missing, inactive or 90% full, and notes one its guests'
+  disks overcommit (the gateway's docs/08-proxmox.md §6).
+- `gateway/scripts/proxmox-vm.sh` gives the apps and personal VMs a data disk of
+  64 GiB from it, as `scsi1`, wherever the host has the storage. The media VM
+  keeps its library HDD whole.
+- In each of the two, `tools/data-disk.sh`, the setup's `storage` step, gives a
+  blank disk two ext4 partitions, `backup`, a fifth of the disk up to 200 GiB,
+  and `podman`, the rest. It mounts each by label with `nofail`, at
+  `BACKUP_DEST`'s parent and at the stack account's home, where Podman keeps its
+  images and containers, and makes the account's `user@PUID.service` require the
+  home's mount.
+- A disk grown on the host by `qm resize` has `podman`, when it is the last
+  partition, grown into the room by the next run of the step, its filesystem
+  with it, both while mounted. Room past another partition is left unused, and
+  said so.
+- `CONFIG_ROOT` stays on the OS disk, on the SSD.
+- The data disks are `backup=0`, left out of the host's weekly dumps.
+
+**Why.** The SSD's thin pool, about 137 GiB, holds every guest's system, and
+their disks already pass it on thin provisioning alone (the gateway's
+docs/08-proxmox.md §10), while the second HDD held nothing of the estate's. The
+apps and personal VMs' images, some 10 GB and 5 GB, and fourteen nights of
+archives each, grew on the SSD. An image is read as its container starts and an
+archive written once a night, so neither wants the SSD's latency, which
+`CONFIG_ROOT`'s databases do. The archives on the HDD also outlive the SSD that
+holds what they protect, which beside `CONFIG_ROOT` they did not. A thin pool
+gives each VM a block device of its own, with nothing shared between guests to
+guard, and takes from the HDD only what each writes. The account's manager
+requires the home's mount, so a disk missing at boot keeps the stack down, where
+Podman would otherwise start afresh on the OS disk and pull every image onto the
+SSD. `nofail` keeps the VM booting to SSH either way. The images come back with
+a pull, and the archives are a backup with a copy of their own off the host, so
+a dump of either would double the dump for nothing. `podman` is the table's
+last partition, so a disk that fills is grown in place, with nothing copied and
+the stack up: ext4 and XFS each grow while mounted.
+
+**Weighed and set aside:**
+
+- The HDD passed through whole, as the media VM's library is: it would be one
+  VM's, where two need it.
+- A directory storage holding qcow2 files: a filesystem of the host's beneath
+  each guest's, for nothing the thin pool lacks.
+- ZFS: its cache wants memory the 16 GB host has given its guests.
+- `CONFIG_ROOT` on the data disk as well: the databases would wait on the HDD.
+
+**Do not:**
+
+- Mount the data disk without `nofail`. A missing HDD would hold the VM at an
+  emergency shell, reached through the console alone.
+- Drop the drop-in that makes `user@PUID.service` require the home's mount. With
+  the disk missing, the stack would start on an empty home on the SSD.
+- Put a partition after `podman`. The step grows the last partition alone, so
+  room the host adds would be left unused.
+- Take `backup=0` off a data disk. Every dump would carry the images and the
+  archives again.
+
+### A VM's shared values come from the Pi, through a pipe (2026-12-11)
+
+Each value a VM's `.env` shares with the gateway's reaches it from the Pi:
+the gateway's `make vm-env VM=<the VM>` prints them, and the VM's
+`make env-import` writes them, the two joined by a pipe on the admin machine,
+which reaches both over SSH (`tools/vm-env.py`).
+
+- Sent as they are: the zone, the Pi's and the VM's addresses,
+  `ADMIN_SUBNET`, the time zone, `ALERT_URL`, `ADMIN_SSH_KEYS`, the backups'
+  recipient, the registry and its account, and Dozzle's pair.
+- Renamed on the way: the VM's seed as `SSO_SEED`, each client's secret as
+  `<APP>_SSO_CLIENT_SECRET` and the VM's profiles as `COMPOSE_PROFILES`.
+- Worked out: `DNS_SERVERS` from `DNS_VIP` or the Pi's address, and the
+  Renovate VM's `GATEWAY_STATUS_KEY` from `make renovate-key`'s key.
+- A key goes only where the VM's `.env.example` names it, and a value empty
+  on the Pi is not sent. `COMPOSE_PROFILES` is set only over the example's
+  value, since the VM's own is the one the Pi copies.
+
+**Why.** Each VM's install had a dozen values copied by hand from the Pi's
+`.env`, three of them secrets, and a seed mistyped by a character showed only
+as `invalid_client` at the first sign-in. The admin machine already reaches
+both hosts, and the Pi admits SSH from `ADMIN_SUBNET` alone, so the pipe opens
+nothing new. No value lands on a disk on the way, in an argument or in a
+terminal's scrollback: the export refuses a terminal, and the import reads
+standard input. The import refuses input meant for another VM, cut short or
+carrying a key the VM does not take from the Pi, and then writes nothing.
+
+**Weighed and set aside:**
+
+- The VM fetching from the Pi over SSH: a key of the VM's on the Pi, and an
+  SSH path from a VM into the boundary host, which the firewall now refuses.
+- The Pi writing to each VM: a key on the boundary host that can rewrite
+  every VM's `.env`.
+- A file copied with `scp`: the secrets would rest on the admin machine.
+- Every value sent: `HOST_REBOOT_TIME`, `BACKUP_OFFBOX_REMOTE`, the heartbeat's
+  values and `LAN_IF` differ by host on purpose, each off-box key above all.
+
+**Do not:**
+
+- Let the export write to a terminal by default.
+- Write anything when the input is incomplete, another VM's or holds a key
+  the VM's `.env.example` does not name.
+- Set a VM's own `COMPOSE_PROFILES` from the Pi's copy once it differs from
+  the example.
+
 ### One operating-system baseline for every host (2026-11-06)
 
 `tools/host-baseline.sh` runs from each `host-prep.sh`, and each `smoke.sh`
@@ -251,8 +418,11 @@ reads it with `--check`. It sets:
   the Pis for Raspberry Pi OS's archive, which alone carries the kernel and
   firmware
 - a reboot at `HOST_REBOOT_TIME`: 01:30 on the Zero and the VMs, the
-  operator's choice on the Pi
-- the SSH policy and sudo-rs, each a section below
+  operator's choice on the Pi, which also reboots once a week by its own
+  timer (gateway/docs/decisions.md, The Pi reboots once a week, after the
+  router)
+- the SSH policy, sudo-rs, su for the group `sudo` and the kernel's settings,
+  each a section below
 
 **Why.** The containers were pinned and read release by release, while the
 systems under them were patched when someone remembered. On 2026-11-05 an
@@ -428,6 +598,40 @@ the standby's `make setup`.
 - Count on `sudoedit`, `--askpass` or I/O logging. sudo-rs 0.2.5 has none of
   them.
 
+### su for the group sudo alone (2026-12-12)
+
+The baseline makes `/usr/bin/su` root's, of the group `sudo` and mode 4750,
+under a `dpkg-statoverride`. Only root and the group `sudo` can run it, and
+dpkg gives the su each upgrade of util-linux unpacks the same owner and mode.
+`make smoke` fails a su that any other account can run, or one no override
+holds. The Proxmox host is run as root alone and takes no baseline, so its su
+is as Proxmox ships it.
+
+**Why.**
+
+- A compromised service holds an unprivileged account: its container's, or on
+  the apps, personal and Renovate VMs, rootless Podman's service account. su
+  let that account try the operator's password, which guards sudo, with no
+  limit but PAM's two-second pause after each failure. Now it cannot start su.
+- The operator loses nothing. Every account that can sudo is in the group,
+  and root passes any mode.
+- How To Secure A Linux Server asks for the same (below).
+
+**Weighed and set aside:**
+
+- `pam_wheel` in `/etc/pam.d/su`, as the guide does it. The file is one of
+  util-linux's configuration files, so once it is edited, an upgrade that
+  changes it asks which to keep. unattended-upgrades leaves such a package for
+  a person, and su's security updates would wait.
+- Removing su. util-linux is essential to Debian, and root's own use of su is
+  harmless.
+
+**Do not:**
+
+- Edit `/etc/pam.d/su` to the same end, for the reason above.
+- Set su's owner or mode by hand. The next host step puts the override's back,
+  and so does dpkg at util-linux's next upgrade.
+
 ### SSH hardened on every host, and installed where it is not (2026-12-02)
 
 The baseline's SSH policy:
@@ -532,6 +736,335 @@ security suite.
 - Make ML-DSA-44 the only host key. Clients before OpenSSH 10.6 know Ed25519
   alone.
 
+### The kernel hardened on every host (2026-12-11)
+
+Every host's kernel takes the settings in `tools/kernel-hardening.conf`. The
+baseline writes the file as `/etc/sysctl.d/60-selfhost-hardening.conf` and
+applies it with `systemd-sysctl`, the program that applies it at every boot.
+The Proxmox host's script carries a copy, which `tools/estate.py check` holds
+equal to the file. The settings:
+
+- Kernel addresses hidden from every account, root's included, and the
+  kernel's log from accounts without `CAP_SYSLOG`.
+- ptrace of a process's own descendants alone (Yama's scope 1).
+- No BPF without `CAP_BPF` until the next boot, its compiler hardened for
+  every caller, and no perf events without `CAP_PERFMON`.
+- No kexec until the next boot.
+- No line discipline loaded, no userfaultfd and no keystroke pushed into
+  another terminal (TIOCSTI) for an account without the capability.
+- No core dump of a setuid program. Links, FIFOs and files in shared sticky
+  directories followed or opened by their owners alone.
+- No ICMP redirect taken or sent on any interface, SYN cookies, and RFC 1337's
+  guard on sockets in TIME-WAIT.
+
+`make smoke` reads each value back where the kernel keeps it. It fails one
+that differs and notes one the kernel lacks, as Raspberry Pi's build of the
+kernel may. A container shares its machine's kernel, so the sandbox's boxes
+and the tests' containers neither write nor read the settings.
+
+**Why.**
+
+- Each setting closes a step that code running as an unprivileged account
+  takes towards root: a kernel address that defeats the kernel's own
+  randomisation, a BPF or userfaultfd primitive for an exploit, a ptrace of a
+  neighbouring process, or a file planted in `/tmp`. Every service here runs as
+  an unprivileged account in a container, so that is the account a compromised
+  service holds.
+- kexec would let root replace the running kernel without a boot, and with it
+  everything the boot verified.
+- A redirect from the LAN can steer a host's traffic through another device.
+  No host needs one: the Pi forwards into the DMZ and out of `wg0` through
+  interfaces other than the one a packet arrived on.
+- Debian's defaults leave several of these open: kernel addresses shown to
+  root, Yama's scope 0, redirects accepted and `protected_fifos` and
+  `protected_regular` at 1.
+- The values are the Kernel Self Protection Project's recommended settings
+  (`https://kspp.github.io/Recommended_Settings`, read on 2026-12-11), less
+  those set aside below.
+
+**Weighed and set aside:**
+
+- KSPP's `user.max_user_namespaces` 0. Rootless Podman on the apps, personal
+  and Renovate VMs runs in user namespaces.
+- KSPP's Yama scope 3, which blocks every attach. Scope 1 already keeps a
+  compromised service from its neighbours' processes, and KSPP names it for a
+  host that needs ptrace.
+- KSPP's `kernel.modules_disabled` 1. WireGuard, nftables and Podman's
+  networks load modules after boot.
+- KSPP's `kernel.warn_limit` and `kernel.oops_limit` 1. A driver's warning
+  would reboot the Pi, and with it the household's DNS and VPN.
+- Strict reverse-path filtering. The Pi's firewall already drops a source that
+  does not belong to the interface it arrived on, for `wg0` and the DMZ alike.
+
+**Do not:**
+
+- Change a value in `/etc/sysctl.d` by hand. The next host step writes the
+  file again, and `make smoke` fails until it does.
+- Write or apply the settings from a container, the sandbox's boxes
+  included. A privileged container's kernel is its machine's, and the BPF and
+  kexec settings hold there until that machine's next boot.
+- Change the file without the Proxmox host's copy in `kernel_text`, or the
+  copy without the file. `tools/estate.py check` fails until both agree.
+
+### What was not taken from How To Secure A Linux Server (2026-12-12)
+
+The baseline was read against How To Secure A Linux Server
+(`https://github.com/imthenachoman/How-To-Secure-A-Linux-Server`) on
+2026-12-12. su held to the group `sudo` came of it (above). The rest was in
+place already: SSH by key for two groups alone, sudo for its group, security
+updates unattended, which `make smoke` fails once they stop, a firewall that
+drops by default on every host, CrowdSec, timesyncd and the kernel's settings.
+The Pi's forward chain holds the ports its containers publish, which the
+guide's Docker section asks of UFW. OpenSSH's `PerSourcePenalties`, on by
+default since 9.8, does Fail2Ban's part for SSH. Each host's alerts do
+logwatch's and MSMTP's.
+
+**Weighed and set aside:**
+
+- A TOTP code at each SSH login. It needs keyboard-interactive logins, which
+  the policy refuses, and would stop renovate-status's forced command and
+  every script that logs in by key. A FIDO2 key (`sk-ssh-ed25519@openssh.com`)
+  is a second factor without PAM, and the policy takes one already.
+- Short Diffie-Hellman moduli removed. The policy offers no key exchange that
+  reads `/etc/ssh/moduli`.
+- The guide's `UseDNS yes`, `Compression yes`, `MaxSessions 2` and
+  `TCPKeepAlive no`. A reverse lookup at each login lets whoever answers it
+  name the client in the log. Compression is refused for the reason in the
+  policy. Two sessions would cut short a connection several logins share.
+  `ClientAliveInterval` already ends a dead connection.
+- `hidepid` on `/proc`, declined in gateway/docs/decisions.md for
+  systemd-logind and polkitd.
+- pwquality. Passwords here guard sudo alone, after a key has logged in. The
+  VMs' are generated, and the Pi's is chosen as its card is written, where
+  pwquality never sees it.
+- A umask of 027 for every account. Debian 13 makes each home 0700
+  (`HOME_MODE`), and every script that writes a secret sets 077 itself.
+- FireJail. No host runs a desktop program, and each service runs in a
+  container or under the units' sandbox.
+- PSAD. The router forwards WireGuard's port alone, and WireGuard says nothing
+  to a scan.
+- AIDE, rkhunter, chkrootkit and OSSEC. Each keeps its database or signatures
+  on the host it guards, where root, the account it would catch, can rewrite
+  them. Every night's upgrades would also raise AIDE the next morning. dpkg's
+  own checksums, read each week, do AIDE's part for the programs (below).
+- ClamAV. Its daemon holds over a gigabyte of signatures in memory, and the
+  files here are the household's own.
+- A GRUB password. The Pis have no GRUB, and a VM's console is reached through
+  Proxmox, whose administrator can change the VM's disk regardless.
+- The guide's `accept_source_route` 0. It is the kernel's default for `all`
+  already, and a source route needs `all` and the interface both.
+- The guide's `log_martians` 1. It reports what reverse-path filtering finds,
+  and the Pi's firewall does that filtering instead (the kernel section).
+- The guide's `kernel.sysrq` 0. The keys work from a console alone: a Pi's
+  keyboard or serial line, or a VM's console in Proxmox, each of which gives
+  its holder the machine already.
+
+**Do not:**
+
+- Take the guide's kernel list whole. Its `net.ipv4.ip_forward` 0 stops the
+  Pi routing and Podman's networks. Its `tcp_sack` 0 and `tcp_window_scaling`
+  0 slow every transfer. Its `icmp_echo_ignore_all` 1 hides each host from a
+  ping, its `accept_ra` 0 refuses the router's IPv6 advertisements and its
+  `vm.mmap_min_addr` 4096 lowers Debian's 65536.
+
+### The scheduled units that run no container are sandboxed (2026-12-11)
+
+Each scheduled unit that runs no container carries `tools/unit-sandbox.conf`
+in its `[Service]` section. Each host's `scripts/schedule.sh` reads the file
+and writes its directives in. Sixteen units carry it:
+
+- every host's alert handler, `<host>-alert@.service`
+- the Pi's log prune, its wake on request and its weekly reboot
+- the standby's heartbeat
+- the media, apps and personal VMs' off-box push and its read-back.
+
+The weekly reboot's unit adds one directory to write, `/etc/keepalived`, where
+its handover sets keepalived's flag (gateway/docs/decisions.md, The Pi reboots
+once a week, after the router). logind lets root reboot by its user ID, so the
+set's missing `CAP_SYS_BOOT` costs it nothing.
+
+The sandbox leaves each script its tree, its `.env`, `/var`, `/srv`, root's
+home and the network. It takes away:
+
+- `/usr`, `/boot` and `/etc` for writing, the host's `/tmp` and its devices
+- the kernel's settings, modules and log, the control groups, the clock and
+  the host name
+- new namespaces, real-time scheduling, set-user-ID programs, new privileges
+  and system calls outside systemd's `@system-service` set
+- every capability but `CAP_CHOWN`, `CAP_DAC_OVERRIDE`, `CAP_DAC_READ_SEARCH`,
+  `CAP_FOWNER` and `CAP_FSETID`.
+
+`tools/estate.py check` fails a unit with the sandbox that runs Podman, in an
+`Exec` line or in the script that line runs.
+
+**Why.**
+
+- These scripts run as root and talk to the network: a webhook, a heartbeat
+  check, an off-box remote. Without the sandbox, code run through `curl`,
+  `rclone` or what a remote answers would hold the whole machine. With it,
+  that code can still read and write files, but cannot load a module, change
+  a kernel setting, reach a device or gain a capability back.
+- `systemd-analyze security` scores each such unit 2.6 with the sandbox,
+  against 9.6 without it (gateway/docs/records.md).
+- One file holds the set, so the six hosts cannot drift apart.
+
+**Weighed and set aside:**
+
+- The same set on the units that run Podman: the backups, the drills, the
+  smoke tests, the resources check and the Pi's heartbeat. Podman needs new
+  namespaces, devices, new privileges and the host's `/tmp`, and the Pi's
+  units that report to Uptime Kuma run Podman after their script. A set they
+  could all take would hold back little.
+- `ProtectSystem=strict` with the paths each script writes. The paths differ
+  by host and by script, and a path missed fails only at night.
+- `ProtectHome`. rclone keeps its configuration in root's home and rewrites
+  it when a remote's token renews.
+- `MemoryDenyWriteExecute`. Not tried: the scripts start Python, whose
+  `ctypes` callbacks can need writable executable memory.
+
+**Do not:**
+
+- Add `${SANDBOX}` to a unit that runs Podman. `tools/estate.py check` fails
+  it, but not a call reached only through a library the script sources.
+- Add Podman to a script whose unit carries the sandbox. Take `${SANDBOX}`
+  out of that unit in the same change.
+- Widen the set for one unit beyond a directory its script must write, named
+  in that unit's `ReadWritePaths=`. Leave that unit out instead, and say why
+  here.
+
+### Root opens a container's files without following a link (2026-12-19)
+
+A script running as root that opens a file in a folder a container writes does
+so through `tools/nofollow.py`. It starts from a folder no container can
+replace, a volume's mountpoint or a VM's `CONFIG_ROOT`, and opens each folder
+beneath it and the file itself with `O_NOFOLLOW`, so a link anywhere below is
+refused. Then it:
+
+- reads a file only if it is a regular file, to the size it had when opened and
+  no more than 64 MiB
+- keeps a SQLite connection only if the file SQLite opened is the one it checked
+- connects to a socket through its descriptor's path in `/proc`.
+
+The gateway's `heartbeat.sh`, `backup.sh`, `wg-easy-config.sh`,
+`wg-easy-totp.sh` and `smoke.sh` use it, as do the media VM's `setup.sh` and
+`firstrun.sh`, the apps VM's `setup.sh` and the personal VM's `smoke.sh` and
+`notices.py`. A file root makes in such a folder is made through the folder's
+descriptor, under a name that must not exist, and given its owner and mode
+through its own.
+
+**Why.**
+
+- A container that writes a folder can put a link, a FIFO or another file there.
+  Root follows a link by path wherever it leads, and an open of a FIFO waits
+  until something writes to it.
+- SQLite takes a path, and follows a link at the database's own name. It opens
+  the journal, the WAL and the WAL's index with `O_NOFOLLOW`, but only as it
+  first reads (SQLite 3.46.1). So the module compares the file SQLite opened as
+  it connected with the one it checked, before any query runs.
+- A socket's path is followed at each connect. The descriptor's path reaches the
+  socket checked, whatever has been put at its name since.
+- `install` sets a new file's mode by its path once the file is made (coreutils
+  9.7), so a link put in its place meanwhile takes the mode to the file it
+  names.
+- One module holds the walk for every host. Run with `python3 -I -B`, it writes
+  no bytecode into the checkout as root.
+
+Each host's records show its reads before and after the change.
+
+**Do not:**
+
+- Open a file in a container's folder as root by its path, or hand the path to
+  a tool that does: `open()`, `sqlite3.connect()`, `cp`, `install`, `chmod` and
+  a socket's connect each follow a link.
+- Test the name with `-f` or `-S` and then open it, since both follow a link. A
+  test that decides whether to open uses `-e` or `-L`, so a link reaches the
+  refusal rather than being passed over.
+- Start the module from a folder a container can replace. It opens that one by
+  its path.
+
+### Every host's health checks run every two minutes (2026-12-12)
+
+Every container's health check, on every host, runs every 120 seconds, with a
+`start_interval` of 5 seconds. `tools/quadlet.py` writes `start_interval` as
+Podman's startup check: the same command, run every 5 seconds from the start
+until it first passes, which marks the container healthy and hands over to the
+regular check. The gateway set this first (gateway/docs/decisions.md, Health
+checks start fast, then run every two minutes), and the VMs and the standby
+follow it.
+
+`tools/estate.py check` fails a check without a `start_interval` from 1 to 10
+seconds, or one run more often than every 120 seconds. A check that never
+passes holds its container at starting, never unhealthy, so each host's
+`make smoke` fails a container that reads starting 15 minutes after its start.
+The media, apps and personal VMs' fail one that reads starting at all.
+
+**Why.**
+
+- Each run is a `podman healthcheck run`, a process of Podman's and an exec into
+  the container, which took 91 to 118 ms of CPU on four x86 cores however
+  small the command (gateway/docs/records.md, Health checks at two minutes).
+- The VMs and the standby ran 47 checks, 43 of them every 30 seconds and
+  gluetun's every 5: about 1.7 runs a second, some 170 ms of CPU each second,
+  all day, each run waking the host's cores. At 120 seconds it is 0.4 runs, or
+  some 40 ms.
+- The startup check marks a service healthy within seconds of its start rather
+  than a whole interval later, so a unit that waits for another, such as each
+  of gluetun's members, starts sooner.
+
+**Weighed and set aside:**
+
+- The VMs at 30 seconds, as x86 cores make each run cheaper than the Pi's.
+  The runs still cost the CPU above, and gluetun's alone ran 17,280 times a day.
+- No health checks on the VMs. Units wait on them, gluetun's members and each
+  Postgres's clients among them, and `make smoke` reads them.
+
+**Do not:**
+
+- Shorten an interval to notice a failure sooner. Nothing restarts a container
+  on the label. A failure that needs telling at once belongs in Uptime Kuma or
+  the host's own resources check.
+- Drop `start_interval`. The service then reads starting for two minutes after
+  each start, and what waits on it waits too.
+
+### Health checks write nothing to the journal (2026-12-12)
+
+The estate's Podman settings set `healthcheck_events = false` under `[engine]`
+on every host, rootful and rootless (`stack_containers_conf`,
+`tools/podman.sh`). Podman then logs no `health_status` event for each check it
+runs. Each result is kept as before, in the container's state, which
+`podman inspect`, `podman wait --condition=healthy` and each host's `make smoke`
+read.
+
+**Why.**
+
+- Each check run wrote one line to the journal, and only that (observed on
+  Podman 5.4.2: seven lines in 20 seconds at a 2-second interval with the
+  events on, none with them off). At two minutes, the media VM's 22 checks
+  wrote some 15,800 lines a day, the personal VM's 17 some 12,200 and the Pi's
+  11 some 7,900. The journal keeps each on disk, and on the Pi each takes room
+  under its 512 MB cap from the containers' own logs.
+- Nothing reads them. Dozzle, the one reader of Podman's events here, takes a
+  container's health only from Docker's `health_status: healthy` or
+  `health_status: unhealthy` (Dozzle 11.6.3, `store_events.go`), and Podman's
+  Docker-compatible API names each one `health_status` alone (observed). Vector
+  asks for starts, deaths, pauses and resumes alone (Vector 0.64.0,
+  `src/sources/docker_logs/mod.rs`).
+- `podman wait --condition=healthy`, which each unit that waits on another runs
+  (`tools/quadlet.py`), reads the container's state, not the events. With them
+  off it returned as the container turned healthy, and timed out on one that
+  never did, as before (observed).
+
+**Weighed and set aside:**
+
+- `events_logger = "none"`. It drops every event, the starts, stops and deaths
+  that Dozzle and Vector follow among them.
+- Longer intervals. The section above weighs what a check costs against how
+  soon a failure shows.
+
+**Do not:** turn the events back on to watch health from `podman events`.
+`podman inspect` holds each container's last results, and `make smoke` reads
+them.
+
 ### Resources checked every five minutes on every host (2026-11-06)
 
 `tools/host-health.sh` runs from each host's `<host>-health.timer` and alerts
@@ -541,13 +1074,16 @@ through the host's own `alert.sh`. Its thresholds are in `.env`:
 - memory available under 10 %
 - a container past 75 % of its PID limit (2026-11-16)
 - a Pi's SoC at 80 °C, or throttled by its firmware
+- a filesystem `/etc/fstab` mounts at boot, not mounted (2026-12-15)
 
 **Why.** Status was up or down, so a disk filling or memory running out first
-showed as an outage. Every host already alerts on a failed unit, so the check
-is a unit that fails. `alert.sh` holds the first failure, reports the second
-with the breach named, and reminds hourly. On the Pi each success also
-reaches Uptime Kuma, so a stopped timer pages there. On the other hosts,
-`make smoke` fails while the timer is not running.
+showed as an outage. A host whose disk is mounted with `nofail`, as the media
+VM's library is, boots without it and says nothing (media/docs/decisions.md).
+Every host already alerts on a failed unit, so the check is a unit that fails.
+`alert.sh` holds the first failure, reports the second with the breach named,
+and reminds hourly. On the Pi each success also reaches Uptime Kuma, so a
+stopped timer pages there. On the other hosts, `make smoke` fails while the
+timer is not running.
 
 A push to Uptime Kuma from each VM was weighed and left. It needs an
 unauthenticated route and a token on each VM, for what the VM's own alert
@@ -559,6 +1095,49 @@ can read them.
 - Give each resource its own timer. It is five times the units for one
   decision.
 - Alert at the first breach. A library scan would page the household.
+
+### Every file dpkg installed under /usr read each week (2026-12-12)
+
+`tools/host-health.sh` reads each package's files under `/usr` with
+`dpkg --verify`, against the checksums dpkg recorded as it installed them.
+Each run of `<host>-health.timer` reads packages in order for about 20
+seconds and keeps its place in `/var/lib/selfhost-health/packages`, so a
+sweep ends within a few hours of its start, and the next starts a week after.
+A file whose checksum differs fails the unit, which alerts as any breach does,
+naming the file, its package and the reinstall that puts it back. The package
+is read again at every run, so the breach stands until then. `make smoke`
+reads the last result without reading a package. The Proxmox host runs no
+health check, so its files go unread.
+
+**Why.**
+
+- Nothing checked that a host's programs were still the ones Debian shipped.
+  A program an intruder altered, or a library a failing card corrupted, ran
+  on unnoticed.
+- dpkg brings its checksums up to date at every upgrade, so the read needs no
+  database of its own and raises nothing after the nightly upgrades.
+- A few packages a run keep the health unit inside its two minutes, the Zero
+  included, and need no unit of their own on any host.
+- How To Secure A Linux Server asks for AIDE to this end (above).
+
+**Weighed and set aside:**
+
+- AIDE. Its database needs rebuilding after each night's upgrades, or it
+  raises them every morning.
+- Every package in one run, or a weekly unit of its own. The first could
+  outlast the health unit's two minutes on the Zero. The second is a unit on
+  six hosts for one read.
+- `/etc`, `/var` and `/boot`. A host's configuration and state live there and
+  change on purpose. Debian keeps `/usr` read-only.
+- Missing files. dpkg's path-exclude leaves files out by design, and a program
+  that lacks one fails where it is used.
+
+**Do not:**
+
+- Count on it against an intruder who holds root and knows of it. Root can
+  rewrite dpkg's checksums as well.
+- Raise `SWEEP_BUDGET` past a minute. The rest of the check and one large
+  package share the unit's two minutes.
 
 ### Each off-box copy read back twice a month (2026-11-06)
 
@@ -580,6 +1159,31 @@ that drill stays the operator's
 
 - Read back monthly. A bad copy could go unseen for a month.
 - Decrypt on the host. The private key would sit beside what it protects.
+
+### Off-box copies tried again (2026-12-22)
+
+Each host's push unit tries a failed copy again 10 minutes on, four tries
+at most within three hours (`Restart=on-failure`, `RestartSec=10min`,
+`StartLimitBurst=4`). `RestartMode=direct` keeps the alert for the try that
+ends it.
+
+**Why.** The pushes start between 03:30 and 04:35, and the router reboots
+itself at 04:00 on Sundays (`ROUTER_REBOOT`). The Pi's own reboot follows at
+`WEEKLY_REBOOT`, and a home connection drops now and then. Each cut a copy
+short, which left the host's newest off-box copy a day older, with an alert
+that needed nothing done. A try that is waiting stays activating, so the
+Pi's weekly reboot waits for it as for a running copy. Under systemd 257 on
+Debian 13, a unit that failed twice and then succeeded raised no alert, and
+one that always failed ran four times and raised one.
+
+**Do not:**
+
+- Move a push off the router's reboot instead. The VMs' pushes are spaced
+  around one another on a shared uplink, and a reboot can still run long.
+- Drop `RestartMode=direct`. Without it the same two units raised two alerts
+  and five, as `OnFailure=` fires on every failed try.
+- Raise the tries past four. A copy still failing after 40 minutes has a
+  cause someone should hear about.
 
 ### Backups encrypted to post-quantum age alone (2026-12-07)
 
@@ -743,18 +1347,31 @@ fallback. Placement is argued in renovate/docs/decisions.md.
 - Merge without reading. A security release's notes and a patched image's
   assumptions still need a person.
 
-### CI and publishing on `main` alone (2026-11-17)
+### CI on a release candidate alone (2026-12-25)
 
-CI runs on a pull request into `main`, and the images are built there. They
-are published on a push to `main`. Each workflow can also be started by hand.
+CI runs on a release candidate, a pull request from `dev` into `main` that is
+not a draft, and the images are built there. They are published on a push to
+`main`. Any other pull request runs nothing. Each workflow can also be started
+by hand.
 
-**Why.** Every push to every branch ran CI's jobs, and the month's Actions
-minutes were spent by 15 November, after which no job started at all. `main`
-is the branch `dev` is released to, so every check is kept there.
+**Why.** Every push to every branch once ran CI's jobs, and the month's
+Actions minutes were spent by 15 November, after which no job started at all.
+CI then ran on each pull request into `main` (2026-11-17), where changes went
+straight from their branches, a run for every push. `main` is the branch
+`dev` is released to, so every check is kept for the release.
 
 - A pull request into `dev`, Renovate's included, is proved by
   `tests/validate.sh --strict` and `python3 tools/estate.py check`, run
   locally (AGENTS.md §4).
+- A release runs only what its changes reach. `tests/validate.sh --since`
+  gives each path the runs that read it, and a page outside the hosts'
+  directories reaches none. ShellCheck and the estate's own checks always run.
+- One job runs every check. GitHub rounds each job's time up to a whole
+  minute, so the nine jobs a pull request once started, each under a minute,
+  cost nine minutes for five minutes' work.
+- Standard runners cost nothing while the repository is public, and count
+  against the account's minutes while it is private. The rule holds either
+  way, since visibility can change and a release is what needs proving.
 - The hosts deploy `dev`, so a merge reaches them before CI has run. A
   release that breaks an image's patch shows when a host builds it, and
   `make update` stops before anything is replaced.
@@ -764,8 +1381,10 @@ is the branch `dev` is released to, so every check is kept there.
 **Do not:**
 
 - Start CI on a push again. The minutes would go on every branch.
-- Keep a pull request from `dev` into `main` open. Each push to `dev` would
-  run CI on it again. Open it when `dev` is to be released.
+- Split the job into a matrix again. Each run would cost a minute of its own.
+- Merge into `main` from any branch but `dev`. Nothing would check it.
+- Keep a release candidate open. Each push to `dev` would run CI on it again.
+  Open it when `dev` is to be released, or keep it a draft until then.
 
 ## Testing
 
@@ -817,3 +1436,25 @@ time left, so the bar shows the time taken.
   rely on may go with it.
 - Estimate the time left from the step count. The gateway's stack step alone
   can take most of a run.
+
+## Looks
+
+### The looks are written for a current browser (2026-12-14)
+
+The stylesheets the estate gives its apps assume a current browser. They use
+`@property`, `color-mix()`, `:autofill` and the unprefixed `backdrop-filter`,
+`mask`, `background-clip: text` and `hyphens`, with no `-webkit-` copy and no
+`@supports` fallback. A prefixed property stays only where no standard one
+exists, as `-webkit-text-fill-color` and `-webkit-font-smoothing` do.
+
+**Why.** The estate's pages are opened in current browsers alone. Each
+fallback doubled a rule, or kept a second look that no run tested, for a
+browser that never opens them. Chromium parsed each stylesheet without its
+fallbacks to the same rules as before, less those.
+
+**Do not:**
+
+- Add a prefixed copy of a property current browsers read unprefixed, or an
+  `@supports` fallback for one. It is a second rule that nothing exercises.
+- Drop a prefixed property with no standard form. Current browsers still read
+  it under the prefix alone.

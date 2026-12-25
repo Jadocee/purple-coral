@@ -34,6 +34,8 @@ tunnel.
 | autobrr | `autobrr` | tunnel | `autobrr.${DOMAIN}`, chain-admin |
 | Dispatcharr | `iptv` | tunnel | `iptv.${DOMAIN}`, chain-admin |
 | Seerr | `requests` | direct, internet only | `requests.${DOMAIN}`, chain-internal |
+| Aurral, the household's music app | `aurral` | direct: the internet, and Authentik on the Pi for sign-in | `music.${DOMAIN}`, chain-internal |
+| Audiobookshelf, the household's audiobook and ebook app | `audiobooks` | direct: the internet, and Authentik on the Pi for sign-in | `audiobooks.${DOMAIN}`, chain-internal |
 | Unpackerr, Decluttarr | `unpack`, `declutter` | none | none |
 | Janitorr | `janitorr` | none | none |
 | Profilarr | `profilarr` | direct, internet only | `profilarr.${DOMAIN}`, chain-admin |
@@ -42,6 +44,7 @@ tunnel.
 | Jellystat and its Postgres | `stats` | none | `stats.${DOMAIN}`, chain-admin |
 | Homarr | `homarr` | none: Authentik on the Pi, for sign-in | `mediahub.${DOMAIN}`, chain-household |
 | Dozzle's agent, and its socket proxy | `logs` | none | none: the gateway's Dozzle dials it, at `logs.${DOMAIN}` |
+| Ollama, the model Inbox Zero reads mail with | `ollama` | none: a second server pulls the model on `media_direct` | `ollama.${DOMAIN}`, chain-personal-vm: the personal VM alone |
 
 `COMPOSE_PROFILES` in `.env` chooses the optional ones. `make up` renders a
 unit for each service it enables, as Compose would have chosen them
@@ -65,7 +68,7 @@ flowchart LR
       MEMBERS -->|"share its interfaces"| GLU
     end
 
-    DIRECT["media_direct<br/>jellyfin, seerr,<br/>profilarr, tdarr"]
+    DIRECT["media_direct<br/>jellyfin, seerr, aurral,<br/>audiobookshelf,<br/>profilarr, tdarr"]
     INGRESS["media_ingress<br/>jellystat, homarr, qui,<br/>dozzle-agent"]
     APPS["media_apps, internal<br/>every service by name but<br/>tdarr, jellystat-db, config-render,<br/>dozzle-agent and its proxy"]
     DB["media_db, internal<br/>jellystat-db"]
@@ -81,7 +84,7 @@ flowchart LR
 
   GLU ==>|"media_vpn:<br/>UDP VPN_ENDPOINT_PORT only"| PROV(["commercial<br/>VPN provider"])
   DIRECT -->|"internet only,<br/>DNS to DNS_SERVERS"| NET(["the internet"])
-  DIRECT -.->|"Jellyfin alone:<br/>the Pi's 443, for Authentik"| PI
+  DIRECT -.->|"Jellyfin, Aurral and<br/>Audiobookshelf alone:<br/>the Pi's 443, for Authentik"| PI
   INGRESS -.->|"Homarr and qui alone:<br/>the Pi's 443, for Authentik"| PI
 ```
 
@@ -148,7 +151,7 @@ root's systemd units ([docs/podman.md](../docs/podman.md)):
 
 ```bash
 sudo mkdir -p /opt/selfhost && sudo chown "$USER": /opt/selfhost
-git clone --filter=blob:none --sparse https://github.com/Jadocee/Estate.git /opt/selfhost
+git clone --filter=blob:none --sparse https://github.com/Jadocee/purple-coral.git /opt/selfhost
 git -C /opt/selfhost sparse-checkout set media tools   # this VM's directory, and the scripts hosts share
 cd /opt/selfhost/media
 cp .env.example .env && chmod 600 .env && $EDITOR .env
@@ -159,11 +162,12 @@ make setup
 packages, preflight, secrets, validation, the library disk, the card's driver,
 host preparation, the firewall, seeds, the stack, Jellyfin's first run, the
 other apps' first runs, the download side's wiring, qBittorrent's seeding,
-Aurral's sources, Jellyfin's sign-in and plugins, Homarr's dashboard,
-transcoding, the timers and the smoke test. The firewall reverts after 120
-seconds unless you type `keep`. `./scripts/setup.sh --list` shows the steps,
-and `--from STEP` resumes. docs/02-install.md, section 4, says what each app's
-first run does, and the little left by hand.
+Aurral's sources, Audiobookshelf's sign-in and library, Jellyfin's sign-in
+and plugins, Homarr's dashboard, transcoding, the timers and the smoke test.
+The firewall reverts after 120 seconds unless you type `keep`.
+`./scripts/setup.sh --list` shows the steps, and `--from STEP` resumes.
+docs/02-install.md, section 4, says what each app's first run does, and the
+little left by hand.
 
 ## Day to day
 
@@ -173,7 +177,7 @@ make up           # start what COMPOSE_PROFILES enables
 make reload       # apply a changed .env: every step but preflight and smoke
 make update       # pull the pinned images and recreate what changed
 make downloads    # the download side as config/static/downloads/downloads.yaml declares it
-make seeding      # qBittorrent's share limit: by default, nothing is seeded
+make seeding      # qBittorrent's share limit and queue: by default, nothing is seeded
 make plugins      # Jellyfin's pinned plugins: Intro Skipper
 make jellyfin     # Jellyfin's first run: wizard, administrator, libraries, API key, Janitorr's account
 make firstrun     # the other apps' first runs and the keys they make, then Janitorr
@@ -211,7 +215,8 @@ config/
   static/qui/             qui's configuration file, read-only
   static/socket-proxy/    what Dozzle's agent may ask of Podman
   templates/              rendered by scripts/render.sh from .env
-images/                   the images built here: Aurral, Bazarr, FlareSolverr, Homarr and Tdarr
+images/                   the images built here: Aurral, Audiobookshelf, Bazarr, FlareSolverr,
+                          Homarr and Tdarr
 scripts/                  setup.sh owns the install order, and each script says what it does,
                           storage.sh and gpu.sh the library disk and the card among them
 docs/

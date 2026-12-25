@@ -5,7 +5,7 @@ services:
     # cluster before this image starts. restore.sh spins its drill instance
     # from this image line and this volume's mount target, so the two cannot
     # diverge.
-    image: docker.io/library/postgres:19.0-alpine@sha256:5ff02674c0b20dbb699e58729e56619dec69c9f3f691f303b629c0326f552c89
+    image: docker.io/library/postgres:19.0-alpine@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8
     container_name: gw-authentik-postgres
     restart: unless-stopped
     # start.sh runs first: it refuses to make an empty cluster beside an older
@@ -53,14 +53,26 @@ services:
     security_opt:
       - no-new-privileges:true
     pids_limit: 2048
+    # The image's entrypoint starts as root, gives the cluster to postgres and
+    # becomes it, which takes all five. Without DAC_OVERRIDE it cannot read
+    # the cluster at a restart, nor start.sh another major's PG_VERSION, and
+    # that guard would pass unseen. DAC_READ_SEARCH reads as much, but the
+    # engine's set leaves it out: it opens files by handle, past the mounts
+    # (docs/records.md, under capabilities).
     cap_drop:
-      - NET_RAW
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
 
   authentik-server:
     # Pinned here, as every other image is, and the worker at the same pin:
     # backup.sh records it in each archive's MANIFEST, and restore.sh reads it
     # from this line to refuse a dump from a newer Authentik.
-    image: ghcr.io/goauthentik/server:2026.11.0@sha256:2621c13c611ef730d1c8bbc807bd4d7e2e786738347352f1c9cc05dcbd005398
+    image: ghcr.io/goauthentik/server:2026.11.1@sha256:14657b22a2a406c7f33bf4884c6bef5ae69ac328fd9e8df183adccd9b28f1c9d
     container_name: gw-authentik-server
     restart: unless-stopped
     command: server
@@ -73,7 +85,7 @@ services:
       # file:// value as the file's content (authentik/lib/config.py).
       AUTHENTIK_SECRET_KEY: file:///run/secrets/secret_key
       # Scheme and host only. Authentik set up without a base URL refuses to
-      # start (core/setup/signals.py at 2026.11.0). At each start an empty one
+      # start (core/setup/signals.py at 2026.11.1). At each start an empty one
       # is filled from this line, and an invalid value is discarded with a
       # warning in the log (admin/apps.py). The initial-setup wizard's own Base
       # URL prompt overwrites it, so after setup the system settings' value is
@@ -88,7 +100,7 @@ services:
       AUTHENTIK_LOG_LEVEL: info
       # gw_edge and gw_identity carry IPv4 alone. Authentik's own listeners are
       # [::]:9000, [::]:9443 and [::]:9300 (authentik/lib/default.yml at
-      # 2026.11.0), which bind nothing on a kernel booted without IPv6: the
+      # 2026.11.1), which bind nothing on a kernel booted without IPv6: the
       # server then answers nothing, and the worker stops as it starts.
       AUTHENTIK_LISTEN__HTTP: 0.0.0.0:9000
       AUTHENTIK_LISTEN__HTTPS: 0.0.0.0:9443
@@ -103,11 +115,15 @@ services:
       AUTHENTIK_LISTEN__TRUSTED_PROXY_CIDRS: 127.0.0.0/8,::1/128,172.28.0.10/32
       # How long a failed sign-in counts against the device that made it: an
       # hour from the first, where Authentik keeps a day
-      # (authentik/lib/default.yml at 2026.11.0). Five from one address and
+      # (authentik/lib/default.yml at 2026.11.1). Five from one address and
       # require-mfa.yaml turns the device away until then, so a mistyped
       # password costs a member an hour at most, and a guesser has five tries
       # an hour.
       AUTHENTIK_REPUTATION__EXPIRY: "3600"
+      # The sender a message names, which the server sets as it writes one
+      # and the worker keeps as it sends (stages/email/tasks.py at
+      # 2026.11.1). Empty while recovery mail is off, when nothing sends.
+      AUTHENTIK_EMAIL__FROM: ${EMAIL_SEND_FROM:-}
     # The image links /data/media to /media, outside this volume, and keeps
     # uploads below /data/media. Copied onto a fresh volume, that link would
     # leave every upload in the container's own layer, lost at a recreate and
@@ -143,8 +159,10 @@ services:
     security_opt:
       - no-new-privileges:true
     pids_limit: 2048
+    # The image's user, 1000, holds no capability, so dropping them all
+    # empties only the bounding set.
     cap_drop:
-      - NET_RAW
+      - ALL
     labels:
       traefik.enable: "true"
       traefik.docker.network: gw_edge
@@ -157,7 +175,7 @@ services:
       traefik.http.services.authentik.loadbalancer.server.port: "9000"
 
   authentik-worker:
-    image: ghcr.io/goauthentik/server:2026.11.0@sha256:2621c13c611ef730d1c8bbc807bd4d7e2e786738347352f1c9cc05dcbd005398
+    image: ghcr.io/goauthentik/server:2026.11.1@sha256:14657b22a2a406c7f33bf4884c6bef5ae69ac328fd9e8df183adccd9b28f1c9d
     container_name: gw-authentik-worker
     restart: unless-stopped
     command: worker
@@ -169,7 +187,7 @@ services:
       # As the server reads them.
       AUTHENTIK_SECRET_KEY: file:///run/secrets/secret_key
       # Scheme and host only. Authentik set up without a base URL refuses to
-      # start (core/setup/signals.py at 2026.11.0). At each start an empty one
+      # start (core/setup/signals.py at 2026.11.1). At each start an empty one
       # is filled from this line, and an invalid value is discarded with a
       # warning in the log (admin/apps.py). The initial-setup wizard's own Base
       # URL prompt overwrites it, so after setup the system settings' value is
@@ -189,6 +207,21 @@ services:
       # The server's, which writes the scores, kept alike should the worker
       # ever write one.
       AUTHENTIK_REPUTATION__EXPIRY: "3600"
+      # Mail goes through Cloudflare's relay, which takes TLS from the first
+      # byte on 465 alone and a token as the password of the user api_token
+      # (docs/decisions.md, Password recovery by email through Cloudflare).
+      # The token is CF_EMAIL_SEND_TOKEN, from the file secret-files.sh
+      # writes, read again for each message, and empty while recovery mail is
+      # off. Only recovery.yaml's flow sends, and only while EMAIL_SEND_FROM
+      # is set.
+      AUTHENTIK_EMAIL__HOST: smtp.mx.cloudflare.net
+      AUTHENTIK_EMAIL__PORT: "465"
+      AUTHENTIK_EMAIL__USE_SSL: "true"
+      AUTHENTIK_EMAIL__USE_TLS: "false"
+      AUTHENTIK_EMAIL__USERNAME: api_token
+      AUTHENTIK_EMAIL__PASSWORD: file:///run/secrets/email_token
+      AUTHENTIK_EMAIL__TIMEOUT: "30"
+      AUTHENTIK_EMAIL__FROM: ${EMAIL_SEND_FROM:-}
       # Read by the blueprints, which only the worker applies, so the server
       # is never given them. The bootstrap pair is Authentik's own: the worker
       # makes akadmin with them as it starts on a database Authentik has not
@@ -200,12 +233,14 @@ services:
       HOMARR_OIDC_CLIENT_SECRET: ${HOMARR_OIDC_CLIENT_SECRET:?HOMARR_OIDC_CLIENT_SECRET must be set in .env}
       QUI_OIDC_CLIENT_SECRET: ${QUI_OIDC_CLIENT_SECRET:?QUI_OIDC_CLIENT_SECRET must be set in .env}
       AURRAL_OIDC_CLIENT_SECRET: ${AURRAL_OIDC_CLIENT_SECRET:?AURRAL_OIDC_CLIENT_SECRET must be set in .env}
+      AUDIOBOOKSHELF_OIDC_CLIENT_SECRET: ${AUDIOBOOKSHELF_OIDC_CLIENT_SECRET:?AUDIOBOOKSHELF_OIDC_CLIENT_SECRET must be set in .env}
       ACTUAL_OIDC_CLIENT_SECRET: ${ACTUAL_OIDC_CLIENT_SECRET:?ACTUAL_OIDC_CLIENT_SECRET must be set in .env}
       GHOSTFOLIO_OIDC_CLIENT_SECRET: ${GHOSTFOLIO_OIDC_CLIENT_SECRET:?GHOSTFOLIO_OIDC_CLIENT_SECRET must be set in .env}
       WALLOS_OIDC_CLIENT_SECRET: ${WALLOS_OIDC_CLIENT_SECRET:?WALLOS_OIDC_CLIENT_SECRET must be set in .env}
       LINKDING_OIDC_CLIENT_SECRET: ${LINKDING_OIDC_CLIENT_SECRET:?LINKDING_OIDC_CLIENT_SECRET must be set in .env}
       NAMETAG_OIDC_CLIENT_SECRET: ${NAMETAG_OIDC_CLIENT_SECRET:?NAMETAG_OIDC_CLIENT_SECRET must be set in .env}
       OPENGYM_OIDC_CLIENT_SECRET: ${OPENGYM_OIDC_CLIENT_SECRET:?OPENGYM_OIDC_CLIENT_SECRET must be set in .env}
+      INBOX_ZERO_OIDC_CLIENT_SECRET: ${INBOX_ZERO_OIDC_CLIENT_SECRET:?INBOX_ZERO_OIDC_CLIENT_SECRET must be set in .env}
       # Sign in with Google, Apple and GitHub, each applied only while all of
       # its values are set (sources.yaml), so these may all be empty.
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
@@ -216,6 +251,9 @@ services:
       APPLE_PRIVATE_KEY: ${APPLE_PRIVATE_KEY:-}
       GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
       GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-}
+      # Password recovery by email, applied only while it is set
+      # (recovery.yaml).
+      EMAIL_SEND_FROM: ${EMAIL_SEND_FROM:-}
       AUTHENTIK_BOOTSTRAP_PASSWORD: ${AUTHENTIK_BOOTSTRAP_PASSWORD:?AUTHENTIK_BOOTSTRAP_PASSWORD must be set in .env}
       AUTHENTIK_BOOTSTRAP_EMAIL: ${ACME_EMAIL:?ACME_EMAIL must be set in .env}
     # nocopy, as for the server.
@@ -250,8 +288,9 @@ services:
     security_opt:
       - no-new-privileges:true
     pids_limit: 2048
+    # As the server: the image's user holds none.
     cap_drop:
-      - NET_RAW
+      - ALL
 
 networks:
   edge:

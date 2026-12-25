@@ -43,7 +43,7 @@ entries:
   # And it refuses a password found in a breach, besides upstream's eight
   # characters and strength. Authentik sends the first five hex digits of the
   # password's SHA-1 to api.pwnedpasswords.com and matches the rest itself,
-  # so the password never leaves (policies/password/models.py at 2026.11.0).
+  # so the password never leaves (policies/password/models.py at 2026.11.1).
   # Unreachable, the check fails, and so does the password, the error given
   # as the reason. A join by Apple, Google or GitHub sets no password and goes
   # on. Upstream's blueprint states neither field, so it never sets them back.
@@ -268,7 +268,7 @@ entries:
   # mark. An invitation with no household_groups in its fixed data, as one
   # made in Authentik's own pages has, gives jellyfin-users. make invite runs
   # this same policy on each link it makes. Never cached: Authentik caches no
-  # policy for someone not signed in (policies/types.py at 2026.11.0), and
+  # policy for someone not signed in (policies/types.py at 2026.11.1), and
   # nobody here is.
   - model: authentik_policies_expression.expressionpolicy
     id: invited
@@ -377,7 +377,7 @@ entries:
     identifiers: {target: !KeyOf write-binding, policy: !KeyOf invited}
     attrs: {order: 0}
   # A skipped write leaves nothing to say why: the next stage finds no account
-  # and Authentik answers "Unknown error" (flows/markers.py at 2026.11.0). This
+  # and Authentik answers "Unknown error" (flows/markers.py at 2026.11.1). This
   # stage stands only where no account was written, judged as it is reached.
   - model: authentik_policies_expression.expressionpolicy
     id: not-written

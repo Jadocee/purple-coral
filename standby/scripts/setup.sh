@@ -37,7 +37,7 @@ STEPS=(
   "packages|yes|Podman and Debian's other packages at their floors (../tools/host-packages.sh)"
   "env|no|Create .env from the example and generate the AdGuard password"
   "preflight|no|Check for podman, python3, curl and openssl, and warn if nft or dig is missing"
-  "validate|no|Run every pre-flight check (scripts/validate.sh)"
+  "validate|no|Check .env and what it makes, printing only what fails (scripts/validate.sh --install)"
   "host|yes|Podman's settings, sysctls, memory cgroup, radios, resolver, sb_dns, the OS baseline (scripts/host-prep.sh)"
   "firewall|yes|Static address and default-drop policy, auto-reverting (scripts/firewall-setup.sh)"
   "stack|yes|Pull the images, then start the units over the loaded firewall (../tools/stack.sh)"
@@ -45,7 +45,6 @@ STEPS=(
   "failover|yes|keepalived: take DNS_VIP whenever the Pi 4 cannot hold it (scripts/failover-setup.sh)"
   "heartbeat|no|The heartbeat's check on healthchecks.io, made from HEALTHCHECKS_API_KEY while HEARTBEAT_URL is empty (../tools/healthchecks.py)"
   "schedule|yes|Five-minute takeover watch, daily smoke test, alerts, heartbeat (scripts/schedule.sh)"
-  "smoke|no|Prove the standby actually works (scripts/smoke.sh)"
 )
 
 DRY_RUN=0
@@ -199,7 +198,7 @@ step_preflight() {
   echo "    prerequisites present"
 }
 
-step_validate() { run ./scripts/validate.sh; }
+step_validate() { run ./scripts/validate.sh --install; }
 step_host()     { run as_root ./scripts/host-prep.sh; }
 step_firewall() { run as_root ./scripts/firewall-setup.sh; }
 
@@ -234,19 +233,6 @@ step_heartbeat() {
     2) echo "    ./scripts/setup.sh --from heartbeat asks again, and installs the timer." >&2; return 0 ;;
     *) return 1 ;;
   esac
-}
-
-step_smoke() {
-  if [[ ${DRY_RUN} -eq 1 ]]; then
-    printf '    would run: ./scripts/smoke.sh\n'
-    return 0
-  fi
-  # Advisory, not fatal: a first run legitimately fails while the memory cgroup
-  # waits for a reboot, the clock waits for NTP, or the blocklists are still
-  # downloading. The install has already happened by this point either way.
-  ./scripts/smoke.sh ||
-    echo "    smoke test not clean: reboot if host-prep.sh asked for one, then 'make smoke'"
-  return 0
 }
 
 # --- driver -----------------------------------------------------------------

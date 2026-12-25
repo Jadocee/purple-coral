@@ -22,7 +22,7 @@
 # Authentik checks a provider's published configuration and keys whenever it
 # saves the source, so the worker that applies this reaches the providers
 # from gw_edge, as the server does, and it fetches the keys again every three
-# hours (sources/oauth/tasks.py at 2026.11.0). Apple's answer is checked
+# hours (sources/oauth/tasks.py at 2026.11.1). Apple's answer is checked
 # against those keys alone. GitHub's are GitHub Actions' keys, which nothing
 # here trusts (below).
 version: 1
@@ -48,7 +48,7 @@ entries:
   # page the person left for the provider: the invitation's own page, whose
   # link carries it as itoken. Authentik puts what this returns among the
   # enrolment's answers, where its invitation stage looks for a token
-  # (stages/invitation/stage.py at 2026.11.0), and the account written after
+  # (stages/invitation/stage.py at 2026.11.1), and the account written after
   # it has no field of that name, so nothing keeps it. Elsewhere the query
   # holds none, and this adds nothing.
   - model: authentik_sources_oauth.oauthsourcepropertymapping
@@ -210,7 +210,7 @@ entries:
       enabled: false
 
   # The sign-in page's buttons, one for each provider in use, in the order of
-  # their names (stages/identification/stage.py at 2026.11.0). Its user fields
+  # their names (stages/identification/stage.py at 2026.11.1). Its user fields
   # are upstream's own, as require-mfa.yaml states them too: Authentik
   # validates an entry whole, and refuses a stage with no buttons whose entry
   # names no field (stages/identification/api.py). The two settings after

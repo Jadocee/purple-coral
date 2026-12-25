@@ -22,16 +22,19 @@ estate runs on every VM: the root's AGENTS.md, section 6, says why.
 The gateway's `scripts/proxmox-vm.sh` creates the VM on the Proxmox host
 with these settings and installs Debian on it (the gateway's
 docs/08-proxmox.md, section 10). The web UI shows them under the VM's
-**Hardware** and **Options**.
+**Hardware** and **Options**. The gateway's `make proxmox-vm` runs the
+script from the Pi, then installs the VM as docs/02-install.md does, asking
+first for what only the operator knows.
 
 | Setting | Value | Why |
 |---|---|---|
 | Machine | `q35`, BIOS `OVMF (UEFI)`, with an EFI disk on `local-lvm` holding Secure Boot's keys | nothing is passed through to this VM, so it needs neither. They are the media VM's, and one recipe for every guest on the host leaves one firmware to reason about |
 | CPU | type `host`, 2 cores | `host` gives the guest the host CPU's own instructions, which costs nothing on one host with nowhere to migrate to, and leaves no image here to find one missing. Two cores: idle, each container was measured under 0.5% of one, and the busy moments (a first start's migrations, the household job's run every fifteen minutes, the nightly backup) are short |
 | Memory | 3 GiB (3072 MiB), *Ballooning Device* ticked, *Minimum memory* 2 GiB (2048 MiB) | the host is a 16 GB desktop that holds every guest and Proxmox itself, and the media VM's 6 GiB is pinned by its card, so this VM takes no more than it uses: the balloon hands back what it is not using when the host runs short (the gateway's docs/08-proxmox.md, section 10, has the whole budget). Measured, the nine containers idle at 0.9 to 1.1 GiB with no data, Ghostfolio the largest at about 400 MiB and Actual up to 240 MiB (AGENTS.md section 8). The rest of the 3 GiB is for the household job, a Node process of its own each run, the backup's dumps and compression, Debian and Podman, the page cache the three databases read through and data an empty install does not have. The 2 GiB floor keeps the idle stack and the job clear of the balloon. With 32 GB in the host, give it 4 GiB. Inbox Zero, under the profile `inbox`, adds about 0.6 GiB idle, measured on 2026-12-01: its server 491 MiB, its Postgres 55 MiB and its Valkey, bridge and relay 44 MiB between them. It takes more while a model's answers are parsed. With it on, give the VM 4 GiB and a 3 GiB floor where the host's budget allows, or keep 3 GiB with less page cache for the databases. openNutrition, under the profile `nutrition`, adds about 0.12 GiB idle, measured on 2026-12-08: its server 83 MB and its Postgres 37 MB |
-| OS disk | Debian 13's cloud image, grown to 32 GiB, SCSI controller VirtIO SCSI single, Discard, IO thread and SSD emulation on, on `local-lvm` | the images (5.3 GB with the household job's), `CONFIG_ROOT` (222 MB after a first start) and `BACKUP_DEST`, which keeps fourteen nightly archives of it on this same disk (section 2). The databases want the SSD's latency |
+| OS disk | Debian 13's cloud image, grown to 32 GiB, SCSI controller VirtIO SCSI single, Discard, IO thread and SSD emulation on, on `local-lvm` | Debian and `CONFIG_ROOT` (222 MB after a first start), whose databases want the SSD's latency. Where the VM has no data disk, the images and `BACKUP_DEST` as well (section 2) |
+| Data disk | 64 GiB as `scsi1` on `hdd`, the thin pool on the host's second HDD, Discard and IO thread on, *Backup* unticked. Attached where the host has that storage, and only there | the images (5.3 GB with the household job's), their containers and `BACKUP_DEST`, which keeps fourteen nightly archives of `CONFIG_ROOT`, off the host's SSD (section 2). The host's weekly dump leaves it out: the images are pulled again, and the archives are themselves the backup |
 | Network | VirtIO on `vmbr0`, the LAN bridge, VLAN Tag `1`, *Firewall* ticked | Proxmox filters the VM from outside it once section 6 gives it rules. Until then the tick passes everything. With no tag the VM's port joins every VLAN the bridge carries, the DMZ's included, and Proxmox's firewall checks a tagged frame's source MAC alone (the gateway's docs/08-proxmox.md, section 5) |
-| Options | Qemu Agent on. **Start at boot** yes, which the script sets once the first boot has passed its checks | clean shutdowns from the host, the VM's address shown in the web UI, and the couple's apps back after the host restarts |
+| Options | Qemu Agent on. **Start at boot** yes, which the script sets once the first boot has passed its checks. **Use tablet for pointer** off, which the script sets | clean shutdowns from the host, the VM's address shown in the web UI and the couple's apps back after the host restarts. No USB pointer for the host to keep up while the VM idles (the estate's docs/decisions.md, The LAN VMs made by script) |
 
 From the admin machine's checkout, in `gateway/`:
 
@@ -65,40 +68,56 @@ that marks a lease.
 The kernel may keep IPv6 or be booted without it: no network here carries
 IPv6, and Proxmox's firewall passes none. Wallos's nginx listens on `[::]:80`
 for both families where the kernel has IPv6, and from 5.10.2 its start
-script moves it to IPv4 alone where it has none (`startup.sh` at 6.1.0).
+script moves it to IPv4 alone where it has none (`startup.sh` at 6.2.0).
 openGym's nginx adds `[::]:8080` beside its IPv4 listen where the kernel
 has IPv6, and skips it where it has none. It edits only the rendered
-`conf.d/default.conf`, a tmpfs (`web/30-listen-on-ipv6.sh` at 1.4.6).
+`conf.d/default.conf`, a tmpfs (`web/30-listen-on-ipv6.sh` at 1.4.7).
 
 ## 2. Storage
 
-This VM has one disk, the OS disk above, on the host's SSD. Nothing is passed
-through to it. The host's two HDDs are not this VM's: one is the media VM's
-whole, the other the operator's own (media/docs/01-proxmox.md,
-section 2).
+This VM has two disks, the OS disk on the host's SSD and the data disk on
+its second HDD, a thin volume of the pool `hdd` that the gateway's
+`scripts/proxmox-host.sh --hdd` makes there (the gateway's
+docs/08-proxmox.md, section 10). Nothing is passed through to it. The other
+HDD is the media VM's whole (media/docs/01-proxmox.md, section 2).
 
-`CONFIG_ROOT` (`/srv/personal/config` by default) and `BACKUP_DEST`
-(`/srv/backup/personal`) are directories on that disk and need no filesystem
-of their own. `host-prep.sh` makes the trees under `CONFIG_ROOT`, each owned
-by the account its container writes as. `backup.sh` makes `BACKUP_DEST` at
-0700, root's alone, since every archive holds the household's finances.
-`validate.sh` refuses either inside the other, or either nested with the
-repository: `BACKUP_DEST` under `CONFIG_ROOT` would put every archive into
-the next one, and `CONFIG_ROOT` under `BACKUP_DEST` would put the stack's
-state among what the backup prunes.
+`make setup`'s `storage` step, `../tools/data-disk.sh`, gives a blank data
+disk two ext4 partitions: `backup`, a fifth of the disk up to 200 GiB, and
+`podman`, the rest. It mounts each by its label, `backup` at
+`BACKUP_DEST`'s parent, `/srv/backup`, and `podman` at the `personal`
+account's home, `/var/lib/selfhost-personal/podman`, where Podman keeps the
+images and containers, and moves what either held there onto it. The
+account's services then wait for the home's mount, so a data disk missing at
+boot keeps the stack down rather than letting Podman start afresh on the OS
+disk. `make smoke` checks both mounts. A disk grown on the host is taken up
+by the same step, `podman` grown into it while mounted (the gateway's
+docs/08-proxmox.md, section 10). A VM made without a data disk is told so,
+and keeps both on its OS disk.
+
+`CONFIG_ROOT` (`/srv/personal/config` by default) is a directory on the OS
+disk, and `BACKUP_DEST` (`/srv/backup/personal`) one on the data disk's
+`backup` partition. Neither needs a filesystem of its own. `host-prep.sh`
+makes the trees under `CONFIG_ROOT`, each owned by the account its container
+writes as. `backup.sh` makes `BACKUP_DEST` at 0700, root's alone, since every
+archive holds the household's finances. `validate.sh` refuses either inside
+the other, or either nested with the repository: `BACKUP_DEST` under
+`CONFIG_ROOT` would put every archive into the next one, and `CONFIG_ROOT`
+under `BACKUP_DEST` would put the stack's state among what the backup prunes.
 
 ## 3. Backups, and the copy off the VM
 
 Inside the VM, `backup.sh` writes a consistent copy of `CONFIG_ROOT` every
-night to `BACKUP_DEST` (docs/05-operations.md, Backups). On the same disk as
-what it copies, that archive undoes a mistake made in an app, and gives the
-weekly drill something to prove. It does not survive the disk. What does is
+night to `BACKUP_DEST` (docs/05-operations.md, Backups). On the data disk,
+apart from the SSD that holds what it copies, that archive undoes a mistake
+made in an app, gives the weekly drill something to prove and outlives the
+SSD. It does not outlive the host. A VM made without a data disk keeps it
+beside what it copies, where it outlives neither. What outlives the host is
 the copy off the VM: with `BACKUP_OFFBOX_REMOTE` set, `backup-push.sh`
 encrypts each night's archive whole and copies it to an rclone remote, by a
 key it proves cannot delete. Whether to set it is a decision,
 recorded with its reasons in AGENTS.md section 5. While it is empty,
-`make validate`, `host-prep.sh` and `make smoke` each say that every archive
-is on the one disk.
+`make validate` and `make smoke` each say that every archive stays on this
+host.
 
 `BACKUP_AGE_RECIPIENT` is required either way: an archive holds the budgets,
 the portfolio and the address book, and `.env` inside it holds the single
@@ -116,7 +135,8 @@ age-keygen -o ~/.age/personal.key     # on your own machine, printing the public
 never to a NAS share (the gateway's docs/08-proxmox.md, section 12). A dump
 is the VM's disk unencrypted, the finances and `.env` in the clear, and this
 VM's data leaves it encrypted or not at all. On a USB disk of the host's it
-is no more exposed than this disk already is to the host's root. Never on
+is no more exposed than this disk already is to the host's root. It holds the
+OS disk alone: the data disk is left out. Never on
 `local`, which is on the SSD it would protect. With a NAS, or no dump, the
 rebuild in section 4 is the recovery.
 
@@ -128,11 +148,18 @@ key opens.
 
 With a dump of this VM on the host's USB disk (section 3), restore the VM
 rather than rebuild it: the gateway's docs/08-proxmox.md, section 12, "After
-a lost SSD", then the newest archive over it for the nights since the dump,
-fetched and put in place as steps 3 and 4 below do, and restored by step 6.
+a lost SSD", which attaches the data disk again, then the newest archive on
+it over the dump for the nights since, restored by step 6. Where the data
+disk went as well, fetch the newest archive off the VM and put it in place
+as steps 3 and 4 below do.
 
 Without one, after losing the SSD or only this VM's disk, the newest archive
-off the VM and this directory are everything the VM needs:
+and this directory are everything the VM needs. Where the host's HDD kept
+this VM's data disk, `hdd:vm-<vmid>-disk-0`, step 2 gives the script
+`--vmid <vmid> --hdd keep` to attach it as it is, and the newest archive is
+on it: `sudo mount -o ro LABEL=backup /mnt` reads it before step 5 mounts
+it at `/srv/backup`. Take it to the machine with the key for step 3, and
+leave it where it is in step 4. Otherwise it comes from off the VM:
 
 1. Reinstall Proxmox VE on the new SSD (the gateway's docs/08-proxmox.md).
    Skip this after losing the VM alone.
@@ -173,12 +200,12 @@ off the VM and this directory are everything the VM needs:
    sudo rclone config
    ```
 
-5. Prepare the host and load the firewall, without starting the stack on an
-   empty tree:
+5. Prepare the host, mount the data disk and load the firewall, without
+   starting the stack on an empty tree:
 
    ```bash
    cd /opt/selfhost/personal
-   for s in preflight validate host firewall; do ./scripts/setup.sh --only "$s" || break; done
+   for s in preflight validate storage host firewall; do ./scripts/setup.sh --only "$s" || break; done
    ```
 
 6. Restore the archive:
@@ -187,10 +214,10 @@ off the VM and this directory are everything the VM needs:
    owners it recorded, loads each database's dump into a fresh server and
    starts the stack (docs/05-operations.md, Backups).
 7. Finish the install against the restored apps:
-   `./scripts/setup.sh --from stack`. It builds the household job's image,
-   waits for every container, checks the ledger if `HOUSEHOLD_MIRROR` is
-   true, installs the timers, which the restore does not, takes a fresh
-   archive of the restored tree, and ends with the smoke test, whose
+   `./scripts/setup.sh --from stack`. It builds the household job's image
+   and Up's fetch's, waits for every container, checks the ledger if `HOUSEHOLD_MIRROR` is
+   true, installs the timers, which the restore does not, and takes a
+   fresh archive of the restored tree. Then `sudo make smoke`, whose
    Proxmox block fails on a new host until step 8. With
    `BACKUP_OFFBOX_REMOTE` set, it fails as well until an archive has gone
    off the VM again, "no archive has been copied off the VM", since the
@@ -208,8 +235,9 @@ archive from the night before it.
 ## 5. The way back in
 
 The VM firewall admits SSH from the Pi and from `ADMIN_SUBNET` only. If that
-is wrong, `firewall.sh` reverts it after 120 seconds unless you typed `keep`.
-If you did, the Proxmox console (the VM's Console tab) needs no network at all:
+is wrong, `firewall.sh` reverts it after 120 seconds unless you typed
+`keep`. If you did, the Proxmox console (the VM's Console tab) needs no
+network at all:
 
 ```bash
 nft delete table inet personal   # the containers' own rules are untouched
@@ -269,10 +297,11 @@ option, would take reach away, never grant it.
      ssh root@<proxmox> 'cat > /etc/pve/firewall/<vmid>.fw' < <vmid>.fw
    ```
 
-   Then, in the host's Shell, `grep -x 'enable: 1' /etc/pve/firewall/<vmid>.fw`
-   must print that line, and `pve-firewall compile >/dev/null` must print
-   nothing about `<vmid>.fw`. Proxmox skips a line it cannot parse and names
-   it there alone. Its daemon logs nothing of the kind.
+   Then, in the host's Shell,
+   `grep -x 'enable: 1' /etc/pve/firewall/<vmid>.fw` must print that line,
+   and `pve-firewall compile >/dev/null` must print nothing about
+   `<vmid>.fw`. Proxmox skips a line it cannot parse and names it there
+   alone. Its daemon logs nothing of the kind.
 4. **Tick the device.** The VM's **Hardware > Network Device (net0) > Edit**:
    **Firewall** ticked and VLAN Tag `1`. Section 1 creates the VM with both.
    If Hardware shows the change pending, in orange, shut the VM down and

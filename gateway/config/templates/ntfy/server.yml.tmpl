@@ -1,0 +1,43 @@
+# ntfy's settings (stacks/observability.yaml), read at its start. Its
+# accounts are not here: config/static/ntfy/start.sh hashes their passwords
+# from the files secret-files.sh writes and hands ntfy the two as
+# NTFY_AUTH_USERS, so this file holds nothing secret (docs/01-install.md,
+# Being told when something fails).
+base-url: "https://ntfy.${DOMAIN}"
+listen-http: ":8080"
+
+# Traefik replaces X-Forwarded-For with the client's address, so ntfy's
+# limits count each phone and host, and not Traefik as one. Uptime Kuma,
+# which posts here directly, sends none and is counted by its own address.
+behind-proxy: true
+
+cache-file: "/var/lib/ntfy/cache.db"
+# A phone that was off overnight still finds what was sent meanwhile. An
+# iPhone fetches a message when the relay below wakes it, so a message gone
+# from the cache is one it never shows.
+cache-duration: "72h"
+
+# Every topic is closed to anyone not signed in, and the two accounts
+# start.sh provisions are the only ones: estate, which every host's
+# ALERT_URL signs in as, may only publish, and reader, which the phones and
+# the web app sign in as, may only read.
+auth-file: "/var/lib/ntfy/user.db"
+auth-default-access: "deny-all"
+auth-access:
+  - "estate:alerts:wo"
+  - "estate:household:wo"
+  - "reader:alerts:ro"
+  - "reader:household:ro"
+enable-login: true
+require-login: true
+enable-signup: false
+enable-reservations: false
+
+# block requires: NTFY_UPSTREAM
+# An iPhone is woken only by Apple's push service, which this server cannot
+# reach. For each message ntfy asks the relay to wake the phones subscribed
+# to the topic, and sends it the message's ID and a hash of the topic's URL,
+# never the message: the phone then fetches that from here, through the
+# LAN or WireGuard (server/server.go, forwardPollRequest, at v2.39.0).
+upstream-base-url: "${NTFY_UPSTREAM}"
+# end block

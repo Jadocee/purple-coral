@@ -25,13 +25,14 @@ change that widens exposure *silently* is not.
 
 - Traefik ingress with wildcard TLS via DNS-01.
 - AdGuard + Unbound recursive DNS with split horizon, blocking the topics
-  `.env` names for the whole household: TikTok, dating and gambling by default.
+  `.env` names for the whole household: TikTok, dating, gambling, food delivery
+  and the PlayStation 5's updates by default.
 - Authentik SSO with forward auth across hosts, and a second factor on every
   login.
 - Authentik declared, not clicked: every route's provider, the administrators'
-  group, the couple's group, the OpenID clients of Jellyfin, Homarr, qui, Aurral
-  and the personal VM's apps but openNutrition, which has none (Nametag's while
-  its secret is set), and invitation-only sign-up.
+  group, the couple's group, the OpenID clients of Jellyfin, Homarr, qui,
+  Aurral, Audiobookshelf and the personal VM's apps but openNutrition, which has
+  none (Nametag's while its secret is set) and invitation-only sign-up.
 - Nothing public but WireGuard: every router refuses the internet by itself, and
   the private zone publishes no records.
 - CrowdSec IPS + AppSec, the hub's virtual patches with no CRS, as a ban source
@@ -51,10 +52,12 @@ change that widens exposure *silently* is not.
 - Uptime Kuma, declared rather than clicked: every route watched at its backend,
   the certificate, DNS and every scheduled job by the success it reports.
 - An admin dashboard at `admin.${DOMAIN}`: every admin tool's link and live
-  status, Uptime Kuma's tally, a Security group summarising CrowdSec, an Updates
-  group naming the pins with a release three days old (and, with the Renovate VM
-  set, Renovate's last run and open pull requests), every container's state and
-  the Pi's own figures. It holds no credential.
+  status, Uptime Kuma's tally, a Security group summarising CrowdSec, a
+  Hardware group with the Pi's temperature over the last day and its
+  firmware's throttling, an Updates group naming the pins with a release three
+  days old (and, with the Renovate VM set, Renovate's last run and open pull
+  requests), every container's state and the Pi's own figures. It holds no
+  credential.
 - The router hardened and checked: nothing on the Pi can administer it or open a
   port through it, and `make smoke` proves it daily.
 - Firewall bouncer on the host (nftables), enforcing Ip-scoped decisions in the
@@ -114,6 +117,9 @@ Raspberry Pi 4 ── eth0    192.168.0.2   LAN
    ├── gateway-crowdsec-hub.timer (host) ──► CrowdSec's hub items, Central API,
    │                                         console and allowlist, each
    │                                         morning (crowdsec-setup.sh)
+   ├── gateway-hardware-summary.timer (host) ──► gw_dashboard_hardware,
+   │                                             likewise, from the thermal
+   │                                             zones and vcgencmd
    ├── gateway-updates-summary.timer (host) ──► gw_dashboard_updates, likewise,
    │                                            from each checkout's check-tags,
    │                                            and the Renovate VM's status.sh
@@ -156,8 +162,9 @@ fronts. The media VM, `${VM_MEDIA_HOST}`, runs media/. The apps VM,
 VM, `${VM_PERSONAL_HOST}`, runs personal/, the couple's budget, investments,
 subscriptions, bookmarks and contacts. Each has an install order, a validator,
 backups and pins of its own, so this tree holds only what the Pi does for it:
-one routes file under `config/templates/traefik/dynamic/` (`media.yaml.tmpl`,
-`apps.yaml.tmpl`, `personal.yaml.tmpl`), its forward-auth providers and any
+its routes under `config/templates/traefik/dynamic/` (`media.yaml.tmpl`,
+`apps.yaml.tmpl`, `personal.yaml.tmpl` and the personal VM's routes that wake
+nothing, `personal-polled.yaml.tmpl`), its forward-auth providers and any
 OpenID clients in `access.yaml`, its monitors, a dashboard tile under Servers
 and another under Updates, and the firewall rules and refusals that name its
 address. The two halves meet in names: the router, the monitor and the sibling's
@@ -207,7 +214,10 @@ directories.
    a `POST`, which must be refused.
 2. **Every Traefik HTTP router has exactly one chain.** No HTTP router may be
    defined without a `middlewares:` entry, and that entry is one `chain-*` from
-   the file provider. See §4 for which. A TCP router takes TCP middlewares,
+   the file provider. See §4 for which. A route to a guest of the Proxmox host
+   adds `wake` after it, last, and no other route carries it: the page a
+   sleeping host's guest shows, which grants and refuses nothing
+   (docs/08-proxmox.md §14). A TCP router takes TCP middlewares,
    which no chain is, and invariant 3 covers it. `validate.sh` enforces this for
    both file-provider routers and the stacks' labels, read as Traefik reads
    them. Labels come from the stacks' merged model, every profile and any
@@ -264,7 +274,7 @@ directories.
    host tables admit `${PI_LAN_IP}` ahead of it. A relay in front of the Pi's
    ports would silently break both (docs/podman.md).
 7. **`.env` is never committed, and never archived in plaintext.** It holds the
-   Cloudflare token, Postgres password and Authentik secret key. `backup.sh`
+   Cloudflare tokens, Postgres password and Authentik secret key. `backup.sh`
    encrypts it to `BACKUP_AGE_RECIPIENT` or records only the variable names and
    says so loudly. A backup directory is a weaker place to keep secrets than
    the gateway itself. It is mode 600 from its first byte: the env step
@@ -399,6 +409,8 @@ directories.
 | `chain-household` | headers, `lan-only`, compress, Authentik forward auth | the LAN and VPN, **and** a session, for the household's browser apps, each application unbound: Homarr, and the apps VM's utilities |
 | `chain-household-sameorigin` | `chain-household`'s, with `security-headers-sameorigin` for the headers | **IT-Tools only**: `chain-household`'s callers, with a page of its own allowed to frame it (see below) |
 | `chain-personal` | headers, `lan-only`, compress, Authentik forward auth | the LAN and VPN, **and** a session **in the group `personal`**: the personal VM's apps, the couple's alone (see below) |
+| `chain-proxmox-host` | headers, `lan-only`, `proxmox-only` | **one machine**, the Proxmox host's `PROXMOX_HOST`: its question before it sleeps (see below) |
+| `chain-personal-vm` | headers, `lan-only`, `personal-vm-only` | **one machine**, the personal VM's `VM_PERSONAL_HOST`: Ollama on the media VM, the model its Inbox Zero reads mail with (see below) |
 
 Every chain carries an `ipAllowList`, so no router answers the internet
 whatever the router forwards (invariant 3).
@@ -419,6 +431,8 @@ flowchart LR
   R -->|"homarr, searxng, bentopdf,<br/>cyberchef, privatebin,<br/>convertx, changedetection"| CHH
   R -->|"it-tools"| CHHS
   R -->|"actual, ghostfolio, wallos, linkding,<br/>nametag, opengym, inbox-zero,<br/>opennutrition"| CPER
+  R -->|"proxmox-quiet"| CPH
+  R -->|"ollama"| CPVM
 
   subgraph TRIP["crowdsec first, as a tripwire for a caller from outside"]
     direction TB
@@ -438,6 +452,8 @@ flowchart LR
     CHH["chain-household<br/>security-headers, lan-only, compress, authentik"]
     CHHS["chain-household-sameorigin<br/>the same, its frames SAMEORIGIN"]
     CPER["chain-personal<br/>security-headers, lan-only, compress, authentik.<br/>Each application admits personal alone"]
+    CPH["chain-proxmox-host<br/>security-headers, lan-only, proxmox-only"]
+    CPVM["chain-personal-vm<br/>security-headers, lan-only, personal-vm-only"]
   end
 
   CAUTH --> LAN(["lan-only = ${LAN_SUBNET} + ${WG_SUBNET}"])
@@ -448,6 +464,8 @@ flowchart LR
   CHH --> LAN
   CHHS --> LAN
   CPER --> LAN
+  CPH --> LAN
+  CPVM --> LAN
   CREC --> HOME(["home-only = ${LAN_SUBNET}"])
   CADM --> ADM(["admin-only = ${ADMIN_SUBNET} + WG_ADMIN_SUBNET,<br/>or ${ADMIN_SUBNET} alone while that is empty"])
   CADS --> ADM
@@ -471,8 +489,9 @@ the same reason.
 `chain-internal`, Jellyfin's variant of it and `chain-recovery` omit CrowdSec on
 purpose: their ranges are whitelisted anyway, and a ban that locked the operator
 out of the recovery tools is the worse failure. `chain-admin`,
-`chain-household`, `chain-personal` and their variants omit it because
-`admin-only` or `lan-only` refuses every caller it would judge.
+`chain-household`, `chain-personal`, their variants and the two chains of one
+machine omit it because `admin-only` or `lan-only` refuses every caller it would
+judge.
 
 - **`chain-recovery`** holds the recovery tools, Traefik's dashboard, AdGuard
   and wg-easy, which must answer while Authentik is down, or an outage of DNS or
@@ -524,6 +543,15 @@ out of the recovery tools is the worse failure. `chain-admin`,
   binding would look like Homarr's, unbound by design. `personal` is given by
   hand, never by invitation (docs/decisions.md, The couple's apps are on
   `chain-personal`).
+- **`chain-proxmox-host`** and **`chain-personal-vm`** each admit one machine,
+  not a person: `lan-only`'s range, then an `ipAllowList` of that machine's
+  address alone, `PROXMOX_HOST` or `VM_PERSONAL_HOST`. A server asking cannot
+  sign in, so neither has forward auth, and the address is the whole of the
+  credential. `proxmox-quiet` is the Proxmox host's question before it sleeps
+  (docs/08-proxmox.md §14). `ollama` is Inbox Zero on the personal VM asking the
+  media VM's model, which has no sign-in of its own (media/docs/decisions.md,
+  Ollama answers the personal VM alone, and reaches nothing). Each chain is in
+  its route's own template, rendered only while that address is set.
 - **`chain-status`** is Uptime Kuma's: `chain-admin`'s middlewares and
   `fonts-self`, a `Content-Security-Policy` of `font-src 'self' data:`, so a
   font from anywhere but Kuma is refused before it is asked for. Kuma is built
@@ -606,10 +634,10 @@ section describes updates that section in the same commit.
   `stacks/dns.yaml` live in `standby/`'s `compose.yaml` too, and move there
   first, then here, in the same sitting (docs/07-standby.md §9.4). Every sync in
   between fails on the version difference. `make validate` compares the two pins
-  whenever failover is on and the sibling checkout is present, and CI on every
-  pull request into `main`. The same holds for everything else the parity check
-  reads: `unbound.conf`, `dns-health.sh`, `lib.sh`, `render.sh`, keepalived's
-  VRRP parameters and the port the sync pushes to.
+  whenever failover is on and the sibling checkout is present, and CI on each
+  release candidate that changes either. The same holds for everything else
+  the parity check reads: `unbound.conf`, `dns-health.sh`, `lib.sh`,
+  `render.sh`, keepalived's VRRP parameters and the port the sync pushes to.
 - **Comments**: configuration files carry only comments that convey operator
   intent. No narration of what a line obviously does.
 - **Australian English** in all prose.
@@ -735,10 +763,11 @@ absolute path:
 - `gateway-backup.timer`, `gateway-log-prune.timer`,
   `gateway-restore-drill.timer`, `gateway-smoke.timer`,
   `gateway-crowdsec-summary.timer`, `gateway-crowdsec-hub.timer`,
-  `gateway-updates-summary.timer` and `gateway-health.timer`.
+  `gateway-hardware-summary.timer`, `gateway-updates-summary.timer`,
+  `gateway-health.timer` and `gateway-recursion.timer`.
 - `gateway-backup-push.timer`, `gateway-offbox-verify.timer`,
-  `gateway-standby-sync.timer` and `gateway-heartbeat.timer`, when
-  configured.
+  `gateway-standby-sync.timer`, `gateway-heartbeat.timer` and
+  `gateway-reboot.timer`, when configured.
 - `gateway-alert@.service`, when `ALERT_URL` is set.
 - `/etc/logrotate.d/gateway-traefik`.
 - `crowdsec-firewall-bouncer`.
@@ -784,10 +813,11 @@ standby's `tls/adguard.crt` again (docs/07-standby.md §8 step 4).
 - **The Proxmox host** is optional: the estate has none while `PROXMOX_HOST` and
   its guests' addresses are empty (docs/08-proxmox.md §13). When present, it
   holds configuration this repository cannot render or validate: its static
-  address and default route, its resolvers, the VLAN-aware `vmbr0` that carries
-  VLAN 20, its guests' VLAN tags and its firewall's `management` set and
-  `local_network` alias. docs/08-proxmox.md has each of them and the checks that
-  re-verify them after a reinstall or a major upgrade.
+  address and default route, its resolvers and the DMZ guests' VLAN tags.
+  docs/08-proxmox.md has each of them and the checks that re-verify them after
+  a reinstall or a major upgrade. `scripts/proxmox-host.sh` writes and checks
+  over SSH the VLAN-aware `vmbr0` that carries VLAN 20, and with `--firewall`
+  the firewall's `management` set and `local_network` alias.
 - **The edge router** holds configuration this repository cannot render or
   validate: the one WireGuard forward, the advertised resolver, VLAN 20's port
   membership and the static route to the DMZ. It is documented in
@@ -796,18 +826,25 @@ standby's `tls/adguard.crt` again (docs/07-standby.md §8 step 4).
 - **The Omada EAP723**, which takes over from the downstream access point, and
   the Omada managed switch are adopted by the Omada controller on the apps VM
   (docs/decisions.md, An Omada controller for the access point and the
-  switch). The EAP723's SSIDs, their VLANs and SSID isolation, and the
-  switch's port profiles, are set there, outside this repository, and the
-  controller's own backups hold them. docs/10-work-devices.md §5 holds the
-  access point's settings and §12 the re-checks. docs/06-segments.md §3
-  covers the downstream router until it retires.
+  switch). The EAP723's SSIDs, their VLANs and SSID isolation, its radios
+  and the switch's port profiles are set there, outside this repository, and
+  the controller's own backups hold them. docs/10-work-devices.md §5 holds the
+  access point's settings and §12 the re-checks, and docs/11-vr-streaming.md
+  §2 the household SSID's radio, which the Quest streams SteamVR over.
+  docs/06-segments.md §3 covers the downstream router until it retires.
 - **The IoT access point** (the spare TP-Link Wi-Fi router) is one more. It
   holds its mode and radio settings, backed up by no one, and the router holds
   the IoT network, its port membership and its three rules. docs/09-iot.md is
   the procedure, §6 the switch's profiles, §10 the proof and §12 the re-checks.
 - **Cloudflare** holds `WG_HOST`'s record, DNS-only and never proxied, with no
   address record under `DOMAIN`, and the two scoped tokens, one for DNS-01 and
-  one for the DDNS updater (docs/01-install.md, Post-install).
+  one for the DDNS updater (docs/01-install.md, Post-install). With the email
+  aliases on, it also holds `EMAIL_ALIAS_DOMAIN`'s Email Routing, its rules, the
+  verified mailbox and a third token, which `make email` keeps to `.env`
+  (docs/01-install.md, Email aliases). With password recovery on as well, it
+  holds that domain's Email Sending, each member's address as a destination
+  and a fourth token, which Authentik's worker reads from a file to send
+  through Cloudflare's relay (docs/01-install.md, Password recovery by email).
 - **healthchecks.io** holds one check for the Pi and one for the Zero,
   `gateway heartbeat` and `standby heartbeat`, each alerting outside the house.
   Setup makes each from a read-write key used once (docs/01-install.md, Being

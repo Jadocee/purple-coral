@@ -83,8 +83,12 @@ ADD --checksum=sha256:62484c0da3a4e3cbf62ca98c25c92596f640486e154dfbec8b333a6150
 # Google mid-sheet, where a browser ignores an @import, so nothing ever asks
 # Google for it (seen in Chromium on 2026-11-05): the dead import goes, and
 # the policy drops Google's two font hosts, and upstream's CORS proxy, which
-# the signing tools use on bentopdf.com alone, so the policy admits no host
-# but the site. The build fails if any file but
+# the signing tools use on bentopdf.com alone. The tools' policy then drops
+# the bare https: upstream lets images load from, so it admits no host but
+# the site. With nothing loaded from another host, the tools ask for the
+# cross-origin isolation LibreOffice's Office conversions need with COEP
+# require-corp, which Safari honours, where upstream's credentialless is a
+# value Safari ignores. The build fails if any file but
 # documentation still names jsDelivr, githack or Google's font hosts, if a
 # package here is one no script asks for, or if a font the loader names is
 # not here. The service worker's cache takes a name of
@@ -107,6 +111,15 @@ RUN set -eu; \
     echo "$changed" | xargs -r sed -i "s#https://cdn\.jsdelivr\.net#${ORIGIN}#g"; \
     sed -i -E 's# https://cdn\.jsdelivr\.net[^ ;"]*##g; s# https://rawcdn\.githack\.com[^ ;"]*##g; s# https://fonts\.(googleapis|gstatic)\.com[^ ;"]*##g; s# https://bentopdf-cors-proxy\.bentopdf\.workers\.dev[^ ;"]*##g' \
       /etc/nginx/security-headers.conf /etc/nginx/security-headers-docs.conf "$html/_headers"; \
+    sed -i -E 's#^(add_header Cross-Origin-Embedder-Policy )"credentialless"#\1"require-corp"#; /^add_header Content-Security-Policy/ s#(img-src [^;]*) https:;#\1;#' \
+      /etc/nginx/security-headers.conf; \
+    sed -i -E 's#^([[:space:]]*Cross-Origin-Embedder-Policy: )credentialless$#\1require-corp#; /wasm-unsafe-eval/ s#(img-src [^;]*) https:;#\1;#' "$html/_headers"; \
+    for f in /etc/nginx/security-headers.conf "$html/_headers"; do \
+      if grep -q credentialless "$f" || ! grep -q 'Cross-Origin-Embedder-Policy:\{0,1\} "\{0,1\}require-corp' "$f" \
+          || ! grep 'wasm-unsafe-eval' "$f" | grep -q "img-src 'self' data: blob:;"; then \
+        echo "$f did not take COEP require-corp and images from the site alone" >&2; exit 1; \
+      fi; \
+    done; \
     mkdir -p "$html/gh"; cp -R /tmp/gh/. "$html/gh/"; \
     find "$html/gh" -type d -exec chmod 0755 {} +; \
     find "$html/gh" -type f -exec chmod 0644 {} +; \

@@ -1,0 +1,26 @@
+# The page a Proxmox guest's route shows in place of its 502, 503 or 504,
+# from gw-waker (stacks/core.yaml), whose page also asks the Pi to wake the
+# host (docs/08-proxmox.md §14). Every router whose service is on a guest names
+# wake last, innermost, so it catches the guest's own answer and never a
+# refusal by the chain ahead of it: a request Authentik or an allowlist turns
+# away wakes nothing. Rendered always, as those routers name it. Traefik keeps
+# the original status and sends the page's headers and body (customerrors at
+# v3.8.3), so a client still reads the failure as one.
+http:
+  middlewares:
+    wake:
+      errors:
+        status:
+          - "502-504"
+        service: waker
+        query: /cgi-bin/wake
+        # Without a list Traefik hands the page every header of the request,
+        # Authentik's session cookie among them. The page needs none.
+        errorRequestHeaders:
+          - Accept
+
+  services:
+    waker:
+      loadBalancer:
+        servers:
+          - url: 'http://172.28.0.18:8080'

@@ -37,6 +37,17 @@ api:
 ping:
   entryPoint: ping
 
+# Each service's requests, counted with no path and no client, where the
+# waker reads them to tell the Proxmox host when a guest last had one
+# (docs/08-proxmox.md §14). Routes that keep no access log are counted too.
+# Served on the ping entry point, which no port publishes.
+metrics:
+  prometheus:
+    entryPoint: ping
+    addEntryPointsLabels: false
+    addRoutersLabels: false
+    addServicesLabels: true
+
 # aliasHeadersStrategy: delete on every entry point. Go treats X-Auth-User,
 # X_Auth_User and X.Auth.User as three headers. CGI, WSGI and PHP
 # backends read all three as HTTP_X_AUTH_USER. ForwardAuth overwrites only the

@@ -61,6 +61,7 @@ http:
       service: actual
       middlewares:
         - chain-personal
+        - wake
       observability:
         accessLogs: false
       tls:
@@ -77,6 +78,7 @@ http:
       service: ghostfolio
       middlewares:
         - chain-personal
+        - wake
       observability:
         accessLogs: false
       tls:
@@ -89,20 +91,21 @@ http:
     # Refused to everyone: Ghostfolio's security-token sign-in, which
     # ENABLE_FEATURE_AUTH_TOKEN hides and does not remove. POST
     # /api/v1/auth/anonymous signs in with any account's token, around
-    # Authentik (auth.controller.ts at 3.104.0), and the app has no setting
+    # Authentik (auth.controller.ts at 3.108.0), and the app has no setting
     # that closes it. So are the routes that make a token: the anonymous
     # sign-up, POST /api/v1/user, and the two that issue an account a new
-    # token, its own and an administrator's for any account
-    # (user.controller.ts at 3.104.0). Sign-up stays on in Ghostfolio, since
+    # token, its own at /api/v1/user/access-token and an administrator's for
+    # any account at /api/v1/users/<id>/access-token (user.controller.ts and
+    # users.controller.ts at 3.108.0). Sign-up stays on in Ghostfolio, since
     # its OpenID sign-in makes a partner's account only while it is, and
     # refused here it is that alone. NestJS on Express matches a route in any
     # case and with a trailing slash, so the rule does too. noop@internal
     # answers 418, and personal/'s make smoke still fails an account holding
     # a token. Above Ghostfolio's own router, whose priority is its rule's
     # length, and below the outpost's 1000 (decided on 2026-11-30 and
-    # 2026-12-04).
+    # 2026-12-18).
     ghostfolio-refused:
-      rule: 'Host(`wealth.${DOMAIN}`) && (PathRegexp(`(?i)^/api/v1/auth/anonymous/?$`) || (Method(`POST`) && PathRegexp(`(?i)^/api/v1/user((/[^/]+)?/access-token)?/?$`)))'
+      rule: 'Host(`wealth.${DOMAIN}`) && (PathRegexp(`(?i)^/api/v1/auth/anonymous/?$`) || (Method(`POST`) && PathRegexp(`(?i)^/api/v1/(user(/access-token)?|users/[^/]+/access-token)/?$`)))'
       entryPoints:
         - websecure
       service: noop@internal
@@ -123,6 +126,7 @@ http:
       service: wallos
       middlewares:
         - chain-personal
+        - wake
       tls:
         certResolver: letsencrypt
         domains:
@@ -137,6 +141,7 @@ http:
       service: linkding
       middlewares:
         - chain-personal
+        - wake
       tls:
         certResolver: letsencrypt
         domains:
@@ -155,6 +160,7 @@ http:
       service: opengym
       middlewares:
         - chain-personal
+        - wake
       tls:
         certResolver: letsencrypt
         domains:
@@ -171,6 +177,7 @@ http:
       service: inbox-zero
       middlewares:
         - chain-personal
+        - wake
       observability:
         accessLogs: false
       tls:
@@ -186,13 +193,16 @@ http:
     # and the scheduled calls, each taken by its token or its secret alone,
     # the work Inbox Zero queues for itself, Outlook, Slack, Teams, Telegram
     # and the connectors, none of which is set up, the billing services'
-    # webhooks, the external API, its own SSO and app-review sign-ins, and
-    # the public booking pages, which nobody outside could reach. Next.js
+    # webhooks, the external API, its own SSO and app-review sign-ins, its
+    # SSO plugin's registry of providers and SAML, which the VM writes and
+    # leaves out, and the public booking pages, which nobody outside could
+    # reach. Its sign-in through the gateway's client and its return stay
+    # open. Next.js
     # matches a path's case exactly, and this rule any case. Above Inbox
     # Zero's own router, whose priority is its rule's length, and below the
     # outpost's 1000 (decided on 2026-12-01).
     inbox-zero-refused:
-      rule: 'Host(`inbox.${DOMAIN}`) && PathRegexp(`(?i)^/(api/(google/webhook|watch/all|cron/|resend/|ai/digest|digest-preview|automation-jobs/|follow-up-reminders|meeting-briefs|outlook/|slack/|teams/|telegram/|mcp/|apple/|stripe/|lemon-squeezy/|v1/|sso/|mobile-review/|public/)|book(/|$))`)'
+      rule: 'Host(`inbox.${DOMAIN}`) && PathRegexp(`(?i)^/(api/(google/webhook|watch/all|cron/|resend/|ai/digest|digest-preview|automation-jobs/|follow-up-reminders|meeting-briefs|outlook/|slack/|teams/|telegram/|mcp/|apple/|stripe/|lemon-squeezy/|v1/|sso/|auth/sso/(register|providers|get-provider|update-provider|delete-provider|request-domain-verification|verify-domain|saml2/)|mobile-review/|public/)|book(/|$))`)'
       entryPoints:
         - websecure
       service: noop@internal
@@ -215,6 +225,7 @@ http:
       service: nametag
       middlewares:
         - chain-personal
+        - wake
       observability:
         accessLogs: false
       tls:
@@ -257,6 +268,7 @@ http:
       service: opennutrition
       middlewares:
         - chain-personal
+        - wake
       observability:
         accessLogs: false
       tls:
@@ -285,6 +297,7 @@ http:
       service: opennutrition
       middlewares:
         - chain-internal
+        - wake
       priority: 400
       tls:
         certResolver: letsencrypt
@@ -294,7 +307,7 @@ http:
               - '*.${DOMAIN}'
 
     # Refused to everyone: the admin's AI settings, which outrank AI_PROVIDER
-    # on the VM (loadAiConfig at 0.3.2), so one save there would send the
+    # on the VM (loadAiConfig at 0.3.3), so one save there would send the
     # couple's meal photos and words to an outside provider, and the
     # sign-in by one-time code for another device, which serves the native
     # apps, none of which passes forward auth. Next.js matches a path's case

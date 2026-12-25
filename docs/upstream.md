@@ -1,8 +1,8 @@
 # Upstream: what each image made here changes, and what would retire it
 
-Fourteen images are made here ([registry.md](registry.md)). The personal
-VM's household job is this tree's own. The other thirteen are upstream's
-image with a change over it:
+Sixteen images are made here ([registry.md](registry.md)). The personal
+VM's household job and its Up fetch are this tree's own. The other fourteen
+are upstream's image with a change over it:
 
 - **Nine serve a file from the household's own origin**, or ask the file's
   publisher for it. A page or job that asked a third party for the file told
@@ -17,6 +17,8 @@ image with a change over it:
 - **Aurral's** has no cloudflared, so no share link opens a tunnel to it
   from the internet past the gateway, and its Subsonic API stops answering
   an address after ten wrong passwords.
+- **Audiobookshelf's** has its web client rewritten for the root of its
+  host at build, so a start writes nothing and it runs on a read-only root.
 
 **How a release is checked.** Each Dockerfile asserts the exact shape it
 changes, such as a line, a URL or a count, and its build fails when
@@ -39,7 +41,8 @@ would let the patch go. None has been filed: filing one is the operator's
 | media/images/homarr | every icon address its code gives jsDelivr, moved to `/icons/` on Homarr's origin, and the boards' icons served from there. Valkey's server and client in Redis's place, started by `run.sh` on a dump of their own | a setting for the icons' base address | "Make the dashboard-icons base URL configurable, so a self-hosted Homarr can serve its icons." |
 | media/images/tdarr | Monaco, its plugin and flow editor, served from Tdarr's public folder rather than jsDelivr | Monaco in Tdarr's own build, or a setting for the loader's path | "Bundle Monaco with the web UI, or let @monaco-editor/loader's path be set." |
 | media/images/bazarr | its announcements asked of GitHub first, where it already falls back | the order reversed upstream, or a setting for the address | "Fetch the announcements from GitHub first, the copy jsDelivr mirrors." |
-| media/images/aurral | the cloudflared program removed, so Aurral marks its share tunnel unavailable rather than open a Cloudflare quick tunnel to its own port. Its Subsonic API's check of a password sent through a limit on failures | a setting that turns the tunnel off, or a build without cloudflared, and a limit on wrong passwords at `/rest` | "Add a setting that turns the share-link tunnel off, for installs behind their own reverse proxy." "Count wrong passwords and tokens at the Subsonic API in the sign-in limit." |
+| media/images/aurral | the cloudflared program removed, so Aurral marks its share tunnel unavailable rather than open a Cloudflare quick tunnel to its own port. Its Subsonic API's check of a password sent through a limit on failures | a setting that turns the tunnel off, or a build without cloudflared, and a limit on wrong passwords at `/rest` | "Add a setting that turns the share-link tunnel off, for installs behind their own reverse proxy." "Count wrong passwords, tokens and API keys at the Subsonic API in the sign-in limit." |
+| media/images/audiobookshelf | its web client's base path written in once at build, for the root of its host, by the client's own `scripts/rewriteBuildBasePath.mjs`, which upstream's image runs in place at every start, so it runs on a read-only root | the rewrite made in a directory a start may write, or the path taken at build | "Rewrite the client for ROUTER_BASE_PATH into a writable directory, or take it as a build argument, so the image runs on a read-only root." |
 | media/images/flaresolverr | Debian's current packages over upstream's, Chromium among them and no older than the Dockerfile's `CHROMIUM_FLOOR`. The two switches by which its browser takes any certificate removed | a release at each Debian Chromium update, and certificate checks on by default | "Rebuild on each Debian Chromium security update, and make --ignore-certificate-errors a setting, off by default." |
 | apps/images/bentopdf | every engine, worker and font its tools fetch from jsDelivr, githack and Google Fonts, served from the image | a self-hosted build with its assets local | "Offer a build of the self-hosted image whose engines and fonts ship inside it." |
 | apps/images/changedetection | html2canvas and piexifjs (its diff page's two scripts) served from its own static files, certificates checked on every fetch, no default watches on a fresh datastore and a stop that waits for no check longer than five seconds | the two scripts bundled, certificate checks on by default or as a setting, a setting for the default watches and a stop that leaves a fetch in flight behind | "Verify TLS certificates in the requests fetcher, or make it a setting. Let a fresh install start without the example watches. On SIGTERM, leave fetches in flight behind rather than joining them." |

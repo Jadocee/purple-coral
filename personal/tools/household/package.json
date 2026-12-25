@@ -1,7 +1,7 @@
 {
   "name": "personal-household",
   "private": true,
-  "description": "The household ledger's job: converges two Actual budgets on the shared model, mirrors each partner's shares into the other's IOU account, and says who owes whom.",
+  "description": "The household ledger's job: converges two Actual budgets on the shared model, mirrors each partner's shares into the other's IOU account, says who owes whom and keeps the rent book.",
   "type": "module",
   "engines": {
     "node": ">=22"

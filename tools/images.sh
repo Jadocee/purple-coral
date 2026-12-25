@@ -9,8 +9,8 @@
 #   tools/images.sh <dir> --list    name each one, with the reference its inputs give
 #   tools/images.sh <dir> --push    CI on main: build and publish each one not yet
 #                                   published
-#   tools/images.sh <dir> --build   CI on a pull request into main: build the
-#                                   ones --push would, and publish none
+#   tools/images.sh <dir> --build   CI on a release candidate: build the ones
+#                                   --push would, and publish none
 #
 # An image's reference is IMAGE_REGISTRY/<name>:<tag>-<inputs>, where <inputs>
 # is a hash of its Dockerfile's directory, file by file, its build arguments as
@@ -18,14 +18,14 @@
 # platform it runs on. The same inputs give the same reference wherever it is
 # worked out, so a host pulls only what CI built from the files the host has.
 # Anything else is built here. A reference is written once, by CI on main, and
-# never replaced. A pull request into main builds what it would publish, so a
-# release that breaks a patch fails there.
+# never replaced. A release candidate, a pull request from dev into main,
+# builds what it would publish, so a release that breaks a patch fails there.
 #
-# .env may set IMAGE_REGISTRY (ghcr.io/jadocee/estate unless it does, where CI
-# publishes, ghcr.io/ and the repository's name in lower case), and GHCR_USER
-# and GHCR_TOKEN, a token that reads packages and nothing else. With no token,
-# every image is built here. The token goes to podman login on stdin, never in
-# an argument.
+# .env may set IMAGE_REGISTRY (ghcr.io/jadocee/purple-coral unless it does,
+# where CI publishes, ghcr.io/ and the repository's name in lower case), and
+# GHCR_USER and GHCR_TOKEN, a token that reads packages and nothing else. With
+# no token, every image is built here. The token goes to podman login on stdin,
+# never in an argument.
 set -euo pipefail
 
 usage() { echo "usage: tools/images.sh <dir> [--list|--push|--build]" >&2; exit 2; }
@@ -47,20 +47,29 @@ if [[ "${mode}" == pull && $EUID -ne 0 ]]; then
   exit 1
 fi
 
-# The value .env gives a key, the last line's, as the stacks read it.
-env_value() { sed -n "s/^$1=//p" .env 2>/dev/null | tail -n1; }
+# The value .env gives a key, the last line's, as the stacks read it. None
+# without a .env, where every image is built.
+env_value() { [[ -f .env ]] || return 0; sed -n "s/^$1=//p" .env | tail -n1; }
 
 registry="${IMAGE_REGISTRY:-$(env_value IMAGE_REGISTRY)}"
-registry="${registry:-ghcr.io/jadocee/estate}"
+# A .env made before the repository was renamed names its old registry, where
+# CI has published nothing since, so every image would be built here.
+if [[ "${registry}" == ghcr.io/jadocee/estate ]]; then
+  echo "note: IMAGE_REGISTRY names the repository's old name, so ghcr.io/jadocee/purple-coral is read. Empty it in .env" >&2
+  registry=""
+fi
+registry="${registry:-ghcr.io/jadocee/purple-coral}"
 case "$(basename "${dir}")" in
   gateway|standby) platform=linux/arm64 ;;
   *) platform=linux/amd64 ;;
 esac
 
 # Every service the stacks would build: with --push or --build all of them,
-# every profile on. Otherwise those COMPOSE_PROFILES enables. One line each:
-# service, local image, reference, context, Dockerfile, then the build
-# arguments as KEY=VALUE.
+# every profile on. Otherwise those COMPOSE_PROFILES enables. One line for
+# each reference: the services that run it, such as personal/'s household job
+# and its bills' calendar, which share one image, then the local image, the
+# reference, the context, the Dockerfile and the build arguments as
+# KEY=VALUE. So a reference is built once in a run, however many run it.
 profiles=()
 [[ "${mode}" == --push || "${mode}" == --build ]] && profiles=(--profile '*')
 plan="$(python3 -I "${TOOLS}/quadlet.py" config "${dir}" "${profiles[@]}" --format json |
@@ -69,6 +78,7 @@ import hashlib, json, os, sys
 
 model = json.load(sys.stdin)
 registry, platform = os.environ["REGISTRY"], os.environ["PLATFORM"]
+rows = {}
 for name, svc in sorted((model.get("services") or {}).items()):
     build = svc.get("build")
     if not build or not svc.get("image"):
@@ -89,8 +99,10 @@ for name, svc in sorted((model.get("services") or {}).items()):
             h.update(("file %s %s\n" % (os.path.relpath(path, context), hashlib.sha256(fh.read()).hexdigest())).encode())
     local = svc["image"]
     repo, _, tag = local.rpartition(":")
-    print("\t".join([name, local, "%s/%s:%s-%s" % (registry, repo, tag, h.hexdigest()[:12]), context, dockerfile]
-                    + ["%s=%s" % (k, args[k]) for k in sorted(args)]))
+    ref = "%s/%s:%s-%s" % (registry, repo, tag, h.hexdigest()[:12])
+    rows.setdefault(ref, [[], local, ref, context, dockerfile] + ["%s=%s" % (k, args[k]) for k in sorted(args)])[0].append(name)
+for names, *rest in rows.values():
+    print("\t".join([" and ".join(names)] + rest))
 PY
 )")"
 

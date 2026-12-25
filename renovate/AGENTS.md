@@ -29,8 +29,9 @@ memory measured on one, and a scan on the VM (section 7, items 1 to 3).
 [README.md](README.md) draws the VM and lists its timers.
 
 - `setup.sh` is the install order: packages, preflight, validate, host,
-  firewall, pull, schedule, smoke. `make reload` repeats all but the last,
-  after a changed `.env` or checkout. The pull step removes every image the
+  firewall, pull, schedule. `make reload` repeats all but preflight, after
+  a changed `.env` or checkout. Neither runs the smoke test, which its
+  timer and `make smoke` do. The pull step removes every image the
   pins no longer name.
 - `renovate-run.timer` starts `scripts/run.sh`: one run of `compose.yaml`'s
   Renovate, rootless as the account `renovate`, its container removed when

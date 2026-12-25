@@ -1,0 +1,20 @@
+# The PlayStation 5's system software updates, which ADGUARD_BLOCK's
+# ps5_updates refuses the whole household while it names that topic: each
+# name here and every name under it, by rules make reload writes into
+# AdGuard's Custom filtering rules. The work network is not touched
+# (docs/decisions.md, Food delivery and PlayStation 5 updates are topics of
+# names).
+#
+# One name a line, lower case, with no wildcard: each covers the names under
+# it, so a name under another adds nothing. A name goes here, then make
+# reload, which rewrites the rules.
+#
+# The console asks a region's host under ps5.update.playstation.net, such as
+# fus01, dus01 or hus01, for the latest version and its files, and Sony's
+# download of an update to a USB drive comes from pc under it. Every region
+# tried on 2026-12-14 resolved, so the name above them all is refused rather
+# than each, which a list of regions would miss. Game patches come from the
+# game download network, which stays open. PSN's online features wait for the
+# latest system software once Sony releases it, and a game disc may carry an
+# update, which no DNS rule stops.
+ps5.update.playstation.net

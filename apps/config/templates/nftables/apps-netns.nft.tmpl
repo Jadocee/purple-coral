@@ -50,7 +50,7 @@ table inet apps_netns {
     # Direct egress is the web and never the LAN. SearXNG's image proxy
     # fetches whatever image URL a search result names, following redirects,
     # and checks none of them for a private address. changedetection.io
-    # fetches whatever page a member asks it to watch. 0.71.2 checks the
+    # fetches whatever page a member asks it to watch. 0.71.5 checks the
     # address the watch names, each redirect and the answer each connection's
     # own lookup gives (content_fetchers/requests.py and
     # restricted_address_guard.py), but its next release may check less. This

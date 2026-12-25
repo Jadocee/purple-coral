@@ -1,21 +1,28 @@
 # The estate's registry
 
-Fourteen images are made here, each from a Dockerfile in its directory
+Sixteen images are made here, each from a Dockerfile in its directory
 ([facts.md](facts.md)):
 
 - the Pi: Uptime Kuma's and Traefik's
-- the media VM: Homarr's, Tdarr's, Bazarr's, FlareSolverr's and Aurral's
+- the media VM: Homarr's, Tdarr's, Bazarr's, FlareSolverr's, Aurral's and
+  Audiobookshelf's
 - the apps VM: BentoPDF's, SearXNG's, changedetection.io's and IT-Tools'
-- the personal VM: Wallos's, Inbox Zero's and the household job's
+- the personal VM: Wallos's, Inbox Zero's, the household job's and its Up
+  fetch's
 
 CI builds each once, into this repository's packages on GHCR, private as the
 repository is. A host pulls the image built from exactly its own files, and
-builds any other itself ([decisions.md](decisions.md), "A private
-registry").
+builds any other itself.
+
+Why each image is made, and what would retire it, is in
+[upstream.md](upstream.md). Why CI publishes them rather than each host
+building them, and why the registry is private, is in
+[decisions.md](decisions.md): "The images made here are published, not built on
+each host" and "A private registry".
 
 ## How a host knows it has the right one
 
-An image's reference is `ghcr.io/jadocee/estate/<name>:<tag>-<inputs>`:
+An image's reference is `ghcr.io/jadocee/purple-coral/<name>:<tag>-<inputs>`:
 
 - `<tag>` is the local tag, the upstream release.
 - `<inputs>` is the first twelve hex digits of a SHA-256 over the
@@ -53,6 +60,11 @@ not checked out, they build as before.
   `tools/images.sh` hands it to `podman login` on standard input. Podman keeps
   it in an auth file under `/run`, which a reboot empties, so each run logs in
   again. With no token set, the host builds every image itself.
+- **The registry's name** follows the repository's, since CI publishes to
+  `ghcr.io/` and the repository's name in lower case. Each `.env.example`
+  leaves `IMAGE_REGISTRY` empty, which `tools/images.sh` reads as that name.
+  A `.env` that still gives `ghcr.io/jadocee/estate`, the name before the
+  repository was renamed, is read as the new one, with a note to empty it.
 
 ## What it does not do
 

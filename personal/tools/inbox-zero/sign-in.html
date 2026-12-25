@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Signing in to Inbox Zero</title>
+  <style>
+    :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+    body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: Canvas; color: CanvasText; }
+    main { max-width: 28rem; padding: 1.5rem; text-align: center; line-height: 1.5; }
+    a { color: LinkText; }
+  </style>
+  <script type="module" src="/estate/sign-in.js"></script>
+</head>
+<body>
+  <main>
+    <p id="status" role="status">Signing in through the household's account.</p>
+    <p id="fallback" hidden><a href="/login?error=sso">Sign in with Google instead</a></p>
+    <noscript><p><a href="/login?error=sso">Sign in with Google</a></p></noscript>
+  </main>
+</body>
+</html>

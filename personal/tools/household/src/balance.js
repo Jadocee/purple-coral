@@ -5,7 +5,8 @@
 import * as log from './log.js';
 import { iouName } from './config.js';
 import { compare, readIou } from './ledger.js';
-import { GRACE_DAYS, MATCH_DAYS, openIou, recentFrom, today } from './mirror.js';
+import { today } from './config.js';
+import { GRACE_DAYS, MATCH_DAYS, openIou, recentFrom } from './mirror.js';
 
 const money = (cents) => (Math.abs(cents) / 100).toFixed(2);
 

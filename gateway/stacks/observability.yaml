@@ -1,6 +1,6 @@
 services:
   dozzle:
-    image: docker.io/amir20/dozzle:v11.6.2@sha256:eb26b30adc2284e7b1a0ba2aeda78b1665c5271942c4b00c9d68e5a313ea4ac9
+    image: docker.io/amir20/dozzle:v11.6.6@sha256:c3760318c983f5766db1999e100b26bbc7772e9625afeb9ea2ee1b85b45b89a9
     container_name: gw-dozzle
     restart: unless-stopped
     depends_on:
@@ -109,7 +109,7 @@ services:
       # routes and, from v11.6.0, at a fresh install's first start, to record
       # the setup window. A /data holding this file is never a fresh install,
       # so nothing Dozzle does fails for it (internal/web/setup.go and
-      # setup_agents.go at v11.6.2).
+      # setup_agents.go at v11.6.6).
       - ../config/static/dozzle/dozzle.yml:/data/dozzle.yml:ro
       - dozzle-socket:/run/dozzle:ro
       - type: bind
@@ -133,7 +133,7 @@ services:
       traefik.http.services.dozzle.loadbalancer.server.port: "8080"
 
   vector:
-    image: docker.io/timberio/vector:0.63.0-alpine@sha256:de96ff111a4a060b655d75d0d2a3ced2e6d8c83399803b726e4800fc2a1dd343
+    image: docker.io/timberio/vector:0.64.0-alpine@sha256:27d3b143120b514d456d5bb0efbce544971321cbefe158c57995506fe45608c7
     container_name: gw-vector
     restart: unless-stopped
     command: ["--config-dir", "/etc/vector"]
@@ -168,8 +168,11 @@ services:
     security_opt:
       - no-new-privileges:true
     pids_limit: 2048
+    # Root in its image, owning every file it reads or writes: with no
+    # capability it read the access log and archived it as with the
+    # runtime's set (docs/records.md, under capabilities).
     cap_drop:
-      - NET_RAW
+      - ALL
 
   uptime-kuma:
     # Upstream's image with the flag font its page adds served by Kuma
@@ -211,6 +214,7 @@ services:
       - "homepage:172.28.0.14"
       - "security-txt:172.28.0.15"
       - "squid:172.28.0.16"
+      - "ntfy:172.28.0.19"
       - "dozzle:172.28.6.10"
     # Upstream's own check, with upstream's timeout, retries and start period,
     # and the interval every check here has. Its image declares it, and a
@@ -243,21 +247,90 @@ services:
       traefik.http.routers.status.tls.domains[0].sans: "*.${DOMAIN}"
       traefik.http.services.status.loadbalancer.server.port: "3001"
 
+  # Where every alert goes once ALERT_URL is the Pi's own, as make ntfy sets
+  # it: each host's alert.sh, Uptime Kuma, the Proxmox host's notifications
+  # and the personal VM's household notices, whose amounts then never leave
+  # the house (docs/01-install.md, Being told when something fails). Its
+  # router admits the LAN and WireGuard alone, as chain-internal does, and
+  # ntfy signs everyone in itself: the phones' apps cannot pass Authentik.
+  # Every topic is closed but to its two accounts, estate, which publishes,
+  # and reader, which reads (config/templates/ntfy/server.yml.tmpl).
+  # config/static/ntfy/start.sh hashes their passwords at each start. As
+  # 2586, an account nothing else here uses, on a read-only root with no
+  # capability.
+  ntfy:
+    image: docker.io/binwiederhier/ntfy:v2.39.0@sha256:0d9454429e6ae94723076da75068319e9ad6a9a0d1a4cf73004ba9f21a48e16d
+    container_name: gw-ntfy
+    restart: unless-stopped
+    depends_on:
+      config-render:
+        condition: service_completed_successfully
+    user: "2586:2586"
+    entrypoint: ["sh", "/start.sh"]
+    environment:
+      TZ: ${TZ}
+    volumes:
+      - type: bind
+        source: ../config/static/ntfy/start.sh
+        target: /start.sh
+        read_only: true
+      - ../config/rendered/ntfy:/etc/ntfy:ro
+      # Its cache of the last 72 hours' messages and its accounts' database,
+      # made 2586's by host-prep.sh.
+      - ntfy:/var/lib/ntfy
+      # Its two passwords, as files secret-files.sh writes from .env.
+      - type: bind
+        source: /etc/selfhost-gateway/secrets/ntfy
+        target: /run/secrets
+        read_only: true
+        bind:
+          create_host_path: false
+    # Fixed on gw_edge, where Uptime Kuma posts its notifications and checks
+    # it, and where the heartbeat asks it from the host: through Traefik,
+    # neither would come from the LAN that lan-only admits.
+    networks:
+      edge:
+        ipv4_address: 172.28.0.19
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/v1/health"]
+      interval: 120s
+      start_interval: 5s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 2048
+    cap_drop:
+      - ALL
+    read_only: true
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: gw_edge
+      traefik.http.routers.ntfy.rule: Host(`ntfy.${DOMAIN}`)
+      traefik.http.routers.ntfy.entrypoints: websecure
+      traefik.http.routers.ntfy.middlewares: chain-internal@file
+      traefik.http.routers.ntfy.tls.certresolver: letsencrypt
+      traefik.http.routers.ntfy.tls.domains[0].main: ${DOMAIN}
+      traefik.http.routers.ntfy.tls.domains[0].sans: "*.${DOMAIN}"
+      traefik.http.services.ntfy.loadbalancer.server.port: "8080"
+
   # The admin dashboard at admin.${DOMAIN}: a tile and a link for each admin
   # tool, with a live status for each it can reach, Dozzle not among them,
-  # Uptime Kuma's tally from its status page, a Security
-  # group summarising CrowdSec, an Updates group naming the pins with a
-  # release three days old, every container's state, and the Pi's own CPU,
+  # Uptime Kuma's tally from its status page, a Security group summarising
+  # CrowdSec, a Hardware group with the Pi's temperature over the last day
+  # and its firmware's throttling, an Updates group naming the pins with a
+  # release three days old, every container's state and the Pi's own CPU,
   # memory, disk, temperature and uptime. It reads config/rendered/homepage,
   # which config-render writes from config/templates/homepage, read-only, as
   # nobody, with no capabilities and no port of its own. It holds no
-  # credential and is on no socket network:
-  # every other widget for a tool here wants that tool's admin password or a
-  # token, and docker-socket-proxy would make it a fourth reader of every
-  # container's environment. Podman's API reaches it through
-  # dashboard-socket-proxy below instead (AGENTS.md §5).
+  # credential and is on no socket network: every other widget for a tool
+  # here wants that tool's admin password or a token, and docker-socket-proxy
+  # would make it a fourth reader of every container's environment. Podman's
+  # API reaches it through dashboard-socket-proxy below instead (AGENTS.md
+  # §5).
   homepage:
-    image: docker.io/gethomepage/homepage:v2.10.0@sha256:4bc3722255a9265326a963ec0897fd4281a3431f7506e0b4f72dd51187f2242f
+    image: docker.io/gethomepage/homepage:v2.11.0@sha256:4a82cc6e2cd63d709039a9ea8827274751a1bb04575ef354b8f7295c1d5403b3
     container_name: gw-homepage
     restart: unless-stopped
     depends_on:
@@ -297,6 +370,10 @@ services:
       # file, since each summary replaces the last by a rename, which a mount
       # of the file alone would never see.
       - dashboard-security:/app/public/security:ro
+      # The Hardware group's summary of the Pi's temperature and throttling,
+      # which gateway-hardware-summary.timer writes and Homepage serves at
+      # /hardware/hardware.json, as the Security group's above.
+      - dashboard-hardware:/app/public/hardware:ro
       # The Updates group's summary of the pins with a release at least three
       # days old, which gateway-updates-summary.timer writes and Homepage
       # serves at /updates/updates.json, as the Security group's above.
@@ -314,6 +391,7 @@ services:
       - "adguardhome:172.28.0.12"
       - "uptime-kuma:172.28.0.13"
       - "homepage:172.28.0.14"
+      - "ntfy:172.28.0.19"
     # From v2.6.0 the page is rendered per request from the configuration a
     # start reads into memory, so a start's first view is the configured one
     # and the health check no longer rebuilds it, as it did up to v2.5.0
@@ -427,12 +505,18 @@ volumes:
   uptime-kuma:
     external: true
     name: gw_uptime_kuma
+  ntfy:
+    external: true
+    name: gw_ntfy
   dashboard-socket:
     external: true
     name: gw_dashboard_socket
   dashboard-security:
     external: true
     name: gw_dashboard_security
+  dashboard-hardware:
+    external: true
+    name: gw_dashboard_hardware
   dashboard-updates:
     external: true
     name: gw_dashboard_updates

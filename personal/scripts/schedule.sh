@@ -10,16 +10,18 @@
 #   personal-drill.timer         weekly            scripts/restore.sh --drill
 #   personal-smoke.timer         daily             scripts/smoke.sh
 #   personal-household.timer     every 15 minutes  scripts/household.sh mirror
+#   personal-rent.timer          daily             scripts/rent.sh
+#   personal-bills.timer         daily             scripts/bills.sh
 #   personal-wealth.timer        every 5 minutes   scripts/wealth.sh
 #   personal-circle.timer        daily             scripts/circle.sh --run
 #
 # The push is installed only with BACKUP_OFFBOX_REMOTE and BACKUP_AGE_RECIPIENT
-# both set, the household mirror only with HOUSEHOLD_MIRROR=true, and
-# Nametag's calls only with the profile circle on. With its setting off, each
-# is removed, so no timer fails nightly for a reason that is
-# nowhere in .env. With ALERT_URL set, each service names
-# personal-alert@%n.service in OnFailure=; with it unset, the handler is
-# removed and no unit refers to it.
+# both set, the household mirror only with HOUSEHOLD_MIRROR=true, the rent
+# book only with HOUSEHOLD_RENT=true, the bills only with HOUSEHOLD_BILLS=true
+# and Nametag's calls only with the profile circle on. With its setting off, each is removed, so no timer fails
+# nightly for a reason that is nowhere in .env. With ALERT_URL set, each
+# service names personal-alert@%n.service in OnFailure=; with it unset, the
+# handler is removed and no unit refers to it.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -39,6 +41,9 @@ systemd-analyze calendar "daily ${TZ:?TZ must be set in .env}" >/dev/null 2>&1 |
 # redirection, it would take the caller's umask, or keep an earlier file's mode.
 units=/etc/systemd/system
 tools="$(cd "${ROOT}/.." && pwd)/tools"
+# The sandbox of each unit here that runs no container
+# (../tools/unit-sandbox.conf), its directives alone.
+SANDBOX="$(sed '/^#/d;/^$/d' "${tools}/unit-sandbox.conf")"
 on_failure=""
 if [[ -n "${ALERT_URL:-}" ]]; then
   on_failure="OnFailure=personal-alert@%n.service"
@@ -50,6 +55,7 @@ Description=Report the failure of %i
 Type=oneshot
 TimeoutStartSec=2min
 ExecStart=${ROOT}/scripts/alert.sh %i
+${SANDBOX}
 UNIT
 else
   rm -f "${units}/personal-alert@.service"
@@ -109,7 +115,7 @@ retire() {
 # Wants=, not Requires=: a required unit that fails to start cancels this one
 # (systemd.unit(5)), and backup.sh needs Podman only for the database dumps.
 # Ahead of the apps VM's 02:40 and the media VM's 03:15 on the same
-# Proxmox host, whose one disk two backups at once would read twice over:
+# Proxmox host, whose SSD two backups at once would read twice over:
 # with its twenty minutes' delay, this one starts by 02:20. 03:00 is the
 # night the clocks go forward, when TZ keeps daylight saving: 02:00 does not
 # come then and systemd skips it, and any other night --nightly finds
@@ -155,13 +161,18 @@ fi
 # to 03:50), which shares the house's uplink, and the media VM's backup
 # (03:15 to 03:35), which reads the same Proxmox disk, have each started. It
 # waits for this VM's backup if that is still running, and takes the newest
-# archive the backup has finished.
+# archive the backup has finished. A failed copy is tried again 10 minutes
+# on, four tries at most, and alerts after the last alone: the router's
+# Sunday reboot or the Pi's can cut one short (the estate's docs/
+# decisions.md, Off-box copies tried again).
 if [[ -n "${BACKUP_OFFBOX_REMOTE:-}" && -n "${BACKUP_AGE_RECIPIENT:-}" ]]; then
   install -T -m 0644 /dev/stdin "${units}/personal-backup-push.service" <<UNIT
 [Unit]
 Description=Copy the newest personal backup off the VM, encrypted
 Wants=network-online.target
 After=network-online.target personal-backup.service
+StartLimitIntervalSec=3h
+StartLimitBurst=4
 ${on_failure}
 
 [Service]
@@ -169,7 +180,11 @@ Type=oneshot
 TimeoutStartSec=2h
 WorkingDirectory=${ROOT}
 ExecStart=${ROOT}/scripts/backup-push.sh
+Restart=on-failure
+RestartSec=10min
+RestartMode=direct
 ExecStartPost=-/bin/rm -f /var/lib/personal-alert/%n.failures /var/lib/personal-alert/%n.sent
+${SANDBOX}
 UNIT
   timer personal-backup-push "Nightly off-VM copy of the personal backup" \
     "OnCalendar=*-*-* 03:50 ${TZ}" "RandomizedDelaySec=20min" "Persistent=true"
@@ -193,6 +208,7 @@ Type=oneshot
 TimeoutStartSec=1h
 WorkingDirectory=${ROOT}
 ExecStart=${tools}/offbox-verify.sh ${ROOT}
+${SANDBOX}
 UNIT
     timer personal-offbox-verify "Twice-monthly read-back of the personal backup's off-box copy" \
       "OnCalendar=*-*-01,15 11:00 ${TZ}" "RandomizedDelaySec=20min" "Persistent=true"
@@ -234,6 +250,33 @@ if [[ "${HOUSEHOLD_MIRROR:-false}" == true ]]; then
   timers+=(personal-household)
 else
   retire personal-household
+fi
+
+# The rent book each morning (scripts/rent.sh): the job keeps the schedule
+# and the page in Actual, then today's notices go to ALERT_URL, each once. By
+# half past eight in TZ, so a payment due today is known in time to make it.
+# Daily, so alert.sh reports every failure.
+if [[ "${HOUSEHOLD_RENT:-false}" == true ]]; then
+  service personal-rent 15min "${ROOT}/scripts/rent.sh" "Keep the rent book in Actual and send its notices"
+  timer personal-rent "Each morning, the rent book and its notices" \
+    "OnCalendar=*-*-* 08:15 ${TZ}" "RandomizedDelaySec=15min" "Persistent=true"
+  timers+=(personal-rent)
+else
+  retire personal-rent
+fi
+
+# The bills each morning (scripts/bills.sh): the job reads every bill
+# scheduled in Actual and writes the calendar, then today's notices go to
+# ALERT_URL, each once. By eight in TZ, ahead of the rent book's run, which
+# waits on the same lock, and in time to move money before a debit is taken.
+# Daily, so alert.sh reports every failure.
+if [[ "${HOUSEHOLD_BILLS:-false}" == true ]]; then
+  service personal-bills 15min "${ROOT}/scripts/bills.sh" "Read the bills scheduled in Actual and send their notices"
+  timer personal-bills "Each morning, the bills, their calendar and their notices" \
+    "OnCalendar=*-*-* 07:45 ${TZ}" "RandomizedDelaySec=15min" "Persistent=true"
+  timers+=(personal-bills)
+else
+  retire personal-bills
 fi
 
 # Ghostfolio's settings and each new account's currency (scripts/wealth.sh),

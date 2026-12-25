@@ -23,7 +23,7 @@
 # PerSourcePenalties holds a refused one against the address it came from.
 set -uo pipefail
 
-IMAGE="docker.io/library/debian:trixie@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2"
+IMAGE="docker.io/library/debian:trixie@sha256:db311a288aef4e4e0a3c2c1de9a948150774c7a16ac449fc117c899faff8902c"
 
 if [[ "${1:-}" != --inside ]]; then
   ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -56,7 +56,7 @@ has() { grep -qF -- "$2" <<<"$1"; }
 # The function above is this test's. Expect, the program that answers the
 # prompts, is called as command expect.
 # A line of its own, as a command's output has it.
-said() { tr -d '\r' <<<"$1" | grep -qxF -- "$2"; }
+said() { grep -qxF -- "$2" < <(tr -d '\r' <<<"$1"); }
 lacks() { ! grep -qF -- "$2" <<<"$1"; }
 matches() { grep -qE -- "$2" <<<"$1"; }
 up() { local p; p="$(cat /run/sshd.pid 2>/dev/null)"; [[ -n "${p}" ]] && kill -0 "${p}" 2>/dev/null; }

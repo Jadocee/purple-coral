@@ -36,6 +36,7 @@ source "${ROOT}/scripts/lib.sh"
 
 require_root
 load_env "${ROOT}/.env"
+require_backup_dest
 # The timer runs this without validate.sh, and to the prune at the end 0 or
 # an empty value would mean keeping no archive, tonight's included.
 [[ "${BACKUP_KEEP:-}" =~ ^[1-9][0-9]*$ ]] ||
@@ -216,9 +217,10 @@ done
 # it: GNU tar 1.35 exits 1 for those alone (src/create.c), archiving the rest,
 # and a file that shrank as what it had read, padded with zeros to the size it
 # began with. That is the copy this backup means to take. 2 is a failure.
-# PrivateBin writes each paste once, and changedetection.io replaces its
-# JSON by renaming a whole new file over it (save_json_atomic,
-# store/file_saving_datastore.py at 0.71.2), so neither is read half-written.
+# PrivateBin writes each paste once, and changedetection.io replaces each of
+# its JSON files by renaming a whole new file over it (save_json_atomic,
+# store/file_saving_datastore.py, and login_sessions.py at 0.71.5), so
+# neither is read half-written.
 tar_rc=0
 tar -C "${CONFIG_ROOT}" "${tar_excludes[@]}" \
     --no-wildcards --exclude-from="${stage}/live.list" \

@@ -4,8 +4,10 @@
 # BACKUP_AGE_RECIPIENT are set, the weekly restore drill, the daily smoke test,
 # the admin dashboard's summaries of CrowdSec and of the pins with an update,
 # the standby sync once failover is on and both AdGuard accounts are in .env,
-# the off-box heartbeat when HEARTBEAT_URL is set, and the WireGuard geoblock's
-# weekly list when GEO_ALLOW is.
+# the off-box heartbeat when HEARTBEAT_URL is set, the Proxmox host's wake on
+# request when PROXMOX_HOST and PROXMOX_MAC are, the WireGuard geoblock's
+# weekly list when GEO_ALLOW is, and the Pi's weekly reboot when WEEKLY_REBOOT
+# is.
 #
 # All of it runs outside the stack because it has to. Rotating Traefik's access
 # log needs a USR1 signal to the container, which the socket proxy refuses by
@@ -22,6 +24,9 @@ umask 022
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 # shellcheck source=scripts/lib.sh
 source "${ROOT}/scripts/lib.sh"
+# The sandbox of each unit here that runs no container
+# (../tools/unit-sandbox.conf), its directives alone.
+SANDBOX="$(sed '/^#/d;/^$/d' "$(cd "${ROOT}/.." && pwd)/tools/unit-sandbox.conf")"
 
 require_root
 load_env "${ROOT}/.env"
@@ -31,6 +36,11 @@ load_env "${ROOT}/.env"
 # a timer whose zone it cannot read, so one is refused here, before any unit.
 systemd-analyze calendar "daily ${TZ:?TZ must be set in .env}" >/dev/null 2>&1 ||
   { echo "TZ=${TZ} in .env is not a zone systemd reads, and every timer names it: pick one from timedatectl list-timezones" >&2; exit 1; }
+# The weekly reboot's day and time, .env.example's while .env has no line for
+# it (scripts/lib.sh, env_default), refused before any unit as TZ is.
+env_default "${ROOT}" WEEKLY_REBOOT
+[[ -z "${WEEKLY_REBOOT}" || "${WEEKLY_REBOOT}" =~ ^(Mon|Tue|Wed|Thu|Fri|Sat|Sun)\ ([01][0-9]|2[0-3]):[0-5][0-9]$ ]] ||
+  { echo "WEEKLY_REBOOT=${WEEKLY_REBOOT} in .env is not a day and a time, as Sun 04:45, nor empty for none" >&2; exit 1; }
 
 : "${LOG_RETENTION_DAYS:=14}"
 : "${BACKUP_DEST:=/srv/backup/gateway}"
@@ -71,7 +81,7 @@ CLEARCOUNT="ExecStartPost=-/bin/rm -f /var/lib/gateway-alert/%n.failures /var/li
 KUMAPUSH="ExecStartPost=-${ROOT}/scripts/uptime-kuma.sh --push %N"
 
 # Rotation, not truncation: Traefik reopens its access log on USR1
-# (listenSignals and the access log's Rotate at v3.8.2), and copytruncate
+# (listenSignals and the access log's Rotate at v3.8.3), and copytruncate
 # loses whatever it writes between the copy and the truncation. Vector drains
 # the renamed file to its end. CrowdSec moves to the new file at the rename and
 # never reads what Traefik writes there before the USR1, so the postrotate
@@ -122,6 +132,7 @@ ExecStart=${ROOT}/scripts/log-prune.sh ${ARCHIVE} ${LOG_RETENTION_DAYS}
 # timer shows as running, and no OnFailure= can fire. Deliberately no alert on
 # this one: a failed prune costs disk, slowly, and is visible in the archive.
 TimeoutStartSec=10min
+${SANDBOX}
 PRUNE
 
 cat >/etc/systemd/system/gateway-log-prune.timer <<TIMER
@@ -177,6 +188,42 @@ CSSUMMARYTIMER
 systemctl daemon-reload
 systemctl enable --now gateway-crowdsec-summary.timer
 systemctl start --no-block gateway-crowdsec-summary.service
+
+# The admin dashboard's Hardware group: the Pi's temperature over the last day
+# and its firmware's account of throttling, as the file Homepage serves from
+# gw_dashboard_hardware (scripts/hardware-summary.sh). Every two minutes, each
+# run a sample of the day's, ten seconds into each odd minute, clear of the jobs
+# that start on the minute and of the Security group's on the even ones. As
+# for that group's, no OnFailure= and no push monitor: it is a view, and heat
+# and throttling are gateway-health.timer's to raise. It needs no container,
+# so it waits for none. One run now.
+cat >/etc/systemd/system/gateway-hardware-summary.service <<HWSUMMARY
+[Unit]
+Description=Summarise the Pi's temperature and throttling for the admin dashboard's Hardware group
+
+[Service]
+Type=oneshot
+ExecStart=${ROOT}/scripts/hardware-summary.sh
+Nice=10
+TimeoutStartSec=1min
+HWSUMMARY
+
+cat >/etc/systemd/system/gateway-hardware-summary.timer <<HWSUMMARYTIMER
+[Unit]
+Description=Two-minute summary of the Pi's temperature and throttling for the admin dashboard
+
+[Timer]
+OnCalendar=*:1/2:10 ${TZ}
+AccuracySec=1s
+Persistent=false
+
+[Install]
+WantedBy=timers.target
+HWSUMMARYTIMER
+
+systemctl daemon-reload
+systemctl enable --now gateway-hardware-summary.timer
+systemctl start --no-block gateway-hardware-summary.service
 
 # CrowdSec's own upkeep (scripts/crowdsec-setup.sh --hub): the hub's index and
 # every item installed moved to the hub's newest, and a reload when one moved,
@@ -414,24 +461,69 @@ HEALTHTIMER
 systemctl daemon-reload
 systemctl enable --now gateway-health.timer
 
+# Recursion every five minutes, by a name no cache holds (scripts/recursion.sh):
+# Unbound serves what it has cached for an hour after recursion stops, so
+# every other check of a public name stays green while each name not yet
+# asked fails. Its success alone tells Uptime Kuma, whose push monitor is in
+# the gateway group, held through both weekly reboots' windows, and pages
+# once three runs have gone silent. It has no OnFailure=: a WAN outage fails
+# it by design, and the monitor's hold is the one to wait out.
+cat >/etc/systemd/system/gateway-recursion.service <<RECURSION
+[Unit]
+Description=Ask Unbound a name no cache holds, to prove it recurses now
+
+[Service]
+Type=oneshot
+WorkingDirectory=${ROOT}
+ExecStart=${ROOT}/scripts/recursion.sh
+${KUMAPUSH}
+TimeoutStartSec=1min
+RECURSION
+
+cat >/etc/systemd/system/gateway-recursion.timer <<'RECURSIONTIMER'
+[Unit]
+Description=Every five minutes, Unbound's recursion of a name no cache holds
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=5min
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target
+RECURSIONTIMER
+
+systemctl daemon-reload
+systemctl enable --now gateway-recursion.timer
+
 # The off-box copy, guarded on both variables it needs. AGENTS.md §5: the local backup
 # survives a bad upgrade but not the SD card, and the drill verifies what is
 # there rather than where it is. Its own unit rather than a step inside
 # backup.sh: see the header of backup-push.sh for why that distinction is not
 # cosmetic. 03:45 leaves the 03:00 backup (plus its 15m jitter) time to finish,
-# and After= holds the order if a catch-up run ever queues both at once.
+# and After= holds the order if a catch-up run ever queues both at once. A
+# failed copy is tried again 10 minutes on, four tries at most, since one
+# that starts by 04:05 can meet the router's Sunday reboot (the estate's
+# docs/decisions.md, Off-box copies tried again). RestartMode=direct keeps
+# the alert for the last try alone, and a retry holds the weekly reboot as a
+# running copy does.
 if [[ -n "${BACKUP_OFFBOX_REMOTE:-}" && -n "${BACKUP_AGE_RECIPIENT:-}" ]]; then
   cat >/etc/systemd/system/gateway-backup-push.service <<PUSH
 [Unit]
 Description=Copy the newest gateway backup off the device, encrypted
 Wants=network-online.target
 After=network-online.target gateway-backup.service
+StartLimitIntervalSec=3h
+StartLimitBurst=4
 ${ONFAILURE}
 
 [Service]
 Type=oneshot
 WorkingDirectory=${ROOT}
 ExecStart=${ROOT}/scripts/backup-push.sh
+Restart=on-failure
+RestartSec=10min
+RestartMode=direct
 ${CLEARCOUNT}
 ${KUMAPUSH}
 # Generous, because this one is bounded by an upstream home connection rather
@@ -499,8 +591,8 @@ VERIFYTIMER
   offbox_to="${BACKUP_OFFBOX_REMOTE}"
   [[ "${offbox_to}" == *:* && -n "${offbox_to%%:*}" && "${offbox_to%%:*}" != *[,=]* ]] ||
     offbox_to="a connection string, not shown, which backup-push.sh refuses"
-  OFFBOX="gateway-backup-push.timer            nightly at 03:45 to ${offbox_to}
-  gateway-offbox-verify.timer          the 1st and 15th at 10:20, the newest copy read back"
+  OFFBOX="gateway-backup-push.timer             nightly at 03:45 to ${offbox_to}
+  gateway-offbox-verify.timer           the 1st and 15th at 10:20, the newest copy read back"
 else
   # Removed rather than left behind: a timer still firing at a remote the
   # operator has since removed from .env fails every night for a reason that is
@@ -509,9 +601,9 @@ else
   rm -f /etc/systemd/system/gateway-backup-push.{service,timer} /etc/systemd/system/gateway-offbox-verify.{service,timer}
   systemctl daemon-reload
   if [[ -n "${BACKUP_OFFBOX_REMOTE:-}" ]]; then
-    OFFBOX="off-box copy NOT installed         BACKUP_OFFBOX_REMOTE is set but BACKUP_AGE_RECIPIENT is not"
+    OFFBOX="off-box copy NOT installed            BACKUP_OFFBOX_REMOTE is set but BACKUP_AGE_RECIPIENT is not"
   else
-    OFFBOX="off-box copy not configured        set BACKUP_OFFBOX_REMOTE and BACKUP_AGE_RECIPIENT (docs/01-install.md)"
+    OFFBOX="off-box copy not configured           set BACKUP_OFFBOX_REMOTE and BACKUP_AGE_RECIPIENT (docs/01-install.md)"
   fi
 fi
 
@@ -628,6 +720,54 @@ else
   HEARTBEAT="heartbeat not configured              set HEARTBEAT_URL: a Pi that is off, or offline, tells nobody (docs/01-install.md)"
 fi
 
+# Wake on request, guarded on PROXMOX_HOST and PROXMOX_MAC (docs/08-proxmox.md
+# §14). gw-waker's page writes the time to its request file when a guest's
+# route fails, at most once in 10 seconds, and this path unit starts
+# scripts/wake.sh, which sends the host its magic packet only while the host
+# does not answer. A page asked for again while the service runs is one start,
+# not two. The service has no limit on its starts: once the unit a path starts
+# reaches its limit, systemd stops the path until the next boot or make reload
+# (path.c at v257). No alert and no push monitor: a host that does not wake
+# tells whoever asked, and Uptime Kuma watches the waker.
+if [[ -n "${PROXMOX_HOST:-}" && -n "${PROXMOX_MAC:-}" ]]; then
+  cat >/etc/systemd/system/gateway-wake.service <<WAKE
+[Unit]
+Description=Wake the Proxmox host for a page that asked one of its guests
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+WorkingDirectory=${ROOT}
+ExecStart=${ROOT}/scripts/wake.sh
+TimeoutStartSec=30s
+${SANDBOX}
+WAKE
+
+  cat >/etc/systemd/system/gateway-wake.path <<WAKEPATH
+[Unit]
+Description=Watch gw-waker's request to wake the Proxmox host
+
+[Path]
+PathModified=/var/lib/gateway-wake/request
+
+[Install]
+WantedBy=paths.target
+WAKEPATH
+
+  chmod 0644 /etc/systemd/system/gateway-wake.path
+  systemctl daemon-reload
+  systemctl enable --now gateway-wake.path
+  WAKE="gateway-wake.path                     the Proxmox host's magic packet when a page asks a guest it holds"
+else
+  systemctl disable --now gateway-wake.path >/dev/null 2>&1 || true
+  rm -f /etc/systemd/system/gateway-wake.{service,path}
+  systemctl daemon-reload
+  unset_vars=()
+  [[ -n "${PROXMOX_HOST:-}" ]] || unset_vars+=(PROXMOX_HOST)
+  [[ -n "${PROXMOX_MAC:-}" ]] || unset_vars+=(PROXMOX_MAC)
+  WAKE="wake on request not configured        set ${unset_vars[0]}${unset_vars[1]:+ and ${unset_vars[1]}} (docs/08-proxmox.md §14)"
+fi
+
 # The WireGuard geoblock's list, guarded on GEO_ALLOW (docs/03-security.md).
 # Every load of the ruleset declares geo_allow as every address again: a boot,
 # an nftables restart, the try-restart Debian's package runs on each upgrade,
@@ -716,6 +856,57 @@ else
   GEO="geoblock not configured               GEO_ALLOW is empty: WireGuard's port takes a handshake from any country"
 fi
 
+# The weekly reboot, guarded on WEEKLY_REBOOT (docs/decisions.md, The Pi
+# reboots once a week, after the router). scripts/weekly-reboot.sh waits up to
+# 30 minutes for what holds it, then hands DNS_VIP to the standby and reboots,
+# so its bound is above that. It runs no container, so it carries the sandbox,
+# with keepalived's directory left writable for the handover's flag. logind
+# lets root reboot by its user ID, whatever its capabilities (bus-polkit.c at
+# systemd v257). OnFailure= reports a reboot systemd refused. A week held fails
+# nothing, since make smoke reports a Pi that goes without its reboot. The
+# shutdown it starts may stop it before it exits, and a oneshot ended by
+# SIGTERM has otherwise failed. No push monitor: a run that succeeds is a Pi
+# going down. Persistent=false: a reboot missed while the Pi was off is not
+# owed, and a catch-up at boot would reboot a Pi that has just booted.
+if [[ -n "${WEEKLY_REBOOT}" ]]; then
+  cat >/etc/systemd/system/gateway-reboot.service <<REBOOT
+[Unit]
+Description=Reboot the gateway for the week, once nothing holds it
+${ONFAILURE}
+
+[Service]
+Type=oneshot
+WorkingDirectory=${ROOT}
+ExecStart=${ROOT}/scripts/weekly-reboot.sh
+${CLEARCOUNT}
+TimeoutStartSec=40min
+SuccessExitStatus=SIGTERM
+${SANDBOX}
+ReadWritePaths=-/etc/keepalived
+REBOOT
+
+  cat >/etc/systemd/system/gateway-reboot.timer <<REBOOTTIMER
+[Unit]
+Description=Weekly gateway reboot
+
+[Timer]
+OnCalendar=${WEEKLY_REBOOT} ${TZ}
+Persistent=false
+
+[Install]
+WantedBy=timers.target
+REBOOTTIMER
+
+  systemctl daemon-reload
+  systemctl enable --now gateway-reboot.timer
+  REBOOT="gateway-reboot.timer                  weekly, ${WEEKLY_REBOOT}, once nothing holds it, DNS_VIP handed over first"
+else
+  systemctl disable --now gateway-reboot.timer >/dev/null 2>&1 || true
+  rm -f /etc/systemd/system/gateway-reboot.{service,timer}
+  systemctl daemon-reload
+  REBOOT="weekly reboot off                     WEEKLY_REBOOT is empty"
+fi
+
 # The handler is a template so each failing unit gets its own instance. A single
 # shared handler named by several units makes systemd drop every MONITOR_*
 # variable, it cannot say which unit it is reporting on, which systemd's own
@@ -737,6 +928,7 @@ Type=oneshot
 WorkingDirectory=${ROOT}
 ExecStart=${ROOT}/scripts/alert.sh %i
 TimeoutStartSec=90s
+${SANDBOX}
 ALERT
   chmod 0644 /etc/systemd/system/gateway-alert@.service
 else
@@ -757,8 +949,10 @@ Installed:
   /etc/logrotate.d/gateway-traefik      daily, 7 generations
   gateway-smoke.timer                   daily at 07:30, --strict
   gateway-health.timer                  every 5 minutes: disks, memory, PIDs, temperature (HEALTH_*)
+  gateway-recursion.timer               every 5 minutes: Unbound's recursion of a name no cache holds
   gateway-log-prune.timer               archive kept ${LOG_RETENTION_DAYS} days
   gateway-crowdsec-summary.timer        every 2 minutes, for the admin dashboard's Security group
+  gateway-hardware-summary.timer        every 2 minutes, for the admin dashboard's Hardware group
   gateway-crowdsec-hub.timer            daily at 05:15: CrowdSec's hub items, Central API, console options and allowlist
   gateway-updates-summary.timer         every 6 hours, for the admin dashboard's Updates group
   gateway-backup.timer                  nightly at 03:00
@@ -766,7 +960,9 @@ Installed:
   ${OFFBOX}
   ${STANDBY_SYNC}
   ${HEARTBEAT}
+  ${WAKE}
   ${GEO}
+  ${REBOOT}
 
 Archive:  ${ARCHIVE}
 Backups:  ${BACKUP_DEST}

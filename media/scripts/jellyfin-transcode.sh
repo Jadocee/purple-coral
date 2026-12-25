@@ -7,7 +7,9 @@
 #                ffmpeg, as Jellyfin's account. With hevc-10bit, HDR tone
 #                mapping too. VC-1 alone is taken on trust: FFmpeg cannot make
 #                a sample of it
-#   Jellyfin   - hardware acceleration set to NVENC, with exactly those codecs
+#   Jellyfin   - hardware acceleration set to NVENC, with exactly those codecs,
+#                and trickplay's images decoded on the card from key frames
+#                alone (docs/decisions.md, Trickplay on the card)
 #
 #   ./scripts/jellyfin-transcode.sh           prove, then converge
 #   ./scripts/jellyfin-transcode.sh --check   prove and compare, change nothing
@@ -232,11 +234,16 @@ want = {
     "AllowAv1Encoding": "av1" in encode,
     "EnableTonemapping": "hevc-10bit" in decode,
 }
+# Trickplay's scrubbing previews, for a library with them on.
+trickplay = {"EnableHwAcceleration": True, "EnableKeyFrameOnlyExtraction": True}
 norm = lambda v: sorted(v) if isinstance(v, list) else v
 differs = lambda have: sorted(k for k, v in want.items() if norm(have.get(k)) != v)
+trick_differs = lambda server: sorted(k for k, v in trickplay.items()
+                                      if (server.get("TrickplayOptions") or {}).get(k) is not v)
 try:
     have = call("GET", "/System/Configuration/encoding") or {}
     wrong = differs(have)
+    encoding_ok = True
     if not wrong:
         print("OK    Jellyfin transcodes on the card: decoding %s, encoding %s%s"
               % (", ".join(decode) or "nothing", ", ".join(encode),
@@ -249,8 +256,23 @@ try:
         kept = differs(call("GET", "/System/Configuration/encoding") or {})
         if kept:
             print("FAIL  Jellyfin did not keep: %s" % ", ".join(kept))
+            encoding_ok = False
         else:
             print("SET   Jellyfin's transcoding to NVENC (%s)" % ", ".join(wrong))
+    server = call("GET", "/System/Configuration") or {}
+    wrong = trick_differs(server)
+    if not wrong:
+        print("OK    Jellyfin's trickplay decodes on the card, from key frames alone")
+    elif env["MODE"] == "check":
+        print("FAIL  Jellyfin's trickplay differs in: %s. Make transcode" % ", ".join(wrong))
+    elif encoding_ok:
+        server["TrickplayOptions"] = {**(server.get("TrickplayOptions") or {}), **trickplay}
+        call("POST", "/System/Configuration", server)
+        kept = trick_differs(call("GET", "/System/Configuration") or {})
+        if kept:
+            print("FAIL  Jellyfin did not keep trickplay's %s" % ", ".join(kept))
+        else:
+            print("SET   Jellyfin's trickplay to decode on the card, from key frames alone (%s)" % ", ".join(wrong))
 except urllib.error.HTTPError as exc:
     hint = {401: ". JELLYFIN_API_KEY is refused: make jellyfin makes another",
             503: ". Jellyfin is still starting: run this again once make ps shows it healthy"}

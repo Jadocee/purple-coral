@@ -55,7 +55,7 @@ third account Actual's owner, so that neither of you is.
 | linkding | core | direct: the internet, and Authentik on the Pi for sign-in | `links.${DOMAIN}`, chain-personal |
 | openGym, a workout and body-weight tracker | `gym` | none | `gym.${DOMAIN}`, chain-personal |
 | openGym's server | `gym` | none: Authentik on the Pi, for sign-in | none |
-| Inbox Zero, an assistant for each partner's Gmail | `inbox` | direct: Gmail, Google's sign-in and the model's provider | `inbox.${DOMAIN}`, chain-personal |
+| Inbox Zero, an assistant for each partner's Gmail | `inbox` | direct: Gmail, Google's sign-in and a provider's model, or Ollama on the media VM through the Pi | `inbox.${DOMAIN}`, chain-personal |
 | Inbox Zero's Postgres, Valkey and the bridge to it | `inbox` | none | none |
 | Inbox Zero's relay of Gmail's notifications | `inbox` | direct: Google's Pub/Sub, pulled, so nothing reaches the VM | none |
 | Nametag, the people in your lives and the dates worth remembering | `circle` | its mail alone, SMTP submission on 465 and 587 and the DNS to find the server, and Authentik on the Pi for sign-in | `circle.${DOMAIN}`, chain-personal |
@@ -64,6 +64,7 @@ third account Actual's owner, so that neither of you is.
 | openNutrition's Postgres | `nutrition` | none | none |
 | openNutrition's food data load | `jobs`, run only | none: its Postgres alone | none |
 | The household job | `jobs`, run only | none: Actual alone, by name on `personal_apps` | none |
+| The bills' calendar, the job's image serving the dates it wrote | `bills` | none | `bills.${DOMAIN}`, its one secret path, chain-internal |
 | Up's fetch, for the household job | `jobs`, run only | direct: Up's API with each fed partner's token, and nothing of Actual's | none |
 
 `COMPOSE_PROFILES` in `.env` chooses the optional ones. `make up` renders a
@@ -71,9 +72,10 @@ unit for each service it enables, as Compose would have chosen them
 (`../tools/quadlet.py`), and stops and removes the units of the rest.
 `.env.example` ships `gym`, `circle` and `nutrition`. `jobs` is never listed
 there: its two services are one-shots that `make household`, `make mirror`,
-`make feeds` and `personal-household.timer` run once each, a container removed
-when it ends (`../tools/podman.sh`, `stack_run`), and `make validate` refuses
-it in `COMPOSE_PROFILES`.
+`make feeds`, `make rent`, `make bills`, `personal-household.timer`,
+`personal-rent.timer` and `personal-bills.timer` run once each, a container
+removed when it ends (`../tools/podman.sh`, `stack_run`), and
+`make validate` refuses it in `COMPOSE_PROFILES`.
 
 ## How it fits together
 
@@ -133,16 +135,16 @@ Three properties carry the design, each enforced twice:
   internet only, openNutrition among them. Actual, Nametag and openGym's two
   containers have none. The databases, the caches, the household job and Inbox
   Zero's bridge are internal. The exceptions are keyed to fixed addresses no
-  other container can take: the six apps that sign in through Authentik may
-  each open the Pi's 443, openGym from its server, Nametag may reach SMTP
-  submission and DNS, and openNutrition may open openGym's server's port and
-  nothing else beside it. A bridge Podman makes for an undeclared network is
-  dropped both ways, and what the stack's account starts outside them, a
-  container run by hand and the household job's build, leaves as its own
-  sockets, which the VM's output chain holds to the resolvers, the Pi's 443
-  and the internet, no other address at home. Proxmox holds the VM itself to
-  the internet, `DNS_SERVERS` and the Pi's 443 and 3128, and `make smoke`
-  proves it does.
+  other container can take: the seven apps that sign in through Authentik may
+  each open the Pi's 443, openGym from its server and Inbox Zero for its model
+  as well, Nametag may reach SMTP submission and DNS, and openNutrition may
+  open openGym's server's port and nothing else beside it. A bridge Podman
+  makes for an undeclared network is dropped both ways, and what the stack's
+  account starts outside them, a container run by hand and the household job's
+  build, leaves as its own sockets, which the VM's output chain holds to the
+  resolvers, the Pi's 443 and the internet, no other address at home. Proxmox
+  holds the VM itself to the internet, `DNS_SERVERS` and the Pi's 443 and
+  3128, and `make smoke` proves it does.
 - **No container reaches its neighbour on the two outward networks.** Podman
   has no option against it, so table inet personal_netns, inside the network
   namespace of the account the stack runs as, drops each of their bridges'
@@ -153,20 +155,22 @@ Three properties carry the design, each enforced twice:
 Three more carry what the couple meet:
 
 - **Sign-in is Authentik's, and the couple's alone.** Every route's
-  application, and each of the six OpenID clients, admits the gateway's group
-  `personal`, given by hand and never by an invitation, so a household account
-  reaches none of it. Each app's way round Authentik is shut in its stack file
-  and checked daily by `make smoke`: Actual knows OpenID alone from its first
-  start, Ghostfolio makes an account only at a sign-in through Authentik, the
-  gateway refusing its other ways in, Wallos refuses a posted password, no
-  linkding account has a usable one, openGym makes a profile only at a sign-in
-  through Authentik, and Nametag has no password sign-in and makes an account
-  only for an address Authentik vouches for. openNutrition, which has no
-  OpenID sign-in, makes an account only by its admin's invite, and the gateway
-  refuses its AI settings and its phone apps' sign-in. The install makes
-  Wallos's one account for the two of you, keyed to a claim the gateway's
-  client gives both partners alike, and each Ghostfolio account takes
-  `CURRENCY`.
+  application, and each of the seven OpenID clients, admits the gateway's
+  group `personal`, given by hand and never by an invitation, so a household
+  account reaches none of it. Each app's way round Authentik is shut in its
+  stack file and checked daily by `make smoke`: Actual knows OpenID alone from
+  its first start, Ghostfolio makes an account only at a sign-in through
+  Authentik, the gateway refusing its other ways in, Wallos refuses a posted
+  password, no linkding account has a usable one, openGym makes a profile only
+  at a sign-in through Authentik, Nametag has no password sign-in and makes an
+  account only for an address Authentik vouches for, and Inbox Zero does the
+  same, keeping Google's sign-in, behind the same forward authentication and
+  its own list of addresses, for a sign-in through Authentik that fails.
+  openNutrition, which has no OpenID sign-in, makes an account only by its
+  admin's invite, and the gateway refuses its AI settings and its phone apps'
+  sign-in. The install makes Wallos's one account for the two of you, keyed to
+  a claim the gateway's client gives both partners alike, and each Ghostfolio
+  account takes `CURRENCY`.
 - **One ledger, two private budgets.** Each partner keeps a budget of their
   own in Actual. In each, an `IOU <partner>` account holds what the other
   owes, fed by rules that split every shared purchase and settle every bank
@@ -186,7 +190,7 @@ Three more carry what the couple meet:
   restores, every database and dump in it read to its end. With
   `BACKUP_OFFBOX_REMOTE` set, each archive is encrypted whole and copied off
   the VM by a key that the push proves cannot delete. Left empty, every
-  archive stays on the disk it protects, and `make validate` and `make smoke`
+  archive stays on this host, and `make validate` and `make smoke`
   say so on every run.
 
 docs/04-security.md tabulates every layer, what it stops and how to prove it.
@@ -205,7 +209,7 @@ packages step installs Podman, and the stacks run rootless as the account
 
 ```bash
 sudo mkdir -p /opt/selfhost && sudo chown "$USER": /opt/selfhost
-git clone --filter=blob:none --sparse https://github.com/Jadocee/Estate.git /opt/selfhost
+git clone --filter=blob:none --sparse https://github.com/Jadocee/purple-coral.git /opt/selfhost
 git -C /opt/selfhost sparse-checkout set personal tools   # this VM's directory, and the scripts hosts share
 cd /opt/selfhost/personal
 cp .env.example .env && chmod 600 .env && $EDITOR .env
@@ -233,6 +237,9 @@ make household-check  # report where either budget differs from the model
 make mirror           # copy each partner's shares across once, now (DRY_RUN=1 changes nothing)
 make feeds            # fetch and import Up's feed once, now (DRY_RUN=1 imports nothing)
 make settle           # who owes whom, from both budgets
+make rent             # where rent stands, kept in Actual (DRY_RUN=1 changes nothing there)
+make bills            # the bills scheduled in Actual, those late and the accounts short
+make bills-calendar   # the bills' calendar's address, to subscribe to on each phone
 make backup           # CONFIG_ROOT now, and nightly on a timer
 make backup-push      # copy the newest archive off the VM, encrypted
 make drill            # prove the newest backup restores, touching nothing
@@ -256,6 +263,7 @@ config/
   static/household/       the Shared group's categories, read by the household job
   templates/nftables/     table inet personal, rendered by scripts/render.sh from .env
 tools/household/          the household ledger's job and its tests: Node, with @actual-app/api pinned to the server
+tools/up-fetch/           Up's feed, up-fetch: Rust on Up's client, the binary alone in its image
 tools/inbox-zero/         Inbox Zero's image, its settings written in at build, with its bridge and relay
 tools/wallos/             Wallos's image, its logo search asking GitHub, not jsDelivr
 scripts/                  setup.sh owns the install order, and each script says what it does
@@ -279,8 +287,10 @@ AGENTS.md                 the briefing: what the VM is and what must hold
 The gateway's routes are in the gateway's
 `config/templates/traefik/dynamic/personal.yaml.tmpl`, each on
 `chain-personal` but openNutrition's for openGym's web app, on
-`chain-internal`, and its Authentik side (the group `personal`, a
-forward-auth application per route and the six OpenID clients) in its
+`chain-internal`. The bills' calendar's is in `personal-polled.yaml.tmpl`
+beside it, on `chain-internal` for its one secret path, and wakes nothing.
+Its Authentik side (the group `personal`, a forward-auth application per
+route and the seven OpenID clients) is in its
 `config/static/authentik/blueprints/access.yaml`. Its `make validate`
 compares the ports those routes use, its monitors' health paths, the
 clients' IDs, secrets and issuers, the redirect and scopes each app names in

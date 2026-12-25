@@ -54,6 +54,17 @@ groups:
   # end block
   jobs: Scheduled jobs
 
+# The Proxmox host's quiet hours (docs/08-proxmox.md §14): each night its
+# guests' groups are under maintenance for the hours, so Kuma neither asks a
+# guest asleep nor reports it down, and wakes none of them by asking.
+# block requires: PROXMOX_QUIET_HOURS
+maintenance:
+  quiet-hours:
+    title: Proxmox quiet hours
+    window: ${PROXMOX_QUIET_HOURS}
+    groups: [proxmox, media, apps, personal, renovate, dmz]
+# end block
+
 unmonitored:
   status: Uptime Kuma itself, which cannot report its own outage
   adguard-install-refused: Traefik answers it itself, 418 from noop@internal, with nothing behind it to watch
@@ -62,6 +73,7 @@ unmonitored:
   # block requires: VM_MEDIA_HOST
   homarr-refused: Traefik answers it itself, 418 from noop@internal, with nothing behind it to watch
   aurral-refused: Traefik answers it itself, 418 from noop@internal, with nothing behind it to watch
+  audiobookshelf-refused: Traefik answers it itself, 418 from noop@internal, with nothing behind it to watch
   dispatcharr-refused: Traefik answers it itself, 418 from noop@internal, with nothing behind it to watch
   qbittorrent-refused: Traefik answers it itself, 418 from noop@internal, with nothing behind it to watch
   # end block
@@ -73,6 +85,7 @@ unmonitored:
   inbox-zero-refused: Traefik answers it itself, 418 from noop@internal, with nothing behind it to watch
   nametag-refused: Traefik answers it itself, 418 from noop@internal, with nothing behind it to watch
   opennutrition-refused: Traefik answers it itself, 418 from noop@internal, with nothing behind it to watch
+  bills-refused: Traefik answers it itself, 418 from noop@internal, with nothing behind it to watch
   # end block
 
 # The status page the admin dashboard's Uptime Kuma tile reads its tally from:
@@ -126,12 +139,24 @@ monitors:
     hostname: auth.${DOMAIN}
     server: ${PI_LAN_IP}
     expect: ${PI_LAN_IP}
+  # A public name through AdGuard and Unbound, which Unbound's cache answers
+  # for up to an hour after recursion stops: AdGuard's upstream, not the WAN.
   dns-recursion:
-    name: DNS, recursion through Unbound
+    name: DNS, a public name through AdGuard
     group: gateway
     type: dns
     hostname: example.com
     server: ${PI_LAN_IP}
+  # Recursion now, by a name no cache holds, asked of Unbound every five
+  # minutes by gateway-recursion.timer (scripts/recursion.sh), whose success
+  # alone reports here. Three runs silent, past a blip, is down. In this
+  # group, so the router's and the Pi's weekly reboots hold it.
+  dns-fresh:
+    name: DNS, recursion of a name no cache holds
+    group: gateway
+    type: push
+    job: gateway-recursion
+    interval: 1200
   wg-easy:
     name: wg-easy
     group: gateway
@@ -159,6 +184,26 @@ monitors:
     # Its own address, as its host check admits it (HOMEPAGE_ALLOWED_HOSTS).
     url: http://homepage:3000/api/healthcheck
     routers: [homepage]
+  # Where every alert goes once ALERT_URL is it, Kuma's own included, so a
+  # notification of its being down could only come from elsewhere: the
+  # heartbeat asks it too, and pages from outside the house.
+  ntfy:
+    name: ntfy
+    group: gateway
+    url: http://ntfy:8080/v1/health
+    routers: [ntfy]
+  # The page a guest's route shows while the guest does not answer, which
+  # also asks the Pi to wake the Proxmox host (docs/08-proxmox.md §14), at the
+  # address Traefik's waker service dials. Its one route is the host's
+  # question before it sleeps.
+  waker:
+    name: Wake page
+    group: gateway
+    url: http://172.28.0.18:8080/waking.html
+    routers:
+      # block requires: PROXMOX_HOST
+      - proxmox-quiet
+      # end block
 
   # block requires: PROXMOX_HOST
   pve:
@@ -217,6 +262,12 @@ monitors:
     profile: aurral
     url: http://${VM_MEDIA_HOST}:3001/api/health/live
     routers: [aurral, aurral-subsonic]
+  audiobookshelf:
+    name: Audiobookshelf
+    group: media
+    profile: audiobooks
+    url: http://${VM_MEDIA_HOST}:13378/healthcheck
+    routers: [audiobookshelf, audiobookshelf-token]
   bazarr:
     name: Bazarr
     group: media
@@ -292,6 +343,17 @@ monitors:
     type: port
     hostname: ${VM_MEDIA_HOST}
     port: 7007
+
+  # end block
+  # Ollama's route answers the personal VM alone, so it exists only while
+  # that VM's address is set.
+  # block requires: VM_MEDIA_HOST VM_PERSONAL_HOST
+  ollama:
+    name: Ollama
+    group: media
+    profile: ollama
+    url: http://${VM_MEDIA_HOST}:11434/
+    routers: [ollama]
 
   # end block
   # block requires: VM_APPS_HOST
@@ -389,6 +451,12 @@ monitors:
     profile: nutrition
     url: http://${VM_PERSONAL_HOST}:8686/api/v1/health
     routers: [opennutrition, opennutrition-integration]
+  bills:
+    name: Bills calendar
+    group: personal
+    profile: bills
+    url: http://${VM_PERSONAL_HOST}:8787/health
+    routers: [bills]
 
   # end block
   # The Renovate VM serves nothing, so its SSH is what is asked: it answers

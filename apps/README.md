@@ -1,14 +1,14 @@
 # apps/
 
-The household's utilities, for the Proxmox VM behind
-[gateway/](../gateway): SearXNG for
-search, BentoPDF, IT-Tools and CyberChef, and, each behind a profile of its
-own, PrivateBin, ConvertX, changedetection.io and the Omada controller for
-the access point and the switch. Nothing is reachable except through the
-gateway on the Pi, but the controller's own ports, which its devices dial. The gateway publishes nothing to the internet:
-from outside the house, the stack is reached over WireGuard, under the
-private `${DOMAIN}`. Every route asks for an Authentik session first, with
-its second factor, and behind it most of these apps ask for nothing more.
+The household's utilities, for the Proxmox VM behind [gateway/](../gateway):
+SearXNG for search, BentoPDF, IT-Tools and CyberChef, and, each behind a
+profile of its own, PrivateBin, ConvertX, changedetection.io and the Omada
+controller for the access point and the switch. Nothing is reachable except
+through the gateway on the Pi, but the controller's own ports, which its
+devices dial. The gateway publishes nothing to the internet: from outside
+the house, the stack is reached over WireGuard, under the private
+`${DOMAIN}`. Every route asks for an Authentik session first, with its
+second factor, and behind it most of these apps ask for nothing more.
 
 The gateway authenticates, terminates TLS and routes. This directory runs
 what it routes to, and enforces on the VM what the gateway's design assumes
@@ -106,9 +106,8 @@ Three more carry what the household meets:
   of them. The controller holds every Wi-Fi passphrase, so its route is on
   `chain-admin-sameorigin`, `chain-admin` framed by its own origin for its
   report export, and its application is the administrators' alone. ConvertX
-  keeps one local account behind it, made from `.env` the moment it first
-  serves, and refuses every account after that one, and changedetection.io
-  asks for `.env`'s password (docs/02-install.md).
+  asks no second sign-in and keeps each browser's files to it, and
+  changedetection.io asks for `.env`'s password (docs/02-install.md).
 - **Search that keeps the household's devices out of it.** SearXNG asks the
   search engines itself, without cookies, and fetches every thumbnail itself
   through its image proxy, so no member's browser shows an image host its
@@ -125,7 +124,7 @@ Three more carry what the household meets:
   accounts, changedetection.io's watches and the controller's own backups
   are archived nightly, the archive is drilled weekly, and with
   `BACKUP_OFFBOX_REMOTE` set each night's is encrypted and copied off the
-  VM's one disk.
+  host.
 
 docs/04-security.md tabulates every layer, what it stops and how to prove it.
 
@@ -138,7 +137,7 @@ account `apps` ([docs/podman.md](../docs/podman.md)):
 
 ```bash
 sudo mkdir -p /opt/selfhost && sudo chown "$USER": /opt/selfhost
-git clone --filter=blob:none --sparse https://github.com/Jadocee/Estate.git /opt/selfhost
+git clone --filter=blob:none --sparse https://github.com/Jadocee/purple-coral.git /opt/selfhost
 git -C /opt/selfhost sparse-checkout set apps tools   # this VM's directory, and the scripts hosts share
 cd /opt/selfhost/apps
 cp .env.example .env && chmod 600 .env && $EDITOR .env

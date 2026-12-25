@@ -14,7 +14,14 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "${ROOT}" || exit 1
 fail=0
 
-pass() { printf 'OK    %s\n' "$1"; }
+# make setup and make reload pass --install: this host's .env and what it
+# makes are checked, and a check that passes is not printed. The tests of
+# the repository itself that need no .env, which CI runs on a release
+# candidate, are left out. make validate runs everything.
+INSTALL=0
+[[ "${1:-}" == --install ]] && INSTALL=1
+
+pass() { ((INSTALL)) || printf 'OK    %s\n' "$1"; }
 bad()  { printf 'FAIL  %s\n' "$1"; fail=1; }
 note() { printf 'note  %s\n' "$1"; }
 
@@ -23,6 +30,14 @@ source "${ROOT}/scripts/lib.sh"
 # shellcheck source=scripts/trusted-admin.sh
 source "${ROOT}/scripts/trusted-admin.sh"
 load_env "${ROOT}/.env"
+# Keys a .env made before them leaves out take .env.example's values, as the
+# scripts that read them do (scripts/lib.sh, env_default), and are noted with
+# the weekly reboot's check.
+left_out=()
+for key in WEEKLY_REBOOT ROUTER_REBOOT; do
+  [[ -v "${key}" ]] || left_out+=("${key}")
+  env_default "${ROOT}" "${key}"
+done
 
 # Without it every check below that reads YAML is a note, and the authentik
 # and monitors steps fail at their first comparison.
@@ -54,7 +69,8 @@ required=(
   HOMARR_OIDC_CLIENT_SECRET AUTHENTIK_BOOTSTRAP_PASSWORD UPTIME_KUMA_PASSWORD
   ACTUAL_OIDC_CLIENT_SECRET GHOSTFOLIO_OIDC_CLIENT_SECRET WALLOS_OIDC_CLIENT_SECRET
   LINKDING_OIDC_CLIENT_SECRET QUI_OIDC_CLIENT_SECRET NAMETAG_OIDC_CLIENT_SECRET
-  OPENGYM_OIDC_CLIENT_SECRET AURRAL_OIDC_CLIENT_SECRET SECURITY_CONTACT SECURITY_EXPIRES
+  OPENGYM_OIDC_CLIENT_SECRET INBOX_ZERO_OIDC_CLIENT_SECRET AURRAL_OIDC_CLIENT_SECRET
+  AUDIOBOOKSHELF_OIDC_CLIENT_SECRET SECURITY_CONTACT SECURITY_EXPIRES
 )
 
 # Tested against the FILE, not the environment: an exported value would
@@ -188,7 +204,9 @@ placeholders=(DOMAIN ACME_EMAIL CF_DNS_API_TOKEN CF_DDNS_API_TOKEN WG_HOST WG_AD
               JELLYFIN_OIDC_CLIENT_SECRET HOMARR_OIDC_CLIENT_SECRET AUTHENTIK_BOOTSTRAP_PASSWORD
               ACTUAL_OIDC_CLIENT_SECRET GHOSTFOLIO_OIDC_CLIENT_SECRET WALLOS_OIDC_CLIENT_SECRET
               LINKDING_OIDC_CLIENT_SECRET QUI_OIDC_CLIENT_SECRET NAMETAG_OIDC_CLIENT_SECRET
-              OPENGYM_OIDC_CLIENT_SECRET AURRAL_OIDC_CLIENT_SECRET UPTIME_KUMA_PASSWORD SECURITY_CONTACT)
+              OPENGYM_OIDC_CLIENT_SECRET INBOX_ZERO_OIDC_CLIENT_SECRET AURRAL_OIDC_CLIENT_SECRET
+              AUDIOBOOKSHELF_OIDC_CLIENT_SECRET UPTIME_KUMA_PASSWORD SECURITY_CONTACT
+              EMAIL_ALIAS_DOMAIN EMAIL_FORWARD_TO CF_EMAIL_API_TOKEN EMAIL_SEND_FROM CF_EMAIL_SEND_TOKEN)
 example_value() { grep -m1 -E "^${1}=" .env.example 2>/dev/null | cut -d= -f2-; }
 # The reserved names only as a whole name or a parent of one, so a real zone
 # such as counterexample.net is not taken for a placeholder.
@@ -261,7 +279,7 @@ if [[ "${CROWDSEC_FIREWALL_BOUNCER_KEY:-}" == *'$'* ]]; then
   bad "CROWDSEC_FIREWALL_BOUNCER_KEY contains '\$': the stacks interpolate it into the key CrowdSec registers, and the host bouncer expands it from its own environment"
 fi
 # Traefik's plugin checks its key against a header-token pattern when it builds
-# the middleware (validateParamsAPIKey, configuration.go:401-407 at v1.8.4):
+# the middleware (validateParamsAPIKey, configuration.go:401-407 at v1.8.5):
 # letters, digits, space and ! # $ % & ' * + , - . / = ^ _ ` | ~, so ( ) : ; < >
 # ? @ [ \ ] { } and '"' are refused. CrowdSec registers any string, so such a
 # key is accepted by the LAPI while every router on chain-identity and
@@ -307,14 +325,16 @@ for var in AUTHENTIK_SECRET_KEY PG_PASS CF_DNS_API_TOKEN; do
 done
 # Each OpenID client's secret crosses three parsers: the stacks into the worker,
 # the blueprint into Authentik, and a form-encoded token request from the
-# client, and must match its VM's copy byte for byte (Jellyfin's, Homarr's
-# and qui's in the media VM's .env, the other six in the personal VM's), so
+# client, and must match its VM's copy byte for byte (Jellyfin's, Homarr's,
+# qui's, Aurral's and Audiobookshelf's in the media VM's .env, the other seven
+# in the personal VM's), so
 # each is kept to characters none of them treats specially. Each VM's seed
 # reaches its .env the same way, by hand, so it is held to the same.
 for var in JELLYFIN_OIDC_CLIENT_SECRET HOMARR_OIDC_CLIENT_SECRET ACTUAL_OIDC_CLIENT_SECRET \
            GHOSTFOLIO_OIDC_CLIENT_SECRET WALLOS_OIDC_CLIENT_SECRET LINKDING_OIDC_CLIENT_SECRET \
            QUI_OIDC_CLIENT_SECRET NAMETAG_OIDC_CLIENT_SECRET OPENGYM_OIDC_CLIENT_SECRET \
-           AURRAL_OIDC_CLIENT_SECRET PERSONAL_SSO_SEED MEDIA_SSO_SEED; do
+           INBOX_ZERO_OIDC_CLIENT_SECRET AURRAL_OIDC_CLIENT_SECRET AUDIOBOOKSHELF_OIDC_CLIENT_SECRET \
+           PERSONAL_SSO_SEED MEDIA_SSO_SEED; do
   value="${!var:-}"
   if [[ -n "${value}" && "${value}" != generate-with* && ! "${value}" =~ ^[A-Za-z0-9._~-]{32,}$ ]]; then
     bad "${var} must be at least 32 of A-Z a-z 0-9 . _ ~ - (openssl rand -hex 32)"
@@ -353,7 +373,7 @@ fi
 # (uptime-kuma.sh). Absent, none of that VM's optional services is watched.
 for pair in MEDIA_PROFILES:media APPS_PROFILES:apps PERSONAL_PROFILES:personal; do
   if ! grep -qE "^[[:space:]]*${pair%%:*}=" .env; then
-    note "${pair%%:*} is not in .env, so Uptime Kuma watches no optional ${pair#*:} service: copy COMPOSE_PROFILES from ${pair#*:}/.env on that VM"
+    note "${pair%%:*} is not in .env, so Uptime Kuma watches no optional ${pair#*:} service: copy COMPOSE_PROFILES from ${pair#*:}/.env on that VM, or set it here and make vm-env carries it there"
   fi
 done
 # Sign in with Google, with Apple and with GitHub, each applied only while
@@ -394,8 +414,8 @@ elif [[ ${given} -eq 4 ]]; then
     bad "APPLE_PRIVATE_KEY is not the .p8 file's lines between its BEGIN and END lines, joined into one"
     apple_bad=1
   elif command -v openssl >/dev/null &&
-       ! printf -- '-----BEGIN PRIVATE KEY-----\n%s\n-----END PRIVATE KEY-----\n' "${APPLE_PRIVATE_KEY}" |
-         openssl pkey -pubout 2>/dev/null | openssl pkey -pubin -noout -text 2>/dev/null | grep -q prime256v1; then
+       ! grep -q prime256v1 < <(printf -- '-----BEGIN PRIVATE KEY-----\n%s\n-----END PRIVATE KEY-----\n' "${APPLE_PRIVATE_KEY}" |
+         openssl pkey -pubout 2>/dev/null | openssl pkey -pubin -noout -text 2>/dev/null); then
     bad "APPLE_PRIVATE_KEY is not a P-256 private key, as a key for Sign in with Apple is: copy the .p8 file's lines between its BEGIN and END lines again"
     apple_bad=1
   fi
@@ -587,7 +607,7 @@ fi
 # of that trust. A CA would admit whatever it signs for the standby's address,
 # a second certificate would be trusted too, and a key has no business on
 # this Pi. The sync reads the file as its image's USER 1001, not as root
-# (adguardhome-sync v0.10.2 Dockerfile L61). Expiry fails every sync, which
+# (adguardhome-sync v0.10.3 Dockerfile L61). Expiry fails every sync, which
 # alerts. Here it is only a note, so a lapse on the optional standby never
 # holds up this Pi's make up, restart or update.
 sb_cert="${STANDBY_ADGUARD_CERT:-}"
@@ -620,7 +640,7 @@ else
     bad "STANDBY_ADGUARD_CERT holds ${sb_certs} certificates, not one: the sync would trust each of them"
   elif ! openssl x509 -in "${sb_cert}" -noout 2>/dev/null; then
     bad "STANDBY_ADGUARD_CERT ${sb_cert} is not a certificate openssl can read"
-  elif openssl x509 -in "${sb_cert}" -noout -ext basicConstraints 2>/dev/null | grep -q 'CA:TRUE'; then
+  elif grep -q 'CA:TRUE' < <(openssl x509 -in "${sb_cert}" -noout -ext basicConstraints 2>/dev/null); then
     bad "STANDBY_ADGUARD_CERT is a CA certificate: the sync would trust anything it signs for ${STANDBY_LAN_IP}"
   elif [[ "${sb_names}" != "IP Address:${STANDBY_LAN_IP}" ]]; then
     bad "STANDBY_ADGUARD_CERT names ${sb_names:-nothing}, not IP Address:${STANDBY_LAN_IP} alone. It is"
@@ -672,6 +692,91 @@ if [[ -n "${ddns_token}" && ${ddns_profile} -eq 0 ]]; then
   bad "CF_DDNS_API_TOKEN is set but COMPOSE_PROFILES does not name ddns: 'make up' would not start the updater"
 elif [[ -z "${ddns_token}" && ${ddns_profile} -eq 1 ]]; then
   bad "COMPOSE_PROFILES names ddns but CF_DDNS_API_TOKEN is empty: the updater would start with no token"
+fi
+
+# The email aliases (../tools/email-aliases.py). Their token is a third
+# Cloudflare token, on EMAIL_ALIAS_DOMAIN's zone and its account's addresses
+# alone, so revoking it costs neither the certificates nor WG_HOST's record.
+# The mailbox lies outside the domain, or Cloudflare would forward its mail back
+# to itself. Whether the domain is a zone the token sees, Cloudflare alone can
+# say, and make email asks it.
+alias_domain="${EMAIL_ALIAS_DOMAIN:-}"
+alias_domain="${alias_domain,,}"
+alias_domain="${alias_domain%.}"
+alias_mailbox="${EMAIL_FORWARD_TO:-}"
+alias_mailbox="${alias_mailbox,,}"
+email_token="${CF_EMAIL_API_TOKEN:-}"
+domain_shape='^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?[.])+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$'
+mailbox_shape='^[^@[:space:],;<>]{1,64}@([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?[.])+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$'
+if [[ -z "${alias_domain}" ]]; then
+  if [[ -n "${alias_mailbox}" || -n "${email_token}" ]]; then
+    bad "EMAIL_ALIAS_DOMAIN is empty, so EMAIL_FORWARD_TO and CF_EMAIL_API_TOKEN do nothing: set it to turn the email aliases on, or empty both"
+  else
+    pass "the email aliases are off: EMAIL_ALIAS_DOMAIN is empty"
+  fi
+else
+  email_ok=1
+  if [[ ! "${alias_domain}" =~ ${domain_shape} ]]; then
+    bad "EMAIL_ALIAS_DOMAIN is not a domain name: it is a zone's own name on Cloudflare, such as DOMAIN's or WG_HOST's"
+    email_ok=0
+  fi
+  if [[ ! "${alias_mailbox}" =~ ${mailbox_shape} ]]; then
+    bad "EMAIL_FORWARD_TO is not one mailbox's address, which every email alias forwards to"
+    email_ok=0
+  elif [[ "${alias_mailbox#*@}" == "${alias_domain}" || "${alias_mailbox#*@}" == *".${alias_domain}" ]]; then
+    bad "EMAIL_FORWARD_TO is at EMAIL_ALIAS_DOMAIN, so Cloudflare would forward its mail back to itself: give a mailbox elsewhere"
+    email_ok=0
+  fi
+  case "${EMAIL_CATCH_ALL:-}" in
+    forward|drop|reject) ;;
+    *) bad "EMAIL_CATCH_ALL is '${EMAIL_CATCH_ALL:-}', not forward, drop or reject (.env.example says what each does)"
+       email_ok=0 ;;
+  esac
+  if [[ -z "${email_token}" || "${email_token}" =~ [[:space:]] ]]; then
+    bad "CF_EMAIL_API_TOKEN is empty or holds a space while EMAIL_ALIAS_DOMAIN is set: make one as docs/secrets.md says"
+    email_ok=0
+  elif [[ "${email_token}" == "${CF_DNS_API_TOKEN:-}" || "${email_token}" == "${CF_DDNS_API_TOKEN:-}" ]]; then
+    bad "CF_EMAIL_API_TOKEN equals another Cloudflare token in .env: the email aliases need one of their own, on EMAIL_ALIAS_DOMAIN's zone alone"
+    email_ok=0
+  fi
+  (( email_ok == 0 )) ||
+    pass "the email aliases at ${alias_domain} have a mailbox outside it, a catch-all and a token of their own, which make email keeps Cloudflare to"
+fi
+
+# Password recovery by email (docs/decisions.md, Password recovery by email
+# through Cloudflare). Authentik sends from an address at the aliases' domain,
+# which Cloudflare signs for and whose replies an alias forwards, through
+# Cloudflare's relay with a fourth token as its password. That token lives in
+# a file Authentik's worker reads, so it holds Email Sending alone and is
+# never one of the others.
+send_from="${EMAIL_SEND_FROM:-}"
+send_from="${send_from,,}"
+send_token="${CF_EMAIL_SEND_TOKEN:-}"
+if [[ -z "${send_from}" ]]; then
+  if [[ -n "${send_token}" ]]; then
+    bad "CF_EMAIL_SEND_TOKEN is set while EMAIL_SEND_FROM is empty, so it does nothing: set EMAIL_SEND_FROM to turn password recovery on, or empty the token"
+  else
+    pass "password recovery by email is off: EMAIL_SEND_FROM is empty"
+  fi
+else
+  send_ok=1
+  send_local="${send_from%%@*}"
+  if [[ -z "${alias_domain}" ]]; then
+    bad "EMAIL_SEND_FROM is set while EMAIL_ALIAS_DOMAIN is empty: Authentik sends from the aliases' domain, so turn them on as well, or empty it"
+    send_ok=0
+  elif [[ "${send_from#*@}" != "${alias_domain}" || ! "${send_local}" =~ ^[a-z0-9]([a-z0-9._+-]{0,62}[a-z0-9])?$ || "${send_local}" == *..* ]]; then
+    bad "EMAIL_SEND_FROM is not an address at EMAIL_ALIAS_DOMAIN, such as recovery at that domain: Cloudflare sends for that domain alone"
+    send_ok=0
+  fi
+  if [[ -z "${send_token}" || "${send_token}" =~ [[:space:]] ]]; then
+    bad "CF_EMAIL_SEND_TOKEN is empty or holds a space while EMAIL_SEND_FROM is set: make one as docs/secrets.md says"
+    send_ok=0
+  elif [[ "${send_token}" == "${email_token}" || "${send_token}" == "${CF_DNS_API_TOKEN:-}" || "${send_token}" == "${CF_DDNS_API_TOKEN:-}" ]]; then
+    bad "CF_EMAIL_SEND_TOKEN equals another Cloudflare token in .env: Authentik's worker holds it, so it needs one of its own, with Email Sending alone"
+    send_ok=0
+  fi
+  (( send_ok == 0 )) ||
+    pass "password recovery mails from ${send_from} through Cloudflare, with a token of its own, which make email keeps Email Sending to"
 fi
 
 if [[ ! "${LOG_RETENTION_DAYS:-}" =~ ^[0-9]+$ ]]; then
@@ -1366,9 +1471,11 @@ fi
 # rebound to the Pi reaching it from a browser elsewhere. Its header is a file
 # of config/static/homepage it serves itself, and its stylesheet asks the
 # browser for nothing else. Its Security group reads a summary of CrowdSec,
-# and its Updates group a summary of the pins, which the host writes into
-# gw_dashboard_security and gw_dashboard_updates and Homepage serves itself,
-# so those widgets ask Homepage's own address and hold nothing. Where each
+# its Updates group one of the pins and its Hardware group one of the Pi's
+# temperature and throttling, which the host writes into
+# gw_dashboard_security, gw_dashboard_updates and gw_dashboard_hardware and
+# Homepage serves itself, so those widgets ask Homepage's own address and
+# hold nothing. Where each
 # tile leads is checked with the routes, and the server its tiles read and
 # their containers with the stacks, below.
 if python3 -c 'import yaml' 2>/dev/null; then
@@ -1405,8 +1512,9 @@ if len(conf) != 1 or conf[0].get("type") != "bind" or os.path.realpath(conf[0].g
 # The images custom.css draws, each one file of config/static/homepage,
 # read-only, at its own name in /app/public/images, which Homepage serves at
 # /images/, since a directory mounted there would hide the files the image
-# ships in it, and the summaries, the Security group's of CrowdSec and the
-# Updates group's of the pins, each a volume, read-only at its directory of
+# ships in it, and the summaries, the Security group's of CrowdSec, the
+# Hardware group's of the Pi's temperature and throttling and the Updates
+# group's of the pins, each a volume, read-only at its directory of
 # /app/public, which Homepage serves and the host alone writes.
 art = os.path.realpath(os.path.join(root, "config/static/homepage")) + os.sep
 # Each summary: where Homepage serves it from, the volume, its address, what it
@@ -1415,6 +1523,9 @@ SUMMARIES = {
     "/app/public/security": ("gw_dashboard_security", "http://homepage:3000/security/crowdsec.json",
                              "the Security group's summary of CrowdSec", "crowdsec-summary.sh",
                              "gateway-crowdsec-summary.timer"),
+    "/app/public/hardware": ("gw_dashboard_hardware", "http://homepage:3000/hardware/hardware.json",
+                             "the Hardware group's summary of the Pi's temperature and throttling",
+                             "hardware-summary.sh", "gateway-hardware-summary.timer"),
     "/app/public/updates": ("gw_dashboard_updates", "http://homepage:3000/updates/updates.json",
                             "the Updates group's summary of the pins", "updates-summary.sh",
                             "gateway-updates-summary.timer"),
@@ -1520,7 +1631,7 @@ for f, doc in sorted(docs.items()):
         problems.append("homepage/%s holds %s, named for a credential" % (f, ", ".join(named)))
     # Homepage turns an icon's name, mdi-, si-, sh- or a dashboard-icons file,
     # into a cdn.jsdelivr.net address the browser fetches (the resolved-icon
-    # bases in .next/static/chunks/pages/index-*.js at v2.10.0), and no browser
+    # bases in .next/static/chunks/pages/index-*.js at v2.11.0), and no browser
     # here reaches jsDelivr.
     icons = sorted(p for p, k in keys(doc) if str(k).lower() == "icon")
     if icons:
@@ -1560,9 +1671,9 @@ if "custom.css" not in missing:
 
 # The one widget for a tool: Uptime Kuma's tally, which reads the status page
 # the monitors step declares, from no other address than its tile's own status
-# asks, and holds nothing but where to look. Beside it, the Security and
-# Updates groups', which read the summaries Homepage serves itself, and hold
-# nothing but how to show them.
+# asks, and holds nothing but where to look. Beside it, the Security,
+# Hardware and Updates groups', which read the summaries Homepage serves
+# itself, and hold nothing but how to show them.
 page = None
 for path in sorted(glob.glob(os.path.join(rendered, "uptime-kuma", "*.yaml"))):
     page = ((yaml.safe_load(open(path)) or {}).get("status_page") or {}).get("slug") or page
@@ -1665,13 +1776,14 @@ for target, count in summaries.items():
             or not any("enable --now %s" % timer in l for l in bash("scripts/schedule.sh")):
         problems.append("schedule.sh installs no %s running %s, so %s shows the placeholder for ever"
                         % (timer, script, what))
-print("\n".join("FAIL " + p for p in problems) or "OK %d %s %d %d" % (
-    tiles, ",".join(sorted(served)) or "-", summaries["/app/public/security"], summaries["/app/public/updates"]))
+print("\n".join("FAIL " + p for p in problems) or "OK %d %s %d %d %d" % (
+    tiles, ",".join(sorted(served)) or "-", summaries["/app/public/security"], summaries["/app/public/hardware"],
+    summaries["/app/public/updates"]))
 HOMEPAGEPY
   )"
   case "${homepage}" in
-    OK*) read -r _ hp_tiles hp_art hp_security hp_updates <<<"${homepage}"
-         pass "config-render renders the admin dashboard's ${hp_tiles} tiles, with no credential among them and no widget but Uptime Kuma's tally from its declared status page, ${hp_security} reading the summary of CrowdSec and ${hp_updates} the summary of the pins, which it serves itself from gw_dashboard_security and gw_dashboard_updates, read-only, into the directory Homepage reads read-only, as nobody, on gw_edge alone, its API answering admin.${DOMAIN} and Uptime Kuma alone. Its stylesheet asks for $([[ "${hp_art}" == - ]] && echo "no image" || echo "${hp_art//,/, } alone, one file of config/static/homepage mounted read-only")" ;;
+    OK*) read -r _ hp_tiles hp_art hp_security hp_hardware hp_updates <<<"${homepage}"
+         pass "config-render renders the admin dashboard's ${hp_tiles} tiles, with no credential among them and no widget but Uptime Kuma's tally from its declared status page, ${hp_security} reading the summary of CrowdSec, ${hp_hardware} the summary of the Pi's temperature and throttling and ${hp_updates} the summary of the pins, which it serves itself from gw_dashboard_security, gw_dashboard_hardware and gw_dashboard_updates, read-only, into the directory Homepage reads read-only, as nobody, on gw_edge alone, its API answering admin.${DOMAIN} and Uptime Kuma alone. Its stylesheet asks for $([[ "${hp_art}" == - ]] && echo "no image" || echo "${hp_art//,/, } alone, one file of config/static/homepage mounted read-only")" ;;
     UNREADABLE|"") bad "could not read homepage from the stacks' model: unverified, not passed" ;;
     *) while IFS= read -r line; do
          case "${line}" in
@@ -1894,7 +2006,8 @@ print("\n".join(problems) or "CLEAN")
   # start.sh ends by running the image's entrypoint by name. Where the image is
   # at hand, ask it, so a release that renames its entrypoint fails here and
   # not as a container that cannot start. Not pulled is said, not passed.
-  if [[ -z "${cs_image}" || -z "${cs_entry}" ]]; then
+  # A test of the repository against the image, which make setup leaves out.
+  if ((INSTALL)) || [[ -z "${cs_image}" || -z "${cs_entry}" ]]; then
     :
   elif ! timeout 20 podman image exists "${cs_image}" </dev/null >/dev/null 2>&1; then
     note "start.sh's last step was not compared with ${cs_image}'s entrypoint: not pulled into this user's storage, or Podman is not here"
@@ -1987,7 +2100,7 @@ fi
 # whatever address it is given, and mints an agent certificate, which no
 # variable locks. So config/static/dozzle/dozzle.yml, comments alone, is
 # mounted read-only at /data/dozzle.yml: /data is then never empty, and the
-# window never opens (FreshDataDir in internal/config/file.go at v11.6.2). The
+# window never opens (FreshDataDir in internal/config/file.go at v11.6.6). The
 # six locks stay, for a start without the file. Each restates a default but
 # UPDATE_CONTAINERS, which is exactly why one gets deleted in a tidy-up. The
 # lock is the point.
@@ -2010,18 +2123,21 @@ if missing:
     problems.append("its setup wizard could write, unauthenticated, what these would lock were the mounted "
                     "dozzle.yml to go: %s" % " ".join(missing))
 # The none provider gives every caller every role (userRoles in
-# internal/web/cloud_chat.go at v11.6.2), so each switch is everyone's: with
-# the shell on, inspect shows every variable's value (inspectContainer in
-# internal/web/inspect.go), the Pi's secrets and each agent VM's, to Uptime
-# Kuma on gw_logs and every administrator Traefik admits. With actions on,
-# any of them stops and starts what the proxies allow.
+# internal/web/cloud_chat.go at v11.6.6), so each switch is everyone's. With
+# the shell on, inspect shows every variable's value, the Pi's secrets and
+# each agent VM's, to a request by address, by a name of one label, as
+# Uptime Kuma's on gw_logs, by a name under a local domain such as .lan or
+# by one DOZZLE_SHELL_ALLOWED_HOSTS lists (inspectContainer in
+# internal/web/inspect.go, shellAllowedOnHost in terminal.go). With actions
+# on, Uptime Kuma and every administrator Traefik admits stop and start what
+# the proxies allow.
 for k, then in (("DOZZLE_ENABLE_SHELL", "inspect shows every variable's value, the Pi's secrets and each agent "
                                         "VM's"),
                 ("DOZZLE_ENABLE_ACTIONS", "it stops, starts and restarts what the socket proxies allow")):
     if k in env and env[k] != "false":
         problems.append("%s is %r, not \"false\": with the none provider every caller holds every role, Uptime "
                         "Kuma and every administrator among them, and with it on %s" % (k, env[k], then))
-# Anything else stops it at start (internal/cli/config_file.go at v11.6.2).
+# Anything else stops it at start (internal/cli/config_file.go at v11.6.6).
 mode = env.get("DOZZLE_UPDATE_CONTAINERS")
 if mode is not None and mode not in ("off", "labelled", "all"):
     problems.append("DOZZLE_UPDATE_CONTAINERS is %r, and it exits at start for anything but off, labelled or all"
@@ -2101,7 +2217,7 @@ fi
 # since a pair outside its dates fails the handshake for that alone.
 # DOZZLE_REMOTE_AGENTS needs it, and each entry is an address and a port, then
 # a name and a group after each '|' (agent.ParseEndpoint,
-# internal/container/agent/client.go at v11.6.2). Dozzle reads the variable as
+# internal/container/agent/client.go at v11.6.6). Dozzle reads the variable as
 # one CSV record with Go's encoding/csv (go-arg v1.6.1), which refuses a quote
 # Python's csv takes and smoke.sh splits on bare commas, so a name or group is
 # held to characters all three read alike, and no quote at all. Dozzle's own
@@ -2412,8 +2528,9 @@ PROXYPY
     printf '%s\n' "${proxycheck}" | sed 's/^/      /'
   fi
   # The recorded hash is only as good as the copy it was taken from. Where the
-  # image is at hand, ask it. Not pulled is said, not passed.
-  if [[ -z "${proxy_image}" ]]; then
+  # image is at hand, ask it. Not pulled is said, not passed. A test of the
+  # repository against the image, which make setup leaves out.
+  if ((INSTALL)) || [[ -z "${proxy_image}" ]]; then
     :
   elif ! timeout 20 podman image exists "${proxy_image}" </dev/null >/dev/null 2>&1; then
     note "the socket proxy's template was not compared with ${proxy_image} itself: not pulled into this user's storage, or Podman is not here"
@@ -2482,6 +2599,8 @@ with open(out + "/want.json", "w") as f:
 REDACTPY
   then
     bad "could not read remote_redacted out of vector/remote.yaml.tmpl, so what the off-box sink blanks is unverified"
+  elif ((INSTALL)); then
+    :
   elif [[ -z "${vector_image}" ]]; then
     note "Vector's image is not in the stacks' model, so remote_redacted was not run on sample lines"
   elif ! timeout 20 podman image exists "${vector_image}" </dev/null >/dev/null 2>&1; then
@@ -2583,7 +2702,8 @@ fi
 # value would widen DNS silently rather than fail. Unbound is AdGuard's
 # upstream by address, the same address on both hosts, because AdGuard
 # resolves an upstream NAME through its public bootstrap servers, never
-# through its container's resolvers. keepalived probes it there too.
+# through its container's resolvers. keepalived probes it there too. AdGuard's
+# own address on gw_edge is fixed for Squid, which resolves there.
 # AdGuard's work volume is mounted nocopy, or the 0700 it asks for is lost. And
 # its setup wizard suggests the admin port Traefik routes to, since the wizard's
 # own default, 80, leaves dns.DOMAIN answering 502 and the container unhealthy.
@@ -2593,6 +2713,7 @@ if command -v python3 >/dev/null; then
 import ipaddress, json, os, re, sys
 
 UNBOUND = "172.28.1.53"
+ADGUARD_EDGE = "172.28.0.12"
 try:
     services = json.load(open(sys.argv[1]))["services"]
     agh, unbound = services["adguardhome"], services["unbound"]
@@ -2643,19 +2764,31 @@ if subnet is None:
     problems.append("could not read gw_dns's subnet from host-prep.sh's NETWORKS")
 elif ipaddress.ip_address(UNBOUND) not in subnet:
     problems.append("%s is outside gw_dns (%s in host-prep.sh), so Podman cannot assign it" % (UNBOUND, subnet))
+got = ((agh.get("networks") or {}).get("edge") or {}).get("ipv4_address")
+if got != ADGUARD_EDGE:
+    problems.append("adguardhome's address on gw_edge is %r, not %s: Squid's dns_nameservers, Traefik's "
+                    "route to its admin port and the hosts lines all name that address" % (got, ADGUARD_EDGE))
+try:
+    squid = open("config/templates/squid/gateway.conf.tmpl").read()
+except OSError:
+    squid = ""
+if not re.search(r"^dns_nameservers %s$" % re.escape(ADGUARD_EDGE), squid, re.M):
+    problems.append("Squid's template does not resolve at %s, AdGuard on gw_edge: any other address "
+                    "either leaves the bridge and comes back through NAT, or is not AdGuard"
+                    % ADGUARD_EDGE)
 print("\n".join(problems) if problems else "CLEAN")
 DNSNETPY
 )"
   if [[ "${dnsnet}" == CLEAN ]]; then
-    pass "AdGuard publishes 53 on PI_LAN_IP$( ((FAILOVER)) && printf ' and DNS_VIP') alone, its work volume keeps 0700, its wizard suggests the port Traefik routes to, and Unbound sits at 172.28.1.53 on gw_dns"
+    pass "AdGuard publishes 53 on PI_LAN_IP$( ((FAILOVER)) && printf ' and DNS_VIP') alone, its work volume keeps 0700, its wizard suggests the port Traefik routes to, Squid resolves at its 172.28.0.12 on gw_edge and Unbound sits at 172.28.1.53 on gw_dns"
   elif [[ "${dnsnet}" == UNREADABLE ]]; then
     bad "could not read adguardhome and unbound from the stacks' model: their addresses are unverified"
   else
-    bad "AdGuard's or Unbound's stack settings are wrong, or the check failed:"
+    bad "AdGuard's, Unbound's or Squid's resolver settings are wrong, or the check failed:"
     printf '%s\n' "${dnsnet}" | sed 's/^/      /'
   fi
 else
-  note "python3 absent: AdGuard's published addresses and Unbound's address were not checked"
+  note "python3 absent: AdGuard's published addresses, Unbound's address and Squid's resolver were not checked"
 fi
 
 # Authentik keeps uploads below /data/media, which its image links to /media,
@@ -2677,7 +2810,8 @@ except (OSError, ValueError, KeyError):
     print("UNREADABLE")
     sys.exit(0)
 problems = []
-values = {key: os.environ.get(key, "") for key in ("AUTHENTIK_SECRET_KEY", "PG_PASS", "CF_DNS_API_TOKEN")}
+values = {key: os.environ.get(key, "") for key in ("AUTHENTIK_SECRET_KEY", "PG_PASS", "CF_DNS_API_TOKEN",
+                                                    "CF_EMAIL_SEND_TOKEN")}
 for name, svc in sorted(services.items()):
     for key, value in sorted((svc.get("environment") or {}).items()):
         for secret, have in values.items():
@@ -2687,7 +2821,7 @@ for name, svc in sorted(services.items()):
 authentik = {"AUTHENTIK_SECRET_KEY": "file:///run/secrets/secret_key",
              "AUTHENTIK_POSTGRESQL__PASSWORD": "file:///run/secrets/pg_pass"}
 want = {"authentik-server": ("authentik", authentik),
-        "authentik-worker": ("authentik", authentik),
+        "authentik-worker": ("authentik", dict(authentik, AUTHENTIK_EMAIL__PASSWORD="file:///run/secrets/email_token")),
         "authentik-postgres": ("postgres", {"POSTGRES_PASSWORD_FILE": "/run/secrets/pg_pass"}),
         "traefik": ("traefik", {"CF_DNS_API_TOKEN_FILE": "/run/secrets/cf_dns_api_token"})}
 for name, (folder, keys) in sorted(want.items()):
@@ -2709,7 +2843,7 @@ print("\n".join(problems) if problems else "CLEAN")
 SECRETSPY
 )"
   if [[ "${secretfiles}" == CLEAN ]]; then
-    pass "Authentik's key and database password, and the ACME token, reach their containers as files under /run/secrets, in no environment"
+    pass "Authentik's key, database password and mail token, and the ACME token, reach their containers as files under /run/secrets, in no environment"
   elif [[ "${secretfiles}" == UNREADABLE ]]; then
     bad "could not read the services from the stacks' model, where the secrets reach their containers is unverified"
   else
@@ -2718,14 +2852,13 @@ SECRETSPY
   fi
 fi
 
-# NET_RAW crafts packets on every network a container shares, ARP on gw_edge
-# among them. Podman's defaults leave it out, Docker's held it, and a drop
-# keeps it out whatever a containers.conf grants. wg-easy adds it, and must:
-# its hooks run legacy iptables, which opens a raw socket, in the host's
-# namespace where NET_ADMIN already reaches further, and without it they fail
-# and WireGuard comes up masquerading nothing (docs/decisions.md, its row). Every
-# service has a PID limit, at most 2048, so a fork bomb or a thread leak in
-# one stops there rather than at the Pi's own (docs/decisions.md, its row).
+# Every service drops ALL and adds back exactly what HELD names, each set
+# found by a run of its start with every other capability gone
+# (docs/decisions.md, its row). A new service adds none until a run shows it
+# needs one. wg-easy's NET_ADMIN holds without NET_RAW because its hooks are
+# empty: the seeded ones run legacy iptables, which opens a raw socket. Every
+# service has a PID limit, at most 2048, so a fork bomb or a thread leak in one
+# stops there rather than at the Pi's own (docs/decisions.md, its row).
 if command -v python3 >/dev/null; then
   capabilities="$(python3 - "${RENDERED}/.compose.json" 2>&1 <<'CAPSPY'
 import json, sys
@@ -2735,17 +2868,24 @@ try:
 except (OSError, ValueError, KeyError):
     print("UNREADABLE")
     sys.exit(0)
+HELD = {
+    "adguardhome": {"NET_BIND_SERVICE"},
+    "authentik-postgres": {"CHOWN", "DAC_OVERRIDE", "FOWNER", "SETGID", "SETUID"},
+    "config-render": {"DAC_OVERRIDE"},
+    "traefik": {"NET_BIND_SERVICE"},
+    "unbound": {"NET_BIND_SERVICE", "SETGID", "SETUID"},
+    "wg-easy": {"NET_ADMIN"},
+}
 problems = []
 for name, svc in sorted(services.items()):
     caps = {key: {str(c).upper().removeprefix("CAP_") for c in svc.get(key) or []} for key in ("cap_drop", "cap_add")}
-    if name != "wg-easy" and not caps["cap_drop"] & {"ALL", "NET_RAW"}:
-        problems.append("%s keeps NET_RAW wherever its runtime's defaults hold it: drop ALL, or NET_RAW" % name)
-    for cap in sorted(caps["cap_add"] & {"NET_RAW", "NET_ADMIN", "SYS_ADMIN", "SYS_MODULE", "SYS_PTRACE", "SYS_RAWIO", "ALL"}):
-        if (name, cap) not in (("wg-easy", "NET_ADMIN"), ("wg-easy", "NET_RAW")):
-            problems.append("%s adds %s, which reaches past the container into the network or the host" % (name, cap))
-    if name == "wg-easy" and not {"NET_ADMIN", "NET_RAW"} <= caps["cap_add"] - caps["cap_drop"]:
-        problems.append("wg-easy does not add both NET_ADMIN and NET_RAW: its hooks run legacy iptables, which needs"
-                        " a raw socket, and Podman's default set holds no NET_RAW")
+    if "ALL" not in caps["cap_drop"]:
+        problems.append("%s keeps its runtime's default capabilities: drop ALL, and add back what a run of its start"
+                        " shows it needs" % name)
+    for cap in sorted(caps["cap_add"] - HELD.get(name, set())):
+        problems.append("%s adds %s, which no run of its start has needed" % (name, cap))
+    for cap in sorted(HELD.get(name, set()) - caps["cap_add"]):
+        problems.append("%s does not add %s, which its start needs" % (name, cap))
     if "no-new-privileges:true" not in (svc.get("security_opt") or []):
         problems.append("%s lacks no-new-privileges:true" % name)
     if svc.get("privileged"):
@@ -2758,59 +2898,12 @@ print("\n".join(problems) if problems else "CLEAN")
 CAPSPY
 )"
   if [[ "${capabilities}" == CLEAN ]]; then
-    pass "every service drops NET_RAW, wg-easy aside, none adds a capability that reaches the network or the host but wg-easy's NET_ADMIN and NET_RAW, and each has no-new-privileges and a PID limit of at most 2048"
+    pass "every service drops ALL and adds back only what its start needs, wg-easy NET_ADMIN alone, and each has no-new-privileges and a PID limit of at most 2048"
   elif [[ "${capabilities}" == UNREADABLE ]]; then
     bad "could not read the services from the stacks' model: their capabilities are unverified"
   else
     bad "a service keeps or adds a capability it should not:"
     printf '%s\n' "${capabilities}" | sed 's/^/      /'
-  fi
-fi
-
-# Podman runs a plain health check first a whole interval after the start,
-# so a service read as starting until then, and what waits on it waited too.
-# start_interval becomes a startup check, run at that pace until it first
-# passes, which lets the interval stay long (docs/decisions.md, Health checks
-# start fast, then run every two minutes).
-if command -v python3 >/dev/null; then
-  healthpace="$(python3 - "${RENDERED}/.compose.json" 2>&1 <<'HEALTHPY'
-import json, re, sys
-
-def seconds(text):
-    parts = re.fullmatch(r"(?:(\d+)h)?(?:(\d+)m(?!s))?(?:(\d+)s)?", str(text or ""))
-    if not parts or not any(parts.groups()):
-        return None
-    h, m, s = (int(p or 0) for p in parts.groups())
-    return h * 3600 + m * 60 + s
-
-try:
-    services = json.load(open(sys.argv[1]))["services"]
-except (OSError, ValueError, KeyError):
-    print("UNREADABLE")
-    sys.exit(0)
-problems = []
-for name, svc in sorted(services.items()):
-    hc = svc.get("healthcheck") or {}
-    test = hc.get("test") or []
-    if hc.get("disable") or not test or str(test[0] if isinstance(test, list) else test).upper() == "NONE":
-        continue
-    every, start = seconds(hc.get("interval") or "30s"), seconds(hc.get("start_interval"))
-    if start is None or not 0 < start <= 10:
-        problems.append("%s's health check has no start_interval from 1s to 10s, so it reads starting for a whole "
-                        "interval after each start" % name)
-    elif every is None or every <= start:
-        problems.append("%s's health check runs every %s, no slower than its start_interval, %s"
-                        % (name, hc.get("interval"), hc.get("start_interval")))
-print("\n".join(problems) if problems else "CLEAN")
-HEALTHPY
-)"
-  if [[ "${healthpace}" == CLEAN ]]; then
-    pass "every health check has a start_interval of at most 10 seconds, so each service reads healthy as soon as it is"
-  elif [[ "${healthpace}" == UNREADABLE ]]; then
-    bad "could not read the services from the stacks' model: their health checks' pace is unverified"
-  else
-    bad "a health check would hold its service at starting for a whole interval:"
-    printf '%s\n' "${healthpace}" | sed 's/^/      /'
   fi
 fi
 
@@ -2895,7 +2988,7 @@ else
   note "python3 absent: WG_PORT was not checked against the ports the stacks publish"
 fi
 
-# adguardhome-sync v0.10.2 exits 0 whatever happens and, at its defaults, never
+# adguardhome-sync v0.10.3 exits 0 whatever happens and, at its defaults, never
 # exits at all. Its feature switches count only as the literal string, and any
 # per-replica switch turns every feature back on for that replica, blocklists
 # included. It also reads NAME_FILE, the content of the file named, as NAME for
@@ -2966,7 +3059,7 @@ if env.get("SSL_CERT_FILE") != pin_dir + "/adguard.crt" or env.get("SSL_CERT_DIR
                     % (env.get("SSL_CERT_FILE"), env.get("SSL_CERT_DIR"), pin_dir, pin_dir))
 # The image's CMD reads /config/adguardhome-sync.yaml when it exists, and that
 # file or a flag (--replica-insecure-skip-verify) switches verification off
-# where nothing above would see it (v0.10.2 Dockerfile L56-L57,
+# where nothing above would see it (v0.10.3 Dockerfile L56-L57,
 # internal/config/file.go L12-L25, flags.go L78-L83). Go reads every file in
 # SSL_CERT_DIR. So the service runs the image's CMD and mounts the pin alone.
 for key in ("command", "entrypoint"):
@@ -3005,7 +3098,7 @@ if "REDIRECT_POLICY_NO_OF_REDIRECTS" in env:
     problems.append("REDIRECT_POLICY_NO_OF_REDIRECTS is set: the tool would follow a redirect, to plain "
                     "HTTP included, where unset a redirect fails the request (internal/client/client.go:90-99)")
 # The tool writes nothing and needs no capability, whatever its image holds:
-# scratch at v0.10.2 (Dockerfile L43), and a shell, apk and Go's toolchain at
+# scratch at v0.10.3 (Dockerfile L43), and a shell, apk and Go's toolchain at
 # v0.9.5, should a later release carry them again.
 if svc.get("read_only") is not True:
     problems.append("read_only is not true: the tool writes nothing")
@@ -3135,7 +3228,7 @@ else
 fi
 
 # One dynamic file Traefik cannot decode fails collectFileConfigs for the whole
-# directory (v3.8.2): a running Traefik logs it and keeps its old routes, and
+# directory (v3.8.3): a running Traefik logs it and keeps its old routes, and
 # at its next start (a power cut, an image bump) every file router is gone
 # and every label router on a chain-*@file with it. yaml.v3, which it decodes
 # with, also refuses a key given twice in one mapping, where PyYAML keeps the
@@ -3227,7 +3320,7 @@ fi
 # every caller, so the CrowdSec plugin judges the TCP peer as lan-only does.
 # Trusted, the header reaches the plugin, which takes the client from it
 # whatever the sender, since with forwardedHeadersTrustedIPs unset it trusts
-# every peer's (pkg/ip/ip.go at v1.8.4): a caller naming a WG_SUBNET
+# every peer's (pkg/ip/ip.go at v1.8.5): a caller naming a WG_SUBNET
 # address would skip the bouncer and the WAF, and AppSec would file its alerts,
 # and the bans they raise, against an address of the caller's choosing. The
 # plugin's forwardedHeadersCustomName reaches the same end through a header
@@ -3364,7 +3457,7 @@ if [[ -f "${RENDERED}/nftables/gateway.nft" ]]; then
                 ADMIN_SUBNET="${ADMIN_SUBNET:-}" NARROW="${NARROW}" WG_PORT="${WG_PORT:-}" \
                 IOT_SUBNET="${IOT_SUBNET:-}" GEO_ALLOW="${GEO_ALLOW:-}" \
                 env "${vm_env[@]}" VMS="${vms[*]}" python3 - "${NFT_LOADED}" 2>&1 <<'ORDERPY'
-import contextlib, ipaddress, os, re, sys
+import contextlib, functools, ipaddress, os, re, sys
 from fnmatch import fnmatchcase
 
 env = os.environ
@@ -3678,8 +3771,14 @@ def expand(values):
 
 
 def nets(values):
+    return _nets(tuple(values))
+
+
+@functools.lru_cache(maxsize=None)
+def _nets(values):
     # A range is valid nft. A concatenation or anything else raises, and
-    # judge() reads that as a rule that may match.
+    # judge() reads that as a rule that may match. Each rule's values are
+    # read once, however many packets ask about them.
     found = []
     for v in values:
         lo, dash, hi = v.partition("-")
@@ -3688,7 +3787,7 @@ def nets(values):
                                                            ipaddress.ip_address(hi.strip())))
         else:
             found.append(ipaddress.ip_network(v, strict=False))
-    return found
+    return tuple(found)
 
 
 def cover(have, of, overlaps, subtract):
@@ -3699,6 +3798,16 @@ def cover(have, of, overlaps, subtract):
     for o in of:
         rest = [piece for h in rest for piece in subtract(h, o)]
     return True if not rest else None
+
+
+@functools.lru_cache(maxsize=None)
+def addr_cover(have, of):
+    return cover(have, of, lambda h, o: h.overlaps(o), addr_cut)
+
+
+@functools.lru_cache(maxsize=None)
+def port_cover(have, of):
+    return cover(have, of, lambda h, o: h[0] <= o[1] and o[0] <= h[1], port_cut)
 
 
 def addr_cut(h, o):
@@ -3725,11 +3834,16 @@ def number(v):
 
 
 def spans(values):
+    return _spans(tuple(values))
+
+
+@functools.lru_cache(maxsize=None)
+def _spans(values):
     found = []
     for v in values:
         lo, _, hi = str(v).partition("-")
         found.append((number(lo), number(hi or lo)))
-    return found
+    return tuple(found)
 
 
 class Besides(tuple):
@@ -3742,6 +3856,7 @@ SELECTORS = {("ip", "saddr"), ("ip", "daddr"), ("ip", "protocol"), ("meta", "l4p
 # Selectors whose value is not modelled but whose shape is known: one operand,
 # so what follows is a match of its own. Each may match.
 UNMODELLED = {("icmp", "type"), ("icmp", "code")}
+KNOWN = SELECTORS | UNMODELLED
 # Where the flow was addressed before any DNAT.
 ORIGINAL = ("ct", "original", "ip", "daddr")
 
@@ -3766,12 +3881,11 @@ def field(sel, values, pkt):
             return None
         return any(fnmatchcase(name, v) for v in values)
     if sel in (("ip", "saddr"), ("ip", "daddr")):
-        return cover(pkt[sel[1]], nets(values), lambda h, o: h.overlaps(o), addr_cut)
+        return addr_cover(tuple(pkt[sel[1]]), nets(values))
     if sel == ORIGINAL:
         # None where the packet may or may not have been DNAT'd, and so may
         # have been addressed anywhere.
-        return None if pkt["orig"] is None else cover(pkt["orig"], nets(values), lambda h, o: h.overlaps(o),
-                                                      addr_cut)
+        return None if pkt["orig"] is None else addr_cover(tuple(pkt["orig"]), nets(values))
     if sel in (("ip", "protocol"), ("meta", "l4proto")):
         # A number as number() reads one, or a name this knows. Any other name
         # comes from the host's /etc/protocols, which this does not read.
@@ -3785,7 +3899,7 @@ def field(sel, values, pkt):
                 protos.add(PROTOS[v])
         return pkt["proto"] in protos
     if sel[1] in ("dport", "ttl"):
-        return cover(pkt[sel[1]], spans(values), lambda h, o: h[0] <= o[1] and o[0] <= h[1], port_cut)
+        return port_cover(tuple(pkt[sel[1]]), spans(values))
     if sel == ("ct", "state"):
         if not set(values) <= CT_STATES:
             return None
@@ -3840,7 +3954,7 @@ def judge(rule, pkt):
             sel = (t,)
         elif toks[i:i + len(ORIGINAL)] == list(ORIGINAL):
             sel = ORIGINAL
-        elif isinstance(nxt, str) and (t, nxt) in SELECTORS | UNMODELLED:
+        elif isinstance(nxt, str) and (t, nxt) in KNOWN:
             sel = (t, nxt)
         else:
             sel = None
@@ -5143,7 +5257,7 @@ fi
 # container with none, and globbing *.yaml at the top of the dynamic directory
 # missed the .yml, .toml and subdirectory files Traefik loads as well. So:
 # labels from the stacks' own merged model, every profile on. Files walked as
-# collectFileConfigs walks them at v3.8.2, the first definition of a name
+# collectFileConfigs walks them at v3.8.3, the first definition of a name
 # winning as ResourceStrategySkipDuplicates has it. Field names folded as
 # paerser folds them. TCP and UDP routers included.
 # ---------------------------------------------------------------------------
@@ -5219,7 +5333,7 @@ def section(doc, *path):
 
 def files(directory):
     # os.ReadDir order, a directory read where it sorts: what
-    # collectFileConfigs walks at v3.8.2. Extensions as isFileSupported.
+    # collectFileConfigs walks at v3.8.3. Extensions as isFileSupported.
     try:
         entries = sorted(os.scandir(directory), key=lambda e: e.name)
     except OSError as exc:
@@ -5372,6 +5486,39 @@ for proto in model:
             problems.append("%s router %s is defined by both the file provider and a label. Every check that names "
                             "a router, and every monitor, would mean either" % (proto.upper(), name))
 
+# wake (wake.yaml) is the page a guest's route shows while the guest does not
+# answer, and it grants and refuses nothing. So it is held to its own rule
+# here, then set aside, and every check below reads the chain alone: last on
+# every route in the guests' files whose service is a guest's, and on no other
+# route, where it would wake the Proxmox host for an outage of the Pi's own
+# (docs/08-proxmox.md §14).
+GUEST_FILES = {"media.yaml", "apps.yaml", "personal.yaml", "proxmox.yaml", "dmz-web.yaml", "dmz-api.yaml"}
+for key, r in model["http"]["routers"].items():
+    mws = [str(m) for m in r.get("middlewares") or []]
+    at = [i for i, m in enumerate(mws) if m.split("@")[0] == "wake"]
+    service = str(r.get("service") or "").split("@")[0]
+    guest = key.endswith("@file") and r.get("source") in GUEST_FILES and service not in ("noop", "waker")
+    if guest and at != [len(mws) - 1]:
+        problems.append("router %s forwards to a guest of the Proxmox host without wake last: while the host "
+                        "sleeps its page wakes nothing" % key.rsplit("@", 1)[0])
+    elif not guest and at:
+        problems.append("router %s carries wake, which belongs on a guest's route alone: here it would wake the "
+                        "Proxmox host for an outage of the Pi's own" % key.rsplit("@", 1)[0])
+    if at:
+        r["middlewares"] = [m for i, m in enumerate(mws) if i not in at]
+    if guest and model["http"]["services"].get(service + "@file", {}).get("source") not in GUEST_FILES:
+        problems.append("router %s forwards to %s, which no guest's file defines, so the waker counts none of its "
+                        "requests and the Proxmox host may sleep while it is used" % (key.rsplit("@", 1)[0], service))
+# The waker's cgi-bin/quiet counts the requests of the services these files
+# define, so it names the same files.
+try:
+    named = re.search(r'^files="([^"]*)"$', open("config/static/waker/cgi-bin/quiet").read(), re.M)
+except OSError:
+    named = None
+if not named or {f + ".yaml" for f in named.group(1).split()} != GUEST_FILES:
+    problems.append("config/static/waker/cgi-bin/quiet does not name the guests' files, %s, in its files=, so the "
+                    "Proxmox host's guests are not the services it counts" % ", ".join(sorted(GUEST_FILES)))
+
 with open(out_path, "w") as f:
     json.dump(model, f, indent=1)
 print("\n".join(["FAIL " + p for p in dict.fromkeys(problems)] + ["DONE"]))
@@ -5461,7 +5608,7 @@ fi
 
 # A failover service that falls back on a response's status holds each
 # request's body in memory to send it again, and by default with no limit
-# (pkg/server/service/loadbalancer/failover/failover.go at v3.8.2, which says
+# (pkg/server/service/loadbalancer/failover/failover.go at v3.8.3, which says
 # so in its log). Each such service names the most it holds.
 if [[ -s "${TRAEFIK_MODEL}" ]]; then
   failover_body="$(python3 - "${TRAEFIK_MODEL}" 2>&1 <<'FAILOVERPY'
@@ -5717,10 +5864,10 @@ fi
 # there must be one look.yaml names, and an SVG of shapes alone, since a script
 # in one opened at its own address would run as Authentik, or a PNG. A flow's
 # page names a reef's light file in its head and its dark one for the dark
-# theme (flows/templates/if/flow.html at 2026.11.0), but the user interface
+# theme (flows/templates/if/flow.html at 2026.11.1), but the user interface
 # applies its settings' addresses as they stand, so each of those is one file
 # for both themes. The icon is the one the status page wears. The settings are
-# those the user interface reads (web/src/common/ui/config.ts at 2026.11.0),
+# those the user interface reads (web/src/common/ui/config.ts at 2026.11.1),
 # where a typo is ignored without a word, and each application access.yaml lets
 # the library show wears a Font Awesome icon in place of its initial.
 # ---------------------------------------------------------------------------
@@ -6012,7 +6159,7 @@ def scoped(sel):
 
 # The second factor's stage draws the form for the device chosen as an
 # element of its own, which does not carry the stage's part
-# (web/src/flow/stages/authenticator_validate at 2026.11.0). Every factor a
+# (web/src/flow/stages/authenticator_validate at 2026.11.1). Every factor a
 # blueprint offers needs its form styled as the stage is, but for what only
 # the stage itself draws.
 CHALLENGE = ':host([part~="challenge"])'
@@ -6254,7 +6401,7 @@ def decided(node, path):
 
 
 # Whether a Host argument names a host, as host() in pkg/muxer/http/matcher.go
-# reads it at v3.8.2: without regard to case, `*` as every host, a leading *
+# reads it at v3.8.3: without regard to case, `*` as every host, a leading *
 # as the first label, empty or not, and a trailing dot on the argument ignored.
 # It refuses any other argument but word characters, dots, hyphens and colons
 # after an optional `*.`, and that router is not built.
@@ -6422,10 +6569,19 @@ for name in sorted(n for n, c in chain_of.items() if c == ["chain-personal"]):
 # openGym's web app calls cross-origin, which no preflight could pass through
 # forward auth, are on chain-internal, and that router alone may be: each
 # takes openNutrition's own credential, and the checks of nutrition.${DOMAIN}
-# below hold it to those two paths.
+# below hold it to those two paths. So is the bills' calendar, which a phone's
+# calendar polls with no cookie and no sign-in: its address is its
+# credential, and the check below holds its rule to that one path.
 CROSS_ORIGIN = {"opennutrition-integration"}
+BY_ADDRESS = {"bills": r"Host(`bills.%s`) && PathRegexp(`^/[0-9a-f]{64}/bills\.ics$`)" % domain}
 for name in sorted(to_personal):
     if name in CROSS_ORIGIN and chain_of[name] == ["chain-internal"]:
+        continue
+    if name in BY_ADDRESS and chain_of[name] == ["chain-internal"]:
+        if routers[name][0] != BY_ADDRESS[name]:
+            problems.append("router %s is on chain-internal with the rule %s, not %s: the household would reach "
+                            "more of the personal VM than the calendar's secret address" % (
+                                name, routers[name][0], BY_ADDRESS[name]))
         continue
     if chain_of[name] not in (["chain-personal"], ["chain-admin"]):
         problems.append("router %s forwards to the personal VM (%s) on %s, not chain-personal or chain-admin: the "
@@ -6434,7 +6590,7 @@ for name in sorted(to_personal):
 
 # The outpost signs in an Authorization header, Bearer or Basic with an app
 # password, with no second factor and whatever intercept_header_auth says
-# (2026.11.0: src/outpost/proxy/auth.rs:226-269). Forward auth must send it
+# (2026.11.1: src/outpost/proxy/auth.rs:226-269). Forward auth must send it
 # none, and no router may hand a client the endpoints that read one.
 for name, m in sorted(middlewares.items()):
     fa = m.get("forwardauth")
@@ -6479,7 +6635,7 @@ if outpost.get("authentik_host") != "https://auth.%s" % domain:
                     % (outpost.get("authentik_host"), domain))
 
 # sign_out and the outpost's other paths are served by its own handlers
-# (src/outpost/proxy/application/mod.rs at 2026.11.0), which only router
+# (src/outpost/proxy/application/mod.rs at 2026.11.1), which only router
 # authentik-outpost reaches. Forward auth handles the sign-in callback and a
 # signed logout itself (handlers/forward.rs:98-108) and lets the rest through
 # to the protected route, so that router must answer every path under
@@ -6487,7 +6643,7 @@ if outpost.get("authentik_host") != "https://auth.%s" % domain:
 # endpoints under auth/, which the check above keeps from every router, and,
 # being on chain-identity, nothing else. This reads its rule for "must" where
 # can_match reads for "may": Host and PathPrefix alone, in the four spellings
-# Traefik's parser registers (pkg/rules/parser.go at v3.8.2) and with
+# Traefik's parser registers (pkg/rules/parser.go at v3.8.3) and with
 # arguments it accepts, each leaf True, False or None and combined as Kleene's
 # logic does.
 def spelt(name, matcher):
@@ -6601,15 +6757,17 @@ for b in sorted(b for b in homarr.get("bindings", []) if not b.startswith("group
 # them and consents on Homarr's page (apps/nextjs/src/app/api/mcp/oauth/ at
 # v2.8.2), and a key outlives the session and the groups it was made with. Each
 # request below must be taken on mediahub.${DOMAIN} by a router on
-# noop@internal, and Homarr's own pages by none, as Traefik v3.8.2 chooses:
+# noop@internal, and Homarr's own pages by none, as Traefik v3.8.3 chooses:
 # the highest priority, a rule's length unless set (pkg/server/router/router.go
 # L252-254), and of equals none for certain.
 # Matchers are read as in pkg/muxer/http/matcher.go: a header by any value,
-# its name in any case, and ClientIP by the connection's own address
-# (L40-59), one IPv4 address or network here. Any other matcher this does not
-# read leaves the answer unknown, and unknown fails. A request given by host
-# and client alone leaves its path, method and headers unknown, so True means
-# every such request.
+# its name in any case, ClientIP by the connection's own address (L40-59),
+# one IPv4 address or network here, and a query by any value of its key as
+# Go's url.Values decodes it, in its own case. Any other matcher this does
+# not read leaves the answer unknown, and unknown fails. A request given by
+# host and client alone leaves its path, method, headers and query unknown,
+# so True means every such request. One given with its path and no query has
+# none.
 def client_in(arg, client):
     try:
         net = ipaddress.ip_network(arg, strict=False)
@@ -6649,6 +6807,10 @@ def matches(node, req):
             return args[1] in values()
         if spelt(name, "HeaderRegexp") and len(args) == 2:
             return any(re.search(args[1], v) for v in values())
+        if spelt(name, "Query") and len(args) == 2:
+            return args[1] in (req.get("query") or {}).get(args[0], [])
+        if spelt(name, "QueryRegexp") and len(args) == 2:
+            return any(re.search(args[1], v) for v in (req.get("query") or {}).get(args[0], []))
     except re.error:
         return None
     return None
@@ -6713,24 +6875,27 @@ for method, path, header, refused in (
                         % (what, winner[0]))
 
 # Ghostfolio's security-token sign-in, POST /api/v1/auth/anonymous, signs in
-# with any account's token around Authentik (auth.controller.ts at 3.104.0),
+# with any account's token around Authentik (auth.controller.ts at 3.108.0),
 # and the anonymous sign-up and the two routes that issue a new token make
-# one (user.controller.ts at 3.104.0). NestJS on Express takes each route in
-# any case and with a trailing slash. Each request below must be taken on
-# wealth.${DOMAIN} by a router on noop@internal, and Ghostfolio's own pages,
-# API and sign-in by none.
+# one, an account's own and an administrator's for any account
+# (user.controller.ts and users.controller.ts at 3.108.0). NestJS on Express
+# takes each route in any case and with a trailing slash. Each request below
+# must be taken on wealth.${DOMAIN} by a router on noop@internal, and
+# Ghostfolio's own pages, API, sign-in and user administration by none.
 folio_host = "wealth.%s" % domain
 for method, path, refused in (
         ("POST", "/api/v1/auth/anonymous", True), ("POST", "/API/V1/Auth/Anonymous", True),
         ("POST", "/api/v1/auth/anonymous/", True), ("GET", "/api/v1/auth/anonymous", True),
         ("POST", "/api/v1/user", True), ("POST", "/API/V1/User/", True),
-        ("POST", "/api/v1/user/access-token", True), ("POST", "/api/v1/user/c0ffee/Access-Token/", True),
+        ("POST", "/api/v1/user/access-token", True), ("POST", "/API/V1/User/Access-Token/", True),
+        ("POST", "/api/v1/users/c0ffee/access-token", True), ("POST", "/API/V1/Users/c0ffee/Access-Token/", True),
         ("GET", "/", False), ("GET", "/en/home", False), ("GET", "/api/v1/info", False),
         ("GET", "/api/v1/health", False), ("GET", "/api/auth/oidc", False),
         ("GET", "/api/auth/oidc/callback", False), ("POST", "/api/v1/auth/oauth/exchange-code", False),
         ("POST", "/api/v1/auth/anonymous/x", False),
         ("GET", "/api/v1/user", False), ("PUT", "/api/v1/user/setting", False),
-        ("POST", "/api/v1/user/c0ffee", False)):
+        ("POST", "/api/v1/user/c0ffee", False), ("GET", "/api/v1/users", False),
+        ("GET", "/api/v1/users/c0ffee", False), ("DELETE", "/api/v1/users/c0ffee", False)):
     if not os.environ.get("VM_PERSONAL_HOST") or folio_host in waiting:
         break
     what = "%s %s on %s" % (method, path, folio_host)
@@ -6748,7 +6913,7 @@ for method, path, refused in (
 
 # Aurral's onboarding makes an administrator of whoever completes it while
 # Aurral has none, and links Aurral to an aurral.org account
-# (backend/routes/onboarding.ts at v3.3.0). The media VM completes it before
+# (backend/routes/onboarding.ts at v3.5.2). The media VM completes it before
 # Aurral serves, and each request below must still be taken on
 # music.${DOMAIN} by a router on noop@internal, in any case and with a
 # trailing slash, and Aurral's own pages, API, sign-in and Subsonic API by none.
@@ -6789,10 +6954,59 @@ if os.environ.get("VM_MEDIA_HOST") and aurral_host not in waiting and next(
                     "Subsonic call carries reaches the log, its archive and Vector's copies: observability.accessLogs "
                     "false")
 
+# Audiobookshelf's /init makes a root account for whoever asks while it has
+# none (server/Server.js at v3.0.1). The media VM makes that account before
+# Audiobookshelf serves, and each request below must still be taken on
+# audiobooks.${DOMAIN} by a router on noop@internal, in any case and with a
+# trailing slash, and Audiobookshelf's own pages, API and sign-in by none. A
+# request with a token in its query, as its web client and its phone apps
+# send for each cover, file and stream, is taken by audiobookshelf-token,
+# which writes no access log: the token signs in as its account, for an hour
+# or, an API key, until revoked (server/auth/ at v3.0.1).
+abs_host = "audiobooks.%s" % domain
+for method, path, query, refused in (
+        ("POST", "/init", {}, True), ("POST", "/INIT/", {}, True), ("GET", "/Init", {}, True),
+        ("POST", "/init", {"token": ["t"]}, True),
+        ("GET", "/", {}, False), ("GET", "/login", {}, False), ("POST", "/login", {}, False),
+        ("GET", "/status", {}, False), ("GET", "/auth/openid", {"callback": ["/login"]}, False),
+        ("GET", "/auth/openid/callback", {"code": ["c"], "state": ["s"]}, False),
+        ("GET", "/auth/openid/mobile-redirect", {"code": ["c"], "state": ["s"]}, False),
+        ("GET", "/initx", {}, False), ("GET", "/init/x", {}, False), ("GET", "/api/me", {"tokenx": ["t"]}, False),
+        ("GET", "/api/items/i/cover", {"token": ["t"]}, False), ("GET", "/hls/s/output.m3u8", {"token": ["t"]}, False),
+        ("GET", "/api/items/i/file/f", {"ts": ["1"], "token": ["t"]}, False),
+        ("GET", "/api/items/i/cover", {"token": [""]}, False)):
+    if not os.environ.get("VM_MEDIA_HOST") or abs_host in waiting:
+        break
+    what = "%s %s%s on %s" % (method, path, "?" + "&".join("%s=%s" % (k, v) for k, vs in query.items() for v in vs)
+                              if query else "", abs_host)
+    winner, why = taken({"host": abs_host, "path": path, "method": method, "headers": {}, "query": query})
+    token = "token" in query
+    if winner is None:
+        problems.append("whether %s is %s cannot be read from Traefik's routers: %s"
+                        % (what, "refused" if refused else "Audiobookshelf's", why))
+    elif refused:
+        if winner[1] != "noop@internal":
+            problems.append("%s reaches router %s, not a refusal on noop@internal: Audiobookshelf's /init makes a "
+                            "root account for whoever asks while it has none" % (what, winner[0]))
+    elif winner[1] == "noop@internal":
+        problems.append("%s is refused by router %s: Audiobookshelf's own pages, API and sign-in are refused with it"
+                        % (what, winner[0]))
+    elif token != (winner[0] == "audiobookshelf-token"):
+        problems.append("%s reaches router %s: %s" % (what, winner[0], (
+            "only audiobookshelf-token, which writes no access log, may take a request with a token in its query, "
+            "which signs in as its account" if token else
+            "audiobookshelf-token takes only requests with a token in their query")))
+if os.environ.get("VM_MEDIA_HOST") and abs_host not in waiting and next(
+        ((r.get("observability") or {}).get("accesslogs") for k, r in http["routers"].items()
+         if k.rsplit("@", 1)[0] == "audiobookshelf-token"), None) is not False:
+    problems.append("router audiobookshelf-token writes an access log, or is missing, and the token each of "
+                    "Audiobookshelf's covers, files and streams carries reaches the log, its archive and Vector's "
+                    "copies: observability.accessLogs false")
+
 # Authentik's API for what runs code inside it, or names a script for its
 # pages, as its security hardening guide lists it: a write to any of it must
 # be taken on auth.${DOMAIN} by a router on noop@internal, in any case and
-# however a slash is written. Traefik v3.8.2 routes a path with every escape
+# however a slash is written. Traefik v3.8.3 routes a path with every escape
 # decoded but a reserved character's written in capitals, %2F among them
 # (pkg/muxer/http/mux.go), and Authentik hands the path on for Django to
 # decode the rest. Reads of the same, the rest of the API, the sign-in and
@@ -6844,8 +7058,9 @@ for method, path, want in (
 
 # Inbox Zero's webhooks and scheduled calls are the VM's relay's, made on
 # the stack's own network, and Traefik answers each itself, in any case, as
-# it does the routes of the features switched off there. Its pages, its
-# sign-in's callbacks and its own API reach it.
+# it does the routes of the features switched off there and its SSO plugin's
+# registry of providers. Its pages, its sign-in through Authentik, its
+# sign-in's callbacks, the linking of a mailbox and its own API reach it.
 inbox_host = "inbox.%s" % domain
 for method, path, refused in (
         ("POST", "/api/google/webhook", True), ("POST", "/API/Google/Webhook", True),
@@ -6858,8 +7073,13 @@ for method, path, refused in (
         ("GET", "/api/mcp/integrations", True), ("POST", "/api/stripe/webhook", True),
         ("POST", "/api/lemon-squeezy/webhook", True), ("POST", "/api/apple/webhook", True),
         ("GET", "/api/v1/rules", True), ("GET", "/api/sso/signin", True), ("POST", "/api/mobile-review/sign-in", True),
+        ("POST", "/api/auth/sso/register", True), ("POST", "/API/Auth/SSO/Delete-Provider", True),
+        ("GET", "/api/auth/sso/providers", True), ("GET", "/api/auth/sso/saml2/sp/metadata", True),
         ("GET", "/api/public/booking-links/household", True), ("GET", "/book/household", True), ("GET", "/book", True),
         ("GET", "/", False), ("GET", "/login", False), ("GET", "/api/health", False),
+        ("GET", "/estate/sign-in.html", False), ("POST", "/api/auth/sign-in/sso", False),
+        ("GET", "/api/auth/sso/callback/authentik", False), ("GET", "/connect-mailbox", False),
+        ("GET", "/api/google/linking/auth-url", False),
         ("GET", "/api/auth/callback/google", False), ("GET", "/api/google/linking/callback", False),
         ("GET", "/api/google/calendar/callback", False), ("POST", "/api/watch", False), ("GET", "/api/user/me", False),
         ("GET", "/api/user/meeting-briefs", False), ("GET", "/api/ai/models", False), ("GET", "/bookshelf", False)):
@@ -6960,12 +7180,16 @@ for method, path, kind in (
 # off-box copy. Nor does Ghostfolio's, whose paths name the portfolio's
 # holdings, and whose sign-in returned through /<language>/auth/<token> before
 # 3.104.0. Nor do Inbox Zero's, whose paths name the couple's correspondents,
-# Nametag's, whose searches name the people the couple knows, and
+# Nametag's, whose searches name the people the couple knows,
 # openNutrition's, whose paths carry the days of the couple's diary and the
-# barcodes and searches of what they eat.
+# barcodes and searches of what they eat, and the bills' calendar's, whose
+# path is its credential, and its refusal's, whose paths hold that address
+# mistyped.
 for name, carried in (("actual", "its sign-in's session token"), ("ghostfolio", "the portfolio's holdings"),
                       ("inbox-zero", "the couple's correspondents"), ("nametag", "the people the couple knows"),
-                      ("opennutrition", "the days of the couple's food diary and what they eat")):
+                      ("opennutrition", "the days of the couple's food diary and what they eat"),
+                      ("bills", "the calendar's secret address"),
+                      ("bills-refused", "a mistyped calendar address")):
     if not os.environ.get("VM_PERSONAL_HOST"):
         break
     key = next((k for k in http["routers"] if k.rsplit("@", 1)[0] == name), None)
@@ -6974,6 +7198,30 @@ for name, carried in (("actual", "its sign-in's session token"), ("ghostfolio", 
     elif (http["routers"][key].get("observability") or {}).get("accesslogs") is not False:
         problems.append("router %s writes an access log, and %s reaches the log, its archive and Vector's copies "
                         "with it: observability.accessLogs false" % (name, carried))
+
+# bills.${DOMAIN} answers the calendar's secret address from the personal VM
+# and nothing else. Every other path is taken by a refusal on noop@internal,
+# the address mistyped among them, which no router would otherwise take and
+# Traefik would log in full. A path below is an address in form, never the
+# operator's own.
+bills_host, address = "bills.%s" % domain, "/%s/bills.ics" % ("0f" * 32)
+for path, ours in ((address, True), (address + "/", False), (address.upper(), False), (address[:-4], False),
+                   (address.rsplit("/", 1)[0] + "/", False), ("/%s/bills.ics" % ("0f" * 31), False),
+                   ("/health", False), ("/", False)):
+    if not os.environ.get("VM_PERSONAL_HOST") or bills_host in waiting:
+        break
+    winner, why = taken({"host": bills_host, "path": path, "method": "GET", "headers": {}})
+    if winner is None:
+        problems.append("GET %s on %s reaches no router for certain, as %s: %s" % (
+            path, bills_host, why, "the calendar's address in form must reach bills" if ours else
+            "a request no router takes is logged with its path, the address mistyped"))
+    elif ours and winner[0] != "bills":
+        problems.append("GET %s on %s, the calendar's address in form, reaches router %s, not bills"
+                        % (path, bills_host, winner[0]))
+    elif not ours and winner[1] != "noop@internal":
+        problems.append("GET %s on %s reaches router %s, not a refusal on noop@internal: %s" % (
+            path, bills_host, winner[0], "the personal VM answers the calendar's address alone here"
+            if winner[0] == "bills" else "a request no router takes is logged with its path, the address mistyped"))
 
 # security-headers-sameorigin is security-headers but for X-Frame-Options,
 # SAMEORIGIN for DENY. Three routes take it, each through a chain that is its
@@ -7026,6 +7274,9 @@ if "omada" in chain_of and chain_of["omada"] != ["chain-admin-sameorigin"]:
     problems.append("router omada is on %s, not chain-admin-sameorigin alone: the controller's report export "
                     "frames its own page, which security-headers' X-Frame-Options: DENY refuses"
                     % (", ".join(chain_of["omada"]) or "no chain"))
+if "convertx" in chain_of and chain_of["convertx"] not in (["chain-household"], ["chain-admin"]):
+    problems.append("router convertx is on %s, not chain-household or chain-admin: ConvertX asks no sign-in of its "
+                    "own, so forward auth is the only one" % (", ".join(chain_of["convertx"]) or "no chain"))
 framed_apps = [app for framed, _, router, app in SAMEORIGIN if chain_of.get(router) == [framed]]
 framed_list = " and ".join(filter(None, [", ".join(framed_apps[:-1]), framed_apps[-1]])) if framed_apps else ""
 framed_said = ("%s alone may be framed, and by %s own origin alone"
@@ -7272,7 +7523,7 @@ for name, tile in tiles if admin_addr else []:
                             "to %s" % (name, status or "nothing", winner[0], ", ".join(map(str, urls)) or "nothing"))
 
 # A group binding admits the members of every group below the bound one
-# (User.all_groups at 2026.11.0), so where the household lands must not be
+# (User.all_groups at 2026.11.1), so where the household lands must not be
 # gateway-admins or under it, however the blueprints write the relation.
 def ancestors(group, seen=()):
     found = set()
@@ -7424,7 +7675,7 @@ for key in secrets + providers + ["AUTHENTIK_BOOTSTRAP_PASSWORD"]:
 # blueprints declare it. A device whose sign-ins keep failing is turned away
 # by a stage the reputation policy alone gates, ahead of upstream's
 # identification stage at 10 (flow-default-authentication-flow.yaml at
-# 2026.11.0), and judged as the device reaches it: Authentik keeps one plan
+# 2026.11.1), and judged as the device reaches it: Authentik keeps one plan
 # for every visitor not yet signed in (authentik/flows/planner.py), so a
 # stage judged in the plan would turn away all of them or none.
 rep = declared.get("reputation")
@@ -7536,6 +7787,7 @@ if python3 -c 'import yaml' 2>/dev/null; then
   else
     watched_rc=0
     watched="$(DOMAIN="${DOMAIN}" PI_LAN_IP="${PI_LAN_IP}" WG_HOST="${WG_HOST:-}" DDNS="${ddns_token:+on}" \
+                 EMAIL_ALIAS_DOMAIN="${EMAIL_ALIAS_DOMAIN:-}" \
                  python3 - "${RENDERED}/.kuma.json" "${TRAEFIK_MODEL}" \
                  scripts/schedule.sh config/templates/uptime-kuma stacks/*.yaml 2>&1 <<'KUMAPY'
 import glob, ipaddress, json, os, re, sys, yaml
@@ -7663,6 +7915,17 @@ if os.environ.get("DDNS") and not any(
     problems.append("the DDNS updater runs, and no dns monitor asks a public resolver for WG_HOST (%s): a "
                     "record deleted or a zone lapsed is heard only when a peer away from home fails"
                     % os.environ["WG_HOST"])
+# The email aliases likewise: their MX record, as the internet resolves it,
+# pointing at Cloudflare's hosts, or every alias refuses mail unheard until
+# the day's smoke.
+alias_domain = os.environ.get("EMAIL_ALIAS_DOMAIN", "").strip().lower()
+if alias_domain and not any(
+        m["type"] == "dns" and m.get("record") == "MX" and str(m.get("hostname", "")).lower() == alias_domain
+        and is_public(str(m.get("server", ""))) and str(m.get("suffix") or "").endswith("mx.cloudflare.net")
+        for m in declared["monitors"].values()):
+    problems.append("the email aliases are on, and no dns monitor asks a public resolver for %s's MX record "
+                    "ending in mx.cloudflare.net: a record deleted or moved refuses every alias's mail unheard"
+                    % alias_domain)
 
 names = {}
 for key, m in watched.items():
@@ -7675,12 +7938,14 @@ for name, keys in sorted(names.items()):
 
 # Every unit schedule.sh writes, and whether it alerts and reports. The
 # heartbeat's report of success is its own ping, which the check at
-# HEARTBEAT_URL misses, off the Pi, when it stops.
+# HEARTBEAT_URL misses, off the Pi, when it stops. The weekly reboot's is the
+# boot it makes, which make smoke misses by the Pi's uptime when it stops.
 units = {}
 for m in re.finditer(r"cat >/etc/systemd/system/([\w@.-]+)\.service <<'?(\w+)'?\n(.*?)\n\2\n",
                      open(schedule).read(), re.S):
     units[m.group(1)] = ("${ONFAILURE}" in m.group(3), "${KUMAPUSH}" in m.group(3),
-                         "ExecStart=${ROOT}/scripts/heartbeat.sh" in m.group(3))
+                         "ExecStart=${ROOT}/scripts/heartbeat.sh" in m.group(3) or
+                         "ExecStart=${ROOT}/scripts/weekly-reboot.sh" in m.group(3))
 jobs = set()
 for path in glob.glob(os.path.join(templates, "*.tmpl")):
     jobs.update(re.findall(r"(?m)^\s+job:\s*(\S+)\s*$", open(path).read()))
@@ -7691,8 +7956,8 @@ for key, m in sorted(watched.items()):
         if not units.get(m["job"], (False, False, False))[1]:
             problems.append("push monitor %s waits for %s, and no unit schedule.sh writes by that name reports to "
                             "it with ${KUMAPUSH}: it would go down and stay down" % (key, m["job"]))
-for unit, (alerts, reports, offbox) in sorted(units.items()):
-    if alerts and not (reports or offbox):
+for unit, (alerts, reports, elsewhere) in sorted(units.items()):
+    if alerts and not (reports or elsewhere):
         problems.append("%s alerts when it fails and does not report to Uptime Kuma when it succeeds, so it is "
                         "never missed if it stops running" % unit)
     if reports and unit not in jobs:
@@ -8256,6 +8521,44 @@ if [[ -n "${TZ:-}" ]]; then
 fi
 
 # ---------------------------------------------------------------------------
+# The Pi's weekly reboot is a day and a time systemd reads, and keeps clear of
+# the router's own. One set from 45 minutes before the router's could be held
+# its 30 minutes and then boot as the router goes down, which the Pi has not
+# been seen to survive (docs/gaps.md, 54). For 30 minutes after it the router
+# may still be bringing its WAN up (docs/decisions.md, The Pi reboots once a
+# week, after the router).
+# ---------------------------------------------------------------------------
+week_minute() {
+  local days=(Mon Tue Wed Thu Fri Sat Sun) i
+  [[ "$1" =~ ^(Mon|Tue|Wed|Thu|Fri|Sat|Sun)\ ([01][0-9]|2[0-3]):([0-5][0-9])$ ]] || return 1
+  for i in "${!days[@]}"; do [[ "${days[i]}" == "${BASH_REMATCH[1]}" ]] && break; done
+  echo $(( i * 1440 + 10#${BASH_REMATCH[2]} * 60 + 10#${BASH_REMATCH[3]} ))
+}
+for key in "${left_out[@]}"; do
+  note "${key} is not in .env, so it takes .env.example's ${!key}: add the line to choose it"
+done
+router_at=""
+if [[ -n "${ROUTER_REBOOT}" ]] && ! router_at="$(week_minute "${ROUTER_REBOOT}")"; then
+  bad "ROUTER_REBOOT=${ROUTER_REBOOT} is not a day and a time, as Sun 04:00, nor empty for none, so WEEKLY_REBOOT cannot be held clear of it"
+fi
+if [[ -z "${WEEKLY_REBOOT}" ]]; then
+  note "WEEKLY_REBOOT is empty, so the Pi reboots only when HOST_REBOOT_TIME or a person reboots it"
+elif ! pi_at="$(week_minute "${WEEKLY_REBOOT}")"; then
+  bad "WEEKLY_REBOOT=${WEEKLY_REBOOT} is not a day and a time, as Sun 04:45, nor empty for none"
+elif command -v systemd-analyze >/dev/null && [[ -n "${TZ:-}" ]] &&
+     ! systemd-analyze calendar "${WEEKLY_REBOOT} ${TZ}" >/dev/null 2>&1; then
+  bad "WEEKLY_REBOOT=${WEEKLY_REBOOT} in TZ=${TZ} is not a time systemd reads, which gateway-reboot.timer needs"
+elif [[ -z "${ROUTER_REBOOT}" ]]; then
+  pass "WEEKLY_REBOOT=${WEEKLY_REBOOT} is a day and a time, and ROUTER_REBOOT is empty, so there is no router reboot to keep clear of"
+elif [[ -z "${router_at}" ]]; then
+  :
+elif (( (gap = (pi_at - router_at + 10080) % 10080) < 30 || gap > 10080 - 45 )); then
+  bad "WEEKLY_REBOOT=${WEEKLY_REBOOT} is within 45 minutes before or 30 after the router's reboot, ROUTER_REBOOT=${ROUTER_REBOOT}: a Pi that boots while the router is down starts CrowdSec without the internet"
+else
+  pass "WEEKLY_REBOOT=${WEEKLY_REBOOT} keeps clear of the router's reboot, ROUTER_REBOOT=${ROUTER_REBOOT}"
+fi
+
+# ---------------------------------------------------------------------------
 # OnFailure= belongs in [Unit]. Placed in [Service] systemd warns once and
 # carries on: `systemd-analyze verify` prints "Unknown key name 'OnFailure' in
 # section 'Service', ignoring." and still exits 0, so a misplaced line looks
@@ -8303,7 +8606,7 @@ if [[ ! -f "${SYNCSH}" ]]; then
   note "standby-sync.sh's log verdict NOT checked: ${SYNCSH} does not exist"
 elif [[ ! -x "${SYNCSH}" ]]; then
   bad "${SYNCSH} is not executable: gateway-standby-sync.service cannot run it"
-else
+elif ((INSTALL == 0)); then
   logs="${RENDERED}/synclogs"
   mkdir -p "${logs}"
   at='"ts":"2026-09-26T09:07:02.114+1000","logger":"sync"'
@@ -8339,19 +8642,73 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# ALERT_URL usually carries its own credential: an ntfy topic is the password,
-# and a token in a query string is one too. Over http that is readable by
-# anything on the path, and the alert exists precisely for moments when the
-# network is not behaving.
+# The Pi's own ntfy, and the URLs that reach it (docs/decisions.md, Alerts go
+# to the Pi's own ntfy). Both passwords are needed at its every start, as the
+# files secret-files.sh writes, and make ntfy makes them. A URL to it signs
+# in as estate, in its user part, by NTFY_PASSWORD, at its own topic: a
+# password left from before a change is refused, and its alerts go nowhere.
+# Every URL is https: elsewhere an ntfy topic is the password, and a token in
+# a query string is one too. Over http either is readable by anything on the
+# path, and the alert exists precisely for moments when the network is not
+# behaving. A credential in a query is refused even so: Traefik's access log
+# keeps the query whole, and another service's may too.
 # ---------------------------------------------------------------------------
-if [[ -n "${ALERT_URL:-}" ]]; then
-  case "${ALERT_URL}" in
-    https://*) pass "ALERT_URL is https" ;;
-    *) bad "ALERT_URL is not https: it usually carries a topic or token, which"
-       printf '      would be sent in clear\n' ;;
-  esac
+if ! ntfy_out="$(DOMAIN="${DOMAIN:-}" NTFY_PASSWORD="${NTFY_PASSWORD:-}" \
+                 NTFY_READER_PASSWORD="${NTFY_READER_PASSWORD:-}" NTFY_UPSTREAM="${NTFY_UPSTREAM:-}" \
+                 ALERT_URL="${ALERT_URL:-}" HOUSEHOLD_ALERT_URL="${HOUSEHOLD_ALERT_URL:-}" \
+                 python3 -I - 2>&1 <<'NTFYPY'
+import os, re, urllib.parse
+
+env = os.environ
+host = "ntfy." + env.get("DOMAIN", "")
+for key in ("NTFY_PASSWORD", "NTFY_READER_PASSWORD"):
+    value = env.get(key, "")
+    if not value:
+        print("FAIL|%s is empty, and ntfy cannot start without it: make ntfy makes it" % key)
+    elif not re.fullmatch(r"[A-Za-z0-9]{16,128}", value):
+        print("FAIL|%s is not 16 to 128 letters and digits, the only characters a URL carries as they are" % key)
+if env.get("NTFY_PASSWORD") and env["NTFY_PASSWORD"] == env.get("NTFY_READER_PASSWORD"):
+    print("FAIL|NTFY_PASSWORD and NTFY_READER_PASSWORD are the same, so every phone could publish as the estate")
+upstream = env.get("NTFY_UPSTREAM", "")
+if not upstream:
+    print("note|NTFY_UPSTREAM is empty: no iPhone is woken for a message, and one shows it only when its app is opened")
+elif not re.fullmatch(r"https://[A-Za-z0-9.-]+(:[0-9]{1,5})?/?", upstream):
+    print("FAIL|NTFY_UPSTREAM is not an https server's root, such as https://ntfy.sh")
+for key, topic in (("ALERT_URL", "alerts"), ("HOUSEHOLD_ALERT_URL", "household")):
+    value = env.get(key, "")
+    if not value:
+        if key == "ALERT_URL":
+            print("note|ALERT_URL unset: a failed backup, drill, smoke test, off-box push, standby sync or heartbeat"
+                  " tells nobody. make ntfy points it at the Pi's own ntfy")
+        continue
+    if not value.startswith("https://"):
+        print("FAIL|%s is not https: it carries a password, a topic or a token, which would be sent in clear" % key)
+        continue
+    url = urllib.parse.urlsplit(value)
+    if re.search(r"(^|&)(auth|authorization|token|access_token)=", url.query, re.I):
+        print("FAIL|%s carries a credential in its query, which an access log keeps whole: put it in the URL's"
+              " user part, which a client sends as a header" % key)
+    elif url.hostname == host:
+        if (url.username, url.password, url.path, url.query, url.fragment) != ("estate", env.get("NTFY_PASSWORD"), "/" + topic, "", "") \
+                or url.port not in (None, 443):
+            print("FAIL|%s is the Pi's ntfy, but not https://estate:<NTFY_PASSWORD>@%s/%s, so ntfy refuses it or"
+                  " files it under another topic: empty it, then make ntfy" % (key, host, topic))
+        else:
+            print("OK|%s is the Pi's own ntfy, its %s topic, as estate" % (key, topic))
+    else:
+        print("note|%s is another service's, so what it is sent leaves the house: empty it, then make ntfy, to keep"
+              " it on the Pi" % key)
+NTFYPY
+)"; then
+  bad "the ntfy settings could not be read: ${ntfy_out}"
 else
-  note "ALERT_URL unset: a failed backup, drill, smoke test, off-box push, standby sync or heartbeat tells nobody"
+  while IFS='|' read -r level message; do
+    case "${level}" in
+      OK) pass "${message}" ;;
+      FAIL) bad "${message}" ;;
+      note) note "${message}" ;;
+    esac
+  done <<<"${ntfy_out}"
 fi
 
 # ---------------------------------------------------------------------------
@@ -8482,7 +8839,7 @@ out = []
 called = [("ALERT_URL", "Uptime Kuma's notifications", env.get("ALERT_URL", "")),
           ("LOG_REMOTE_URL", "Vector's remote sink", env.get("LOG_REMOTE_URL", ""))]
 # go-arg reads each variable as one CSV record (v1.6.1 parse.go), and Dozzle
-# v11.6.2 takes the URL, or an agent's host and port, before the first '|' of
+# v11.6.6 takes the URL, or an agent's host and port, before the first '|' of
 # each (container/host.go, container/agent/client.go).
 for entry in next(csv.reader([env.get("DOZZLE_REMOTE_HOSTS", "")]), []):
     if entry.strip():
@@ -8781,7 +9138,7 @@ for source in csp.get("img-src", []):
 
 # authentik-csp-admin is the admin interface's page's: authentik-csp's,
 # directive for directive, without Apple's script, which no admin page loads.
-# Its help panels build no script from their text (ak-mdx at 2026.11.0), so
+# Its help panels build no script from their text (ak-mdx at 2026.11.1), so
 # script built from a string stays out here as well.
 # chain-identity-admin is chain-identity's composition with it in
 # authentik-csp's place, so the page answers whom the sign-in answers, and
@@ -8985,7 +9342,7 @@ fi
 # Any other domains do the same: a router naming its own host, or a second
 # wildcard, orders a certificate of its own. So each must ask for exactly the
 # one ${DOMAIN} with *.${DOMAIN}. Option names are matched without regard to
-# case, as paerser v0.2.2, Traefik v3.8.2's decoder, matches them
+# case, as paerser v0.2.2, Traefik v3.8.3's decoder, matches them
 # (parser/nodes_metadata.go:159, parser/labels_decode.go:72): tls.certResolver
 # on a label orders a certificate exactly as tls.certresolver does.
 # ---------------------------------------------------------------------------
@@ -9418,14 +9775,18 @@ if [[ -f "${FILTERS}" ]]; then
   fi
 fi
 
-# The appliances' rules, the robot vacuum's (docs/09-iot.md §8.3) and the
-# television's (§6), asked of adguard-filters.sh as make reload asks it, which
-# refuses a vacuum.txt or tv.txt it cannot write rules from and an address
-# that is not four plain numbers. Where each address may be is judged here: on
-# LAN_SUBNET or IOT_SUBNET, where AdGuard meets the device by its own address,
-# and at none of the estate's own, whose lookups the rules would cut. Inside
-# ADMIN_SUBNET the device would pass admin-only too. The two may not share an
-# address, as one device cannot be both.
+# The devices' rules, the robot vacuum's (docs/09-iot.md §8.3), the
+# television's (§6) and the Meta Quest's (docs/decisions.md, The Quest is
+# refused Meta's shared CDN), and the media VM's (The media VM resolves the
+# names its own scripts call), asked of adguard-filters.sh as make reload asks
+# it, which refuses a vacuum.txt, tv.txt, quest.txt or media.txt it cannot
+# write rules from and an address that is not four plain numbers. The media
+# VM's address is judged with the other VMs', above. Where each address may
+# be is judged here: on LAN_SUBNET or IOT_SUBNET, where AdGuard meets the
+# device by its own address, and at none of the estate's own, whose lookups
+# the rules would cut. Inside ADMIN_SUBNET the device would pass admin-only
+# too. No two may share an address, as one device cannot be two, so each is
+# held apart from those before it.
 rules_written=1
 vacuum_rules="$(./scripts/adguard-filters.sh --print-rules 2>&1)" || rules_written=0
 placement() {  # placement VAR WHAT CUT
@@ -9433,7 +9794,8 @@ placement() {  # placement VAR WHAT CUT
     LAN_SUBNET="${LAN_SUBNET:-}" IOT_SUBNET="${IOT_SUBNET:-}" ADMIN_SUBNET="${ADMIN_SUBNET:-}" \
     PI_LAN_IP="${PI_LAN_IP:-}" ROUTER_IP="${ROUTER_IP:-}" DNS_VIP="${DNS_VIP:-}" \
     STANDBY_LAN_IP="${STANDBY_LAN_IP:-}" PROXMOX_HOST="${PROXMOX_HOST:-}" \
-    IOT_VACUUM_HOST="${IOT_VACUUM_HOST:-}" env "${vm_env[@]}" VMS="${vms[*]}" python3 - <<'PLACEPY'
+    IOT_VACUUM_HOST="${IOT_VACUUM_HOST:-}" TV_HOST="${TV_HOST:-}" \
+    env "${vm_env[@]}" VMS="${vms[*]}" python3 - <<'PLACEPY'
 import ipaddress, os
 
 env = os.environ
@@ -9456,8 +9818,8 @@ if nets["ADMIN_SUBNET"] is not None and host in nets["ADMIN_SUBNET"]:
     out.append("FAIL %s %s is inside ADMIN_SUBNET %s: membership of that range is the "
                "credential chain-admin accepts, and an appliance is no administrator" % (var, host, nets["ADMIN_SUBNET"]))
 others = ("PI_LAN_IP", "ROUTER_IP", "DNS_VIP", "STANDBY_LAN_IP", "PROXMOX_HOST") + tuple(env["VMS"].split())
-if var != "IOT_VACUUM_HOST":
-    others += ("IOT_VACUUM_HOST",)
+devices = ("IOT_VACUUM_HOST", "TV_HOST", "QUEST_HOST")
+others += devices[:devices.index(var)]
 for name in others:
     try:
         if env.get(name) and ipaddress.ip_address(env[name]) == host:
@@ -9501,6 +9863,30 @@ if (( rules_written == 1 )); then
       [[ -n "${line}" ]] && bad "${line#FAIL }"
     done <<<"${placed}"
   fi
+  if [[ -z "${QUEST_HOST:-}" ]]; then
+    pass "the Quest's names in config/static/adguard/quest.txt are well formed, and no rules are written while QUEST_HOST is empty"
+  elif ! placed="$(placement QUEST_HOST Quest "refuse that host the names of quest.txt, Meta's shared CDN among them")"; then
+    bad "the Quest's address could not be judged: unverified, not passed"
+  elif [[ "${placed}" == OK* ]]; then
+    refused="$(awk -v s="\$client=${QUEST_HOST},important" 'substr($0, 1, 2) == "||" && substr($0, length($0) - length(s) + 1) == s' <<<"${vacuum_rules}" | grep -c .)"
+    kept="$(awk -v s="\$client=${QUEST_HOST},important" 'substr($0, 1, 4) == "@@||" && substr($0, length($0) - length(s) + 1) == s' <<<"${vacuum_rules}" | grep -c .)"
+    if [[ "${refused}" == 1 ]]; then quest_said="name of quest.txt and those under it"; else quest_said="names of quest.txt and those under them"; fi
+    pass "the Quest's rules are written for QUEST_HOST ${QUEST_HOST}, a host of ${placed#OK } and none of the estate's own, which refuse it the ${refused} ${quest_said}, but for the ${kept} it keeps, whatever the household's lists say"
+    if [[ "${placed#OK }" == IOT_SUBNET ]]; then
+      note "the Quest is on the IoT network, where Steam Link finds no computer to stream from: docs/decisions.md, Steam Link streams within the LAN"
+    fi
+  else
+    while IFS= read -r line; do
+      [[ -n "${line}" ]] && bad "${line#FAIL }"
+    done <<<"${placed}"
+  fi
+  if [[ -z "${VM_MEDIA_HOST:-}" ]]; then
+    pass "the media VM's names in config/static/adguard/media.txt are well formed, and no rules are written while VM_MEDIA_HOST is empty"
+  else
+    kept="$(awk -v s="\$client=${VM_MEDIA_HOST},important" 'substr($0, 1, 4) == "@@||" && substr($0, length($0) - length(s) + 1) == s' <<<"${vacuum_rules}" | grep -c .)"
+    if [[ "${kept}" == 1 ]]; then media_said="name of media.txt and those under it"; else media_said="names of media.txt and those under them"; fi
+    pass "the media VM's rules are written for VM_MEDIA_HOST ${VM_MEDIA_HOST}, which resolves the ${kept} ${media_said}, whatever the household's lists say"
+  fi
 fi
 
 # The work network's rules (docs/10-work-devices.md §7), from the same
@@ -9521,10 +9907,10 @@ fi
 # The household's blocked topics (docs/decisions.md, The household's blocked
 # topics follow .env), resolved as make reload resolves them before it asks
 # AdGuard's catalogue, which refuses a topics.tsv it cannot read, a list there
-# that filters.tsv also holds, and a word that is not one in lower case. A
-# word that is no topic must be a service or group of AdGuard's catalogue,
-# which only AdGuard holds, so make reload judges it, and changes nothing
-# while one is unknown.
+# that filters.tsv also holds, a names file it cannot write rules from, and a
+# word that is not one in lower case. A word that is no topic must be a
+# service or group of AdGuard's catalogue, which only AdGuard holds, so make
+# reload judges it, and changes nothing while one is unknown.
 if ! topics="$(./scripts/adguard-filters.sh --print-topics 2>&1)"; then
   bad "ADGUARD_BLOCK cannot be applied: ${topics}"
 elif ! said="$(python3 -c 'import json, sys
@@ -9532,7 +9918,12 @@ d = json.loads(sys.argv[1])
 def words(xs):
     return ", ".join(xs[:-1]) + " and " + xs[-1] if len(xs) > 1 else "".join(xs)
 t, o = d["topics"], d["others"]
-said = "the %s %s of topics.tsv, each with its list" % ("topic" if len(t) == 1 else "topics", words(t)) if t \
+listed = [x["topic"] for x in d["lists"]]
+named = [x["topic"] for x in d["files"] if x["on"]]
+n = sum(1 for r in d["rules"] if r.startswith("||"))
+how = (["the list%s of %s" % ("" if len(listed) == 1 else "s", words(listed))] if listed else []) + \
+    (["%d name%s of %s in Custom filtering rules" % (n, "" if n == 1 else "s", words(named))] if named else [])
+said = "the %s %s of topics.tsv, with %s" % ("topic" if len(t) == 1 else "topics", words(t), " and ".join(how)) if t \
     else "no topic of topics.tsv"
 if o:
     said += ", besides %s, which AdGuard'"'"'s catalogue must hold at make reload" % words(o)
@@ -9555,9 +9946,12 @@ fi
 # variable this deployment does not have is the same defect as a check that
 # cannot fail: it looks like information. Full parsing needs the mermaid
 # library, which has no business on a Pi. These are the failures that can be
-# caught without it.
+# caught without it. They are the repository's alone, so make setup leaves
+# them out.
 # ---------------------------------------------------------------------------
-if ! mermaid="$(python3 - README.md AGENTS.md docs/*.md 2>&1 <<'MERMAIDPY'
+if ((INSTALL)); then
+  :
+elif ! mermaid="$(python3 - README.md AGENTS.md docs/*.md 2>&1 <<'MERMAIDPY'
 import pathlib, re, sys
 
 # GitHub renders these. Anything else: a typo in the type, or a diagram kind
@@ -9630,7 +10024,7 @@ fi
 # With failover off there is no keepalived, no sync and no standby to drift
 # from, so this Pi is not held to the Zero's files: turning failover on runs
 # the comparison before anything takes the address, and CI runs it with the
-# failover fixture on every pull request.
+# failover fixture on each release candidate that changes either side.
 # ---------------------------------------------------------------------------
 STANDBY_REPO="${STANDBY_REPO:-${ROOT}/../standby}"
 if [[ -z "${DNS_VIP:-}${STANDBY_LAN_IP:-}" ]]; then
@@ -10001,8 +10395,12 @@ def load(path):
 # The ports, read as the routes and the stacks write them: a route here is a
 # single-quoted http(s)://${VAR}:<port>, a publish there a short-syntax list
 # item, quoted or not, whose variable has at most a :? modifier, and whose
-# protocol, if named, follows the container's port.
-routes = template.read_text() if template.is_file() else ""
+# protocol, if named, follows the container's port. The VM's routes are its
+# template's and those of any template named for it with a suffix, such as
+# personal-polled.yaml.tmpl, whose routes wake nothing.
+stem = template.name.split(".")[0]
+routes = "".join(t.read_text() for t in sorted(template.parent.glob(stem + "*.yaml.tmpl"))
+                 if t.name == template.name or t.name.startswith(stem + "-"))
 routed = {int(p) for p in re.findall(r"url:\s*'https?://\$\{%s\}:(\d+)'" % var, routes)}
 published = {}
 for stack in sorted(repo.glob("stacks/*.yaml")):
@@ -10145,6 +10543,17 @@ elif yaml:
         print("NOTE the paths of %s NOT compared: %s's healthcheck for each names no http(s)://127.0.0.1 or "
               "localhost URL" % (", ".join(unchecked), name))
 
+# The VM's .env, where the shared values and the client secrets live. Its
+# client IDs ship filled in .env.example, so with no .env they are read there.
+envfile = repo / ".env"
+served = {}
+source = envfile if envfile.is_file() else repo / ".env.example"
+values = {}
+for line in source.read_text().splitlines() if source.is_file() else []:
+    m = re.match(r"\s*([A-Za-z_][A-Za-z0-9_]*)=(.*)$", line)
+    if m:
+        values[m.group(1)] = m.group(2).strip()
+
 # The names each routed service goes by here, from Traefik's routers. An app
 # builds its links, redirects, CSRF origins and OpenID return address from the
 # public address its environment gives it, so every https name in DOMAIN it is
@@ -10152,8 +10561,12 @@ elif yaml:
 # name whose links lead to some other route, or to nothing. A variable that
 # names another app of the VM, as openNutrition's INTEGRATION_ORIGINS names
 # openGym's origin, which its routes answer cross-origin, must name a route
-# here to that VM.
+# here to that VM. One that names a route of another VM the app calls, as
+# Inbox Zero's OLLAMA_BASE_URL names the media VM's Ollama, names the router
+# that serves it, on chain-personal-vm, which admits the personal VM alone,
+# while the app runs and its .env asks for that provider.
 PEER_ORIGINS = {("opennutrition", "INTEGRATION_ORIGINS")}
+UPSTREAMS = {("inbox-zero", "OLLAMA_BASE_URL"): ("ollama", "chain-personal-vm@file", "INBOX_ZERO_LLM_PROVIDER", "ollama")}
 model = load(sys.argv[3])
 hosts, checks = {}, {}
 if model is None:
@@ -10190,7 +10603,17 @@ else:
                 if label_.lower() == "auth":
                     continue
                 naming.add(key)
-                if (key, k) in PEER_ORIGINS:
+                if (key, k) in UPSTREAMS:
+                    router, chain, switch, wanted = UPSTREAMS[(key, k)]
+                    upstream = http["routers"].get(router + "@file") or {}
+                    up_hosts = {h.lower() for h in re.findall(r"\bHost\(`([^`]+)`\)", str(upstream.get("rule") or ""))}
+                    up_chains = [m if "@" in m else m + "@file" for m in map(str, upstream.get("middlewares") or [])]
+                    if values.get(switch) == wanted and set(svc.get("profiles") or []) <= mine and (
+                            "%s.%s" % (label_.lower(), domain) not in up_hosts or chain not in up_chains):
+                        wrong.append("%s's %s names https://%s.${DOMAIN} (%s) with %s=%s, and router %s does not "
+                                     "serve it on %s: is the other VM's address set here?" % (
+                                         name, key, label_, k, switch, wanted, router, chain.split("@")[0]))
+                elif (key, k) in PEER_ORIGINS:
                     if not any("%s.%s" % (label_.lower(), domain) in h for h in hosts.values()):
                         wrong.append("%s's %s names https://%s.${DOMAIN} (%s), which no route here to %s serves" % (
                             name, key, label_, k, name))
@@ -10228,17 +10651,6 @@ else:
     if not wrong and compared:
         print("OK   each health check Traefik runs on a route to %s (%s) asks what that service's own healthcheck asks"
               % (name, ", ".join(sorted(compared))))
-
-# The VM's .env, where the shared values and the client secrets live. Its
-# client IDs ship filled in .env.example, so with no .env they are read there.
-envfile = repo / ".env"
-served = {}
-source = envfile if envfile.is_file() else repo / ".env.example"
-values = {}
-for line in source.read_text().splitlines() if source.is_file() else []:
-    m = re.match(r"\s*([A-Za-z_][A-Za-z0-9_]*)=(.*)$", line)
-    if m:
-        values[m.group(1)] = m.group(2).strip()
 
 # The OpenID clients that return to this VM's routes, each to the service its
 # router's monitor names, or to the one service that front depends on which
@@ -10283,7 +10695,7 @@ if os.environ["CLIENTS"] == "1":
         # OIDC_CALLBACK_URL names one, linkding's (mozilla-django-oidc) the
         # host it was asked at + LD_CONTEXT_PATH + "oidc/callback/", and
         # Nametag's (NextAuth) NEXTAUTH_URL + "/api/auth/callback/" + its
-        # provider's ID, oidc (lib/auth.ts at 0.69.0). Each is a list of
+        # provider's ID, oidc (lib/auth.ts at 0.70.0). Each is a list of
         # (address, or None for a base not given, how it is built). None for
         # an app this does not know.
         def built_returns(svc, names):
@@ -10446,7 +10858,7 @@ else:
 # the other answers Unimplemented. Dozzle reads the variable as one CSV
 # record (go-arg v1.6.1), each entry an address, then a name and a group after
 # each '|' (agent.ParseEndpoint, internal/container/agent/client.go at
-# v11.6.2). Without PyYAML no service is read, so none of this is compared.
+# v11.6.6). Without PyYAML no service is read, so none of this is compared.
 dialled = {e.strip().split("|")[0] for e in next(csv.reader([os.environ.get("DOZZLE_REMOTE_AGENTS", "")]), [])
            if e.strip()}
 hub = re.search(r"(?m)^\s*image:\s*['\"]?(?:docker\.io/)?(amir20/dozzle:[^\s'\"]+)",
@@ -10510,6 +10922,7 @@ if sibling_parity media "${MEDIA_REPO}" VM_MEDIA_HOST config/templates/traefik/d
            HOMARR_OIDC_CLIENT_SECRET="${HOMARR_OIDC_CLIENT_SECRET:-}" \
            QUI_OIDC_CLIENT_SECRET="${QUI_OIDC_CLIENT_SECRET:-}" \
            AURRAL_OIDC_CLIENT_SECRET="${AURRAL_OIDC_CLIENT_SECRET:-}" \
+           AUDIOBOOKSHELF_OIDC_CLIENT_SECRET="${AUDIOBOOKSHELF_OIDC_CLIENT_SECRET:-}" \
            AUTHENTIK_DECLARED="${RENDERED}/.authentik.json" \
            python3 - "${MEDIA_REPO}" 2>&1 <<'MEDIAPY'
 import json, os, pathlib, re, sys
@@ -10640,6 +11053,44 @@ if aurral:
                   " its administrators, asks its issuer, returns where its client allows and signs out through"
                   " its client's end-session page" % ", ".join(admitted))
 
+# Audiobookshelf's sign-in is scripts/audiobookshelf.sh's, a file there: the
+# application it names for its issuer, keys and sign-out, and the claim it
+# reads roles from, which its client must give. Audiobookshelf returns to
+# /auth/openid/callback on the host it is asked at, and its phone apps to
+# /auth/openid/mobile-redirect (server/auth/OidcAuthStrategy.js at v3.0.1).
+abs_client = clients.get("Audiobookshelf")
+if abs_client:
+    try:
+        script = (repo / "scripts" / "audiobookshelf.sh").read_text()
+    except OSError:
+        script = None
+    if script is None:
+        print("FAIL access.yaml declares Audiobookshelf's client, and the media VM has no scripts/audiobookshelf.sh")
+    else:
+        wrong = []
+        slugs = sorted(set(re.findall(r'AUTHENTIK \+ "([^/"]+)/', script)) - {"authorize", "token", "userinfo"})
+        if slugs != [abs_client["app"]]:
+            wrong.append("scripts/audiobookshelf.sh asks Authentik's application%s %s, not %s alone, the "
+                         "application access.yaml declares for its client"
+                         % ("s" if len(slugs) > 1 else "", ", ".join(slugs) or "none", abs_client["app"]))
+        claim = re.search(r'"authOpenIDGroupClaim": "([^"]+)"', script)
+        scopes = sorted({str(s).split(" ", 1)[0] for s in abs_client.get("scopes") or []})
+        if not claim or claim.group(1) not in scopes:
+            wrong.append("Audiobookshelf reads its roles from %s, which its client's scopes (%s) do not give, so "
+                         "it turns everyone away" % (claim.group(1) if claim else "no claim", ", ".join(scopes)))
+        returns = sorted(abs_client.get("redirect_uris") or [])
+        if sorted(re.sub(r"^strict https://audiobooks\.[^/]+", "", r) for r in returns) != [
+                "/auth/openid/callback", "/auth/openid/mobile-redirect"]:
+            wrong.append("Audiobookshelf's client allows %s, not strict https://audiobooks.${DOMAIN}/auth/openid/"
+                         "callback and mobile-redirect, where Audiobookshelf and its phone apps return"
+                         % (", ".join(returns) or "no return"))
+        if wrong:
+            print("FAIL the media VM's " + "; ".join(wrong))
+        else:
+            print("OK   the media VM's Audiobookshelf asks its client's application, %s, reads its roles from"
+                  " %s, which its client gives, and returns where its client allows" % (abs_client["app"],
+                                                                                         claim.group(1)))
+
 env = repo / ".env"
 if env.is_file():
     # Jellyfin's client is declared here and configured there, and a mismatch
@@ -10759,6 +11210,31 @@ if env.is_file():
             print("FAIL the media VM's " + "; ".join(wrong))
         else:
             print("OK   the media VM's Aurral client ID and secret are the ones access.yaml declares")
+
+    # Audiobookshelf's likewise. With no secret there, it keeps its own
+    # account alone.
+    sso = {}
+    for line in env.read_text().splitlines():
+        m = re.match(r"\s*(AUDIOBOOKSHELF_SSO_CLIENT_(?:ID|SECRET))=(.*)$", line)
+        if m:
+            sso[m.group(1)] = m.group(2).strip()
+    abs_client = clients.get("Audiobookshelf") if clients is not None else None
+    if not abs_client:
+        print("NOTE the media VM's Audiobookshelf client NOT compared: access.yaml could not be read, or declares none")
+    elif not sso.get("AUDIOBOOKSHELF_SSO_CLIENT_SECRET"):
+        print("NOTE the media VM's Audiobookshelf signs in with its own account alone: its"
+              " AUDIOBOOKSHELF_SSO_CLIENT_SECRET is this .env's AUDIOBOOKSHELF_OIDC_CLIENT_SECRET")
+    else:
+        wrong = []
+        if sso.get("AUDIOBOOKSHELF_SSO_CLIENT_ID") != abs_client["client_id"]:
+            wrong.append("AUDIOBOOKSHELF_SSO_CLIENT_ID is %r, not %r"
+                         % (sso.get("AUDIOBOOKSHELF_SSO_CLIENT_ID"), abs_client["client_id"]))
+        if sso["AUDIOBOOKSHELF_SSO_CLIENT_SECRET"] != os.environ["AUDIOBOOKSHELF_OIDC_CLIENT_SECRET"]:
+            wrong.append("AUDIOBOOKSHELF_SSO_CLIENT_SECRET is not this .env's AUDIOBOOKSHELF_OIDC_CLIENT_SECRET")
+        if wrong:
+            print("FAIL the media VM's " + "; ".join(wrong))
+        else:
+            print("OK   the media VM's Audiobookshelf client ID and secret are the ones access.yaml declares")
 print("DONE")
 MEDIAPY
 )"
@@ -10849,7 +11325,7 @@ fi
 # ---------------------------------------------------------------------------
 # Deliberately not setup steps: sourced libraries, things other scripts call,
 # work the schedule timers run, and operator tools.
-outside=(lib.sh pg-lib.sh trusted-admin.sh render.sh setup.sh gateway-ctl.sh backup.sh backup-push.sh restore.sh cache-report.sh check-tags.sh alert.sh heartbeat.sh client-check.sh lan-inventory.sh failover-ctl.sh standby-sync.sh invite.sh authentik-password.sh wg-easy-totp.sh geo-allow.sh crowdsec-summary.sh updates-summary.sh renovate-key.sh personal-profile.sh log-prune.sh proxmox-host.sh proxmox-vm.sh)
+outside=(lib.sh pg-lib.sh trusted-admin.sh render.sh setup.sh gateway-ctl.sh backup.sh backup-push.sh restore.sh cache-report.sh check-tags.sh alert.sh heartbeat.sh client-check.sh lan-inventory.sh failover-ctl.sh standby-sync.sh invite.sh authentik-password.sh wg-easy-totp.sh geo-allow.sh crowdsec-summary.sh hardware-summary.sh updates-summary.sh renovate-key.sh personal-profile.sh log-prune.sh proxmox-host.sh proxmox-ssh.sh proxmox-vm.sh ssh-hold.sh wan.sh smoke.sh wake.sh weekly-reboot.sh recursion.sh)
 uncovered=""
 for script in scripts/*.sh; do
   base="$(basename "${script}")"

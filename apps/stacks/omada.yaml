@@ -11,14 +11,14 @@ services:
     security_opt:
       - no-new-privileges:true
     pids_limit: 2048
-    image: docker.io/mbentley/omada-controller:6.3.0.112@sha256:22ec0c53363d77622c3ad59e28ca80affc065736f5e01aff03248fa4baa9c5da
+    image: docker.io/mbentley/omada-controller:6.4.0.53@sha256:9e665735ff6410569da17dc58e14a8012e36db49aeb02bdbdfaff7e450e1fff9
     container_name: apps-omada
     profiles: [omada]
     # Started as root, its entrypoint makes an account of PUID, chowns its
     # trees and drops to it with gosu, which needs root's capabilities. With
     # ROOTLESS it runs as whatever account starts it, checks that its four
     # trees are writable and executes Java, which starts MongoDB itself
-    # (entrypoint.sh at 6.3.0.112). Tested like this, read-only with no
+    # (entrypoint.sh at 6.4.0.53). Tested like this, read-only with no
     # capability: the wizard served, and the controller stopped cleanly.
     user: ${PUID:?PUID must be set in .env}:${PGID:?PGID must be set in .env}
     init: true
@@ -50,12 +50,13 @@ services:
       - ${CONFIG_ROOT}/omada/logs:/opt/tplink/EAPController/logs
     # Each at the same number on both sides: the controller tells a device
     # the ports it listens on, and the device dials those. 8043 is its
-    # interface, which the Pi reaches, and where a device fetches the
-    # firmware the controller pushes. The rest are the devices' alone, from
+    # interface, which the Pi reaches. The rest are the devices' alone, from
     # OMADA_DEVICES: discovery on 29810/udp, management and adoption on
-    # 29811 to 29817, and an ES switch's firmware on 8044. The app's
-    # discovery on 27001/udp, the portal on 8843 and plain HTTP on 8088 are
-    # not published.
+    # 29811 to 29817, and 8044, where from 6.4 every device fetches the
+    # firmware the controller pushes, as only an ES switch did before. The
+    # devices are admitted to 8043 too until one is seen to manage without
+    # it (docs/gaps.md, item 32). The app's discovery on 27001/udp, the
+    # portal on 8843 and plain HTTP on 8088 are not published.
     ports:
       - ${VM_APPS_HOST:?VM_APPS_HOST must be set in .env}:8043:8043
       - ${VM_APPS_HOST}:8044:8044
@@ -75,7 +76,8 @@ services:
     # own certificate.
     healthcheck:
       test: ["CMD", "wget", "-q", "--no-check-certificate", "-O", "/dev/null", "https://localhost:8043/api/info"]
-      interval: 30s
+      interval: 120s
+      start_interval: 5s
       timeout: 10s
       retries: 3
       start_period: 180s

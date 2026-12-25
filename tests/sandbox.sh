@@ -202,12 +202,20 @@ make_box() {
   podman create -q "${args[@]}" "${image}" >/dev/null
 }
 
+# The admin's computer on an isolated box's stand-in LAN: the first address in
+# the fixtures' ADMIN_SUBNET.
+admin_host() {
+  local a b c d
+  IFS=. read -r a b c d <<<"$(fixture gateway ADMIN_SUBNET | cut -d/ -f1)"
+  printf '%s.%s.%s.%s\n' "${a}" "${b}" "${c}" "$((d + 1))"
+}
+
 # The box's own settings, read at each boot by tests/sandbox/boot.sh.
 box_env() {
   local host="$1" network="$2" share="$3" nic="$4" prefix
   prefix="$(fixture gateway LAN_SUBNET)"
-  printf 'BOX_HOST=%s\nBOX_NETWORK=%s\nBOX_NIC=%s\nBOX_ADDRESS=%s/%s\nBOX_ROUTER=%s\nBOX_IMAGES=%s\n' \
-    "${host}" "${network}" "${nic}" "$(address "${host}")" "${prefix##*/}" "$(fixture gateway ROUTER_IP)" "${share}"
+  printf 'BOX_HOST=%s\nBOX_NETWORK=%s\nBOX_NIC=%s\nBOX_ADDRESS=%s/%s\nBOX_ROUTER=%s\nBOX_ADMIN=%s\nBOX_IMAGES=%s\n' \
+    "${host}" "${network}" "${nic}" "$(address "${host}")" "${prefix##*/}" "$(fixture gateway ROUTER_IP)" "$(admin_host)" "${share}"
 }
 
 # Until systemd has finished starting the box: systemctl answers nothing
@@ -431,8 +439,12 @@ in_box() {
   shift 3
   opts=(--quiet --wait --collect -p KillMode=process "--uid=${user}" "--working-directory=${dir}"
     -E "TERM=${TERM:-xterm}")
+  # An account but root's gets the PATH OpenSSH's server gives it on Debian,
+  # as a command the Pi runs over ssh has it: /usr/sbin is root's alone. A
+  # unit's own PATH would hold /usr/sbin, and hide a check that needs it.
   [[ "${user}" == root ]] ||
-    opts+=(-E XDG_RUNTIME_DIR=/run/user/1000 -E DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus)
+    opts+=(-E XDG_RUNTIME_DIR=/run/user/1000 -E DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus
+      -E PATH=/usr/local/bin:/usr/bin:/bin:/usr/games)
   if [[ -t 0 && -t 1 ]]; then
     podman exec -it -w "${dir}" "${name}" systemd-run --pty "${opts[@]}" "$@"
   else
@@ -665,10 +677,13 @@ cmd_check() {
 
 # What a step asks, answered as the operator would: the standby's firewall
 # asks to proceed, then every host's firewall asks for 'keep'. The gateway's
-# asks too whether a new SSH login from another host still gets in, which a
-# box cannot know, so fresh leaves that step to a run by hand.
+# asks to proceed, then, where its ruleset changes who may log in, whether a
+# new SSH login from another host still gets in. That login is made once the
+# step says its ruleset is loaded, and only one that got in is answered y and
+# keep. Any other answer, or none, reverts.
 answers() {
   case "$1:$2" in
+    gateway:firewall) gateway_firewall_answers ;;
     standby:firewall) printf 'y\nkeep\n' ;;
     *:firewall) printf 'keep\n' ;;
   esac
@@ -679,7 +694,7 @@ answers() {
 report_fails() {
   local line re="setup's ([a-z_]+) step"
   while IFS= read -r line; do
-    if [[ "${line}" =~ ${re} ]] && ! printf '%s\n' "${steps[@]}" | grep -qx "${BASH_REMATCH[1]}"; then
+    if [[ "${line}" =~ ${re} ]] && ! grep -qx "${BASH_REMATCH[1]}" < <(printf '%s\n' "${steps[@]}"); then
       continue
     fi
     printf '%s\n' "${line}"
@@ -717,15 +732,35 @@ fresh_step() {
 }
 
 # A login over SSH to HOST's box, as its account and by the key fresh gave
-# it, from inside the box, as the policy the host step applied lets it.
+# it, as the policy the host step applied lets it: from the admin's computer
+# on the stand-in LAN, through the host's firewall, or from inside a box with
+# no stand-in.
 fresh_login() {
-  local name
+  local name from=() to=127.0.0.1
   name="$(box "$1")"
+  if podman exec "${name}" ip netns exec lan true 2>/dev/null; then
+    from=(--root ip netns exec lan runuser -u "${OPERATOR}" --) to="$(address "$1")"
+  fi
   podman cp "${keys}/id" "${name}:/tmp/estate-sandbox-key" &&
     podman exec "${name}" chown "${OPERATOR}:${OPERATOR}" /tmp/estate-sandbox-key &&
-    "${SELF}" run "$1" ssh -i /tmp/estate-sandbox-key -o BatchMode=yes \
-      -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
-      "${OPERATOR}@127.0.0.1" 'echo "Logged in as $(id -un) by key, from $SSH_CLIENT"'
+    "${SELF}" run "$1" "${from[@]}" ssh -i /tmp/estate-sandbox-key -o BatchMode=yes \
+      -o ConnectTimeout=10 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
+      "${OPERATOR}@${to}" 'echo "Logged in as $(id -un) by key, from $SSH_CLIENT"'
+}
+
+# The gateway's firewall step's answers. It reads them in turn, so each is
+# written once the step has said what it asks. The step's output is LOG,
+# fresh_step's.
+gateway_firewall_answers() {
+  local deadline=$((SECONDS + 100))
+  printf 'y\n'
+  until grep -q 'answers as the gateway' "${log}" 2>/dev/null; do
+    ((SECONDS < deadline)) || return 0
+    sleep 1
+  done
+  fresh_login gateway >/dev/null 2>&1 || return 0
+  grep -q 'answer y here' "${log}" && printf 'y\n'
+  printf 'keep\n'
 }
 
 # CMD in HOST's box, given the answers STEP asks for and nothing else, so a
@@ -787,20 +822,16 @@ cmd_fresh() {
       noipv6=1
     fi
     for s in "${steps[@]}"; do
-      if [[ "${host}:${s}" == gateway:firewall ]]; then
-        echo "SKIP  gateway: firewall, which asks whether a new SSH login from another host still gets in: tests/sandbox.sh run gateway ./scripts/setup.sh --only firewall, by hand"
-        continue
-      fi
       if [[ "${s}" == host ]] && ((noipv6)); then
         echo "SKIP  apps: host, which stops at its first check on this machine's kernel, built or started without IPv6"
         continue
       fi
       fresh_step "${host}" "${s}" fresh_run "${host}" "${s}" ./scripts/setup.sh --only "${s}"
     done
-    if ((noipv6)) && printf '%s\n' "${steps[@]}" | grep -qx host; then
+    if ((noipv6)) && grep -qx host < <(printf '%s\n' "${steps[@]}"); then
       echo "SKIP  apps: login, baseline, packages-check and the steps again, which judge what the host step makes"
       fresh_step "${host}" purge-again fresh_run "${host}" - make purge YES=1
-    elif printf '%s\n' "${steps[@]}" | grep -qx host; then
+    elif grep -qx host < <(printf '%s\n' "${steps[@]}"); then
       fresh_step "${host}" login fresh_login "${host}"
       fresh_step --report "${host}" baseline fresh_run "${host}" - --root ../tools/host-baseline.sh . --check
       fresh_step --report "${host}" packages-check fresh_run "${host}" - --root ../tools/host-packages.sh . --check

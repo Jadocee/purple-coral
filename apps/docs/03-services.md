@@ -183,19 +183,20 @@ gateway as well.
 
 **ConvertX** (`convert`) converts files on the server: documents through
 LibreOffice and pandoc, images through ImageMagick, Inkscape and others,
-ebooks through calibre, audio and video through ffmpeg. It has its own
-sign-in behind the gateway's: one account, `.env`'s, made the moment it
-first serves, and no registration after it. Every member signs in with that
-account (docs/02-install.md). One file of a job converts at a time, and every
-LibreOffice conversion, whichever job or member it is for, waits for the one
-before it to finish: all of them share one LibreOffice profile, on which a
-second running at once fails its file. `config/static/convertx/soffice`,
-mounted ahead of the image's own on its `PATH`, takes them in turn, and ends
-one still running after 15 minutes (docs/decisions.md). Uploads and results
-are deleted after a day, and are in no backup. Video is slow on the VM's two
-cores: a one-minute 1080p clip to WebM took over nine minutes in a test.
-Give the VM 3 GiB, and a ballooning minimum of 2 GiB, before turning it on
-(docs/01-proxmox.md, section 2).
+ebooks through calibre, audio and video through ffmpeg. It asks no sign-in
+after the gateway's: each browser is given an identity of its own for a day,
+and reaches its own files alone. Its one account, `.env`'s, is made the
+moment it first serves so that no visitor takes it, and there is no
+registration after it (docs/decisions.md). One file of a job converts at a
+time, and every LibreOffice conversion, whichever job or member it is for,
+waits for the one before it to finish: all of them share one LibreOffice
+profile, on which a second running at once fails its file.
+`config/static/convertx/soffice`, mounted ahead of the image's own on its
+`PATH`, takes them in turn, and ends one still running after 15 minutes
+(docs/decisions.md). Uploads and results are deleted after a day, and are in
+no backup. Video is slow on the VM's two cores: a one-minute 1080p clip to
+WebM took over nine minutes in a test. Give the VM 3 GiB, and a ballooning
+minimum of 2 GiB, before turning it on (docs/01-proxmox.md, section 2).
 
 **changedetection.io** (`watch`) fetches each watched page on its schedule
 and notifies on a change. It fetches plainly, without a browser, so a page

@@ -38,8 +38,19 @@
 # and update hosts to every device (the television's own rules are tv.txt's),
 # and the native tracker lists of Apple, Microsoft, Xiaomi and Amazon, each of
 # which can break its maker's services on the household's devices. The
-# topics, TikTok, dating, gambling and adult sites, are topics.tsv's, and
-# follow .env.
+# topics, TikTok, dating, gambling and adult sites, food delivery and the
+# PlayStation 5's updates, are topics.tsv's, and follow .env. The Meta Quest's
+# updates come from the CDN Facebook shares, so quest.txt refuses them to the
+# headset's address alone.
+#
+# The twentieth, added 2026-12-14, is Dandelion Sprout's Game Console Adblock
+# List, filter_6: 18 rules, 16 of them names the nineteen let through. It
+# refuses the PlayStation 5's telemetry hosts, the Nintendo Switch's telemetry
+# and error reports, and the advertising and telemetry hosts of the Xbox and
+# the PlayStation 3. No exception of the nineteen touches them. Its rule for
+# arc.msn.com, the Xbox's advertising, spares only a client AdGuard knows as a
+# Windows PC, and the house tags none, so Windows Spotlight's lock screen
+# pictures and the Xbox's Game Pass Perks stop too.
 #
 # No browser filter lists. The five uBlock lists this file once carried are
 # gone: AdGuard Home acts only on their network rules and ignores the cosmetic
@@ -79,3 +90,4 @@ Stalkerware Indicators List	https://adguardteam.github.io/HostlistsRegistry/asse
 NoCoin Filter List	https://adguardteam.github.io/HostlistsRegistry/assets/filter_8.txt
 Scam Blocklist by DurableNapkin	https://adguardteam.github.io/HostlistsRegistry/assets/filter_10.txt
 uBlock Origin's Badware risks	https://adguardteam.github.io/HostlistsRegistry/assets/filter_50.txt
+Dandelion Sprout's Game Console Adblock List	https://adguardteam.github.io/HostlistsRegistry/assets/filter_6.txt

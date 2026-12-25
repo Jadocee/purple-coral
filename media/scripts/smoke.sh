@@ -33,7 +33,7 @@ note() { printf 'note  %s\n' "$1"; }
 
 # Named in no stack file, so check-tags.sh reads its pin from this line. A
 # probe holds no capability, NET_RAW included.
-PROBE=docker.io/library/alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
+PROBE=docker.io/library/alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
 # Cloudflare's trace echoes the caller's address as "ip=...". Reached by
 # address, so no resolver is involved in the answer. Overridable only to test
 # this script against a stand-in internet.
@@ -288,7 +288,7 @@ if probe media_apps "wget -q -T 5 -O /dev/null http://sonarr:8989/ping"; then
   if profile_on iptv; then
     # Every server post-rules.txt refuses for it: each listens on every
     # interface of the namespace (docker/uwsgi.modular.ini at Dispatcharr
-    # v0.34.1, and the postgres and valkey images' own settings).
+    # v0.35.1, and the postgres and valkey images' own settings).
     for server in Postgres:5432 uWSGI:5656 Valkey:6379 Daphne:8001; do
       probe media_apps "nc -z -w 5 dispatcharr ${server#*:}" \
         && bad "Dispatcharr's ${server%:*} answers on media_apps (${server#*:}): post-rules.txt does not refuse it, or gluetun did not apply the file" \
@@ -322,7 +322,7 @@ profile_on music && check_arr Lidarr 8686 "${LIDARR_API_KEY}" v1
 profile_on books && check_arr Bookshelf 8787 "${BOOKSHELF_API_KEY}" v1
 
 # SABnzbd tells anyone its version, and nothing more without its key
-# (sabnzbd/interface.py, check_apikey, at 5.1.3), and its page asks for the
+# (sabnzbd/interface.py, check_apikey, at 5.2.0), and its page asks for the
 # login. The key goes in the body, which curl reads from stdin.
 if profile_on usenet; then
   sab="http://${VM_MEDIA_HOST}:8085"
@@ -386,7 +386,7 @@ fi
 # Bazarr's API takes nothing but its key, yet Bazarr ships with no login, and
 # with none it writes the key into the page it serves anyone. With Forms or
 # Basic authentication, only into a signed-in session's (bazarr/app/ui.py at
-# v1.6.2, catch_all). The key from .env is looked for as well as the name
+# v1.6.3, catch_all). The key from .env is looked for as well as the name
 # Bazarr gives it, in case either changes.
 if profile_on subtitles; then
   bazarr_page="$(curl -s -m 10 -w '\n%{http_code}' "http://${VM_MEDIA_HOST}:6767/")"
@@ -527,7 +527,7 @@ if profile_on tdarr; then
   tdarr_loader="$(curl -s -o /dev/null -w '%{http_code} %{content_type}' -m 10 "${tdarr_ui}/monaco/vs/loader.js")"
   if [[ -z "${tdarr_js}" ]]; then
     bad "Tdarr's page at / names no static/js/main script for this check to read"
-  elif curl -s -m 30 "${tdarr_ui}/${tdarr_js}" | grep -q 'cdn\.jsdelivr\.net'; then
+  elif grep -q 'cdn\.jsdelivr\.net' < <(curl -s -m 30 "${tdarr_ui}/${tdarr_js}"); then
     bad "Tdarr's page asks jsDelivr for Monaco: it runs an image not built from images/tdarr: make build, then make up"
   elif [[ "${tdarr_loader}" != "200 "*javascript* ]]; then
     bad "Tdarr answers Monaco's loader with ${tdarr_loader:-nothing}, not 200 and JavaScript"
@@ -537,7 +537,7 @@ if profile_on tdarr; then
 fi
 
 # autobrr's onboarding makes its one account for whoever opens it first
-# (internal/http/auth.go at v1.92.0). autobrr-account.sh makes it first, and
+# (internal/http/auth.go at v1.94.0). autobrr-account.sh makes it first, and
 # then the key, each scope of which a read here proves.
 if profile_on autobrr; then
   autobrr_onboard="$(curl -s -m 10 -w ' %{http_code}' "http://${VM_MEDIA_HOST}:7474/api/auth/onboard")" || autobrr_onboard=""
@@ -566,7 +566,7 @@ fi
 
 # Aurral's onboarding makes an administrator of whoever completes it first,
 # and until then its folder browser answers anyone (backend/routes/
-# onboarding.ts and filesystem.ts at v3.3.0). aurral.sh completes it on a
+# onboarding.ts and filesystem.ts at v3.5.2). aurral.sh completes it on a
 # one-off before Aurral serves. Its image has no cloudflared, so a share link
 # opens no tunnel past the gateway, and limits wrong passwords at its Subsonic
 # API (images/aurral). Its sources, security and Lidarr plugin are as aurral.sh
@@ -603,8 +603,38 @@ if profile_on aurral; then
   fi
 fi
 
+# Audiobookshelf's /init makes a root account for whoever asks first while it
+# has none (server/Server.js at v3.0.1). audiobookshelf.sh makes it on a
+# one-off before Audiobookshelf serves, and the gateway refuses /init to
+# everyone. Its web client serves at the root of its host, as its image is
+# built (images/audiobookshelf). Its sign-in, its covers and its library are
+# as audiobookshelf.sh gives them, its Authentik button followed to Authentik.
+if profile_on audiobooks; then
+  abs_status="$(curl -s -m 10 "http://${VM_MEDIA_HOST}:13378/status")" || abs_status=""
+  case "${abs_status}" in
+    *'"isInit":true'*) pass "Audiobookshelf has its root account, so /init makes no other" ;;
+    *'"isInit":false'*) bad "Audiobookshelf has no root account, so /init makes one for whoever asks first: sudo make up makes it before Audiobookshelf serves" ;;
+    *) bad "Audiobookshelf did not answer /status at ${VM_MEDIA_HOST}:13378: ${abs_status:-no answer}" ;;
+  esac
+  abs_home="$(curl -s -m 10 -o /dev/null -w '%{redirect_url}' "http://${VM_MEDIA_HOST}:13378/")" || abs_home=""
+  if [[ "${abs_home%%\?*}" == "http://${VM_MEDIA_HOST}:13378/login" ]]; then
+    pass "Audiobookshelf's web client serves at the root of its host"
+  else
+    bad "Audiobookshelf's home leads to ${abs_home:-nowhere}, not /login: it runs an image not built from images/audiobookshelf: make build, then make up"
+  fi
+  if abs_out="$("${ROOT}/scripts/audiobookshelf.sh" --check 2>&1)"; then
+    pass "Audiobookshelf's sign-in, covers and library are as audiobookshelf.sh gives them, $(grep -c '^OK' <<<"${abs_out}") checks"
+    while IFS= read -r line; do
+      note "${line#note  }"
+    done < <(grep '^note ' <<<"${abs_out}")
+  else
+    bad "Audiobookshelf differs from what audiobookshelf.sh gives it:"
+    grep -v '^OK' <<<"${abs_out}" | sed 's/^/      /'
+  fi
+fi
+
 # qui's setup page makes its one account for whoever opens it first
-# (internal/api/handlers/auth.go at v1.37.0). qui-account.sh makes it first.
+# (internal/api/handlers/auth.go at v1.40.0). qui-account.sh makes it first.
 if profile_on qui; then
   qui_setup="$(curl -s -m 10 "http://${VM_MEDIA_HOST}:7476/api/auth/check-setup")" || qui_setup=""
   case "${qui_setup}" in
@@ -850,6 +880,18 @@ if [[ "${COMPOSE_FILE:-}" == *compose.gpu-nvidia.yaml* ]]; then
   fi
 fi
 
+# Daily, as for Jellyfin: the model Inbox Zero asks for, still the one pinned,
+# answering whole from the card, which an update or a transcode holding its
+# memory can take from it.
+if profile_on ollama; then
+  if llm_out="$("${ROOT}/scripts/ollama.sh" --check 2>&1)"; then
+    pass "Ollama's $(sed -n 's/^OK    \(inbox-zero answered on the card.*\)/\1/p' <<<"${llm_out}")"
+  else
+    bad "Ollama's model for Inbox Zero fails its check:"
+    printf '%s\n' "${llm_out}" | grep -v '^OK' | sed 's/^/      /'
+  fi
+fi
+
 # --- Proxmox's firewall around the VM -------------------------------------------
 # Nothing on this VM filters what the host itself sends, and the Pi answers
 # every LAN host on 80, so the Pi's 80 is refused this VM by Proxmox alone:
@@ -919,7 +961,7 @@ done
 # stack runs where it should not.
 if pgrep -x rootlessport >/dev/null; then
   bad "rootlessport is running: a published port is relayed, and inbound connections lose the Pi's address"
-elif ! nft list table inet netavark 2>/dev/null | grep -qF "${VM_MEDIA_HOST}"; then
+elif ! grep -qF "${VM_MEDIA_HOST}" < <(nft list table inet netavark 2>/dev/null); then
   bad "table inet netavark names no port at ${VM_MEDIA_HOST}: netavark publishes none of the stack's"
 else
   pass "netavark DNATs the ports published at ${VM_MEDIA_HOST}, and no proxy relays them: they keep the source address"
@@ -937,6 +979,68 @@ fi
 [[ "$(stat -c %d "${DATA_ROOT}/torrents")" == "$(stat -c %d "${DATA_ROOT}/media")" ]] \
   && pass "torrents/ and media/ share a filesystem: imports are hardlinks" \
   || bad "torrents/ and media/ are on different filesystems: every import is a copy"
+# CONFIG_ROOT and each folder above an app's are root's, and no app's folder
+# is a link, so no container can redirect another's mount (host-prep.sh, the
+# trees).
+if loose="$(media_dirs | CONFIG_ROOT="${CONFIG_ROOT}" PGID="${PGID}" python3 -I -c '
+import os, stat, sys
+root, gid = os.path.normpath(os.environ["CONFIG_ROOT"]), int(os.environ["PGID"])
+apps = {os.path.normpath(p) for p in sys.stdin.read().splitlines() if p.startswith(root + "/")}
+apps.add(root + "/.empty")
+above = {root}
+for d in apps:
+    while (d := os.path.dirname(d)) != root:
+        above.add(d)
+for path in sorted(above | apps):
+    try:
+        st = os.stat(path) if path == root else os.lstat(path)
+    except FileNotFoundError:
+        print(f"{path} is missing")
+        continue
+    if stat.S_ISLNK(st.st_mode):
+        print(f"{path} is a link")
+    elif not stat.S_ISDIR(st.st_mode):
+        print(f"{path} is not a folder")
+    elif path in above and (st.st_uid, st.st_gid, stat.S_IMODE(st.st_mode)) != (0, gid, 0o750):
+        print(f"{path} is {st.st_uid}:{st.st_gid} at {stat.S_IMODE(st.st_mode):o}, not 0:{gid} at 750")
+')" && [[ -z "${loose}" ]]; then
+  pass "CONFIG_ROOT and each folder above an app's are root's, and no app's folder is a link: no container can redirect another's mount"
+else
+  bad "the config tree is not as host-prep.sh leaves it, so a container may redirect another's mount: sudo make reload"
+  [[ -z "${loose}" ]] || printf '%s\n' "${loose}" | sed 's/^/      /'
+fi
+# DATA_ROOT, each folder below it that holds another and each folder below
+# those are root's, and none host-prep.sh makes is a link. A container's start
+# that gave one of them to PUID would let a container rename what is in it.
+if loose="$(media_dirs | DATA_ROOT="${DATA_ROOT}" PGID="${PGID}" python3 -I -c '
+import os, stat, sys
+root, gid = os.path.normpath(os.environ["DATA_ROOT"]), int(os.environ["PGID"])
+made = {os.path.normpath(p) for p in sys.stdin.read().splitlines() if p.startswith(root + "/")}
+holding = set()
+for d in made:
+    while (d := os.path.dirname(d)) != root:
+        holding.add(d)
+want = {d: 0o2775 for d in made if os.path.dirname(d) != root}
+want.update({d: 0o3775 for d in holding})
+want[root] = 0o2755
+for path in sorted(want.keys() | made):
+    try:
+        st = os.stat(path) if path == root else os.lstat(path)
+    except FileNotFoundError:
+        print(f"{path} is missing")
+        continue
+    if stat.S_ISLNK(st.st_mode):
+        print(f"{path} is a link")
+    elif not stat.S_ISDIR(st.st_mode):
+        print(f"{path} is not a folder")
+    elif path in want and (st.st_uid, st.st_gid, stat.S_IMODE(st.st_mode)) != (0, gid, want[path]):
+        print(f"{path} is {st.st_uid}:{st.st_gid} at {stat.S_IMODE(st.st_mode):o}, not 0:{gid} at {want[path]:o}")
+')" && [[ -z "${loose}" ]]; then
+  pass "DATA_ROOT and each folder in it that holds another are root's, and no folder host-prep.sh makes is a link: no container can redirect another's mount"
+else
+  bad "the data tree is not as host-prep.sh leaves it, so a container may redirect another's mount: sudo make reload"
+  [[ -z "${loose}" ]] || printf '%s\n' "${loose}" | sed 's/^/      /'
+fi
 
 # --- backups ------------------------------------------------------------------
 # A restore that stopped part-way leaves CONFIG_ROOT half restored, and

@@ -80,7 +80,7 @@ reaches AdGuard, Traefik and the internet alone).
 
 | Target | Works | Why |
 |---|---|---|
-| Traefik's routes | yes, chain by chain | a published port, DNAT'd with the peer's own address kept: `chain-internal`, `chain-internal-sameorigin`, `chain-household`, `chain-household-sameorigin`, `chain-personal`, `chain-identity`, `chain-identity-admin` and `chain-authenticated` admit it, `chain-admin`, `chain-admin-sameorigin` and `chain-status` only from `WG_ADMIN_SUBNET`, `chain-recovery` never |
+| Traefik's routes | yes, chain by chain | a published port, DNAT'd with the peer's own address kept: `chain-internal`, `chain-internal-sameorigin`, `chain-household`, `chain-household-sameorigin`, `chain-personal`, `chain-identity`, `chain-identity-admin` and `chain-authenticated` admit it, `chain-admin`, `chain-admin-sameorigin` and `chain-status` only from `WG_ADMIN_SUBNET`, `chain-recovery`, `chain-proxmox-host` and `chain-personal-vm` never |
 | AdGuard at `${PI_LAN_IP}:53` | yes | a published port, so the split-horizon rewrite and the blocklists follow the device |
 | The internet | yes | the full tunnel, masqueraded to `${PI_LAN_IP}` |
 | The recovery tools: Traefik's dashboard, AdGuard's UI, wg-easy's | **no**, 403 | `chain-recovery` is `home-only`: they ask for no second factor, so that they work while Authentik is down, and a key alone must not open them |
@@ -149,19 +149,180 @@ VM, behind Authentik and Proxmox's own login.
 - **Out**: allowed IPs `0.0.0.0/0` gives a full tunnel. Roaming clients egress
   via the home connection with DNS pointing at AdGuard, so filtering and split
   DNS follow the device. Both defaults are seeded on wg-easy's first start from
-  `INIT_ALLOWED_IPS` and `INIT_DNS` and live in its database afterwards.
+  `INIT_ALLOWED_IPS` and `INIT_DNS` and live in its database afterwards. That is
+  a peer's Allowed IPs. Its Server Allowed IPs stay empty: `0.0.0.0/0` there
+  makes no full tunnel, and `make smoke` fails it.
 - For split tunnel, set the allowed IPs to `${PI_LAN_IP}/32`, the one address at
   home a peer reaches, in Admin → Config (new peers) or on the peer itself,
   not in `.env`, which wg-easy 15 reads once. The internet then leaves from
   wherever the device is.
 - Site-to-site is not supported: the firewall takes nothing from `wg0` but
-  `${WG_SUBNET}`'s own addresses. Server Allowed IPs outside it carry nothing,
-  which `make smoke` notes. Inside it they are a disguise, which it fails.
+  `${WG_SUBNET}`'s own addresses, and wg-easy's routing table is `off`, so
+  nothing is routed to a peer's Server Allowed IPs. Outside `${WG_SUBNET}` they
+  carry nothing, which `make smoke` notes. Inside it they are a disguise, which
+  it fails. Under any other table, wg-quick routes the Pi's own traffic for them
+  into `wg0`, all of it for `0.0.0.0/0`, and `make smoke` fails the table and
+  each such route (docs/decisions.md, wg-easy's routing table is off).
 - A key a device no longer uses still opens the tunnel for whoever holds the
   device, lost, sold or forgotten in a drawer. `make smoke` names every enabled
   peer with no handshake in 90 days, and one made 90 days ago that has never
   completed one, for disabling in wg-easy. It is a note, not a failure, since a
   device kept for travel may sit unused that long.
+
+## The endpoint from away
+
+A peer away from home dials `${WG_HOST}` on UDP `${WG_PORT}`. Three things
+carry it to the Pi, and every check inside the house passes without any of
+them:
+
+1. `${WG_HOST}`, in a public zone of its own, resolves to the household's
+   **WAN address**: the public IPv4 address the internet sees every device at
+   home come from.
+2. That address is the router's own, so what is sent to it reaches the router,
+   not a NAT of the ISP's in front of it.
+3. The router forwards UDP `${WG_PORT}` to `${PI_LAN_IP}` and nothing else
+   ([05-router.md](05-router.md) §3).
+
+`make wan` on the Pi checks the first two and prints what the record and the
+forward must hold. It changes nothing, needs no root and runs before setup as
+well as after, reading `.env` where it exists:
+
+```bash
+make wan                            # the WAN address, the path out and WG_HOST's record
+make wan ROUTER_WAN=203.0.113.7     # the same, held against the router's own WAN address
+```
+
+### Finding the WAN address
+
+Any of these, which should agree:
+
+- `make wan` asks four services outside, Cloudflare's trace among them, and
+  prints the address most of them saw.
+- From any device at home with its own VPN off, `curl -4 https://api.ipify.org`
+  or any "what is my IP" page.
+- The router's status page, which shows the IPv4 address on its WAN port. This
+  one is the router's view, not the internet's, and the next section turns on
+  whether the two match.
+
+An IPv6 address is not the one: nothing in the estate answers over IPv6
+([05-router.md](05-router.md) §1, "IPv6: off on the LAN"), so `${WG_HOST}` has
+an A record and no AAAA.
+
+### Whether a forward can reach the Pi
+
+A forward on the router works only while the router itself holds the WAN
+address. `make wan ROUTER_WAN=<the router's WAN address>` settles it:
+
+| The router's WAN address | What it means | What to do |
+|---|---|---|
+| the WAN address | the router holds the public address | forward the port, and nothing else is needed |
+| in `100.64.0.0/10`, 100.64.x.x to 100.127.x.x | carrier-grade NAT: the ISP shares one public address among many customers, and nothing unasked passes it | ask the ISP for a public IPv4 address. Many give one on request, some for a fee |
+| private: `10.x.x.x`, `172.16.x.x` to `172.31.x.x` or `192.168.x.x` | double NAT: another router, usually the ISP's modem, stands in front of this one | put that device in bridge mode, so this router holds the WAN address. Failing that, forward UDP `${WG_PORT}` on it to this router's WAN address too |
+| another public address | the ISP translates it again | ask the ISP for a public IPv4 address that is the router's own |
+
+Without `ROUTER_WAN` it follows the first three hops towards `1.1.1.1`. A hop in
+`100.64.0.0/10` after the router is carrier-grade NAT, and fails. A private hop
+there is a second router or the ISP's own network, and is a note. The path is a
+hint, while the router's own WAN address is the answer. A connection with no
+public IPv4 address cannot hold the endpoint, and the estate has no relay to
+stand in for one.
+
+### Static or not
+
+An address the ISP's plan does not call static is dynamic, however long it has
+stayed the same. A static one needs the record made once. A dynamic one leaves
+it stale at the next change, which only a peer away from home notices, so let
+the optional DDNS updater keep it (docs/01-install.md, Post-install, step 6).
+Its first cycle makes the record, DNS only, and the next section is then done.
+
+### The record
+
+In Cloudflare, in the zone that holds `${WG_HOST}`, which is not the zone that
+holds `${DOMAIN}`:
+
+1. **DNS**, then **Records**, then **Add record**.
+2. **Type** A. **Name** `${WG_HOST}`'s label within that zone: `wg` for
+   `wg.example.net` in the zone `example.net`. **IPv4 address** the WAN
+   address. **Proxy status** off, so it reads **DNS only** and the cloud is
+   grey. **TTL** Auto.
+3. Save, and delete any AAAA record of the same name.
+
+Proxied is the dashboard's default, and a proxied record breaks WireGuard
+entirely: UDP cannot pass Cloudflare's proxy. Another DNS host takes the same
+A record and has no proxy to turn off. Then `make wan` again, which asks
+`1.1.1.1` as a peer away from home would, and should print
+`OK    ${WG_HOST} resolves to <the WAN address>`. The record name goes into
+`.env` as `WG_HOST`, asked for by setup's env step.
+
+### The first peer, and a test from outside
+
+Post-install steps 2 and 3 come first: the forward, and wg-easy's keepalive,
+which a peer copies when it is made (docs/01-install.md).
+
+1. From home, at `https://vpn.${DOMAIN}`, make a client named after the device.
+2. On the phone, install the WireGuard app and import the client by its QR
+   code.
+3. Turn Wi-Fi off, so the phone is on mobile data, then turn the tunnel on.
+4. On the Pi, `sudo podman exec gw-wg-easy wg show wg0 latest-handshakes`
+   shows that client's key with a time seconds old. wg-easy's page for the
+   client shows it connected as well.
+5. On the phone, `https://status.${DOMAIN}` opens. The "From outside" checks in
+   [05-router.md](05-router.md) §9 go further.
+
+A test over the home Wi-Fi proves nothing. The phone then dials the WAN address
+from inside, which only works through the router's NAT loopback
+(docs/01-install.md, "`WG_HOST` is in the public zone").
+
+### Connecting by itself away from home
+
+A peer's tunnel is full, `0.0.0.0/0`, and resolves through `${PI_LAN_IP}`, so
+away from home all a phone does passes through the Pi, the household's own
+names among them: ntfy's alerts, Jellyfin and the rest. So each phone turns
+its tunnel on by itself on any network but the home Wi-Fi, and off again at
+home, where it would dial the WAN address from inside, which works only
+through the router's NAT loopback.
+
+**iPhone and iPad.** The WireGuard app does this itself, by On-Demand:
+
+1. In the app, select the tunnel, then **Edit**.
+2. Under **On-Demand Activation**, turn on **Cellular** and **Wi-Fi**.
+3. Under Wi-Fi, choose **Except these SSIDs** and add the name of each home
+   Wi-Fi the household's own devices join. Leave out the guests' and the
+   IoT network's, which do not reach the LAN.
+4. Save, and allow the VPN configuration when iOS asks.
+
+The tunnel then comes up on mobile data and on any other Wi-Fi, and goes down
+on the home Wi-Fi. Turning the tunnel off in the app turns On-Demand off with
+it, so turn it back on there rather than leave it off.
+
+**Android.** WireGuard's own app has no rule by network, so use one of these:
+
+- **WG Tunnel**, an open-source WireGuard client on F-Droid and Google Play,
+  which imports the same QR code. Its auto-tunnel brings the tunnel up on mobile
+  data and on any Wi-Fi not marked trusted: turn both on and mark each home
+  Wi-Fi's name trusted, as on the iPhone. Then start the auto-tunnel. Android
+  tells an app a Wi-Fi's name only with the location permission and location
+  turned on, so it asks for both.
+- **Android's Always-on VPN**, under **Settings**, **Network and internet**,
+  **VPN**, the app's gear, with WireGuard's own app. It keeps the tunnel up
+  everywhere, home included, where it then depends on the router's NAT
+  loopback (docs/01-install.md, "`WG_HOST` is in the public zone"). Use it
+  only where that works, and leave **Block connections without VPN** off, or
+  the phone loses the internet whenever the Pi is down.
+
+**Check it.** On mobile data the app shows the tunnel up within seconds, and
+`https://ntfy.${DOMAIN}` opens. On the home Wi-Fi it shows the tunnel down,
+and the same page opens from the LAN.
+
+### When a peer away from home does not connect
+
+| What shows | Cause | The fix |
+|---|---|---|
+| `make wan`: `${WG_HOST}` has no A record, or resolves elsewhere | the record is missing or stale | make it, or turn the DDNS updater on |
+| `make wan`: `${WG_HOST}` resolves to a Cloudflare address | the record is proxied | set it DNS only |
+| `make wan` fails carrier-grade or double NAT | the router does not hold the WAN address | as the table above says |
+| `make wan` passes, and no handshake comes | nothing reaches the Pi, or something refuses it there | run `sudo tcpdump -ni ${LAN_IF} udp port ${WG_PORT}` on the Pi while the phone connects. Nothing at all is the forward, missing or to the wrong address or port, or a network that blocks UDP. Packets with no handshake are the geoblock refusing that network's country ([03-security.md](03-security.md#geoblocking-wireguard)) or a client deleted in wg-easy |
+| a handshake, and no page opens | the tunnel works and what is behind it does not | [failure-modes.md](failure-modes.md), the WireGuard rows |
 
 ## Exposure model
 
@@ -176,7 +337,7 @@ its way to Traefik.
 | Chain | Reachable from | For |
 |---|---|---|
 | `chain-recovery` | the LAN alone (`home-only`), and not the VMs, which `recovery-refused` answers 418 | the recovery tools, which must work while Authentik is down |
-| `chain-internal` | LAN and WireGuard (`lan-only`) | Seerr, the DMZ website |
+| `chain-internal` | LAN and WireGuard (`lan-only`) | Seerr, ntfy, the DMZ website |
 | `chain-internal-sameorigin` | as `chain-internal` | Jellyfin, whose sign-in frames its own page |
 | `chain-authenticated` | LAN and WireGuard, after Authentik | the DMZ API |
 | `chain-identity` | LAN and WireGuard | Authentik itself |
@@ -187,6 +348,8 @@ its way to Traefik.
 | `chain-household` | LAN and WireGuard (`lan-only`), after Authentik | Homarr, the household's dashboard, which a rate limit would break, with the apps VM's utilities. Anyone who can sign in |
 | `chain-household-sameorigin` | as `chain-household` | IT-Tools, whose page frames itself |
 | `chain-personal` | LAN and WireGuard (`lan-only`), after Authentik, for the group `personal` alone | the personal VM's apps: the couple's finances, bookmarks and contacts |
+| `chain-proxmox-host` | `${PROXMOX_HOST}` alone, within `lan-only` | the Proxmox host's question before it sleeps through the quiet hours |
+| `chain-personal-vm` | `${VM_PERSONAL_HOST}` alone, within `lan-only` | Ollama on the media VM, the model the personal VM's Inbox Zero reads mail with |
 
 Names follow the same line. `${DOMAIN}` is a private zone: AdGuard answers
 every name in it with `${PI_LAN_IP}`, and publicly it holds no address records
@@ -213,7 +376,7 @@ circular dependency:
 | Proxmox, \*arr stack, the Omada controller, application UIs | `chain-admin`, the controller on `chain-admin-sameorigin`, the same chain framed by its own origin | `${ADMIN_SUBNET}` or `WG_ADMIN_SUBNET` **and** Authentik |
 | Homarr, the household's dashboard | `chain-household` | every LAN device and peer **and** Authentik, with no rate limit, which a board's first load exceeds (AGENTS.md §4) |
 | The apps VM's utilities: SearXNG, BentoPDF, IT-Tools, CyberChef, PrivateBin, ConvertX, changedetection.io | `chain-household`, IT-Tools on `chain-household-sameorigin`, the same chain framed by its own origin | the household's, so anyone who can sign in. Most have no sign-in of their own, so forward auth keeps them from every appliance on the LAN |
-| The personal VM's apps: Actual Budget, Ghostfolio, Wallos, linkding, openGym, Inbox Zero, Nametag, openNutrition | `chain-personal`, and openNutrition's pairing redeem and summary on `chain-internal`, for openGym's web app | every LAN device and peer **and** Authentik, but each application bound to `personal` alone, which an invitation never grants. The six that sign in through Authentik themselves have clients bound the same way, and openNutrition keeps accounts of its own behind forward auth. Its two routes for openGym's web app take openNutrition's own code or token alone, from the LAN and peers |
+| The personal VM's apps: Actual Budget, Ghostfolio, Wallos, linkding, openGym, Inbox Zero, Nametag, openNutrition | `chain-personal`, and openNutrition's pairing redeem and summary on `chain-internal`, for openGym's web app | every LAN device and peer **and** Authentik, but each application bound to `personal` alone, which an invitation never grants. The seven that sign in through Authentik themselves have clients bound the same way, and openNutrition keeps accounts of its own behind forward auth. Its two routes for openGym's web app take openNutrition's own code or token alone, from the LAN and peers |
 
 `chain-admin` is forward auth **and** a narrower source range: it uses
 `admin-only` (`${ADMIN_SUBNET}` plus `WG_ADMIN_SUBNET`, the administrators' own
@@ -246,7 +409,7 @@ and eight rendered enumerations treat that as a credential:
 |---|---|
 | `gateway.nft` `trusted_admin` | sshd on 22, wg-easy's UI on 51821: `${ADMIN_SUBNET}` alone of the LAN with `TRUSTED_ADMIN_NARROW=1`, and never `${VM_MEDIA_HOST}`, `${VM_APPS_HOST}` or `${VM_PERSONAL_HOST}`, which `input` drops above it |
 | `gateway.nft` `lan_nets` | every port on every DMZ host, and Traefik on 80 and 443, forwarded |
-| `lan-only` | every `chain-internal`, `chain-internal-sameorigin`, `chain-household`, `chain-household-sameorigin`, `chain-personal`, `chain-identity`, `chain-identity-admin` and `chain-authenticated` route: Jellyfin among them, and to WireGuard peers as well. On `chain-personal` only with an account in `personal` too |
+| `lan-only` | every `chain-internal`, `chain-internal-sameorigin`, `chain-household`, `chain-household-sameorigin`, `chain-personal`, `chain-identity`, `chain-identity-admin` and `chain-authenticated` route: Jellyfin among them, and to WireGuard peers as well. On `chain-personal` only with an account in `personal` too. `chain-proxmox-host` and `chain-personal-vm` admit one address of it each |
 | `home-only` | the recovery tools on `chain-recovery`, which ask for no second factor: to the LAN alone, though `recovery-refused` answers `${VM_MEDIA_HOST}`, `${VM_APPS_HOST}` and `${VM_PERSONAL_HOST}` there with Traefik's own 418 |
 | `admin-only` | every `chain-admin` and `chain-status` route: keyed on `${ADMIN_SUBNET}` and `WG_ADMIN_SUBNET`, so LAN membership alone does not buy it |
 | CrowdSec whitelist and its allowlist `gateway` | its detections never produce a decision against the address, and the LAPI allowlist holding the same ranges refuses one added by hand and drops one pulled from the community blocklist or sent by a console, so the host bouncer has none to enforce (`make ban` refuses one first) |
@@ -358,8 +521,9 @@ moves it to the standby resolver, a Pi Zero 2 W, when they do not
 (docs/07-standby.md). Every device that honours DHCP follows the address, and so
 gets DNS and ad-blocking through a Pi outage. The standby's blocklists are
 leaner, so filtering is narrower during the takeover. What does not follow is
-everything that names `${PI_LAN_IP}` by configuration: DMZ hosts, WireGuard
-peers, Squid (`dns_nameservers`) and the probes that test the Pi on purpose.
+everything that names the Pi's AdGuard by configuration: DMZ hosts and WireGuard
+peers at `${PI_LAN_IP}`, Squid at AdGuard's address on `gw_edge` and the probes
+that test the Pi on purpose.
 That is a decision, not an oversight. Each of them depends on the Pi anyway: the
 Pi routes the DMZ, `wg0` ends on the Pi and Squid runs on it. The DMZ's
 enforcement also drops every DMZ packet bound for the LAN, the standby included.
@@ -380,7 +544,7 @@ curl -sI https://pve.${DOMAIN}                                   # 403:        c
 ```
 
 The first is a GET because `api@internal` registers its routes for GET alone
-(Traefik v3.8.2 `pkg/api/dashboard/dashboard.go`), so `-I`'s HEAD is answered
+(Traefik v3.8.3 `pkg/api/dashboard/dashboard.go`), so `-I`'s HEAD is answered
 405 even for an admitted client. The 403 comes from `admin-only`, before any
 service, whatever the method.
 
@@ -553,12 +717,12 @@ refuses a taken `PI_LAN_IP` and a terminal the switch would freeze):
 Another survives it that no check on the Pi can see: a `trusted_admin` that
 shuts out the next login, because the session applying it is established and
 outlives the reload. When the candidate's set differs from the loaded one (a
-first run, or a change to `TRUSTED_ADMIN_NARROW` or a range the set holds),
-the script says so before `Proceed?`. Within the same 120 seconds it prints
-the `ssh` command for a fresh login and asks whether that succeeded: from
-`${LAN_SUBNET}`, or with the switch on from `${ADMIN_SUBNET}`. No WireGuard peer reaches sshd. Anything but
-`y` reverts ([06-segments.md](06-segments.md) §2.1). A set it cannot compare, it
-says so and treats as changed.
+first run, or a change to `TRUSTED_ADMIN_NARROW` or a range the set holds), the
+script says so before `Proceed?`. Within the same 120 seconds it prints the
+`ssh` command for a fresh login and asks whether that succeeded: from
+`${LAN_SUBNET}`, or with the switch on from `${ADMIN_SUBNET}`. No WireGuard peer
+reaches sshd. Anything but `y` reverts ([06-segments.md](06-segments.md) §2.1).
+A set it cannot compare, it says so and treats as changed.
 
 Both `input` and `forward` are default-drop, and in both the first rules drop
 anything from the DMZ or `wg0` sent from outside that segment's own range. The

@@ -8,17 +8,19 @@ services:
   wallos:
     <<: *hardening
     # 5.8.2 is the first release that refuses a password sign-in on the server
-    # when password sign-in is off. Earlier ones only hid the form. At 6.1.0
+    # when password sign-in is off. Earlier ones only hid the form. At 6.2.0
     # login.php still refuses one before its throttle or the password is read,
     # and so does api/users/login.php, the API's sign-in by password from
-    # 6.0.0. From 5.8.4 the callback's state is written to the session before
+    # 6.0.0. api/users/register.php, the registration 6.2.0 adds to the API
+    # with no key, refuses every one on that same setting, the first account
+    # included. From 5.8.4 the callback's state is written to the session before
     # the token exchange, and sign-out hands Authentik the ID token. Upstream's
     # image with its logo search asking GitHub, not jsDelivr (tools/wallos).
     # Tagged with the release tools/wallos/Dockerfile builds from: move the two
     # together. Nothing pulls it by this name: make build and setup's stack
     # step take it from the estate's registry where CI built it from these
     # files, or build it (../tools/images.sh), in seconds when nothing changed.
-    image: personal-wallos:6.1.0
+    image: personal-wallos:6.2.0
     build:
       context: ../tools/wallos
     pull_policy: never
@@ -26,7 +28,7 @@ services:
     # Its startup script must run as root: it renumbers www-data to PUID and
     # PGID, chowns the web root, then starts nginx, php-fpm and cron, whose
     # jobs run as root and write the database www-data owns. Under any other
-    # account it exits at once (startup.sh at 6.1.0). These are the
+    # account it exits at once (startup.sh at 6.2.0). These are the
     # capabilities that leaves it needing, and no more.
     cap_drop:
       - ALL
@@ -95,7 +97,8 @@ services:
     # validate.sh can read the path its monitor must ask.
     healthcheck:
       test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:80/health.php"]
-      interval: 30s
+      interval: 120s
+      start_interval: 5s
       timeout: 10s
       retries: 3
       start_period: 60s

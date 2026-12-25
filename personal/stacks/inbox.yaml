@@ -82,8 +82,10 @@ services:
       # keeps upstream's referral link out of every reply. No public booking
       # page, which nobody outside could reach, no filing into Drive, no
       # follow-up reminders, whose scheduled call the relay does not make, no
-      # contacts, no external API, no sign-in but Google's and nothing run
-      # from a command line in place of a model (make validate holds each).
+      # contacts, no external API, no page of its own asking for an
+      # organisation to sign in through, which /api/sso/ the gateway refuses
+      # would answer, and nothing run from a command line in place of a model
+      # (make validate holds each).
       NEXT_PUBLIC_BOOKING_LINKS_ENABLED: "false"
       NEXT_PUBLIC_SMART_FILING_ENABLED: "false"
       NEXT_PUBLIC_FOLLOW_UP_REMINDERS_ENABLED: "false"
@@ -94,9 +96,18 @@ services:
       SSO_LOGIN_ENABLED: "false"
       APP_REVIEW_DEMO_ENABLED: "false"
       CLI_LLM_ENABLED: "false"
-      # Sign-in is Google's, the same consent that grants the mailbox, and
-      # only the addresses listed here may make an account. The gateway's
+      # Sign-in is Authentik's, by the gateway's client inbox_zero, which the
+      # image's start writes into the database from these, and /login and /
+      # lead to it (tools/inbox-zero/sso.mjs). Each of you then connects
+      # Gmail by Google's own consent. A failed sign-in still offers
+      # Google's, the same consent that grants the mailbox. Either way only
+      # the addresses listed here may make an account, and the gateway's
       # forward authentication stands in front, bound to personal.
+      ESTATE_SSO_ISSUER: https://auth.${DOMAIN}/application/o/inbox-zero/
+      ESTATE_SSO_CLIENT_ID: ${INBOX_ZERO_SSO_CLIENT_ID:-}
+      ESTATE_SSO_CLIENT_SECRET: ${INBOX_ZERO_SSO_CLIENT_SECRET:-}
+      ESTATE_SSO_REDIRECT_URI: https://inbox.${DOMAIN}/api/auth/sso/callback/authentik
+      ESTATE_SSO_SCOPES: openid profile inbox_zero
       AUTH_ALLOWED_EMAILS: ${INBOX_ZERO_ALLOWED_EMAILS:-}
       GOOGLE_CLIENT_ID: ${INBOX_ZERO_GOOGLE_CLIENT_ID:-}
       GOOGLE_CLIENT_SECRET: ${INBOX_ZERO_GOOGLE_CLIENT_SECRET:-}
@@ -104,24 +115,35 @@ services:
       # publishes there and posts it to the webhook with this token.
       GOOGLE_PUBSUB_TOPIC_NAME: ${INBOX_ZERO_PUBSUB_TOPIC:-}
       GOOGLE_PUBSUB_VERIFICATION_TOKEN: ${INBOX_ZERO_PUBSUB_TOKEN:-}
-      # The model that reads the mail, at its provider on the internet.
-      DEFAULT_LLM_PROVIDER: ${INBOX_ZERO_LLM_PROVIDER:-anthropic}
+      # The model that reads the mail: ollama, the media VM's on its card,
+      # or a provider's on the internet.
+      DEFAULT_LLM_PROVIDER: ${INBOX_ZERO_LLM_PROVIDER:-ollama}
       DEFAULT_LLM_MODEL: ${INBOX_ZERO_LLM_MODEL:-}
       LLM_API_KEY: ${INBOX_ZERO_LLM_API_KEY:-}
+      # Ollama through the gateway, which admits this VM alone to it, and the
+      # model the media VM's ollama step makes for this app.
+      OLLAMA_BASE_URL: https://ollama.${DOMAIN}/api
+      OLLAMA_MODEL: inbox-zero
       # Each new mailbox masks what looks like a credential or a card number
       # before the model reads it. Either of you may change it in settings.
       SENSITIVE_DATA_POLICY_DEFAULT: REDACT
     ports:
       - ${VM_PERSONAL_HOST:?VM_PERSONAL_HOST must be set in .env}:8484:3000
     # Its database and the bridge by their fixed addresses on inbox, which no
-    # name service gives (scripts/lib.sh, PERSONAL_NETWORKS).
+    # name service gives (scripts/lib.sh, PERSONAL_NETWORKS), and Authentik's
+    # and Ollama's names pinned to the Pi, where the firewall's exception for
+    # its address on direct leads.
     extra_hosts:
       - "inbox-zero-db:172.29.7.10"
       - "inbox-zero-kv:172.29.7.12"
-    # Direct: Gmail's API, Google's sign-in and the model's provider are on
-    # the internet. Nothing it reaches there needs a fixed address.
+      - "auth.${DOMAIN}:${PI_LAN_IP:?PI_LAN_IP must be set in .env}"
+      - "ollama.${DOMAIN}:${PI_LAN_IP:?PI_LAN_IP must be set in .env}"
+    # Direct: Gmail's API, Google's sign-in and a provider's model are on the
+    # internet, and Authentik's and Ollama's routes are on the Pi's 443, from
+    # this fixed address alone.
     networks:
-      direct: {}
+      direct:
+        ipv4_address: 172.29.1.14
       # Fixed, where the relay's extra_hosts finds it.
       inbox:
         ipv4_address: 172.29.7.13
@@ -134,14 +156,15 @@ services:
     # (app/api/health at 2.30.0). Without one it would answer 200 regardless.
     healthcheck:
       test: ["CMD", "wget", "-qO", "/dev/null", "--header", "x-health-api-key: deep", "http://127.0.0.1:3000/api/health"]
-      interval: 30s
+      interval: 120s
+      start_interval: 5s
       timeout: 10s
       retries: 3
       start_period: 300s
 
   inbox-zero-db:
     <<: *hardening
-    image: docker.io/library/postgres:19.0-alpine@sha256:5ff02674c0b20dbb699e58729e56619dec69c9f3f691f303b629c0326f552c89
+    image: docker.io/library/postgres:19.0-alpine@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8
     container_name: personal-inbox-zero-db
     # start.sh first: it refuses an empty cluster beside an older major's
     # and sizes the server to the VM, then runs the image's entrypoint
@@ -172,7 +195,8 @@ services:
         ipv4_address: 172.29.7.10
     healthcheck:
       test: ["CMD", "pg_isready", "-U", "inboxzero", "-d", "inboxzero"]
-      interval: 30s
+      interval: 120s
+      start_interval: 5s
       timeout: 10s
       retries: 5
       start_period: 30s
@@ -183,7 +207,7 @@ services:
   # passed through the shell rather than on the unit's command line.
   inbox-zero-cache:
     <<: *hardening
-    image: docker.io/valkey/valkey:9.2.2-alpine@sha256:ae04a5023e8dcdcf6aee74542ca38e1e55769bad888e7b2fb99c232b6a63b21a
+    image: docker.io/valkey/valkey:9.2.2-alpine@sha256:63acba13b60aa26caba528dd1db935fc635607daf043cd49f76162187059784c
     container_name: personal-inbox-zero-cache
     profiles: [inbox]
     user: ${PUID}:${PGID}
@@ -202,7 +226,8 @@ services:
         ipv4_address: 172.29.7.11
     healthcheck:
       test: ["CMD-SHELL", "valkey-cli ping | grep -qx PONG"]
-      interval: 30s
+      interval: 120s
+      start_interval: 5s
       timeout: 10s
       retries: 3
       start_period: 10s
@@ -233,7 +258,8 @@ services:
     # 200 only while Valkey answers its PING.
     healthcheck:
       test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:8079/health"]
-      interval: 30s
+      interval: 120s
+      start_interval: 5s
       timeout: 10s
       retries: 3
       start_period: 10s
@@ -269,7 +295,8 @@ services:
     # refusals, a wrong key or a lost route to Google.
     healthcheck:
       test: ["CMD-SHELL", "test -n \"$$(find /tmp/relay.pulled -mmin -5 2>/dev/null)\""]
-      interval: 60s
+      interval: 120s
+      start_interval: 5s
       timeout: 10s
       retries: 3
       start_period: 120s

@@ -88,15 +88,16 @@ VM's forward chain.
    link-local or reserved. So does one inside `APPS_CONTAINER_RANGE` or
    `ADMIN_SUBNET`, the Pi's own or one of `DNS_SERVERS`.
 2. **A published port is the account's relay, admitted in `input` from the
-   Pi alone, the Omada controller's from `OMADA_DEVICES` too.** Each is the account's own listener on `VM_APPS_HOST`, which
-   relays it into its container inside the account's namespace, so the VM
-   forwards nothing, and its forward chain drops everything. This is the
-   rootless form of the gateway's invariant 11: on a rootful host the port
-   is DNAT'd and filtered in `forward`. `validate.sh` walks the rendered
-   tables (section 5) and fails any flow from `LAN_IF`, TCP, UDP, ICMP or
-   another protocol, that reaches a published port from any address but the
-   Pi's, or one of the controller's from any but the Pi's and its devices',
-   and any the VM would route.
+   Pi alone, the Omada controller's from `OMADA_DEVICES` too.** Each is the
+   account's own listener on `VM_APPS_HOST`, which relays it into its
+   container inside the account's namespace, so the VM forwards nothing, and
+   its forward chain drops everything. This is the rootless form of the
+   gateway's invariant 11: on a rootful host the port is DNAT'd and filtered
+   in `forward`. `validate.sh` walks the rendered tables (section 5) and
+   fails any flow from `LAN_IF`, TCP, UDP, ICMP or another protocol, that
+   reaches a published port from any address but the Pi's, or one of the
+   controller's from any but the Pi's and its devices', and any the VM would
+   route.
 3. **No container reaches another.** Both networks are declared with icc
    `false` in `APPS_NETWORKS`, which Podman has no option for, so the
    namespace's table drops what enters and leaves each bridge, and both
@@ -117,15 +118,16 @@ VM's forward chain.
    bridge, the sysctl at anything but 1 inside the namespace, and any
    container address that a probe on any network opens.
 4. **Only SearXNG, changedetection.io and the Omada controller reach beyond
-   the VM, and then the web alone.** `apps_direct` may send DNS to `DNS_SERVERS`, and TCP 80 and
-   443 and UDP 443 to addresses outside the private set. `apps_ingress` may
-   send nothing. `validate.sh` fails any other service on `apps_direct`
-   (`EGRESS` in its invariants), and walks the rendered table, holding each
-   declared network to its class in `smoke.sh`'s `EGRESS` and failing any
-   flow to the home ranges, of any protocol, whatever `@private` holds.
-   `smoke.sh` fails `apps_direct` reaching 1.1.1.1's 53 or the Pi's 443 or
-   80, or getting an answer from 1.1.1.1 directly. It also fails
-   `apps_ingress` reaching the internet, the Pi, the resolvers or a name.
+   the VM, and then the web alone.** `apps_direct` may send DNS to
+   `DNS_SERVERS`, and TCP 80 and 443 and UDP 443 to addresses outside the
+   private set. `apps_ingress` may send nothing. `validate.sh` fails any
+   other service on `apps_direct` (`EGRESS` in its invariants), and walks
+   the rendered table, holding each declared network to its class in
+   `smoke.sh`'s `EGRESS` and failing any flow to the home ranges, of any
+   protocol, whatever `@private` holds. `smoke.sh` fails `apps_direct`
+   reaching 1.1.1.1's 53 or the Pi's 443 or 80, or getting an answer from
+   1.1.1.1 directly. It also fails `apps_ingress` reaching the internet, the
+   Pi, the resolvers or a name.
 5. **Networks are external, declared once** in `APPS_NETWORKS` in
    `scripts/lib.sh`, with the bridge names the firewall template names.
    Every service declares its networks. The project's default network is an
@@ -172,9 +174,11 @@ VM's forward chain.
    model** (`PINS` and `ABSENT` in `validate.sh`). For SearXNG and
    changedetection.io, that is the bind address. For changedetection.io, it
    is also the version check, `file://` and reserved addresses. For
-   ConvertX, it is registration, unauthenticated use, sharing and plain
-   HTTP, with no `PUID` or `PGID` given, since its entrypoint would stop on
-   them. `validate.sh` fails each other value.
+   ConvertX, it is registration off, an identity for each browser and none
+   shared, and no plain HTTP, with no `PUID` or `PGID` given, since its
+   entrypoint would stop on them. `validate.sh` fails each other value, and
+   the gateway's fails ConvertX's route without forward authentication,
+   since it asks no sign-in of its own.
 10. **`.env` is never committed and never archived in plaintext**, and holds
     plain `KEY=value` lines only. `load_env` parses it literally, never by
     sourcing it, and `validate.sh` fails a line the stacks and the scripts
@@ -255,10 +259,11 @@ The contract, all of it:
   `search.${DOMAIN}` and `watch.${DOMAIN}`, the gateway's routes to them.
   Its `validate.sh` checks each app's own address against its route.
 - Every route but the Omada controller's is on `chain-household`: headers,
-  `lan-only`, compress and Authentik forward auth, with no rate limit. IT-Tools' is on
-  `chain-household-sameorigin`, the same with `X-Frame-Options: SAMEORIGIN`
-  for `DENY`, so its subnet calculator may frame a page of its own. Each has
-  a forward-auth provider and application of its own in the gateway's
+  `lan-only`, compress and Authentik forward auth, with no rate limit.
+  IT-Tools' is on `chain-household-sameorigin`, the same with
+  `X-Frame-Options: SAMEORIGIN` for `DENY`, so its subnet calculator may
+  frame a page of its own. Each has a forward-auth provider and application
+  of its own in the gateway's
   `config/static/authentik/blueprints/access.yaml`, slugs `search`, `pdf`,
   `tools`, `chef`, `paste`, `convert` and `watch`, each bound to no group,
   so anyone who can sign in passes, with the second factor the gateway's

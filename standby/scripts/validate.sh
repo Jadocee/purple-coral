@@ -15,7 +15,14 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "${ROOT}" || exit 1
 fail=0
 
-pass() { printf 'OK    %s\n' "$1"; }
+# make setup and make reload pass --install: this host's .env and what it
+# makes are checked, and a check that passes is not printed. The tests of
+# the repository itself that need no .env, which CI runs on a release
+# candidate, are left out. make validate runs everything.
+INSTALL=0
+[[ "${1:-}" == --install ]] && INSTALL=1
+
+pass() { ((INSTALL)) || printf 'OK    %s\n' "$1"; }
 bad()  { printf 'FAIL  %s\n' "$1"; fail=1; }
 note() { printf 'note  %s\n' "$1"; }
 
@@ -443,10 +450,10 @@ SVCPY
     bad "the services are wrong, or the check itself failed:"
     printf '%s\n' "${svc}" | sed 's/^/      /'
   fi
-  # NET_RAW crafts packets on every network a container shares. Podman's
-  # defaults leave it out, but a containers.conf can grant it back, so each
-  # service drops it itself. Neither opens a raw socket.
-  # Each has a PID limit, at most 2048, as every service on the Pi does.
+  # Each service drops ALL and adds back exactly the set the gateway's
+  # validate.sh holds for its twin, found by a run of each start (the
+  # gateway's docs/decisions.md, its row). Each has a PID limit, at most
+  # 2048, as every service on the Pi does.
   caps="$(python3 - "${RENDERED}/.compose.json" 2>&1 <<'CAPSPY'
 import json, sys
 
@@ -455,13 +462,17 @@ try:
 except (OSError, ValueError, KeyError):
     print("UNREADABLE")
     sys.exit(0)
+HELD = {"adguardhome": {"NET_BIND_SERVICE"}, "unbound": {"NET_BIND_SERVICE", "SETGID", "SETUID"}}
 problems = []
 for name, svc in sorted(services.items()):
     caps = {key: {str(c).upper().removeprefix("CAP_") for c in svc.get(key) or []} for key in ("cap_drop", "cap_add")}
-    if not caps["cap_drop"] & {"ALL", "NET_RAW"}:
-        problems.append("%s keeps NET_RAW, which a containers.conf can grant: drop ALL, or NET_RAW" % name)
-    for cap in sorted(caps["cap_add"] & {"NET_RAW", "NET_ADMIN", "SYS_ADMIN", "SYS_MODULE", "SYS_PTRACE", "SYS_RAWIO", "ALL"}):
-        problems.append("%s adds %s, which reaches past the container into the network or the host" % (name, cap))
+    if "ALL" not in caps["cap_drop"]:
+        problems.append("%s keeps its runtime's default capabilities: drop ALL, and add back what a run of its start"
+                        " shows it needs" % name)
+    for cap in sorted(caps["cap_add"] - HELD.get(name, set())):
+        problems.append("%s adds %s, which no run of its start has needed" % (name, cap))
+    for cap in sorted(HELD.get(name, set()) - caps["cap_add"]):
+        problems.append("%s does not add %s, which its start needs" % (name, cap))
     if "no-new-privileges:true" not in (svc.get("security_opt") or []):
         problems.append("%s lacks no-new-privileges:true" % name)
     if svc.get("privileged"):
@@ -474,7 +485,7 @@ print("\n".join(problems) if problems else "CLEAN")
 CAPSPY
 )"
   if [[ "${caps}" == CLEAN ]]; then
-    pass "every service drops NET_RAW, adds no capability that reaches the network or the host, and has no-new-privileges and a PID limit of at most 2048"
+    pass "every service drops ALL and adds back only what its start needs, and has no-new-privileges and a PID limit of at most 2048"
   elif [[ "${caps}" == UNREADABLE ]]; then
     bad "could not read the services from the stacks' model: their capabilities are unverified"
   else
@@ -1215,11 +1226,25 @@ fi
 # ---------------------------------------------------------------------------
 # ALERT_URL usually carries its own credential: an ntfy topic is the password.
 # Over http that is readable by anything on the path, and the alert exists for
-# the moment the Pi 4 is already down.
+# the moment the Pi 4 is already down. So it is never a name under DOMAIN,
+# such as the Pi's own ntfy: the Pi answers every such name, and its firewall
+# answers this standby on none of its routes, so the alert that the Pi has
+# stopped could never arrive (the gateway's docs/07-standby.md).
 # ---------------------------------------------------------------------------
 if [[ -n "${ALERT_URL:-}" ]]; then
+  alert_host="${ALERT_URL#*://}"
+  alert_host="${alert_host%%[/?#]*}"
+  alert_host="${alert_host##*@}"
+  alert_host="${alert_host%%:*}"
+  alert_host="${alert_host,,}"
   case "${ALERT_URL}" in
-    https://*) pass "ALERT_URL is https" ;;
+    https://*)
+      if [[ -n "${DOMAIN:-}" && ( "${alert_host}" == "${DOMAIN,,}" || "${alert_host}" == *".${DOMAIN,,}" ) ]]; then
+        bad "ALERT_URL is under DOMAIN, the Pi's to answer, so the standby's alert that the Pi stopped could"
+        printf '      never arrive: give it a topic of its own on a service outside the house, such as ntfy.sh\n'
+      else
+        pass "ALERT_URL is https, outside the house"
+      fi ;;
     *) bad "ALERT_URL is not https: it usually carries a topic or token, which"
        printf '      would be sent in clear\n' ;;
   esac
@@ -1326,12 +1351,15 @@ fi
 # The diagrams are documentation that can break silently. A mermaid block that
 # does not parse renders as an error box, and a diagram naming a variable this
 # deployment does not have is the same defect as a check that cannot fail.
+# They are the repository's alone, so make setup leaves them out.
 # ---------------------------------------------------------------------------
 docs=()
 for doc in README.md AGENTS.md docs/*.md; do
   [[ -f "${doc}" ]] && docs+=("${doc}")
 done
-if [[ ${#docs[@]} -eq 0 ]]; then
+if ((INSTALL)); then
+  :
+elif [[ ${#docs[@]} -eq 0 ]]; then
   note "no README.md, AGENTS.md or docs/ to check for diagrams"
 else
   mermaid="$(python3 - "${docs[@]}" <<'MERMAIDPY'
@@ -1449,9 +1477,9 @@ fi
 # ---------------------------------------------------------------------------
 # Deliberately not setup steps: sourced or called by other scripts, and the
 # work the timers run. standby-watch.sh from standby-watch.timer, heartbeat.sh
-# from standby-heartbeat.timer, alert.sh from standby-alert@.service. smoke.sh
-# and validate.sh are steps of their own.
-outside=(lib.sh dns-clients.sh render.sh setup.sh alert.sh standby-watch.sh heartbeat.sh)
+# from standby-heartbeat.timer, alert.sh from standby-alert@.service, smoke.sh
+# from standby-smoke.timer and make smoke. validate.sh is a step of its own.
+outside=(lib.sh dns-clients.sh render.sh setup.sh alert.sh standby-watch.sh heartbeat.sh smoke.sh)
 uncovered=""
 for script in scripts/*.sh; do
   base="$(basename "${script}")"

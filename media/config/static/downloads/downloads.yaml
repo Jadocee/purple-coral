@@ -15,13 +15,26 @@
 # Lidarr import what it fetched (config/templates/soularr).
 
 # The household's rule (2026-12-01): nothing seeds once it is complete.
-# qBittorrent stops each torrent as it completes, QBITTORRENT_SEED_RATIO
-# being 0, and the *arr removes it once imported. So no private tracker
-# belongs here, since each requires seeding, and no indexer gives a seed
-# limit: make validate refuses either, and a seed ratio other than 0. slskd
-# shares nothing on Soulseek, which make validate holds its template to.
-# Usenet uploads nothing.
+# qBittorrent's queue holds no completed torrent, so libtorrent pauses each
+# the moment it completes, and its share limit, QBITTORRENT_SEED_RATIO
+# being 0, stops it (make seeding). The *arr removes it once imported. So
+# no private tracker belongs here, since each requires seeding, and no
+# indexer gives a seed limit: make validate refuses either, and a seed ratio
+# other than 0. slskd shares nothing on Soulseek, which make validate holds
+# its template to. Usenet uploads nothing.
 seeding: false
+
+# The household's working hours (2026-12-21), by TZ in .env. qBittorrent's
+# scheduler holds it to its alternative speed limits through them,
+# QBITTORRENT_WORK_UP_LIMIT and QBITTORRENT_WORK_DOWN_LIMIT in .env, so the
+# work network's calls and tunnels keep the line (docs/03-services.md,
+# working hours). days is every_day, weekdays, weekends or one day's name.
+# from and to are quoted, since YAML reads 19:00 unquoted as a number, and
+# from comes first. Without this block, the scheduler is left alone.
+working_hours:
+  days: weekdays
+  from: "08:30"
+  to: "19:00"
 
 # qBittorrent's categories: one for each *arr and two more. manual holds
 # what is grabbed by hand from Prowlarr's search page. aurral holds Aurral's

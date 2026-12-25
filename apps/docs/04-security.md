@@ -29,7 +29,8 @@ does, and this directory declares it.
 | Undeclared bridges dropped, Podman's own `podman0` among them | a container on a network nobody declared | `validate.sh` compares the stacks, `APPS_NETWORKS` and the template, and its walk fails a stand-in bridge that sends or receives anything |
 | The account's own sockets, for an ad hoc `podman run` as the account or a build's steps, which leave through pasta: DNS to `DNS_SERVERS` and the web, nothing at home | a troubleshooting container, or a build step running a package's install script, reaching the router, the NAS, Proxmox, the Pi or a published port here around forward authentication | `validate.sh`'s walk of the output chain, by the account's UID. Root's Podman runs nothing here, and the forward chain gives its `podman0` no way out |
 | Read-only, a numeric account other than root's, every capability dropped, `no-new-privileges` | a compromised process rewriting the programs it runs, raw sockets on a bridge, privilege gained after start | `validate.sh`, on both resolved models. The stack, run, showed `CapEff` zero and `touch /` refused in every container |
-| The settings that keep each app closed, pinned | ConvertX taking registrations or anonymous use, or losing its cookie's Secure flag. changedetection.io reporting home, reading `file://` or a reserved address. SearXNG's limiter, its public mode, POST or the image proxy off | `validate.sh` (`PINS`, `ABSENT`, and SearXNG's settings). Smoke test: ConvertX's `/register` sends visitors to sign in, changedetection.io's API refuses a request without its key, and SearXNG's limiter is off |
+| `CONFIG_ROOT`'s folders given their owner by file descriptor, never through a link | a process running as the stack's account, a container that escaped among them, putting a link where a folder was, and `make reload` then handing the link's target, `/etc` say, to that account | A link put at `privatebin` as the account stopped the host step, with `/etc` unchanged (docs/records.md, under the trees) |
+| The settings that keep each app closed, pinned | ConvertX taking registrations, giving two browsers one identity or losing its cookie's Secure flag. changedetection.io reporting home, reading `file://` or a reserved address. SearXNG's limiter, its public mode, POST or the image proxy off | `validate.sh` (`PINS`, `ABSENT`, and SearXNG's settings). Smoke test: ConvertX gives two visits two identities and its `/register` sends visitors to sign in, changedetection.io's API refuses a request without its key, and SearXNG's limiter is off |
 | Secrets in `.env` alone | a key in git, or SearXNG on upstream's published default | `validate.sh` fails a `secret_key` in SearXNG's settings and any secret's value in a stack file or `config/`. Smoke test: SearXNG signs with `.env`'s key, compared by HMAC, never printed |
 | Each published port the account's relay alone, `rootlessport`, on `VM_APPS_HOST` | another listener taking a port the Pi is admitted to | Smoke test: every published port is held by the account's relay |
 | Firewall compared live and at boot, not by file alone | a rule deleted from the running table reading as correct. A next boot that loads no table, or whose stop flushes the whole ruleset | `firewall.sh --check`. Smoke test |
@@ -53,8 +54,9 @@ approved it.
 
 The media VM answers that by giving each admin app its own login behind
 forward auth. Here most apps have none to give: BentoPDF, IT-Tools and
-CyberChef are static pages. SearXNG and PrivateBin ask nobody, and only
-ConvertX keeps an account. So the gateway closes the gap from its side: it
+CyberChef are static pages. SearXNG, PrivateBin and ConvertX ask nobody,
+and only changedetection.io asks a password. So the gateway closes the gap
+from its side: it
 drops WireGuard peers to every private address at home, this VM's included,
 so a peer reaches the stack through Traefik and Authentik and nothing else.
 What is left is a container on the Pi itself, which still arrives as
@@ -85,8 +87,8 @@ to as well. Root's Podman runs nothing here, and has no way out. Test the
 LAN from the VM, then, not from a container on it:
 
 ```bash
-../tools/stack.sh . podman run --rm docker.io/library/alpine:3.25.0 nc -z -w 5 1.1.1.1 443      # connects: the web
-../tools/stack.sh . podman run --rm docker.io/library/alpine:3.25.0 nc -z -w 5 192.168.0.2 443  # must fail: home, the Pi included
+../tools/stack.sh . podman run --rm docker.io/library/alpine:3.25.1 nc -z -w 5 1.1.1.1 443      # connects: the web
+../tools/stack.sh . podman run --rm docker.io/library/alpine:3.25.1 nc -z -w 5 192.168.0.2 443  # must fail: home, the Pi included
 ```
 
 ## What remains
@@ -126,11 +128,12 @@ LAN from the VM, then, not from a container on it:
   sign-in, by the gateway's `authentik-outpost` router. Its `searxng` router
   logs none, and any copy shipped off the Pi blanks it (the gateway's
   docs/decisions.md).
-- **ConvertX's one account is everyone's.** It is made from `.env` the
-  moment ConvertX first serves, and every member signs in with it, so each
-  sees the others' jobs of the last day, and can download their results. A
-  member who opened ConvertX in the seconds before would hold it instead,
-  and `make reload` would say so (docs/decisions.md).
+- **ConvertX trusts the gateway's sign-in alone.** Anything that reaches
+  its port converts, as no account is asked. The VM's firewall admits the
+  Pi alone, and the gateway's `validate.sh` fails ConvertX's route on any
+  chain without forward authentication. Each browser's files are its own,
+  under an identity signed with `CONVERTX_JWT_SECRET` and kept for a day, so
+  a member on another device does not see them (docs/decisions.md).
 - **changedetection.io's password is shared too.** Every member who knows
   `.env`'s may change its watches and its notifications, whose URLs often
   carry a credential of wherever they notify. A member signed in to the

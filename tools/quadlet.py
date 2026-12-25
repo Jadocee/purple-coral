@@ -22,10 +22,11 @@ systemd services.
         unit applies inside the account's network namespace
     tools/quadlet.py env DIR SERVICE
         the service's environment file, every profile on
-    tools/quadlet.py run-args DIR SERVICE [--env-file PATH] [--rootless] [--name NAME]
+    tools/quadlet.py run-args DIR SERVICE [--env-file PATH] [--rootless] [--name NAME] [--no-command]
         podman run's arguments for one run of it, NUL-separated, as
-        docker compose run --rm ran it, under NAME where one is given.
-        A run of a namespace member joins no network
+        docker compose run --rm ran it, under NAME where one is given, and
+        with --no-command without the service's command, for one given in
+        its place. A run of a namespace member joins no network
 """
 import json
 import os
@@ -867,7 +868,7 @@ def render_units(directory, out, profiles=(), files=(), rootless=False, env_dir=
     return written
 
 
-def run_args(name, svc, model, env_path, rootless=False, run_name=None):
+def run_args(name, svc, model, env_path, rootless=False, run_name=None, command=True):
     """podman run's arguments for one run of a service, as docker compose run --rm ran it."""
     where = "services.%s" % name
     unknown = sorted(set(svc) - UNIT_KEYS)
@@ -939,7 +940,7 @@ def run_args(name, svc, model, env_path, rootless=False, run_name=None):
         args += ["--pull", "never", "localhost/%s" % image]
     else:
         args.append(image)
-    return args + (svc.get("command") or [])
+    return args + ((svc.get("command") or []) if command else [])
 
 
 def escaped(node):
@@ -1007,7 +1008,8 @@ def main(argv):
                 sys.stdout.write(env_file(svc, "services.%s" % rest[1]))
                 return 0
             given = lambda flag: next((args[k + 1] for k, a in enumerate(args[:-1]) if a == flag), None)
-            out = run_args(rest[1], svc, model, given("--env-file"), "--rootless" in flags, given("--name"))
+            out = run_args(rest[1], svc, model, given("--env-file"), "--rootless" in flags, given("--name"),
+                           "--no-command" not in flags)
             sys.stdout.write("\0".join(out) + "\0")
             return 0
         if cmd == "units":

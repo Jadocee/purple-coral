@@ -21,21 +21,21 @@ source "${ROOT}/../tools/progress.sh" ||
 
 # The media VM's order without its VPN and media steps: nothing here is
 # seeded before it starts, and no app is configured through its API after.
-# A first backup comes before the smoke test, which media's does not ask for.
-STEPS=(packages preflight env validate host firewall stack schedule backup smoke)
+# A first backup ends it, which media's does not ask for.
+STEPS=(packages preflight env validate storage host firewall stack schedule backup)
 declare -A WHAT=(
   [packages]="Podman and Debian's other packages at their floors (root)"
   [preflight]="the tools, and that .env describes this host"
   [env]="generate every empty secret and password in .env, and changedetection.io's hash"
-  [validate]="scripts/validate.sh"
+  [validate]="scripts/validate.sh --install: .env and what it makes, printing only what fails"
+  [storage]="partition a blank data disk from the host's HDD, or take one labelled podman, and mount it for the account's images and BACKUP_DEST (root)"
   [host]="the account and its Podman, the trees, bridge filtering, the networks and the OS baseline (root)"
   [firewall]="table inet apps, with a 120-second revert unless kept (root)"
   [stack]="pull the images, build BentoPDF's, start everything COMPOSE_PROFILES enables, and make ConvertX's account (root)"
   [schedule]="the backup, drill and smoke timers, and the off-box push once configured (root)"
-  [backup]="the first archive, so the smoke test finds one (root)"
-  [smoke]="prove the running stack works and does not leak (root)"
+  [backup]="the first archive, which make smoke and its daily timer look for (root)"
 )
-RELOAD_STEPS=(packages env validate host firewall stack schedule)
+RELOAD_STEPS=(packages env validate storage host firewall stack schedule)
 
 mode=all from="" only="" dry=false
 while (( $# )); do
@@ -166,20 +166,24 @@ PUT
   # changedetection.io's password, which it takes as SALTED_PASS
   # (stacks/extras.yaml) in its own form: a 32-byte salt, then pbkdf2_hmac's
   # SHA-256 of the password over that salt in 100,000 rounds, in base64
-  # (User.check_password in flask_app.py at 0.71.2). Each sign-in is bound to
+  # (User.check_password in flask_app.py at 0.71.5). Each sign-in is bound to
   # the hash itself (password_fingerprint there), so it is made again only
   # where it no longer matches CHANGEDETECTION_PASSWORD, and a reload that
   # changes neither signs nobody out. Where .env holds neither, a password
   # set in changedetection.io's Settings is kept: its hash is copied from the
   # datastore, root's to read, and the password stays the one the household
-  # chose. Only where there is none is one generated.
+  # chose. Only where there is none is one generated. The datastore is the
+  # app's account's, so it could put a link or a FIFO there: it is read as
+  # ../tools/nofollow.py reads a container's file.
   local hash before
   if [[ -z "${CHANGEDETECTION_PASSWORD:-}" && -z "${CHANGEDETECTION_SALTED_PASS:-}" ]]; then
-    hash="$(as_root python3 -I - "${CONFIG_ROOT:?CONFIG_ROOT must be set in .env}/changedetection/changedetection.json" <<'HELD' || true
+    hash="$(as_root python3 -I -B - "${ROOT}/../tools" "${CONFIG_ROOT:?CONFIG_ROOT must be set in .env}" \
+      changedetection changedetection.json <<'HELD' || true
 import base64, json, sys
+sys.path.insert(0, sys.argv[1])
+import nofollow
 try:
-    with open(sys.argv[1]) as f:
-        held = json.load(f)["settings"]["application"]["password"]
+    held = json.loads(nofollow.read(*sys.argv[2:]))["settings"]["application"]["password"]
     if isinstance(held, str) and len(base64.b64decode(held, validate=True)) == 64:
         print(held)
 except (OSError, ValueError, KeyError, TypeError):
@@ -225,7 +229,8 @@ SALT
   (( changed )) || echo "Every secret and password is already set."
 }
 
-step_validate() { ./scripts/validate.sh; }
+step_validate() { ./scripts/validate.sh --install; }
+step_storage() { as_root "${ROOT}/../tools/data-disk.sh" "${ROOT}"; }
 step_host() { as_root ./scripts/host-prep.sh; }
 step_firewall() {
   if [[ "${mode}" == reload ]] && as_root ./scripts/firewall.sh --check; then
@@ -250,18 +255,21 @@ step_stack() {
   # started, each restarted whose unit or environment changed, or that
   # started before its Podman's settings last did, and each waited for until
   # it is healthy (tools/stack.sh).
-  as_root "${stack}" "${ROOT}" up
+  local failed=0
+  as_root "${stack}" "${ROOT}" up || failed=1
   # ConvertX gives its first account to whoever opens it first and refuses
   # every one after (stacks/extras.yaml), so it is made here the moment
-  # ConvertX serves.
-  ./scripts/convertx-account.sh
+  # ConvertX serves, even when another service never turned healthy: the
+  # step fails all the same, but the account is not left to a stranger until
+  # the fault is found.
+  ./scripts/convertx-account.sh || failed=1
+  return "${failed}"
 }
 step_schedule() { as_root ./scripts/schedule.sh; }
 # smoke.sh fails while BACKUP_DEST holds no archive from the last 26 hours,
 # and the timer's first is tonight's. Not a reload step: a running stack has
 # one.
 step_backup() { as_root ./scripts/backup.sh; }
-step_smoke() { as_root ./scripts/smoke.sh; }
 
 # --- run --------------------------------------------------------------------
 if [[ "${mode}" == reload ]]; then
@@ -296,3 +304,4 @@ for s in "${run[@]}"; do
   trap - EXIT
 done
 progress_end "done"
+[[ -n "${only}" ]] || ${dry} || echo "Next: sudo make smoke proves the result, and its daily timer runs it from now on."

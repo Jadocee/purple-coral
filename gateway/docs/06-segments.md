@@ -50,7 +50,7 @@ rendered enumerations name the LAN's addresses:
 |---|---|
 | `gateway.nft` `trusted_admin` | sshd on 22, and wg-easy's UI on 51821, in the host namespace, unless `TRUSTED_ADMIN_NARROW=1` keys it on `${ADMIN_SUBNET}` (§2.1) |
 | `gateway.nft` `lan_nets` | every port on every DMZ host, and Traefik on 80 and 443, forwarded from `${LAN_IF}` |
-| `lan-only` (`middlewares.yaml.tmpl`) | every `chain-internal`, `chain-internal-sameorigin`, `chain-household`, `chain-household-sameorigin`, `chain-personal`, `chain-identity`, `chain-identity-admin` and `chain-authenticated` route: Jellyfin among them. Those on `chain-household`, `chain-household-sameorigin`, `chain-personal` and `chain-authenticated` ask for Authentik first. `chain-personal` admits the group `personal` alone |
+| `lan-only` (`middlewares.yaml.tmpl`) | every `chain-internal`, `chain-internal-sameorigin`, `chain-household`, `chain-household-sameorigin`, `chain-personal`, `chain-identity`, `chain-identity-admin` and `chain-authenticated` route: Jellyfin among them. Those on `chain-household`, `chain-household-sameorigin`, `chain-personal` and `chain-authenticated` ask for Authentik first. `chain-personal` admits the group `personal` alone. `chain-proxmox-host` and `chain-personal-vm` admit one address of it each |
 | `home-only` (`middlewares.yaml.tmpl`) | every `chain-recovery` route: Traefik's dashboard, AdGuard and wg-easy, which ask for no second factor. No WireGuard peer reaches them, and `recovery-refused` answers the VMs 418 |
 | `admin-only` (`middlewares.yaml.tmpl`) | nothing by itself: every `chain-admin` and `chain-status` route is keyed on `${ADMIN_SUBNET}`, and on `WG_ADMIN_SUBNET`'s peers where set |
 | CrowdSec whitelist and its allowlist `gateway` | no decision against the address. The LAPI allowlist holds the same ranges, refusing one added by hand and dropping one from the community blocklist or a console. `make ban` refuses one first |
@@ -438,9 +438,9 @@ changes which parts of §2.5 matter.
 
 An Omada EAP723 replaces it. Adopted by the Omada controller on the apps VM, it
 bridges the household's SSID onto VLAN 1 and the work network's onto VLAN 40,
-and it meets §3.7's list (10-work-devices.md §5). The downstream router retires once the EAP723 is shown
-to cover the house. Until then this section applies to it, and §3.6's checks and
-§4 apply to the EAP723's household SSID as well.
+and it meets §3.7's list (10-work-devices.md §5). The downstream router retires
+once the EAP723 is shown to cover the house. Until then this section applies to
+it, and §3.6's checks and §4 apply to the EAP723's household SSID as well.
 
 ### 3.1 First establish what it is
 
@@ -495,6 +495,7 @@ precisely why it survives a bridge-mode conversion that otherwise went right.
 | UPnP/IGD **off** | a device behind it must not be able to open a path without being asked |
 | remote/WAN management **off** | as for the ER7206 |
 | any VPN client or server **off** | a VPN-client SSID is a second egress policy with no kill switch, on hardware this repository neither renders nor validates. A VPN server is the second remote-access path 05-router.md §7 rejects |
+| client or AP isolation **off**, and the 5 GHz radio as [11-vr-streaming.md](11-vr-streaming.md) §2 sets it | the Quest streams SteamVR from the household's computers over this radio, and isolation stops it finding them |
 | static management address, reserved on the ER7206 | the same arrangement §1 of 05-router.md uses for the Pi, and for the same reason |
 | uplink port untagged VLAN 1, **not** a member of VLAN `${DMZ_VLAN_ID}` | a consumer AP is a transparent layer-2 bridge. A port left tagged for VLAN 20 puts wireless clients inside the DMZ with a passphrase as the only barrier |
 | passphrase known to the household alone, and **rotated if it is ever shared** | there is no guest access (docs/decisions.md, No guest access). Whoever holds the passphrase is a `${LAN_SUBNET}` member with everything §1's table grants. Changing it on the AP, then on every household device, is the only way to take that back |

@@ -10,32 +10,35 @@
 | slskd | `media-slskd` | 5030 | tunnel | `soulseek/`, at `/data/soulseek` |
 | Prowlarr | `media-prowlarr` | 9696 | tunnel | none |
 | FlareSolverr | `media-flaresolverr` | 8191, loopback only | tunnel | none |
-| Sonarr | `media-sonarr` | 8989 | tunnel | all of it, at `/data` |
-| Radarr | `media-radarr` | 7878 | tunnel | all of it, at `/data` |
-| Lidarr | `media-lidarr` | 8686 | tunnel | all of it, at `/data` |
-| Bookshelf | `media-bookshelf` | 8787 | tunnel | all of it, at `/data` |
+| Sonarr | `media-sonarr` | 8989 | tunnel | all of it but `transcode/`, at `/data` |
+| Radarr | `media-radarr` | 7878 | tunnel | all of it but `transcode/`, at `/data` |
+| Lidarr | `media-lidarr` | 8686 | tunnel | all of it but `transcode/`, at `/data` |
+| Bookshelf | `media-bookshelf` | 8787 | tunnel | all of it but `transcode/`, at `/data` |
 | Bazarr | `media-bazarr` | 6767 | tunnel | `media/` |
 | autobrr | `media-autobrr` | 7474 | tunnel | none |
 | Dispatcharr | `media-dispatcharr` | 9191 | tunnel | `recordings/`, at `/data/recordings` |
 | Jellyfin | `media-jellyfin` | 8096 | internet only, and Authentik on the Pi's 443 | `media/`, read-only |
 | Seerr | `media-seerr` | 5055 | internet only | none |
 | Aurral | `media-aurral` | 3001 | internet only, and Authentik on the Pi's 443 | `media/aurral/`, `media/music/` read-only, `torrents/aurral/`, `usenet/complete/aurral/` and `soulseek/downloads/` |
+| Audiobookshelf | `media-audiobookshelf` | 13378 | internet only, and Authentik on the Pi's 443 | `media/books/`, read-only |
 | Profilarr | `media-profilarr` | 6868 | internet only | none |
 | Tdarr | `media-tdarr` | 8265 | internet only | `media/` and `transcode/` |
 | Jellystat | `media-jellystat` | 3000 | none | none |
 | Homarr | `media-homarr` | 7575 | Authentik on the Pi's 443, nothing else | none |
 | qui | `media-qui` | 7476 | Authentik on the Pi's 443, nothing else | `torrents/` |
 | Dozzle's agent | `media-dozzle-agent` | 7007 | none | none |
+| Ollama | `media-ollama` | 11434 | none | none |
 | Unpackerr | `media-unpackerr` | none | none | `torrents/` |
 | soularr | `media-soularr` | none | none | `soulseek/`, at `/data/soulseek` |
 | Decluttarr | `media-decluttarr` | none | none | none |
-| Janitorr | `media-janitorr` | none | none | all of it, at `/data` |
+| Janitorr | `media-janitorr` | none | none | all of it but `transcode/`, at `/data` |
 | Jellystat's Postgres | `media-jellystat-db` | none | none, `media_db` only | none |
 | Dispatcharr's Celery | `media-dispatcharr-celery` | none | tunnel | `recordings/`, at `/data/recordings` |
 | Dispatcharr's Postgres | `media-dispatcharr-db` | 5432, loopback only | tunnel | none |
 | Dispatcharr's Valkey | `media-dispatcharr-cache` | 6379, loopback only | tunnel | none |
 | config-render | `media-config-render` | none | no network at all | none |
 | the agent's socket proxy | `media-dozzle-socket-proxy` | none | no network at all | none |
+| Ollama's pull | `media-ollama-pull`, while a pull runs | none | internet only | none |
 
 "Tunnel" means gluetun's namespace. "Internet only" means `media_direct`:
 anything public and DNS to `DNS_SERVERS`, but no other LAN address. "None"
@@ -45,11 +48,11 @@ Homarr's and qui's sign-in, each from its fixed address to the Pi's 443.
 ## Reaching one service from another
 
 Every service answers to its own name on `media_apps`, including the ones
-inside gluetun's namespace, which gluetun carries as aliases, but five. Tdarr
+inside gluetun's namespace, which gluetun carries as aliases, but six. Tdarr
 is on `media_direct` alone, which nothing in the stack calls. Jellystat's
-Postgres is on `media_db`, which only Jellystat reaches. Dozzle's agent is on
-`media_ingress` alone, which only the Pi calls. config-render and the agent's
-socket proxy have no network. So `http://<service>:<port>` works from anywhere
+Postgres is on `media_db`, which only Jellystat reaches. Dozzle's agent and
+Ollama are on `media_ingress` alone, which only the Pi calls. config-render
+and the agent's socket proxy have no network. So `http://<service>:<port>` works from anywhere
 in the stack, and is what every setting below uses unless noted. Never
 `VM_MEDIA_HOST` and a published port: those are the Pi's way in, and the VM's
 firewall drops a container's connection to one, which would otherwise reach
@@ -74,6 +77,7 @@ the app round the gateway's forward authentication (docs/04-security.md).
 | Jellystat | Jellyfin | `http://jellyfin:8096` |
 | Jellyfin | Authentik, for sign-in | `https://auth.${DOMAIN}/application/o/jellyfin/`, through the Pi |
 | Aurral | Authentik, for sign-in | `https://auth.${DOMAIN}/application/o/aurral/`, through the Pi, as Jellyfin does |
+| Audiobookshelf | Authentik, for sign-in | `https://auth.${DOMAIN}/application/o/audiobookshelf/`, through the Pi, as Jellyfin does |
 | Jellyfin | Dispatcharr's tuner and guide | `http://dispatcharr:9191` |
 | Homarr | Sonarr, Radarr, Lidarr, Bookshelf, Prowlarr, qBittorrent, Bazarr, autobrr, Jellyfin, Seerr, Jellystat | `http://sonarr:8989`, `http://jellyfin:8096` and so on, each with its key from `.env`: set by `make dashboard` |
 | Homarr | each app it shows, for its status dot | the path the app's own healthcheck asks, by name |
@@ -172,26 +176,35 @@ for that indexer alone.
 of 0. It also refuses a private indexer (since each requires seeding) and an
 indexer's seed limit. `QBITTORRENT_SEED_RATIO=0` gives qBittorrent one share
 limit, a ratio of 0, with the action Stop, matched as any, its default, so
-each torrent stops the moment it completes. Sonarr and Radarr then find it
-complete and past its limit: they import it by moving the file, a rename on
-the one filesystem, and, with Remove Completed on as it is by default,
-remove the torrent and whatever is left of it. A ratio of 1 would seed each
-torrent until it had uploaded its own size. Empty seeds without limit.
-`make seeding` applies a change and `make smoke` compares it daily. On a
-running install, whatever was seeding stops within ten seconds, and the
-\*arrs then remove the torrents they grabbed. The library keeps its
-hardlinked copies.
+each torrent stops the moment it completes. Its queue holds no completed
+torrent either, so libtorrent pauses each as it completes, before the share
+limit stops it. Sonarr and Radarr then find it complete and past its limit:
+they import it by moving the file, a rename on the one filesystem, and, with
+Remove Completed on as it is by default, remove the torrent and whatever is
+left of it. A ratio of 1 would seed each torrent until it had uploaded its
+own size. Empty seeds without limit. `make seeding` applies a change and
+`make smoke` compares it daily. On a running install, the queue pauses
+whatever was seeding at once and the share limit stops it within ten
+seconds. The \*arrs then remove the torrents they grabbed, and the library
+keeps its hardlinked copies.
 
-- **A public torrent never seeds.** Anyone can join its swarm, so with the
-  ratio at 0 the check fails while a torrent not marked private seeds on: by
-  a ratio limit of its own or its category's, such as the Seed Ratio an
-  indexer hands it or an autobrr action's Ratio limit, by a share limit
-  action of Enable super seeding, which keeps a torrent seeding once it
-  reaches a limit, or by a time limit matched as all, which keeps it seeding
-  until that time too. `make seeding` holds the global matching at any, and
-  fails too while an enabled public indexer in Prowlarr has a Seed Ratio,
-  which the \*arrs would hand each of its torrents. A semi-private indexer's
-  is noted, and so is a private tracker's torrent that seeds on.
+- **No torrent seeds on.** With the ratio at 0, the check fails while a
+  torrent seeds on: by a ratio limit of its own or its category's, such as
+  the Seed Ratio an indexer hands it or an autobrr action's Ratio limit, by
+  a share limit action of Enable super seeding, which keeps a torrent
+  seeding once it reaches a limit, or by a time limit matched as all, which
+  keeps it seeding until that time too. `make seeding` holds the global
+  matching at any. It fails too while an enabled indexer in Prowlarr has a
+  Seed Ratio, which the \*arrs would hand each of its torrents, or is
+  private. With `seeding: true`, only a torrent not marked private fails,
+  since anyone can join its swarm, and only a public indexer's Seed Ratio.
+  A semi-private indexer's is noted then, and so is a private tracker's
+  torrent that seeds on.
+- **The queue holds no seed** while `seeding` is false. `make seeding` turns
+  off every place a completed torrent could take in qBittorrent's queue,
+  and counts slow torrents, so even a torrent whose own limits would seed
+  it stays paused until the share limit stops it. With `seeding: true`, it
+  gives the queue qBittorrent's default of three places back.
 - **Private trackers**, only with `seeding: true`, count seeding against the
   account, and a torrent that stops as it completes is a hit-and-run. Give
   each private indexer a Seed Ratio in Prowlarr (Indexers, edit), and a Seed
@@ -199,13 +212,16 @@ hardlinked copies.
   \*arrs, which hand them to qBittorrent with each torrent, and that torrent
   seeds to them. A Seed Time alone is not enough, since a blank ratio falls
   back to the global 0, and `make seeding` fails while an enabled private
-  indexer has no Seed Ratio.
+  indexer has no Seed Ratio. While `seeding` is false, it fails an enabled
+  private indexer outright.
 - **autobrr** pushes straight to qBittorrent with the limits in each
-  action's Limits, so give every action for a private tracker a Ratio limit
-  at least the Seed Ratio its indexer has in Prowlarr. A Ratio limit of 0,
-  which autobrr's form calls no limit, sends none: the torrent takes its
-  category's limit in qBittorrent, or the global 0, and stops as it
-  completes. A Seed time limit stops the torrent too, at whichever comes
+  action's Limits. While `seeding` is false, `make seeding` fails an action
+  that takes a private tracker's releases, and a qBittorrent action with a
+  Ratio limit. With `seeding: true`, give every action for a private tracker
+  a Ratio limit at least the Seed Ratio its indexer has in Prowlarr. A Ratio
+  limit of 0, which autobrr's form calls no limit, sends none: the torrent
+  takes its category's limit in qBittorrent, or the global 0, and stops as
+  it completes. A Seed time limit stops the torrent too, at whichever comes
   first, and so does a time limit on its category: leave the action's at 0
   unless the indexer in Prowlarr has a Seed Time, and then make it no
   shorter, nor shorter than a longer Pack Seed Time. Prowlarr gives the Pack
@@ -226,15 +242,41 @@ hardlinked copies.
   Identifier, `<name> (Prowlarr)` for one synced from Prowlarr, and with no
   such indexer, none. Radarr and Lidarr were not read, and are presumed the
   same.
-- **A force-started torrent** ignores every share limit. Keep the \*arrs'
-  qBittorrent client at Initial State "Started". The check fails while one
-  seeds.
+- **A force-started torrent** ignores every share limit and the queue. Keep
+  the \*arrs' qBittorrent client at Initial State "Started". The check fails
+  while one seeds.
 - **The time limits stay off**, and are switched off again if set in
   qBittorrent's options. The \*arrs pass only what an indexer sets, and never
   the inactive-seeding limit, so a global time limit would cut a private
   tracker's seeding short whatever its indexer says.
 - Uploading while a torrent downloads is how BitTorrent trades pieces, not
-  seeding. Capping it would slow every download.
+  seeding. It is capped through the working hours alone, since a cap at all
+  hours would slow every download.
+
+**Working hours.** On weekdays from 08:30 to 19:00, by `TZ`, qBittorrent
+keeps to its alternative speed limits, so the work network's calls and
+tunnels keep the line: 250 KiB/s up and 2500 KiB/s down, about 2 and
+20 Mb/s. qBittorrent's own scheduler switches them on and off.
+`make downloads` sets the hours from `working_hours` in `downloads.yaml`,
+and the limits from `QBITTORRENT_WORK_UP_LIMIT` and
+`QBITTORRENT_WORK_DOWN_LIMIT` in `.env`, in KiB/s as qBittorrent's options
+show them. Outside the hours, its global limits hold, none by default.
+
+- Size the limits from the line's measured speed, leaving the work network
+  most of the upstream. One Mb/s is about 122 KiB/s.
+- Empty a limit to leave that way uncapped: an empty
+  `QBITTORRENT_WORK_DOWN_LIMIT` caps upload alone. Empty both to lift the
+  cap and keep the hours.
+- `days` is `every_day`, `weekdays`, `weekends` or one day's name, such as
+  `friday`. Quote `from` and `to`, and keep `from` the earlier: the hours
+  cannot span midnight.
+- A switch of the limits by hand, in qBittorrent's page or qui, holds until
+  the hours next begin or end. `make downloads` puts it back, and
+  `make smoke` notes it.
+- Deleting the block leaves the scheduler as it is. Turn the schedule off
+  in qBittorrent's options too, under Speed.
+- Only qBittorrent is capped. SABnzbd, slskd and the rest keep their own
+  speeds.
 
 **qui**, with the `qui` profile, is autobrr's web interface for qBittorrent
 and the household's frontend for it: the gateway's `qbit.${DOMAIN}` answers
@@ -288,7 +330,8 @@ a forced start, as it judges any other client's (seeding, above).
 The image gives it a host and no port, so it listens where `sabnzbd.ini`
 says, and its default, 8080, is qBittorrent's in the namespace they share:
 `seed.sh` writes the file before its first start, port 8085, its keys from
-`.env` and `ARR_USER`'s login, and `make downloads` converges the rest
+`.env`, `ARR_USER`'s login and the Pi as the one proxy whose
+`X-Forwarded-For` it believes, and `make downloads` converges the rest
 (`config/static/downloads/downloads.yaml`, `usenet:`). It downloads nothing
 until `.env` names the household's news provider, `SABNZBD_SERVER_HOST`
 with its port, account and connections, always over TLS with the
@@ -367,7 +410,9 @@ Lidarr's, so Jellyfin plays both.
   route has no forward auth, as Jellyfin's has none, so Aurral's own apps
   and Subsonic players reach it with Aurral's credentials.
 - **What it reaches.** The internet, from `media_direct`, for the artist and
-  album data its discovery reads. Authentik on the Pi's 443, from its fixed
+  album data its discovery reads. Its covers come through caa.aurral.org, a
+  cache its author runs in front of the Cover Art Archive, for the server and
+  the browser alike, and from coverartarchive.org when that fails. Authentik on the Pi's 443, from its fixed
   `172.30.1.97`. The stack's services by name on `media_apps`. Not
   aurral.org's accounts, whose relay would reach Aurral past the gateway:
   `make aurral` turns them off. Its API answers a page from
@@ -381,6 +426,56 @@ Lidarr's, so Jellyfin plays both.
   Jellyfin's Playback Reporting plugin, and Jellyfin here runs no plugin but
   its two pinned ones (below), so Aurral learns the household's taste from
   its own plays.
+
+**Audiobookshelf**, with the `audiobooks` profile, is the household's
+audiobook and ebook app at `audiobooks.${DOMAIN}`, with phone apps that keep
+each listener's place and download books to play offline. It reads
+Bookshelf's root, `/data/media/books`, read-only, and its own watcher picks
+up what Bookshelf files there.
+
+- **Its account.** While it has none, Audiobookshelf's `/init` makes a root
+  account for whoever asks. So `scripts/audiobookshelf.sh --init` makes it
+  before Audiobookshelf first serves anyone, on a one-off that publishes no
+  port: `AUDIOBOOKSHELF_ADMIN_USER` with `AUDIOBOOKSHELF_ADMIN_PASSWORD`.
+  `make up`, `make restart`, `make update` and the `stack` step run it. A
+  database that holds a root account is left alone, its password with it.
+  The gateway refuses `/init` to everyone at `audiobooks.${DOMAIN}`, and
+  `make smoke` fails while Audiobookshelf has no account.
+- **Its library and its settings.** `make audiobooks`, and the `audiobooks`
+  step, sign in as `AUDIOBOOKSHELF_ADMIN_USER` and make the library Books on
+  `/data/media/books`, scanning it once, unless a library already holds
+  that folder. They keep each book's cover and details under
+  Audiobookshelf's own `/metadata`, never beside the book, and give it its
+  sign-in. `make smoke` compares all of it daily.
+- **Sign-in** is through Authentik's client `audiobookshelf`, once
+  `AUDIOBOOKSHELF_SSO_CLIENT_SECRET` holds the gateway's
+  `AUDIOBOOKSHELF_OIDC_CLIENT_SECRET`, which the `env` step derives from
+  `SSO_SEED`. The client admits `jellyfin-users`, `jellyfin-admins` and
+  `gateway-admins`, and its claim `audiobookshelf_role` makes
+  `gateway-admins` Audiobookshelf's administrators and the media groups its
+  users, read again at each sign-in. Each account it makes is named by the
+  Authentik username with `sso-` before it, so `AUDIOBOOKSHELF_ADMIN_USER`
+  may not begin `sso-`. The phone apps sign in through Authentik too,
+  returning to the app by `audiobookshelf://oauth`. Its password form
+  stays, for `AUDIOBOOKSHELF_ADMIN_USER`, who can still sign in while
+  Authentik is down. An account Authentik made has no password, and the
+  form refuses it. The route has no forward auth, as Jellyfin's has none, so
+  the phone apps reach it with Audiobookshelf's own sessions.
+- **Tokens in its addresses.** Its web client and phone apps put the
+  session's token in the address of each cover, file and stream they fetch.
+  On the Pi, the router `audiobookshelf-token` takes each request with a
+  token in its query and writes no access log, so no token reaches the log
+  or its copies.
+- **What it reaches.** The internet, from `media_direct`, for covers and
+  book details. Authentik on the Pi's 443, from its fixed `172.30.1.98`.
+  Nothing on `media_apps`, so Homarr shows its tile without a status dot,
+  and Uptime Kuma on the Pi watches it instead. Its image is upstream's with
+  the web client built for the root of its host (images/audiobookshelf), so
+  its root is read-only. `make validate` fails while its service sets any
+  variable that loosens its requests or its sign-in: `ALLOW_CORS`,
+  `ALLOW_IFRAME`, `EXP_PROXY_SUPPORT`, `DISABLE_SSRF_REQUEST_FILTER`,
+  `SSRF_REQUEST_FILTER_WHITELIST`, `JWT_SECRET_KEY` or `USE_X_ACCEL`, or a
+  `ROUTER_BASE_PATH` that is not empty.
 
 **Bookshelf** is the maintained fork of Readarr, which upstream retired. It
 still reports itself as Readarr, which is what Decluttarr and Unpackerr
@@ -438,7 +533,7 @@ refuses it. Its administrator is `admin`, which it makes at its first start
 with `TDARR_ADMIN_PASSWORD` as the password, and it takes no registration.
 The `firstrun` step moves an `admin` made before 3.12.00, whose password was
 the key, onto `TDARR_ADMIN_PASSWORD`, and `make smoke` fails the key signing
-in. It uses the FFmpeg its image carries, jellyfin-ffmpeg8 at 3.12.00: with
+in. It uses the FFmpeg its image carries, jellyfin-ffmpeg8 at 3.14.00: with
 `ffmpegVersion` set, the container would download and install another from
 GitHub at every start, as root. Its code editor, Monaco, which the plugin
 and flow pages open, comes from Tdarr itself: the VM builds its image
@@ -573,6 +668,19 @@ this `.env`'s profiles, and refuses one it could not converge.
   user. Whoever may view a board may read everything Homarr can ask of each
   integration on it, through any widget, so Jellyfin and Seerr stay on the
   admin board: `make validate` refuses either on a board anyone else views.
+- **The other VMs' apps.** Below the costs, the media board links the
+  household's apps on the other two VMs. From the apps VM it links SearXNG,
+  BentoPDF, IT-Tools, CyberChef, PrivateBin, ConvertX and
+  changedetection.io. From the personal VM it links Actual, Ghostfolio,
+  Wallos and linkding. `LINK_APPS` and `LINK_PERSONAL` in `.env` name each
+  VM and the profiles it runs, and `make env-import` sets both from the Pi,
+  empty while the Pi routes to no such VM. A tile shows while its VM and
+  profile are named, and each opens through the Pi's route. Homarr pings
+  none of them, since it reaches no other VM by name. The personal VM's
+  routes admit the `personal` group alone, so its tiles show to every
+  viewer but open for that group alone. openGym, Inbox Zero, Nametag and
+  openNutrition have no icon of their own in the set `images/homarr`
+  fetches, and are not linked.
 - **Keys made in each app.** The install puts each in `.env` before the
   `dashboard` step: `JELLYFIN_API_KEY` in the `jellyfin` step,
   `AUTOBRR_API_KEY` in the `stack` step and the rest in the `firstrun` step,
@@ -675,3 +783,39 @@ pair. Set the gateway's `DOZZLE_REMOTE_AGENTS` to
 `VM_MEDIA_HOST:7007|media`, with the address written out, and run
 `make reload` on both, this VM first.
 
+**Ollama**, with the `ollama` profile, is the model Inbox Zero on the
+personal VM reads mail with, on the NVIDIA card through Vulkan
+(docs/decisions.md, Ollama on the card through Vulkan). The `ollama` step,
+`scripts/ollama.sh` or `make ollama`, pulls the model the script pins, Qwen3
+4B Instruct 2507, and refuses it unless its manifest is the pinned digest.
+It makes `inbox-zero` of it, the name Inbox Zero asks for, with 16384 tokens
+of context. Then `inbox-zero` answers once, the step proves the whole model
+sat in the card's memory, and unloads it. `make smoke` checks the model, the
+alias and an answer on the card daily, and changes nothing. `OLLAMA_MODEL`
+and `OLLAMA_MODEL_DIGEST` in `.env` replace the model, together, and
+`OLLAMA_NUM_CTX` the context.
+
+The server that reads each mail is on `media_ingress` alone, with no way out
+of the VM, and `OLLAMA_NO_CLOUD` keeps it from ollama.com's models and
+search. A pull runs a second server, `media-ollama-pull`, on `media_direct`
+over the same directory, gone once the pull ends. The personal VM reaches
+the model at `https://ollama.${DOMAIN}/api`, through the gateway's
+`chain-personal-vm`, which admits that VM's address alone: the model has no
+login of its own, so no other LAN host or peer reaches it.
+
+The model stays loaded for five minutes after its last answer, Ollama's
+default, then leaves the card to Jellyfin. Ollama holds one model and
+answers one request at a time, as a second of either takes as much of the
+card again. The container's memory is capped at 2 GiB, far more than the
+server and its runner need with the model on the card, so a model the card
+cannot hold whole fails rather than running on the CPU in the VM's memory.
+The models are left out of the backup, as the step pulls them again at their
+digest. Within the Proxmox host's quiet hours, each mail Inbox Zero reads is
+a request through the gateway, so the host stays up for 30 minutes after it
+(the gateway's docs/08-proxmox.md, section 14).
+
+An install made before Ollama gains it with `ollama` added to
+`COMPOSE_PROFILES` here and to the gateway's `MEDIA_PROFILES`, then `make
+reload` here, then on the Pi. On the personal VM,
+`INBOX_ZERO_LLM_PROVIDER=ollama` in `.env`, with `INBOX_ZERO_LLM_MODEL`
+empty, and `make reload` move Inbox Zero onto it (its docs/03-services.md).

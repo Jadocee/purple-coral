@@ -12,6 +12,7 @@ http:
       service: dmz-api
       middlewares:
         - chain-authenticated
+        - wake
       tls:
         certResolver: letsencrypt
         domains:

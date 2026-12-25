@@ -3,7 +3,7 @@ services:
     # Multi-arch, arm64 included. mvance/unbound stopped at 1.22.0 and only
     # ever published amd64, so it could not run on the Pi at all. FROM scratch:
     # no shell, and no zoneinfo, so TZ would do nothing here.
-    image: docker.io/klutchell/unbound:1.26.3@sha256:708f2bb58bf9e3939f01b2a56007fbf07a306b966188a651b783d9816135d1cc
+    image: docker.io/klutchell/unbound:1.26.3@sha256:327a63933b64ec218b1e5908904ea84ba49995a04fff3b867f7c17e6bc754856
     container_name: gw-unbound
     restart: unless-stopped
     volumes:
@@ -31,11 +31,18 @@ services:
     security_opt:
       - no-new-privileges:true
     pids_limit: 2048
+    # Root in its image, to bind 53 and then become its own user, and with
+    # every other capability dropped it answered as with the runtime's set
+    # (docs/records.md, under capabilities).
     cap_drop:
-      - NET_RAW
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+      - SETGID
+      - SETUID
 
   adguardhome:
-    image: docker.io/adguard/adguardhome:v1.0.2@sha256:bf07bd1fcdc47c4b5878897442d77ff8ed103de9cbe65c6b1d868829bf86d152
+    image: docker.io/adguard/adguardhome:v1.0.3@sha256:3b4649c9b1488ba0f4aca57c9a054bf70af1d712d34accd061c7d6fb7e450eb5
     container_name: gw-adguardhome
     restart: unless-stopped
     depends_on:
@@ -67,8 +74,9 @@ services:
         volume:
           nocopy: true
       - adguard-conf:/opt/adguardhome/conf
-    # Fixed on both, where Homepage's and Uptime Kuma's hosts lines find it on
-    # gw_edge and the sync's on gw_dns.
+    # Fixed on both, where Squid's dns_nameservers, Traefik's route and
+    # Homepage's and Uptime Kuma's hosts lines find it on gw_edge, and the
+    # sync's on gw_dns.
     networks:
       edge:
         ipv4_address: 172.28.0.12
@@ -85,8 +93,13 @@ services:
     security_opt:
       - no-new-privileges:true
     pids_limit: 2048
+    # Root in its image, which needs only to bind 53: with every other
+    # capability dropped its wizard, answers and restart were as with the
+    # runtime's set (docs/records.md, under capabilities).
     cap_drop:
-      - NET_RAW
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
     labels:
       traefik.enable: "true"
       traefik.docker.network: gw_edge
@@ -108,7 +121,7 @@ services:
   # directory alone, as security-txt. Its one write, to its tmpfs at each
   # start, maps .css to text/css.
   adguard-theme:
-    image: docker.io/library/busybox:1.38.0-musl@sha256:80e38f9a1b39188b8bdb28879178edb322a4402b081a9aedda1924609decd6f6
+    image: docker.io/library/busybox:1.38.0-musl@sha256:d08c8fa1bd2ff48a2e28bab531d5076edf66eed42730a526557206210ebe529c
     container_name: gw-adguard-theme
     restart: unless-stopped
     user: "65534:65534"
@@ -159,7 +172,7 @@ services:
   # (crypto/x509 root.go L153-L204). An unset STANDBY_ADGUARD_CERT mounts an
   # empty file, so the push fails rather than trusting anything.
   adguardhome-sync:
-    image: ghcr.io/bakito/adguardhome-sync:v0.10.2@sha256:825786a2ff8fa70cbcb54dff7d4b7e1d40295c94175035e961ce0fc6a71441ed
+    image: ghcr.io/bakito/adguardhome-sync:v0.10.3@sha256:7a4c1d65b513089767adffa44d9f2bc98ebcd33c2d9518510fe21d72b7d1b9ab
     container_name: gw-adguardhome-sync
     profiles: ["standby-sync"]
     environment:
@@ -192,9 +205,9 @@ services:
       - dns
     extra_hosts:
       - "adguardhome:172.28.1.10"
-    # At v0.10.2, as at v0.9.6 and up to v0.9.4, the image is scratch: the
+    # At v0.10.3, as at v0.9.6 and up to v0.9.4, the image is scratch: the
     # binary, its CA bundle and zoneinfo alone, as user 1001 (Dockerfile
-    # L43-L61 at v0.10.2), where v0.9.5's carried golang:1.27-alpine's shell,
+    # L43-L61 at v0.10.3), where v0.9.5's carried golang:1.27-alpine's shell,
     # apk and Go's toolchain. It writes nothing and needs no capability, so it runs
     # read-only with none, whichever image it is.
     read_only: true

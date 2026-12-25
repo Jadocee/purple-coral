@@ -1,0 +1,35 @@
+#!/bin/sh
+# What the Proxmox host asks before it sleeps (docs/08-proxmox.md §14): the
+# quiet hours, their zone, and when one of its guests last had a request.
+# Traefik counts each service's requests with no path and no client, so the
+# routes that keep no access log count as well. The guests are the services
+# the route files below define. A sum that moved since the last question, or
+# with none before it, is a request at this one, so last is late by at most
+# the host's five minutes between questions. Traefik unreachable leaves last
+# empty, and the host stays up.
+files="media apps personal proxmox dmz-web dmz-api"
+printf 'Content-Type: text/plain; charset=utf-8\r\n'
+printf 'Cache-Control: no-store\r\n\r\n'
+printf 'window=%s\ntz=%s\n' "${QUIET_HOURS:-}" "${TZ:-}"
+guests="$(for f in ${files}; do
+  awk '
+    /^[^ #]/ || /^  [^ #]/ { s = /^  services:/; next }
+    s && /^    [A-Za-z0-9][A-Za-z0-9_-]*:[ \t]*$/ { sub(/^ +/, ""); sub(/:.*/, ""); print }
+  ' "/routes/${f}.yaml.tmpl" 2>/dev/null
+done)"
+if ! metrics="$(wget -q -T 10 -O - http://traefik:8081/metrics 2>/dev/null)" || [ -z "${metrics}" ]; then
+  echo "last="
+  exit 0
+fi
+sum="$(printf '%s\n' "${metrics}" | awk -v guests="${guests}" '
+  BEGIN { n = split(guests, g, "\n"); for (i = 1; i <= n; i++) if (g[i] != "") want[g[i] "@file"] = 1 }
+  /^traefik_service_requests_total[{]/ && match($0, /service="[^"]*"/) {
+    if (substr($0, RSTART + 9, RLENGTH - 10) in want) total += $NF
+  }
+  END { printf "%.0f\n", total }')"
+now="$(date +%s)"
+was="" at=""
+read -r was at 2>/dev/null </run/wake/count
+[ -n "${at}" ] && [ "${sum}" = "${was}" ] || at="${now}"
+echo "${sum} ${at}" >/run/wake/count
+echo "last=$(date -u -d "@${at}" +%Y-%m-%dT%H:%M:%SZ)"

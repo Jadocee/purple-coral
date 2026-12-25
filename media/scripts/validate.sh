@@ -12,7 +12,12 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "${ROOT}" || exit 1
 fail=0
 
-pass() { printf 'OK    %s\n' "$1"; }
+# make setup and make reload pass --install, and a check that passes is
+# then not printed.
+INSTALL=0
+[[ "${1:-}" == --install ]] && INSTALL=1
+
+pass() { ((INSTALL)) || printf 'OK    %s\n' "$1"; }
 bad()  { printf 'FAIL  %s\n' "$1"; fail=1; }
 note() { printf 'note  %s\n' "$1"; }
 # A Python check's lines, each OK, FAIL or NOTE and the message. Anything
@@ -225,6 +230,36 @@ if wep and wep != port:
     fail(f"WIREGUARD_ENDPOINT_PORT {wep} differs from VPN_ENDPOINT_PORT {port}: gluetun would dial one port and the firewall admit another")
 if wep and provider in ("fastestvpn", "nordvpn", "protonvpn", "surfshark"):
     fail(f"gluetun v3.41 refuses WIREGUARD_ENDPOINT_PORT for {provider}, so leave it empty")
+# The providers gluetun v3.41.3 takes WireGuard from (settings/provider.go),
+# each dialling its own port while WIREGUARD_ENDPOINT_PORT is empty
+# (provider/*/connection.go). custom names its port itself.
+wg_ports = {"airvpn": "1637", "custom": "", "fastestvpn": "51820", "ivpn": "58237", "mullvad": "51820",
+            "nordvpn": "51820", "protonvpn": "51820", "surfshark": "51820", "windscribe": "1194"}
+if provider and provider not in wg_ports:
+    names = sorted(wg_ports)
+    fail(f"gluetun v3.41 has no WireGuard for {provider}, only for " + ", ".join(names[:-1]) + " and " + names[-1])
+elif provider and not wep and wg_ports[provider] and port != wg_ports[provider]:
+    fail(f"VPN_ENDPOINT_PORT {port} is not {wg_ports[provider]}, the port gluetun dials for {provider} while"
+         " WIREGUARD_ENDPOINT_PORT is empty: the firewall would drop the tunnel")
+# gluetun reads each address as a prefix, taking /32 where none is given, and
+# refuses an IPv6 one where its namespace has no IPv6 route, as media_vpn has
+# none (settings/wireguard.go).
+for a in filter(None, (x.strip() for x in env.get("WIREGUARD_ADDRESSES", "").split(","))):
+    try:
+        iface = ipaddress.ip_interface(a) if re.fullmatch(r"[^/]+(/[0-9]{1,3})?", a) else None
+    except ValueError:
+        iface = None
+    if iface is None:
+        fail(f"WIREGUARD_ADDRESSES entry {a!r} is not an address")
+    elif iface.version == 6:
+        fail(f"WIREGUARD_ADDRESSES entry {a} is IPv6, which gluetun refuses: media_vpn has none. Keep the IPv4 address alone")
+# The stack's switches are on or off, and gluetun refuses this one for any
+# provider but Mullvad (settings/serverselection.go at v3.41.3).
+owned = env.get("OWNED_ONLY", "")
+if owned and owned not in ("on", "off"):
+    fail("OWNED_ONLY must be on or off")
+elif owned == "on" and provider != "mullvad":
+    fail(f"OWNED_ONLY=on is Mullvad's alone, and gluetun refuses it for {provider or 'an empty provider'}: set it off")
 if provider == "custom":
     for k in ("WIREGUARD_ENDPOINT_IP", "WIREGUARD_ENDPOINT_PORT", "WIREGUARD_PUBLIC_KEY"):
         if not env.get(k):
@@ -275,15 +310,29 @@ if env.get("AURRAL_API_KEY") and not re.fullmatch(r"[A-Za-z0-9]{32,255}", env["A
          " make reload generates one")
 if env.get("AURRAL_ADMIN_USER") and not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", env["AURRAL_ADMIN_USER"]):
     fail("AURRAL_ADMIN_USER is not 1 to 64 letters, digits, '.', '_' or '-'")
+# Audiobookshelf names each account Authentik makes sso-<username>
+# (access.yaml) without asking whether the name is free, and finds an account
+# by its name in any case (server/models/User.js at v3.0.1). A root account
+# named sso-anything would share its name with the account of whoever is
+# enrolled with the rest of it, and its password form could find that
+# account, which has no password, in the root's place.
+if env.get("AUDIOBOOKSHELF_ADMIN_USER") and not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", env["AUDIOBOOKSHELF_ADMIN_USER"]):
+    fail("AUDIOBOOKSHELF_ADMIN_USER is not 1 to 64 letters, digits, '.', '_' or '-'")
+if env.get("AUDIOBOOKSHELF_ADMIN_USER", "").lower().startswith("sso-"):
+    fail("AUDIOBOOKSHELF_ADMIN_USER begins sso-, as the accounts Authentik makes in Audiobookshelf do: whoever is"
+         " enrolled with the rest of its name would get an account of the same name, which the password form could"
+         " find in the root's place")
 if env.get("SLSKD_SOULSEEK_USERNAME") and not re.fullmatch(r"[A-Za-z0-9_.-]{1,30}", env["SLSKD_SOULSEEK_USERNAME"]):
     fail("SLSKD_SOULSEEK_USERNAME is not 1 to 30 letters, digits, dots, hyphens or underscores")
-if env.get("WIREGUARD_PRESHARED_KEY"):
+for k, maker in (("WIREGUARD_PRIVATE_KEY", "wg genkey"), ("WIREGUARD_PRESHARED_KEY", "wg genpsk")):
+    if not env.get(k) or env[k] == "from-your-vpn-provider":
+        continue
     try:
-        psk_ok = len(base64.b64decode(env["WIREGUARD_PRESHARED_KEY"], validate=True)) == 32
+        key_ok = len(base64.b64decode(env[k], validate=True)) == 32
     except (binascii.Error, ValueError):
-        psk_ok = False
-    if not psk_ok:
-        fail("WIREGUARD_PRESHARED_KEY is not 32 bytes in base64, the form wg genpsk writes and a provider gives")
+        key_ok = False
+    if not key_ok:
+        fail(f"{k} is not 32 bytes in base64, the form {maker} writes and a provider gives")
 if env.get("TDARR_API_KEY") and not re.fullmatch(r"tapi_[0-9a-f]{32}", env["TDARR_API_KEY"]):
     fail("TDARR_API_KEY must be tapi_ and 32 hex characters, the form setup.sh generates")
 if env.get("TDARR_ADMIN_PASSWORD") and env["TDARR_ADMIN_PASSWORD"] == env.get("TDARR_API_KEY"):
@@ -316,7 +365,7 @@ if re.search(os.environ["QBT_USER_REFUSED"], env.get("QBITTORRENT_USER", "")):
          "semicolon, equals sign, quote, backslash or control character, no leading @, and no space at either end")
 for k in ("QBITTORRENT_PASSWORD", "JELLYSTAT_DB_PASSWORD", "DISPATCHARR_DB_PASSWORD", "DISPATCHARR_REDIS_PASSWORD", "ARR_PASSWORD",
           "SLSKD_SOULSEEK_PASSWORD", "AUTOBRR_PASSWORD", "JELLYSTAT_PASSWORD", "DISPATCHARR_PASSWORD",
-          "AURRAL_ADMIN_PASSWORD"):
+          "AURRAL_ADMIN_PASSWORD", "AUDIOBOOKSHELF_ADMIN_PASSWORD"):
     if env.get(k) and len(env[k]) < 16:
         fail(f"{k} is shorter than 16 characters")
 if env.get("JELLYSTAT_JWT_SECRET") and len(env["JELLYSTAT_JWT_SECRET"]) < 32:
@@ -408,7 +457,8 @@ if env.get("JELLYFIN_METADATA_COUNTRY") and not re.fullmatch(r"[A-Z]{2}", env["J
 if env.get("JELLYFIN_METADATA_LANGUAGE") and not re.fullmatch(r"[a-z]{2,3}(-[A-Z]{2})?", env["JELLYFIN_METADATA_LANGUAGE"]):
     fail("JELLYFIN_METADATA_LANGUAGE must be an ISO 639 code, such as en or pt-BR")
 for k in ("JELLYFIN_SSO_CLIENT_ID", "JELLYFIN_SSO_CLIENT_SECRET", "HOMARR_SSO_CLIENT_ID", "HOMARR_SSO_CLIENT_SECRET",
-          "QUI_SSO_CLIENT_ID", "QUI_SSO_CLIENT_SECRET", "AURRAL_SSO_CLIENT_ID", "AURRAL_SSO_CLIENT_SECRET"):
+          "QUI_SSO_CLIENT_ID", "QUI_SSO_CLIENT_SECRET", "AURRAL_SSO_CLIENT_ID", "AURRAL_SSO_CLIENT_SECRET",
+          "AUDIOBOOKSHELF_SSO_CLIENT_ID", "AUDIOBOOKSHELF_SSO_CLIENT_SECRET"):
     if env.get(k) and re.search(r'["\\\s]', env[k]):
         fail(f"{k} contains a quote, a backslash or whitespace, which no Authentik client credential has")
 for k in ("JELLYFIN_SSO_USER_GROUP", "JELLYFIN_SSO_ADMIN_GROUP") if sso else ():
@@ -440,6 +490,20 @@ if "aurral" in profiles:
 if env.get("AURRAL_SSO_CLIENT_SECRET") and env.get("AURRAL_SSO_CLIENT_ID") != "aurral":
     fail("AURRAL_SSO_CLIENT_ID is not 'aurral', the client the gateway's access.yaml declares and whose issuer"
          " stacks/library.yaml names")
+# Audiobookshelf's root account is what scripts/audiobookshelf.sh makes before
+# it serves anyone, and signs in as: without it, the first visitor would
+# claim Audiobookshelf. Its sign-in through Authentik switches on with its
+# secret.
+if "audiobooks" in profiles:
+    lacking = [k for k in ("AUDIOBOOKSHELF_ADMIN_USER", "AUDIOBOOKSHELF_ADMIN_PASSWORD") if not env.get(k)]
+    if lacking:
+        fail("the audiobooks profile needs " + ", ".join(lacking) + ": make reload generates each")
+    if not env.get("AUDIOBOOKSHELF_SSO_CLIENT_SECRET"):
+        note("AUDIOBOOKSHELF_SSO_CLIENT_SECRET is empty: Audiobookshelf signs in no one through Authentik, and"
+             " AUDIOBOOKSHELF_ADMIN_USER's account is its only one")
+if env.get("AUDIOBOOKSHELF_SSO_CLIENT_SECRET") and env.get("AUDIOBOOKSHELF_SSO_CLIENT_ID") != "audiobookshelf":
+    fail("AUDIOBOOKSHELF_SSO_CLIENT_ID is not 'audiobookshelf', the client the gateway's access.yaml declares and"
+         " whose issuer scripts/audiobookshelf.sh names")
 # qui's sign-in through Authentik switches on with its secret, and needs the
 # client ID beside it, which ships filled in.
 if env.get("QUI_SSO_CLIENT_SECRET") and not env.get("QUI_SSO_CLIENT_ID"):
@@ -447,7 +511,7 @@ if env.get("QUI_SSO_CLIENT_SECRET") and not env.get("QUI_SSO_CLIENT_ID"):
          " otherwise")
 # qui's account is made from these before it first serves anyone. create-user
 # reads the password as one word from its standard input (cmd/qui/main.go at
-# v1.37.0), and refuses one shorter than 8 characters. Its session secret is
+# v1.40.0), and refuses one shorter than 8 characters. Its session secret is
 # host-prep.sh's to write out, and nothing reads it with the profile off.
 if "qui" in profiles:
     lacking = [k for k in ("QUI_SESSION_SECRET", "QUI_USER", "QUI_PASSWORD") if not env.get(k)]
@@ -475,6 +539,32 @@ for profile, app, keys in (("stats", "Jellystat", ("JELLYSTAT_USER", "JELLYSTAT_
     if profile in profiles and lacking:
         fail(f"the {profile} profile needs " + " and ".join(lacking) + f": the firstrun step makes {app}'s first"
              " account from them, and ./scripts/setup.sh --only env generates the password")
+# Ollama answers Inbox Zero from the card. On the CPU the model and its
+# context take 5 GiB of a VM that has 6 for every service, and each mail's
+# answer minutes. scripts/ollama.sh pins the model, its digest and its
+# context. One set here in its place is held to the same shape: the step
+# refuses a tag whose manifest is not the digest given beside it, and the
+# context sizes what the card holds (docs/decisions.md, Ollama on the card
+# through Vulkan).
+if "ollama" in profiles:
+    if env.get("GPU", "") not in ("", "nvidia"):
+        fail(f"the ollama profile needs the NVIDIA card, and GPU is {env['GPU']}: on the CPU the model takes 5 GiB of"
+             " this VM's 6 and minutes for each answer. Take ollama out of COMPOSE_PROFILES")
+    elif not env.get("GPU"):
+        note("the ollama profile is on, and GPU is empty: the gpu step finds the card, and the ollama step fails"
+             " unless it is NVIDIA's")
+model, digest = env.get("OLLAMA_MODEL", ""), env.get("OLLAMA_MODEL_DIGEST", "")
+if bool(model) != bool(digest):
+    fail("OLLAMA_MODEL and OLLAMA_MODEL_DIGEST are set together or not at all: the step refuses a tag it cannot hold"
+         " to a digest, and empty, both are scripts/ollama.sh's")
+if model and not re.fullmatch(r"[a-z0-9][a-z0-9._-]*(/[a-z0-9][a-z0-9._-]*)?:[A-Za-z0-9][A-Za-z0-9._-]*", model):
+    fail(f"OLLAMA_MODEL is {model!r}, not a model and its tag from ollama.com, such as qwen3:4b-instruct-2507-q4_K_M")
+if digest and not re.fullmatch(r"[0-9a-f]{64}", digest):
+    fail("OLLAMA_MODEL_DIGEST is not 64 hex digits, the manifest's sha256 that ollama list shortens to 12")
+ctx = env.get("OLLAMA_NUM_CTX", "")
+if ctx and (not ctx.isdigit() or not 4096 <= int(ctx) <= 32768):
+    fail(f"OLLAMA_NUM_CTX is {ctx!r}, not a number of tokens from 4096, Ollama's own for a card of 8 GiB, to"
+         " 32768, past which the model and its context outgrow the card")
 if "declutter" in profiles and env.get("DECLUTTARR_TEST_RUN") == "true":
     note("Decluttarr runs in test mode: it logs what it would remove and removes nothing")
 # The Dozzle agent's pair is the gateway's, copied: its scripts/dozzle-pair.sh
@@ -696,7 +786,7 @@ YAML
   [[ "${tree}" == real && ! -f "${work}/real/unpackerr/unpackerr.conf" ]] && continue
   # From 1.0.0 Unpackerr serves a web interface and API unless listen_addr is
   # empty, and keeps its history beside its configuration unless keep_history
-  # is 0 (pkg/unpackerr/start.go and historyfile.go at 1.1.0).
+  # is 0 (pkg/unpackerr/start.go and historyfile.go at 1.1.1).
   toml_out="$(python3 - "${work}/${tree}/unpackerr/unpackerr.conf" 2>&1 <<'TOML'
 import sys
 try:
@@ -779,6 +869,15 @@ if integrations.get("scripts"):
     out.append("slskd.yml runs scripts on its events: a command run as the stack's account on whatever a peer sends")
 if (conf.get("relay") or {}).get("enabled"):
     out.append("slskd.yml turns its relay on, which hands another slskd control of this one")
+retention = conf.get("retention") or {}
+kept = ((retention.get("transfers") or {}).get("download")) or {}
+for state in ("succeeded", "errored", "cancelled"):
+    if not isinstance(kept.get(state), int) or isinstance(kept.get(state), bool) or kept.get(state) <= 0:
+        out.append(f"slskd.yml keeps a {state} download in its transfer list for ever: soularr clears none from"
+                   f" v1.2.4, so retention.transfers.download.{state} must be a number of minutes")
+if retention.get("files"):
+    out.append("slskd.yml sets retention.files, which deletes downloads from disk whether or not Lidarr has"
+               " imported them")
 ini = configparser.RawConfigParser()
 try:
     ini.read_string(open(sys.argv[1] + "/soularr/config.ini", encoding="utf-8").read())
@@ -798,7 +897,7 @@ else:
     types = [x.strip().split(" ")[0].lower()
              for x in ini.get("Search Settings", "allowed_filetypes", fallback="flac,mp3").split(",") if x.strip()]
     # Only the files of the type it chose, so a shared folder's programs and
-    # scripts never arrive (soularr.py, download_filter, at v1.2.3).
+    # scripts never arrive (soularr.py, download_filter, at v1.2.4).
     if ini.get("Download Settings", "download_filtering", fallback="False").strip().lower() not in ("true", "yes", "1", "on") \
             or ini.get("Download Settings", "use_extension_whitelist", fallback="False").strip().lower() in ("true", "yes", "1", "on"):
         out.append("soularr's config.ini does not limit an album's files to the audio type it chose: download_filtering"
@@ -891,6 +990,76 @@ sys.exit(1 if out else 0)
 AURRAL
 )" && pass "Aurral's origin, trusted proxy, folder browser, folders, plugin and administrators are the stack's, and proxy sign-in is off" \
     || { bad "Aurral's service in stacks/library.yaml:"; printf '%s\n' "${aurral_svc_out}" | sed 's/^/      /'; }
+fi
+
+# Audiobookshelf's service: what keeps its root read-only, its books unwritten
+# and its sign-in its own (stacks/library.yaml, docs/decisions.md,
+# Audiobookshelf).
+if [[ "${yaml_with}" == pyyaml ]]; then
+  abs_svc_out="$(python3 -I - stacks <<'ABS' 2>&1
+import glob, re, sys
+import yaml
+
+stack = {}
+for f in sorted(glob.glob(sys.argv[1] + "/*.yaml")):
+    stack.update((yaml.safe_load(open(f, encoding="utf-8")) or {}).get("services") or {})
+svc = stack.get("audiobookshelf") or {}
+env = svc.get("environment") or {}
+out = []
+if not svc:
+    out.append("stacks/ declare no audiobookshelf service")
+# Each of these would loosen what server/Server.js and server/auth/ at v3.0.1
+# hold by default.
+LOOSER = {
+    "ALLOW_CORS": "its API would answer pages on any origin, with a household member's session",
+    "ALLOW_IFRAME": "any site could frame its pages",
+    "EXP_PROXY_SUPPORT": "it would follow redirects to any address, its filter of private ones off",
+    "DISABLE_SSRF_REQUEST_FILTER": "a podcast or cover address could reach the LAN and the VM's other services",
+    "SSRF_REQUEST_FILTER_WHITELIST": "the addresses it names would pass its filter of private ones",
+    "JWT_SECRET_KEY": "its tokens would be signed with a key in .env and the units, not one only its database holds",
+    "USE_X_ACCEL": "it would hand each file to an nginx in front of it, which the gateway is not",
+}
+for name, why in LOOSER.items():
+    if svc and name in env:
+        out.append(f"Audiobookshelf sets {name}: {why}")
+if svc and str(env.get("ROUTER_BASE_PATH", "")) != "":
+    out.append("Audiobookshelf sets ROUTER_BASE_PATH, so each start would rewrite the web client its image builds for"
+               " the root of its host, which its read-only root refuses")
+if svc and str(env.get("PORT")) != "13378":
+    out.append(f"Audiobookshelf's PORT is {env.get('PORT')!r}, not '13378', where its port, the gateway and its"
+               " health check reach it")
+if svc and not re.fullmatch(r"\$\{PUID(?::\?[^}]*)?\}:\$\{PGID(?::\?[^}]*)?\}", str(svc.get("user"))):
+    out.append(f"Audiobookshelf runs as {svc.get('user') or 'root'}, not ${{PUID}}:${{PGID}}: upstream's image has no"
+               " user of its own")
+if svc and svc.get("read_only") is not True:
+    out.append("Audiobookshelf's root is not read-only")
+if svc and "ALL" not in (svc.get("cap_drop") or []):
+    out.append("Audiobookshelf keeps capabilities, and needs none")
+# Its folders: its database, its metadata, and Bookshelf's root read-only,
+# and nothing else of DATA_ROOT.
+held = {}
+for v in svc.get("volumes") or []:
+    m = re.fullmatch(r"(.*):(/[^:]*)(?::([a-zA-Z,]+))?", str(v))
+    if not m:
+        out.append(f"Audiobookshelf's volume {v!r} does not parse as source:target[:mode]")
+        continue
+    held[m.group(2).rstrip("/")] = ("ro" in (m.group(3) or "").split(","), m.group(1))
+    if (m.group(2) == "/data" or m.group(2).startswith("/data/")) and m.group(2).rstrip("/") != "/data/media/books":
+        out.append(f"Audiobookshelf mounts {m.group(2)}, beyond Bookshelf's root")
+for target in ("/config", "/metadata"):
+    if svc and not re.fullmatch(r"\$\{CONFIG_ROOT(?::\?[^}]*)?\}/audiobookshelf" + target, (held.get(target) or (0, ""))[1]):
+        out.append(f"Audiobookshelf's {target} is not CONFIG_ROOT/audiobookshelf{target}, which backup.sh keeps")
+if svc and (held.get("/data/media/books") or (False,))[0] is not True:
+    out.append("Audiobookshelf does not mount /data/media/books read-only: it would write covers and details beside"
+               " each book Bookshelf files, as Bookshelf's own")
+if svc and set(svc.get("networks") or {}) != {"direct"}:
+    out.append("Audiobookshelf joins networks other than media_direct: nothing here calls it, and it calls nothing"
+               " here")
+print("\n".join(out))
+sys.exit(1 if out else 0)
+ABS
+)" && pass "Audiobookshelf's user, root, folders, port and network are the stack's, and nothing loosens its sign-in or its requests" \
+    || { bad "Audiobookshelf's service in stacks/library.yaml:"; printf '%s\n' "${abs_svc_out}" | sed 's/^/      /'; }
 fi
 
 # A template may only use what render.sh substitutes, and a container-side
@@ -1716,7 +1885,7 @@ invariants() {
   NETWORKS="$(printf '%s\n' "${MEDIA_NETWORKS[@]}")" VM_MEDIA_HOST="${VM_MEDIA_HOST:-}" \
     PI_LAN_IP="${PI_LAN_IP:-}" DNS_SERVERS="${DNS_SERVERS:-}" \
     DATA_ROOT="${DATA_ROOT:-}" CONFIG_ROOT="${CONFIG_ROOT:-}" TUNNELLED="${MEDIA_TUNNELLED[*]}" UMASK="${UMASK:-}" DOMAIN="${DOMAIN:-}" \
-    python3 - "$1" config/templates/nftables/media.nft.tmpl \
+    MEDIA_DIRS="$(media_dirs)" python3 - "$1" config/templates/nftables/media.nft.tmpl \
     "${work}/nft.json" <<'INVARIANTS'
 import ipaddress, json, os, re, sys
 
@@ -1792,6 +1961,7 @@ BUILT = {
     "bazarr": ("images/bazarr", {}, None, None),
     "flaresolverr": ("images/flaresolverr", {}, None, None),
     "aurral": ("images/aurral", {}, None, None),
+    "audiobookshelf": ("images/audiobookshelf", {}, None, None),
 }
 for name in sorted(set(BUILT) - set(services)):
     fail(f"BUILT in validate.sh names {name}, which no stack declares")
@@ -1819,6 +1989,19 @@ else:
     if "jsdelivr" in re.sub(r"(?m)(^|\s)#.*$", r"\1", declaration).lower():
         fail("config/static/homarr/dashboard.yaml names jsDelivr outside its comments")
 
+# What each service adds back after dropping ALL, each set found by a run of
+# its start with every other capability gone (docs/decisions.md, its row).
+# Every other service adds none.
+LSIO = {"CHOWN", "DAC_OVERRIDE", "FOWNER", "KILL", "SETGID", "SETUID"}
+HELD = {name: LSIO for name in ("bazarr", "bookshelf", "jellyfin", "lidarr", "prowlarr", "qbittorrent", "radarr",
+                                "sabnzbd", "sonarr")}
+HELD.update({
+    "dispatcharr": {"CHOWN", "DAC_OVERRIDE", "KILL", "SETGID", "SETUID"},
+    "gluetun": {"NET_ADMIN", "NET_BIND_SERVICE"},
+    "homarr": {"CHOWN", "DAC_OVERRIDE", "SETGID", "SETUID"},
+    "profilarr": {"CHOWN", "DAC_OVERRIDE", "SETGID", "SETUID"},
+    "tdarr": {"CHOWN", "DAC_OVERRIDE", "KILL", "SETGID", "SETUID"},
+})
 for name, s in sorted(services.items()):
     where = f"service {name}"
     mode = s.get("network_mode")
@@ -1836,18 +2019,18 @@ for name, s in sorted(services.items()):
              " process the VM can start")
     if s.get("privileged"):
         fail(f"{where} is privileged")
-    # NET_RAW crafts packets on any network a container shares, gluetun's
-    # namespace among them. Podman's defaults leave it out, Docker's held it,
-    # and a drop keeps it out whatever they hold. A name is read in any
+    # Every service drops ALL and adds back exactly what HELD names, so
+    # NET_RAW, which crafts packets on any network a container shares,
+    # gluetun's namespace among them, is never held. A name is read in any
     # case, with or without CAP_.
     caps = {key: {c.upper().removeprefix("CAP_") for c in s.get(key) or []} for key in ("cap_drop", "cap_add")}
-    if name != "gluetun" and not caps["cap_drop"] & {"ALL", "NET_RAW"}:
-        fail(f"{where} keeps NET_RAW wherever its runtime's defaults hold it: it could craft packets on every network"
-             " it shares: drop ALL, or NET_RAW")
-    for c in sorted(caps["cap_add"] & {"NET_RAW", "NET_ADMIN", "SYS_ADMIN", "SYS_MODULE", "SYS_PTRACE", "SYS_RAWIO", "ALL"}):
-        if (name, c) != ("gluetun", "NET_ADMIN"):
-            fail(f"{where} adds {c}: a compromised container could reach past itself, into the network or the host."
-                 " gluetun's NET_ADMIN, for its firewall, is the one such grant")
+    if "ALL" not in caps["cap_drop"]:
+        fail(f"{where} keeps its runtime's default capabilities: drop ALL, and add back what a run of its start"
+             " shows it needs")
+    for c in sorted(caps["cap_add"] - HELD.get(name, set())):
+        fail(f"{where} adds {c}, which no run of its start has needed")
+    for c in sorted(HELD.get(name, set()) - caps["cap_add"]):
+        fail(f"{where} does not add {c}, which its start needs")
     # An exact release names its version whole: major.minor.patch, or
     # major.minor for Postgres, and for Jellyfin from 12, whose releases have
     # two parts. A shorter tag (alpine:3.25, gluetun:v3) is an alias that moves
@@ -2084,14 +2267,25 @@ for path, target, what in ((KEY_FILE, KEY_TARGET, "its key"), (PSK_FILE, PSK_TAR
             or (kb[0].get("bind") or {}).get("create_host_path") is not False:
         fail(f"gluetun does not bind {path} read-only at {target} with create_host_path: false. host-prep.sh"
              f" writes {what} there, and a missing one must stop gluetun, never stand in as an empty directory")
+# Its server list, the provider's servers and their keys, which choose where
+# the tunnel goes, is in a folder host-prep.sh gives root alone, outside
+# CONFIG_ROOT, whose folders the stack's account owns: gluetun holds no DAC
+# capability to read any other.
+LIST_DIR = "/var/lib/selfhost-media/gluetun"
+lb = [v for v in gluetun.get("volumes") or [] if v.get("target") == "/gluetun"]
+if len(lb) != 1 or lb[0].get("type") != "bind" or lb[0].get("source") != LIST_DIR \
+        or (lb[0].get("bind") or {}).get("create_host_path") is not False:
+    fail(f"gluetun does not bind {LIST_DIR} at /gluetun with create_host_path: false. host-prep.sh makes it root's,"
+         " and gluetun, with no DAC capability, could read no folder of the stack's account")
 secret_values = {k: os.environ.get(k, "").strip() for k in ("WIREGUARD_PRIVATE_KEY", "WIREGUARD_PRESHARED_KEY")}
 for name, s in sorted(services.items()):
     if name != "gluetun":
         for v in s.get("volumes") or []:
             source = os.path.normpath(v.get("source") or "") if v.get("type") == "bind" else ""
-            for path in (KEY_FILE, PSK_FILE):
-                if source and (source == path or path.startswith(source.rstrip("/") + "/")):
-                    fail(f"service {name} mounts {path}, gluetun's, or a directory above it: gluetun alone may")
+            for path in (KEY_FILE, PSK_FILE, LIST_DIR):
+                if source and (source == path or path.startswith(source.rstrip("/") + "/")
+                               or source.startswith(path + "/")):
+                    fail(f"service {name} mounts {source}, which reaches {path}, gluetun's: gluetun alone may")
         if any((ref.split(":")[1] if ref.startswith("container:") else ref.split(":")[0]) in ("gluetun", "media-gluetun")
                for ref in s.get("volumes_from") or []):
             fail(f"service {name} takes gluetun's mounts by volumes_from, and with them its keys")
@@ -2165,9 +2359,9 @@ def named(path):
 for arr in ("sonarr", "radarr", "lidarr", "bookshelf"):
     if arr in services and (data_root, "/data", False) not in binds(arr):
         fail(f"{arr} does not mount DATA_ROOT at /data: imports would copy, or not find the download")
-# qui among them: its Local Filesystem Access reads qBittorrent's files at the
+# qui among them: its Local file access reads qBittorrent's files at the
 # paths qBittorrent names, so it needs the same mount (its docs'
-# _partials/_local-filesystem-docker.mdx at v1.37.0).
+# _partials/_local-filesystem-docker.mdx at v1.40.0).
 for dl in ("qbittorrent", "unpackerr", "qui"):
     if dl in services and (data_root + "/torrents", "/data/torrents", False) not in binds(dl):
         fail(f"{dl} does not mount DATA_ROOT/torrents at /data/torrents")
@@ -2179,7 +2373,7 @@ for dl in ("qbittorrent", "unpackerr", "qui"):
 if "jellyfin" in services and (data_root + "/media", "/data/media", True) not in binds("jellyfin"):
     fail("jellyfin does not mount DATA_ROOT/media read-only at /data/media")
 # Dispatcharr records to /data/recordings, fixed (apps/channels/tasks.py at
-# v0.34.1), inside the config tree it mounts at /data: in Celery, which
+# v0.35.1), inside the config tree it mounts at /data: in Celery, which
 # records, and in the web container, which lists and plays the recordings.
 # DATA_ROOT/recordings is mounted over it in both, so a recording fills the
 # HDD and not the OS disk, and nothing else of DATA_ROOT: it streams IPTV in
@@ -2216,8 +2410,76 @@ if "lidarr" in services:
             or os.path.normpath(plugins[0].get("source") or "") != os.path.normpath(empty):
         fail("lidarr does not bind CONFIG_ROOT/.empty read-only at /config/plugins: it would install a plugin from"
              " GitHub for whoever holds LIDARR_API_KEY, and run it as Lidarr, with all of DATA_ROOT, at its next start")
+# The config tree. host-prep.sh keeps CONFIG_ROOT and each folder above an
+# app's root's, so no container can put a link in place of a folder another
+# mounts. config-render alone mounts one of those, rendered, and writes as
+# PUID within the folders host-prep.sh makes there, one for each tree.
+config_root = os.path.normpath(os.environ["CONFIG_ROOT"])
+made = {os.path.normpath(d) for d in os.environ["MEDIA_DIRS"].splitlines() if within(d, config_root)}
+above = {config_root}
+for d in made:
+    while (d := os.path.dirname(d)) != config_root and within(d, config_root):
+        above.add(d)
+rendered = os.path.join(config_root, "rendered")
+for name in sorted(services):
+    for source, target, _ in sorted(binds(name)):
+        source = os.path.normpath(source)
+        if not within(source, config_root) or (name, source) == ("config-render", rendered):
+            continue
+        if source in above:
+            fail(f"{name} mounts {source} at {target}, which root keeps above the apps' folders: it could put"
+                 " a link in place of a folder another service mounts")
+        elif os.path.dirname(source) not in above:
+            fail(f"{name} mounts {source} at {target}, in a folder the stack's account owns, where a container"
+                 " could put a link in its place: mount a folder whose parent host-prep.sh keeps root's")
+if "config-render" in services:
+    trees = set(str((services["config-render"].get("environment") or {}).get("RENDER_TREES") or "").split())
+    folders = {os.path.basename(d) for d in made if os.path.dirname(d) == rendered}
+    if trees != folders:
+        fail(f"config-render renders {', '.join(sorted(trees)) or 'nothing'}, and media_dirs makes rendered/"
+             f"{', rendered/'.join(sorted(folders))}: it can make no folder in rendered, which is root's")
+# The data tree. host-prep.sh keeps DATA_ROOT, each folder in it that holds
+# one media_dirs names and each folder below those root's, so no container
+# can rename a folder it makes. Below one, where the apps write, a container
+# could.
+data_dirs = {os.path.normpath(d) for d in os.environ["MEDIA_DIRS"].splitlines() if within(d, data_root)}
+holding = {os.path.normpath(data_root)}
+for d in data_dirs:
+    while (d := os.path.dirname(d)) != os.path.normpath(data_root) and within(d, data_root):
+        holding.add(d)
+for name in sorted(services):
+    for source, target, _ in sorted(binds(name)):
+        source = os.path.normpath(source)
+        if not within(source, data_root) or source in data_dirs | holding:
+            continue
+        if os.path.dirname(source) in holding:
+            fail(f"{name} mounts {named(source)} at {target}, which media_dirs does not name, so host-prep.sh"
+                 " neither makes it nor keeps it root's: name it in media_dirs")
+        else:
+            fail(f"{name} mounts {named(source)} at {target}, in a folder the apps write, where a container could"
+                 " put a link in its place: mount a folder media_dirs names, or one that holds one")
+# Tdarr's start owns each entry under /temp by path, as root, with
+# find -exec chown (/etc/cont-init.d/01-setup-perms at 3.14.00), and a chown
+# by path follows a link. A service that wrote DATA_ROOT/transcode as Tdarr
+# started could swap an entry it found for a link, and have Tdarr hand PUID
+# whatever it mounts, DATA_ROOT/media among them. So no other service sees
+# it: one that mounts a folder holding it binds CONFIG_ROOT/.empty read-only
+# over it.
+transcode = os.path.join(os.path.normpath(data_root), "transcode")
+empty = os.path.join(config_root, ".empty")
+for name in sorted(services):
+    if name == "tdarr":
+        continue
+    mounts = {(os.path.normpath(s), os.path.normpath(t or ""), r) for s, t, r in binds(name)}
+    for source, target, read_only in sorted(mounts):
+        if within(transcode, source) and source != empty and not read_only:
+            over = os.path.normpath(os.path.join(target, os.path.relpath(transcode, source)))
+            if (empty, over, True) not in mounts:
+                fail(f"{name} mounts {named(source)} at {target}, and so writes transcode, which Tdarr's start owns"
+                     f" by path as root: bind CONFIG_ROOT/.empty read-only at {over}, or a link put there as"
+                     " Tdarr starts hands PUID whatever Tdarr mounts")
 # Unpackerr reads no UMASK, and Podman starts it under 0022, which takes the
-# group's write from file_mode and dir_mode (pkg/unpackerr/start.go at 1.1.0).
+# group's write from file_mode and dir_mode (pkg/unpackerr/start.go at 1.1.1).
 # The model keeps the stack file's $$, which the container is handed as $.
 if "unpackerr" in services:
     want = ["/bin/sh", "-c", 'umask "$$UMASK" && exec /unpackerr']
@@ -2228,7 +2490,7 @@ if "unpackerr" in services:
              f" {os.environ['UMASK']!r}: under Podman's 0022 its extracts land 0644 and 0755, which no other"
              " member of PGID can change")
 # qui reaches qBittorrent and nothing else, and keeps its own sign-in behind the
-# gateway's (internal/config/config.go and docs/configuration at v1.37.0).
+# gateway's (internal/config/config.go and docs/configuration at v1.40.0).
 qui_file = "config/static/qui/config.toml"
 if "qui" in services:
     qenv = services["qui"].get("environment") or {}
@@ -2237,11 +2499,15 @@ if "qui" in services:
                                                               " GitHub"),
                          ("QUI__TRACKER_ICONS_FETCH_ENABLED", "false", "it would fetch each tracker's icon from the"
                                                                       " tracker's own site, and peer clients' logos"
-                                                                      " from raw.githubusercontent.com"),
-                         ("QUI__PROBLEM_REPORTS", "false", "its Report a problem would send a report, logs and all,"
-                                                          " to bin.getqui.com once an experimental switch is on")):
+                                                                      " from raw.githubusercontent.com")):
         if str(qenv.get(k, "")).lower() != want:
             fail(f"qui's {k} is {qenv[k] if k in qenv else 'unset'}, not {want}: {why}")
+    # Its Problem reports answer 404 unless an experimental feature names
+    # them, and their switch in Settings starts on (internal/experimental and
+    # internal/models/problem_report.go at v1.40.0).
+    if "problemreports" in str(qenv.get("QUI__EXPERIMENTAL_FEATURES", "")).lower():
+        fail("qui's QUI__EXPERIMENTAL_FEATURES names problemReports: its Report a problem would send a report, logs"
+             " and all, to bin.getqui.com at a click, switched on as it starts")
     for k in ("QUI__AUTH_DISABLED", "QUI__I_ACKNOWLEDGE_THIS_IS_A_BAD_IDEA", "QUI__AUTH_DISABLED_ALLOWED_CIDRS"):
         if k in qenv:
             fail(f"qui sets {k}: with its own sign-in off, anything that sends from PI_LAN_IP, the Pi's"
@@ -2294,7 +2560,7 @@ if "qui" in services:
                  " inspect hands to whoever reads the API")
 # qui starts any program while its allow list is empty, and only one under a
 # path listed otherwise (IsPathAllowed, internal/services/externalprograms at
-# v1.37.0). Its secret comes from .env.
+# v1.40.0). Its secret comes from .env.
 try:
     import tomllib
     with open(qui_file, "rb") as fh:
@@ -2305,6 +2571,9 @@ try:
         fail(f"{qui_file}'s externalProgramAllowList is {allow!r}, not paths under /dev/null alone: qui starts any"
              " program its External Programs settings name, by hand or from an automation, with that list empty,"
              " and any under a path listed")
+    if "problemreports" in str(qtoml.get("experimentalFeatures", "")).lower():
+        fail(f"{qui_file}'s experimentalFeatures names problemReports: its Report a problem would send a report, logs"
+             " and all, to bin.getqui.com at a click, switched on as it starts")
     for k in ("sessionSecret", "authDisabled", "oidcEnabled", "metricsEnabled", "pprofEnabled", "dataDir"):
         if k in qtoml:
             fail(f"{qui_file} sets {k}: the stack's environment decides it, and a secret has no place in the repository")
@@ -2329,7 +2598,7 @@ for k, want, why in (("AUTH_PROVIDERS", "oidc", "anything else gives Homarr a pa
                      ("ENABLE_DOCKER", "false", "with no host given, Homarr reads /var/run/docker.sock"),
                      ("NO_EXTERNAL_CONNECTION", "true", "Homarr would send analytics and ask GitHub, jsDelivr and a"
                                                         " weather service on its own"),
-                     ("ENABLE_DNS_CACHING", "false", "Homarr v2.16.0 then caches what DNS answers before /etc/hosts,"
+                     ("ENABLE_DNS_CACHING", "false", "Homarr v2.17.1 then caches what DNS answers before /etc/hosts,"
                                                      " so before extra_hosts, and keeps an address five minutes at"
                                                      " least, past a recreated service's new one")):
     if "homarr" in services and henv.get(k) != want:
@@ -2342,7 +2611,7 @@ if "homarr" in services and (htest[:2] != ["CMD", "node"] or "/api/health/live" 
          " has no curl, and wget only from v2.12.0")
 # v2.4.0's board playground, /debug/board, framed a preview served from a
 # root of its own, outside the app's session guard, while ENABLE_BOARD_DEBUG
-# was on. v2.4.1 removed both (#7130), and v2.16.0 reads no such switch. It
+# was on. v2.4.1 removed both (#7130), and v2.17.1 reads no such switch. It
 # stays refused should a release bring it back. Homarr reads a switch as off
 # for 0, no, f or false in any case, as on for 1, yes, t or true, and unset
 # as its default, which was off for this one
@@ -2351,7 +2620,7 @@ if "homarr" in services and str(henv.get("ENABLE_BOARD_DEBUG", "false")).lower()
     fail(f"homarr's ENABLE_BOARD_DEBUG is {henv['ENABLE_BOARD_DEBUG']!r}: leave it unset. It turned on v2.4.0's"
          " board playground, whose preview sat outside Homarr's session guard")
 # Its entrypoint replaces each X with the file X_FILE names (entrypoint.sh at
-# v2.16.0), around the five values above.
+# v2.17.1), around the five values above.
 for k in ("AUTH_PROVIDERS_FILE", "ENABLE_DOCKER_FILE", "NO_EXTERNAL_CONNECTION_FILE", "ENABLE_DNS_CACHING_FILE",
           "ENABLE_BOARD_DEBUG_FILE"):
     if k in henv:
@@ -2468,7 +2737,7 @@ if agent is not None:
              " the pair's files, nothing more")
     # Set to false, the agent itself refuses actions and the shell from any
     # hub. Unset, it does what the hub asks (internal/cli/agent_command.go at
-    # v11.6.2).
+    # v11.6.6).
     want_env = {"DOZZLE_NO_ANALYTICS": "true", "DOZZLE_CERT": "/run/dozzle-pair/cert.pem",
                 "DOZZLE_KEY": "/run/dozzle-pair/key.pem", "DOZZLE_ENABLE_ACTIONS": "false",
                 "DOZZLE_ENABLE_SHELL": "false"}
@@ -2682,4 +2951,9 @@ for f in scripts/*.sh; do
   grep -q "${base}" scripts/setup.sh scripts/schedule.sh || bad "${base} is neither a setup.sh step, a scheduled unit nor listed as run by hand"
 done
 
+if [[ ${fail} -eq 0 ]]; then
+  echo "All checks passed."
+else
+  echo "Validation failed."
+fi
 exit "${fail}"

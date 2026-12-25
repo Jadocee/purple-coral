@@ -5,8 +5,8 @@
 # same way: a probe container that could reach nothing at all would otherwise
 # pass every negative test and prove nothing. A check that could not run says
 # so and counts as a failure, never as a pass. One line is neither: with
-# BACKUP_OFFBOX_REMOTE empty, a note says that every archive is on this
-# VM's one disk, which is the operator's decision to make, not a fault.
+# BACKUP_OFFBOX_REMOTE empty, a note says that every archive stays on this
+# host, which is the operator's decision to make, not a fault.
 #
 # What it cannot see from here: that a LAN host other than the Pi is refused
 # at the published ports. The VM is the destination, and its own connections
@@ -47,7 +47,7 @@ note() { printf 'note  %s\n' "$1"; }
 # probe joins the stack's own bridges, so it holds no more than the stack's
 # containers do: no capability, NET_RAW included. It is pulled into the
 # account's images at its first run.
-PROBE=docker.io/library/alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
+PROBE=docker.io/library/alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
 # Cloudflare's trace echoes the caller's address as "ip=...". Reached by
 # address, so no resolver is involved in the answer. 1.1.1.1 is also a
 # resolver, answering DNS over UDP and TCP to anyone, which makes it the
@@ -500,7 +500,7 @@ if [[ -n "${published[searxng]:-}" ]]; then
     bad "SearXNG answered a search with ${code}"
   fi
   # /config reports the limiter as installed (limiter.is_installed() in
-  # webapp.py at 2026.12.6-8db8dcca1), whatever settings.yml or
+  # webapp.py at 2026.12.23-bb5d8579f), whatever settings.yml or
   # SEARXNG_LIMITER asked for: without a Valkey it installs nothing. The
   # limiter refuses /config itself to curl, which says the same. /healthz,
   # which the gateway asks, it never refuses. What it does refuse is anything
@@ -520,7 +520,7 @@ if [[ -n "${published[searxng]:-}" ]]; then
   esac
   # The key SearXNG signs its image proxy's links with. It refuses upstream's
   # published default, ultrasecretkey, at start, but only outside debug mode
-  # (init() in webapp.py at 2026.12.6-8db8dcca1), and a container not
+  # (init() in webapp.py at 2026.12.23-bb5d8579f), and a container not
   # recreated since .env changed keeps the key it started with. Its settings
   # loader, run beside granian in the same virtual environment (entrypoint.sh
   # at the same tag), and python here each sign a fresh nonce: equal
@@ -604,25 +604,47 @@ if [[ -n "${published[it-tools]:-}" ]]; then
   if [[ "$(curl -s -m 10 "${it}/tools-settings.json")" != "$(cat config/static/it-tools/tools-settings.json)" ||
         "$(curl -s -m 10 "${it}/tools-filter.json")" != "$(cat config/static/it-tools/tools-filter.json)" ]]; then
     bad "IT-Tools does not serve config/static/it-tools' settings, so its currency rates and OCR languages would send each browser to jsDelivr, and its Short URL expander each URL to a public proxy: make up"
-  elif [[ "${it_data}" != 200 ]] || curl -s -m 10 "${it}/iplookup.js" | grep -q 'cdn\.jsdelivr\.net'; then
+  elif [[ "${it_data}" != 200 ]] || grep -q 'cdn\.jsdelivr\.net' < <(curl -s -m 10 "${it}/iplookup.js"); then
     bad "IT-Tools' My IP asks jsDelivr for its country data (the data here answered ${it_data}): it runs an image not built from images/it-tools: make build, then make up"
   else
     pass "IT-Tools serves config/static/it-tools' settings and My IP's country data, so none of its tools sends a browser to jsDelivr or a URL to a public proxy"
   fi
 fi
 
-# ConvertX makes its first account for whoever opens it first, and with
-# ACCOUNT_REGISTRATION false refuses every one after (src/pages/user.tsx and
-# src/pages/root.tsx at v0.20.0): / sends an anonymous visitor to /setup
-# until that account exists, and to /login after. GET /register only
-# answers, so asking it makes nothing.
+# ConvertX asks no sign-in of its own. / gives a browser with no cookie an
+# identity of its own, a random number from 2^24 up in a cookie signed with
+# JWT_SECRET, and makes it a job (src/pages/root.tsx at v0.20.0). Each run
+# makes two such jobs, empty, which ConvertX deletes after a day. It still
+# makes its first account for whoever opens /setup first, and with
+# ACCOUNT_REGISTRATION false refuses every one after (src/pages/user.tsx):
+# /setup answers its form until that account exists, and sends the visitor
+# to /login after. GET /register only answers, so asking it makes nothing.
 if [[ -n "${published[convertx]:-}" ]]; then
   cx="http://${VM_APPS_HOST}:${published[convertx]}"
-  read -r code where < <(curl -s -o /dev/null -m 10 -w '%{http_code} %{redirect_url}\n' "${cx}/")
+  ids=()
+  for _ in 1 2; do
+    ids+=("$(curl -s -o /dev/null -D - -m 10 "${cx}/" | python3 -I -c '
+import base64, json, re, sys
+found = re.search(r"(?im)^set-cookie:\s*auth=([^;\s]+)", sys.stdin.read())
+try:
+    part = found.group(1).split(".")[1]
+    print(json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))["id"])
+except (AttributeError, IndexError, ValueError, KeyError, TypeError):
+    print("")
+')")
+  done
+  if [[ ! "${ids[0]}" =~ ^[0-9]+$ || ! "${ids[1]}" =~ ^[0-9]+$ ]]; then
+    bad "ConvertX gave a visit to / no identity of its own, so each member signs in again after the gateway: ALLOW_UNAUTHENTICATED must be true"
+  elif [[ "${ids[0]}" == "${ids[1]}" ]] || (( ids[0] < 16777216 || ids[1] < 16777216 )); then
+    bad "ConvertX gave two browsers the identities ${ids[0]} and ${ids[1]}, so each reaches the other's files: UNAUTHENTICATED_USER_SHARING must be false"
+  else
+    pass "ConvertX gives each browser the gateway lets in an identity of its own, so no member signs in twice or reaches another's files"
+  fi
+  read -r code where < <(curl -s -o /dev/null -m 10 -w '%{http_code} %{redirect_url}\n' "${cx}/setup")
   case "${code} ${where:-}" in
-    "302 "*/setup) bad "ConvertX has no account yet, and its first visitor makes the only one there will be: make up makes CONVERTX_EMAIL's (scripts/convertx-account.sh)" ;;
-    "302 "*/login) pass "ConvertX has its account, and sends every visitor to sign in" ;;
-    *) bad "ConvertX answered an anonymous visit to / with ${code:-nothing}${where:+ to ${where}} (want a redirect to /login)" ;;
+    "200 ") bad "ConvertX has no account yet, and whoever opens /setup first makes the only one there will be: make up makes CONVERTX_EMAIL's (scripts/convertx-account.sh)" ;;
+    "302 "*/login) pass "ConvertX has its account, so no visitor takes its setup" ;;
+    *) bad "ConvertX answered /setup with ${code:-nothing}${where:+ to ${where}} (want a redirect to /login)" ;;
   esac
   # .env's account is the one there: a sign-in with it is sent home, and any
   # other is refused with 403. The form reaches curl on stdin, encoded by
@@ -662,7 +684,7 @@ fi
 
 # changedetection.io's API takes its key while the access-token check in its
 # Settings is ticked, as it is on a new datastore. Unticked, it takes any
-# request at all (api/auth.py at 0.71.2).
+# request at all (api/auth.py at 0.71.5).
 if [[ -n "${published[changedetection]:-}" ]]; then
   code="$(curl -s -o /dev/null -w '%{http_code}' -m 10 "http://${VM_APPS_HOST}:${published[changedetection]}/api/v1/watch")"
   case "${code}" in
@@ -672,7 +694,7 @@ if [[ -n "${published[changedetection]:-}" ]]; then
   esac
   # Its pages send a visitor without a session to /login once it has a
   # password, which SALTED_PASS gives it from the first start
-  # (check_authentication in flask_app.py at 0.71.2). Without one, any
+  # (check_authentication in flask_app.py at 0.71.5). Without one, any
   # household member the gateway lets in could change or delete every watch.
   read -r code where < <(curl -s -o /dev/null -m 10 -w '%{http_code} %{redirect_url}\n' "http://${VM_APPS_HOST}:${published[changedetection]}/")
   case "${code} ${where:-}" in
@@ -812,7 +834,7 @@ fi
 # twenty minutes late, and may take two hours and a quarter, so 28 hours, as
 # the personal VM allows its own.
 if [[ -z "${BACKUP_OFFBOX_REMOTE:-}" ]]; then
-  note "BACKUP_OFFBOX_REMOTE is empty: every archive is on this VM's one disk, and goes with it (docs/05-operations.md, The copy off the VM)"
+  note "BACKUP_OFFBOX_REMOTE is empty: every archive stays on this host, and goes with it (docs/05-operations.md, The copy off the VM)"
 elif [[ -z "${BACKUP_AGE_RECIPIENT:-}" ]]; then
   bad "BACKUP_OFFBOX_REMOTE is set and BACKUP_AGE_RECIPIENT is not, so no push is installed and nothing leaves the VM: set it, then make reload"
 else
@@ -861,6 +883,18 @@ if [[ -x "${baseline}" ]]; then
     done < <("${baseline%/*}/host-health.sh" "${ROOT}" --check 2>&1)
     (( checked )) || bad "tools/host-health.sh --check printed nothing, so the host's resources are unchecked"
   fi
+  # The data disk's mounts, as setup's storage step left them.
+  checked=0
+  while IFS= read -r line; do
+    checked=1
+    case "${line}" in
+      "OK    "*) pass "${line#OK    }" ;;
+      "FAIL  "*) bad "${line#FAIL  }" ;;
+      "note  "*) note "${line#note  }" ;;
+      *) bad "tools/data-disk.sh --check: ${line}" ;;
+    esac
+  done < <("${baseline%/*}/data-disk.sh" "${ROOT}" --check 2>&1)
+  (( checked )) || bad "tools/data-disk.sh --check printed nothing, so the data disk is unchecked"
 else
   bad "tools/ is not checked out beside this directory, so the host's baseline is unchecked: git -C ${ROOT}/.. sparse-checkout add tools"
 fi

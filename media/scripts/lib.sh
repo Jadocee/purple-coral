@@ -1,6 +1,11 @@
 # shellcheck shell=bash
 # Shared helpers for the host-side scripts. Sourced, never executed.
 
+# Debian gives /usr/sbin, where nft is, to root's PATH alone, in a login and
+# in a command ssh runs alike. Steps run as root find it through sudo's
+# secure_path, and the operator's checks find it here.
+case ":${PATH}:" in *:/usr/sbin:*) ;; *) PATH="${PATH}:/usr/sbin" ;; esac
+
 # .env is a Compose env file, not a shell script. Sourcing it would execute
 # anything it contains and expand a doubled '$$' into a process ID, so every
 # script parses it literally through here. The gateway's scripts/lib.sh
@@ -154,6 +159,20 @@ MEDIA_ARCHIVE='media-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-
 # shellcheck disable=SC2034  # read by backup.sh, restore.sh and smoke.sh
 MEDIA_RESTORE_STATE=/var/lib/selfhost-media/restore-unfinished
 
+# Refuses a BACKUP_DEST whose filesystem /etc/fstab mounts and is not mounted
+# now. Its disk missing at boot, nofail leaves the empty directory beneath it,
+# on the VM's own disk: the timer's archives would fill that disk, and a drill
+# or a restore would find none there (docs/decisions.md).
+require_backup_dest() {
+  local target
+  while read -r target; do
+    [[ "${target}" == /* && "${target}" != / && "${BACKUP_DEST%/}/" == "${target%/}/"* ]] || continue
+    mountpoint -q "${target}" ||
+      { echo "${target}, where /etc/fstab mounts BACKUP_DEST's filesystem, is not mounted. Nothing was done: make storage mounts it." >&2; exit 1; }
+  done < <(findmnt -s -n -l -o TARGET 2>/dev/null)
+  return 0
+}
+
 # One backup, drill or restore at a time, and what a run killed outright left
 # in BACKUP_DEST removed once the lock is held. Each makes its working files
 # there, a backup its .staging-* and media-*.tar.gz.partial and a drill or a
@@ -196,9 +215,9 @@ backup_lock() {
 # limit. The dynamic range leaves the bottom of each subnet for fixed
 # addresses, so no container Podman addresses itself can inherit one: the
 # firewall's Authentik exceptions are keyed on Jellyfin's 172.30.1.96,
-# Aurral's 172.30.1.97 and Homarr's and qui's 172.30.2.75 and .76. Each
-# service on media_apps holds one there too, the address the stacks'
-# extra_hosts give its name.
+# Aurral's 172.30.1.97, Audiobookshelf's 172.30.1.98 and Homarr's and qui's
+# 172.30.2.75 and .76. Each service on media_apps holds one there too, the
+# address the stacks' extra_hosts give its name.
 #
 # None has a name service. Podman's, aardvark-dns, answers on an internal
 # network for its containers alone, and NXDOMAIN for any other name, which
@@ -234,7 +253,7 @@ MEDIA_TUNNELLED=(qbittorrent sabnzbd slskd prowlarr flaresolverr sonarr radarr l
 # the invariants to the model with all of these on. homarr.sh refuses a
 # declared entry whose profile is not here.
 # shellcheck disable=SC2034  # read by validate.sh and homarr.sh
-KNOWN_PROFILES="flaresolverr subtitles requests unpack declutter music books autobrr stats profilarr tdarr iptv janitorr homarr logs qui usenet soulseek aurral"
+KNOWN_PROFILES="flaresolverr subtitles requests unpack declutter music books autobrr stats profilarr tdarr iptv janitorr homarr logs qui usenet soulseek aurral ollama audiobooks"
 
 # What qBittorrent.conf would not keep in QBITTORRENT_USER as written, as a
 # Python pattern. seed.sh says why. Here so that validate.sh, the gate, refuses
@@ -243,7 +262,8 @@ KNOWN_PROFILES="flaresolverr subtitles requests unpack declutter music books aut
 QBT_USER_REFUSED='[,;="\\\x00-\x1f]|^[@\s]|\s$'
 
 # The trees every container expects to find. Podman refuses a bind-mount
-# source that does not exist, so host-prep.sh makes each.
+# source that does not exist, so host-prep.sh makes each, config-render's
+# output among them, as it could make none in a folder root owns.
 media_dirs() {
   printf '%s\n' \
     "${DATA_ROOT}/torrents/tv" "${DATA_ROOT}/torrents/movies" \
@@ -257,10 +277,12 @@ media_dirs() {
     "${DATA_ROOT}/media/aurral" \
     "${DATA_ROOT}/transcode" "${DATA_ROOT}/recordings"
   local app
-  for app in gluetun qbittorrent sabnzbd slskd soularr prowlarr sonarr radarr lidarr \
+  for app in qbittorrent sabnzbd slskd soularr prowlarr sonarr radarr lidarr \
              bookshelf bazarr autobrr dispatcharr jellyfin seerr homarr profilarr qui \
              decluttarr/logs janitorr/logs tdarr/server tdarr/configs tdarr/logs \
-             jellystat-db aurral rendered; do
+             jellystat-db aurral audiobookshelf/config audiobookshelf/metadata ollama \
+             rendered/decluttarr rendered/unpackerr \
+             rendered/janitorr rendered/slskd rendered/soularr; do
     printf '%s\n' "${CONFIG_ROOT}/${app}"
   done
 }

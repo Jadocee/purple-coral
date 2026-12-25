@@ -29,21 +29,25 @@ there. The gateway ships its VMs' addresses empty, and while this one is empty
 it routes nothing here and watches none of it (the gateway's
 docs/08-proxmox.md, section 13). Once it is set, `media`, `qbit`, `prowlarr`,
 `sonarr` and `radarr` are routed to `VM_MEDIA_HOST`, and AdGuard's
-`*.${DOMAIN}` rewrite already sends every name to the Pi. The optional
-services have routes of their own in the gateway's
-`config/templates/traefik/dynamic/media.yaml.tmpl`, and a route whose service
-is not running answers 502. `DOMAIN` is the gateway's private zone: none of
-these names resolve off the LAN or the tunnel, and none is published. From
-outside the house, connect WireGuard first.
+`*.${DOMAIN}` rewrite already sends every name to the Pi. AdGuard also
+answers this VM, and no other device, `api.mullvad.net`, which the
+household's lists refuse and the `vpn` step asks (the gateway's
+docs/decisions.md, The media VM resolves the names its own scripts call).
+The optional services have routes of their own in the gateway's
+`config/templates/traefik/dynamic/media.yaml.tmpl`, and a route whose
+service is not running answers 502. `DOMAIN` is the gateway's private zone:
+none of these names resolve off the LAN or the tunnel, and none is
+published. From outside the house, connect WireGuard first.
 
-Check that the shared values agree. `VM_MEDIA_HOST`, `PI_LAN_IP`, `ADMIN_SUBNET`
-and `DOMAIN` carry the same names in both directories' `.env` and must hold the
-same values. `COMPOSE_PROFILES` here must equal `MEDIA_PROFILES` there. With
-this directory beside the gateway's, the gateway's `make validate` compares all
-of them and fails on a difference. It also compares the ports and each monitor's
-service, profile and health path. It holds Jellyfin's, Homarr's, qui's and
-Aurral's client IDs and secrets to the ones the gateway declares, and Jellyfin's
-groups to those its application admits.
+Check that the shared values agree. `VM_MEDIA_HOST`, `PI_LAN_IP`,
+`ADMIN_SUBNET` and `DOMAIN` carry the same names in both directories' `.env`
+and must hold the same values. `COMPOSE_PROFILES` here must equal
+`MEDIA_PROFILES` there. With this directory beside the gateway's, the
+gateway's `make validate` compares all of them and fails on a difference. It
+also compares the ports and each monitor's service, profile and health path.
+It holds Jellyfin's, Homarr's, qui's, Aurral's and Audiobookshelf's client
+IDs and secrets to the ones the gateway declares, and Jellyfin's groups to
+those its application admits.
 
 Authentik already holds Jellyfin's side. The gateway's blueprints declare its
 OpenID client, `jellyfin`, and the groups `jellyfin-users` and
@@ -60,12 +64,12 @@ WireGuard peer reaches through Authentik.
 The `logs` profile runs Dozzle's agent, through which the gateway's Dozzle
 reads this VM's logs. The gateway's setup made the pair the two authenticate
 each other with, as `DOZZLE_AGENT_CERT` and `DOZZLE_AGENT_KEY`, and its
-`make dozzle-pair` makes one for a `.env` that holds none. Copy both lines
-into this `.env`. On the gateway, set `DOZZLE_REMOTE_AGENTS` to this VM's
-address and port 7007, for example `192.168.0.22:7007|media`, and add `logs`
-to its `MEDIA_PROFILES`. Its `make validate` then compares the pair, the
-agent's release and its monitor, and its `make smoke` asks the agent whether
-it accepts the pair.
+`make dozzle-pair` makes one for a `.env` that holds none. `make env-import`
+(section 3) brings both lines here. On the gateway, set
+`DOZZLE_REMOTE_AGENTS` to this VM's address and port 7007, for example
+`192.168.0.22:7007|media`, and add `logs` to its `MEDIA_PROFILES`. Its
+`make validate` then compares the pair, the agent's release and its monitor,
+and its `make smoke` asks the agent whether it accepts the pair.
 
 Authentik holds qui's side as well, for the `qui` profile. Its OpenID client,
 `qui`, admits `gateway-admins` alone, as every admin route's application does,
@@ -74,43 +78,74 @@ qBittorrent's route, `qbit.${DOMAIN}` on `chain-admin`, answers with qui
 while qui answers its health check, and with qBittorrent's own page
 otherwise.
 
-Authentik holds Aurral's side too, for the `aurral` profile. Its OpenID client,
-`aurral`, admits `jellyfin-users`, `jellyfin-admins` and `gateway-admins`, and
-its secret, `AURRAL_OIDC_CLIENT_SECRET`, comes from the same seed. Aurral's
-route, `music.${DOMAIN}` on `chain-internal`, has no forward auth, as Jellyfin's
-has none, and refuses Aurral's onboarding to everyone.
+Authentik holds Aurral's side too, for the `aurral` profile. Its OpenID
+client, `aurral`, admits `jellyfin-users`, `jellyfin-admins` and
+`gateway-admins`, and its secret, `AURRAL_OIDC_CLIENT_SECRET`, comes from
+the same seed. Aurral's route, `music.${DOMAIN}` on `chain-internal`, has no
+forward auth, as Jellyfin's has none, and refuses Aurral's onboarding to
+everyone.
 
-**The seed is the one value copied for the four.** The gateway's setup made
-`MEDIA_SSO_SEED` and derived each client's secret from it. Copy it once into
-this `.env` as `SSO_SEED`: the `env` step derives `JELLYFIN_SSO_CLIENT_SECRET`,
-`HOMARR_SSO_CLIENT_SECRET`, `QUI_SSO_CLIENT_SECRET` and
-`AURRAL_SSO_CLIENT_SECRET` from it, the same values the gateway holds, and asks
-for the seed on a terminal while `.env` lacks it (`../tools/sso-secret.py`). A
+Authentik holds Audiobookshelf's side as well, for the `audiobooks` profile.
+Its OpenID client, `audiobookshelf`, admits `jellyfin-users`,
+`jellyfin-admins` and `gateway-admins`, and its secret,
+`AUDIOBOOKSHELF_OIDC_CLIENT_SECRET`, comes from the same seed.
+Audiobookshelf's route, `audiobooks.${DOMAIN}` on `chain-internal`, has no
+forward auth, as Jellyfin's has none, and refuses Audiobookshelf's `/init`
+to everyone.
+
+**The seed is the one value the five share.** The gateway's setup made
+`MEDIA_SSO_SEED` and derived each client's secret from it. `make env-import`
+(section 3) brings it here as `SSO_SEED`, with `JELLYFIN_SSO_CLIENT_SECRET`,
+`HOMARR_SSO_CLIENT_SECRET`, `QUI_SSO_CLIENT_SECRET`,
+`AURRAL_SSO_CLIENT_SECRET` and `AUDIOBOOKSHELF_SSO_CLIENT_SECRET` as the
+gateway holds them. Without it, the `env`
+step derives each from the seed, the same values, and asks for the seed on a
+terminal while `.env` lacks it (`../tools/sso-secret.py`). A
 secret already set is kept, so an install from before the seed keeps the ones
-copied by hand. With the seed empty, Jellyfin, qui and Aurral keep their own
-logins, and Homarr has none.
+copied by hand. With the seed empty, Jellyfin, qui, Aurral and
+Audiobookshelf keep their own logins, and Homarr has none.
 
 ## 3. Configure and install
 
 ```bash
 sudo mkdir -p /opt/selfhost && sudo chown "$USER": /opt/selfhost
-git clone --filter=blob:none --sparse https://github.com/Jadocee/Estate.git /opt/selfhost
+git clone --filter=blob:none --sparse https://github.com/Jadocee/purple-coral.git /opt/selfhost
 git -C /opt/selfhost sparse-checkout set media tools   # this VM's directory, and the scripts hosts share
+```
+
+Then, from the admin machine, which reaches both over SSH, bring the Pi's
+values into this VM's `.env`:
+
+```bash
+ssh <you>@<the Pi> 'cd /opt/selfhost/gateway && make vm-env VM=media' |
+  ssh <you>@<this VM> 'cd /opt/selfhost/media && make env-import'
+```
+
+`make env-import` makes `.env` from `.env.example` at mode 600, fills each
+value this VM shares with the Pi and names each key it set, never a value
+(`../tools/vm-env.py`). Run it again whenever one changes on the Pi, then
+`make reload` here. A value empty on the Pi, such as `VM_MEDIA_HOST`
+until it is set there, stays as `.env.example` gives it. Before the Pi is
+installed, `cp .env.example .env && chmod 600 .env` stands in for it, and
+those values are filled by hand.
+
+```bash
 cd /opt/selfhost/media
-cp .env.example .env && chmod 600 .env
 $EDITOR .env
 ```
 
-Fill in the addresses, the paths, `COMPOSE_PROFILES` and the VPN section.
-Put your public key in `ADMIN_SSH_KEYS` as your `.pub` file holds it, ML-
+Fill in the paths and the VPN section, and anything the Pi left as the
+example gives it. Where `ADMIN_SSH_KEYS` is still empty, put your public key
+in it as your `.pub` file holds it, ML-
 DSA-44 with Ed25519, Ed25519, ECDSA or RSA of 3072 bits or more. The `host`
 step adds it to your `authorized_keys`, then holds SSH to the estate's
 policy, which admits keys alone (the gateway's docs/03-security.md, SSH on
 every host). Without a key there, password logins stay on and `make smoke`
-fails. Leave the secrets empty: the `env` step generates each one. For the
-VPN, take the WireGuard private key and address from your provider's
-configuration generator. For Mullvad, that is the account page's WireGuard
-configuration, for one device.
+fails. Leave the secrets empty: the `env` step generates each one. With
+Mullvad, leave `WIREGUARD_PRIVATE_KEY` and `WIREGUARD_ADDRESSES` empty too:
+the `vpn` step asks for the account number and registers this VM as one of
+the account's devices. With another provider, take both from its WireGuard
+configuration generator.
 
 ```bash
 make setup
@@ -121,24 +156,25 @@ make setup
 | `packages` | root | every package the VM runs outside its containers, Podman's among them, at or above its floor in `../tools/host-packages.txt`. It refuses a release other than Debian 13 (trixie) and a VM that still has Docker's engine, and runs again at each `make reload` |
 | `preflight` | you | the tools, and that `LAN_IF` really holds `VM_MEDIA_HOST`, then `/dev/net/tun` |
 | `env` | you | generates every empty secret, or adopts the one an app already holds: an \*arr's, qBittorrent's or SABnzbd's from its configuration. It derives each sign-in secret that is empty from `SSO_SEED` (section 2), asking for the seed on a terminal while `.env` holds none. It never replaces one bound to existing state |
-| `validate` | you | `scripts/validate.sh`, the same gate as `make validate` |
+| `vpn` | you | with `VPN_SERVICE_PROVIDER=mullvad` and no `WIREGUARD_PRIVATE_KEY`, a key made here by openssl, its public half registered through Mullvad's API as one of the account's devices, and the key with the device's IPv4 address written to `.env`. It asks for the account number on a terminal, or reads `MULLVAD_ACCOUNT` from the environment, and keeps it nowhere. A key already in `.env` is left alone. Then it fails a `SERVER_COUNTRIES` or `SERVER_CITIES` where Mullvad has no WireGuard relay, or none of its own while `OWNED_ONLY` is on, and a `WIREGUARD_ENDPOINT_PORT` its relays do not answer on, and notes when Mullvad's lists do not load. While AdGuard answers Mullvad's API with `0.0.0.0`, it says that the gateway's `VM_MEDIA_HOST` is not set to this VM (section 2) |
+| `validate` | you | `scripts/validate.sh --install`, the same gate as `make validate`, printing only what fails |
 | `storage` | root | the library disk, `MEDIA_DISK`, by default the one `proxmox-vm.sh --data-disk` attached: a blank disk partitioned and formatted, one already holding a filesystem labelled `media` taken as it is, and anything else refused untouched. Both are mounted by label from `/etc/fstab`, media at `DATA_ROOT` and backup at `BACKUP_DEST`'s parent. With no such disk it says so, and both stay on the VM's own disk (docs/01-proxmox.md, section 2) |
 | `gpu` | root | the card passed through, `GPU`, found and written to `.env` when empty: for NVIDIA's, Debian's 550 driver built by DKMS, nouveau kept off it, NVIDIA's container toolkit at `../tools/host-packages.txt`'s pin and its `nvidia-cdi-refresh`, which writes the card's spec for Podman at each boot. For Intel's or AMD's, the firmware and the render node. Then the card's file in `COMPOSE_FILE`, or none with no card (docs/01-proxmox.md, section 3) |
-| `host` | root | the account, the trees, Podman's settings and API socket, the five networks and the secret files containers read: gluetun's key, qui's session secret with `qui` on and the Dozzle agent's pair with `logs` on. Then the OS baseline, `../tools/host-baseline.sh`: unattended-upgrades for Debian's security suite and point updates, rebooting at `HOST_REBOOT_TIME` when they need it, sudo-rs as sudo once it reads the policy cleanly (`../tools/sudo-rs.sh`) and SSH, installed if missing and held to the estate's keys-only policy once an account that can sudo holds a key, which it asks for on a terminal |
+| `host` | root | the account, the trees, Podman's settings and API socket, the five networks and the secret files containers read: gluetun's key and its server list's folder, qui's session secret with `qui` on and the Dozzle agent's pair with `logs` on. Then the OS baseline, `../tools/host-baseline.sh`: unattended-upgrades for Debian's security suite and point updates, rebooting at `HOST_REBOOT_TIME` when they need it, sudo-rs as sudo once it reads the policy cleanly (`../tools/sudo-rs.sh`), su for the group `sudo` alone, the kernel's settings in `../tools/kernel-hardening.conf` and SSH, installed if missing and held to the estate's keys-only policy once an account that can sudo holds a key, which it asks for on a terminal |
 | `firewall` | root | applies `table inet media`, then waits for you to type `keep` |
 | `seed` | root | qBittorrent's account, key, binding and static forwarded port. Jellyfin's known proxy. With `usenet` on, SABnzbd's port and keys |
-| `stack` | root | pulls the pinned images, and pulls or builds those made here. Before autobrr, Homarr or qui first serves anyone, it makes their accounts and Homarr's key, and it completes Aurral's onboarding before Aurral serves (steps 7, 10, 11 and 13 below). Then it brings the units up, Janitorr's only once every key it reads is in `.env` (step 12 below), waits for every container and makes `AUTOBRR_API_KEY` as autobrr's account (step 11 below) |
+| `stack` | root | pulls the pinned images, and pulls or builds those made here. Before autobrr, Homarr or qui first serves anyone, it makes their accounts and Homarr's key, and it completes Aurral's onboarding before Aurral serves and makes Audiobookshelf's account before Audiobookshelf serves (steps 7, 10, 11, 13 and 14 below). Then it brings the units up, Janitorr's only once every key it reads is in `.env` (step 12 below), waits for every container and makes `AUTOBRR_API_KEY` as autobrr's account (step 11 below) |
 | `jellyfin` | root | Jellyfin's first run (step 4 below): on a Jellyfin whose wizard is not complete, the administrator, the metadata's country and language and the libraries Movies, Shows and Music. Then `JELLYFIN_API_KEY`, made as the administrator where `.env` holds none, Jellyfin refuses it or the step has just completed the wizard, and with `janitorr` on, Janitorr's own Jellyfin account (step 12 below) |
 | `firstrun` | root | Seerr's setup and Jellystat's and Dispatcharr's first accounts, which would otherwise go to whoever opened each app first, and Tdarr's libraries (steps 6, 9 and 11 below). Then `SEERR_API_KEY`, `BAZARR_API_KEY` and `JELLYSTAT_API_KEY`, each adopted or made where `.env` holds none or the app refuses it, and Janitorr, started once every key it reads is in `.env` (step 12 below) |
-| `downloads` | you | the download side from `config/static/downloads/downloads.yaml` (step 1 below): the login of Prowlarr and each \*arr that has none, qBittorrent's categories, each \*arr's root folder, client and release profiles, then Prowlarr's applications, FlareSolverr proxy and indexers, each tested as it is saved. Each \*arr's Jellyfin connection follows once `JELLYFIN_API_KEY` exists (step 3 below). With their profiles on, it wires Profilarr, Seerr once its setup is done (step 6 below), Bazarr (step 8 below), qui (step 10 below), SABnzbd and slskd as well |
-| `seeding` | you | sets qBittorrent's share limit through its API from `QBITTORRENT_SEED_RATIO`, by default 0, so each torrent stops as it completes. It then fails a force-started torrent that is seeding. With the limit at 0, it also fails a torrent not marked private that seeds on by share limits of its own or its category's, a public indexer in Prowlarr with a Seed Ratio and a private one without. With `autobrr` on, once `AUTOBRR_API_KEY` exists (step 11 below), it fails an autobrr action that would stop a private tracker's torrent short of that indexer's Seed Ratio or Seed Time, or of a longer Pack Seed Time |
+| `downloads` | you | the download side from `config/static/downloads/downloads.yaml` (step 1 below): the login of Prowlarr and each \*arr that has none, qBittorrent's categories and working hours, each \*arr's root folder, client and release profiles, then Prowlarr's applications, FlareSolverr proxy and indexers, each tested as it is saved. Each \*arr's Jellyfin connection follows once `JELLYFIN_API_KEY` exists (step 3 below). With their profiles on, it wires Profilarr, Seerr once its setup is done (step 6 below), Bazarr (step 8 below), qui (step 10 below), SABnzbd and slskd as well |
+| `seeding` | you | sets qBittorrent's share limit through its API from `QBITTORRENT_SEED_RATIO`, by default 0, so each torrent stops as it completes, and while `seeding` is false, a queue that holds no completed torrent. It then fails what would break that, in qBittorrent's torrents, Prowlarr's indexers and, with `autobrr` on once `AUTOBRR_API_KEY` exists (step 11 below), autobrr's actions (docs/03-services.md, seeding) |
 | `aurral` | root | with the `aurral` profile on, Aurral's sources through its API by `AURRAL_API_KEY`: qBittorrent and SABnzbd in the category `aurral`, Prowlarr, slskd and its Lidarr plugin, as their profiles allow, each tested through Aurral. Then yt-dlp's source, aurral.org's accounts and the local network bypass off (step 13 below) |
+| `audiobooks` | root | with the `audiobooks` profile on, the library Books on Bookshelf's `/data/media/books`, scanned once as it is made, Audiobookshelf's sign-in through Authentik once `AUDIOBOOKSHELF_SSO_CLIENT_SECRET` is in `.env` and each book's cover and details kept in Audiobookshelf's own folder rather than beside the book (step 14 below) |
 | `sso` | root | Jellyfin's sign-in through Authentik (step 5 below). It says it is skipping until `.env` holds the provider's client. Configured, it waits up to fifteen minutes (`SSO_WAIT`, in seconds) for the gateway's Authentik to answer, saying what stands in the way |
 | `plugins` | root | Intro Skipper, Jellyfin's other pinned plugin: installed from its release only if it matches its pinned SHA-256, with Jellyfin restarted once, then read back from Jellyfin's API once `JELLYFIN_API_KEY` exists. `JELLYFIN_INTRO_SKIPPER=false` removes it. It fails anything in Jellyfin's plugins directory that is neither a pinned plugin nor Jellyfin's own, and removes none of it. It runs after `sso`, which installs the SSO plugin and replaces its previous version once its pin moves |
 | `dashboard` | root | Homarr's groups, boards, permissions and integrations from `config/static/homarr/dashboard.yaml` (step 7 below). It says it is skipping with the `homarr` profile off. It waits up to `SSO_WAIT`, as `sso` does, for Authentik to answer Homarr |
 | `transcode` | root | with `compose.gpu-nvidia.yaml`, proves every codec `JELLYFIN_HW_DECODE` and `JELLYFIN_HW_ENCODE` name on the card, inside Jellyfin's container, then sets Jellyfin to transcode on it once `JELLYFIN_API_KEY` exists (step 4 below). Without the NVIDIA file it says so and does nothing |
 | `schedule` | root | the heal, backup, drill, smoke and health timers, once configured the off-box push and its check, and with Jellyfin's sign-in through Authentik on, `media-sso.timer` (step 5 below) |
-| `smoke` | root | proves the result |
 
 At the `firewall` step, open a second SSH session before typing `keep`: if the
 new session cannot connect, let the 120 seconds run out and the previous table
@@ -168,9 +204,10 @@ Authentik session first and then for the app's own login.
    Sign in at each \*arr's and Prowlarr's route as `ARR_USER`.
    `https://qbit.${DOMAIN}` answers with qui while qui runs (step 10 below),
    and otherwise with qBittorrent's own page, where you sign in as
-   `QBITTORRENT_USER`. Leave qBittorrent's Seeding Limits alone: the `seeding`
-   step sets them from `QBITTORRENT_SEED_RATIO`, and the next `make reload`
-   would put them back.
+   `QBITTORRENT_USER`. Leave qBittorrent's Seeding Limits, Torrent Queueing,
+   alternative rate limits and their schedule alone: the `seeding` and
+   `downloads` steps set them, and the next `make reload` would put them
+   back (docs/03-services.md, seeding and working hours).
 2. **Where downloads come from** is the household's choice, and what may
    lawfully be fetched stays the household's to judge. The file ships five
    public indexers chosen by reputation, so the chain can be tried from the
@@ -348,17 +385,37 @@ Authentik session first and then for the app's own login.
     `AURRAL_API_KEY`, `AURRAL_ADMIN_PASSWORD` and, for slskd,
     `AURRAL_SLSKD_API_KEY`, with `AURRAL_ADMIN_USER` `admin` and
     `AURRAL_SSO_CLIENT_ID` `aurral` where empty. The `stack` step completes
-    Aurral's onboarding on a one-off that publishes nothing, before Aurral first
-    serves anyone, as `AURRAL_ADMIN_USER`, since it would make an administrator
-    of whoever completed it first. The `jellyfin` step adds Aurral's library,
-    `/data/media/aurral`, to Jellyfin's Music library, and the `aurral` step
-    gives Aurral its sources (docs/03-services.md). With `SSO_SEED` in `.env`,
-    the `env` step derives `AURRAL_SSO_CLIENT_SECRET`, and the household signs
-    in through Authentik: `gateway-admins` as Aurral's administrators, the media
-    groups as listeners. Without it, sign in as `AURRAL_ADMIN_USER` with
-    `AURRAL_ADMIN_PASSWORD`, which also works while Authentik is down. A
-    password changed in Aurral stays. On the Pi, `aurral` in the gateway's
-    `MEDIA_PROFILES` has Uptime Kuma watch it.
+    Aurral's onboarding on a one-off that publishes nothing, before Aurral
+    first serves anyone, as `AURRAL_ADMIN_USER`, since it would make an
+    administrator of whoever completed it first. The `jellyfin` step adds
+    Aurral's library, `/data/media/aurral`, to Jellyfin's Music library, and
+    the `aurral` step gives Aurral its sources (docs/03-services.md). With
+    `SSO_SEED` in `.env`, the `env` step derives `AURRAL_SSO_CLIENT_SECRET`,
+    and the household signs in through Authentik: `gateway-admins` as
+    Aurral's administrators, the media groups as listeners. Without it, sign
+    in as `AURRAL_ADMIN_USER` with `AURRAL_ADMIN_PASSWORD`, which also works
+    while Authentik is down. A password changed in Aurral stays. On the Pi,
+    `aurral` in the gateway's `MEDIA_PROFILES` has Uptime Kuma watch it.
+14. **Audiobookshelf** (`audiobooks`), the household's audiobook and ebook
+    app at `https://audiobooks.${DOMAIN}`, needs nothing by hand. The
+    profile is on in `.env.example`'s `COMPOSE_PROFILES`: on an older
+    `.env`, add `audiobooks` and run `make reload`. The `env` step makes
+    `AUDIOBOOKSHELF_ADMIN_PASSWORD`, with `AUDIOBOOKSHELF_ADMIN_USER`
+    `admin` and `AUDIOBOOKSHELF_SSO_CLIENT_ID` `audiobookshelf` where empty.
+    The `stack` step makes Audiobookshelf's root account,
+    `AUDIOBOOKSHELF_ADMIN_USER`, on a one-off that publishes nothing,
+    before Audiobookshelf first serves anyone, since it would make one for
+    whoever asked first. The `audiobooks` step gives it the library Books,
+    Bookshelf's `/data/media/books` read-only (docs/03-services.md). With
+    `SSO_SEED` in `.env`, the `env` step derives
+    `AUDIOBOOKSHELF_SSO_CLIENT_SECRET`, and the household signs in through
+    Authentik, in the browser and in Audiobookshelf's phone apps:
+    `gateway-admins` as its administrators, the media groups as listeners.
+    Without it, sign in as `AUDIOBOOKSHELF_ADMIN_USER` with
+    `AUDIOBOOKSHELF_ADMIN_PASSWORD`, which also works while Authentik is
+    down. The `audiobooks` step signs in with that password, so one changed
+    in Audiobookshelf goes in `.env` as well. On the Pi, `audiobooks` in the
+    gateway's `MEDIA_PROFILES` has Uptime Kuma watch it.
 
 Then run `make smoke`. From a LAN machine that is not the Pi, make the one
 check the VM cannot make of itself (docs/04-security.md):
@@ -369,8 +426,8 @@ nc -vz -w3 192.168.0.22 8989     # must time out: only the Pi reaches the stack
 
 ## 5. Changing things later
 
-Edit `.env`, then run `make reload`. It runs every step but `preflight` and
-`smoke`, in the install's order. It applies the firewall only when what it
+Edit `.env`, then run `make reload`. It runs every step but `preflight`, in
+the install's order. It applies the firewall only when what it
 would load differs from what is loaded or from what the next boot would load,
 and restarts each unit the change touched. A change to Podman's settings,
 which a new `DNS_SERVERS` makes, restarts every unit: a container keeps the

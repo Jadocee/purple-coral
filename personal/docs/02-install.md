@@ -8,7 +8,7 @@ rest of `.env` has working defaults, or is generated.
 | Decide or supply | Why | Where it goes |
 |---|---|---|
 | The VM's address, `192.168.0.23` in the examples, outside the router's DHCP pool and reserved there to the VM's MAC | the gateway forwards to it. Proxmox's firewall passes no DHCP, so the address is set in the VM itself, and `make smoke` fails a lease | `VM_PERSONAL_HOST`, here and in the gateway's `.env`. The router (the gateway's docs/05-router.md, section 1). The VM's `/etc/network/interfaces` (docs/01-proxmox.md, section 1) |
-| The gateway's `PERSONAL_SSO_SEED` | each app that signs in through Authentik refuses to start without its client's secret, which each side derives from this seed, so it is the one value copied, once | `SSO_SEED` here, or typed when the `env` step asks for it (sections 2 and 3) |
+| The gateway's `PERSONAL_SSO_SEED` | each app that signs in through Authentik refuses to start without its client's secret, which each side derives from this seed | `SSO_SEED` here, brought by `make env-import` with the other values shared with the gateway, or typed when the `env` step asks for it (sections 2 and 3) |
 | The household's currency, an ISO 4217 code such as `AUD` | Wallos's account is made in it, and each Ghostfolio account takes it as its base currency | `CURRENCY` |
 | Whether openGym runs, and who administers it | it is on as shipped. Each partner signs in through Authentik, and an administrator sees every profile's counts and makes invite codes | `COMPOSE_PROFILES` and the gateway's `PERSONAL_PROFILES`, then `OPENGYM_ADMIN_UIDS` (section 4, step 5) |
 | Whether to move the pins `make check-tags` reports as behind | a pin moved before any data exists costs nothing. Actual's moves later only in lockstep with the household job | the stack files (section 3) |
@@ -23,8 +23,8 @@ rest of `.env` has working defaults, or is generated.
 | One settlement reference you both type on every transfer between you, such as `IOU SETTLE` | rule T knows a settlement by it. Each bank prints names its own way | both `HOUSEHOLD_<X>_SETTLE_MATCH` |
 | The day the ledger starts | its first run splits every whole purchase from that day on that is in a `Shared` category or tagged `#theirs`. Nothing earlier is touched | `HOUSEHOLD_SINCE` |
 | An age key pair made on your own machine, its private half kept there and in your password manager | required: `.env` goes into every archive encrypted to it, and the copy off the VM whole | `BACKUP_AGE_RECIPIENT` (docs/01-proxmox.md, section 3) |
-| An rclone remote whose key can write and list but not delete, or the decision to keep every archive on the VM's one disk | the copy off the VM is the only one that outlives the disk. `make validate` notes while there is none | `BACKUP_OFFBOX_REMOTE`, named in root's `rclone.conf` (docs/01-proxmox.md, section 3) |
-| An ntfy topic both of you subscribe to | a failed backup, push, drill, smoke test or mirror is reported there. With one subscriber, only they hear that the ledger stopped | `ALERT_URL` |
+| An rclone remote whose key can write and list but not delete, or the decision to keep every archive on the host | the copy off the VM is the only one that outlives the host. `make validate` notes while there is none | `BACKUP_OFFBOX_REMOTE`, named in root's `rclone.conf` (docs/01-proxmox.md, section 3) |
+| The Pi's own ntfy, its topics both of you subscribe to | a failed backup, push, drill, smoke test or mirror is reported to its `alerts` topic, and rent's notices to its `household` topic. With one subscriber, only they hear that the ledger stopped | `ALERT_URL` and `HOUSEHOLD_ALERT_URL`, which the gateway's `make ntfy` sets there and `make env-import` brings here (section 3) |
 
 The household job's own Authentik account is made when the ledger is set
 up, and docs/06-household.md, section 3, describes it.
@@ -72,17 +72,18 @@ gateway makes. On the Pi:
   (`gym,circle,nutrition` as both ship), and `PERSONAL_SSO_SEED`, the seed
   of every client's secret here. Its `make reload` makes the seed where its
   `.env` holds none, derives each empty `<APP>_OIDC_CLIENT_SECRET` from it
-  and gives each to its client, and keeps a secret already set. Read the
-  seed for section 3 in the gateway's checkout:
-  `sed -n 's/^PERSONAL_SSO_SEED=//p' .env`. The router reserves
-  `VM_PERSONAL_HOST` outside its DHCP pool (the gateway's docs/05-router.md,
-  section 1).
+  and gives each to its client, and keeps a secret already set. Its
+  `make vm-env VM=personal` carries the seed here (section 3). The router
+  reserves `VM_PERSONAL_HOST` outside its DHCP pool (the gateway's
+  docs/05-router.md, section 1).
 - **Its routes** to this VM are in
   `config/templates/traefik/dynamic/personal.yaml.tmpl`, each on
   `chain-personal`: `budget`, `wealth`, `subs`, `links`, `gym`, `inbox`,
   `circle` and `nutrition` under `${DOMAIN}`, with openNutrition's two
   routes that openGym's web app calls from the browser on `chain-internal`,
-  the LAN and the tunnel alone (section 9). AdGuard's `*.${DOMAIN}` rewrite
+  the LAN and the tunnel alone (section 9). The bills' calendar's route,
+  `bills`, is in `personal-polled.yaml.tmpl` beside it, also on
+  `chain-internal`, for its one secret path alone. AdGuard's `*.${DOMAIN}` rewrite
   already sends every name to the Pi. A route whose service is not running
   answers 502. `DOMAIN` is the gateway's private zone: none of these names
   resolve off the LAN or the tunnel, and none is published. From outside the
@@ -111,8 +112,8 @@ gateway makes. On the Pi:
   is known to be theirs, set `email_verified: true` in that account's
   attributes, there too. The clients' `Personal email` scope passes that
   attribute on, where Authentik's own sends `false` for everyone. linkding
-  finds an account by address, and Nametag refuses a sign-in without a
-  verified one, so each partner needs one.
+  finds an account by address, and Nametag and Inbox Zero refuse a sign-in
+  without a verified one, so each partner needs one.
 - **The household job's account**, `actual-bot`, is made in Actual by
   `make household`, never in Authentik, where the gateway keeps its name by
   an account no one can sign in as. docs/06-household.md, section 3,
@@ -128,10 +129,28 @@ health paths, the clients and the profiles.
 
 ```bash
 sudo mkdir -p /opt/selfhost && sudo chown "$USER": /opt/selfhost
-git clone --filter=blob:none --sparse https://github.com/Jadocee/Estate.git /opt/selfhost
+git clone --filter=blob:none --sparse https://github.com/Jadocee/purple-coral.git /opt/selfhost
 git -C /opt/selfhost sparse-checkout set personal tools   # this VM's directory, and the scripts hosts share
+```
+
+Then, from the admin machine, which reaches both over SSH, bring the Pi's
+values into this VM's `.env`:
+
+```bash
+ssh <you>@<the Pi> 'cd /opt/selfhost/gateway && make vm-env VM=personal' |
+  ssh <you>@<this VM> 'cd /opt/selfhost/personal && make env-import'
+```
+
+`make env-import` makes `.env` from `.env.example` at mode 600, fills each
+value this VM shares with the Pi and names each key it set, never a value
+(`../tools/vm-env.py`). Run it again whenever one changes on the Pi, then
+`make reload` here. A value empty on the Pi, such as `VM_PERSONAL_HOST`
+until it is set there, stays as `.env.example` gives it. Before the Pi is
+installed, `cp .env.example .env && chmod 600 .env` stands in for it, and
+those values are filled by hand.
+
+```bash
 cd /opt/selfhost/personal
-cp .env.example .env && chmod 600 .env
 make check-tags
 ```
 
@@ -147,14 +166,15 @@ days old, as the gateway's dashboard does (docs/05-operations.md).
 $EDITOR .env
 ```
 
-Fill in the addresses, `DOMAIN`, `CURRENCY`, the paths, `COMPOSE_PROFILES`,
-`BACKUP_AGE_RECIPIENT` (docs/01-proxmox.md, section 3) and `ADMIN_SSH_KEYS`,
-your public key as your `.pub` file holds it, ML-DSA-44 with Ed25519,
-Ed25519, ECDSA or RSA of 3072 bits or more, which the `host` step adds to
-your `authorized_keys` before it holds SSH to the estate's policy, keys
-alone among it (the gateway's docs/03-security.md, SSH on every host). Copy
-the gateway's `PERSONAL_SSO_SEED` into `SSO_SEED`, or leave it empty for the
-`env` step to ask for it on the terminal, without echo. The
+Fill in `CURRENCY`, the paths and anything the Pi left as the example gives
+it: `BACKUP_AGE_RECIPIENT` (docs/01-proxmox.md, section 3) and
+`ADMIN_SSH_KEYS` among them, your public key as your `.pub` file holds it,
+ML-DSA-44 with Ed25519, Ed25519, ECDSA or RSA of 3072 bits or more, which
+the `host` step adds to your `authorized_keys` before it holds SSH to the
+estate's policy, keys alone among it (the gateway's docs/03-security.md, SSH
+on every host). `SSO_SEED` is the gateway's `PERSONAL_SSO_SEED`, which
+`make env-import` brought. Without it, the `env` step asks for it on the
+terminal, without echo. The
 `<APP>_SSO_CLIENT_ID` values ship filled and must stay as they are. Leave
 the other secrets empty: the `env` step generates each one, and derives each
 client's secret from `SSO_SEED`. Leave the `HOUSEHOLD_*` values empty for
@@ -169,14 +189,14 @@ make setup
 | `packages` | root | Podman and its parts, those a rootless account needs among them, and Debian's other packages the VM needs, at or above their floors in `../tools/host-packages.txt`. It refuses a package past its pin, and a VM that still has Docker's engine. Again at each `make reload` |
 | `preflight` | you | the tools, `age` among them, `rclone` with `BACKUP_OFFBOX_REMOTE` set and rootless Podman's `newuidmap`, and that `LAN_IF` really holds `VM_PERSONAL_HOST` |
 | `env` | you | generates every empty secret, never one bound to a database that already holds data, which it asks root to look for. Derives each client's empty secret from `SSO_SEED`, which it asks for on a terminal while it is empty too |
-| `validate` | you | `scripts/validate.sh`, the same gate as `make validate` |
-| `host` | root | the account `personal` at `PUID`, with its subordinate IDs, lingering session and Podman settings, the trees with their owners, bridge filtering and the eight networks in its Podman. Then the OS baseline, `../tools/host-baseline.sh`: unattended-upgrades for Debian's security suite and point updates, rebooting at `HOST_REBOOT_TIME` when they need it, sudo-rs as sudo once it reads the policy cleanly (`../tools/sudo-rs.sh`) and SSH, installed if missing and held to the estate's keys-only policy once an account that can sudo holds a key, which it asks for on a terminal |
+| `validate` | you | `scripts/validate.sh --install`, the same gate as `make validate`, printing only what fails |
+| `storage` | root | `../tools/data-disk.sh`: gives a blank data disk from the host's HDD two ext4 partitions, `backup` and `podman`, or takes a disk already labelled so, and mounts them by label at `BACKUP_DEST`'s parent and the `personal` account's home, `/var/lib/selfhost-personal/podman`, moving what each held. It refuses a disk whose `backup` holds another VM's archives, and grows `podman`, the last partition, into a disk grown on the host, while mounted. The account's services then wait for the home's mount, so a disk missing at boot keeps the stack down rather than starting it afresh on the OS disk. A VM without the disk is told so and keeps both on its OS disk (docs/01-proxmox.md, section 2). Again at each `make reload` |
+| `host` | root | the account `personal` at `PUID`, with its subordinate IDs, lingering session and Podman settings, the trees with their owners, bridge filtering and the eight networks in its Podman. Then the OS baseline, `../tools/host-baseline.sh`: unattended-upgrades for Debian's security suite and point updates, rebooting at `HOST_REBOOT_TIME` when they need it, sudo-rs as sudo once it reads the policy cleanly (`../tools/sudo-rs.sh`), su for the group `sudo` alone, the kernel's settings in `../tools/kernel-hardening.conf` and SSH, installed if missing and held to the estate's keys-only policy once an account that can sudo holds a key, which it asks for on a terminal |
 | `firewall` | root | applies `table inet personal`, then waits for you to type `keep` |
 | `stack` | root | pulls the pinned images and pulls or builds those made here into the account's, the household job's among them, renders its units and stops and removes those of a profile switched off, and starts everything `COMPOSE_PROFILES` enables, waiting for every container to be healthy. Then it makes Wallos's one account (`scripts/wallos.sh`), sets Ghostfolio's sign-up and currency (`scripts/wealth.sh`) and, with `nutrition` on, loads openNutrition's bundled food data once (`scripts/nutrition.sh --seed`) |
 | `household` | you | with `HOUSEHOLD_MIRROR=true`, checks that both budgets hold the ledger's model (docs/06-household.md). Otherwise says there is nothing to prepare |
 | `schedule` | root | the backup, drill and smoke timers, and Ghostfolio's every five minutes. The copy off the VM's with `BACKUP_OFFBOX_REMOTE` set, the household mirror's with `HOUSEHOLD_MIRROR=true`, and Nametag's daily calls with `circle` on |
-| `backup` | root | takes an archive now, which the smoke test requires and the first drill reads, rather than leaving the first to the night |
-| `smoke` | root | proves the result |
+| `backup` | root | takes an archive now, which `make smoke` requires and the first drill reads, rather than leaving the first to the night |
 
 At the `firewall` step, open a second SSH session before typing `keep`: if
 the new session cannot connect, let the 120 seconds run out and the previous
@@ -187,10 +207,11 @@ document at its first start: the gateway must be up and `auth.${DOMAIN}`
 must answer by then, or Actual starts without a sign-in method (step 1
 below).
 
-The first `make setup` ends with the smoke test's Proxmox block failing
-until Proxmox's firewall around the VM is written (docs/01-proxmox.md,
-section 6), which `make proxmox-firewall` can print from now on. With
-`BACKUP_OFFBOX_REMOTE` set, it fails until an archive has gone off the VM,
+Setup does not run the smoke test. After a first install, its Proxmox
+block fails until Proxmox's firewall around the VM is written
+(docs/01-proxmox.md, section 6), which `make proxmox-firewall` can print
+from now on. With `BACKUP_OFFBOX_REMOTE` set, it fails until an archive
+has gone off the VM,
 as the first night's push or `make backup-push` sends one
 (docs/05-operations.md, Backups). Work through section 4, then
 `sudo make smoke`.
@@ -331,9 +352,9 @@ once it is set, and all of them once the mirror is on.
 ## 6. Changing things later
 
 Edit `.env`, then `make reload`: it re-runs the install order without
-preflight, the backup and the smoke test, applies the firewall only when
-what it would load differs from what is loaded or from what the next boot
-would load, builds the household job's image, and restarts each unit the
+preflight and the backup, applies the firewall only when what it would load
+differs from what is loaded or from what the next boot would load, builds
+the household job's and Up's fetch's images and restarts each unit the
 change touched. A change to the account's Podman settings, which a new
 `DNS_SERVERS` makes, restarts every unit: a container keeps the DNS servers
 it started with. After a `git pull` that raises a floor in
@@ -354,16 +375,17 @@ here and nothing else.
 
 Inbox Zero sorts each partner's Gmail, archives and labels by rules you
 write in plain words, drafts replies and answers questions about the mail,
-with a model of your choice. It is optional, under the profile `inbox`,
-and an install of its own: until `make inbox` turns it on, nothing of it is
-generated, built or started, and `.env` needs none of its values. It needs
-a Google Cloud project of your own: its OAuth client signs each of you in
-and grants the mailbox at the same consent, and its Pub/Sub tells Inbox
-Zero of new mail. Nothing reaches this VM from the internet for it:
-the relay pulls Gmail's notifications from a subscription and makes the
-calls upstream's hosted service makes on a timer (docs/decisions.md). Gmail
-alone is wired. Outlook's notifications must reach a public address, which
-nothing here offers.
+with a model of your choice. It is optional, under the profile `inbox`, and
+an install of its own: until `make inbox` turns it on, nothing of it is
+generated, built or started, and `.env` needs none of its values. Each of
+you signs in through Authentik, by the gateway's client `inbox_zero`, which
+the container writes into Inbox Zero's database each time it starts. It
+needs a Google Cloud project of your own: its OAuth client grants each
+mailbox, and its Pub/Sub tells Inbox Zero of new mail. Nothing reaches this
+VM from the internet for it: the relay pulls Gmail's notifications from a
+subscription and makes the calls upstream's hosted service makes on a timer
+(docs/decisions.md). Gmail alone is wired. Outlook's notifications must
+reach a public address, which nothing here offers.
 
 1. **A Google Cloud project.** At console.cloud.google.com, signed in as
    whichever of you will own it, make a project. Its ID, lower case with
@@ -421,28 +443,37 @@ nothing here offers.
 
    or `make inbox` alone, without the file from step 4. It asks for each
    value `.env` lacks (a secret without echo), and asks again for one that
-   will not do. The values are your two Google addresses, the only ones that
-   may make an account, and the OAuth client's ID and secret. The three
-   Pub/Sub values follow unless the file gave them. Then comes the model:
-   its provider (`anthropic` unless you name `openai`, `google`,
-   `openrouter` or `groq`), its API key and a model's name, or Enter for
-   Inbox Zero's default for that provider. The model's provider reads the
-   mail Inbox Zero hands it. Each value is written to `.env` as it is given.
-   Then the profile `inbox` is added to `COMPOSE_PROFILES` and `make reload`
-   runs. That generates the secrets, builds the image for your domain in
-   about a minute and starts the five containers, the app once its
-   migrations have applied. Then, as it says, add `inbox` to
-   `PERSONAL_PROFILES` in the gateway's `.env` and `make reload` on the Pi,
-   so Uptime Kuma watches it.
+   will not do. The values are the addresses that may make an account, each
+   partner's as their Authentik account holds it, and the OAuth client's ID
+   and secret. The three Pub/Sub values follow unless the file gave them.
+   Then comes the model's provider. `ollama`, the default, is the media VM's
+   model on its card, which asks for no key and no name and keeps the mail
+   in the house. It needs the media VM's `ollama` profile, there and in the
+   gateway's `MEDIA_PROFILES` (the media VM's docs/03-services.md).
+   `anthropic`, `openai`, `google`, `openrouter` or `groq` is a provider on
+   the internet, which then reads the mail Inbox Zero hands it: for one, it
+   asks for its API key and a model's name, or Enter for Inbox Zero's
+   default for that provider. Each value is written to `.env` as it is
+   given. Then the profile `inbox` is added to `COMPOSE_PROFILES` and
+   `make reload` runs. That generates the secrets, derives the client's from
+   `SSO_SEED`, builds the image for your domain in about a minute and starts
+   the five containers, the app once its migrations have applied and its
+   client is written. Then, as it says, add `inbox` to `PERSONAL_PROFILES`
+   in the gateway's `.env` and `make reload` on the Pi, so Uptime Kuma
+   watches it.
 
-6. **Sign in**, each of you, at `https://inbox.<DOMAIN>`: Authentik first,
-   as `personal`, then **Continue with Google**, with the address listed
-   for you, granting what it asks for. Inbox Zero makes the account and
-   links that mailbox, and asks the relay's topic to watch it. Its
-   **Settings** let each of you change what it does, the sensitive-data
-   setting included (docs/04-security.md). The model is `.env`'s for both.
-   `sudo make smoke` then checks each mailbox's watch and the relay's last
-   pull from Google.
+6. **Sign in and connect Gmail**, each of you, from **Inbox Zero** in
+   Authentik's library or at `https://inbox.<DOMAIN>`. Authentik signs you
+   in, as `personal`, and Inbox Zero makes your account at the first visit
+   from the address Authentik vouches for (section 2, "Each partner's
+   address is vouched for"), asking nothing. **Connect your mailbox** comes
+   next: **Add Google**, choose the Gmail to sort, which need not be the
+   address Authentik holds, and grant what it asks for. Inbox Zero links
+   that mailbox and asks the relay's topic to watch it, and each later visit
+   goes straight to it. Its **Settings** let each of you change what it
+   does, the sensitive-data setting included (docs/04-security.md). The
+   model is `.env`'s for both. `sudo make smoke` then checks each mailbox's
+   watch and the relay's last pull from Google.
 
 `scripts/inbox.sh --status` says whether it is on and what `.env` still
 lacks. `make inbox OFF=1` turns it off: the profile leaves
@@ -530,7 +561,7 @@ openNutrition is a diary of what you eat: meals by barcode, search or a
 saved recipe, daily targets for energy and each nutrient, supplements and
 body weight. It is optional, under the profile `nutrition`, which
 `.env.example` ships on, with its Postgres beside it on a network of its own
-that reaches nothing. It has no OpenID sign-in at 0.3.2, so the gateway's
+that reaches nothing. It has no OpenID sign-in at 0.3.3, so the gateway's
 forward auth stands in front of it, for `personal` alone, and behind that
 each of you signs in to an account of your own there. Its AI features are
 off, and the gateway refuses its AI settings and its phone apps' sign-in,

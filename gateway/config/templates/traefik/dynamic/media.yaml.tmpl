@@ -19,6 +19,7 @@ http:
       service: jellyfin
       middlewares:
         - chain-internal-sameorigin
+        - wake
       tls:
         certResolver: letsencrypt
         domains:
@@ -36,6 +37,7 @@ http:
       service: qbit-frontend
       middlewares:
         - chain-admin
+        - wake
       tls:
         certResolver: letsencrypt
         domains:
@@ -50,6 +52,7 @@ http:
       service: prowlarr
       middlewares:
         - chain-admin
+        - wake
       tls:
         certResolver: letsencrypt
         domains:
@@ -64,6 +67,7 @@ http:
       service: sonarr
       middlewares:
         - chain-admin
+        - wake
       tls:
         certResolver: letsencrypt
         domains:
@@ -78,6 +82,7 @@ http:
       service: radarr
       middlewares:
         - chain-admin
+        - wake
       tls:
         certResolver: letsencrypt
         domains:
@@ -95,6 +100,7 @@ http:
       service: seerr
       middlewares:
         - chain-internal
+        - wake
       tls:
         certResolver: letsencrypt
         domains:
@@ -114,6 +120,7 @@ http:
       service: homarr
       middlewares:
         - chain-household
+        - wake
       tls:
         certResolver: letsencrypt
         domains:
@@ -129,7 +136,7 @@ http:
     # key outlives the session and the groups it was made with. No page of
     # Homarr's asks for these, and homarr.sh asks the VM's own port.
     # noop@internal answers 418 (pkg/server/service/internalhandler.go at
-    # v3.8.2), and on chain-internal a LAN client sees that without a session.
+    # v3.8.3), and on chain-internal a LAN client sees that without a session.
     # Above Homarr's own router, whose priority is its rule's length, and below
     # the outpost's 1000, whose prefix leads to Authentik.
     homarr-refused:
@@ -159,6 +166,7 @@ http:
       service: aurral
       middlewares:
         - chain-internal
+        - wake
       tls:
         certResolver: letsencrypt
         domains:
@@ -171,7 +179,7 @@ http:
     # p= in the clear or enc: and its hex, or as t=, its MD5 with the salt in
     # s=, so the log, its archive and Vector's copies would hold it once per
     # song and cover. A wrong password answers 200 with the error in the body
-    # (backend/routes/subsonic.ts at v3.3.0), so CrowdSec cannot tell a guess
+    # (backend/routes/subsonic.ts at v3.5.2), so CrowdSec cannot tell a guess
     # from a song in these lines anyway. Any case, as a player may write it.
     aurral-subsonic:
       rule: 'Host(`music.${DOMAIN}`) && PathRegexp(`(?i)^/rest(/|$)`)'
@@ -180,6 +188,7 @@ http:
       service: aurral
       middlewares:
         - chain-internal
+        - wake
       observability:
         accessLogs: false
       tls:
@@ -191,12 +200,76 @@ http:
 
     # Refused to everyone: Aurral's onboarding, which makes an administrator
     # for whoever finishes it first while Aurral has none
-    # (backend/routes/onboarding.ts at v3.3.0). media/scripts/aurral.sh
+    # (backend/routes/onboarding.ts at v3.5.2). media/scripts/aurral.sh
     # completes it on the VM's loopback before Aurral serves anyone, so no
     # page here needs it, and a reset database never offers it through the
     # gateway. noop@internal answers 418, above Aurral's own router.
     aurral-refused:
       rule: 'Host(`music.${DOMAIN}`) && PathRegexp(`(?i)^/api/onboarding(/|$)`)'
+      entryPoints:
+        - websecure
+      service: noop@internal
+      middlewares:
+        - chain-internal
+      priority: 500
+      tls:
+        certResolver: letsencrypt
+        domains:
+          - main: '${DOMAIN}'
+            sans:
+              - '*.${DOMAIN}'
+
+    # Audiobookshelf, with the audiobooks profile on: household-facing like
+    # Jellyfin, and on chain-internal for the same reason. It signs people in
+    # itself, through Authentik or with its one local account, and its phone
+    # apps send its own tokens, which forward auth would refuse.
+    audiobookshelf:
+      rule: 'Host(`audiobooks.${DOMAIN}`)'
+      entryPoints:
+        - websecure
+      service: audiobookshelf
+      middlewares:
+        - chain-internal
+        - wake
+      tls:
+        certResolver: letsencrypt
+        domains:
+          - main: '${DOMAIN}'
+            sans:
+              - '*.${DOMAIN}'
+
+    # Audiobookshelf's requests that carry a token in the query, a router of
+    # their own only to write no access log. A browser's player and image
+    # tags send no header, so the web client and the phone apps add ?token=
+    # to each cover, file and stream they fetch: an access token, good for an
+    # hour, or an API key, good until revoked (server/Auth.js at v3.0.1),
+    # which the log, its archive and Vector's copies would otherwise hold.
+    audiobookshelf-token:
+      rule: 'Host(`audiobooks.${DOMAIN}`) && QueryRegexp(`token`, `.*`)'
+      entryPoints:
+        - websecure
+      service: audiobookshelf
+      middlewares:
+        - chain-internal
+        - wake
+      observability:
+        accessLogs: false
+      tls:
+        certResolver: letsencrypt
+        domains:
+          - main: '${DOMAIN}'
+            sans:
+              - '*.${DOMAIN}'
+
+    # Refused to everyone: Audiobookshelf's /init, which makes a root account
+    # for whoever asks first while it has none, in any case and with or
+    # without a trailing slash, as Express routes it (server/Server.js at
+    # v3.0.1). media/scripts/audiobookshelf.sh makes that account on a
+    # one-off that publishes no port, before Audiobookshelf serves anyone, so
+    # no page here needs it, and a reset database never offers it through
+    # the gateway. noop@internal answers 418, above both routers above.
+    audiobookshelf-refused:
+      rule: 'Host(`audiobooks.${DOMAIN}`) && PathRegexp(`(?i)^/init/?$`)'
       entryPoints:
         - websecure
       service: noop@internal
@@ -217,6 +290,7 @@ http:
       service: bazarr
       middlewares:
         - chain-admin
+        - wake
       tls:
         certResolver: letsencrypt
         domains:
@@ -231,6 +305,7 @@ http:
       service: lidarr
       middlewares:
         - chain-admin
+        - wake
       tls:
         certResolver: letsencrypt
         domains:
@@ -245,6 +320,7 @@ http:
       service: bookshelf
       middlewares:
         - chain-admin
+        - wake
       tls:
         certResolver: letsencrypt
         domains:
@@ -259,6 +335,7 @@ http:
       service: sabnzbd
       middlewares:
         - chain-admin
+        - wake
       tls:
         certResolver: letsencrypt
         domains:
@@ -273,6 +350,7 @@ http:
       service: slskd
       middlewares:
         - chain-admin
+        - wake
       tls:
         certResolver: letsencrypt
         domains:
@@ -287,6 +365,7 @@ http:
       service: autobrr
       middlewares:
         - chain-admin
+        - wake
       tls:
         certResolver: letsencrypt
         domains:
@@ -301,6 +380,7 @@ http:
       service: dispatcharr
       middlewares:
         - chain-admin
+        - wake
       tls:
         certResolver: letsencrypt
         domains:
@@ -310,7 +390,7 @@ http:
 
     # Refused: Dispatcharr's API pages, Swagger UI at /api/swagger/ and ReDoc
     # at /api/redoc/, and the redirects to them at /swagger and /redoc
-    # (dispatcharr/urls.py and apps/api/urls.py at v0.34.1). They take their
+    # (dispatcharr/urls.py and apps/api/urls.py at v0.35.1). They take their
     # scripts from cdn.jsdelivr.net, drf-spectacular's SWAGGER_UI_DIST and
     # REDOC_DIST defaults, and no browser here reaches jsDelivr. The schema
     # itself, /api/schema/ and /api/swagger.json, still answers. Above
@@ -337,6 +417,7 @@ http:
       service: jellystat
       middlewares:
         - chain-admin
+        - wake
       tls:
         certResolver: letsencrypt
         domains:
@@ -351,6 +432,7 @@ http:
       service: tdarr
       middlewares:
         - chain-admin
+        - wake
       tls:
         certResolver: letsencrypt
         domains:
@@ -365,6 +447,7 @@ http:
       service: profilarr
       middlewares:
         - chain-admin
+        - wake
       tls:
         certResolver: letsencrypt
         domains:
@@ -372,9 +455,29 @@ http:
             sans:
               - '*.${DOMAIN}'
 
+    # block requires: VM_PERSONAL_HOST
+    # Ollama's API, the model Inbox Zero on the personal VM reads mail with,
+    # for that VM alone: the API has no sign-in of its own, and Authentik's
+    # would answer a server with a login page (media's docs/decisions.md).
+    ollama:
+      rule: 'Host(`ollama.${DOMAIN}`)'
+      entryPoints:
+        - websecure
+      service: ollama
+      middlewares:
+        - chain-personal-vm
+        - wake
+      tls:
+        certResolver: letsencrypt
+        domains:
+          - main: '${DOMAIN}'
+            sans:
+              - '*.${DOMAIN}'
+    # end block
+
     # Refused: qui's API page at /api/docs, a Swagger UI whose script and
     # styles come from cdn.jsdelivr.net (internal/web/swagger/index.html at
-    # v1.37.0), which no browser here reaches. The schema itself,
+    # v1.40.0), which no browser here reaches. The schema itself,
     # /api/openapi.json, still answers. qBittorrent's own page, when it
     # answers instead, has no such path. Above qbittorrent's router and below
     # the outpost's 1000.
@@ -392,6 +495,21 @@ http:
           - main: '${DOMAIN}'
             sans:
               - '*.${DOMAIN}'
+
+  # block requires: VM_PERSONAL_HOST
+  middlewares:
+    # lan-only's range, then the personal VM's address within it.
+    chain-personal-vm:
+      chain:
+        middlewares:
+          - security-headers
+          - lan-only
+          - personal-vm-only
+    personal-vm-only:
+      ipAllowList:
+        sourceRange:
+          - '${VM_PERSONAL_HOST}'
+  # end block
 
   services:
     jellyfin:
@@ -456,6 +574,12 @@ http:
         servers:
           - url: 'http://${VM_MEDIA_HOST}:3001'
 
+    audiobookshelf:
+      loadBalancer:
+        passHostHeader: true
+        servers:
+          - url: 'http://${VM_MEDIA_HOST}:13378'
+
     bazarr:
       loadBalancer:
         passHostHeader: true
@@ -515,6 +639,13 @@ http:
         passHostHeader: true
         servers:
           - url: 'http://${VM_MEDIA_HOST}:6868'
+
+    # block requires: VM_PERSONAL_HOST
+    ollama:
+      loadBalancer:
+        servers:
+          - url: 'http://${VM_MEDIA_HOST}:11434'
+    # end block
 
     # It answers only the Hosts it is given, qbit.DOMAIN among them, so the
     # Host header passes through. Its health check is what the failover above

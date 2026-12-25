@@ -60,7 +60,7 @@ http:
           # middleware inspects is one lan-only refuses two middlewares later,
           # so a body's tail protects nothing, and the plugin holds what it reads
           # in Traefik's memory before asking AppSec, once since v1.8.3 (#455)
-          # and twice before (bouncer.go:916-924 at plugin v1.8.4). At the
+          # and twice before (bouncer.go:938-951 at plugin v1.8.5). At the
           # default under v1.8.2, 50 parallel 10 MiB uploads from one DMZ
           # address took Traefik to 2.2 GB and CrowdSec to 1.1 GB before
           # lan-only refused them. The rest of a body goes on uninspected. The
@@ -75,20 +75,20 @@ http:
           # forwardedHeadersTrustedIPs is deliberately absent. No entry point
           # sets forwardedHeaders, so Traefik deletes X-Forwarded-For from every
           # caller before any middleware runs (forwarded_header.go:123-126 at
-          # v3.8.2) and the plugin judges the TCP peer, as lan-only does. From
+          # v3.8.3) and the plugin judges the TCP peer, as lan-only does. From
           # plugin v1.8.2 the option names the peers whose header the plugin
           # reads, and absent it reads every peer's, taking the rightmost entry
-          # (trustsPeer, GetRemoteIP and getIP, pkg/ip/ip.go:128-175 at v1.8.4):
+          # (trustsPeer, GetRemoteIP and getIP, pkg/ip/ip.go:128-191 at v1.8.5):
           # were the header ever let through, any caller could name a WG_SUBNET
           # address and pass both the bouncer and the WAF.
           # forwardedHeadersCustomName would do the same through a header
           # Traefik leaves alone, which the plugin now warns of at start
-          # (configuration.go:431-433 at v1.8.4). make validate fails an entry
+          # (configuration.go:431-433 at v1.8.5). make validate fails an entry
           # point that sets forwardedHeaders, and either option here.
           # A trusted client is not inspected AT ALL, not merely exempt from
           # bans: ServeHTTP returns at `if isTrusted` before the AppSec branch,
           # so the WAF never sees these ranges on any chain carrying this
-          # middleware. Verified in the plugin's bouncer.go at v1.8.4.
+          # middleware. Verified in the plugin's bouncer.go at v1.8.5.
           clientTrustedIPs:
             - "${LAN_SUBNET}"
             - "${WG_SUBNET}"

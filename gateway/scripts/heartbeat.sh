@@ -18,7 +18,8 @@
 #   - Traefik's CrowdSec plugin and the host bouncer pulled decisions within
 #     the last two minutes,
 #   - Uptime Kuma recorded a check within the last five minutes, so its own
-#     alerts through ALERT_URL are still being made.
+#     alerts through ALERT_URL are still being made,
+#   - while ALERT_URL is the Pi's own ntfy, it answers its health check.
 # Otherwise the reasons go to HEARTBEAT_URL/fail, which alerts at once. A first
 # failed run goes to /log instead, which healthchecks records without changing
 # the check's state (healthchecks v4.4 hc/api/models.py L517-L539): a
@@ -116,13 +117,17 @@ fi
 # 'YYYY-MM-DD HH:mm:ss.SSS' (uptime-kuma 2.5.13 server/model/monitor.js
 # L459-L461 and L1070, redbean-node 0.3.3 isoDateTimeMillis), and its monitors
 # check every minute, so a newest row five minutes old is a Kuma that stopped
-# checking: wedged, stopped, or with every monitor paused.
+# checking: wedged, stopped, or with every monitor paused. Kuma writes the
+# volume, so the database is opened as ../tools/nofollow.py opens a
+# container's file, through no link it could put there.
 KUMA_PY="$(cat <<'PY'
-import pathlib, sqlite3, sys
+import sys
 from datetime import datetime, timezone
 
-uri = pathlib.Path(sys.argv[1]).as_uri() + "?mode=ro"
-row = sqlite3.connect(uri, uri=True, timeout=10).execute(
+sys.path.insert(0, sys.argv[1])
+import nofollow
+
+row = nofollow.sqlite(sys.argv[2], "kuma.db", timeout=10).execute(
     "SELECT time FROM heartbeat ORDER BY id DESC LIMIT 1").fetchone()
 if row is None:
     print("never")
@@ -134,13 +139,22 @@ PY
 kuma="$(timeout 10 podman volume inspect --format '{{ .Mountpoint }}' gw_uptime_kuma 2>/dev/null)"
 if [[ -z "${kuma}" ]]; then
   reasons+=("Uptime Kuma's volume could not be found: podman did not answer, or gw_uptime_kuma is gone")
-elif ! age="$(timeout 15 python3 -c "${KUMA_PY}" "${kuma}/kuma.db" 2>/dev/null)" ||
+elif ! age="$(timeout 15 python3 -I -B -c "${KUMA_PY}" "${ROOT}/../tools" "${kuma}" 2>/dev/null)" ||
      [[ ! "${age}" =~ ^([0-9]+|never)$ ]]; then
   reasons+=("Uptime Kuma's database could not be read, so whether it still checks is unknown")
 elif [[ "${age}" == never ]]; then
   reasons+=("Uptime Kuma has recorded no check at all")
 elif (( age > 300 )); then
   reasons+=("Uptime Kuma recorded its last check $((age / 60)) min ago: it is stopped, wedged, or every monitor is paused")
+fi
+
+# While ALERT_URL is the Pi's own ntfy, every other alert goes through it,
+# Kuma's that it is down among them, so only this ping can say so. Asked at
+# its address on gw_edge, as Kuma asks it, so Traefik's answer above does not
+# stand in for it.
+if [[ "${ALERT_URL:-}" =~ ^https://([^/@]*@)?ntfy\.([^/:@]+)(:443)?/ && "${BASH_REMATCH[2]}" == "${DOMAIN}" ]]; then
+  health="$(curl -s --max-time 10 http://172.28.0.19:8080/v1/health 2>/dev/null)"
+  [[ "${health}" =~ \"healthy\":true ]] || reasons+=("ntfy, where ALERT_URL sends every alert, does not answer its health check")
 fi
 
 # The URL goes in on stdin rather than argv, as alert.sh sends ALERT_URL: the

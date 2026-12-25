@@ -31,14 +31,20 @@ logged too (`addInternals`): the 418s of `homarr-refused` and
 Some traffic writes no line at all, by `observability.accessLogs: false`. One is
 the `ping` entry point, which Traefik's own health check, Homepage's status and
 Uptime Kuma's monitor ask. The others are the routers `searxng`, `actual`,
-`ghostfolio`, `inbox-zero`, `nametag`, `opennutrition` and `aurral-subsonic`. A
-search is in its URL, each sign-in to Actual or Ghostfolio ends at a URL that
-carries a session, Inbox Zero's paths name the couple's correspondents,
-Nametag's searches the people they know and openNutrition's paths what they eat
+`ghostfolio`, `inbox-zero`, `nametag`, `opennutrition`, `bills`,
+`bills-refused`, `aurral-subsonic` and `audiobookshelf-token`. A search is in
+its URL, each sign-in to Actual or Ghostfolio ends at a URL that carries a
+session, Inbox Zero's paths name the couple's correspondents, Nametag's
+searches the people they know and openNutrition's paths what they eat
 (docs/decisions.md, Actual's, Ghostfolio's and Inbox Zero's routers write no
-access log). Every call to Aurral's Subsonic API carries its player's password
-or a hash of it (docs/decisions.md, Aurral is at `music.${DOMAIN}` on
-`chain-internal`, with its onboarding refused). CrowdSec loses little by that:
+access log). The bills' calendar's path is its secret address, which its
+refusal's paths hold mistyped (personal/docs/decisions.md, The bills: Actual's
+own schedules, told once and served as a calendar by address). Every call to
+Aurral's Subsonic API carries its player's password or a hash of it
+(docs/decisions.md, Aurral is at `music.${DOMAIN}` on `chain-internal`, with
+its onboarding refused), and every request `audiobookshelf-token` takes carries
+a token that signs in as its account (docs/decisions.md, Audiobookshelf's
+tokens in a query write no access log). CrowdSec loses little by that:
 every caller those routes admit is inside `lan-only`, which CrowdSec's whitelist
 holds, and a DMZ host refused there is still logged on every other route it
 tries.
@@ -62,7 +68,7 @@ protects no backend here: it yields alerts and decisions.
 ```mermaid
 flowchart TB
   REQ(["an HTTP request reaches Traefik"]) --> CH{"what chain does this router carry?"}
-  CH -->|"chain-internal,<br/>chain-internal-sameorigin,<br/>chain-recovery, chain-admin,<br/>chain-admin-sameorigin,<br/>chain-status, chain-household,<br/>chain-household-sameorigin<br/>or chain-personal:<br/>no crowdsec middleware at all"| ALLOW(["lan-only, home-only or<br/>admin-only decides, then<br/>authentik on each of them<br/>but chain-internal, its<br/>variant and chain-recovery"])
+  CH -->|"chain-internal,<br/>chain-internal-sameorigin,<br/>chain-recovery, chain-admin,<br/>chain-admin-sameorigin,<br/>chain-status, chain-household,<br/>chain-household-sameorigin,<br/>chain-personal,<br/>chain-proxmox-host or<br/>chain-personal-vm:<br/>no crowdsec middleware at all"| ALLOW(["lan-only, home-only or<br/>admin-only decides, then<br/>authentik on each of them<br/>but chain-internal, its<br/>variant and chain-recovery"])
   CH -->|"chain-authenticated,<br/>chain-identity or<br/>chain-identity-admin"| TRUST
 
   TRUST{"is the source in clientTrustedIPs?<br/>${LAN_SUBNET}, ${WG_SUBNET}"}
@@ -549,6 +555,14 @@ passed and notes one inside 30 days or beyond a year. `make smoke`, daily,
 fails one inside 14 days, so the renewal reaches `ALERT_URL` while there is
 time. Renewing is a new date in `SECURITY_EXPIRES` and `make reload`.
 
+**A contact that receives mail.** A `mailto:` contact is only as good as the
+mailbox behind it, and one at a domain with no MX record bounces every report.
+With the email aliases on and the contact at `EMAIL_ALIAS_DOMAIN`, `make email`
+gives it a rule of its own that forwards to `EMAIL_FORWARD_TO`, and
+`make alias-burn` refuses to burn it. `make smoke` fails it burnt, or missing
+while no catch-all forwards its mail
+([01-install.md](01-install.md#email-aliases)).
+
 **Who can read it.** Like every route here, the LAN and the peers: nothing on
 this gateway is public, so as deployed the file reaches no outside reader.
 The RFC's audience is outside, so publish the same text where the domain is
@@ -588,8 +602,8 @@ device, and are added from each user's own settings.
 
 It reaches everything that signs in through Authentik. That is forward auth on
 `chain-admin`, `chain-authenticated`, `chain-household` and `chain-personal`,
-then the OpenID clients (Jellyfin's SSO plugin, Homarr, qui, Aurral and the
-personal VM's four). It also reaches the invitation flow, which runs the same
+then the OpenID clients (Jellyfin's SSO plugin, Homarr, qui, Aurral,
+Audiobookshelf and the personal VM's four). It also reaches the invitation flow, which runs the same
 stage before a new account's first session begins.
 
 The stage only asks where it runs, so the check reads that too: the brand
@@ -600,6 +614,37 @@ own blueprint binds there, code and all. A binding deleted, a policy edited to
 `return False` or the brand pointed at another flow each left every login
 without a second factor while the old check passed. Each is now named, and an
 apply restores all but an added policy, which is removed by hand.
+
+### A forgotten password, by email
+
+While `EMAIL_SEND_FROM` is set, the sign-in page offers **Forgot username or
+password?**, and `recovery.yaml` declares the flow it leads to
+(docs/01-install.md, Password recovery by email). The link Authentik mails
+replaces the password and nothing else, so it is held to the rest:
+
+- **The second factor still decides.** After the link, the flow asks for a
+  passkey, the authenticator app or a recovery code the account already has,
+  every time. An account with none is turned away, never asked to enrol one,
+  since the mailbox would then be all an intruder needed.
+- **It signs nobody in.** The member then signs in as on any day, through the
+  page's reputation check and its second factor. A deactivated account stays
+  deactivated, where Authentik's email stage would otherwise activate it.
+- **It tells no one which names have accounts.** A name that matches no one is
+  answered as one that does, and no mail is sent.
+- **It cannot be used to flood an inbox.** Three mails an hour for one address,
+  where upstream allows five in five minutes.
+- **The link is spent once, and only by a person.** It lasts 30 minutes and
+  opens on the LAN or over WireGuard alone. It opens on a page that asks to
+  continue, and only continuing spends it, so a mail scanner that opens links
+  spends nothing.
+- **The new password meets the same policy** as joining and a change from a
+  member's own settings: strength, and no breach Have I Been Pwned knows.
+
+It applies to every account with a second factor, akadmin among them, whose
+address is `ACME_EMAIL`. Cloudflare keeps no copy of the messages:
+`make email` turns its activity log's copies off, and `make smoke` fails them
+on. The token Authentik's worker holds can send mail and do nothing else
+(docs/secrets.md).
 
 ### Passkeys
 
@@ -1200,10 +1245,19 @@ A client older than OpenSSH 9.0 or PuTTY 0.78 is refused with
 `no matching key exchange method found`. Windows 10's own OpenSSH, 8.1, is one:
 install a newer OpenSSH for Windows, or use WSL's. A client of OpenSSH 10.6 or
 later still asks for the Ed25519 host key before the post-quantum one, and
-other clients know Ed25519 alone. To hold a host to its post-quantum key, add
-`HostKeyAlgorithms ^ssh-mldsa44-ed25519` to `~/.ssh/config` and trust the key
-`--keys` prints, below. `ssh-keygen -t mldsa44-ed25519` makes a post-quantum
-login key, which `ADMIN_SSH_KEYS` takes.
+other clients know Ed25519 alone. To hold a client to a host's post-quantum
+key:
+
+1. Add the key `--keys` prints, below, to `known_hosts`. In the other order,
+   ssh takes a host it knows by Ed25519 alone to have changed its key.
+2. Under the host's `Host` line in `~/.ssh/config`, add
+   `HostKeyAlgorithms ssh-mldsa44-ed25519`, with nothing before the name. A
+   `^` only puts the key first, so the client still takes Ed25519 from a host
+   that offers nothing else.
+
+From the Pi, `make proxmox-host` does both for the Proxmox host
+([08-proxmox.md](08-proxmox.md) §6). `ssh-keygen -t mldsa44-ed25519` makes a
+post-quantum login key, which `ADMIN_SSH_KEYS` takes.
 
 The step never locks its operator out. It writes the policy only while an
 account that can sudo holds a key the policy takes, in an `authorized_keys` only
@@ -1230,31 +1284,49 @@ logins from its first boot, before setup writes the policy. The script prints
 its host keys too, read through the guest agent rather than over the network
 ([08-proxmox.md](08-proxmox.md) §10).
 
+## The kernel on every host
+
+The same `host` step writes the estate's kernel settings,
+`../tools/kernel-hardening.conf`, as `/etc/sysctl.d/60-selfhost-hardening.conf`
+and applies them at once. A boot applies the file again. They hold to root what
+a compromised service's own account could otherwise reach: kernel addresses and
+the kernel's log, ptrace of its neighbours, BPF, perf events, kexec,
+userfaultfd and keystrokes pushed into a terminal. They protect files and FIFOs
+in shared directories such as `/tmp`, and take and send no ICMP redirect. Why
+each is set, and the Kernel Self Protection Project's settings left out, is in
+[../../docs/decisions.md](../../docs/decisions.md#the-kernel-hardened-on-every-host-2026-12-11).
+
+`make smoke` reads each value back and fails one that differs. A setting the
+kernel lacks, as Raspberry Pi's build may, is noted and passed over. A value
+changed by hand, in the kernel or in the file, is put right by the next
+`make reload`. Once applied, the BPF and kexec settings cannot be turned back
+until the next boot. The Proxmox host gets the same file through
+`scripts/proxmox-host.sh` ([08-proxmox.md](08-proxmox.md) §6).
+
 ## Capabilities
 
 Every container runs with `no-new-privileges`, and none holds `NET_RAW`, the
 capability that crafts packets on every network a container shares. Podman's
-default set leaves it out besides. The exception is wg-easy, which adds it
-because its legacy iptables opens a raw socket in the host's namespace
-(docs/decisions.md, wg-easy adds `NET_ADMIN` and `NET_RAW` alone).
+default set leaves it out besides.
 
-Traefik, Dozzle and the main `docker-socket-proxy` drop every capability,
-Traefik keeping `NET_BIND_SERVICE` for 80 and 443. So do the other two socket
-proxies, Homepage, Uptime Kuma, the DDNS updater, security.txt and
-adguardhome-sync. AdGuard Home, Unbound, CrowdSec, Vector, Postgres and
-`config-render` run as root on the rest of Podman's default set, which their
-entrypoints use. That set also lacks Docker's `MKNOD` and `AUDIT_WRITE`.
-Authentik and Squid run unprivileged. `make validate` holds the rule service by
-service (docs/decisions.md, Every service drops `NET_RAW`, and three drop every
-capability). The runs are in docs/records.md, under Capabilities dropped.
+Every service drops every capability and adds back what a run of its start
+showed it needs. Traefik and AdGuard Home keep `NET_BIND_SERVICE` alone.
+Unbound keeps it with `SETGID` and `SETUID`, to become its own user. Authentik's
+Postgres keeps the five its entrypoint uses to give the cluster to `postgres`,
+and `config-render` keeps `DAC_OVERRIDE`, to write into the operator's checkout.
+wg-easy keeps `NET_ADMIN` alone, for `wg0` in the host's namespace, as its hooks
+run no iptables (docs/decisions.md, wg-easy drops every capability but
+`NET_ADMIN`). CrowdSec and Vector run as root with none, and Authentik and Squid
+run unprivileged. `make validate` holds each service to its set
+(docs/decisions.md, Every service drops every capability). The runs are in
+docs/records.md, under Capabilities at each root start.
 
 Every container also has a PID limit of 2048, its processes and threads
 together. A fork bomb or a thread leak in one stops there, rather than at the
 Pi's own limit, where sshd, systemd and DNS could start nothing more.
 `make validate` holds it on every service, and `gateway-health.timer` names any
 container past `HEALTH_PIDS_PCT`, 75 per cent, of its limit (docs/decisions.md,
-Every service has a PID limit of 2048, and docs/records.md, under Capabilities
-dropped).
+Every service has a PID limit of 2048).
 
 ## Authenticating services on the Proxmox host
 
@@ -1441,7 +1513,7 @@ mounted read-only at `/data/dozzle.yml`. Dozzle takes a `/data` holding any file
 but a dotfile for an earlier install's, and opens no window for it. Every write
 to `dozzle.yml` is the wizard's, so the read-only file costs nothing. Without
 the file the window opens at every start, and with it every setup route refuses
-a write with 403 (docs/records.md, under Dozzle v11.6.2).
+a write with 403 (docs/records.md, under Dozzle).
 
 The window is not the only way in. The auto-update and clean-up schedules stay
 writable after it closes, with no login, while actions are on. The clean-up
@@ -1799,15 +1871,72 @@ when it cannot reach Kuma. With `HEARTBEAT_URL` set, the heartbeat reports, off
 the Pi, both those silences and a Kuma that has stopped recording its checks
 ([01-install.md](01-install.md#being-told-when-the-pi-goes-quiet)).
 
+## ntfy: where every alert goes
+
+`ntfy.${DOMAIN}`, on `chain-internal`, so from home and over the VPN alone.
+Every alert the estate raises goes here once `ALERT_URL` is it, as the install's
+ntfy step makes it
+([01-install.md](01-install.md#being-told-when-something-fails)): the gateway's,
+Uptime Kuma's, each VM's and the Proxmox host's. The personal VM's household
+notices come here too, through `HOUSEHOLD_ALERT_URL`. A failure's text, the
+rent's amounts among them, so stays in the house (docs/decisions.md, Alerts go
+to the Pi's own ntfy).
+
+**Who may do what.** Nobody signs up, and an account or topic not named is
+refused (`auth-default-access: deny-all`). `estate` may publish to `alerts`
+and `household` and read neither. `reader`, which the phones sign in as, may
+read both and publish to neither. ntfy's own sign-in, not Authentik's, since
+its phone apps cannot pass forward auth. Each password is 24 letters and
+digits from `secrets`, kept in `.env` and handed to the container as the files
+`scripts/secret-files.sh` writes, root's and group 2586's, mode 0440. At each
+start `config/static/ntfy/start.sh` has ntfy hash them with bcrypt and
+provisions both accounts from the hashes, so no password is in the image, the
+rendered config, the container's environment or its log, and a changed one
+replaces the old at the next start.
+
+**Where the password travels.** In the URL's user part, which curl and
+Proxmox send as a Basic `Authorization` header. Never in `?auth=`, which
+ntfy's documentation offers: Traefik's access log keeps a request's query
+whole, and Vector ships it. Uptime Kuma posts to ntfy's address on `gw_edge`
+with the same header, since its containers resolve no name under `DOMAIN`.
+Proxmox keeps the password as a secret only root reads.
+
+**Access and hardening.** UID 2586, its own, with a group of its own for the
+secret files. A read-only root, every capability dropped, `no-new-privileges`
+and `gw_edge` alone with no published port. `gw_ntfy` holds the accounts'
+database and 72 hours of messages, for a phone that was away.
+
+**The relay for iPhones.** iOS wakes an app only through Apple's push
+service, which a self-hosted server cannot reach. With `NTFY_UPSTREAM` set,
+ntfy.sh by default, the Pi sends it a poll request for each message: the
+message's ID and a SHA-256 of its topic's URL. ntfy.sh pushes that to the
+phone, and the app fetches the message itself from the Pi. Neither its title
+nor its text leaves the house. Empty, an iPhone shows a message only once its
+app is opened. Android's app holds its own connection to the Pi.
+
+**Not backed up.** `gw_ntfy`: its accounts are made again from `.env` at each
+start, and an empty volume loses only the last 72 hours of messages.
+
+**What it cannot see.** It runs on the Pi, so a Pi that is off is silence
+here too, and a stopped ntfy cannot say so through itself. Uptime Kuma watches
+its health, and while `ALERT_URL` is it the heartbeat fails when it does not
+answer, which healthchecks.io reports from outside
+([01-install.md](01-install.md#being-told-when-the-pi-goes-quiet)). The
+standby's `ALERT_URL` stays a service outside the house, which its
+`make validate` holds it to: the Pi answers every name under `DOMAIN`, and
+refuses the standby on all of them.
+
 ## Homepage: the admin dashboard
 
-`admin.${DOMAIN}`, on `chain-admin`, is a page of tiles in five groups, under
+`admin.${DOMAIN}`, on `chain-admin`, is a page of tiles in six groups, under
 the Pi's own CPU, memory, disk, temperature and uptime:
 
 - **Gateway**: a tile for each admin tool, with its link and, where Homepage can
   reach it, a live status. Dozzle, on `gw_logs`, shows its health in Containers
   instead. Uptime Kuma's tile counts the monitors up and down.
 - **Security**: a summary of CrowdSec.
+- **Hardware**: the Pi's temperature over the last day and its firmware's
+  account of under-voltage and throttling.
 - **Servers**: the Proxmox host and a tile for each VM.
 - **Updates**: the pins and Debian floors with a newer release and, with the
   Renovate VM set, its last run and what it proposes.
@@ -1829,14 +1958,18 @@ the page, its tiles from its API.
 So there is no provider key, cluster or Proxmox token, and no `HOMEPAGE_VAR_` or
 `HOMEPAGE_FILE_` variable to fill one in. There is one widget for a tool: Uptime
 Kuma's tally of monitors up and down. It reads the status page the monitors step
-declares, which Kuma serves without a login (above). The Security and Updates
-groups' widgets read summaries Homepage serves itself (below). `make validate`
-fails any other widget, and any key in the tree named for a credential.
+declares, which Kuma serves without a login (above). The Security, Hardware and
+Updates groups' widgets read summaries Homepage serves itself (below).
+`make validate` fails any other widget, and any key in the tree named for a
+credential.
 
 The Pi's figures come from the resources widget, which needs no credential.
 Inside the container, `/proc`, the root filesystem and `/sys/class/thermal` are
 the host's. So it shows the Pi's CPU, memory and uptime, the disk Podman keeps
-its data on and the SoC's temperature.
+its data on and the SoC's temperature. The temperature is the thermal zone
+`cpu-thermal`, the one sensor a Pi 4 has: Homepage's systeminformation takes
+the first zone whose type names the CPU, as nobody, with the container's root
+read-only and no capability (docs/records.md, under The Hardware group).
 
 **The Security group, from a summary.** CrowdSec's own widget signs in to the
 LAPI as a machine, and a machine can add and delete decisions, so Homepage
@@ -1868,6 +2001,33 @@ anything but how to show the summary. It fails a mapping with a `target`, which
 would make each row a link, a status on a tile there and a mount there other
 than that volume, read-only. `make smoke` reads the summary through Homepage's
 own proxy, as a browser's request does, and fails one more than ten minutes old.
+
+**The Hardware group, from a summary too.** The Pi tile shows the temperature
+now, but Homepage keeps no history and cannot ask the firmware, so
+`gateway-hardware-summary.timer` runs `scripts/hardware-summary.sh` on the host
+every two minutes. Each run samples the hottest thermal zone, the one
+`../tools/host-health.sh` holds to `HEALTH_TEMP_C`, keeps the last day of
+samples in `/run/gateway-hardware` and asks `vcgencmd get_throttled`. It writes
+what the group shows into `gw_dashboard_hardware`, which Homepage mounts
+read-only and serves at `/hardware/hardware.json` as it does the CrowdSec
+summary. Two tiles:
+
+- **Temperature**: the highest and the lowest of the last 24 hours with the
+  time of each, beside `HEALTH_TEMP_C`, at which `gateway-health.timer` alerts.
+- **Throttling**: the firmware's four states, *Under-voltage*, *Arm frequency
+  capped*, *Throttled* and *Soft temperature limit*, each *No*, *Since boot* or
+  *Now*, as the low bits of `get_throttled` say now and the high bits since
+  boot.
+
+A spike between two samples escapes them but not the firmware, whose flags keep
+any limit it reached since boot. A reboot starts the samples afresh, as it does
+the flags, and nothing but the summary is written to the card. Without
+`vcgencmd`, which Raspberry Pi OS ships in `raspi-utils-core`, the Throttling
+rows read *Not read*. The Pi boots from an SD card, which reports no
+temperature, so the SoC is the one reading. The group is a view: heat and
+throttling alert through `gateway-health.timer`. `make validate` holds its
+widgets, mount, seed and timer as it does the Security group's, and
+`make smoke` fails a summary more than ten minutes old.
 
 **The Updates group, from a summary as well.** Five tiles say which pins have a
 newer release at least three days old: one with the count, how many of them are
@@ -1990,7 +2150,7 @@ Traefik does, a foreign `Host` and the MCP endpoint.
 **The first view.** The page is rendered per request from the configuration,
 which a start reads into memory, so the health check asks only
 `/api/healthcheck`. The first request after a start, a restart or a kill reads
-"Gateway" (docs/records.md, under Homepage v2.10.0). After `make reload` changes
+"Gateway" (docs/records.md, under Homepage v2.11.0). After `make reload` changes
 a setting, a browser that has visited before finds the configuration's hash
 changed. It has Homepage drop what it read, and reloads once by itself. A
 changed tile shows at the next request.

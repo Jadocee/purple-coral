@@ -365,6 +365,64 @@ entrypoint's `usermod` as no root, on a read-only root, and it stops
 image's account, splits `CONFIG_ROOT` between two owners, and the restore's
 `chown` locks PrivateBin out of its pastes.
 
+### `host-prep.sh` walks `CONFIG_ROOT` by file descriptor, never through a link (2026-12-19)
+
+Each folder `apps_dirs` names is opened beneath the one before with
+`O_NOFOLLOW`, made where it is missing and given `PUID:PGID` at 750. A link
+or a file in a folder's place stops the step with nothing changed through
+it. `CONFIG_ROOT` itself is made by path, in a folder root owns, `/srv/apps`
+as `.env.example` has it.
+
+**Why.** The stack's account owns `CONFIG_ROOT`, so a process running as it,
+a container that escaped among them, can replace any folder there with a
+link. Root's `install -d` by path followed it: a link put at `privatebin` as
+`PUID` handed the root-owned folder it named to `PUID` at 750 on the next
+run (docs/records.md, under the trees). A link at a bind's source gives a
+container nothing more, as the account's own Podman makes each mount with
+the account's rights. On the media VM Podman runs as root and makes each
+mount with root's rights, which is why its `CONFIG_ROOT` is root's above
+each app's folder (media/'s docs/decisions.md).
+
+**What a naive change would break.** Going back to `install -d` or `chown`
+by path, or guarding either with a test that a swap between the test and the
+change outruns, makes that account the owner of any directory on the VM at
+the next `make reload`.
+
+### Root reads and writes in an app's folder by file descriptor, never through a link (2026-12-19)
+
+Where a script running as root reads a file in an app's folder or makes one
+there, it opens `CONFIG_ROOT` and then each folder beneath the one before
+with `O_NOFOLLOW`, and the file with `O_NOFOLLOW` too. The env step reads
+changedetection.io's datastore this way, and only if it is then a regular
+file of no more than 64 MiB: anything else there reads as no password set in
+its Settings, and one is generated. `restore.sh` puts each snapshot back
+this way, under a name that must not exist, with `O_EXCL`, and makes any
+folder `config.tar` lacks as `cp` made it. A link, a file in a folder's
+place or a file already where a snapshot goes stops the restore, naming the
+path, with nothing put back through it.
+
+The read goes through `../tools/nofollow.py`, which the gateway's scripts
+share (the estate's docs/decisions.md, Root opens a container's files
+without following a link).
+
+**Why.** The stack's account owns `CONFIG_ROOT` and all in it, so a process
+running as it, a container that escaped among them, can put a link or a FIFO
+where root reads or writes, and root, by path, follows it. The env step read
+whatever file a link at the datastore named, and a FIFO there held it, and
+`make reload` with it, until it was killed (docs/records.md, under root's
+reads and writes in the apps' folders). `cp -a` refuses to copy a folder
+over a link but writes through one at a file's name, so the restore was safe
+only while an archive held nothing where a snapshot goes, as `backup.sh`
+ensures. Placing each by descriptor does not rest on that. media/'s
+docs/decisions.md has the whole case, with the keys its env step adopts and
+Dispatcharr's secret.
+
+**What a naive change would break.** Reading the datastore by path again, or
+guarding the path with a test first, lets that account have root copy a host
+file's hash into `.env` or hold `make reload` on a FIFO. Placing a snapshot
+by path, as `cp` does, or without `O_EXCL`, writes it through a link put at
+its name into the host file the link names.
+
 ### A PID limit of 2048 for every service (2026-11-16)
 
 The limit counts processes and threads together, from each stack file's
@@ -417,7 +475,8 @@ only when it differs.
 
 **Why.** The account is the estate's, made for the stack, so its settings
 hold nothing of the operator's to keep: the resolvers, `ping_group_range`
-and the unprivileged port floor in each container, with the journal for logs
+and the unprivileged port floor in each container, with the journal for logs,
+no event in it for each health check run (the estate's docs/decisions.md)
 and netavark's nftables driver. A registry mirror, which an operator keeps
 under Docker Hub's per-address limit, sits in `registries.conf.d`, which
 nothing here writes. Written only when it differs, the file restarts nothing
@@ -740,8 +799,13 @@ googlefonts' `noto-cjk` and `noto-fonts` its font loader names on
 `rawcdn.githack.com`, fetched from GitHub's raw host against a sha256 each
 and served at `/gh/` on the same paths. Its PDF editor's stylesheet imports
 Open Sans from Google mid-sheet, where every browser ignores an `@import`,
-so the dead import goes. The Content-Security-Policy then admits no host but
-the site's own. The service worker's cache takes a name of its own, so a
+so the dead import goes. The tools' Content-Security-Policy then admits no
+host but the site's own, the bare `https:` upstream lets images load from
+gone with the rest. They ask for the cross-origin isolation LibreOffice's
+Office conversions need with `Cross-Origin-Embedder-Policy: require-corp`,
+which Safari honours. Upstream's `credentialless` is a value Safari ignores,
+and with nothing loaded from another host the two admit the same. The
+service worker's cache takes a name of its own, so a
 browser that kept upstream's files under the same names drops them as the
 new worker starts.
 
@@ -749,15 +813,17 @@ No step reaches the network, and the stack never pulls the image
 (`pull_policy: never`). `setup.sh`'s stack step and `make build` build it,
 in seconds when nothing changed. The build fails if any file but
 documentation still names jsDelivr, if a package goes unasked for, if a font
-the loader names is missing, or if the service worker is not the shape the
-rewrite was written for. `validate.sh` holds the tag to the release the
+the loader names is missing, if the service worker is not the shape the
+rewrite was written for, or if the tools' policy is not `require-corp` with
+images from the site alone. `validate.sh` holds the tag to the release the
 Dockerfile builds from, its packages to npm's registry with a sha256 each
 and `ORIGIN` to the route. OCR reads English alone, its one language served,
 and another fails rather than asking elsewhere.
 
 **What a naive change would break.** Upstream's image alone sends every
 browser to jsDelivr for its engines, and a pin moved without the packages
-its release names fails the build.
+its release names fails the build. Upstream's `credentialless` put back
+leaves Safari without isolation, and its Office conversions with it.
 
 ### The maintained IT-Tools fork (2026-10-09)
 
@@ -868,21 +934,21 @@ undoes both.
 ### ConvertX without root, registration or overlapping LibreOffice runs (2026-10-10)
 
 ConvertX (`convert`) runs as `PUID`, with `HOME=/tmp` and `UserInstallation`
-pointing LibreOffice's profile into `/tmp`. `JWT_SECRET` comes from `.env`,
-and `ACCOUNT_REGISTRATION`, `ALLOW_UNAUTHENTICATED`,
-`UNAUTHENTICATED_USER_SHARING` and `HTTP_ALLOWED` are all false. Uploads and
-results are deleted after a day. It converts one file of a job at a time
+pointing LibreOffice's profile into `/tmp`. `JWT_SECRET` comes from `.env`.
+`ACCOUNT_REGISTRATION`, `UNAUTHENTICATED_USER_SHARING` and `HTTP_ALLOWED` are
+false, and `ALLOW_UNAUTHENTICATED` is true (its own section, below). Uploads
+and results are deleted after a day. It converts one file of a job at a time
 (`MAX_CONVERT_PROCESS` 1), and every LibreOffice conversion runs through
 `config/static/convertx/soffice`, one at a time.
 
 **Why.** No account of `PUID`'s number exists in the image, and LibreOffice
 exits 77, "User installation could not be completed", for an account it
 cannot look up unless told where its profile goes. Unset, `JWT_SECRET` is
-made anew at every start, signing everyone out. ConvertX reads each flag as
-false unless it is the string `true` (`src/helpers/env.ts`), and they are
-pinned false here: registration stays open for the first account whatever it
-says (the next section), and plain HTTP would strip the cookie's Secure
-flag.
+made anew at every start, giving every browser a new identity. ConvertX
+reads each flag as false unless it is the string `true`
+(`src/helpers/env.ts`). Registration is pinned off, though it stays open for
+the first account whatever it says (the next section), and plain HTTP would
+strip the cookie's Secure flag.
 
 Every LibreOffice run shares the one profile `UserInstallation` names, and a
 second `soffice` started while one runs exits 1 without a word, failing its
@@ -926,7 +992,9 @@ changedetection.io's password is `CHANGEDETECTION_PASSWORD`, which reaches
 it only as its hash, `CHANGEDETECTION_SALTED_PASS`, in `SALTED_PASS`. The
 env step sets each that is empty: `household@<DOMAIN>` and a generated
 password for ConvertX, and for changedetection.io a generated password, or
-the hash of one already set in its Settings, kept as it is.
+the hash of one already set in its Settings, kept as it is. That hash is
+read from the datastore by descriptor (the section on root's reads and
+writes in an app's folder).
 
 **Why.** Each app gave the run of it to its first visitor. ConvertX makes
 its first account at `/setup` whatever `ACCOUNT_REGISTRATION` says, for
@@ -969,6 +1037,37 @@ at each run signs everyone out of changedetection.io at every reload. A
 password set in its Settings while `SALTED_PASS` is set changes nothing. A
 request that honours the operator's proxy fails, or is answered by the
 proxy.
+
+### ConvertX asks no sign-in of its own (2026-12-11)
+
+`ALLOW_UNAUTHENTICATED` is true and `UNAUTHENTICATED_USER_SHARING` false.
+Each browser the gateway lets in is given an identity of its own at its
+first visit: a random number from 2^24 up, in a cookie signed with
+`JWT_SECRET` and kept for a day. Its jobs, uploads and results are its own.
+The account `scripts/convertx-account.sh` makes stays, so that nobody takes
+`/setup`, and nobody needs it. The gateway's `validate.sh` fails ConvertX's
+route on any chain without forward authentication.
+
+**Why.** Every member signed in twice, once to Authentik and once to an
+account the household shared, and then saw every other member's files of
+the day. ConvertX checks the signed identity on each request: a download,
+results page or archive of another identity's job sends the visitor back
+to its own (`src/pages/download.tsx` and `src/pages/results.tsx` at
+v0.20.0), and an identity cannot be made without the key. ConvertX deletes
+every file after a day, so an identity that lasts a day loses nothing. Its
+port answers the Pi alone, and the Pi's route asks Authentik first, so no
+account here kept anyone out whom the gateway let in.
+
+changedetection.io keeps its password. It has one user and trusts no
+header, so without it every member the gateway lets in would read each
+notification URL and the credential it often carries.
+
+**What a naive change would break.** `UNAUTHENTICATED_USER_SHARING` on
+gives every browser the identity 0, and each reaches every other's files.
+`ALLOW_UNAUTHENTICATED` off puts the second sign-in back. ConvertX's route
+on a chain without forward authentication converts for every device on the
+LAN. `smoke.sh` fails the first two, and the gateway's `validate.sh` the
+third.
 
 ### changedetection.io fetches plainly, with no browser beside it (2026-10-10)
 
@@ -1073,7 +1172,7 @@ account's relay, so devices find it by address, which keeps discovery out of
 the firewall. Its interface configures every SSID and VLAN in the house, so
 it is the administrators' alone, like the gateway's other admin tools.
 Rootless, its entrypoint execs Java as the starting account with no `gosu`
-(entrypoint.sh at 6.3.0.112), so no capability is needed. Netty falls back
+(entrypoint.sh at 6.4.0.53), so no capability is needed. Netty falls back
 from its native transport on a `noexec` `/tmp`. With `SHOW_SERVER_LOGS`
 false no `tail` runs beside Java to hold a stop. MongoDB closed within 10
 seconds of every stop in the tests, and the controller's own scheduler then
@@ -1098,14 +1197,16 @@ grace period of seconds could kill MongoDB before a larger database closes.
 each.
 
 **Why.** Neither is bound to anything stored: a new SearXNG key breaks the
-thumbnails of a page already open, and a new ConvertX key signs everyone
-out. So `setup.sh`'s `env` step generates either whenever it is empty,
-without the check media/ makes for a secret an app's state was created with.
-`validate.sh` fails another form, and the two being equal. A secret added
-later that is bound to state must stop instead, as media's `step_env` does.
+thumbnails of a page already open, and a new ConvertX key gives every
+browser a new identity, the day's files out of its reach. So `setup.sh`'s
+`env` step generates either whenever it is empty, without the check media/
+makes for a secret an app's state was created with. `validate.sh` fails
+another form, and the two being equal. A secret added later that is bound to
+state must stop instead, as media's `step_env` does.
 
 **What a naive change would break.** Copying one secret into both makes a
-key read out of SearXNG sign ConvertX's cookies.
+key read out of SearXNG sign ConvertX's identities, so whoever read it could
+reach any browser's files.
 
 ### `make purge` and `make reinstall`, as the gateway's (2026-12-01)
 
@@ -1127,23 +1228,26 @@ as this one is, has (the personal VM's docs/records.md).
 firewall is slow, and SSH could go with the firewall. A reinstall that
 backed up again after a failed one would archive what that one left.
 
-### Backups on the VM's one disk, and an off-box copy optional (2026-11-07)
+### Backups on the VM's data disk, and an off-box copy optional (2026-11-07)
 
-`BACKUP_DEST` sits beside `CONFIG_ROOT`, and `BACKUP_AGE_RECIPIENT` and
+`BACKUP_DEST` sits on the data disk from the host's second HDD, or beside
+`CONFIG_ROOT` on a VM made without one, and `BACKUP_AGE_RECIPIENT` and
 `BACKUP_OFFBOX_REMOTE` are both optional on this VM. The host also keeps a
-weekly dump of the whole VM, off the SSD (the gateway's docs/08-proxmox.md,
-section 12).
+weekly dump of the VM's OS disk, off the SSD (the gateway's
+docs/08-proxmox.md, section 12).
 
-**Why.** This VM has no second disk, and the host's other HDD is not the
-estate's, so the nightly archives undo a mistake made in an app, and only
-the off-box copy outlives the disk. What is at stake here is small: pastes,
-the list of watched pages and ConvertX's account with a day's files. So both
-are the operator's to set, and an empty remote is a note in `validate.sh`,
-`host-prep.sh` and `schedule.sh`, never a failure. `backup-push.sh` refuses
-to send anything off the VM without a recipient, so `validate.sh` fails a
-remote set without one. The dump goes to storage off the SSD, never `local`,
-which is on it, and makes a lost SSD a restore rather than a rebuild, the
-newest archive then bringing back the nights since.
+**Why.** On the data disk the nightly archives undo a mistake made in an app
+and outlive the SSD (the estate's docs/decisions.md, The rootless VMs' bulk
+on a data disk from the HDD). Only the off-box copy outlives the host. What
+is at stake here is small: pastes, the list of watched pages and ConvertX's
+account with a day's files. So both are the operator's to set, and an empty
+remote is a note in `validate.sh` and `schedule.sh`, and in `host-prep.sh`
+where the archives share `CONFIG_ROOT`'s disk, never a failure.
+`backup-push.sh` refuses to send anything off the VM without a recipient, so
+`validate.sh` fails a remote set without one. The dump goes to storage off
+the SSD, never `local`, which is on it, and makes a lost SSD a restore rather
+than a rebuild, the newest archive on the data disk then bringing back the
+nights since.
 
 **What a naive change would break.** Making either required fails installs
 that chose to keep nothing off the VM. A remote without a recipient installs
@@ -1347,8 +1451,8 @@ reads.
 It holds each declared network to an egress class (`EGRESS` in `smoke.sh`,
 by the network's name less `apps_`), probes with `--cap-drop ALL`, pairs
 every "must not" with a control opened from the VM itself, and fails while
-no backup is younger than 26 hours. `setup.sh` makes the first archive
-before its own smoke step.
+no backup is younger than 26 hours. `setup.sh` makes the first archive,
+so the first `make smoke` after an install finds one.
 
 **Why.** Names, ports, health paths and state mounts are what the stack
 files say, as the gateway's monitors read them. `APPS_NETWORKS` keeps its

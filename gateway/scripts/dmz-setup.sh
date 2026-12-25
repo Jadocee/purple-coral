@@ -93,7 +93,7 @@ fi
 # Another host already answering at PI_LAN_IP would share it with this Pi once
 # the switch is made, and the check of the gateway below cannot see that. The
 # neighbour entry is flushed first, so only an answer given now counts.
-if ! ip -4 -o addr show dev "${LAN_IF}" to "${PI_LAN_IP}/32" 2>/dev/null | grep -q .; then
+if ! grep -q . < <(ip -4 -o addr show dev "${LAN_IF}" to "${PI_LAN_IP}/32" 2>/dev/null); then
   ip neigh flush to "${PI_LAN_IP}" dev "${LAN_IF}" >/dev/null 2>&1 || true
   holder=""
   for _ in 1 2 3; do
@@ -136,7 +136,7 @@ while [[ "${pid}" =~ ^[0-9]+$ ]] && ((pid > 1)); do
 done
 SESSION_GOES=0
 if [[ -n "${SESSION_ADDR}" && "${SESSION_ADDR}" != "${PI_LAN_IP}" && "${SESSION_ADDR}" != "${DNS_VIP:-}" ]] &&
-   ip -4 -o addr show dev "${LAN_IF}" to "${SESSION_ADDR}/32" 2>/dev/null | grep -q .; then
+   grep -q . < <(ip -4 -o addr show dev "${LAN_IF}" to "${SESSION_ADDR}/32" 2>/dev/null); then
   SESSION_GOES=1
 fi
 ATTACH="tmux attach"
@@ -500,8 +500,3 @@ else
   revert
   exit 1
 fi
-
-echo
-# sed reads to the end: head would exit early, and SIGPIPE under pipefail
-# would fail the step after the ruleset was kept.
-nft list table inet gateway | sed -n '1,15p'

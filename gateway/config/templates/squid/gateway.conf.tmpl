@@ -28,7 +28,12 @@ http_access deny internal_dst
 http_access allow lan
 http_access allow containers
 
-dns_nameservers ${PI_LAN_IP}
+# AdGuard at its fixed address on gw_edge (stacks/dns.yaml), the bridge both
+# are on. Not PI_LAN_IP: a lookup there left the bridge for the Pi's address
+# and came back DNAT'd and masqueraded, and this one passes between two
+# containers with no NAT (docs/decisions.md, Squid resolves at AdGuard's
+# address on gw_edge).
+dns_nameservers 172.28.0.12
 
 # The image sets this in /etc/squid/conf.d/rock.conf, which stacks/access.yaml
 # hides by mounting squid-conf OVER /etc/squid/conf.d rather than into it, so it

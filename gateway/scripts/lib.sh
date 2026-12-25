@@ -1,6 +1,11 @@
 # shellcheck shell=bash
 # Shared helpers for the host-side scripts. Sourced, never executed.
 
+# Debian gives /usr/sbin, where nft and logrotate are, to root's PATH alone,
+# in a login and in a command ssh runs alike. Steps run as root find them
+# through sudo's secure_path, and the operator's checks find them here.
+case ":${PATH}:" in *:/usr/sbin:*) ;; *) PATH="${PATH}:/usr/sbin" ;; esac
+
 # .env is a Compose env file, not a shell script. Sourcing it would execute
 # anything it contains and would expand any doubled '$$' into a process ID, so
 # every script parses it literally through here.
@@ -14,6 +19,15 @@ load_env() {
     [[ "${key}" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || continue
     export "${key}=${value}"
   done < "${file}"
+}
+
+# A key .env leaves out, as a .env made before the key existed does, takes
+# .env.example's value. A line left empty is a choice too, and keeps it.
+#   env_default ROOT KEY
+env_default() {
+  local key="${2:?env_default needs ROOT and KEY}"
+  [[ -v "${key}" ]] && return 0
+  export "${key}=$(sed -n "s/^${key}=//p" "${1:?}/.env.example" 2>/dev/null | tail -n 1)"
 }
 
 # Sets KEY to VALUE in an env file, in place of its line or after the last,
@@ -82,6 +96,15 @@ require_root() {
 STACK_PROJECT="$(sed -n 's/^name: *//p' "${ROOT}/compose.yaml" 2>/dev/null)" STACK_ROOTLESS=0
 # shellcheck disable=SC2034  # read by ../tools/podman.sh
 STACK_ENV_DIR="/etc/selfhost-${STACK_PROJECT:?compose.yaml names no project}/env"
+# A file a service binds from config/static is read as it starts. The
+# gateway's stack step follows each by its content (setup.sh, STATIC_READS).
+# The standby has no such step, so an up restarts its Unbound once
+# gateway.conf or unbound.conf is newer than its start.
+# shellcheck disable=SC2034  # read by ../tools/podman.sh
+case "${STACK_PROJECT}" in
+  standby) STACK_STATIC=1 ;;
+  *) STACK_STATIC=0 ;;
+esac
 # shellcheck source=../../tools/podman.sh
 source "${ROOT}/../tools/podman.sh" 2>/dev/null || {
   echo "tools/ is not checked out beside this directory, and the stacks run through it:" >&2
@@ -93,7 +116,7 @@ source "${ROOT}/../tools/podman.sh" 2>/dev/null || {
 # volume, which no stack names. check-tags.sh reads this line, and Renovate
 # moves it with the scripts' other helper images (renovate.json5).
 # shellcheck disable=SC2034  # read by the scripts that source this file
-HELPER_IMAGE=docker.io/library/alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
+HELPER_IMAGE=docker.io/library/alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
 
 # Resolves a volume to its path on the host. Used by the log and restore
 # tooling, which has to work on files the containers are not running for.

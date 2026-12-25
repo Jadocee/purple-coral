@@ -22,15 +22,38 @@
 #   --omada          the apps VM's memory for its omada profile, with
 #                    --convert or alone
 #   --gpu <address>  the media VM's card, at its PCI address as lspci prints
-#                    it, which proxmox-host.sh --gpu has handed to vfio-pci.
+#                    it, which proxmox-host.sh --gpu has handed to vfio-pci,
+#                    or auto for the one display card vfio-pci holds.
 #                    Attached once the first boot is done, with Secure Boot
 #                    off (media/docs/decisions.md)
 #   --data-disk <path>
 #                    the media VM's library disk, whole, by its name under
 #                    /dev/disk/by-id. The host must use none of it. Left out
 #                    of the host's backups, as the library is too big for them
+#   --hdd <GiB>      the apps or personal VM's data disk, thin on the host's
+#                    HDD, storage hdd, which proxmox-host.sh --hdd makes: 64
+#                    by default wherever the host has it, and 0 for none.
+#                    Left out of the host's backups like the library
+#   --hdd keep       the data disk an earlier VM of the same --vmid left on
+#                    storage hdd, the archives on it, attached as it is,
+#                    to rebuild after a lost SSD
 #   --render <dir>   write the cloud-init files to <dir> and stop, with no
 #                    Proxmox needed. tests/proxmox-vm.sh boots them
+#
+#   ssh root@<host> bash -s -- --survey < gateway/scripts/proxmox-vm.sh
+#
+# prints what scripts/vm-install.sh asks of the host before it asks the
+# operator anything, and changes nothing: whether it can start a VM and
+# whether vmbr0 carries one, its VMs and which of them are builds of this
+# script's that did not finish, its display cards, whole disks with what
+# each holds, and whether it has storage hdd.
+#
+#   ssh root@<host> bash -s -- --remove <vmid> < gateway/scripts/proxmox-vm.sh
+#
+# removes a build of this script's that did not finish, stopped first if it
+# runs, with its snippets. Its first boot never passed, so it holds nothing
+# to keep. Refused for any other VM, and for one holding a volume on storage
+# hdd, which qm destroy would free with it.
 #
 # The disk is Debian 13's cloud image, pinned and checked by its SHA-512.
 # Its first boot takes cloud-init's files from a drive Proxmox builds: the
@@ -38,39 +61,287 @@
 # operator and one for root, both shown once at the end, OpenSSH from
 # trixie-backports as tools/host-packages.sh pins it, and what make setup
 # needs to start. The host then checks the guest through its agent, turns
-# cloud-init off for good, takes the drive away and starts the VM afresh. A
-# first boot that cannot start the agent, most often one that never reached
-# Debian's mirror, powers itself off for the host to see.
+# cloud-init off for good, takes the drive away and starts the VM afresh,
+# waiting until its sshd listens. A first boot that cannot start the agent,
+# most often one that never reached Debian's mirror, powers itself off for
+# the host to see. A VM that cannot start at all is removed with its
+# snippets, as nothing is on it yet. One made that then does not come back
+# still shows its host keys and passwords.
 set -euo pipefail
 
-IMAGE_URL="https://cloud.debian.org/images/cloud/trixie/20261209-2687/debian-13-generic-amd64-20261209-2687.qcow2"
-IMAGE_SHA512="57c43b80ddfa1d097bbc97d4cade1b13e6804bbd292e529354a5abe492e43a4f9b215f38ec6229cd517621caa2970fba7905a3df5b7869de26faa42e5ad77795"
+IMAGE_URL="https://cloud.debian.org/images/cloud/trixie/20261217-2695/debian-13-generic-amd64-20261217-2695.qcow2"
+IMAGE_SHA512="9f1a8c1fbca490070086a4c815400a9e6da6815aabe14cc855f295177feb51b4d24eb88beeafcd8979231f7b0571b03cea264aa4a1c4eb8e18fcbcf8fb953c96"
 IMAGE_DIR=/var/lib/vz/import
 SNIPPETS=local
 LAN_IF=ens18
 BRIDGE=vmbr0
+BRIDGE_SYS=/sys/class/net/vmbr0/bridge
 VLAN_TAG=1
 SSH_FLOOR="1:10.6p2-1~bpo13+1"
 PACKAGES=(qemu-guest-agent sudo git make ca-certificates)
 FIRST_BOOT_MINUTES=20
+SECOND_BOOT_MINUTES=5
 KEY_TYPES='ssh-mldsa44-ed25519|ssh-ed25519|sk-ssh-ed25519@openssh\.com|ecdsa-sha2-nistp(256|384|521)|sk-ecdsa-sha2-nistp256@openssh\.com|ssh-rsa'
 RSA_MIN=3072
 SYS=/sys
+PROC=/proc
+KVM=/dev/kvm
+QEMU_RUN=/var/run/qemu-server
+CONSOLE_DIR=/var/log
 
 usage() {
   echo "usage: proxmox-vm.sh <media|apps|personal|renovate> <address>[/<prefix>] <user> [--gateway <ip>] [--dns <ip>]" >&2
   echo "       [--key '<public key>']... [--vmid <n>] [--storage <id>] [--convert] [--omada] [--render <dir>]" >&2
-  echo "       [--gpu <address>] [--data-disk /dev/disk/by-id/<disk>]" >&2
+  echo "       [--gpu <address> | auto] [--data-disk /dev/disk/by-id/<disk>] [--hdd <GiB> | keep]" >&2
+  echo "       proxmox-vm.sh --survey" >&2
+  echo "       proxmox-vm.sh --remove <vmid>" >&2
+  echo "       proxmox-vm.sh --wipe /dev/disk/by-id/<disk>" >&2
   exit 2
 }
 die() { printf '%s\n' "$*" >&2; exit 1; }
 
-gateway="" dns="" vmid="" storage=local-lvm convert=0 omada=0 render="" mac="" gpu="" data_disk="" keys=() args=()
+# Why this host can start no VM, or nothing where it can. qemu-server starts
+# none without /dev/kvm (kvm_version() in QemuServer.pm), which the kernel
+# makes once kvm_amd or kvm_intel loads, and the kernel takes the svm or vmx
+# flag away while the firmware has the feature off (amd.c and feat_ctl.c), so
+# the flag tells the firmware from the module. proxmox-host.sh --check says
+# the same, and tools/estate.py check holds the two copies alike.
+no_kvm() {
+  local vendor flag feature module setting
+  [[ ! -c "${KVM}" ]] || return 0
+  vendor="$(sed -n '/^vendor_id[[:space:]]*:[[:space:]]*/{s///p;q;}' "${PROC}/cpuinfo" 2>/dev/null)" || vendor=""
+  case "${vendor}" in
+    AuthenticAMD | HygonGenuine) flag=svm feature=SVM module=kvm_amd setting="SVM Mode" ;;
+    GenuineIntel) flag=vmx feature=VT-x module=kvm_intel setting="Intel Virtualization Technology" ;;
+    *)
+      echo "${KVM} is missing. Turn the processor's virtualisation on in the firmware's setup (docs/08-proxmox.md §2)"
+      return 0 ;;
+  esac
+  if grep -qE "^flags[[:space:]]*:.* ${flag}( |\$)" "${PROC}/cpuinfo" 2>/dev/null; then
+    echo "${KVM} is missing, though the processor offers ${feature}. ${module} is not loaded, and modprobe ${module} says why"
+  else
+    echo "${KVM} is missing, as ${feature} is off in the firmware. Turn on ${setting} in its setup (docs/08-proxmox.md §2)"
+  fi
+}
+
+# Whether vmbr0 carries a LAN VM, a word and then why, for any but yes: yes,
+# unaware or missing. Each VM takes VLAN tag 1, which keeps it in VLAN 1,
+# untagged on the wire, on a VLAN-aware bridge alone. On one that is not,
+# Proxmox puts it on vmbr0v1 over nic0.1, so its traffic leaves tagged and the
+# untagged replies never reach it (docs/decisions.md). proxmox-host.sh makes
+# the bridge VLAN-aware.
+bridge_state() {
+  if [[ ! -d "${BRIDGE_SYS}" ]]; then
+    printf 'missing\tthere is no bridge %s here, which every VM is on and which Proxmox'"'"'s installer makes (docs/08-proxmox.md §5)\n' "${BRIDGE}"
+  elif [[ "$(cat "${BRIDGE_SYS}/vlan_filtering" 2>/dev/null)" != 1 ]]; then
+    printf 'unaware\t%s is not VLAN-aware, so a VM'"'"'s VLAN tag 1 would send its traffic tagged and the VM would reach nothing. make proxmox-host makes it VLAN-aware (docs/08-proxmox.md §5)\n' "${BRIDGE}"
+  else
+    echo yes
+  fi
+}
+
+# The paths of the estate's snippets that the VM's settings, qm config's
+# output, name in cicustom, as a build of this script's names them until its
+# first boot passes.
+own_snippets() {
+  local file
+  while read -r file; do
+    [[ "${file}" =~ ^estate-[a-z]+-(user|network)\.yaml$ ]] || continue
+    pvesm path "${SNIPPETS}:snippets/${file}"
+  done < <(sed -n 's/^cicustom: //p' <<<"$1" | tr ',' '\n' | sed -n "s#^[a-z]*=${SNIPPETS}:snippets/##p")
+}
+unfinished() { [[ -n "$(own_snippets "$1")" ]]; }
+
+# A build of this script's that did not finish, stopped if it runs, then
+# removed with its snippets. qm destroy frees the volumes the VM's settings
+# name and it owns, never a disk given whole, and with
+# --destroy-unreferenced-disks 0 no other volume of its ID, such as a data
+# disk kept on storage hdd (destroy_vm in qemu-server's QemuServer.pm).
+remove_vm() {
+  local id="$1" conf name held snippets
+  conf="$(qm config "${id}" 2>/dev/null)" || die "No VM ${id} is on this host: qm list lists them."
+  name="$(sed -n 's/^name: //p' <<<"${conf}")"
+  unfinished "${conf}" ||
+    die "VM ${id}, ${name:-unnamed}, is no build of this script's that did not finish, so it is left as it is."
+  held="$(sed -nE 's/^((scsi|sata|virtio|ide|efidisk|tpmstate|unused)[0-9]+): (hdd:[^,]+).*/\3 as \1/p' <<<"${conf}" | paste -sd ',' | sed 's/,/, /g')"
+  [[ -z "${held}" ]] ||
+    die "VM ${id} holds ${held} on storage hdd, which qm destroy would free with it, so it is left as it is."
+  mapfile -t snippets < <(own_snippets "${conf}")
+  if grep -q 'status: running' < <(qm status "${id}" 2>/dev/null); then
+    qm stop "${id}" >/dev/null
+  fi
+  qm destroy "${id}" --purge 1 --destroy-unreferenced-disks 0 >/dev/null
+  (( ${#snippets[@]} == 0 )) || rm -f -- "${snippets[@]}"
+  echo "Removed VM ${id}, ${name}, a build that did not finish, with its snippets."
+}
+
+# The host's whole disks, a line each, its fields by tabs: the first name
+# under /dev/disk/by-id, the kernel's name, size and model, and "host" where
+# the host holds the disk itself, mounted or a member of LVM, ZFS, RAID or
+# swap, or "free".
+host_disks() {
+  local l real seen=" " use about
+  for l in /dev/disk/by-id/*; do
+    [[ -b "${l}" && "${l}" != *-part[0-9]* ]] || continue
+    real="$(readlink -f "${l}")" || continue
+    [[ "${seen}" != *" ${real} "* && "$(lsblk -ndro TYPE "${real}" 2>/dev/null)" == disk ]] || continue
+    seen+="${real} "
+    use=free
+    if grep -qvx '' < <(lsblk -nro MOUNTPOINT "${real}" 2>/dev/null) ||
+      grep -qxE 'LVM2_member|zfs_member|linux_raid_member|swap' < <(lsblk -nro FSTYPE "${real}" 2>/dev/null); then
+      use=host
+    fi
+    about="$(lsblk -ndo SIZE,MODEL "${real}" 2>/dev/null | sed 's/^ *//; s/ *$//; s/  */ /g')" || about=""
+    printf '%s\t%s\t%s\t%s\n' "${l}" "${real}" "${about:--}" "${use}"
+  done
+}
+
+# What the whole disk at $1 holds, two fields by a tab. The first is its
+# class. blank holds nothing. table holds a partition table with no partition
+# in it, which storage hdd takes as blank. media holds a filesystem labelled
+# media, which the media VM's setup keeps. other holds anything else. The
+# second says what it holds in words, a lone hyphen for nothing. wipefs reads
+# the disk's own signatures off it, as proxmox-host.sh's --hdd does, and a
+# disk it cannot read is taken to hold something.
+disk_holds() {
+  local real="$1" all sigs class=other i text="" names=() types=() labels=() words=()
+  mapfile -t names < <(lsblk -nrpo NAME "${real}" 2>/dev/null)
+  mapfile -t types < <(lsblk -nro FSTYPE "${real}" 2>/dev/null)
+  mapfile -t labels < <(lsblk -nro LABEL "${real}" 2>/dev/null)
+  if ! all="$(wipefs --noheadings --output TYPE "${real}" 2>/dev/null)"; then
+    printf 'other\tsignatures wipefs could not read\n'
+    return 0
+  fi
+  sigs="$(sort -u <<<"${all}" | { grep -vxE 'PMBR|gpt|dos|' || true; } | paste -sd ',' | sed 's/,/, /g')"
+  if (( ${#names[@]} <= 1 )) && [[ -z "${sigs}" ]]; then
+    if [[ -z "${all}" ]]; then printf 'blank\t-\n'; else printf 'table\tan empty partition table\n'; fi
+    return 0
+  fi
+  [[ -z "${sigs}" ]] || words+=("${sigs}${labels[0]:+ labelled ${labels[0]}}")
+  for (( i = 1; i < ${#names[@]}; i++ )); do
+    words+=("${names[i]##*/} (${types[i]:-no filesystem}${labels[i]:+, labelled ${labels[i]}})")
+  done
+  for (( i = 0; i < ${#labels[@]}; i++ )); do [[ "${labels[i]}" != media ]] || class=media; done
+  for (( i = 0; i < ${#words[@]}; i++ )); do
+    if (( i == 0 )); then text="${words[i]}"
+    elif (( i == ${#words[@]} - 1 )); then text+=" and ${words[i]}"
+    else text+=", ${words[i]}"; fi
+  done
+  printf '%s\t%s\n' "${class}" "$(tr -cd '[:print:]' <<<"${text}")"
+}
+
+# A whole disk neither the host nor any VM holds, wiped of every signature,
+# its partitions' first and then its own, so that storage hdd or the media
+# VM's setup takes it as blank. Refused, with nothing changed, for any other.
+wipe_disk() {
+  local name="$1" real l r about use="" id dev d h i held="" class holds parts=()
+  [[ "${name}" == /dev/disk/by-id/* && "${name#/dev/disk/by-id/}" =~ ^[A-Za-z0-9._:-]+$ && "${name}" != *-part[0-9]* ]] ||
+    die "'${name}' is not a whole disk by its name under /dev/disk/by-id."
+  real="$(readlink -f "${name}")"
+  while IFS=$'\t' read -r l r about use; do
+    [[ "${r}" == "${real}" ]] && break
+    use=""
+  done < <(host_disks)
+  [[ -n "${use}" ]] || die "${name} is no whole disk here."
+  [[ "${use}" == free ]] || die "${name} is the host's own, mounted or in use by it, so it is not wiped."
+  while read -r id _; do
+    [[ "${id}" =~ ^[0-9]+$ ]] || continue
+    while read -r dev; do
+      [[ "$(readlink -f "${dev}" 2>/dev/null)" != "${real}" ]] || die "${name} is VM ${id}'s, so it is not wiped."
+    done < <(qm config "${id}" 2>/dev/null | sed -nE 's#^(scsi|sata|virtio|ide)[0-9]+: (/dev/[^,]+).*#\2#p')
+  done < <(qm list 2>/dev/null)
+  mapfile -t parts < <(lsblk -nrpo NAME "${real}" 2>/dev/null)
+  for d in "${parts[@]}"; do
+    for h in "${SYS}/class/block/${d##*/}/holders"/*; do [[ ! -e "${h}" ]] || held+=" ${h##*/}"; done
+  done
+  [[ -z "${held}" ]] || die "${name} is held by${held}, so it is not wiped."
+  IFS=$'\t' read -r class holds < <(disk_holds "${real}")
+  if [[ "${class}" == blank ]]; then echo "${name} is blank already."; return 0; fi
+  for (( i = ${#parts[@]} - 1; i >= 1; i-- )); do wipefs -q -a "${parts[i]}"; done
+  wipefs -q -a "${real}"
+  udevadm settle 2>/dev/null || true
+  echo "Wiped ${name}, which held ${holds}."
+}
+
+# What --survey prints, a fact a line, its fields by tabs, a field lacking a
+# value given as -, since read joins empty fields between tabs:
+#   kvm   <yes or no> <why not, for no>
+#   bridge <yes, unaware or missing, whether vmbr0 carries a LAN VM> <why,
+#         for any but yes>
+#   vm    <vmid> <name> <status> <net0's MAC> <unfinished, for a build of
+#         this script's whose first boot never passed, or ->
+#   card  <PCI address> <NVIDIA, Intel, AMD or other> <driver or none> <boot_vga>
+#   disk  <by-id name> <kernel's name> <size and model> <free, host or vm <vmid>>
+#         <blank, table, media or other> <what it holds, in words>, the last
+#         two a lone hyphen each for a disk that is not free
+#   hdd   <yes or no>
+survey() {
+  local id name status conf mac left dev d drv maker l real about use why holds
+  local -A attached=()
+  why="$(no_kvm)"
+  if [[ -z "${why}" ]]; then printf 'kvm\tyes\n'; else printf 'kvm\tno\t%s\n' "${why}"; fi
+  printf 'bridge\t%s\n' "$(bridge_state)"
+  while read -r id name status _; do
+    [[ "${id}" =~ ^[0-9]+$ ]] || continue
+    conf="$(qm config "${id}" 2>/dev/null)" || conf=""
+    mac="$(sed -n 's/^net0: [a-z0-9]*=\([0-9A-Fa-f:]*\),.*/\1/p' <<<"${conf}")"
+    left=-
+    ! unfinished "${conf}" || left=unfinished
+    printf 'vm\t%s\t%s\t%s\t%s\t%s\n' "${id}" "${name}" "${status}" "${mac:--}" "${left}"
+    # A disk gone from the host resolves to nothing, and names no disk here.
+    while read -r dev; do
+      real="$(readlink -f "${dev}" 2>/dev/null)" || real=""
+      [[ -z "${real}" ]] || attached["${real}"]="${id}"
+    done < <(sed -nE 's#^(scsi|sata|virtio|ide)[0-9]+: (/dev/[^,]+).*#\2#p' <<<"${conf}")
+  done < <(qm list 2>/dev/null)
+  for d in "${SYS}"/bus/pci/devices/*.0; do
+    [[ "$(cat "${d}/class" 2>/dev/null)" == 0x03* ]] || continue
+    case "$(cat "${d}/vendor" 2>/dev/null)" in
+      0x10de) maker=NVIDIA ;;
+      0x8086) maker=Intel ;;
+      0x1002) maker=AMD ;;
+      *) maker=other ;;
+    esac
+    drv="$(readlink "${d}/driver" 2>/dev/null)" || drv=none
+    printf 'card\t%s\t%s\t%s\t%s\n' "${d##*/}" "${maker}" "${drv##*/}" "$(cat "${d}/boot_vga" 2>/dev/null || echo 0)"
+  done
+  while IFS=$'\t' read -r l real about use; do
+    [[ -z "${attached[${real}]:-}" ]] || use="vm ${attached[${real}]}"
+    holds="$(printf -- '-\t-')"
+    [[ "${use}" != free ]] || holds="$(disk_holds "${real}")"
+    printf 'disk\t%s\t%s\t%s\t%s\t%s\n' "${l}" "${real}" "${about}" "${use}" "${holds}"
+  done < <(host_disks)
+  if pvesm status --storage hdd >/dev/null 2>&1; then printf 'hdd\tyes\n'; else printf 'hdd\tno\n'; fi
+}
+
+if [[ "${1:-}" == --survey ]]; then
+  (( $# == 1 )) || usage
+  [[ $EUID -eq 0 ]] || die "Run as root, as ssh root@ does."
+  command -v qm >/dev/null && command -v pvesm >/dev/null || die "This is no Proxmox host: qm or pvesm is missing."
+  survey
+  exit 0
+fi
+if [[ "${1:-}" == --remove ]]; then
+  (( $# == 2 )) && [[ "$2" =~ ^[1-9][0-9]{2,8}$ ]] || usage
+  [[ $EUID -eq 0 ]] || die "Run as root, as ssh root@ does."
+  command -v qm >/dev/null && command -v pvesm >/dev/null || die "This is no Proxmox host: qm or pvesm is missing."
+  remove_vm "$2"
+  exit 0
+fi
+if [[ "${1:-}" == --wipe ]]; then
+  (( $# == 2 )) || usage
+  [[ $EUID -eq 0 ]] || die "Run as root, as ssh root@ does."
+  command -v qm >/dev/null || die "This is no Proxmox host: qm is missing."
+  wipe_disk "$2"
+  exit 0
+fi
+
+gateway="" dns="" vmid="" storage=local-lvm convert=0 omada=0 render="" mac="" gpu="" data_disk="" hdd="" keys=() args=()
 while (( $# )); do
   case "$1" in
     --convert) convert=1; shift; continue ;;
     --omada) omada=1; shift; continue ;;
-    --gateway | --dns | --key | --vmid | --storage | --render | --mac | --gpu | --data-disk) [[ $# -ge 2 && -n "$2" ]] || usage ;;
+    --gateway | --dns | --key | --vmid | --storage | --render | --mac | --gpu | --data-disk | --hdd) [[ $# -ge 2 && -n "$2" ]] || usage ;;
     -*) usage ;;
     *) args+=("$1"); shift; continue ;;
   esac
@@ -84,6 +355,7 @@ while (( $# )); do
     --mac) mac="$2" ;;
     --gpu) gpu="$2" ;;
     --data-disk) data_disk="$2" ;;
+    --hdd) hdd="$2" ;;
   esac
   shift 2
 done
@@ -108,6 +380,18 @@ fi
 slot="" card=""
 if [[ -n "${gpu}" ]]; then
   [[ "${vm}" == media ]] || die "--gpu is the media VM's alone."
+  if [[ "${gpu}" == auto ]]; then
+    held=()
+    for d in "${SYS}"/bus/pci/devices/*.0; do
+      [[ "$(cat "${d}/class" 2>/dev/null)" == 0x03* && "$(readlink "${d}/driver" 2>/dev/null)" == */vfio-pci ]] && held+=("${d##*/}")
+    done
+    (( ${#held[@]} )) ||
+      die "--gpu auto found no display card on vfio-pci: proxmox-host.sh --gpu auto hands the card over, and the host's next boot gives it to vfio-pci."
+    (( ${#held[@]} == 1 )) ||
+      die "--gpu auto found ${#held[@]} display cards on vfio-pci (${held[*]}): give the media VM's, --gpu 01:00 or the like."
+    gpu="${held[0]%.0}"
+    echo "--gpu auto: the card at ${gpu}, which vfio-pci holds."
+  fi
   [[ "${gpu,,}" =~ ^(([0-9a-f]{4}):)?([0-9a-f]{2}):([0-9a-f]{2})(\.[0-7])?$ ]] ||
     die "'${gpu}' is no PCI address. lspci prints the card's as 01:00.0, and --gpu takes 01:00 for all of its functions."
   slot="${BASH_REMATCH[2]:-0000}:${BASH_REMATCH[3]}:${BASH_REMATCH[4]}"
@@ -123,10 +407,39 @@ if [[ -n "${gpu}" ]]; then
     *) die "The card at ${slot} is not NVIDIA's, Intel's or AMD's, the makers media/compose.gpu-*.yaml serve." ;;
   esac
 fi
+if [[ -n "${hdd}" ]]; then
+  [[ "${vm}" == apps || "${vm}" == personal ]] ||
+    die "--hdd is the apps and personal VMs' alone. The media VM takes a whole disk by --data-disk."
+  if [[ "${hdd}" == keep ]]; then
+    [[ -n "${vmid}" ]] || die "--hdd keep needs --vmid, the ID in the kept disk's name, vm-<vmid>-disk-0."
+  else
+    [[ "${hdd}" =~ ^(0|[1-9][0-9]{0,3})$ ]] || die "--hdd takes the data disk's size in GiB, 4096 at most, 0 for none, or keep."
+    (( hdd <= 4096 )) || die "--hdd takes the data disk's size in GiB, 4096 at most, 0 for none, or keep."
+  fi
+fi
+# The host's whole disks by their names under /dev/disk/by-id, each with its
+# kernel name, size and model, and whether the host itself holds it: one name
+# a disk, after the line the message gives. With a name the kernel gave a
+# disk, that disk's name there alone.
+disk_help() {
+  local l real about use own list=""
+  while IFS=$'\t' read -r l real about use; do
+    if [[ "$1" != /dev/disk/by-id/* && "$(readlink -f "$1")" == "${real}" ]]; then
+      echo "$1 is ${l} there: give that."
+      return 0
+    fi
+    own=""
+    [[ "${use}" != host ]] || own=", the host's own"
+    [[ "${about}" != - ]] || about=""
+    list+=$'\n'"  ${l} (${real}${about:+, ${about}}${own})"
+  done < <(host_disks)
+  if [[ -n "${list}" ]]; then echo "The host's whole disks, by those names:${list}"
+  else echo "ls -l /dev/disk/by-id/ | grep -v part lists them."; fi
+}
 if [[ -n "${data_disk}" ]]; then
   [[ "${vm}" == media ]] || die "--data-disk is the media VM's alone."
   [[ "${data_disk}" =~ ^/dev/disk/by-id/[A-Za-z0-9._:-]+$ && "${data_disk}" != *-part[0-9]* ]] ||
-    die "'${data_disk}' is not a whole disk under /dev/disk/by-id, whose names stay the same from boot to boot: ls -l /dev/disk/by-id/ | grep -v part lists them."
+    die "'${data_disk}' is not a whole disk under /dev/disk/by-id, whose names stay the same from boot to boot. $(disk_help "${data_disk}")"
 fi
 [[ "${user}" =~ ^[a-z_][a-z0-9_-]{0,31}$ && "${user}" != root && "${user}" != debian ]] ||
   die "'${user}' is no name for the operator: lower case letters, digits, _ and -, starting with a letter, and not root."
@@ -138,9 +451,27 @@ ip="${address%/*}"
 prefix=""
 [[ "${address}" == */* ]] && prefix="${address#*/}"
 [[ "${ip}" =~ ${ipv4_re} ]] || die "'${ip}' is no IPv4 address."
-if [[ -z "${prefix}" ]]; then
-  prefix="$(ip -4 -o addr show dev "${BRIDGE}" 2>/dev/null | awk '{split($4, a, "/"); print a[2]; exit}')"
-  [[ -n "${prefix}" ]] || die "${BRIDGE} has no IPv4 address here to take the prefix from: give the address as ${ip}/<prefix>."
+# The LAN's prefix: that of the bridge's own address on the network that
+# holds the VM's, or of the kernel's route there. A /31 or /32, such as an
+# address routed to the host beside its own, holds no LAN and is passed over.
+lan_prefix() {
+  local net a p m
+  while read -r net; do
+    a="${net%/*}" p="${net#*/}"
+    [[ "${net}" == */* && "${a}" =~ ${ipv4_re} && "${p}" =~ ^[0-9]+$ ]] && (( p >= 8 && p <= 30 )) || continue
+    m=$(( (0xffffffff << (32 - p)) & 0xffffffff ))
+    if (( ($(ip_int "${ip}") & m) == ($(ip_int "${a}") & m) )); then echo "${p}"; return 0; fi
+  done < <(ip -4 -o addr show dev "${BRIDGE}" 2>/dev/null | awk '{for (i = 3; i < NF; i++) if ($i == "inet") print $(i + 1)}'
+    ip -4 route show dev "${BRIDGE}" scope link 2>/dev/null | awk '{print $1}')
+  return 1
+}
+if [[ -z "${prefix}" ]] && ! prefix="$(lan_prefix)"; then
+  bridge_addrs="$(ip -4 -o addr show dev "${BRIDGE}" 2>/dev/null | awk '{for (i = 3; i < NF; i++) if ($i == "inet") {printf "%s%s", s, $(i + 1); s = ", "}}')"
+  [[ -n "${bridge_addrs}" ]] || die "${BRIDGE} has no IPv4 address here to take the prefix from: give the address as ${ip}/<prefix>."
+  die "${BRIDGE} holds ${bridge_addrs}, and none of it is a LAN that holds ${ip}, so the VM's prefix cannot be taken from it." \
+    "Give the address as ${ip}/<prefix>, ${ip}/24 on most home networks. A host that holds its own address as /32 reaches" \
+    "the LAN through the router alone: give ${BRIDGE}'s address line in /etc/network/interfaces the LAN's prefix, then" \
+    "ifreload -a (docs/08-proxmox.md §5)."
 fi
 [[ "${prefix}" =~ ^[0-9]+$ ]] && (( prefix >= 8 && prefix <= 30 )) || die "/${prefix} is no prefix for a LAN address."
 [[ -n "${gateway}" ]] ||
@@ -208,6 +539,34 @@ root_password="$(new_password)"
 operator_hash="$(hash_password "${operator_password}")"
 root_hash="$(hash_password "${root_password}")"
 
+# What a first boot that could not install the guest agent prints to its
+# console before it powers off, for the host to read: the address it holds,
+# whether the gateway and an on-link resolver answer its ARP, whether the
+# resolver looks Debian's mirror up, and whether a connection opens to the
+# mirror, or to the proxy apt goes through where it has one.
+probe_text() {
+  sed -e "s/@IF@/${LAN_IF}/g" -e "s/@GW@/${gateway}/g" -e "s/@DNS@/${dns}/g" <<'EOF'
+if ! dpkg-query -W -f='${Status}' qemu-guest-agent 2>/dev/null | grep -q 'ok installed'; then
+  say() { echo "selfhost-probe: $*"; }
+  say "address $(ip -4 -o addr show dev @IF@ 2>/dev/null | awk '{print $4; exit}')"
+  for h in @GW@ @DNS@; do
+    ip route get "$h" 2>/dev/null | grep -q ' via ' && continue
+    bash -c "echo >/dev/udp/$h/9" 2>/dev/null
+    sleep 3
+    if ip neigh show "$h" | grep -q lladdr; then say "neighbour $h yes"; else say "neighbour $h no"; fi
+  done
+  target="$(apt-config dump 2>/dev/null | sed -n 's|^Acquire::https\{0,1\}::Proxy "[a-z]*://\([^@/"]*@\)\{0,1\}\([^/"]*\).*|\2|p' | head -n 1)"
+  if [ -z "$target" ]; then
+    if getent ahostsv4 deb.debian.org >/dev/null; then say "lookup yes"; else say "lookup no"; fi
+    target=deb.debian.org:80
+  fi
+  case "$target" in *:*) ;; *) target="$target:80" ;; esac
+  if timeout 10 bash -c "exec 3<>/dev/tcp/${target%:*}/${target##*:}" 2>/dev/null; then say "connect $target yes"
+  else say "connect $target no"; fi
+fi
+EOF
+}
+
 user_data() {
   local k fqdn=""
   [[ -n "${domain}" ]] && fqdn="${vm}.${domain}"
@@ -264,6 +623,8 @@ user_data() {
   echo "  - [chown, '${user}:${user}', /home/${user}/.ssh]"
   echo "  - [chmod, '0700', /home/${user}/.ssh]"
   [[ "${card}" != NVIDIA ]] || echo "  - [update-initramfs, -u, -k, all]"
+  echo "  - |"
+  probe_text | sed 's/^/    /'
   echo "  - [systemctl, start, qemu-guest-agent.service]"
   echo "power_state:"
   echo "  mode: poweroff"
@@ -320,9 +681,14 @@ fi
 [[ $EUID -eq 0 ]] || die "Run as root, as ssh root@ does."
 command -v pveversion >/dev/null && command -v qm >/dev/null || die "This is no Proxmox host: pveversion or qm is missing."
 command -v curl >/dev/null || die "curl is missing here."
+why="$(no_kvm)"
+[[ -z "${why}" ]] || die "This host can start no VM, so none is made: ${why}."
+IFS=$'\t' read -r bridge_now why < <(bridge_state)
+[[ "${bridge_now}" == yes ]] || die "No VM is made: ${why}."
 
-pvesh get /cluster/resources --type vm --output-format json 2>/dev/null | grep -qF "\"name\":\"${vm}\"" &&
-  die "A VM called ${vm} exists already. A VM is installed again from nothing: back it up, then qm destroy <vmid> --purge."
+grep -qF "\"name\":\"${vm}\"" < <(pvesh get /cluster/resources --type vm --output-format json 2>/dev/null) &&
+  die "A VM called ${vm} exists already. A VM is installed again from nothing: back it up, then qm destroy <vmid> --purge." \
+    "One whose build did not finish goes by --remove <vmid>."
 if [[ -z "${vmid}" ]]; then
   vmid="$(pvesh get /cluster/nextid)"
 fi
@@ -340,7 +706,7 @@ esac
 used_by() {
   local id
   for id in $(pvesh get /cluster/resources --type vm --output-format json 2>/dev/null | grep -oE '"vmid":[0-9]+' | cut -d: -f2); do
-    if qm config "${id}" 2>/dev/null | grep -qE "$1"; then echo "${id}"; return 0; fi
+    if grep -qE "$1" < <(qm config "${id}" 2>/dev/null); then echo "${id}"; return 0; fi
   done
   return 1
 }
@@ -357,20 +723,43 @@ if [[ -n "${slot}" ]]; then
 fi
 disk_opts=""
 if [[ -n "${data_disk}" ]]; then
-  [[ -b "${data_disk}" ]] || die "${data_disk} is no disk here: ls -l /dev/disk/by-id/ | grep -v part lists them."
+  [[ -b "${data_disk}" ]] || die "${data_disk} is no disk here. $(disk_help "${data_disk}")"
   real="$(readlink -f "${data_disk}")"
   [[ "$(lsblk -ndro TYPE "${real}")" == disk ]] || die "${data_disk} is ${real}, which is no whole disk."
-  in_use="$(lsblk -nro MOUNTPOINT "${real}" | grep -m 1 . || true)"
+  in_use="$(grep -m 1 . < <(lsblk -nro MOUNTPOINT "${real}") || true)"
   [[ -z "${in_use}" ]] || die "The host has ${real} mounted at ${in_use}, so it is not free to give the VM."
-  in_use="$(lsblk -nro FSTYPE "${real}" | grep -m 1 -xE 'LVM2_member|zfs_member|linux_raid_member|swap' || true)"
+  in_use="$(grep -m 1 -xE 'LVM2_member|zfs_member|linux_raid_member|swap' < <(lsblk -nro FSTYPE "${real}") || true)"
   [[ -z "${in_use}" ]] || die "${real} holds ${in_use}, which the host takes up at boot. Clear it first, if nothing on it is wanted: wipefs -a ${real}."
-  in_use="$(lsblk -nro TYPE "${real}" | grep -m 1 -vxE 'disk|part' || true)"
+  in_use="$(grep -m 1 -vxE 'disk|part' < <(lsblk -nro TYPE "${real}") || true)"
   [[ -z "${in_use}" ]] || die "The host has ${real} open as ${in_use}, so it is not free to give the VM."
   if other="$(used_by "(^|[ =:,])(${data_disk}|${real})(,|$)")"; then
     die "VM ${other} has ${data_disk} already."
   fi
   disk_opts="backup=0,iothread=1"
   [[ "$(lsblk -ndro ROTA "${real}")" != 0 ]] || disk_opts+=",discard=on,ssd=1"
+fi
+# The apps and personal VMs' images and archives, off the SSD, on a thin
+# volume of the HDD's pool wherever the host has one.
+hdd_gib=0 hdd_kept=""
+if [[ ("${vm}" == apps || "${vm}" == personal) && "${hdd}" != 0 ]]; then
+  if pvesm status --storage hdd 2>/dev/null | awk 'NR > 1 && $3 == "active" {found = 1} END {exit !found}'; then
+    # No VM has this ID yet, so a volume under it is a data disk an earlier
+    # VM of the ID left, the archives on it: a lost SSD leaves the pool whole.
+    mapfile -t kept < <(pvesm list hdd --vmid "${vmid}" 2>/dev/null | awk 'NR > 1 {print $1}')
+    if [[ "${hdd}" == keep ]]; then
+      (( ${#kept[@]} )) ||
+        die "--hdd keep attaches the data disk a VM ${vmid} left on storage hdd, and there is none: pvesm list hdd names each, with its ID."
+      (( ${#kept[@]} == 1 )) ||
+        die "Storage hdd holds ${#kept[@]} volumes of a VM ${vmid}, ${kept[*]}, and --hdd keep attaches one: pvesm free the other."
+      hdd_kept="${kept[0]}"
+    elif (( ${#kept[@]} )); then
+      die "Storage hdd holds ${kept[*]}, the data disk of a VM ${vmid} made before. --hdd keep attaches it, archives and all, and pvesm free ${kept[0]} removes it for good."
+    else
+      hdd_gib="${hdd:-64}"
+    fi
+  elif [[ -n "${hdd}" ]]; then
+    die "--hdd ${hdd} asks for a data disk, and this host has no active storage hdd: proxmox-host.sh --hdd makes it (docs/08-proxmox.md §6)."
+  fi
 fi
 
 image="${IMAGE_DIR}/${IMAGE_URL##*/}"
@@ -401,18 +790,24 @@ fi
 balloon_opt=(--balloon "${balloon}")
 keys_enrolled=1
 [[ -z "${slot}" ]] || keys_enrolled=0
-echo "Creating VM ${vmid}, ${vm}: ${cores} cores, ${memory} MiB, a ${disk} GiB disk on ${storage}."
+count="${cores} cores"
+(( cores != 1 )) || count="1 core"
+echo "Creating VM ${vmid}, ${vm}: ${count}, ${memory} MiB, a ${disk} GiB disk on ${storage}."
+# No USB tablet, which a console-only guest has no use for and which costs the
+# host context switches while the guest idles (qm(1), tablet). A serial port
+# for the first boot alone, which Debian's cloud image writes its console to,
+# kernel and cloud-init both, so that the host reads what went wrong.
 qm create "${vmid}" --name "${vm}" --ostype l26 --machine q35 --bios ovmf \
   --efidisk0 "${storage}:1,efitype=4m,pre-enrolled-keys=${keys_enrolled}" \
-  --cpu host --cores "${cores}" --memory "${memory}" "${balloon_opt[@]}" \
+  --cpu host --cores "${cores}" --memory "${memory}" "${balloon_opt[@]}" --tablet 0 \
   --scsihw virtio-scsi-single \
   --scsi0 "${storage}:0,import-from=${image},discard=on,iothread=1,ssd=1" \
   --net0 "virtio,bridge=${BRIDGE},tag=${VLAN_TAG},firewall=1" \
-  --agent enabled=1 --ide2 "${storage}:cloudinit" --boot order=scsi0 --onboot 0 \
+  --agent enabled=1 --ide2 "${storage}:cloudinit" --serial0 socket --boot order=scsi0 --onboot 0 \
   --description "Debian 13 from ${IMAGE_URL##*/}, made by gateway/scripts/proxmox-vm.sh." >/dev/null
 left_behind() {
-  echo "VM ${vmid} is left as it is, to look into from its Console. To start again:" >&2
-  printf '  %s\n' "qm stop ${vmid}" "qm destroy ${vmid} --purge" "rm -f ${user_file} ${network_file}" >&2
+  echo "VM ${vmid} is left as it is. This script's --remove ${vmid} removes it with its snippets, and make proxmox-vm" >&2
+  echo "offers to remove it before it makes the ${vm} VM afresh." >&2
 }
 qm disk resize "${vmid}" scsi0 "${disk}G" >/dev/null
 mac="$(qm config "${vmid}" | sed -n 's/^net0: virtio=\([0-9A-Fa-f:]*\),.*/\1/p')"
@@ -423,8 +818,94 @@ network_file="$(pvesm path "${SNIPPETS}:snippets/estate-${vm}-network.yaml")"
 install -d -m 0755 "${user_file%/*}"
 (umask 077; user_data >"${user_file}"; network_config >"${network_file}")
 qm set "${vmid}" --cicustom "user=${SNIPPETS}:snippets/${user_file##*/},network=${SNIPPETS}:snippets/${network_file##*/}" >/dev/null
-qm start "${vmid}"
+if ! qm start "${vmid}"; then
+  echo "VM ${vmid} did not start, for the reason qm gives above. Nothing is on it yet, so it goes:" >&2
+  remove_vm "${vmid}" >&2
+  exit 1
+fi
 echo "VM ${vmid} is on its first boot: cloud-init upgrades Debian and installs ${PACKAGES[*]}, which takes some minutes."
+
+# The console's lines, without carriage returns or a terminal's escapes, and
+# with no other byte a terminal would act on.
+console_lines() { sed -e 's/\r//g' -e 's/\x1b\[[0-9;?]*[A-Za-z]//g' "${console_log}" 2>/dev/null | tr -cd '[:print:]\n'; }
+# The VM's serial console copied to its log until the VM stops, by Perl, which
+# Proxmox itself is written in. QEMU drops what the port sends while nothing
+# reads it. A simple command, so that $! is Perl's own ID for the trap to stop,
+# and given none of this script's output, which an ssh session would otherwise
+# wait on for as long as the VM runs.
+console_log="${CONSOLE_DIR}/estate-${vm}-first-boot.log"
+(umask 027; : >"${console_log}")
+perl -MIO::Socket::UNIX -e '
+  my ($path, $log) = @ARGV;
+  my $s;
+  for (1 .. 50) { last if $s = IO::Socket::UNIX->new(Peer => $path); select(undef, undef, undef, 0.2); }
+  exit 1 unless $s;
+  open(my $out, ">>", $log) or exit 1;
+  $out->autoflush(1);
+  my $buf;
+  print $out $buf while sysread($s, $buf, 4096);' "${QEMU_RUN}/${vmid}.serial0" "${console_log}" </dev/null >/dev/null 2>&1 &
+reader=$!
+trap 'kill "${reader}" 2>/dev/null || true; wait "${reader}" 2>/dev/null || true' EXIT
+
+# Why the first boot could not install the guest agent, from what the probe
+# in its user data printed. Returns 3 for a fault on the network, which the
+# next VM would meet too, and 1 for any other.
+first_boot_why() {
+  local lines probe addr gw dn lookup connect target errs reached
+  lines="$(console_lines)"
+  probe="$(grep -o 'selfhost-probe: .*' <<<"${lines}" | sed 's/^selfhost-probe: //' || true)"
+  if [[ -z "${probe}" ]]; then
+    echo "Its console says no more of why. Its last lines:"
+    tail -n 15 <<<"${lines}" | sed 's/^/  /'
+    return 1
+  fi
+  addr="$(sed -n 's/^address //p' <<<"${probe}" | head -n 1)"
+  gw="$(sed -n "s/^neighbour ${gateway//./\\.} //p" <<<"${probe}" | head -n 1)"
+  dn="$(sed -n "s/^neighbour ${dns//./\\.} //p" <<<"${probe}" | head -n 1)"
+  lookup="$(sed -n 's/^lookup //p' <<<"${probe}" | head -n 1)"
+  read -r target connect < <(sed -n 's/^connect //p' <<<"${probe}" | head -n 1) || true
+  if [[ -z "${addr}" ]]; then
+    echo "It never took its address, ${ip}/${prefix}, so cloud-init's network config did not apply. Its console's last lines:"
+    tail -n 15 <<<"${lines}" | sed 's/^/  /'
+    return 3
+  fi
+  if [[ "${gw}" == no && "${dn}" != yes ]]; then
+    if [[ "${dn}" == no && "${dns}" != "${gateway}" ]]; then
+      echo "It held ${addr}, but neither ${gateway} nor ${dns} answered its ARP, so it reached nothing on the LAN."
+    else
+      echo "It held ${addr}, but ${gateway} did not answer its ARP, so it reached nothing on the LAN."
+    fi
+    echo "${BRIDGE} is VLAN-aware, so the router's port the host is on must carry VLAN ${VLAN_TAG} untagged (docs/05-router.md §4)."
+    return 3
+  fi
+  if [[ "${gw}" == no ]]; then
+    echo "It reached ${dns}, but ${gateway} did not answer its ARP: --gateway must be the router's address on the LAN."
+    return 3
+  fi
+  if [[ "${dn}" == no ]]; then
+    echo "It reached ${gateway}, but ${dns} did not answer its ARP: the resolver --dns names must be up at that address."
+    return 3
+  fi
+  reached="${gateway}"
+  [[ "${dn}" != yes || "${dns}" == "${gateway}" ]] || reached+=" and ${dns}"
+  if [[ "${lookup}" == no ]]; then
+    echo "It reached ${reached}, but ${dns} did not look deb.debian.org up for it: the resolver there must answer ${ip}."
+    return 3
+  fi
+  if [[ "${connect}" == no && -z "${lookup}" ]]; then
+    echo "It reached ${reached}, but no connection opened to ${target}, the proxy apt goes through."
+    return 3
+  fi
+  if [[ "${connect}" == no ]]; then
+    echo "It reached ${reached} and looked Debian's mirror up, but no connection opened to it: the router must let ${ip} out."
+    return 3
+  fi
+  errs="$(grep -E '(^|[[:space:]])(E|Err|W):|Temporary failure|Could not connect|Failed to fetch|Unable to' <<<"${lines}" |
+    awk '!seen[$0]++' | tail -n 6 || true)"
+  echo "It reached Debian's mirror, so apt failed for another reason.${errs:+ What it said:}"
+  [[ -z "${errs}" ]] || printf '%s\n' "${errs}" | sed 's/^/  /'
+  return 1
+}
 
 # What qm guest exec printed: its exit code, then what the command wrote.
 exec_code() { sed -n 's/.*"exitcode" *: *\([0-9]*\).*/\1/p' <<<"$1" | head -n 1; }
@@ -436,7 +917,7 @@ deadline=$(( started + FIRST_BOOT_MINUTES * 60 ))
 note=$(( started + 300 ))
 state="" out=""
 while (( SECONDS < deadline )); do
-  if ! qm status "${vmid}" 2>/dev/null | grep -q 'status: running'; then state=off; break; fi
+  if ! grep -q 'status: running' < <(qm status "${vmid}" 2>/dev/null); then state=off; break; fi
   if qm guest cmd "${vmid}" ping >/dev/null 2>&1; then
     out="$(guest cloud-init status || true)"
     state="$(exec_out "${out}" | sed -n 's/^status: //p')"
@@ -457,15 +938,19 @@ case "${state}" in
   error)
     echo "cloud-init failed on the first boot. What it says:" >&2
     exec_out "$(guest cloud-init status --long)" | sed 's/^/  /' >&2
+    echo "Its whole console is in ${console_log} on the host." >&2
     left_behind; exit 1 ;;
   off)
-    echo "VM ${vmid} powered itself off on its first boot, as cloud-init could not start its guest agent." >&2
-    echo "Most often the VM never reached Debian's mirror: check ${gateway}, ${dns} and VLAN ${VLAN_TAG} from ${ip}." >&2
-    echo "Start it from the web UI, log in at its Console as ${user} and read /var/log/cloud-init-output.log." >&2
-    left_behind; exit 1 ;;
+    echo "VM ${vmid} powered itself off on its first boot, as cloud-init could not install and start its guest agent." >&2
+    wait "${reader}" 2>/dev/null || true
+    code=1
+    first_boot_why >&2 || code=$?
+    echo "Its whole console is in ${console_log} on the host." >&2
+    left_behind; exit "${code}" ;;
   *)
-    echo "The first boot did not finish within ${FIRST_BOOT_MINUTES} minutes: cloud-init still runs." >&2
-    echo "Its Console shows where it is." >&2
+    echo "The first boot did not finish within ${FIRST_BOOT_MINUTES} minutes: cloud-init still runs. Its console's last lines:" >&2
+    console_lines | tail -n 15 | sed 's/^/  /' >&2
+    echo "Its whole console is in ${console_log} on the host." >&2
     left_behind; exit 1 ;;
 esac
 
@@ -497,30 +982,103 @@ if [[ "${code}" != 0 ]]; then
 fi
 host_keys="$(grep '^ssh-' <<<"${report}" | awk -v a="${ip}" '{print "  " a, $1, $2}')"
 guest touch /etc/cloud/cloud-init.disabled >/dev/null
+kill "${reader}" 2>/dev/null || true
+wait "${reader}" 2>/dev/null || true
+trap - EXIT
+rm -f -- "${console_log:?}"
 
 qm shutdown "${vmid}" --timeout 300 >/dev/null || { echo "VM ${vmid} did not shut down within 5 minutes." >&2; left_behind; exit 1; }
-qm set "${vmid}" --delete ide2,cicustom >/dev/null
+qm set "${vmid}" --delete ide2,cicustom,serial0 >/dev/null
 qm set "${vmid}" --onboot "${onboot}" >/dev/null
 rm -f -- "${user_file:?}" "${network_file:?}"
 [[ -z "${data_disk}" ]] || qm set "${vmid}" --scsi1 "${data_disk},${disk_opts}" >/dev/null
+# Discard hands what the guest frees back to the HDD's pool. No SSD
+# emulation: the disk under it turns.
+(( hdd_gib == 0 )) || qm set "${vmid}" --scsi1 "hdd:${hdd_gib},backup=0,iothread=1,discard=on" >/dev/null
+[[ -z "${hdd_kept}" ]] || qm set "${vmid}" --scsi1 "${hdd_kept},backup=0,iothread=1,discard=on" >/dev/null
 [[ -z "${slot}" ]] || qm set "${vmid}" --hostpci0 "${slot},pcie=1" >/dev/null
-if ! qm start "${vmid}"; then
-  [[ -n "${slot}" ]] || exit 1
-  echo "VM ${vmid} did not start with the card at ${slot}. Debian is made all the same." >&2
-  echo "The host's kernel log says why: journalctl -k -b | grep -i vfio. Without the card, it starts by" >&2
-  echo "  qm set ${vmid} --delete hostpci0 && qm start ${vmid}" >&2
+
+# Debian is made once the first boot passes, and the passwords are nowhere
+# else, so they are shown however the restart goes.
+keys_and_passwords() {
+  echo "${user} logs in over SSH with ${given}. Its host keys, for known_hosts:"
+  printf '%s\n' "${host_keys}"
+  show_passwords
+}
+start_rc=0
+said="$(qm start "${vmid}" 2>&1)" || start_rc=$?
+[[ -z "${said}" ]] || printf '%s\n' "${said}" >&2
+if (( start_rc )); then
+  if [[ -z "${slot}" ]]; then
+    echo "VM ${vmid} did not start again after its first boot, for the reason qm gives above. Debian is made all the" >&2
+    echo "same, so once that is put right, qm start ${vmid} starts it." >&2
+  else
+    echo "VM ${vmid} did not start with the card at ${slot}. Debian is made all the same." >&2
+    echo "The host's kernel log says why: journalctl -k -b | grep -i vfio. Without the card, it starts by" >&2
+    echo "  qm set ${vmid} --delete hostpci0 && qm start ${vmid}" >&2
+  fi
+  keys_and_passwords
+  exit 1
+fi
+# qemu-server asks the kernel to reset the card before each start, goes on
+# with a warning when it cannot, then refuses a card that does not answer.
+if [[ -n "${slot}" ]] && grep -q "failed to reset PCI device" <<<"${said}"; then
+  echo "The warning above is harmless. The kernel has no reset for that function of the card alone, and Proxmox" >&2
+  echo "starts no VM whose card does not answer. The media VM's make transcode proves the card." >&2
+fi
+
+# A restart is a boot of its own, and the Pi logs in next, so the build ends
+# once the guest agent finds sshd listening again.
+agent_up=0 sshd_up=0
+deadline=$(( SECONDS + SECOND_BOOT_MINUTES * 60 ))
+while (( SECONDS < deadline )); do
+  if qm guest cmd "${vmid}" ping >/dev/null 2>&1; then
+    agent_up=1
+    out="$(qm guest exec "${vmid}" --timeout 10 -- sh -c 'ss -Hltn "sport = :22" | grep -q .' 2>/dev/null || true)"
+    if [[ "$(exec_code "${out}")" == 0 ]]; then sshd_up=1; break; fi
+  fi
+  grep -q 'status: running' < <(qm status "${vmid}" 2>/dev/null) || break
+  sleep 5
+done
+if (( ! sshd_up )); then
+  if ! grep -q 'status: running' < <(qm status "${vmid}" 2>/dev/null); then
+    echo "VM ${vmid} started again, then stopped before its sshd listened. Debian is made all the same." >&2
+    echo "qm start ${vmid} starts it, and its Console in the web UI then shows how far its boot gets." >&2
+  elif (( agent_up )); then
+    echo "VM ${vmid} started again, but its sshd did not listen within ${SECOND_BOOT_MINUTES} minutes. Debian is made all the same." >&2
+    echo "Its Console in the web UI shows why, and root's password below opens it." >&2
+  else
+    echo "VM ${vmid} started again, but its guest agent did not answer within ${SECOND_BOOT_MINUTES} minutes. Debian is made all the same." >&2
+    echo "Its Console in the web UI shows how far its boot got, and root's password below opens it." >&2
+  fi
+  keys_and_passwords
   exit 1
 fi
 
 echo
 echo "VM ${vmid}, ${vm}, runs Debian 13 at ${ip}, with cloud-init off and its drive gone."
-echo "${user} logs in over SSH with ${given}. Its host keys, for known_hosts:"
-printf '%s\n' "${host_keys}"
-show_passwords
+keys_and_passwords
 echo
-echo "Next, from the admin machine: ssh ${user}@${ip}, clone the repository and"
-echo "follow ${vm}/docs/02-install.md. Its make proxmox-firewall prints the file for"
-echo "/etc/pve/firewall/${vmid}.fw (${vm}/docs/01-proxmox.md)."
+# The Pi's make proxmox-vm takes the steps after this itself.
+if [[ "${FROM_PI:-}" == 1 ]]; then
+  echo "make proxmox-vm installs it from the Pi next."
+else
+  echo "Next, from the admin machine: ssh ${user}@${ip}, clone the repository and"
+  echo "follow ${vm}/docs/02-install.md. Its make proxmox-firewall prints the file for"
+  echo "/etc/pve/firewall/${vmid}.fw (${vm}/docs/01-proxmox.md)."
+fi
+if [[ "${vm}" == apps || "${vm}" == personal ]]; then
+  echo
+  if (( hdd_gib )); then
+    echo "Its data disk, ${hdd_gib} GiB thin on the host's HDD (storage hdd), is its scsi1, left out of the host's backups."
+    echo "Setup's storage step partitions it, then mounts it for the account's images and BACKUP_DEST."
+  elif [[ -n "${hdd_kept}" ]]; then
+    echo "Its data disk is ${hdd_kept}, kept from the VM ${vmid} before, as its scsi1, left out of the host's backups."
+    echo "Setup's storage step mounts it as it is, the newest archive on it."
+  else
+    echo "It has no data disk, so its images and archives are on the SSD: docs/08-proxmox.md §10 adds one."
+  fi
+fi
 if [[ "${vm}" == media ]]; then
   echo
   if [[ -n "${data_disk}" ]]; then
@@ -531,8 +1089,12 @@ if [[ "${vm}" == media ]]; then
   fi
   if [[ -n "${slot}" ]]; then
     echo "The ${card} card at ${slot} is its hostpci0, and Secure Boot is off for its driver."
-    echo "Setup's gpu step installs its driver. Once make transcode passes on the VM, Start"
-    echo "at boot goes on: qm set ${vmid} --onboot 1."
+    if [[ "${FROM_PI:-}" == 1 ]]; then
+      echo "Setup's gpu step installs its driver, and Start at boot goes on once make transcode passes."
+    else
+      echo "Setup's gpu step installs its driver. Once make transcode passes on the VM, Start"
+      echo "at boot goes on: qm set ${vmid} --onboot 1."
+    fi
   else
     echo "It has no card, so Jellyfin transcodes on the CPU: media/docs/01-proxmox.md section 3."
   fi

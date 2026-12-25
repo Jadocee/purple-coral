@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # The media VM's storage and gpu steps, media/scripts/storage.sh and gpu.sh,
 # run in a privileged Debian 13 container. storage.sh partitions, formats and
-# mounts sparse disks on loop devices, a stub standing in for udev's nodes.
+# mounts sparse disks on loop devices, a stub standing in for udev's nodes,
+# and a backup and a drill are run with the backup partition unmounted.
 # gpu.sh reads a PCI bus made of files and installs, for real, trixie's GPU
 # firmware, NVIDIA's driver built by DKMS against trixie's kernel headers,
 # and NVIDIA's container toolkit at its pin. What needs the card itself,
@@ -18,7 +19,7 @@
 #                                    NVIDIA's repository signs its own
 set -uo pipefail
 
-IMAGE="docker.io/library/debian:trixie@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2"
+IMAGE="docker.io/library/debian:trixie@sha256:db311a288aef4e4e0a3c2c1de9a948150774c7a16ac449fc117c899faff8902c"
 
 if [[ "${1:-}" != --inside ]]; then
   ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -167,8 +168,8 @@ expect "media reserves nothing for root" eval '[[ "$(tune "${DEV}p2" "Reserved b
 expect "media has an inode per MiB, largefile's ratio" eval '(( $(tune "${DEV}p2" "Inode count") <= 17000 ))'
 expect "media is mounted at DATA_ROOT, backup at BACKUP_DEST's parent" \
   eval '[[ "$(src_of /srv/media/data)" == "${DEV}p2" && "$(src_of /srv/backup)" == "${DEV}p1" ]]'
-expect "fstab mounts both by label, under one marker" \
-  eval 'grep -qx "LABEL=media   /srv/media/data ext4 defaults,noatime 0 2" /etc/fstab && grep -qx "LABEL=backup  /srv/backup ext4 defaults,noatime 0 2" /etc/fstab && (( $(grep -c "written by media/scripts/storage.sh" /etc/fstab) == 1 ))'
+expect "fstab mounts both by label with nofail, under one marker" \
+  eval 'grep -qx "LABEL=media   /srv/media/data ext4 defaults,noatime,nofail 0 2" /etc/fstab && grep -qx "LABEL=backup  /srv/backup ext4 defaults,noatime,nofail 0 2" /etc/fstab && (( $(grep -c "written by media/scripts/storage.sh" /etc/fstab) == 1 ))'
 run ./scripts/storage.sh --check
 expect "--check passes media" clean "OK    ${DEV}p2, labelled media, is mounted at /srv/media/data"
 expect "--check passes backup" has "${out}" "OK    ${DEV}p1, labelled backup, is mounted at /srv/backup"
@@ -179,9 +180,22 @@ expect "and leaves fstab as it was" unchanged /etc/fstab
 umount /srv/media/data /srv/backup
 run ./scripts/storage.sh --check
 expect "--check fails an unmounted library" has "${out}" "FAIL  ${DEV}p2, labelled media, is mounted at nothing, not /srv/media/data"
+run ./scripts/backup.sh
+expect "a backup refuses an unmounted BACKUP_DEST" refused "/srv/backup, where /etc/fstab mounts BACKUP_DEST's filesystem, is not mounted"
+expect "and writes nothing on the VM's own disk" eval '[[ -z "$(find /srv/backup -mindepth 1 -print -quit)" ]]'
+run ./scripts/restore.sh --drill
+expect "a drill refuses it too" refused "/srv/backup, where /etc/fstab mounts BACKUP_DEST's filesystem, is not mounted"
 run ./scripts/storage.sh
 expect "a run mounts it again from fstab" done_with "Mounted ${DEV}p2 at /srv/media/data"
 expect "and leaves fstab as it was" eval '[[ "$(src_of /srv/media/data)" == "${DEV}p2" ]] && unchanged /etc/fstab'
+sed -i 's/,nofail / /' /etc/fstab
+run ./scripts/storage.sh --check
+expect "--check fails a line without nofail" has "${out}" "FAIL  LABEL=media's line in /etc/fstab has no nofail"
+run ./scripts/storage.sh
+expect "a run adds nofail to the lines an earlier storage.sh wrote" \
+  eval 'has "${out}" "Added nofail to LABEL=media" && has "${out}" "Added nofail to LABEL=backup"'
+expect "and keeps their columns" \
+  eval 'grep -qx "LABEL=media   /srv/media/data ext4 defaults,noatime,nofail 0 2" /etc/fstab && grep -qx "LABEL=backup  /srv/backup ext4 defaults,noatime,nofail 0 2" /etc/fstab'
 umount /srv/media/data /srv/backup
 touch /srv/media/data/left-behind.mkv
 run ./scripts/storage.sh
@@ -229,7 +243,7 @@ if grep -qw xfs /proc/filesystems; then
   mkfs.xfs -q -L media "${DEV}"
   run ./scripts/storage.sh
   expect "a whole-disk XFS labelled media is adopted as it is" done_with "Mounted ${DEV} at /srv/media/data"
-  expect "fstab mounts it as XFS" grep -qx "LABEL=media   /srv/media/data xfs defaults,noatime 0 2" /etc/fstab
+  expect "fstab mounts it as XFS" grep -qx "LABEL=media   /srv/media/data xfs defaults,noatime,nofail 0 2" /etc/fstab
   expect "with no backup partition, BACKUP_DEST stays where it is" \
     eval 'has "${out}" "no filesystem labelled backup" && ! grep -q "^LABEL=backup" /etc/fstab'
   run ./scripts/storage.sh --check
@@ -295,7 +309,13 @@ case "${cmd}" in
   restart)
     [[ -e /stub/cdi-fails ]] && exit 1
     mkdir -p /var/run/cdi
-    printf 'cdiVersion: 0.5.0\nkind: nvidia.com/gpu\ndevices:\n- name: all\n  containerEdits:\n    deviceNodes:\n    - path: /dev/nvidia0\n' >/var/run/cdi/nvidia.yaml ;;
+    printf 'cdiVersion: 0.5.0\nkind: nvidia.com/gpu\ndevices:\n- name: all\n  containerEdits:\n    deviceNodes:\n    - path: /dev/nvidia0\n' >/var/run/cdi/nvidia.yaml
+    # As the toolkit's spec does, the Vulkan ICD while a package holds it.
+    icd=/usr/share/vulkan/icd.d/nvidia_icd.json
+    [[ -e "${icd}" ]] &&
+      printf 'containerEdits:\n  mounts:\n  - hostPath: %s\n    containerPath: /etc/vulkan/icd.d/nvidia_icd.json\n' "${icd}" \
+        >>/var/run/cdi/nvidia.yaml
+    exit 0 ;;
 esac
 STUB
 chmod 0755 /stub/bin/*
@@ -369,7 +389,9 @@ run "${G}"
 expect "contrib and non-free join the release's sources" \
   eval '(( $(grep -c "^Components: main non-free-firmware contrib non-free$" /etc/apt/sources.list.d/debian.sources) == 2 ))'
 expect "the driver's packages are installed" \
-  installed linux-headers-amd64 nvidia-kernel-dkms nvidia-smi libcuda1 libnvcuvid1 libnvidia-encode1 nvidia-persistenced
+  installed linux-headers-amd64 nvidia-kernel-dkms nvidia-smi libcuda1 libnvcuvid1 libnvidia-encode1 nvidia-vulkan-icd \
+  nvidia-persistenced
+expect "Debian's Vulkan driver puts its ICD where the toolkit finds it" eval '[[ -s /usr/share/vulkan/icd.d/nvidia_icd.json ]]'
 expect "DKMS built NVIDIA's module for trixie's kernel" eval 'dkms status 2>/dev/null | grep -Eq "^nvidia-current/.*: installed"'
 expect "with Secure Boot on, DKMS's key is queued, and it stops" refused "Enroll MOK"
 expect "with a one-time password given twice, and printed" \
@@ -402,6 +424,7 @@ expect "and COMPOSE_FILE gains NVIDIA's file" eval '[[ "$(envget COMPOSE_FILE)" 
 run "${G}" --check
 expect "--check passes nvidia-smi" clean "OK    nvidia-smi names the card"
 expect "--check passes the spec" has "${out}" "OK    /var/run/cdi/nvidia.yaml gives Podman the card"
+expect "--check passes the Vulkan driver in it" has "${out}" "OK    /var/run/cdi/nvidia.yaml gives containers NVIDIA's Vulkan driver"
 sum="$(sha256sum "${W}/.env" /etc/apt/sources.list.d/*)"
 run "${G}"
 expect "a second run finishes" done_with "nvidia-cdi-refresh writes it again at each boot"
@@ -410,6 +433,7 @@ expect "and installs and changes nothing" \
 rm -f /var/run/cdi/nvidia.yaml
 run "${G}" --check
 expect "--check fails a missing spec" has "${out}" "FAIL  /var/run/cdi/nvidia.yaml gives Podman no nvidia.com/gpu=all"
+expect "and the Vulkan driver it lacks" has "${out}" "FAIL  /var/run/cdi/nvidia.yaml gives containers no Vulkan driver"
 rm -f /stub/enabled.nvidia-cdi-refresh.service
 run "${G}" --check
 expect "--check fails nvidia-cdi-refresh disabled" has "${out}" "FAIL  nvidia-cdi-refresh.service is not enabled"

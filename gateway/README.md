@@ -19,11 +19,14 @@ under systemd:
 - **Vector**, the durable log archive.
 - **Uptime Kuma**, which watches every route, service and scheduled job, its
   monitors declared in the repository.
+- **ntfy**, where every alert goes, the household's notices too, kept in the
+  house and read on the phones from home or over the VPN.
 - **Homepage**, the admin dashboard, which holds no credential. It shows every
   admin tool's link and live status, Dozzle's in its container tile, Uptime
-  Kuma's tally, a Security group summarising CrowdSec, an Updates group naming
-  the pins with a release three days old, every container's state and the Pi's
-  own figures.
+  Kuma's tally, a Security group summarising CrowdSec, a Hardware group with
+  the Pi's temperature over the last day and its firmware's throttling, an
+  Updates group naming the pins with a release three days old, every
+  container's state and the Pi's own figures.
 - **docker-socket-proxy**, so only the proxies hold the raw socket. Narrower
   ones serve the dashboard the container list and its stats alone, and Dozzle
   its reads and no write.
@@ -37,6 +40,14 @@ administrative routes answer it only from an administrator's own device, behind
 Authentik. The one public name is the WireGuard endpoint, `${WG_HOST}`, in a
 zone of its own. An optional Cloudflare DDNS updater, with a token of its own,
 keeps it at a dynamic WAN address.
+
+Optional email aliases at a domain of the household's forward to one mailbox
+through Cloudflare Email Routing. Each service gets an alias of its own, burnt
+once it draws spam. The Pi keeps the routing to `.env`, and no mail passes
+through it ([docs/01-install.md](docs/01-install.md#email-aliases)). With them
+on, a member who has forgotten their password can ask Authentik for a link,
+mailed through Cloudflare Email Sending, and reset it with their second factor
+([docs/01-install.md](docs/01-install.md#password-recovery-by-email)).
 
 Every Authentik login presents a second factor. Authentik itself is declared
 rather than clicked together: its blueprints say which group reaches each route
@@ -165,9 +176,10 @@ rather than harden it. Squid sits on `gw_edge`, which is why its configuration
 has to deny `internal_dst`. Without that deny, a LAN client could proxy to a
 container's `gw_edge` address and arrive behind the Traefik chain that was
 supposed to authenticate it. Container names do not resolve through Squid:
-`dns_nameservers ${PI_LAN_IP}` replaces the resolvers Podman gives it, no
-network here has a name service and AdGuard holds no container names. The deny
-would refuse them anyway, since a `dst` ACL matches the resolved address.
+`dns_nameservers 172.28.0.12`, AdGuard's address on `gw_edge`, replaces the
+resolvers Podman gives it, no network here has a name service and AdGuard holds
+no container names. The deny would refuse them anyway, since a `dst` ACL
+matches the resolved address.
 
 ## Design decisions
 
@@ -202,7 +214,7 @@ would refuse them anyway, since a `dst` ACL matches the resolved address.
    every device on the same filtering, and moves the failover decision onto
    hardware this repository configures.
 
-4. **Twelve middleware chains, one per router, none open to the internet.**
+4. **Fourteen middleware chains, one per router, none open to the internet.**
    - `chain-internal`: the LAN and VPN.
    - `chain-internal-sameorigin`: `chain-internal` with the frame Jellyfin's
      sign-in needs.
@@ -224,6 +236,10 @@ would refuse them anyway, since a `dst` ACL matches the resolved address.
    - `chain-admin-sameorigin`: `chain-admin` with the frame the Omada
      controller's report export needs.
    - `chain-status`: the same, for Uptime Kuma, its fonts from Kuma alone.
+   - `chain-proxmox-host`: the Proxmox host's address alone, for its question
+     before it sleeps.
+   - `chain-personal-vm`: the personal VM's address alone, for Ollama on the
+     media VM, the model its Inbox Zero reads mail with.
 
    A television on the LAN is not in the admin range, so `pve.${DOMAIN}`, Dozzle
    and the \*arr UIs refuse it. Of the peers, only those in `WG_ADMIN_SUBNET`
@@ -294,7 +310,7 @@ would refuse them anyway, since a `dst` ACL matches the resolved address.
 │   ├── dns.yaml              AdGuard Home, Unbound and the standby sync, profiled and run by its timer
 │   ├── identity.yaml         Authentik server, worker and Postgres
 │   ├── access.yaml           wg-easy, Squid and the DDNS updater for WG_HOST, profiled and optional
-│   └── observability.yaml    Dozzle (live), Vector (archive), Uptime Kuma (status), Homepage (admin dashboard) and the socket proxies of Dozzle and Homepage
+│   └── observability.yaml    Dozzle (live), Vector (archive), Uptime Kuma (status), ntfy (alerts), Homepage (admin dashboard) and the socket proxies of Dozzle and Homepage
 ├── config/
 │   ├── templates/            rendered from .env, so never edit the output
 │   │   ├── traefik/          static config plus dynamic/ routers
@@ -312,7 +328,7 @@ would refuse them anyway, since a `dst` ACL matches the resolved address.
 │   │   ├── unbound/          byte-identical on the standby, as its gateway.conf
 │   │   ├── adguard/          the default DNS blocklists, one per line, the topics ADGUARD_BLOCK may name, the appliances' and work network's names, and theme/, AdGuard's liquid glass
 │   │   ├── keepalived/       dns-health.sh, the probes, byte-identical on the standby
-│   │   ├── authentik/        blueprints for every route's access, the OpenID clients, invitations, the second factor and sign-in by Apple, Google and GitHub, with PurpleCoral's look in look.yaml, look.css and brand/, which Authentik serves itself
+│   │   ├── authentik/        blueprints for every route's access, the OpenID clients, invitations, the second factor, password recovery by email and sign-in by Apple, Google and GitHub, with PurpleCoral's look in look.yaml, look.css and brand/, which Authentik serves itself
 │   │   ├── socket-proxy/     docker-socket-proxy's own template and the block that confines CONTAINERS=1, with the policies of the dashboard and Dozzle
 │   │   ├── homepage/         the household's banner, which the admin dashboard serves itself
 │   │   ├── dozzle/           dozzle.yml, empty on purpose, so Dozzle never opens its setup wizard
@@ -326,7 +342,8 @@ would refuse them anyway, since a `dst` ACL matches the resolved address.
 │   ├── wg-easy-config.sh     wg-easy's masquerade device and peer keepalive, via its API
 │   ├── authentik-blueprints.sh  Authentik compared with its blueprints, and converged on them
 │   ├── invite.sh             a single-use link that adds someone to the household
-│   ├── authentik-password.sh  akadmin's password, new and shown once, and a dead value in .env
+│   ├── authentik-password.sh  akadmin's password, new and shown once, and a dead value in .env. --check: whether the bootstrap password still opens it
+│   ├── recovery-mail.sh      password recovery's mail: the members' addresses for make email, the relay's login for make smoke, make test-mail
 │   ├── wg-easy-totp.sh       TOTP on for wg-easy's admin, from a QR code, with a new password shown once
 │   ├── personal-profile.sh   Nametag or openNutrition on this side: its profile in PERSONAL_PROFILES, then a reload
 │   ├── uptime-kuma.sh        Uptime Kuma compared with its declared monitors, and converged on them
@@ -336,7 +353,7 @@ would refuse them anyway, since a `dst` ACL matches the resolved address.
 │   ├── render.sh             the one substitution list, host and container
 │   ├── trusted-admin.sh      trusted_admin's LAN half, for every script that renders the firewall
 │   ├── host-prep.sh          networks, volumes, sysctls and Podman's settings
-│   ├── secret-files.sh       the secrets Authentik, its Postgres and Traefik read from files, not their environment
+│   ├── secret-files.sh       the secrets Authentik, its Postgres, Traefik and ntfy read from files, not their environment
 │   ├── dmz-setup.sh          VLAN and firewall, with 120 s auto-revert
 │   ├── geo-allow.sh          GEO_ALLOW's countries into the WireGuard geoblock, from DB-IP's monthly list
 │   ├── bouncer-setup.sh      host CrowdSec firewall bouncer
@@ -344,8 +361,9 @@ would refuse them anyway, since a `dst` ACL matches the resolved address.
 │   ├── failover-setup.sh     keepalived: this Pi holds DNS_VIP while healthy
 │   ├── failover-ctl.sh       handover, reclaim and status, for planned work
 │   ├── standby-sync.sh       push AdGuard's settings to the standby, and prove it worked
-│   ├── schedule.sh           rotation, pruning, nightly backup and its off-box copy, weekly drill, daily smoke, the dashboard's summaries, standby sync, heartbeat and the geoblock list
+│   ├── schedule.sh           rotation, pruning, nightly backup and its off-box copy, weekly drill, daily smoke, the dashboard's summaries, standby sync, heartbeat, the geoblock list and the weekly reboot
 │   ├── log-prune.sh          the log archive's days past LOG_RETENTION_DAYS, by the day each names, daily
+│   ├── weekly-reboot.sh      the Pi's reboot each week, after the router's, once nothing holds it
 │   ├── validate.sh           pre-flight checks: run before every change
 │   ├── smoke.sh              post-deployment: is the running system actually working
 │   ├── client-check.sh       run on a LAN client: is THIS device using AdGuard, and does the chain split hold
@@ -353,13 +371,19 @@ would refuse them anyway, since a `dst` ACL matches the resolved address.
 │   ├── alert.sh              reports a failed unit to ALERT_URL, via systemd OnFailure=
 │   ├── heartbeat.sh          tells HEARTBEAT_URL, off-site, every 5 minutes that this Pi is healthy, or why not
 │   ├── crowdsec-summary.sh   CrowdSec's last day and active decisions, every 2 minutes, for the dashboard's Security group
+│   ├── hardware-summary.sh   the Pi's temperature over the last day and its throttling, every 2 minutes, for the dashboard's Hardware group
 │   ├── updates-summary.sh    every checkout's pins with a release 3 days old, every 6 hours, for the dashboard's Updates group
 │   ├── renovate-key.sh       the key this Pi reads the Renovate VM's state with, for the dashboard
-│   ├── proxmox-host.sh       the Proxmox host's repositories, OpenSSH, updates and SSH policy, sent over SSH
-│   ├── proxmox-vm.sh         a LAN VM made on the Proxmox host from Debian's cloud image, sent over SSH
+│   ├── proxmox-host.sh       the Proxmox host's resolvers, repositories, OpenSSH, updates, kernel settings, SSH policy, VLAN-aware bridge and firewall, sent over SSH
+│   ├── proxmox-ssh.sh        make proxmox-host: proxmox-host.sh sent with .env's ALERT_URL, resolvers and firewall, this account's ssh held to the host's post-quantum key, and the restart a run needs
+│   ├── ssh-hold.sh           sourced: an account's ssh held to one host's post-quantum key alone, proven by a fresh login
+│   ├── proxmox-vm.sh         a LAN VM made on the Proxmox host from Debian's cloud image, sent over SSH. --survey prints the host's bridge, VMs, cards and disks, --remove removes a build that did not finish, and --wipe a free disk's signatures
+│   ├── vm-install.sh         make proxmox-vm and setup's vms step: each LAN VM made and installed from the Pi, its host firewall rendered here
+│   ├── vm-drive.py           a VM's make target run over SSH, its sudo, Mullvad's number, keep and the fresh login's question answered
 │   ├── dozzle-pair.sh        the certificate pair Dozzle and its agents authenticate with, into .env
 │   ├── check-tags.sh         registry drift for every pinned image, with --min-age DAYS and --json
 │   ├── cache-report.sh       who uses Squid, and what the cache saves
+│   ├── wan.sh                the WAN address, whether a forward can reach the Pi through it, and WG_HOST's record
 │   ├── adguard-setup.sh      AdGuard's wizard completed from the host, its settings and look held
 │   ├── adguard-filters.sh    apply the default blocklists, ADGUARD_BLOCK's topics and the vacuum's, television's and work network's rules, idempotently
 │   ├── backup.sh             volumes, Postgres dump, SQLite snapshots and manifest
@@ -387,7 +411,7 @@ here, each from a file of its own under `config/templates/traefik/dynamic/`:
 |---|---|---|---|
 | media, `${VM_MEDIA_HOST}` | [media/](../media): Jellyfin, Seerr, Homarr, the \*arr apps and their helpers | `media.yaml.tmpl` | `../media`, or `MEDIA_REPO` |
 | apps, `${VM_APPS_HOST}` | [apps/](../apps): the household's utilities SearXNG, BentoPDF, IT-Tools and CyberChef, with PrivateBin, ConvertX and changedetection.io optional, and the Omada controller | `apps.yaml.tmpl`, on `chain-household`, the controller on `chain-admin` | `../apps`, or `APPS_REPO` |
-| personal, `${VM_PERSONAL_HOST}` | [personal/](../personal): the couple's Actual Budget, Ghostfolio, Wallos, linkding and, optionally, openGym, Inbox Zero and Nametag | `personal.yaml.tmpl`, on `chain-personal`, for the group `personal` alone | `../personal`, or `PERSONAL_REPO` |
+| personal, `${VM_PERSONAL_HOST}` | [personal/](../personal): the couple's Actual Budget, Ghostfolio, Wallos, linkding and, optionally, openGym, Inbox Zero and Nametag | `personal.yaml.tmpl`, on `chain-personal`, for the group `personal` alone, and `personal-polled.yaml.tmpl`, the bills' calendar by its secret address on `chain-internal`, which wakes nothing | `../personal`, or `PERSONAL_REPO` |
 
 For each of the three, `make validate` compares:
 
@@ -444,6 +468,7 @@ directory has no `.env`.
 | [docs/08-proxmox.md](docs/08-proxmox.md) | the Proxmox VE host: the address plan, the installer's network values and the web UI's setup, its firewall included |
 | [docs/09-iot.md](docs/09-iot.md) | the IoT network: a second router as an access point for appliances, the router's rules, the vacuum and the proof that it isolates |
 | [docs/10-work-devices.md](docs/10-work-devices.md) | work-issued laptops and phones: a network of their own, closed both ways, planned, with the decisions still open |
+| [docs/11-vr-streaming.md](docs/11-vr-streaming.md) | Steam Link from the household's computers to the Meta Quest 2: the path, the access point's radio, the wire, the computers, the headset and the proof |
 | [docs/decisions.md](docs/decisions.md) | each decision in force: what it is, why it stands and what a naive change would break |
 | [docs/gaps.md](docs/gaps.md) | the gaps still open, each under its number |
 | [docs/records.md](docs/records.md) | the latest run of each part that no automated check repeats, and what it showed |
@@ -458,6 +483,7 @@ make smoke        # post-deployment: containers, DNS, certificates, the bouncer,
 make client-env   # then run scripts/client-check.sh on a laptop: is it using AdGuard,
                   # is it a real LAN member, does the chain split hold (smoke cannot see these)
 make inventory    # who is on the LAN, what membership grants them, what is new
+make wan          # the WAN address, any carrier-grade or double NAT, and whether WG_HOST points at it
 make up           # start everything
 make reload       # apply a changed .env: containers, Authentik, Uptime Kuma, wg-easy, firewall and host units, in install order
 make invite FOR=x # a one-use, expiring link that adds someone to the household: Jellyfin, Homarr and api.<domain>

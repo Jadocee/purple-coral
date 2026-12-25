@@ -38,6 +38,9 @@ systemd-analyze calendar "daily ${TZ:?TZ must be set in .env}" >/dev/null 2>&1 |
 # redirection, it would take the caller's umask, or keep an earlier file's mode.
 units=/etc/systemd/system
 tools="$(cd "${ROOT}/.." && pwd)/tools"
+# The sandbox of each unit here that runs no container
+# (../tools/unit-sandbox.conf), its directives alone.
+SANDBOX="$(sed '/^#/d;/^$/d' "${tools}/unit-sandbox.conf")"
 on_failure=""
 if [[ -n "${ALERT_URL:-}" ]]; then
   on_failure="OnFailure=media-alert@%n.service"
@@ -49,6 +52,7 @@ Description=Report the failure of %i
 Type=oneshot
 TimeoutStartSec=2min
 ExecStart=${ROOT}/scripts/alert.sh %i
+${SANDBOX}
 UNIT
 else
   rm -f "${units}/media-alert@.service"
@@ -178,7 +182,10 @@ fi
 # 04:15 leaves the 03:15 backup and its jitter time to finish, and starts
 # after the personal VM's push, 03:50 to 04:10, which shares the uplink.
 # After= orders the two only while both are queued at once, which is why
-# backup-push.sh sends every archive since the last it pushed.
+# backup-push.sh sends every archive since the last it pushed. A failed copy
+# is tried again 10 minutes on, four tries at most, and alerts after the last
+# alone: the router's Sunday reboot or the Pi's can cut one short (the
+# estate's docs/decisions.md, Off-box copies tried again).
 if [[ -n "${BACKUP_OFFBOX_REMOTE:-}" && -n "${BACKUP_AGE_RECIPIENT:-}" ]]; then
   install -T -m 0644 /dev/stdin "${units}/media-backup-push.service" <<UNIT
 [Unit]
@@ -186,6 +193,8 @@ Description=Copy each new media backup off the VM, encrypted
 Wants=network-online.target
 After=network-online.target media-backup.service
 JobTimeoutSec=2h 15min
+StartLimitIntervalSec=3h
+StartLimitBurst=4
 ${on_failure}
 
 [Service]
@@ -193,7 +202,11 @@ Type=oneshot
 TimeoutStartSec=2h
 WorkingDirectory=${ROOT}
 ExecStart=${ROOT}/scripts/backup-push.sh
+Restart=on-failure
+RestartSec=10min
+RestartMode=direct
 ExecStartPost=-/bin/rm -f /var/lib/media-alert/%n.failures /var/lib/media-alert/%n.sent
+${SANDBOX}
 UNIT
   timer media-backup-push "Nightly off-box copy of the media backup" \
     "OnCalendar=*-*-* 04:15 ${TZ}" "RandomizedDelaySec=20min" "Persistent=true"
@@ -217,6 +230,7 @@ Type=oneshot
 TimeoutStartSec=1h
 WorkingDirectory=${ROOT}
 ExecStart=${tools}/offbox-verify.sh ${ROOT}
+${SANDBOX}
 UNIT
     timer media-offbox-verify "Twice-monthly read-back of the media backup's off-box copy" \
       "OnCalendar=*-*-01,15 11:20 ${TZ}" "RandomizedDelaySec=20min" "Persistent=true"

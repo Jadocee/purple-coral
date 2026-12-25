@@ -27,12 +27,12 @@
 #                Then the libraries Movies and Shows at /data/media/movies
 #                and /data/media/tv, with the transcode cache at /temp,
 #                while Tdarr holds no library. Each takes the settings
-#                Tdarr's page gives a new library at 3.12.00
+#                Tdarr's page gives a new library at 3.14.00
 #                (static/js/main.*.js), which neither scan nor watch the
 #                folder, so nothing is transcoded until the household
 #                chooses how.
 #   Dispatcharr  (iptv) its setup makes the first administrator for whoever
-#                opens it first (apps/accounts/api_views.py at v0.34.1).
+#                opens it first (apps/accounts/api_views.py at v0.35.1).
 #                This makes DISPATCHARR_USER with DISPATCHARR_PASSWORD. One
 #                that exists is left alone, its password with it.
 #   Bazarr       (subtitles) makes its key as it first starts, under auth in
@@ -104,10 +104,12 @@ process.stdin.on("end", () => { process.stdout.write(require("crypto-js").SHA3(s
     SEERR_KEY="${SEERR_API_KEY:-}" JS_USER="${JELLYSTAT_USER:-}" JS_HASH="${js_hash}" \
     JS_KEY="${JELLYSTAT_API_KEY:-}" TDARR_KEY="${TDARR_API_KEY:-}" TDARR_PASSWORD="${TDARR_ADMIN_PASSWORD:-}" \
     DA_USER="${DISPATCHARR_USER:-}" DA_PASSWORD="${DISPATCHARR_PASSWORD:-}" BAZARR_KEY="${BAZARR_API_KEY:-}" \
-    python3 -I - <<'PY' || failed=1
+    TOOLS="${ROOT}/../tools" python3 -I -B - <<'PY' || failed=1
 import http.cookiejar, json, os, re, sys, time, urllib.error, urllib.parse, urllib.request
 
 env = os.environ
+sys.path.insert(0, env["TOOLS"])
+import nofollow
 apps = set(env["APPS"].split())
 failed = False
 JELLYFIN_CLIENT = 'MediaBrowser Client="estate", Device="media VM", DeviceId="estate-firstrun", Version="1.0"'
@@ -134,6 +136,13 @@ def write_env(key, value):
         lines.append("%s=%s" % (key, value))
     with open(path, "w") as f:
         f.write("\n".join(lines) + "\n")
+
+
+def app_file(*parts):
+    # An app's account owns all below its folder, so it could put a link or a
+    # FIFO where root reads: the file is read as ../tools/nofollow.py reads a
+    # container's.
+    return nofollow.read(env["CONFIG_ROOT"], *parts).decode("utf-8")
 
 
 class App:
@@ -238,11 +247,12 @@ def seerr():
     # Jellyfin key its setup made it in its settings.
     path = os.path.join(env["CONFIG_ROOT"], "seerr", "settings.json")
     try:
-        with open(path) as f:
-            settings = json.load(f)
+        settings = json.loads(app_file("seerr", "settings.json"))
         found = (settings.get("main") or {}).get("apiKey") or ""
         held = (settings.get("jellyfin") or {}).get("apiKey") or ""
-    except (OSError, ValueError, AttributeError) as exc:
+    except OSError as exc:
+        raise Fail("%s could not be read: %s" % (path, exc.strerror))
+    except (ValueError, AttributeError) as exc:
         raise Fail("%s could not be read: %s" % (path, exc))
     # A Seerr reset and set up again leaves its earlier key in Jellyfin.
     if held and env["JF_KEY"]:
@@ -334,7 +344,7 @@ def jellystat():
 
 
 def tdarr_library(name, folder, priority):
-    # The library Tdarr's page adds at 3.12.00 (static/js/main.*.js), with
+    # The library Tdarr's page adds at 3.14.00 (static/js/main.*.js), with
     # its name, folder, cache and time.
     days = ("Sun", "Mon", "Tue", "Wed", "Thur", "Fri", "Sat")
     plugins = ("Tdarr_Plugin_MC93_MigzImageRemoval", True), ("Tdarr_Plugin_lmg1_Reorder_Streams", True), \
@@ -386,7 +396,7 @@ def tdarr_admin(tdarr):
     # Before 3.12.00 Tdarr made admin with the seeded key as its password, so
     # whoever holds the key, every script here among them, could sign in as
     # admin. It now takes seededAdminPassword, and a server made before is
-    # given it here, by admin's own request (auth/reset-password at 3.12.00).
+    # given it here, by admin's own request (auth/reset-password at 3.14.00).
     if not env["TDARR_PASSWORD"]:
         raise Fail("Tdarr's admin needs TDARR_ADMIN_PASSWORD in .env: ./scripts/setup.sh --only env generates it")
     if tdarr_login(tdarr, env["TDARR_PASSWORD"]):
@@ -472,10 +482,9 @@ def bazarr():
     # to under auth in its settings.
     path = os.path.join(env["CONFIG_ROOT"], "bazarr", "config", "config.yaml")
     try:
-        with open(path) as f:
-            text = f.read()
+        text = app_file("bazarr", "config", "config.yaml")
     except OSError as exc:
-        raise Fail("%s could not be read, so no BAZARR_API_KEY could be adopted: %s" % (path, exc))
+        raise Fail("%s could not be read, so no BAZARR_API_KEY could be adopted: %s" % (path, exc.strerror))
     found = re.search(r"^auth:[ \t]*\n(?:[ \t]+.*\n)*?[ \t]+apikey:[ \t]*(['\"]?)([0-9a-f]{32})\1[ \t]*$", text, re.M)
     if not found:
         raise Fail("%s holds no key, so no BAZARR_API_KEY could be adopted" % path)

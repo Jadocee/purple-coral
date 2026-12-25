@@ -117,10 +117,10 @@ own OOM killer chooses a container.
 
 `initcall_blacklist=sysfb_init` sits beside `iommu=pt` on the host's kernel
 command line, written by `gateway/scripts/proxmox-host.sh --gpu` whenever
-the host booted on the card, with GRUB's editor the way back for one boot. The VM's **Start
-at boot** stays off until passthrough is proven, and the docs give the AMD
-firmware's settings by their usual names (docs/01-proxmox.md, sections 1, 3
-and 5).
+the host booted on the card, with GRUB's editor the way back for one boot.
+The VM's **Start at boot** stays off until passthrough is proven, and the
+docs give the AMD firmware's settings by their usual names
+(docs/01-proxmox.md, sections 1, 3 and 5).
 
 **Why.** The Ryzen 5 2600 has no integrated graphics, so the card the VM
 takes is the host's only display, and the firmware's framebuffer on it keeps
@@ -210,11 +210,11 @@ initramfs.
 
 **Why.** A first boot with the card would load `nouveau`, the kernel's own
 driver, on it, which then holds the card from NVIDIA's driver until a
-reboot. The blacklist must be in the initramfs before the next boot, and
-the script waits for cloud-init to finish, the rebuild included, before it
-shuts the VM down. Attached afterwards, a first boot that fails is removed and run again
-with neither the card nor the disk in it, and a card that fails to start
-leaves the VM made all the same, to start without it.
+reboot. The blacklist must be in the initramfs before the next boot, and the
+script waits for cloud-init to finish, the rebuild included, before it shuts
+the VM down. Attached afterwards, a first boot that fails is removed and run
+again with neither the card nor the disk in it, and a card that fails to
+start leaves the VM made all the same, to start without it.
 
 **What a naive change would break.** The card at the first boot: `nouveau`
 takes it, and the `gpu` step must ask for a reboot. The blacklist without
@@ -318,7 +318,7 @@ default role opens every route the file does not name.
 **Why.** gluetun admits its container networks on every port. Dispatcharr's
 Postgres and Valkey listen on every interface of the namespace, as their
 images set them, and so do its uWSGI and Daphne (`docker/uwsgi.modular.ini`
-at v0.34.1), which nginx otherwise stands in front of. FlareSolverr is an
+at v0.35.0), which nginx otherwise stands in front of. FlareSolverr is an
 unauthenticated browser. Their only clients are on loopback.
 
 **What a naive change would break.** Without them, any container on
@@ -380,6 +380,95 @@ bind needs no condition, and `make smoke` notes a tunnel without one.
 **What a naive change would break.** Passing it as `WIREGUARD_PRESHARED_KEY`
 in gluetun's environment: container inspect hands it to whoever reads the
 API. Removing the empty file: Podman refuses to create gluetun.
+
+### Mullvad's device registered from the VM, by a key made there (2026-12-15)
+
+With `VPN_SERVICE_PROVIDER=mullvad` and no `WIREGUARD_PRIVATE_KEY`, the
+`vpn` step (`scripts/mullvad.sh`) makes an X25519 key with openssl and
+registers its public half through Mullvad's API, `POST /auth/v1/token` then
+`POST /accounts/v1/devices`, the calls Mullvad's own app makes (`mullvad-api`
+in mullvadvpn-app). It writes the key with the device's IPv4 address to
+`.env`. The account number comes from a terminal or `MULLVAD_ACCOUNT`, and is
+kept nowhere. The step then holds `SERVER_COUNTRIES` and `SERVER_CITIES` to
+the relay list gluetun's own updater reads, `/www/relays/all/`
+(`provider/mullvad/updater/api.go` at v3.41.3), and `WIREGUARD_ENDPOINT_PORT`
+to the WireGuard port ranges of `/app/v1/relays`.
+
+**Why.** Copying a key and an address from Mullvad's configuration page was
+the one part of the install done by hand, and that page makes the key in a
+browser. Made here, the private key never leaves the VM, and the address is
+the one Mullvad gave that key, which a hand copy can mismatch. The account
+number signs in to the account and manages its devices, while gluetun needs
+the key alone, so the number is not stored. A selection that matches no
+relay leaves gluetun looking for a server without end, so the step names it
+before the stack starts. Mullvad's lists are only noted when they do not
+load, so a reload never stops on Mullvad's API alone. A device that cannot be
+written to `.env` is removed again, rather than left holding a place in the
+account's limit.
+
+**What a naive change would break.** Storing the account number in `.env`:
+any copy of `.env` would hand over the account. Registering again whenever
+`.env` holds a key: the step cannot tell a key's device is gone without the
+account, and each run would add a device. Passing the number or the key to
+curl or openssl as an argument: every local account reads command lines in
+`/proc`. Matching the selection against `/app/v1/relays`' location codes
+rather than `/www/relays/all/`'s names: gluetun matches the names that list
+gives, in any case (`storage/filter.go`).
+
+### `VPN_ENDPOINT_PORT` held to the port gluetun dials (2026-12-15)
+
+While `WIREGUARD_ENDPOINT_PORT` is empty, `validate.sh` fails a
+`VPN_ENDPOINT_PORT` other than the port gluetun v3.41.3 dials for the
+provider (`provider/*/connection.go`): 51820 for Mullvad, ProtonVPN, NordVPN,
+Surfshark and FastestVPN, 1637 for AirVPN, 58237 for IVPN and 1194 for
+Windscribe. It fails a provider gluetun takes no WireGuard from
+(`settings/provider.go`), a key that is not 32 bytes of base64 and an IPv6
+address in `WIREGUARD_ADDRESSES`, which gluetun refuses while `media_vpn`
+has no IPv6 (`settings/wireguard.go`).
+
+**Why.** The VM's firewall lets the VPN bridge send `VPN_ENDPOINT_PORT` and
+nothing else. With any other, every handshake is dropped, and gluetun only
+times out (docs/05-operations.md). Each of the rest stops gluetun at its
+start, after the install has gone past the point of asking.
+
+**What a naive change would break.** Moving gluetun's pin without reading
+each `connection.go` again: a provider whose port moved would be held to the
+old one, and the firewall would drop its tunnel.
+
+### The tunnel leaves from Mullvad's own servers in Sweden (2026-12-15)
+
+`.env.example` sets `SERVER_COUNTRIES=Sweden`, leaves `SERVER_CITIES` empty
+and sets `OWNED_ONLY=on`, which gluetun v3.41.3 keeps for Mullvad alone
+(`settings/serverselection.go`) and reads against each relay's `owned` field
+(`storage/filter.go`). On 2026-12-15 Mullvad's relay list held 38 WireGuard
+relays in Sweden, every one of them owned, with 31 active across Stockholm,
+Malmö and Gothenburg. `validate.sh` fails `OWNED_ONLY=on` with another
+provider, and the `vpn` step counts only owned relays while it is on.
+
+**Why.** Mullvad VPN AB is Swedish, so Swedish law reaches the company
+wherever its servers stand. A server in Sweden adds no second country's law
+over the hardware, while one abroad adds that country's powers to seize it or
+compel its host. Swedish police came to Mullvad with a warrant in April 2023
+and left with nothing, as it keeps no record of use. An owned server is
+Mullvad's own hardware, where a rented one is a hosting company's, whose
+staff hold it. Every relay boots from RAM, so a seized one holds no disk to
+read. Sweden's 31 active owned relays are the largest owned pool, against 14
+in Germany, the next, so gluetun has servers to fail over to, and an empty
+`SERVER_CITIES` gives it all three cities. The Netherlands, the earlier
+choice, rented 5 of its 13. In Australia, where the household is, Mullvad
+owns none of its 23, and the Assistance and Access Act 2018 can compel a host
+there to help. The tunnel carries the download clients, the indexers and
+Dispatcharr's sources, so the round trip to Europe slows downloads and the
+start of a live channel, and touches nothing Jellyfin plays from the library.
+
+**What a naive change would break.** Choosing a nearer country for speed with
+`OWNED_ONLY` on: where Mullvad owns nothing, gluetun finds no server and
+waits without end, which the `vpn` step fails first. Turning `OWNED_ONLY` off
+there puts the tunnel on a host's hardware under that country's law. Naming
+one city: gluetun has 15 relays or fewer to fall back on. Keeping
+`OWNED_ONLY=on` with another provider: gluetun refuses to start. Moving
+gluetun's pin without reading `storage/filter.go` again: a release that
+renamed the field would drop the filter without a word.
 
 ## Networks and the firewall
 
@@ -610,12 +699,15 @@ compromise write as the admin.
 
 ### `host-prep.sh` walks the data tree by file descriptor, never through a link (2026-10-08)
 
-**Why.** That account owns every directory under `DATA_ROOT`, so any
-container that mounts one can replace an entry in it with a link to a host
-directory. Root's `install -d`, `chown` and `chmod` by path would follow the
-link and hand its target to `PUID` at 2775 on the next `make reload`. Each
-component is opened beneath the one before with `O_NOFOLLOW`, and a link or
-a file stops the script with nothing changed through it.
+**Why.** The stack's account writes in the folders the apps use, and owned
+every directory under `DATA_ROOT` on a host installed before 2026-12-19, so
+a container that mounts one can put a link in place of an entry there.
+Root's `install -d`, `chown` and `chmod` by path would follow the link and
+give its target the walk's owner and mode, writable by the stack's group, on
+the next `make reload`. Each component is opened beneath the one before with
+`O_NOFOLLOW`. A link or a file is passed by with nothing changed through it,
+and the script fails, naming it, once the rest of the tree has its owners
+(the section below).
 
 A test with `-L` in front would lose the race to a container exchanging the
 entry between the test and the change: with `renameat2(RENAME_EXCHANGE)` in
@@ -626,27 +718,217 @@ none by descriptor.
 path, or guarding it with a test, turns a compromised container into
 ownership of any directory on the VM.
 
-### `cap_drop: ALL` plus CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID, KILL for linuxserver images (2026-10-08)
+### `CONFIG_ROOT` is root's above each app's folder (2026-12-19)
 
-`NET_RAW` is dropped from every service but gluetun.
+`CONFIG_ROOT` is root's, group `PGID`, at mode 750, as is each folder in it
+above an app's folder: `decluttarr`, `janitorr`, `tdarr` and `rendered`.
+Each folder a container mounts is the stack's account's, `rendered`'s five
+at 700, `.empty` at 555 and the rest at 750. `host-prep.sh` makes the tree
+and gives each folder its owner by file descriptor, as it does the data
+tree's (the section above), so a host installed before takes this at its
+next `make reload`. `restore.sh` makes `CONFIG_ROOT` root's before it
+unpacks a backup into it.
 
-**Why.** That is enough for their init to chown `/config` and drop to
-`PUID`, and every one passes its health check. `NET_RAW` is the notable
-absence: nothing may craft packets on a shared bridge or in the namespace. A
-service run as `PUID` drops `ALL`, Jellystat's Postgres included: as that
-account it holds no capability anyway. Jellystat, Dispatcharr, Profilarr and
-Tdarr start as root under an init of their own and keep the engine's other
-defaults for it, but not `NET_RAW`, which Podman's leave out besides.
+**Why.** Podman follows a link at a bind mount's source, so whoever can
+write the folder that holds a service's source can send that service any
+folder on the VM at its next start. A container run as `PUID` renamed a
+folder another bound and put a link to a host folder in its place, and the
+other then read the host folder's file (docs/records.md, under the config
+tree's owners). `config-render` mounts `rendered` and writes as `PUID`, so
+it could have put any folder, `/etc` among them, where Unpackerr,
+Decluttarr, Janitorr, slskd or soularr read their configuration. The stack's
+account owned `CONFIG_ROOT` and the four folders, and `host-prep.sh` gave
+them their owners by path, so a link put there by a process running as that
+account would have handed its target to the account at the next
+`make reload`. With them root's, neither `config-render` nor that account
+can put a link there. Group `PGID` lets what reads the tree as `PUID` still
+read it, as Homarr's step does to learn where its onboarding stands.
 
-`validate.sh` fails a service but gluetun whose `cap_drop` holds neither
-`ALL` nor `NET_RAW`, and any `cap_add` of `NET_RAW`, `NET_ADMIN`,
-`SYS_ADMIN`, `SYS_MODULE`, `SYS_PTRACE`, `SYS_RAWIO` or `ALL` but gluetun's
-`NET_ADMIN`, in any spelling the engine reads.
+Each folder is opened beneath the one before with `O_NOFOLLOW`. A link or a
+file in a folder's place is passed by with nothing changed through it, and
+the walk goes on, so every other folder still gets its owner before
+`host-prep.sh` fails, naming each. Stopping at the first would leave each
+folder after it the account's on a host installed before, open to the next
+link.
 
-**What a naive change would break.** Default capabilities include `NET_RAW`,
-which is ARP spoofing on `media_apps`: from a root container with the
-defaults `arping` went out, and without `NET_RAW` it was refused its socket,
-while `chown` and a change of user still worked (section 8).
+`validate.sh` fails a service that mounts `CONFIG_ROOT` or a folder above an
+app's, but `config-render`'s `rendered`, or a folder whose parent the
+stack's account owns. It fails `RENDER_TREES` unless it names the folders
+`media_dirs` makes in `rendered`, as `config-render` can make none.
+`make smoke` fails while `CONFIG_ROOT` or a folder above an app's is not
+root's at 750, or an app's folder is a link.
+
+**What a naive change would break.** Giving `CONFIG_ROOT` or a folder above
+an app's back to the account, or mounting one into a service, lets the
+account or that service send another service any folder on the VM. Giving
+the tree its owners by path again hands that folder to the account at the
+next `make reload`. A new rendered tree without its folder in `media_dirs`
+stops `config-render` with "Permission denied", and `validate.sh` before it.
+A folder nested deeper in `media_dirs` takes root's folders above it from
+the walk alone.
+
+### `DATA_ROOT` is root's down to each folder a service mounts (2026-12-19)
+
+`DATA_ROOT` is root's, group `PGID`, at mode 2755. Each folder below it
+that holds another `media_dirs` names is root's at 3775, setgid and
+sticky: `media`, `torrents`, `usenet`, `usenet/complete` and `soulseek`.
+Each folder below those that holds none, such as `torrents/aurral` or
+`media/music`, is root's at 2775. `transcode` and `recordings` are
+`PUID`'s at 2775. `host-prep.sh` gives each its owner by file descriptor,
+as it does the config tree's (the section above), so a host installed
+before takes this at its next `make reload`. Sonarr, Radarr, Lidarr,
+Bookshelf and Janitorr mount `DATA_ROOT` whole, and each has
+`CONFIG_ROOT/.empty` bound read-only over `transcode`.
+
+**Why.** Podman follows a link at a bind mount's source (the section
+above). The stack's account owned all of `DATA_ROOT`, and those five write
+in it as that account. One could rename `transcode` and put a link in its
+place. Tdarr's start owns all of `/temp` as root
+(`/etc/cont-init.d/01-setup-perms` at 3.14.00), so at its next start it
+gave the link's target, and all in it, to the account: a root-owned folder
+went to `PUID` in a test (docs/records.md, under the data tree's owners).
+With `/etc` there, the account would own the VM. With `DATA_ROOT` closed
+to the group, nothing but root can rename an entry in it. The sticky bit
+lets the apps make and remove their own entries in a folder that holds
+others, such as an uncategorised torrent, a SABnzbd job or Janitorr's
+`leaving-soon`, but not rename root's folders there. Root's folders below
+those are writable by the group, so the apps' files still go in, and
+imports stay hardlinks and atomic moves. `transcode` and `recordings` stay
+the account's because Tdarr's and Dispatcharr's starts give them back to
+it, and `DATA_ROOT` alone holds them in place.
+
+Tdarr's start owns `/temp` by path, with `find -exec chown`, and a chown by
+path follows a link. A service writing `transcode` as Tdarr started could
+swap an entry `find` had listed for a link to a folder Tdarr mounts. In a
+test race, Tdarr's seventh start handed `media` to `PUID`, which could then
+rename root's folders in it. With `.empty` over `transcode`, no service but
+Tdarr writes there, and Tdarr's own processes are stopped while its start
+runs.
+
+`validate.sh` fails a service that mounts a folder in `DATA_ROOT` that
+`media_dirs` neither names nor holds, and a service but Tdarr that sees
+`transcode` without `.empty` read-only over it. `make smoke` fails while
+`DATA_ROOT` or a folder that holds another is not root's at its mode, a
+folder below those is not root's at 2775, or a folder `media_dirs` names
+is missing or a link.
+
+**What a naive change would break.** Giving a folder that holds another
+back to the account lets the account rename root's folders in it, and so
+send a service any folder on the VM. An image whose start gives its mounts
+to `PUID` does the same if it mounts one: `make smoke` names the folder,
+and `make reload` gives it back to root. A mount of a folder `media_dirs`
+does not name sits where an app could rename it. Dropping `.empty` over
+`transcode` lets that service race Tdarr's start. In a sticky folder, an
+operator in the group `PGID` removes an app's entry with sudo alone.
+
+### Root reads and writes in an app's folder by file descriptor, never through a link (2026-12-19)
+
+Where a script running as root reads a file in an app's folder or makes one
+there, it opens `CONFIG_ROOT` and then each folder beneath the one before
+with `O_NOFOLLOW`, and the file with `O_NOFOLLOW` too. A file is read only
+if it is then a regular file, to the size it had then and no more than
+64 MiB. A file is made under a name that must not exist, with `O_EXCL`, and
+renamed into place within its folder, and its owner and mode are set on what
+was opened. So the `env` step reads the keys it adopts from the \*arrs',
+qBittorrent's and SABnzbd's settings, the `firstrun` step reads Seerr's and
+Bazarr's, `dispatcharr-db.sh` makes Django's secret or hands it to `PUID`,
+and `restore.sh` puts each snapshot back, making any folder `config.tar`
+lacks as `cp` made it. `seed.sh` opens the folders it seeds without
+following a link, and reads only a regular file there. A link, a file in a
+folder's place or a FIFO stops the step, naming the path, with nothing read
+or changed through it.
+
+The reads go through `../tools/nofollow.py`, which the gateway's scripts
+share (the estate's docs/decisions.md, Root opens a container's files
+without following a link).
+
+**Why.** Each app's account owns all below its folder, and Dispatcharr's web
+writes there as root in its container, so a compromised app can put a link
+or a FIFO where root reads or writes, and root, by path, follows it.
+`dispatcharr-db.sh` wrote Django's secret through a link put at `jwt.new`
+and then set mode 600 through `jwt`, so a link there to a host file had that
+file's text replaced and its mode set to 600. The `env` and `firstrun` steps
+read whatever file a link named, into `.env` where its text had a key's
+form, a FIFO held either step until it was killed, and a link to `/dev/zero`
+ran the read out of memory (section 8). `cp -a` refuses to copy a folder
+over a link but writes through one at a file's name, so the restore was safe
+only while an archive held nothing where a snapshot goes, as `backup.sh`
+ensures. Placing each by descriptor does not rest on that.
+
+**What a naive change would break.** Reading or writing an app's file by
+path again, or guarding the path with a test first, lets a compromised app
+have root read a host file into `.env`, hang a step, or overwrite a host
+file and change its mode. Making a file without `O_EXCL` writes through a
+link put at its name. Setting a mode by path after a rename follows a link
+swapped in after it.
+
+### Every service drops `ALL` and adds back what its start needs (2026-12-19)
+
+Every service drops `ALL` and adds back only what a run of its start,
+with every other capability gone, showed it needs:
+
+| Service | Adds back |
+|---|---|
+| The nine on the stacks' `lsio-caps`, linuxserver's images and Bookshelf | `CHOWN`, `DAC_OVERRIDE`, `FOWNER`, `KILL`, `SETGID`, `SETUID` |
+| Dispatcharr and Tdarr | `CHOWN`, `DAC_OVERRIDE`, `KILL`, `SETGID`, `SETUID` |
+| Homarr | `CHOWN`, `DAC_OVERRIDE`, `SETGID`, `SETUID` |
+| Profilarr | `CHOWN`, `DAC_OVERRIDE`, `SETGID`, `SETUID` |
+| gluetun | `NET_ADMIN`, `NET_BIND_SERVICE` |
+
+The rest add none, Jellystat among them, root in its image for good. A
+service run as `PUID` holds no capability anyway. gluetun's two are for
+its firewall, routes and tunnel, and for its DNS on 53.
+
+**Why.** Each set is what an init needs to chown `/config` and become
+`PUID`, and every one passes its health check under it. A root process
+with the engine's set reads and writes any file in its mounts whatever its
+mode and becomes any user, so a compromise of Jellystat, root for good, or
+of an init held all of that. `KILL` lets Dispatcharr's and Tdarr's stop
+signal what they started as `PUID`: without it Dispatcharr took 10 seconds
+to stop rather than 3. Neither needed `FOWNER`, and Profilarr needs only
+to read `PUID`'s folders as it takes them (docs/records.md, under
+capabilities). `NET_RAW` is the notable absence: nothing may craft packets
+on a shared bridge or in the namespace.
+
+Every set here is part of the engine's default set. `DAC_READ_SEARCH`
+would serve Profilarr too, but the default leaves it out: with it,
+`open_by_handle_at` opens any file on a filesystem that one of the
+container's mounts comes from, outside that mount. That was 2014's Shocker
+escape, from a Docker whose default set held it.
+
+gluetun is root in a namespace of its own, and with no DAC capability it
+keeps to its files' modes, which takes three things of the stack. Its server
+list, the provider's servers and their WireGuard keys, which choose where
+the tunnel goes, is in `/var/lib/selfhost-media/gluetun`, root's at mode
+700, which `host-prep.sh` makes. In a folder of `CONFIG_ROOT`, which the
+stack's account owns, gluetun could not read it, and that account could swap
+a list in. gluetun rebuilds the list from its image and its updater, so no
+backup carries it. A host installed before keeps `CONFIG_ROOT/gluetun`,
+which nothing reads now, in its backups until it is removed. `/tmp/gluetun`
+is a tmpfs made in advance, as gluetun makes that folder at mode 644, which
+root with no DAC capability cannot enter. Its `PUID` and `PGID` are 0, as
+gluetun gives what it writes there to them, which takes `CHOWN` for anyone
+else.
+
+`validate.sh` holds each service to its row, in its table `HELD`. It fails
+a service that does not drop `ALL`, that adds a capability its row does
+not name or that lacks one its row names, in any spelling the engine
+reads. It fails gluetun's list bound from anywhere but its folder, and any
+other service that mounts that folder. `make up`, `restart` and `update`
+stop, naming `make reload`, while the folder is missing.
+
+**What a naive change would break.** Docker's default set holds
+`NET_RAW`, which is ARP spoofing on `media_apps`: from a root container
+with that set `arping` went out, and without `NET_RAW` it was refused its
+socket, while `chown` and a change of user still worked.
+A new release that needs one more capability fails at the step that needs
+it, with "Operation not permitted" or "Permission denied" in its log. Find
+it with a run of the new image with every other capability dropped, and
+add that alone, to the stack and to `HELD`. Swapping `DAC_OVERRIDE` for
+`DAC_READ_SEARCH`, which reads as the narrower, hands a container that way
+out. Binding gluetun's list from `CONFIG_ROOT` again stops gluetun at its
+first start, unable to read `servers.json`. Without the tmpfs, or with
+another `PUID`, it logs an error each time it writes its public address.
 
 ### Every service has a PID limit of 2048 (2026-11-16)
 
@@ -774,7 +1056,8 @@ writes. Its keys are this stack's (section 3, invariant 6):
 
 - the resolvers, `ping_group_range` and the unprivileged port floor in each
   container
-- the journal for logs
+- the journal for logs, with no event in it for each health check run (the
+  estate's docs/decisions.md)
 - netavark's nftables driver.
 
 Written only when it differs, it restarts nothing on a run that changes
@@ -941,9 +1224,9 @@ again: a newly enabled SABnzbd starts on 8080.
 ### One HDD for this VM, with the archives on a partition of their own (2026-11-07)
 
 `DATA_ROOT` and `BACKUP_DEST` are two filesystems on the HDD passed whole to
-the VM. The host's other HDD is not the estate's, and nothing here touches
-it. The host's weekly dump holds the OS disk alone, the HDD marked
-`backup=0` (the gateway's docs/08-proxmox.md, section 12).
+the VM. The host's other HDD is the apps and personal VMs' thin pool, and
+nothing here touches it. The host's weekly dump holds the OS disk alone, the
+HDD marked `backup=0` (the gateway's docs/08-proxmox.md, section 12).
 
 **Why.** The archives must not sit on the disk they protect, so they are on
 the HDD, while `CONFIG_ROOT` is on the SSD: either disk's loss is recovered
@@ -998,10 +1281,32 @@ erases a library. Mounting over files hides them, and the stack seems to
 have lost them. `/dev/sdb` in `fstab` mounts the wrong disk after a boot
 that names the disks in another order.
 
+### The library disk's mounts are `nofail` (2026-12-15)
+
+`storage.sh` writes both of the library disk's lines in `/etc/fstab` with
+`nofail`, and adds it to a line an earlier run wrote without it. Quadlet
+gives each container a `RequiresMountsFor=` on every host path it binds, so
+none that binds `DATA_ROOT` starts before the library is mounted.
+`backup.sh` and `restore.sh` refuse a `BACKUP_DEST` whose filesystem
+`fstab` mounts and is not mounted. `host-health.sh` fails any filesystem
+`fstab` mounts at boot that is not mounted, which alerts.
+
+**Why.** Without `nofail`, a disk missing or failed at boot holds up
+`local-fs.target`, and about 90 seconds on the VM stops in emergency mode:
+no SSH, no smoke test and no alert, with only the Proxmox console to reach
+it. With it, the VM boots, and what needs the disk waits for it rather than
+writing into the empty directory beneath the mount, on the 64 GiB OS disk.
+
+**What a naive change would break.** `nofail` without the refusals lets a
+night's archive land on the OS disk, and without the health check a VM that
+booted without its library says nothing. Removing it brings emergency mode
+back.
+
 ### One `/data` tree (2026-10-08)
 
-The \*arrs mount it whole. qBittorrent, Unpackerr and qui see `torrents/`,
-Jellyfin reads `media/` and Dispatcharr writes `recordings/`.
+The \*arrs and Janitorr mount it whole, with Tdarr's `transcode/` hidden
+(the section on `DATA_ROOT`'s owners). qBittorrent, Unpackerr and qui see
+`torrents/`, Jellyfin reads `media/` and Dispatcharr writes `recordings/`.
 
 **Why.** `link` refuses to cross mounts, so two mounts of one filesystem are
 two devices to it. One mount makes every import a hardlink or an atomic
@@ -1021,7 +1326,7 @@ for the download side, or a writable one for Jellyfin, hands it the library.
 Dispatcharr's only mount of `DATA_ROOT`, and is in no backup.
 
 **Why.** Dispatcharr records to `/data/recordings`, fixed
-(`apps/channels/tasks.py` at v0.34.1), inside the config tree it mounts at
+(`apps/channels/tasks.py` at v0.35.0), inside the config tree it mounts at
 `/data`, which is `CONFIG_ROOT` on the 64 GiB OS disk: a long recording
 could fill the disk every database and the system share. Its init makes and
 owns `/data/recordings` like its other data directories, and allows any of
@@ -1032,8 +1337,9 @@ Only that directory, because Dispatcharr streams IPTV in the tunnel and has
 no use for the library or the downloads: the narrowest mount is the one a
 taken-over Dispatcharr damages least. It stays out of the backup, as the
 library does: media, too large for a nightly copy and growing while a
-recording runs. `host-prep.sh` makes it, owned by `PUID` and setgid like the
-rest of `DATA_ROOT`.
+recording runs. `host-prep.sh` makes it `PUID`'s and setgid, directly in
+`DATA_ROOT`, where nothing but root can rename it (the section on
+`DATA_ROOT`'s owners).
 
 **What a naive change would break.** Dropping the mount sends recordings
 back to the OS disk, where one long enough stops every database on the VM.
@@ -1164,7 +1470,9 @@ failure, and fails the run.
 Each app's account owns its tree and can swap a database there for a link,
 and SQLite, given a path, follows one, so the snapshot step finds databases
 by descriptor, never through a link, and keeps a copy only if SQLite opened
-the very file it checked, by device and inode.
+the very file it checked, by device and inode. `restore.sh` puts each copy
+back by descriptor too (the section on root's reads and writes in an app's
+folder).
 
 **What a naive change would break.** Treating 1 as a failure fails every
 night a writer overlaps the run, such as qBittorrent saving resume data or
@@ -1221,8 +1529,9 @@ terminal while `.env` holds none. A secret already set is kept.
 
 **Why.** The gateway derives its copy of each client's secret from the same
 seed, as its decisions page says, so the seed is the one value copied to
-this VM, once, however many clients it serves. Without the seed nothing here needs the gateway to start: Jellyfin and qui
-keep their own logins, and Homarr has none until it is set.
+this VM, once, however many clients it serves. Without the seed nothing here
+needs the gateway to start: Jellyfin and qui keep their own logins, and
+Homarr has none until it is set.
 
 **What a naive change would break.** Failing the `env` step without the
 seed fails a VM installed before the gateway.
@@ -1576,6 +1885,38 @@ and the next `make reload` puts `.env`'s list back anyway. Trusting the list
 unproven turns a driver update that took the card into films that fail to
 play, not a smoke failure.
 
+### Trickplay on the card, from key frames alone (2026-12-12)
+
+`jellyfin-transcode.sh` turns on `EnableHwAcceleration` and
+`EnableKeyFrameOnlyExtraction` in Jellyfin's `TrickplayOptions`, once the
+card has done every codec (the section above). `make smoke` fails a server
+that differs. It takes effect in a library with trickplay's images turned
+on. The libraries `make jellyfin` adds have them off, as an empty
+`LibraryOptions` leaves `EnableTrickplayImageExtraction` false
+(`LibraryOptions.cs`).
+
+**Why.** Trickplay's task, daily at 03:00, decodes each film for a picture
+every ten seconds, by default on the CPU (`TrickplayOptions.cs`). With both
+on, NVDEC decodes, and FFmpeg skips every frame but the key frames
+(`-skip_frame nokey`), so most of each film is never decoded at all.
+Jellyfin 12.4 takes key frames alone on the card for NVENC with the
+enhanced NVDEC decoder, which the section above sets. A file that fails that
+way is extracted again the standard way, with a warning (`MediaEncoder.cs`).
+Each picture is then a key frame near its moment, not the moment itself,
+which a scrubbing preview does not need.
+
+`EnableHwEncoding` stays off. It asks for MJPEG on the card, which Jellyfin
+has for VA-API, QSV, VideoToolbox and RKMPP, not NVENC. Transcode
+throttling stays off too: it pauses a transcode that runs ahead of playback,
+which saves work only when playback stops early, and Jellyfin's own help
+warns that some clients play badly with it.
+
+**What a naive change would break.** Turning off the enhanced NVDEC
+decoder, which the section above sets, takes trickplay off the card
+altogether: Jellyfin then decodes key frames alone on the CPU
+(`MediaEncoder.cs`). Turning key frames alone off, for pictures at their
+exact moments, decodes every frame of every film again.
+
 ### Debian's own NVIDIA driver, 550 in trixie, on trixie's own kernel (2026-10-08)
 
 The `gpu` step installs it without a desktop's packages:
@@ -1718,10 +2059,10 @@ whenever the SSO pin moves, on the very version `sso` replaces (section 8).
 
 ## Homarr
 
-### Homarr v2.16.0, rebuilt here without jsDelivr (2026-12-06)
+### Homarr v2.17.1, rebuilt here without jsDelivr (2026-12-22)
 
-`media-homarr:v2.16.0`, built from `images/homarr` over
-`ghcr.io/homarr-labs/homarr:v2.16.0`, which is pinned by tag and digest.
+`media-homarr:v2.17.1`, built from `images/homarr` over
+`ghcr.io/homarr-labs/homarr:v2.17.1`, which is pinned by tag and digest.
 `setup.sh`'s stack step and `make build` build it in under 30 seconds, and
 it is never pulled.
 
@@ -1786,7 +2127,7 @@ and its dump is `valkey.rdb`.
 **Why.** The estate runs Valkey in Redis's place, as Dispatcharr's cache
 here and the personal VM do. Homarr's image copies Redis's binaries in from
 the redis image and `run.sh` starts the server unless `REDIS_IS_EXTERNAL` is
-set (Dockerfile and `scripts/run.sh` at v2.16.0), so the swap keeps one
+set (Dockerfile and `scripts/run.sh` at v2.17.1), so the swap keeps one
 process, the same protected mode and the same directory. Homarr asks only
 what Valkey serves: strings, lists, publish and subscribe, transactions and
 scripts through `redis.call` (`packages/redis/src/lib/channel.ts`).
@@ -1833,6 +2174,29 @@ section), which only an administrator, the converge key, can change.
 
 **What a naive change would break.** Changing a board in Homarr's UI: the
 next reload undoes it, and the change is recorded nowhere.
+
+### The media board links the other VMs' apps, as links alone (2026-12-11)
+
+`links:` on a board names apps of the apps and personal VMs, declared with
+`vm:`. Each is a tile while `LINK_APPS` or `LINK_PERSONAL` names its VM and
+its profile, which `make env-import` carries from the Pi's `VM_*_HOST` and
+`*_PROFILES`. They sit below every widget, at `link_tiles`, so a VM not yet
+running leaves no gap.
+
+**Why.** The household signs in here first. The apps it uses on the other
+VMs were reached by typing their names. The Pi already knows which VMs it
+routes to and what each runs, so the board follows it with no value typed
+twice. Homarr reaches no other VM by name on `media_apps`. Through the Pi's
+443 a ping would meet forward authentication and report Authentik's
+redirect, not the app, so `homarr.sh` refuses `ping` on such an app.
+
+**What a naive change would break.** A personal VM app on a board for a
+wider group shows it to everyone who views that board, while the route
+(chain-personal) still opens it for the `personal` group alone. Hiding it
+would need a board of its own, viewed by a group Homarr's Authentik
+application admits, which the gateway's `validate.sh` holds to its
+blueprint. `make validate` fails such an app in a board's `apps:`, this
+VM's own in `links:` and a `ping` on any app with `vm:`.
 
 ### One search engine, Jellyfin's, declared (2026-10-08)
 
@@ -2016,6 +2380,14 @@ in the same palette and material (its
 transparency, firmer edges for more contrast and a still field for less
 motion. The banner's rule sits at its end (the next section).
 
+A pane rises a little under the pointer, and its glass, rim and sheen
+brighten together through one registered property, `--lg-lift`, which the
+stylesheet registers for the whole page from Homarr's `<style>` in the
+page's head. A registered property animates where a gradient does not, so no
+layer moves. The sheen once slid as a box, and its edge showed inside the
+pane as a second, smaller rim, while the fill snapped from one gradient to
+the next.
+
 It hides the notebook's count of words and characters, which no option of
 Homarr's hides, and every board's colours, which `homarr.sh` holds, are
 purplecoral's violet and coral, `#8b5cf6` and `#ff6b5b`, for Homarr's own
@@ -2051,7 +2423,9 @@ A stylesheet grown past 16,384 characters fails `make validate` before
 Homarr's own schema refuses it at `make dashboard`
 (`brandingServerSettingsUpdateSchema`,
 `packages/api/src/router/serverSettings.ts`), and one holding `</` fails it
-rather than ending Homarr's `<style>` early.
+rather than ending Homarr's `<style>` early. Moving the sheen or the rim as
+a box under the pointer shows its edge inside the pane again, and a hover
+that swaps one gradient for another snaps.
 
 ### The boards open under the household's banner (2026-10-11)
 
@@ -2147,7 +2521,7 @@ element and attribute outside the profiles' lists and writes what is left
 back as HTML. A banner drawn through `<use>`, as Illustrator's symbols,
 Figma's image fills and cairo's glyphs are, comes out as the empty fallback
 box, which a check of the Content-Type alone passes. The lists in
-`homarr.sh` are DOMPurify 3.4.17's, which Homarr v2.16.0's image ships, and
+`homarr.sh` are DOMPurify 3.5.1's, which Homarr v2.17.1's image ships, and
 refuse such a file before anything is uploaded.
 
 What is served is judged as well, because two files the lists pass came out
@@ -2322,7 +2696,7 @@ container beside Homarr.
 SABnzbd is an integration by its API key, on boards `gateway-admins` alone
 view, and slskd has its tile and status alone.
 
-**Why.** Homarr v2.16.0 tests an slskd integration's key on slskd's
+**Why.** Homarr v2.17.1 tests an slskd integration's key on slskd's
 `/api/v0/server`, which slskd 0.26.2 answers for an administrator's key
 alone (403 for a readwrite or readonly key, section 8), and a dashboard
 holds no administrator's key. SABnzbd's key runs its whole queue, so it goes
@@ -2350,7 +2724,7 @@ first Jellyfin administrator to sign in its owner (`server/routes/auth.ts` at
 v3.5.2). Jellystat sets its account and its Jellyfin for whoever asks first
 while either is missing (`backend/routes/auth.js` at 1.1.12), and Dispatcharr
 makes its first administrator for whoever opens it first
-(`apps/accounts/api_views.py` at v0.34.1). Left to a person, each was a race
+(`apps/accounts/api_views.py` at v0.35.0). Left to a person, each was a race
 the install could lose. Seerr's setup signs in to a running Jellyfin as its
 administrator, and Jellystat's needs Jellyfin's key, so neither can be made
 before the app serves, as autobrr's and qui's are. The step follows the
@@ -2362,10 +2736,10 @@ Jellystat keeps the hash its page sends, CryptoJS's SHA3 of the password,
 which is Keccak-512 and not hashlib's SHA3. So the step has Jellystat's own
 crypto-js make it, inside its container, and the page then takes the password
 as typed. Tdarr's libraries carry every setting its page gives a new library
-at 3.12.00 (`static/js/main.*.js`), which neither scan nor watch the folder,
+at 3.14.00 (`static/js/main.*.js`), which neither scan nor watch the folder,
 so nothing is transcoded until the household chooses each library's plugins or
 flow and scans it. Dispatcharr takes three sign-ins a minute from one address,
-every attempt counted (its `login` rate in `settings.py` at v0.34.1), so a
+every attempt counted (its `login` rate in `settings.py` at v0.35.0), so a
 call it refuses with 429 waits once for the time Dispatcharr names, at most 65
 seconds.
 
@@ -2400,7 +2774,9 @@ every key in place. A refused key means the app was reset or set up again, and
 its own is then the right one, so the step takes it rather than fail until a
 person empties `.env`'s. A Seerr reset and set up again makes another Jellyfin
 key and leaves the earlier one valid, and each Jellyfin key acts as an
-administrator, so one that nothing holds is removed.
+administrator, so one that nothing holds is removed. The app's account owns
+the settings, so they are read by descriptor (the section on root's reads
+and writes in an app's folder).
 
 **What a naive change would break.** Generating Seerr's or Bazarr's key in the
 `env` step: neither app would know it. Failing on a refused key: a reset app
@@ -2415,7 +2791,7 @@ postgres image's initdb trusts loopback, and Valkey's protected mode admits
 it. So the cluster is made with `--auth-host=scram-sha-256`, its socket
 alone trusted, which only its own container has, and Valkey starts with
 `--requirepass`. Dispatcharr gives both passwords from its environment
-(`dispatcharr/settings.py` and `core/redis_connection.py` at v0.34.1).
+(`dispatcharr/settings.py` and `core/redis_connection.py` at v0.35.0).
 `make smoke` connects to each on loopback without its password and wants a
 refusal.
 
@@ -2427,11 +2803,11 @@ next start, but Postgres takes one only at initdb: a changed
 `DISPATCHARR_DB_PASSWORD` must be set on the role as well, or Dispatcharr is
 refused.
 
-### Dispatcharr 0.34.1, pinned by tag and digest (2026-11-19)
+### Dispatcharr 0.35.0, pinned by tag and digest (2026-12-22)
 
 GHCR's image, not the dated builds Docker Hub carries beside it.
 
-**Why.** It was read at its tag, commit 7448c4ad, and what this stack relies
+**Why.** It was read at its tag, commit 6e9e7420, and what this stack relies
 on holds there: the password default and the migration under `set -e`
 (`docker/entrypoint.sh`), the servers' binds (`docker/uwsgi.modular.ini`),
 the Celery container's start (`docker/entrypoint.celery.sh`) and
@@ -2446,7 +2822,8 @@ administrators.
 address is the `X-Forwarded-For` it reports, which a client's own
 `X-Real-IP` does not override, and the Pi's Traefik replaces any
 `X-Forwarded-For` a client sends. Each migration has a reverse, though
-0041's fails on a stream URL longer than the old limit.
+0041's fails on a stream URL longer than the old limit, and the guide's
+0029 leaves the dates it made compact as they are.
 
 **What a naive change would break.** Turning on its Reverse Proxy Auth, off
 by default: with `DISPATCHARR_TRUSTED_PROXIES` naming the Pi, it signs in
@@ -2467,7 +2844,7 @@ Valkey. No image is built here for it.
 
 **Why.** The all-in-one image ran PostgreSQL 17 from Postgres's own
 repository, started by `pg_ctl` with upstream's settings
-(`docker/init/02-postgres.sh` at v0.34.1), and Redis beside it, which this
+(`docker/init/02-postgres.sh` at v0.35.0), and Redis beside it, which this
 tree rebuilt the image to replace with Valkey. Modular mode is upstream's
 own. The web container waits for an outside Postgres with `pg_isready`,
 takes a newer major than its own client, and starts nginx, uWSGI and Daphne
@@ -2489,26 +2866,28 @@ root. A recording reads its channel from uWSGI at `http://127.0.0.1:5656`,
 not from the container named `web` that modular mode otherwise asks
 (`apps/channels/tasks.py`, `get_dvr_stream_base_url`).
 
-`scripts/dispatcharr-db.sh` makes `CONFIG_ROOT/dispatcharr-db`, and on a host
-that ran the all-in-one image it first carries that image's cluster. It
+`scripts/dispatcharr-db.sh` makes `CONFIG_ROOT/dispatcharr-db`, and on a
+host that ran the all-in-one image it first carries that image's cluster. It
 stops Dispatcharr, starts the old cluster with the release that wrote it in
 a container with no network, and dumps it. The pinned Postgres makes a new
 cluster in a staging directory, the dump is replayed into it in one
 transaction, and each table's rows are counted against the old cluster's.
-Only then is the directory renamed. The new cluster is made under the stack's
-read-only root, `/dev/shm` with it, where initdb picks System V shared
-memory, as it does for a cluster the stack makes. The old cluster and the
-dump stay until `make dispatcharr-db DROP_OLD=1`. setup.sh's stack step, `make up`,
-`restart` and `update` run the script, and once the directory exists it
-does nothing. Nothing else makes the directory but `restore.sh`, so a stack
-started without it finds the bind missing and Podman refuses to start the
-database, rather than an empty one taking the old one's place.
+Only then is the directory renamed. The new cluster is made under the
+stack's read-only root, `/dev/shm` with it, where initdb picks System V
+shared memory, as it does for a cluster the stack makes. The old cluster and
+the dump stay until `make dispatcharr-db DROP_OLD=1`. setup.sh's stack step,
+`make up`, `restart` and `update` run the script, and once the directory
+exists it does nothing. Nothing else makes the directory but `restore.sh`,
+so a stack started without it finds the bind missing and Podman refuses to
+start the database, rather than an empty one taking the old one's place.
 
 The same script makes Django's secret, `/data/jwt`, or hands it to `PUID`,
 before every start. The web makes it as root, mode 0600, and only while it
 is missing (`docker/entrypoint.sh`), and Celery, as `PUID`, would read it
 empty and wait on its migrations until it gave up (section 8). The web reads
-it as root whoever owns it.
+it as root whoever owns it. The web writes the folder as root, so the script
+makes and hands over the secret by descriptor (the section on root's reads
+and writes in an app's folder).
 
 **What a naive change would break.** Making the directory by hand on a host
 that ran the all-in-one image: Dispatcharr migrates an empty database and
@@ -2542,11 +2921,11 @@ the key as its password, so the `firstrun` step signs in with it and moves
 it to `TDARR_ADMIN_PASSWORD` through Tdarr's own `auth/reset-password`, and
 leaves one changed in Tdarr as it is. `smoke.sh` fails the key signing in.
 
-At 3.12.00, from empty, anonymous calls to the data API got 401 and the key
+At 3.14.00, from empty, anonymous calls to the data API got 401 and the key
 was accepted. `admin` signed in with `TDARR_ADMIN_PASSWORD` and not with the
-key, and every registration was refused 403. A server made without the
-password moved off the key through the same call, which answered 201, and the
-key kept the API. Without the stack's environment, Tdarr wrote
+key, and every registration was refused 403. At 3.12.00 a server made without
+the password moved off the key through the same call, which answered 201, and
+the key kept the API. Without the stack's environment, Tdarr wrote
 `"auth": true` and took a first registration (section 8).
 
 **What a naive change would break.** Turning it off to "avoid a second
@@ -2554,34 +2933,35 @@ login" leaves Tdarr open to every WireGuard peer until the gateway's rule is
 loaded, and to anything on the Pi after. Dropping `seededAdminPassword` makes
 every holder of the API key Tdarr's administrator on a new server.
 
-### Tdarr 3.12.00, pinned by tag and digest (2026-12-09)
+### Tdarr 3.14.00, pinned by tag and digest (2026-12-18)
 
 **Why.** Tdarr is closed source. Its server ships compiled, in Rust since
 3.00.00, and no changelog was within reach, so each release is read from its
 image against the one before: its base layers, packages, init scripts,
-services and the server's functions by name. At 3.12.00 the server still
+services and the server's functions by name. At 3.14.00 the server still
 holds `create_seeded_api_key`, which makes the seeded `admin` of Tdarr's
-`auth` section, now with `seededAdminPassword`, and both pages still ask
-jsDelivr for monaco-editor 0.36.1 alone, which the image built here removes
-(the next section). Its base, packages and init scripts are 3.11.00's, and
-carry jellyfin-ffmpeg8 8.1.2 and HandBrake 1.10.2. The build installs its
+`auth` section with `seededAdminPassword`, and both pages still ask jsDelivr
+for monaco-editor 0.36.1 alone, which the image built here removes (the next
+section). Its base layers, its 431 packages and its init scripts are
+3.13.00's, with jellyfin-ffmpeg8 8.1.2 and HandBrake 1.10.2 on Ubuntu
+24.04.5, and only Tdarr's own layers are new. The build installs its
 packages from an Ubuntu snapshot taken two weeks before the build day and
-upgrades them. Each service applies `UMASK` itself, and the init scripts'
-branch for a start as a user other than root is not used here.
+upgrades them. Each service applies `UMASK` itself, and the
+init scripts' branch for a start as a user other than root is not used here.
 
 **What a naive change would break.** Moving the pin unread: no changelog
 says what a release changes, and one can change how Tdarr signs people in,
 as 2.94.03 did.
 
-### Tdarr 3.12.00, rebuilt here without jsDelivr (2026-12-09)
+### Tdarr 3.14.00, rebuilt here without jsDelivr (2026-12-18)
 
-`media-tdarr:3.12.00`, from `images/tdarr` over
-`ghcr.io/haveagitgat/tdarr:3.12.00`, with Monaco served by Tdarr at
+`media-tdarr:3.14.00`, from `images/tdarr` over
+`ghcr.io/haveagitgat/tdarr:3.14.00`, with Monaco served by Tdarr at
 `/monaco/vs`.
 
 **Why.** Tdarr's plugin and flow pages open Monaco, its code editor, through
 `@monaco-editor/loader`, whose default asks `cdn.jsdelivr.net` for
-monaco-editor 0.36.1 (`static/js/main.*.js` at 3.12.00, the server's page
+monaco-editor 0.36.1 (`static/js/main.*.js` at 3.14.00, the server's page
 and the node's copy alike), and the image holds no copy of it. No browser
 here reaches jsDelivr, so the editor would not open. The image is upstream's
 with that one address made `/monaco/vs`, and `min/vs` of monaco-editor
@@ -2603,7 +2983,7 @@ npm registry's monaco-editor with a sha256.
 **Why.** With `6`, the image's init apt-installs a jellyfin-ffmpeg6 package
 downloaded from GitHub at every start, as root
 (`/etc/cont-init.d/03-setup-ffmpeg`). Unset, Tdarr uses the FFmpeg its image
-carries, jellyfin-ffmpeg8 8.1.2 at 3.12.00.
+carries, jellyfin-ffmpeg8 8.1.2 at 3.14.00.
 
 **What a naive change would break.** Setting it adds an unpinned download to
 every start.
@@ -2982,6 +3362,8 @@ converges it, from setup's `downloads` step and `make downloads`, and
   each saving to `/data/torrents/<category>` with automatic torrent
   management on
 - the file names qBittorrent never downloads
+- qBittorrent's working hours, with its scheduler and its alternative
+  limits from `.env` (the section on working hours)
 - each \*arr's root folder in `/data/media`, with hardlinks and completed
   download handling on
 - each \*arr's qBittorrent client, by qBittorrent's API key, in its
@@ -3383,7 +3765,52 @@ close. It returned in 82 ms.
 **What a naive change would break.** A hook that waits for qBittorrent can
 lose the forwarded port it is waiting to set.
 
-### Nothing seeds (2026-12-01)
+### qBittorrent keeps to its alternative limits through the working hours, by its own scheduler (2026-12-21)
+
+`working_hours` in `downloads.yaml` gives the household's working hours,
+weekdays from 08:30 to 19:00, by `TZ`. `downloads.sh` sets qBittorrent's
+alternative limits from `QBITTORRENT_WORK_UP_LIMIT` and
+`QBITTORRENT_WORK_DOWN_LIMIT`, 250 and 2500 KiB/s by default, with µTP held
+to them, and turns its scheduler on for those days and times. Empty or 0 is
+no limit. The global limits, none by default, hold outside the hours. The
+converge then sets the mode the hours give, and `--check` notes one switched
+by hand. Without the block, the scheduler is left as it is.
+
+**Why.** The work network's calls and tunnels share the line, and a full
+upload queues each of them behind it ([the work network's
+plan](../../docs/plans/work-vlan.md), section 2.3). Nothing here seeds, but
+a torrent uploads while it downloads, trading pieces, and a full download
+delays the tunnels' replies too. qBittorrent's own scheduler switches its
+limits by the container's clock, which runs in `TZ`, so the cap holds with
+nothing else running.
+
+qBittorrent 5.3.1's scheduler reads the clock every 30 seconds and switches
+only when its answer changes (`bandwidthscheduler.cpp`), and turning it on
+while it is on does nothing (`sessionimpl.cpp`,
+`setBandwidthSchedulerEnabled`). A request that turns it on and moves its
+times turns it on first, by the times it held (`appcontroller.cpp`,
+`setPreferences`). So the converge sends the times, then turns the scheduler
+on, then switches the mode itself where it differs from the hours. It skips
+the minute after the hours begin or end, which the scheduler may not yet
+have reached. A switch made by hand holds until the scheduler's next, so
+`--check` notes it and `make downloads` puts it back.
+
+A span past midnight with its days named holds the alternative limits all
+day on every day it does not name (`bandwidthscheduler.cpp`,
+`isTimeForAlternative`), so `from` comes before `to`. qBittorrent takes each
+limit in bytes a second, reads it as a 32-bit integer and keeps whole KiB
+(`appcontroller.cpp`). So `.env` gives KiB/s, as its options show them, up
+to 2097151. µTP is held to the limits, qBittorrent's default, or a peer on
+it would pass them.
+
+**What a naive change would break.** A cap at all hours, or the global
+limits in place of the alternative ones: every download slows, since a
+swarm favours the peers that give (the next section). Leaving µTP out: the
+cap holds only TCP's peers. Times unquoted: YAML reads `19:00` as 1140,
+which `make validate` refuses. A span past midnight with days named: the cap
+holds all day on the days it does not name.
+
+### Nothing seeds (2026-12-21)
 
 `seeding: false` in `downloads.yaml`, which `downloads.sh --expected` holds
 to a `QBITTORRENT_SEED_RATIO` of 0. It refuses a private indexer, an
@@ -3391,25 +3818,40 @@ indexer's `seed_ratio` or `seed_time` and a share in slskd's template, since
 sharing on Soulseek is seeding. A Usenet indexer, `usenet: true`, passes:
 Usenet uploads nothing.
 
-**Why.** qBittorrent stops each torrent as it completes, by a ratio of 0
-(the next section), and the rule makes that a declaration the checks hold,
-so a later edit cannot quietly seed. A private tracker requires seeding, and
-each of its downloads would be a hit-and-run, so none may be declared until
-the rule changes. Uploading while a torrent downloads is how BitTorrent
-trades pieces, and stays: capping it slows every download, since a swarm
-favours the peers that give.
+`qbittorrent-seeding.sh` holds the running apps to the rule too. It fails a
+torrent that would seed on, a private tracker's among them. In Prowlarr, it
+fails an enabled private indexer and any indexer's Seed Ratio, a
+semi-private one's included. In autobrr, it fails an action that takes a
+private tracker's releases, whatever it hands them to, and a qBittorrent
+action with a Ratio limit.
 
-**What a naive change would break.** Capping qBittorrent's upload to stop
-the pieces it trades while downloading: every download slows. Declaring a
-private tracker with a seed limit while `seeding` is false: `make validate`
-refuses it, rightly, since nothing would seed it.
+**Why.** qBittorrent's queue pauses each torrent the moment it completes,
+and its share limit, a ratio of 0, stops it (the next two sections). The
+rule makes that a declaration the checks hold, so a later edit cannot
+quietly seed. The file declares only what the estate adds, so what an app's
+own page adds is read from the app: an indexer's Seed Ratio, or an autobrr
+action's Ratio limit, reaches each torrent as a limit of its own, over the
+global 0. A private tracker requires seeding, and each of its downloads
+would be a hit-and-run, so none may be declared or enabled until the rule
+changes. Uploading while a torrent downloads is how BitTorrent trades
+pieces, and stays: a swarm favours the peers that give, so a cap slows
+every download. It is capped through the working hours alone (the section
+on them).
+
+**What a naive change would break.** Capping qBittorrent's upload at all
+hours to stop the pieces it trades while downloading: every download slows.
+Declaring a private tracker with a seed limit while `seeding` is false:
+`make validate` refuses it, rightly, since nothing would seed it. Noting a
+private indexer, or an autobrr action for one, rather than failing it: each
+of its downloads is a hit-and-run.
 
 ### No seeding by default (2026-12-01)
 
 One global share limit, a ratio of `QBITTORRENT_SEED_RATIO`, 0, with the
 action Stop, both time limits off and the limits matched as any, converged
-through qBittorrent's API by `qbittorrent-seeding.sh`. It is how qBittorrent
-keeps the household's rule (the section on nothing seeding).
+through qBittorrent's API by `qbittorrent-seeding.sh`. With the queue, it is
+how qBittorrent keeps the household's rule (the sections on nothing seeding
+and on the queue).
 
 **Why.** qBittorrent 5.3.1 applies share limits as a torrent finishes and
 every ten seconds after, and, matched as any, its default, stops a torrent
@@ -3438,13 +3880,47 @@ it, and Sonarr then refuses the client. A limit set only in qBittorrent's
 options has nothing to put it back. Matching as all turns any indexer's Seed
 Time into seeding.
 
+### With seeding false, qBittorrent's queue holds no completed torrent (2026-12-21)
+
+`qbittorrent-seeding.sh` holds qBittorrent's queue, which `seed.sh` turns
+on, at no active uploads, `max_active_uploads` 0, with slow torrents
+counted. With `seeding` true, a queue left so gets qBittorrent's default of
+3 back.
+
+**Why.** The share limit stops a torrent at qBittorrent's next status
+update after it completes, within one and a half seconds, and every ten
+seconds after (`sessionimpl.cpp`, `processPendingFinishedTorrents` and
+`processTorrentShareLimits`). It stops it only by the limits that torrent
+answers to, so a ratio of its own, such as an indexer's Seed Ratio, seeds it
+on. libtorrent 2.1.3 sorts its queue again the moment an auto-managed
+torrent completes, and with no place for a seed pauses it, whatever its
+share limits, and drops its peers (`torrent.cpp`, `finished`,
+`session_impl.cpp`, `auto_manage_torrents`). Slow torrents are counted, or a
+seed uploading to no one would take no place and start again for the next
+peer (`torrent.cpp`, `is_inactive`). qBittorrent 5.3.1 hands libtorrent the
+three settings as they are, 0 included (`sessionimpl.cpp`,
+`loadLTSettings`). Sonarr 4.0.20 reads a queued seed, `queuedUP`, as
+complete (`QBittorrent.cs`, `GetItems`), so it imports as before, and
+removes the torrent once the share limit has stopped it.
+
+**What a naive change would break.** Leaving slow torrents out of the
+count: a seed with no peers starts again and seeds whoever asks next.
+Holding the queue at 0 with `seeding` true: nothing seeds, a private
+tracker's torrent included, and each download from one is a hit-and-run.
+Turning the queue off in qBittorrent's options: until `make reload` puts it
+back, a torrent with a ratio of its own seeds to it. A force-started torrent
+is outside the queue, as it is outside the share limits, and fails the
+check while it seeds.
+
 ### With the ratio at 0, only a private tracker's torrent seeds (2026-10-08)
 
 `qbittorrent-seeding.sh` fails a torrent not marked private that seeds on,
 by a ratio limit of its own or its category's, a share limit action of
 Enable super seeding or a time limit matched as all. It fails an enabled
 public indexer in Prowlarr with a Seed Ratio too. It notes a private
-tracker's torrent seeding so, and a semi-private indexer's Seed Ratio.
+tracker's torrent seeding so, and a semi-private indexer's Seed Ratio. With
+`seeding` false, the default, it fails both (the section on nothing
+seeding).
 
 **Why.** Anyone can join a public torrent's swarm. qBittorrent 5.3.1 reports
 each torrent's private flag from its metadata and the ratio and time limits
@@ -3483,21 +3959,21 @@ replaced, and one made by hand that is replaced is noted, since it still
 works.
 
 **Why.** autobrr's onboarding makes its one account for whoever opens it
-first while it has none (`internal/http/auth.go` at v1.92.0), as Homarr's
+first while it has none (`internal/http/auth.go` at v1.94.0), as Homarr's
 and qui's would, so the account is made before autobrr first serves. autobrr
-holds one account at most (`internal/user/service.go`), so one that exists
-is left alone, its password with it. `create-user` reads the password from
-its standard input when that is not a terminal (`cmd/autobrrctl/main.go`),
-so it is never an argument. The one-off only writes autobrr's database, and
-autobrr's own namespace is gluetun's, which exists only while gluetun runs,
-so it joins none.
+holds one account at most (`internal/database/user.go` at v1.94.0), so one
+that exists is left alone, its password with it. `create-user` reads the
+password from its standard input when that is not a terminal
+(`cmd/autobrrctl/main.go`), so it is never an argument. The one-off only
+writes autobrr's database, and autobrr's own namespace is gluetun's, which
+exists only while gluetun runs, so it joins none.
 
 autobrr makes every key itself, replacing one a request supplies
 (`internal/api/service.go`, `Store`), keeps each in its database, hashed and
 scoped, and takes none from its environment (`internal/config/config.go`).
 So only autobrr can make the key, for an account signed in, once it serves.
 The fourth scope is Homarr's: its autobrr widget reads release statistics
-(`packages/integrations/src/stats/providers/autobrr.ts` at Homarr v2.16.0),
+(`packages/integrations/src/stats/providers/autobrr.ts` at Homarr v2.17.1),
 which autobrr refuses a key with the other three alone (403).
 
 **What a naive change would break.** Leaving the account to autobrr's
@@ -3535,9 +4011,12 @@ qBittorrent.
 ### autobrr's qBittorrent actions are held to the Seed Ratio and Seed Time Prowlarr gives the same tracker (2026-10-08)
 
 `qbittorrent-seeding.sh` reads them through `AUTOBRR_API_KEY`, the key the
-`stack` step makes (the section on autobrr's account above).
+`stack` step makes (the section on autobrr's account above). This holds with
+`seeding` true. With it false, the default, no action may take a private
+tracker's releases, and none may give a torrent a Ratio limit (the section
+on nothing seeding).
 
-**Why.** autobrr v1.92.0 sends a torrent's ratio and seeding time only when
+**Why.** autobrr v1.94.0 sends a torrent's ratio and seeding time only when
 its action's are above 0, the ratio to two decimal places
 (`internal/action/run_qbittorrent.go`, go-qbittorrent's `domain.go`), and
 never an inactive limit. A limit sent none comes from the torrent's
@@ -3603,15 +4082,17 @@ case that arises only when an indexer is added outside Prowlarr, which syncs
 the household's. `make seeding` fails a public indexer's ratio in Prowlarr,
 and `qbittorrent-seeding.sh` names an autobrr action for a private tracker.
 
-**What a naive change would break.** Adding an indexer in an \*arr directly,
-or an action for a public tracker in autobrr, passes every check.
+**What a naive change would break.** Adding an indexer in an \*arr directly
+passes every check until one of its torrents seeds, and so, with `seeding`
+true, does an autobrr action for a public tracker.
 
-### SABnzbd, every \*arr's Usenet client, with the `usenet` profile on (2026-12-01)
+### SABnzbd, every \*arr's Usenet client, with the `usenet` profile on (2026-12-15)
 
 It listens in gluetun's namespace on 8085. `seed.sh` writes its
 `sabnzbd.ini` before its first start with the port, its keys from `.env`
-(`SABNZBD_API_KEY`, `SABNZBD_NZB_KEY`), `ARR_USER`'s login and its folders
-under `/data/usenet`. `downloads.sh` converges the rest:
+(`SABNZBD_API_KEY`, `SABNZBD_NZB_KEY`), `ARR_USER`'s login, its folders
+under `/data/usenet` and `PI_LAN_IP` alone in `xff_trusted_hosts`.
+`downloads.sh` converges the rest:
 
 - a category for each of qBittorrent's, saving under `/data/usenet/complete`
 - the release check off and no script folder
@@ -3630,8 +4111,19 @@ share. So the file is written before the first start, which is why
 counts every private address as local, so without one anyone who reached its
 page, any container on `media_apps` among them, could read its key.
 
+From 5.2.0 SABnzbd believes `X-Forwarded-For` only from the addresses in
+`xff_trusted_hosts`, and from every private address while the list is empty
+(`xff_trusted_networks`, `misc.py`). Its sign-in's cooldown counts guesses by
+the client that header names (`login_cooldown_remaining`, `security.py`), so
+with the list empty a container on `media_apps` could name a new client with
+each guess and never wait. With the Pi's address alone, a header from any
+other peer has its request refused, and the gateway's clients keep their own
+addresses, as Traefik writes them. Its API will not set the list, so
+`seed.sh --converge` writes it into a file made before, and `--check` notes
+one that trusts more.
+
 Its server test with a masked password tests the password it holds
-(`api.py`, `test_nntp_server_dict`, at 5.1.3), so a changed password in
+(`api.py`, `test_nntp_server_dict`, at 5.2.0), so a changed password in
 `.env` shows as the test failing and is sent again. It makes its default
 categories the first time it lists them, replacing any made before, so the
 converge lists them first. Its strict check wants the server's name in its
@@ -3641,7 +4133,9 @@ as it starts.
 **What a naive change would break.** Starting SABnzbd before its ini exists:
 it binds 8080 beside qBittorrent. `ssl_verify` below 3: a certificate for
 another name, or none, would carry the account's password. A script folder:
-a category could run anything on what a stranger posted.
+a category could run anything on what a stranger posted. An empty
+`xff_trusted_hosts`: any container beside it may name the client its
+sign-in's cooldown counts.
 
 ### A Usenet indexer is declared with `usenet: true` (2026-12-01)
 
@@ -3707,7 +4201,7 @@ It has Lidarr import from `/data/soulseek/downloads`, the path both see.
 
 **Why.** Its web interface, on by default, serves `config.ini`, Lidarr's and
 slskd's keys in it, to anyone who asks, and replaces it with whatever is
-posted, with no login (`webui/webui.py` at v1.2.3). Its image runs as root,
+posted, with no login (`webui/webui.py` at v1.2.4). Its image runs as root,
 and needs nothing of root. `download_filtering` keeps a shared folder's
 programs out of an album. Lidarr 3.1.6's Standard takes lossy formats from
 192 kbit/s and its Lossless FLAC, ALAC, APE and WavPack, so `validate.sh`
@@ -3723,7 +4217,7 @@ Standard: every album it fetches is refused at import.
 ### qui (2026-12-01)
 
 qui, autobrr's web interface for qBittorrent, is qBittorrent's frontend at
-`qbit.${DOMAIN}` on `chain-admin`, at v1.37.0, pinned by tag and digest. It
+`qbit.${DOMAIN}` on `chain-admin`, pinned by tag and digest. It
 runs as the stack's account with no capability, a read-only root and `/tmp`
 a `noexec` tmpfs, on `media_ingress` and `media_apps` alone. It sees
 `torrents/` alone of `DATA_ROOT`, at qBittorrent's own path,
@@ -3736,7 +4230,7 @@ su-exec or chown (`distrib/docker/entrypoint.sh`), and it writes only
 alias with `QBITTORRENT_API_KEY`, the bearer key qBittorrent 5.3 takes for
 its API.
 
-Local Filesystem Access needs qBittorrent's files at the paths qBittorrent
+Local file access needs qBittorrent's files at the paths qBittorrent
 names, for the orphan scan, hardlink cross-seeding, file downloads and
 MediaInfo. Orphan scan deletes what no torrent names under a torrent's save
 path once it is older than its grace period. It deletes after a preview, or
@@ -3757,8 +4251,8 @@ change the log file path, and a new one must end in `.log`. Keys without
 write see no RSS or search links, notification URLs or a creation task's web
 seeds, and the proxy and e-mail passwords are not sent to the browser. Its
 proxy to qBittorrent drops a caller's Referer and Origin. Problem reports to
-bin.getqui.com sit behind an experimental switch, off as it ships, and
-`QUI__PROBLEM_REPORTS=false` refuses them as well.
+bin.getqui.com answer 404 unless an experimental feature names them, which
+nothing here does (the section on what qui asks for outside).
 
 **What a naive change would break.** `media_direct` would give it the
 internet for fetches it is told not to make. The library mounted would let
@@ -3851,10 +4345,10 @@ required variable halts every render on an install that lacks it.
 
 ### qui asks for nothing outside but Authentik, to sign people in (2026-12-01)
 
-`QUI__CHECK_FOR_UPDATES=false`, `QUI__DISABLE_SELF_UPDATE=true`,
-`QUI__TRACKER_ICONS_FETCH_ENABLED=false` and `QUI__PROBLEM_REPORTS=false`.
-Its Host allowlist is `qbit.${DOMAIN}` and `VM_MEDIA_HOST`, and it logs at
-`QUI__LOG_LEVEL=INFO`.
+`QUI__CHECK_FOR_UPDATES=false`, `QUI__DISABLE_SELF_UPDATE=true` and
+`QUI__TRACKER_ICONS_FETCH_ENABLED=false`, and no experimental feature names
+`problemReports`. Its Host allowlist is `qbit.${DOMAIN}` and
+`VM_MEDIA_HOST`, and it logs at `QUI__LOG_LEVEL=INFO`.
 
 **Why.** Its release check asks api.autobrr.com, a self-update replaces the
 binary from GitHub, and each tracker's icon comes from the tracker's own
@@ -3867,19 +4361,23 @@ by which the healthcheck passes.
 qui adds `localhost`, the loopback addresses and its container's hostname
 itself. The gateway's monitor asks by `VM_MEDIA_HOST`. Its default log level
 is DEBUG. A Problem report sends a report, logs among it, to
-`bin.getqui.com` at a click once the experimental switch `problemReports` is
-on. `QUI__PROBLEM_REPORTS=false` answers every report route 403 whatever
-that switch says (`internal/api/handlers/problem_reports.go`).
+`bin.getqui.com` at a click. Every report route answers 404 unless
+`experimentalFeatures`, in its file or as `QUI__EXPERIMENTAL_FEATURES`,
+names `problemReports` (`internal/experimental/experimental.go`). Past that,
+their only switch is in qui's Settings, stored in its database and on until
+someone turns it off (`internal/models/problem_report.go`), so no setting
+here holds them off. `validate.sh` fails either place naming them.
 
 **What a naive change would break.** An empty allowlist answers any Host,
 which a DNS rebinding needs. A self-update would move the binary off the pin
-`make check-tags` watches.
+`make check-tags` watches. `problemReports` among the experimental features
+would put Report a problem in qui's UI, switched on.
 
 ### qui's instance is `make downloads`'s (2026-12-01)
 
 `qui:` in `config/static/downloads/downloads.yaml` gives its name and
 qBittorrent at `http://qbittorrent:8080` by `QBITTORRENT_API_KEY`, with no
-WebUI account. Local Filesystem Access is on, the orphan scan's grace is
+WebUI account. Local file access is on, the orphan scan's grace is
 1440 minutes and its auto-cleanup is off, which `make smoke` compares. The
 converge signs in as `QUI_USER` with `QUI_PASSWORD`, carrying qui's session
 itself, and leaves a qui whose password changed as it is, saying so.
@@ -3912,7 +4410,7 @@ pinned to the Pi, and the firewall lets qui's fixed `172.30.2.76` on
 password of its own, as Jellyfin and Homarr do. The client admits
 `gateway-admins` alone, those who pass `qbit.${DOMAIN}`'s forward auth, and
 qui keeps one account, so nothing else decides who signs in. The password
-form only hides (`internal/api/handlers/oidc.go`, `auth.go` at v1.37.0), so
+form only hides (`internal/api/handlers/oidc.go`, `auth.go` at v1.40.0), so
 `make downloads` still signs in with the password, and hiding it costs
 nothing: every way to qui passes forward auth first, which needs Authentik
 anyway.
@@ -3929,7 +4427,7 @@ fall to whichever container took it.
 
 ### Aurral, the household's music app, with the `aurral` profile (2026-12-08)
 
-Aurral 3.3.0 serves `music.${DOMAIN}` on `chain-internal`, built here from
+Aurral 3.5.2 serves `music.${DOMAIN}` on `chain-internal`, built here from
 upstream's image pinned by tag and digest. It runs as `PUID` with no
 capability on a read-only root, `/tmp` a tmpfs, on `media_direct` at
 `172.30.1.97` and `media_apps` at `172.30.3.21`. Of `DATA_ROOT` it sees its
@@ -3949,7 +4447,7 @@ discovery reads and, from a fixed address, the Pi's 443 for Authentik. What
 Lidarr files, Aurral plays and never rewrites. `/config` holds every
 integration's key, so the folder browser stays out of it. Unset,
 `TRUST_PROXY` trusts every private address
-(`backend/middleware/clientAddress.ts` at v3.3.0), and the address it
+(`backend/middleware/clientAddress.ts` at v3.5.2), and the address it
 settles on is the one Aurral's limits count, on sign-in and on every
 request, the Subsonic API's included, and its sessions record. Every request
 from the Pi, Traefik's and its containers' alike, arrives from `PI_LAN_IP`,
@@ -3973,7 +4471,7 @@ on `PATH`. `make smoke` fails a running Aurral that holds it.
 
 **Why.** For a listen link with files, a friend's grant or a lounge, Aurral
 starts a Cloudflare quick tunnel to its own port
-(`backend/services/shareLinks/tunnel.ts` at v3.3.0). That reaches Aurral
+(`backend/services/shareLinks/tunnel.ts` at v3.5.2). That reaches Aurral
 from the internet past the gateway, its sign-in and its LAN rule, and no
 setting turns it off. Without the program, Aurral marks the tunnel
 unavailable and runs on (section 8). The estate's docs/upstream.md holds the
@@ -3985,9 +4483,9 @@ publishes Aurral to the internet.
 ### Aurral's Subsonic API limits wrong passwords (2026-12-09)
 
 images/aurral sends the one call of Subsonic's authentication in Aurral's
-server through `subsonic-guard.mjs`. After ten wrong passwords or tokens
-from an address in a quarter hour, Subsonic's errors 40 and 41, the API
-answers that address 429 until the quarter hour ends. An IPv6 address
+server through `subsonic-guard.mjs`. After ten wrong passwords, tokens or
+API keys from an address in a quarter hour, Subsonic's errors 40, 41 and 44,
+the API answers that address 429 until the quarter hour ends. An IPv6 address
 counts with the rest of its /56, as at Aurral's own limits. Its build fails
 unless `patch-subsonic.mjs` finds the call exactly once, in the function
 that answers with those errors, and the patched files parse. `make smoke`
@@ -3996,15 +4494,16 @@ fails a running Aurral without it.
 **Why.** Aurral allows ten failed sign-ins a quarter hour at
 `/api/auth/login`, but its Subsonic API answers a wrong password with 200
 and the error in the body, under no limit but its 5000 requests a quarter
-hour from one address (`backend/routes/subsonic.ts` and `backend/app.ts`
-at v3.3.0). That was 20,000 guesses an hour from one address inside
+hour from one address (`backend/routes/subsonic.ts`, `backend/app.ts` and
+`backend/middleware/rateLimit.ts` at v3.5.2). That was 20,000 guesses an hour from one address inside
 `chain-internal`, and CrowdSec cannot see a 200, nor `aurral-subsonic`,
 which writes no access log so that no password in a query is kept. A
 limit at Traefik sized to a player's bursts of covers would allow nearly
 as many. The limit counts failures alone, so a player's own requests
 never reach it, and it keys on the address `TRUST_PROXY` settles, which a
-forged `X-Forwarded-For` cannot reset. A call refused before
-authentication, such as one missing `u`, is no guess and is not counted.
+forged `X-Forwarded-For` cannot reset. A call refused before its
+credential is checked, such as one that names none or two kinds at once, is
+no guess and is not counted.
 The estate's docs/upstream.md holds the request for this in Aurral.
 
 **What a naive change would break.** Upstream's image: 20,000 guesses an
@@ -4030,7 +4529,7 @@ validate` holds the refusal.
 whoever completes it first and links Aurral to an aurral.org account, and
 its folder browser answers anyone (`backend/routes/onboarding.ts`,
 `backend/middleware/guards.ts` and `backend/routes/filesystem.ts` at
-v3.3.0). Done first, it is offered to no one. A password in the one-off's
+v3.5.2). Done first, it is offered to no one. A password in the one-off's
 arguments or environment would show in inspect, and on its standard input it
 does not. The gateway's refusal covers a database reset and started outside
 these commands.
@@ -4091,7 +4590,7 @@ revoked alone.
 
 **Why.** Aurral lets one origin besides its own call its API from a browser
 with credentials, music.aurral.org, its hosted player, unless told otherwise
-(`backend/middleware/security.ts` at v3.3.0). A page there, or anything
+(`backend/middleware/security.ts` at v3.5.2). A page there, or anything
 served as it, would act with a household member's session. Run, a preflight
 from music.aurral.org was refused and one from `music.${DOMAIN}` allowed
 (section 8).
@@ -4114,12 +4613,12 @@ form stays. The firewall lets Aurral's fixed `172.30.1.97` on
 
 **Why.** One Authentik session, second factor and all, opens Aurral, and the
 groups, read again at each sign-in, decide who listens and who administers
-(`backend/services/oidcAuth.ts` at v3.3.0). Aurral names an account by
+(`backend/services/oidcAuth.ts` at v3.5.2). Aurral names an account by
 `preferred_username` and needs no address, so no e-mail scope. The password
 form keeps `AURRAL_ADMIN_USER` able to sign in while Authentik is down.
 Without the secret Aurral keeps that account alone, so the VM needs nothing
 from the gateway to start. Aurral hands its front end `OIDC_LOGOUT_URL`
-while OpenID is on (`backend/services/oidcAuth.ts` at v3.3.0), and signing
+while OpenID is on (`backend/services/oidcAuth.ts` at v3.5.2), and signing
 out ends Aurral's session, then opens that page. Authentik says the member
 has left Aurral and offers to end the PurpleCoral session as well, so a
 shared device need not stay signed in to everything (section 8).
@@ -4146,3 +4645,215 @@ plugin but its pinned two.
 the household browses two music libraries, and an artist both hold appears
 in each. Removing the folder from the library by hand: the next
 `make reload` adds it back, so turn the `aurral` profile off instead.
+
+## Audiobookshelf
+
+### Audiobookshelf, the household's audiobook and ebook app, with the `audiobooks` profile (2026-12-22)
+
+Audiobookshelf 3.0.1 serves `audiobooks.${DOMAIN}` on `chain-internal`,
+built here from upstream's image pinned by tag and digest. It runs as `PUID`
+with no capability on a read-only root, `/tmp` and its web client's cache
+on tmpfs, on `media_direct` alone at `172.30.1.98`. Of `DATA_ROOT` it sees
+Bookshelf's root, `media/books/`, read-only, and nothing else. Its database
+is under `CONFIG_ROOT/audiobookshelf/config`, and its covers, details and
+own backups under `CONFIG_ROOT/audiobookshelf/metadata`. None of the
+variables that widen what it allows is set: `ALLOW_CORS`, `ALLOW_IFRAME`,
+`EXP_PROXY_SUPPORT`, `DISABLE_SSRF_REQUEST_FILTER`,
+`SSRF_REQUEST_FILTER_WHITELIST`, `JWT_SECRET_KEY` and `USE_X_ACCEL`.
+`validate.sh` holds each of these. The profile is on in `.env.example`.
+
+**Why.** Bookshelf files the household's books, and nothing here read or
+played them. Audiobookshelf plays audiobooks and opens ebooks. It downloads
+books to play offline and keeps each listener's place across the browser and
+its phone apps. Jellyfin's route is the model. It faces the household and
+signs people in itself through Authentik, and its phone apps arrive with
+Audiobookshelf's own tokens, which forward auth would refuse. `media_direct`
+gives it the internet for covers and book details and, from a fixed address,
+the Pi's 443 for Authentik, whose name AdGuard's rewrite already gives the
+Pi, so no `extra_hosts` line pins it. It calls nothing on `media_apps` and
+nothing there calls it, so it joins no other network, and Homarr, which
+cannot reach it, shows its tile with no status dot while Uptime Kuma on the
+Pi watches it. Each of those variables loosens what `server/Server.js` and
+`server/auth/` hold by default at v3.0.1: its API answering pages on any
+origin with a session, a podcast or cover address reaching the LAN past its
+filter of private addresses, its tokens signed with a key in `.env` and the
+units rather than its database alone, each file handed to an nginx the
+gateway is not or its pages framed. The books stay Bookshelf's, which
+Audiobookshelf reads and never writes.
+
+**What a naive change would break.** Forward auth on its route: the phone
+apps stop. Bookshelf's root writable: Audiobookshelf can write in the
+folders Bookshelf files and renames. `media_apps` joined: a compromised
+Audiobookshelf reaches every service there by name. Any of those variables
+set: the protection it removes is gone, for every listener.
+
+### Audiobookshelf's image is built for the root of its host (2026-12-22)
+
+images/audiobookshelf runs the release's own
+`scripts/rewriteBuildBasePath.mjs` once at build, for an empty
+`ROUTER_BASE_PATH`, and removes the copy it keeps of each file it changes.
+The build fails unless a second run would write nothing and no file the
+rewrite reads still holds the placeholder. `validate.sh` fails a service
+that sets `ROUTER_BASE_PATH` to anything but empty, and `make smoke` fails a
+running Audiobookshelf whose home leads elsewhere than `/login`.
+
+**Why.** At every start, upstream's image rewrites its web client's build
+in place for `ROUTER_BASE_PATH`, by default `/audiobookshelf`, writing in
+`/app/client-react` (`scripts/rewriteBuildBasePath.mjs` there at v3.0.1).
+On a read-only root that write stops the server. The route is a host of its
+own, so the client belongs at its root, and done once at build, the start
+writes nothing.
+
+**What a naive change would break.** Upstream's image on a read-only root:
+Audiobookshelf does not start. A writable root in its place: a compromised
+Audiobookshelf can rewrite the code it serves. `ROUTER_BASE_PATH` set: each
+start rewrites the client again, which the read-only root refuses.
+
+### Audiobookshelf's root account is made before it serves anyone (2026-12-22)
+
+`scripts/audiobookshelf.sh --init`, which `make up`, `make restart`, `make
+update` and the `stack` step run before any unit starts, reads whether
+Audiobookshelf's database holds a root account with the image's own node,
+in a container with no network and the database mounted read-only. Where
+none does, it starts a one-off Audiobookshelf that publishes no port and
+posts `/init` from inside it: `AUDIOBOOKSHELF_ADMIN_USER` with
+`AUDIOBOOKSHELF_ADMIN_PASSWORD`, the password on the one-off's standard
+input. A database with a root account is left alone. `validate.sh`
+requires the password, of 16 characters or more. The gateway refuses
+`/init` at `audiobooks.${DOMAIN}` in any case, and its `make validate` and
+`make smoke` hold the refusal.
+
+**Why.** While no root account exists, `/init` makes one for whoever asks,
+with the password sent, an empty one included, and `/status` tells anyone
+where its configuration and metadata are kept (`server/Server.js` at
+v3.0.1). Made first, it is offered to no one. A password in the one-off's
+arguments or environment would show in inspect, and on its standard input
+it does not. The gateway's refusal covers a database reset and started
+outside these commands.
+
+**What a naive change would break.** Audiobookshelf's unit started before
+the one-off: the first visitor on the LAN or over WireGuard becomes its
+root. An empty `AUDIOBOOKSHELF_ADMIN_PASSWORD`: a root account that signs
+in with no password.
+
+### Audiobookshelf signs in through Authentik, and its own form stays (2026-12-22)
+
+`make audiobooks`, `make smoke` through `--check` and the `audiobooks` step
+after `aurral` give Audiobookshelf Authentik's client `audiobookshelf`
+beside its password form. Each endpoint is named, as Audiobookshelf reads no
+discovery document. Tokens are signed `RS256`, and nothing launches
+Authentik unasked. An account is made at its first sign-in and matched after
+that by Authentik's subject alone, never by a name or an address. Its role
+comes from the claim `audiobookshelf_role`, which the client gives
+`gateway-admins` as `admin` and the media groups as `user`, and an account
+given none is turned away. The phone apps return through
+`audiobookshelf://oauth`. A changed OpenID setting is applied by turning
+OpenID off and on again in the same run. `validate.sh` refuses an
+`AUDIOBOOKSHELF_ADMIN_USER` that begins `sso-`.
+
+**Why.** Authentik holds the household's accounts and their second factor,
+so a person joins Audiobookshelf by joining a group, not by an account made
+in it. Audiobookshelf builds its OpenID client once and keeps it until
+OpenID is turned off, so a new secret or endpoint saved while OpenID stays
+on is stored and not used until a restart (`server/auth/OidcAuthStrategy.js`
+at v3.0.1). Turning it off and on makes it read them at once. It names each
+account Authentik makes after `preferred_username`, which the gateway's
+profile scope gives as `sso-<username>`, without asking whether the name is
+free, and its form finds an account by name in any case
+(`server/models/User.js` at v3.0.1). A root account named `sso-` anything
+could so share its name with an invitee's, and the form find the invitee's,
+which has no password, in the root's place. The form stays as the way in
+while Authentik is down and for `AUDIOBOOKSHELF_ADMIN_USER`, the account
+`make audiobooks` signs in as.
+
+**What a naive change would break.** Matching by name or address: an
+Authentik user is handed an account made here that shares one. The form
+turned off: `make audiobooks` and the operator lose their way in while
+Authentik is down. A setting saved without the off and on: the new secret is
+stored but the old one used, and sign-in fails until Audiobookshelf
+restarts. A root account named `sso-` anything: the form may refuse it.
+
+### Audiobookshelf keeps each book's cover and details in its own folder (2026-12-22)
+
+`make audiobooks` holds `storeCoverWithItem` and `storeMetadataWithItem`
+off, so a book's cover and details go to `/metadata`, and `make smoke`
+fails either turned on. It makes the library Books on `/data/media/books`
+and scans it once, unless a library already holds that folder, and
+Audiobookshelf's watcher reads what Bookshelf files after that. `backup.sh`
+leaves out `metadata/streams`, the segments of what is being played.
+
+**Why.** Bookshelf's root is mounted read-only, so a cover or details
+written beside a book would fail. The library is made once rather than
+held, as the household may rename it or add others, which are its own. The
+segments are made again for each play.
+
+**What a naive change would break.** Either setting on: Audiobookshelf
+fails to save a book's cover or details. `metadata/streams` backed up:
+each backup carries pieces of whatever was playing.
+
+## Ollama
+
+### Ollama on the card through Vulkan (2026-12-15)
+
+Ollama serves the model Inbox Zero reads mail with on the 1070 Ti
+through its Vulkan backend, on Debian's 550 driver and that driver's Vulkan
+ICD, `nvidia-vulkan-icd`, which the `gpu` step installs. The model is Qwen3
+4B Instruct 2507 at Q4_K_M, pinned in `scripts/ollama.sh` by its manifest's
+digest, with 16384 tokens of context.
+
+**Why.** Ollama's CUDA build for Linux is CUDA 12.8, and it sets aside a
+card below compute capability 7.0 while the driver is older than 570
+(`discover/cuda_compat.go` at v0.40.25), with no setting to keep it. Its own
+docs say cards of compute capability 5.0 to 6.2 need driver 570 or newer.
+The 1070 Ti is 6.1, and trixie, its backports and sid carry 550.163.01
+alone. NVIDIA's own repository for Debian 13 starts at 590, which drives no
+Pascal card, and the 580 in its repository for Debian 12 is signed by a key
+whose self-signature is SHA-1, which trixie's apt refuses from 2026-02-01.
+Vulkan needs none of that: the image's Vulkan runner keeps the card CUDA set
+aside, and the toolkit's spec gives a container the ICD and the driver's
+libraries once Debian's package holds them (`internal/discover/graphics.go`
+at v1.20.3).
+
+The model is the largest that leaves the card to Jellyfin as well. With
+16384 tokens of context it took 5.1 GiB, measured on Ollama 0.40.22, and
+Jellyfin's transcodes take the rest of the 8. Inbox Zero calls its model
+with tools, and this build calls them without the thinking the hybrid Qwen3
+builds spend before each answer. Qwen3.5 4B adds vision and thinking Inbox
+Zero does not use, in 3.3 GB, and Gemma 4's small models take 4.6 to 6.6 GB
+before any context. The context is four times Ollama's own on a card under
+23 GiB (`server/routes.go` at v0.40.25), which a long mail with Inbox Zero's
+rules and tools outgrows.
+
+**What a naive change would break.** CUDA asked for by a setting or a newer
+image: the 550 driver keeps the card from it all the same, and Ollama
+answers on Vulkan, or on the CPU without the ICD. NVIDIA's 580 from its
+Debian 12 repository: apt refuses its key. A larger model or context: the
+model no longer fits beside Jellyfin's transcodes, Ollama splits it onto the
+CPU, and the container's 2 GiB stops it there. The pin's digest dropped: a
+tag republished upstream changes the model that reads the mail with no
+change here.
+
+### Ollama answers the personal VM alone, and reaches nothing (2026-12-15)
+
+`media-ollama` is on `media_ingress` alone, with `OLLAMA_NO_CLOUD` set. A
+pull runs a second server, `media-ollama-pull`, on `media_direct` over the
+same directory, for the pull alone. The gateway routes `ollama.${DOMAIN}` to
+it on `chain-personal-vm`, which admits `VM_PERSONAL_HOST` alone, with no
+forward authentication.
+
+**Why.** Every mail Inbox Zero reads passes through the model. On
+`media_ingress` the server that holds it has no route out of the VM, and
+with `OLLAMA_NO_CLOUD` it sends nothing to ollama.com's hosted models, its
+search or its recommendations (`envconfig/config.go` at v0.40.25). Only a
+pull needs the internet, and the second server is up for that pull alone.
+Inbox Zero's client sends no session, so forward authentication would refuse
+it, and Ollama has no login of its own: the personal VM's address is the
+credential, as the Proxmox host's is for the quiet hours' question. Through
+the gateway, this VM still answers the Pi alone.
+
+**What a naive change would break.** `media-ollama` on `media_direct`: the
+server holding each mail reaches the internet. `chain-internal` or another
+`lan-only` chain on the route: every LAN device and peer can read the
+model's answers and spend the card. The port opened to the personal VM
+itself: this VM answers a second host, and the forward chain's one way in,
+from the Pi, no longer holds.

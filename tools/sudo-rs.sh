@@ -126,7 +126,7 @@ put_in_place() {
 take_away() {
   case "$2" in
     "") ;;
-    wrapper) [[ -f "$1" && ! -L "$1" ]] && sed -n 2p "$1" | grep -q '^# Written by tools/sudo-rs.sh' && rm -f "${1:?}" ;;
+    wrapper) [[ -f "$1" && ! -L "$1" ]] && grep -q '^# Written by tools/sudo-rs.sh' < <(sed -n 2p "$1") && rm -f "${1:?}" ;;
     *) [[ -L "$1" && "$(readlink "$1")" == "$2" ]] && rm -f "${1:?}" ;;
   esac
   return 0
@@ -207,7 +207,7 @@ switched() {
 # left.
 original_back() {
   [[ -f /usr/bin/sudo && ! -L /usr/bin/sudo ]] && setuid_root /usr/bin/sudo &&
-    ! dpkg-divert --list 2>/dev/null | grep -qF " by ${PKG}" &&
+    ! grep -qF " by ${PKG}" < <(dpkg-divert --list 2>/dev/null) &&
     [[ "$(override)" != "${OVERRIDE}" ]] && ! installed "${PKG}"
 }
 
@@ -340,7 +340,7 @@ chmod 0755 /usr/bin/sudo.ws || fail "sudo.ws kept its setuid bit"
 switched || fail "a part of the switch is not in place"
 keep_selected
 # sudo-rs prints its version on its standard error.
-/usr/bin/sudo --version 2>&1 | grep -q '^sudo-rs ' || fail "/usr/bin/sudo does not run sudo-rs"
+grep -q '^sudo-rs ' < <(/usr/bin/sudo --version 2>&1) || fail "/usr/bin/sudo does not run sudo-rs"
 why="$(policy_read)" || fail "${why}"
 # Root runs sudo without a password. The caller's umask here is Debian's 002.
 got="$(umask 0002 && /usr/bin/sudo -n /bin/sh -c umask </dev/null 2>/dev/null | tr -d '\r')"

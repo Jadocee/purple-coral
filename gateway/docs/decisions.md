@@ -222,6 +222,131 @@ every host fails `make validate`. A placeholder contact fails it too. An
 `Expires` left to lapse makes the file stale for every reader, which is why
 `make smoke` fails two weeks ahead.
 
+### Email aliases forward through Cloudflare Email Routing (2026-12-22)
+
+Optional, while `EMAIL_ALIAS_DOMAIN` is set. Cloudflare Email Routing receives
+that domain's mail and forwards each alias's to `EMAIL_FORWARD_TO`.
+`../tools/email-aliases.py` keeps it to `.env` with a token of its own: routing
+on with subaddressing, the mailbox a verified destination, the catch-all as
+`EMAIL_CATCH_ALL` says and a rule for each of the gateway's own addresses at
+the domain, `SECURITY_CONTACT`'s and `ACME_EMAIL`. An alias is a literal rule,
+and a burnt one is a rule that drops its mail. On the Pi only the tool runs, in
+setup's last step, `make email`, the alias targets and `make smoke`.
+
+**Why.** The household wanted disposable addresses: one for each service, so a
+leak names its source and costs one address. A mail server here would need port
+25 and an MX record at the WAN, which Nothing is public but WireGuard rules out,
+and mail from a residential address is widely refused. The zones are already on
+Cloudflare, and Email Routing forwards without storing, at no cost. SimpleLogin
+forwards too, and also replies from an alias, but for a fee and with a third
+party holding the routing. Replying was not asked for.
+
+A burnt alias keeps a rule that drops. Cloudflare discards the message and the
+address still looks valid, which its documentation gives as the action's
+purpose. A deleted rule falls through to the catch-all, which under `forward`
+delivers the spam again. Subaddressing is on, so `shop+x@` reaches `shop@`'s
+rule and is burnt with it.
+
+Cloudflare's catch-all covers a zone's own domain alone, so
+`EMAIL_ALIAS_DOMAIN` is a zone, never a subdomain, and the tool's zone lookup
+refuses anything else. `forward` is the default, since an address made up at a
+counter, before its alias, still arrives, and the household burns whatever
+draws spam. The gateway's own addresses at the domain get rules of their own,
+so `drop` or `reject` never loses security.txt's contact, and the tool refuses
+to burn one.
+
+The token is a third Cloudflare token: `Zone:Zone:Read`,
+`Zone:Zone Settings:Edit` and `Zone:Email Routing Rules:Edit` on that zone, and
+`Account:Email Routing Addresses:Edit` on its account. It edits no DNS record
+but those Email Routing adds, and neither other token reaches the routing, so
+revoking one costs nothing the others hold. It travels in a header alone. The
+tool never deletes a rule, a destination or routing itself. It leaves a rule
+that forwards to another mailbox, or to a Worker, as it is, until
+`make email MOVE=1` points every alias on another mailbox at `EMAIL_FORWARD_TO`.
+
+`make smoke` asks `1.1.1.1` for the domain's MX records, which must all be
+Cloudflare's, and reads the routing through the tool, whose lines name no alias
+and no mailbox, since the daily smoke test's output stays in the journal.
+Uptime Kuma asks `1.1.1.1` for them each minute, and passes while any one ends
+in `.mx.cloudflare.net`, as Kuma judges an MX monitor by any record
+(server/monitor-types/dns.js at 2.5.13). A stray record beside Cloudflare's is
+the smoke test's alone to find.
+
+**What a naive change would break.** Deleting a burnt alias's rule hands its
+mail back to the catch-all. A subdomain as `EMAIL_ALIAS_DOMAIN` has no
+catch-all, so every address made up on the spot is refused. Reusing
+`CF_DNS_API_TOKEN` gives the alias tool the private zone's records and Traefik
+the routing. `EMAIL_FORWARD_TO` at the alias domain sends each message back to
+itself. Another provider's MX record beside Cloudflare's splits the domain's
+mail between them, which `make smoke` fails. An alias forwarded to another
+mailbox by hand stays there until `MOVE=1`, which moves every such alias at
+once.
+
+### Password recovery by email through Cloudflare (2026-12-23)
+
+Optional, while `EMAIL_SEND_FROM` is set, and only with the email aliases on.
+`recovery.yaml` declares Authentik's recovery flow, `gateway-recovery`, and
+links the sign-in page and the brand to it. A member gives their username or
+address, opens the link mailed to the account's own address, proves their
+second factor and chooses a password. Authentik's worker sends the mail through
+Cloudflare Email Sending's relay, `smtp.mx.cloudflare.net` on port 465, logging
+in as `api_token` with `CF_EMAIL_SEND_TOKEN`, which it reads from a file.
+`make email` keeps Email Sending on for `EMAIL_ALIAS_DOMAIN` with no copy of
+what it sends, gives `EMAIL_SEND_FROM` an alias that forwards to
+`EMAIL_FORWARD_TO` and makes each active member's address a destination.
+
+**Why.** A forgotten password otherwise waits for an administrator. The link
+alone resets nothing: the flow asks for the account's own second factor and
+turns away an account with none, so a member's mailbox, if taken, is not their
+account too. It logs nobody in, so the new password then meets the sign-in
+page's checks like any other, and it never activates a deactivated account,
+which Authentik's email stage does by default. A name that matches no one is
+answered as one that does, and no mail is sent. Three mails an hour for one
+address stop a stranger filling a member's inbox.
+
+The mail cannot come from the Pi, for the reasons the aliases give: port 25,
+and a residential address that providers refuse. The domain is already
+Cloudflare's, and Email Sending signs for it (`cf-bounce._domainkey`), so a
+DMARC record of `p=reject` passes Authentik's mail and refuses a forger's.
+Cloudflare adds that record itself where the domain has none.
+
+While the account is on Workers Free, Cloudflare sends only to destination
+addresses verified on it. Any other recipient is refused with
+`550 5.7.1` at `RCPT TO`, and the whole message with `554 5.7.1` if it goes
+on. So `make email` reads each active member's address from Authentik, as
+root, and adds it, and Cloudflare mails each a link to confirm it. Workers
+Paid lifts the limit. The addresses travel in a pipe and are counted, never
+printed, since `make smoke`'s output stays in the journal.
+
+The token is a fourth Cloudflare token, with `Account:Email Sending:Edit`
+alone. Authentik's worker holds it, so it holds nothing more, and revoking it
+costs nothing the others hold. Email Sending's activity log keeps a copy of
+each message for some days by default, reset links among them, which
+`make email` turns off. A mailed link opens on a page that asks to continue,
+and only continuing spends it (stages/email/flow.py at 2026.11.1), so a mail
+scanner that opens links spends nothing. The link opens on the LAN or over
+WireGuard alone, as everything here does.
+
+Emptying `EMAIL_SEND_FROM` deletes the flow, its stages and its prompts, each
+entry's `state` an `!If` on it, and Authentik then clears both links. The flow
+entry applies only while recovery is on or the flow still exists: at
+2026.11.1, an absent entry with nothing to delete fails the whole file
+(`_validate_single` and `_apply_models` in blueprints/v1/importer.py), and the
+worker retries it without end. The prompt stage names its fields by `!Find`,
+since a `!KeyOf` to a deleted prompt cannot resolve, and Authentik keeps an
+entry it cannot resolve.
+
+**What a naive change would break.** A login stage at the end lets the link
+start a session that never meets the sign-in page's reputation check. Without
+the MFA stage, or with `not_configured_action: skip`, the mailbox alone takes
+the account. The email stage at upstream's defaults activates a deactivated
+account and sends five mails in five minutes. Dropping the flow entry's
+condition fails every apply of `recovery.yaml` once recovery is off and the
+flow is gone. Cloudflare refuses a sender outside `EMAIL_ALIAS_DOMAIN` with
+`550 5.7.1 Sender denied`. Reusing `CF_EMAIL_API_TOKEN` as the relay's password
+puts the routing token in Authentik's worker. Turning the activity log's copies
+back on keeps every reset link in Cloudflare's dashboard.
+
 ### Rejected: the router's own VPN (2026-10-03)
 
 The ER7206 has a VPN of its own, and it stays off.
@@ -377,9 +502,10 @@ with changed values logs "Setup already done" and keeps the old ones. So
 the port, the DNS peers are given and wg0's listen port. It sets the CIDR only
 with `RENUMBER=1`, because that re-addresses every peer. The interface's device
 and the peer keepalive have no `INIT_*` variable, and it sets those too, before
-the first peer, because each peer copies the keepalive when made. It empties
-wg-easy's hooks first (wg-easy's hooks are empty, and the firewall masquerades
-peers).
+the first peer, because each peer copies the keepalive when made. First, in the
+database with wg-easy stopped, it empties wg-easy's hooks (wg-easy's hooks are
+empty, and the firewall masquerades peers) and sets its routing table, which has
+no `INIT_*` variable either, to `off` (wg-easy's routing table is off).
 
 It reads the database first and logs in only when something differs and `admin`
 has no TOTP, because wg-easy answers a TOTP account's Basic login with the same
@@ -498,28 +624,30 @@ fixed at 15.4.0). Here they are reachable only from `lan-only` sources, and from
 `gw_edge`'s containers for about five minutes after an admin creates one, so
 downloading the `.conf` is preferred.
 
-### wg-easy adds `NET_ADMIN` and `NET_RAW` alone (2026-11-27)
+### wg-easy drops every capability but `NET_ADMIN` (2026-12-19)
 
-wg-easy adds `NET_ADMIN` and `NET_RAW` alone to the engine's default set.
+wg-easy drops `ALL` and adds `NET_ADMIN` alone, for `wg0`'s link, addresses and
+routes in the host's namespace.
 
 **Why.** `SYS_MODULE` in the host network namespace is host root by another
 name, since it can load an arbitrary kernel module. `host-prep.sh` inserts the
 wireguard module and pins it in `/etc/modules-load.d`, so the capability bought
 nothing.
 
-wg-easy is the one service here that keeps `NET_RAW` (Every service drops
-`NET_RAW`, and three drop every capability). Its image links legacy iptables,
-which opens a raw socket, and in the host's namespace `NET_ADMIN` already
-reaches further than `NET_RAW` would. Podman's default set lacks it, so the
-stack adds it, and `validate.sh` fails wg-easy without both. Its hooks no
-longer run iptables (wg-easy's hooks are empty, and the firewall masquerades
-peers), so `NET_RAW` may be needless now. Dropping it, and the rest of the set,
-waits for a run on the Pi, since nothing here can bring WireGuard up in a
-scratch namespace (docs/gaps.md, item 44).
+`NET_RAW` served the hooks wg-easy 15.5.0 seeds, whose legacy iptables opens a
+raw socket. Those hooks are empty here, and the firewall masquerades peers in
+their place (wg-easy's hooks are empty, and the firewall masquerades peers), so
+nothing in wg-easy opens one. The engine's other defaults served nothing either:
+wg-easy runs as root and writes only its own volume. With `ALL` dropped and
+`NET_ADMIN` alone, on wireguard-go in a namespace of its own, wg-easy brought
+`wg0` up, handshook with a peer that reached its UI through the tunnel and
+restarted (docs/records.md, under capabilities). `make smoke` fails hooks that
+are not empty, which this set relies on.
 
 **What a naive change would break.** Adding `SYS_MODULE` back to "fix" a
 module-loading error hands a container the kernel. Load the module on the host
-instead. Dropping `NET_RAW` breaks every peer's way out.
+instead. Putting the seeded hooks back stops `wg0` at their first `iptables`
+call: on the Pi for want of legacy tables, and anywhere for want of `NET_RAW`.
 
 ### wg-easy's hooks are empty, and the firewall masquerades peers (2026-12-11)
 
@@ -541,6 +669,48 @@ because while they fail wg-easy exits before its API can change them.
 one in Admin > Hooks that runs iptables, stops wg-easy at its next start on the
 Pi, and `make smoke` fails hooks that are not empty. Turning on wg-easy's
 per-client firewall does the same, since it is built on iptables.
+
+### wg-easy's routing table is off (2026-12-22)
+
+`wg-easy-config.sh` sets wg-easy's routing table, `Table` in `wg0.conf`, to
+`off`, in its database with wg-easy stopped, as it empties the hooks.
+`make smoke` fails any other value, and any route through `wg0` to an address
+outside `${WG_SUBNET}`, in any table.
+
+**Why.** wg-easy 15.5.0 seeds `auto`, under which wg-quick routes every peer's
+Server Allowed IPs through `wg0`, for the Pi's own traffic and all it forwards.
+A peer given `0.0.0.0/0` there takes everything bound for the internet: wg-quick
+adds a default route through `wg0` in table 51820, and two rules that send there
+all but the packets it marks as WireGuard's own. The image's wg-quick sets
+`src_valid_mark` only when it is not 1 already, and `host-prep.sh` sets it to 1,
+so on the Pi nothing fails. That peer, a phone or a laptop, forwards none of it,
+so `git pull` and image pulls time out while the LAN and SSH answer. wg-easy's
+own `wg syncconf`, after every start and save, also clears the mark, so
+WireGuard's own packets follow the same route into `wg0`, and no peer away from
+home can connect (docs/records.md, wg-easy's routing table).
+
+With `off`, wg-quick adds no route and no rule. `wg0`'s address gives the
+connected route to `${WG_SUBNET}`, which is all peers need, since the firewall
+takes nothing from `wg0` but that range's own addresses (docs/02-networking.md,
+WireGuard configuration). A route through `wg0` to anywhere else could only
+carry the Pi's own traffic to a peer.
+
+The table is set in the database, as the hooks are, because the API refuses the
+script's login while TOTP is on, as it always is. The fix must also reach a Pi
+that reaches nothing beyond its LAN, and the script needs neither a login nor
+the internet. Stopping wg-easy takes `wg0` and every route through it away.
+wg-quick's rules usually stay until the next boot, because `wg-quick down`
+removes them only while `wg0` keeps the mark that `wg syncconf` clears. They
+send nothing anywhere while table 51820 is empty, and with the table `off`
+nothing fills it.
+
+**What a naive change would break.** Setting Routing Table back to `auto` in
+Admin > Interface, or to a number, routes peers' Server Allowed IPs through
+`wg0` again at the next start or Restart Interface, and `0.0.0.0/0` among them
+cuts the Pi off from the internet. `make smoke` fails the table and each such
+route, and `wg-easy-config.sh` sets `off` again. Converging the table through
+the API instead fails while TOTP is on, and a Pi cut off can fail an earlier
+step of `make reload` before its `vpn` step runs.
 
 ## The firewall and the DMZ
 
@@ -1108,41 +1278,71 @@ of `12-lan.network`, the bouncer's `ipv6` block, `geo_input`'s drop of WireGuard
 over IPv6 while `GEO_ALLOW` is set and AdGuard and Unbound on IPv6. This section
 would be rewritten with them.
 
-### Every service drops `NET_RAW`, and three drop every capability (2026-11-16)
+### Every service drops every capability and adds back what its start needs (2026-12-19)
 
-Every service but wg-easy drops `NET_RAW`. Traefik, Dozzle and
-`docker-socket-proxy` drop every capability, Traefik keeping `NET_BIND_SERVICE`
-alone, and `docker-socket-proxy` runs read-only with `/tmp` and `/run` on tmpfs.
-`config-render` runs with `no-new-privileges`.
+Every service drops `ALL` and adds back only what a run of its start, with
+every other capability gone, showed it needs:
 
-**Why.** `NET_RAW` lets a container craft packets on every network it shares. A
-compromised Authentik, CrowdSec or Vector could spoof ARP on `gw_edge`,
-`gw_security` or `gw_socket` and sit between Traefik and what it reaches.
-Podman's default set leaves it out, and each service drops it anyway, so the
-rule holds whatever a host's settings grant.
+| Service | Adds back | For |
+|---|---|---|
+| Traefik | `NET_BIND_SERVICE` | binding 80 and 443 as root |
+| AdGuard Home | `NET_BIND_SERVICE` | binding 53 as root |
+| Unbound | `NET_BIND_SERVICE`, `SETGID`, `SETUID` | binding 53 as root, then becoming its own user |
+| Authentik's Postgres | `CHOWN`, `DAC_OVERRIDE`, `FOWNER`, `SETGID`, `SETUID` | its entrypoint, which gives the cluster to `postgres` and becomes it |
+| `config-render` | `DAC_OVERRIDE` | writing into `config/rendered`, which the operator's checkout owns |
+| wg-easy | `NET_ADMIN` | `wg0`'s link, addresses and routes, in the host's namespace |
 
-Nothing on the gateway opens a raw socket but wg-easy's iptables: Squid's pinger
-is off (`pinger_enable off`), AdGuard serves no DHCP and no health check pings.
-Traefik with every capability dropped but `NET_BIND_SERVICE` gave the same
-answers, plugin, routers, bans, AppSec and access log, as with the engine's set.
-Dozzle's hub with none read both hosts and their logs. The socket proxy with
-none, read-only, answered as before (docs/records.md, under Capabilities
-dropped). Authentik runs as uid 1000 and Squid as 584792, so their default set
-was a bounding set that `no-new-privileges` already kept unusable. They drop
-`NET_RAW` too, so that the rule has one exception.
+The rest add none. `docker-socket-proxy` runs read-only with `/tmp` and `/run`
+on tmpfs.
 
-`validate.sh` fails a service but wg-easy that keeps `NET_RAW`. It fails one
-that adds `NET_RAW`, `NET_ADMIN`, `SYS_ADMIN`, `SYS_MODULE`, `SYS_PTRACE`,
-`SYS_RAWIO` or `ALL`, wg-easy's `NET_ADMIN` and `NET_RAW` aside, one without
-`no-new-privileges` and one that is privileged. The standby's holds its two
-services the same.
+**Why.** A root process with the engine's set reads and writes any file in its
+mounts whatever its mode, takes any file's ownership and becomes any user.
+AdGuard Home, CrowdSec and Vector run as root for good, so a compromise of any
+of them held all of that. With every capability dropped, root in each keeps
+only what its own files' modes give it. `NET_RAW` lets a container craft
+packets on every network it shares: a compromised Authentik, CrowdSec or Vector
+could spoof ARP on `gw_edge`, `gw_security` or `gw_socket` and sit between
+Traefik and what it reaches. Podman's default set leaves it out, and dropping
+`ALL` keeps it out whatever a host's settings grant.
+
+Each set is the image's to say, so each was found by a run of its pinned image
+(docs/records.md, under capabilities). Postgres without `CHOWN` cannot make a
+cluster, and without `SETGID` or `SETUID` cannot become `postgres`. Without
+`DAC_OVERRIDE` its entrypoint cannot read the cluster at a restart and stops,
+and `start.sh` cannot see another major's `PG_VERSION`, so its guard against an
+empty cluster would pass unseen. Without `FOWNER` every start logs the
+entrypoint's `chmod` failing. Authentik runs as uid 1000 and Squid as 584792,
+users that hold no capability, so dropping them all empties only a bounding set
+that `no-new-privileges` already kept unusable.
+
+Every set here is part of the engine's default set. `DAC_READ_SEARCH` would read
+the cluster too, but the default leaves it out: with it, `open_by_handle_at`
+opens any file on a filesystem that one of the container's mounts comes from,
+outside that mount. That was 2014's Shocker escape, from a Docker whose default
+set held it.
+
+Nothing on the gateway opens a raw socket: wg-easy's hooks run no iptables
+(wg-easy drops every capability but `NET_ADMIN`), Squid's pinger is off
+(`pinger_enable off`), AdGuard serves no DHCP and no health check pings.
+
+`validate.sh` holds each service to its row, in its table `HELD`. It fails a
+service that does not drop `ALL`, that adds a capability its row does not name
+or that lacks one its row names, and any service without `no-new-privileges` or
+that is privileged. The standby's holds its two services the same, at the
+gateway's sets.
+
+The Postgres servers that `pg-upgrade.sh` and the restore drill start beside
+the stack hold the same set. `pg_caps` in `scripts/pg-lib.sh` reads it from
+the service's `cap_add`, as `pg_image` reads its image, so neither copy can
+hold more than the other.
 
 **What a naive change would break.** Re-adding a capability to quiet an error
-widens a container for good. Find what the image needs at start and add that
-alone, as `NET_BIND_SERVICE` for Traefik. Dropping `ALL` from the root images
-still on the engine's default set, Postgres's entrypoint above all, which chowns
-its data directory before dropping to `postgres`, needs a run of its start
-first, since what it needs is the image's to say.
+widens a container for good. A new release that needs one more fails at the
+step that needs it, with "Operation not permitted" or "Permission denied" in
+its log, which names it. Find it with a run of the new image with every other
+capability dropped, and add that alone, to the stack and to `HELD`. Swapping
+`DAC_OVERRIDE` for `DAC_READ_SEARCH`, which reads as the narrower, hands a
+container that way out.
 
 ### Every service has a PID limit of 2048 (2026-11-16)
 
@@ -1242,6 +1442,76 @@ masks the fresher anchor each image bump carries, and an anchor directory UID
 silence the socket-buffer warnings hands the resolver the network stack.
 Re-adding `root-hints:` points at a file the compiled-in hints make unnecessary.
 Returning to mvance restores an image that cannot run on arm64.
+
+### Unbound tries a silent server again, and asks without 0x20 (2026-12-23)
+
+`unbound.conf`, here and in the standby's copy, sets `infra-keep-probing: yes`
+and `use-caps-for-id: no`.
+
+**Why.** While the WAN is down every nameserver goes silent, and Unbound's
+infrastructure cache doubles each one's timeout until it is marked down. A
+server marked down is not asked again until its entry expires,
+`infra-host-ttl`, 900 s, after it was made, unless `infra-keep-probing` lets a
+probe through once its backoff has passed (`services/cache/infra.c` at
+1.26.3). Without it, names not yet cached fail for up to a quarter of an hour
+after the WAN returns, and the router reboots every week. Behind a stand-in
+root that stopped answering for 431 s, Unbound with the setting answered new
+names the moment it answered again, and without it 446 s later
+(docs/records.md, Unbound's recursion).
+
+Unbound's manual calls `use-caps-for-id` an experimental draft, off by
+default. It randomises the case of each question and wants that case echoed.
+An authority that answers in lower case, as some load balancers do, sends
+Unbound to its fallback, which asks every server, and two answers that differ
+fail the name with SERVFAIL. Behind a stand-in that lower-cased its answers
+and picked one of four addresses, ten names of ten failed with it on and
+resolved with it off. Source ports and query IDs stay random, and DNSSEC
+validates what a signed zone answers.
+
+**What it costs.** A server that is truly down is probed again each time its
+backoff passes, two minutes at most, rather than left alone for fifteen. An
+unsigned zone's answers lose the few bits of guard against forgery that the
+case of their letters added.
+
+**What a naive change would break.** Turning `use-caps-for-id` back on fails
+names whose authority does not echo case and varies its answers, now and then
+and per name, and `caps-exempt` lists only the ones already known. Removing
+`infra-keep-probing` brings back a quarter of an hour of SERVFAIL for new
+names after each outage, which the cache hides by answering the names already
+asked (Recursion is proved by a name no cache holds, below). The standby's
+`gateway.conf` must stay a copy of this file, which `make validate` compares.
+
+### Recursion is proved by a name no cache holds (2026-12-23)
+
+`gateway-recursion.timer` runs `scripts/recursion.sh` every five minutes, and
+`make smoke` runs it too. It asks Unbound at `172.28.1.53` for a random label
+under `${DOMAIN}` and passes on NOERROR or NXDOMAIN. Each success reports to
+Uptime Kuma's push monitor *DNS, recursion of a name no cache holds*, in the
+gateway group, which is down once 1200 s pass silent. The monitor that asks
+`example.com` through AdGuard is named *DNS, a public name through AdGuard*.
+
+**Why.** Unbound keeps an answer `cache-min-ttl`, 300 s, at least, and with
+`serve-expired` hands it out for `serve-expired-ttl`, 3600 s, more. So
+`example.com` resolves for up to an hour after recursion stops, as does every
+name the household asked in that hour, while each new one fails. Behind a
+stand-in root that stopped answering, a name asked before the outage answered
+throughout it from the cache, served expired with a TTL of 30 once its 300 s
+had run, and 33 names of 33 asked during it failed. A random label is in no
+cache, so only recursion can answer it. Under `${DOMAIN}` it goes only to the
+root, the registry and the domain's own nameservers, and qname-minimisation
+shows the first two no more than the zone. Unbound is asked directly, since
+AdGuard answers `*.${DOMAIN}` with its rewrite.
+
+The unit has no `OnFailure=`, since a WAN outage fails it by design. The push
+monitor's group is held through the router's and the Pi's weekly reboots, so a
+reboot pages nobody, while recursion down for twenty minutes does.
+
+**What a naive change would break.** A fixed name, public or under
+`${DOMAIN}`, is cached after the first run and proves nothing for the next
+hour. Asking through AdGuard meets its rewrite. A probe in keepalived's
+`dns-health.sh` would move `${DNS_VIP}` at every WAN outage, which both nodes
+share. The shared unit sandbox refuses the `podman exec` that reports to Uptime
+Kuma, so the unit runs without it, as `gateway-health.service` does.
 
 ### The containers resolve through `1.1.1.1`, then `9.9.9.9` (2026-11-27)
 
@@ -1462,21 +1732,26 @@ gives.
 ### The household's blocked topics follow `.env` (2026-12-09)
 
 `ADGUARD_BLOCK` names what AdGuard blocks for the whole household beyond its
-blocklists, comma-separated, and `.env.example` ships `tiktok,dating,gambling`.
-A word that is a topic of `config/static/adguard/topics.tsv`, `tiktok`,
-`dating`, `gambling` or `adult`, blocks that topic's services in AdGuard's own
-catalogue and adds the topic's list for the names the catalogue misses. Any
-other word is a service or a group of that catalogue, as its Blocked services
-page lists them, such as `roblox` or `ai`.
+blocklists, comma-separated. `.env.example` ships the topics `tiktok`,
+`dating`, `gambling`, `delivery` and `ps5_updates`, and 52 services the
+household does not use (The services the household does not use are refused
+by default). A word that is a topic of
+`config/static/adguard/topics.tsv`, `tiktok`, `dating`, `gambling` or `adult`,
+blocks that topic's services in AdGuard's own catalogue and adds the topic's
+list for the names the catalogue misses. `delivery` and `ps5_updates` refuse
+the names of their own files instead (Food delivery and PlayStation 5 updates
+are topics of names). Any other word is a service or a group of that catalogue,
+as its Blocked services page lists them, such as `roblox` or `ai`.
 
 `adguard-filters.sh` applies it at the filters step of setup and of every
 reload. The household's blocked services become exactly what it gives, and the
 page's schedule is kept. A topic's list is added and enabled while the topic is
 named, and disabled, never deleted, once it is not. The script proves the result
 with `check_host`: each blocked service's own address refused, and Facebook's,
-Reddit's and X's resolving unless the value names them. `make smoke` holds
-AdGuard to it daily. The latest run is in docs/records.md, under The household's
-blocked topics.
+Reddit's, X's and Steam's resolving unless the value names them. Steam's is
+there because the Steam Machine and every stream to the Quest run on it (Steam
+Link streams within the LAN). `make smoke` holds AdGuard to it daily. The latest
+run is in docs/records.md, under The household's blocked topics.
 
 **Why.** The catalogue is AdGuard's own maintained record of each service's
 addresses, and what it blocks shows on the page the operator looks at. It is
@@ -1503,9 +1778,9 @@ catalogue before anything changes, and a mistyped word changes nothing.
 The services follow `.env` exactly, unlike `filters.tsv`, because one line is
 the household's whole choice, and a choice kept on the page alone is lost at a
 rebuild. The standby sync carries the services, which its guard compares, and
-not the lists, so the standby blocks the topics by their services alone while it
-holds `${DNS_VIP}`. The work network's client has blocked services off, and its
-exception lifts the lists, so no topic reaches a work device.
+not the lists, so the standby blocks the topics of lists by their services alone
+while it holds `${DNS_VIP}`. The work network's client has blocked services off,
+and its exception lifts the lists, so no topic reaches a work device.
 
 **What a naive change would break.** A service ticked on the page is unticked at
 the next reload, so a lasting change goes in `ADGUARD_BLOCK`. A topic's list
@@ -1514,11 +1789,120 @@ it. Gambling's full tier in the medium's place costs the Pi 140 MiB. Applying
 the words before resolving them would turn one typo into a refusal of the whole
 request, after the lists had already moved.
 
-### AdGuard wears the household's liquid glass (2026-12-01)
+### Food delivery and PlayStation 5 updates are topics of names (2026-12-14)
 
-AdGuard's look is the household's liquid glass, set by its design tokens alone.
-`gw-adguard-theme` serves it at AdGuard's own stylesheet addresses, failing over
-to AdGuard's own.
+`ADGUARD_BLOCK`'s `delivery` refuses the household the food delivery services,
+and `ps5_updates` the PlayStation 5's system software updates. Both are in
+`.env.example`'s default. Each is a topic whose source in `topics.tsv` is a file
+of names beside it, `delivery.txt` and `ps5_updates.txt`, not a list's address.
+`adguard-filters.sh` writes the names of every such topic the value names into
+one block of Custom filtering rules, from `! BEGIN selfhost-gateway topics` to
+its END mark, as plain `||name^` rules. The block is written whole at each run
+and removed once the value names no such topic, and every names file is read
+either way, so a malformed one fails `make validate` before it is named. The
+script proves the block with `check_host`: each name refused the household and,
+with `WORK_SUBNET` set, the first answered for the work network. `make smoke`
+holds AdGuard to it daily. The latest run is in docs/records.md, under The
+topics of names files.
+
+**Why.** AdGuard v1.0.3's catalogue of 296 services holds no delivery service,
+and its `playstation` service refuses the whole of PSN, sign-in and the store
+among it. No maintained list of delivery services was found on 2026-12-14, and
+HaGeZi's native lists name no Sony host. A names file is the repository's own
+list, reviewed with the rest of it. Custom filtering rules reach the standby
+whole with the sync, so the standby refuses these names too while it holds
+`${DNS_VIP}`, as it refuses no topic's list. A plain rule is outranked by an
+exception, so the work network's exception keeps its devices out of the block,
+and one line of the operator's own lets a single name back. None of the
+household's lists held an exception for any of these names that day.
+
+The PlayStation 5 asks a host for its region under
+`ps5.update.playstation.net`, and every region tried resolved, so the block
+refuses the name above them all rather than a list of regions.
+
+**What a naive change would break.**
+
+- `uber.com` in `delivery.txt` would refuse Uber's rides too. Without it, the
+  Uber Eats app may still reach the servers it shares with them.
+- An `$important` rule would outrank the work network's exception, and refuse
+  its devices the household's choices.
+- A list of the update hosts by region misses each region it leaves out.
+- With `ps5_updates` named, PSN's online features wait for the latest system
+  software once Sony releases it: take `ps5_updates` out of `ADGUARD_BLOCK`,
+  reload, update the console, then put it back. Game patches come from the game
+  download network, which stays open, and a game disc may carry a system update,
+  which no DNS rule stops.
+- An `.env` that sets `ADGUARD_BLOCK` keeps its own value, so the two topics
+  reach that house only once its line names them.
+
+### The services the household does not use are refused by default (2026-12-25)
+
+`.env.example`'s `ADGUARD_BLOCK` names 52 services of AdGuard's catalogue
+beside its five topics, each by its ID: social networks and messengers from
+4chan to Zhihu, streaming services from Bilibili to Voot, shops from Lazada to
+Temu, the AI assistants Dola, Grok, Manus, Meta AI, Perplexity and QuestionAI,
+and Flickr, Mail.ru and Valorant. The household uses none of them. Each ID is
+the one AdGuard v1.0.3's catalogue gives, and the line itself is the list. The
+latest run is in docs/records.md, under The services the household does not
+use.
+
+**Why.** A service blocked by its catalogue entry shows on AdGuard's Blocked
+services page, follows AdGuard's own record of its addresses and is proved by
+the probes the topics' services have. No host or device of the estate relies
+on one. SearXNG's engines for Bilibili, Flickr, iQIYI and Odysee are off by
+default. Meta AI's one rule is `ai.meta.com`, so the Quest still reaches Meta.
+QQ's rule spares WeChat's hosts. Valorant's rules name its own hosts on Riot's
+network, so Riot's other games stay open.
+
+**What a naive change would break.**
+
+- An ID a later release of AdGuard drops makes `make reload` change nothing
+  until it leaves the line, as any unknown word does. Check each against the
+  new catalogue before AdGuard's pin moves.
+- Samsung TV Plus is among them, so the television's channels of that name
+  stop.
+- A member who turns on one of those SearXNG engines in Preferences meets an
+  error from it.
+- An `.env` that sets `ADGUARD_BLOCK` keeps its own value, so the services
+  reach that house only once its line names them.
+
+### The game consoles' trackers are a default list (2026-12-14)
+
+Dandelion Sprout's Game Console Adblock List, `filter_6`, is the twentieth list
+of `filters.tsv`, applied to the whole household whatever `.env` says.
+
+**Why.** It refuses the PlayStation 5's two telemetry hosts, the Nintendo
+Switch's telemetry and error reports, and the advertising and telemetry hosts of
+the Xbox and the PlayStation 3. Measured on 2026-12-14 against the union of the
+nineteen lists then in the file, 1,437,633 names, it is 18 rules, 16 of them
+names that union lets through, and none of its exceptions touches them. It is
+the one list for consoles in AdGuard's registry, and no other maintained list
+for the PlayStation 5 was found.
+
+**What a naive change would break.** Its rule for `arc.msn.com`, the Xbox's
+advertising, spares only a client AdGuard knows as a Windows PC by its tags, and
+the house tags none, so Windows Spotlight's lock screen pictures stop changing
+and the Xbox's Game Pass Perks go empty. An exception for that one name in
+Custom filtering rules brings both back. Its maintainer marks one Switch host,
+`sprofile-lp1.cdn.nintendo.net`, as of unknown use, so a game that fails on the
+Switch at home may need it excepted too.
+
+### AdGuard wears the household's liquid glass (2026-12-25)
+
+AdGuard's look is the household's liquid glass, set by its design tokens, with
+its menu found by what the menu's markup means. `gw-adguard-theme` serves it at
+AdGuard's own stylesheet addresses, failing over to AdGuard's own.
+
+The menu is the page's navigation layer, so it alone is Apple's Liquid Glass,
+in the regular variant: a pane tinted to 76 per cent, blurred 28 pixels with its
+colours saturated, lit along its upper edge and lifted by a shadow. It floats
+inset from the window's edges, its rows inset again with concentric corners,
+and the page's own link sits in a violet capsule. From 1200 pixels wide it is
+the column `#menu` beside the page. Narrower, it is the drawer in `#header`,
+which dims the page beneath it as Apple's sheets do. Reduced transparency and
+more contrast make the pane opaque, the latter with outlines, and reduced motion
+stops the drawer's slide. The latest run is in docs/records.md, under AdGuard's
+menu in liquid glass.
 
 **Why.** AdGuard names its classes anew at every build, so a theme written
 against them breaks at the next release. It sets 224 design tokens, and its dark
@@ -1531,10 +1915,24 @@ AdGuard. Any 4xx or 5xx from the theme server, or its health check failing,
 sends the request to AdGuard, so after an update renames the stylesheets, or
 with the theme server down, the page loses only its look.
 
+The menu needs more than tokens. Its drawer took the sidebar's tint, which the
+tokens had made white at 5 per cent in the dark theme and 42 per cent in the
+light, so the page's text read through it at 1:1 where it crossed the menu's. A
+token cannot blur, round or float a pane. So the menu is found by the ids
+AdGuard's templates give it, `nav`, `aria-current="page"` on the page's own link
+and Log out's address, which name what the markup is for and outlive a release's
+new class names. `adguard-setup.sh --check`, and so `make smoke`, fails while
+AdGuard's script gives no element either id. Apple keeps glass to the navigation
+layer, and gives the regular variant, with a dimming layer over busy content,
+for legibility.
+
 **What a naive change would break.** A theme written against AdGuard's classes
 breaks at every release. One fixed file at a rewritten path cannot fail over,
 since the fallback is asked for that path too and AdGuard answers 401. A browser
-extension styles one person's browser alone.
+extension styles one person's browser alone. A menu tinted below about 70 per
+cent lets the dashboard's figures through the drawer. `aria-current` matched
+outside `nav` reaches the logo, which AdGuard marks as the page's link too. The
+pane's blur on the page's own panes would put glass on glass.
 
 ### `make vacuum-report` names no `limit` when it pages the query log (2026-12-02)
 
@@ -2050,9 +2448,9 @@ resolve through itself, or through the Pi it exists to outlive.
 **What a naive change would break.** On a VM, Proxmox's downtime breaks sign-in,
 the route used to fix Proxmox included.
 
-### Authentik's pin (2026-12-04)
+### Authentik's pin (2026-12-18)
 
-Authentik runs at 2026.11.0, pinned in `stacks/identity.yaml` for the server and
+Authentik runs at 2026.11.1, pinned in `stacks/identity.yaml` for the server and
 the worker alike.
 
 **Why.** It is the newest release, no advisory names it, and it keeps the fixes
@@ -2064,7 +2462,10 @@ could smuggle a request (GHSA-hp5v-fgcf-jhrh). A SAML message was decompressed
 without a bound (GHSA-pcqx-8jx6-68x4). The proxy outpost refuses a URL with a
 dot segment before its unauthenticated paths are matched (GHSA-j3px-vjgh-6p6f),
 which reaches nothing here, since every provider's `skip_path_regex` is empty,
-as `validate.sh` requires.
+as `validate.sh` requires. 2026.11.1 brings fixes alone and no migration. A
+user's attributes merged from the brand and their groups no longer change the
+brand's or a group's own, and a unique attribute left blank no longer clashes
+with another left blank.
 
 What 2026.11.0 changed beneath the estate is met where the estate meets it, and
 cited there. A password is a device of its own, which no check counts as a
@@ -2101,7 +2502,7 @@ database last migrated by its own minor or the one before it.
 to it, and set empty trusts no proxy (Authentik trusts `X-Forwarded-For` from
 loopback and Traefik alone). Without `AUTHENTIK_WEB__BASE_URL` nothing sets the
 base URL, and Authentik, once set up, does not start without one
-(core/setup/signals.py at 2026.11.0). Putting the tag back in `.env` lets a host
+(core/setup/signals.py at 2026.11.1). Putting the tag back in `.env` lets a host
 run another Authentik than the one pinned, unseen. Without the IPv4 listeners, a
 Pi booted without IPv6 has no Authentik.
 
@@ -2113,7 +2514,7 @@ runs, and `make up`, `make restart` and `make update` before they start
 anything. Every start goes through `config/static/postgres/start.sh`
 (../../docs/decisions.md, Every Postgres starts through one start script).
 
-**Why.** Authentik 2026.11.0 documents PostgreSQL 14 to 18
+**Why.** Authentik 2026.11.1 documents PostgreSQL 14 to 18
 (website/docs/install-config/configuration/configuration.mdx), but nothing in
 its code sets a ceiling: Django 5.2.20 asks for 14 or newer, and Authentik
 checks no version of its own. On 19.0 it applied every migration to an empty
@@ -2183,15 +2584,17 @@ so" restores a dependency the identity provider cannot see.
 
 ### Secrets reach their containers as files (2026-11-06)
 
-Authentik's secret key and database password, and the ACME token, reach their
-containers as files, never through their environment. `scripts/secret-files.sh`
+Authentik's secret key, database password and mail token, and the ACME token,
+reach their containers as files, never through their environment.
+`scripts/secret-files.sh`
 writes each from `.env` under `/etc/selfhost-gateway/secrets/<consumer>/`, owned
 by root and readable by that container's group alone: 1000 for Authentik, 70 for
 its Postgres and root for Traefik. The host step runs it, and so does everything
 else that starts one of the four, `make up` among them. Each consumer binds its
 directory read-only at `/run/secrets` and reads it through its own setting:
 Authentik's `file://`, `POSTGRES_PASSWORD_FILE` and lego's
-`CF_DNS_API_TOKEN_FILE`.
+`CF_DNS_API_TOKEN_FILE`. Authentik reads its mail token again for each message
+it sends (stages/email/models.py at 2026.11.1), so a new one needs no restart.
 
 **Why.** Container inspect returns a container's environment to whatever reads
 Podman's socket through a proxy that allows it, Traefik's provider, Vector and
@@ -2199,10 +2602,11 @@ Dozzle here. Traefik, which faces the internet, could otherwise read the key
 every Authentik session is signed with. A directory, not a file, is bound, since
 a rename leaves a file bind on the old inode.
 
-`make validate` fails an environment that carries any of the three, and
+`make validate` fails an environment that carries any of them, and
 `make smoke` a running container that does. The stacks expand a `$` in `.env`,
 `$$` included, which the files hold as written, so `make validate` fails a `$`
-in any of the three, as it fails quotes, blanks and comments around any value.
+in the three the stacks once carried, as it fails quotes, blanks and comments
+around any value.
 The file would otherwise hold other bytes than the container was given, and
 Postgres keeps the password its role was made with.
 
@@ -2272,7 +2676,7 @@ in `.env`, in every copy of `.env` and in the worker's environment, which
 container inspect shows through the socket proxies, the class `PG_PASS` is in.
 Changed in the interface, it left that copy working until someone also edited
 `.env`, which nothing checked. The command does both at once, through
-`ak shell` in the worker. 2026.11.0 keeps each password in a `PasswordDevice`
+`ak shell` in the worker. 2026.11.1 keeps each password in a `PasswordDevice`
 and `User.set_password` raises, so it calls `PasswordDevice.set_password`. The
 password reaches the worker through `podman exec`'s environment, never an
 argument, and is printed only to a terminal, so no redirect or log keeps it.
@@ -2283,9 +2687,16 @@ the worker's environment opens nothing either, until a reload replaces it.
 A lock Authentik put on the password after failed sign-ins is lifted in the
 same transaction, and the same event is recorded as the API's unlock records.
 Setting a password keeps a lock on purpose, but the password the sign-ins were
-guessing is gone, and 2026.11.0's admin interface offers no unlock. A
+guessing is gone, and 2026.11.1's admin interface offers no unlock. A
 deactivated `akadmin` stays deactivated. With no account named `akadmin`, the
 command changes nothing, since a new password would have no account to open.
+
+From 2026-12-24 `make smoke` and the daily run fail while `.env`'s value, or
+the worker's copy, opens an active `akadmin`, as they do for wg-easy's admin.
+`authentik-password.sh --check` only compares: `User.check_password` writes
+only to upgrade a correct password's hash, and the password stage alone counts
+failed attempts. Setup's `accounts` step offers the command on a terminal while
+the check fails.
 
 **What a naive change would break.** A password taken as an argument is
 readable from `/proc` by every local account while the command runs. One
@@ -2296,9 +2707,9 @@ stops every render, since the stacks require it.
 
 ### Authentik is declared in blueprints (2026-12-02)
 
-`access.yaml`, `enrollment.yaml`, `require-mfa.yaml`, `sources.yaml` and
-`look.yaml` declare it, and `scripts/authentik-blueprints.sh` converges them on
-every install and reload.
+`access.yaml`, `enrollment.yaml`, `require-mfa.yaml`, `sources.yaml`,
+`recovery.yaml`, `alerts.yaml` and `look.yaml` declare it, and
+`scripts/authentik-blueprints.sh` converges them on every install and reload.
 
 **Why.** Clicked together, the providers, bindings and outpost are state no file
 records, lost on a rebuild and unreviewable. The worker applies a blueprint only
@@ -3099,6 +3510,14 @@ hidden from the managers too (docs/gaps.md, item 51). The admin interface draws
 the same with the styles and without them. The latest run is in docs/records.md,
 under PurpleCoral's look.
 
+A glass button or tile brightens under the pointer through `--lg-lift`,
+registered as `--lg-spin` is, so the copy in the page's head registers it for
+every shadow root. The top of its fill is mixed by `color-mix()` from the
+glass's colour towards the hover's as the lift rises, so the hover fades in.
+The hover once swapped one gradient for another. That snapped, since a
+gradient does not transition, and it outranked the opaque fill given to a
+browser asking for less transparency.
+
 `make validate` refuses a rule outside those scopes, an angle bracket or
 ampersand anywhere in `look.css`, any address but the logo's two files as
 `look.yaml` names them, and a backslash escape outside a string. It refuses a
@@ -3119,7 +3538,8 @@ no reef while the brand's fields read as declared. A look set in the admin
 interface lasts until the next `make reload`, and `make smoke` reports it. An
 angle bracket, even in a comment, breaks the rule after it in every page's head,
 and a script in an SVG there runs as Authentik when the file is opened at its
-own address.
+own address. A hover that sets a background of its own snaps, and turns the
+opaque fill for less transparency translucent again.
 
 Without the signing-out flow's entry its page takes upstream's "Signing out..."
 again, and without the logo's rule a screen reader reads "authentik Logo" on
@@ -3350,9 +3770,11 @@ Their applications are bound to no group.
 
 **Why.** SearXNG, BentoPDF, IT-Tools, CyberChef, PrivateBin, ConvertX and
 changedetection.io are the household's, so anyone who can sign in passes, as at
-Homarr's edge. Most have no sign-in of their own, ConvertX's local account and
-changedetection.io's optional password aside, so forward auth is what keeps them
-from every appliance on the LAN. `chain-internal` would hand them to it.
+Homarr's edge. None has a sign-in of its own but changedetection.io's password,
+so forward auth is what keeps them from every appliance on the LAN.
+`chain-internal` would hand them to it. `validate.sh` fails ConvertX's route on
+any chain but `chain-household` or `chain-admin`, since ConvertX converts for
+whoever reaches it.
 `chain-authenticated`'s rate limit answers part of a single-page app's first
 load 429 (`chain-household` has no rate limit and no CrowdSec), and
 `chain-admin` refuses the household outside `${ADMIN_SUBNET}`.
@@ -3361,14 +3783,13 @@ Each slug is its host's first label (`search`, `pdf`, `tools`, `chef`, `paste`,
 `convert` and `watch`), and `make invite` lists them, since it names every route
 bound to no group. ConvertX makes its first account at `/setup` whatever its
 settings say, and changedetection.io asks for no password until one is set, so
-whichever household member passes forward auth first can claim either. Make that
-account, and set that password, as each comes up (the apps VM's
-`stacks/extras.yaml`).
+the apps VM makes both from its `.env` as each comes up, before any member who
+passes forward auth could claim either (its `docs/decisions.md`).
 
 **What a naive change would break.** On `chain-internal`, every LAN device
-reaches a search engine, a PDF toolkit and a paste service that ask nobody. On
-`chain-authenticated`, a cold load is cut short by 429s. Bound to a group, they
-leave out every member `make invite` adds.
+reaches a search engine, a PDF toolkit, a converter and a paste service that ask
+nobody. On `chain-authenticated`, a cold load is cut short by 429s. Bound to a
+group, they leave out every member `make invite` adds.
 
 ### The couple's apps are on `chain-personal` (2026-10-09)
 
@@ -3427,9 +3848,8 @@ since it sends `frame-ancestors 'self'`, which browsers honour over the header.
 The variant is a chain of its own, not a header middleware beside the chain,
 because a router's one middleware is its chain (invariant 2).
 
-Two other losses are accepted: BentoPDF's Office conversions in Safari, which
-lacks the `credentialless` isolation BentoPDF asks for, and SearXNG's OpenSearch
-add and suggestions, for which no route is carved out of forward auth.
+One other loss is accepted: SearXNG's OpenSearch add and suggestions, for which
+no route is carved out of forward auth.
 `make validate` fails the variant unless it is `security-headers` but for that
 header, the chain unless it is `chain-household`'s with the variant in its
 place, and any router on it but `it-tools`.
@@ -3617,12 +4037,12 @@ board's fetches into redirects until a reload, both accepted with it.
 **What a naive change would break.** Sending Homarr's sign-out to Authentik's
 own ends the member's every session at every Homarr sign-out.
 
-### Ghostfolio's token sign-in and every route that makes a token are refused (2026-12-04)
+### Ghostfolio's token sign-in and every route that makes a token are refused (2026-12-18)
 
 At `wealth.${DOMAIN}`, `ghostfolio-refused`, on Traefik's `noop@internal` and
 `chain-internal` at priority 500, refuses `/api/v1/auth/anonymous` by any
 method, and `POST` to `/api/v1/user`, `/api/v1/user/access-token` and
-`/api/v1/user/<id>/access-token`, each in any case, with or without a trailing
+`/api/v1/users/<id>/access-token`, each in any case, with or without a trailing
 slash.
 
 **Why.** Ghostfolio signs in whoever posts an account's security token to
@@ -3632,7 +4052,10 @@ partner could sign in as the other, around the account's own sign-in through
 Authentik, wherever a token was made. The other three routes make one. The
 anonymous sign-up, `POST /api/v1/user`, makes an account and hands back its
 token, and the two `access-token` routes issue an account a new one, its own
-and, for an administrator, any account's (`user.controller.ts` at 3.104.0).
+and, for an administrator, any account's (`user.controller.ts` and
+`users.controller.ts` at 3.108.0). The administrator's route has been under
+`/api/v1/users/` since 3.96.0, and 3.106.0 removed the one under
+`/api/v1/user/` that the refusal named until 2026-12-18.
 Sign-up stays on in Ghostfolio, since its OpenID sign-in makes a partner's
 account only while it is (personal/docs/decisions.md), so with the anonymous
 sign-up refused here, a first sign-in through Authentik is the one way an
@@ -3644,12 +4067,14 @@ The rule is `PathRegexp` with `(?i)` because Express, under NestJS, matches a
 route in any case and with a trailing slash, and none of the four has another
 address. The user routes are refused for `POST` alone, so that reading the
 account and changing its settings, `GET /api/v1/user` and
-`PUT /api/v1/user/setting`, still reach Ghostfolio. Through Traefik on the
+`PUT /api/v1/user/setting`, and an administrator's list and removal of
+accounts under `/api/v1/users/`, still reach Ghostfolio. Through Traefik on the
 rendered router, beside a `ghostfolio` router, every refused spelling answered
 418, through `//`, `/./`, `%61` and a query too, which Traefik cleans or decodes
-before it matches. `GET /api/v1/user`, `POST /api/v1/user/<id>`, a path longer
-than a route, the health route and the OpenID callback reached `ghostfolio`
-(docs/records.md, under The routes the apps keep to themselves). The refusal is
+before it matches. `GET /api/v1/user`, `POST /api/v1/user/<id>`, the reads and
+removal under `/api/v1/users/`, a path longer than a route, the health route
+and the OpenID callback reached `ghostfolio` (docs/records.md, under The routes
+the apps keep to themselves). The refusal is
 logged with no token in the line, since a token travels in the body.
 `make smoke` asks for six spellings from the Pi and fails any answer but 418,
 and `make validate` fails a spelling of the four that reaches anything but
@@ -3672,7 +4097,10 @@ At `inbox.${DOMAIN}`, `inbox-zero-refused`, on Traefik's `noop@internal` and
 `/api/automation-jobs/`, `/api/outlook/`, `/api/slack/`, `/api/teams/`,
 `/api/telegram/`, `/api/mcp/`, `/api/apple/`, `/api/stripe/`,
 `/api/lemon-squeezy/`, `/api/v1/`, `/api/sso/`, `/api/mobile-review/` and
-`/api/public/`.
+`/api/public/`, and its SSO plugin's registry of providers and SAML:
+`/api/auth/sso/register`, `providers`, `get-provider`, `update-provider`,
+`delete-provider`, `request-domain-verification`, `verify-domain` and everything
+under `saml2/`.
 
 **Why.** Only the personal VM's relay calls the webhook and scheduled routes, on
 that stack's own network, with the webhook's token or the cron secret
@@ -3681,17 +4109,23 @@ holds a `personal` session, to guess at a token, and nothing here ever posts a
 notification. The rest serve what the image is built without or the stack
 switches off: Microsoft's mail, the chat and MCP integrations, the external API,
 single sign-on, digests, follow-up reminders, meeting briefs, booking links and
-billing (personal/docs/03-services.md). Refused here, each answers 418 rather
-than an error page of a feature that is not there, and a later image that turns
-one on stays unreachable until a decision opens it. Next.js matches a path's
-case exactly, so the rule's `(?i)` only widens the refusal.
+billing (personal/docs/03-services.md). The plugin's registry is the personal
+VM's to write, at Inbox Zero's every start, and today it answers a session
+Forbidden or fails, as Inbox Zero's table of providers holds no owner: refused
+here, a release that adds one does not open it. Its sign-in,
+`/api/auth/sign-in/sso`, and its return, `/api/auth/sso/callback/authentik`,
+stay open. Refused here, each answers 418 rather than an error page of a feature
+that is not there, and a later image that turns one on stays unreachable until a
+decision opens it. Next.js matches a path's case exactly, so the rule's `(?i)`
+only widens the refusal.
 
-`make validate` reads 36 spellings against the routers: every refused path, and
-Inbox Zero's pages, its health, Google's sign-in callbacks, the calendar's among
-them, `/api/watch`, `/api/user/me`, `/api/user/meeting-briefs`, `/api/ai/models`
-and `/bookshelf` reaching its own router. `make smoke` asks for four from the Pi
-and fails any answer but 418. The router is `unmonitored`, with nothing behind
-it.
+`make validate` reads 45 spellings against the routers: every refused path, and
+Inbox Zero's pages, the household's sign-in page, its health, its sign-in
+through Authentik and its return, Google's sign-in callbacks, the calendar's
+among them, the linking of a mailbox, `/api/watch`, `/api/user/me`,
+`/api/user/meeting-briefs`, `/api/ai/models` and `/bookshelf` reaching its own
+router. `make smoke` asks for four from the Pi and fails any answer but 418. The
+router is `unmonitored`, with nothing behind it.
 
 **What a naive change would break.** Removing it, or ranking it below
 `inbox-zero`, opens the relay's routes to every signed-in session, each one
@@ -3860,14 +4294,14 @@ itself, through Authentik or its one local account, and its apps and Subsonic
 players reach `/rest` with Aurral's credentials, which forward auth would
 refuse. Its onboarding makes an administrator of whoever completes it while
 Aurral has none, and links Aurral to an aurral.org account
-(`backend/routes/onboarding.ts` at v3.3.0). The media VM completes it on
+(`backend/routes/onboarding.ts` at v3.5.2). The media VM completes it on
 Aurral's own port before Aurral serves, so no page here needs it, and a database
 reset there never offers it through the gateway. A Subsonic player signs every
 call with its password in the query, as `p=` in the clear or `enc:` and its hex,
 or as `t=`, its MD5 with the salt in `s=`, so an access log would hold it once
 for each song and cover, in the log, its archive and Vector's copies. A wrong
 password answers 200 with the error in the body (`backend/routes/subsonic.ts` at
-v3.3.0), so CrowdSec could not tell a guess from a song in those lines anyway.
+v3.5.2), so CrowdSec could not tell a guess from a song in those lines anyway.
 
 **What a naive change would break.** Dropping `aurral-refused`: a reset Aurral
 hands its administration, every source's key with it, to the first visitor. A
@@ -3889,7 +4323,7 @@ Its application, in the Media group, is bound to `jellyfin-users`,
 
 **Why.** Aurral asks for `openid` and `profile` with PKCE and a nonce, sends its
 secret by HTTP Basic and reads the groups claim again at each sign-in
-(`backend/services/oidcAuth.ts` at v3.3.0). It needs no address, so it gets no
+(`backend/services/oidcAuth.ts` at v3.5.2). It needs no address, so it gets no
 e-mail scope. It admits the household's media groups, as its own
 `OIDC_ALLOWED_GROUPS` does, and makes `gateway-admins` its administrators, who
 read every source's key in its settings. It keys an account on the issuer and
@@ -3912,14 +4346,98 @@ read every key Aurral holds. No sign-out page, or another client's: signing out
 of Aurral leaves Authentik's session unmentioned, and the next sign-in passes
 through it unasked.
 
+### Audiobookshelf is at `audiobooks.${DOMAIN}` on `chain-internal`, with `/init` refused (2026-12-22)
+
+`audiobookshelf`, Audiobookshelf's router at `audiobooks.${DOMAIN}`, is on
+`chain-internal` with no forward auth and forwards to
+`${VM_MEDIA_HOST}:13378`. `audiobookshelf-refused`, on Traefik's
+`noop@internal` and `chain-internal` at priority 500, answers 418 to `/init`,
+in any case and with or without a trailing slash. Uptime Kuma's
+`audiobookshelf` monitor asks Audiobookshelf's `/healthcheck` while
+`MEDIA_PROFILES` names `audiobooks`.
+
+**Why.** Audiobookshelf faces the household, as Jellyfin does. It signs people
+in itself, through Authentik or its one local account, and its phone apps reach
+it with its own tokens, which forward auth would refuse. Its `/init` makes a
+root account for whoever asks while it has none (`server/Server.js` at v3.0.1).
+The media VM makes that account on a one-off before Audiobookshelf serves, so no
+page here needs `/init`, and a database reset there never offers it through the
+gateway. Priority 500 keeps the refusal ahead of every other router on the
+host, `audiobookshelf-token` among them, whose rule is a single character
+shorter than its own, a margin any edit to either would undo.
+
+**What a naive change would break.** Dropping `audiobookshelf-refused`: a reset
+Audiobookshelf hands its root account to the first visitor. A rule without
+`(?i)` or the anchors: a spelling in another case reaches Audiobookshelf, or a
+path of its own that starts the same is refused. `make validate` walks refused
+spellings and Audiobookshelf's own pages, API and sign-in against the routers,
+and `make smoke` asks two spellings from the Pi.
+
+### Audiobookshelf's tokens in a query write no access log (2026-12-22)
+
+`audiobookshelf-token` takes every request at `audiobooks.${DOMAIN}` with
+`token` in its query, `QueryRegexp` on that key with any value, for the same
+service and chains as `audiobookshelf`, and writes no access log. Uptime Kuma's
+`audiobookshelf` monitor names both routers.
+
+**Why.** Audiobookshelf's web client and phone apps put the session's token in
+the query of each cover, file and stream they fetch, as `?token=`, which it
+reads beside a bearer header (`server/Auth.js` at v3.0.1). A token signs in as
+its account for an hour, or for an API key's whole life, so an access log would
+hold one for each cover and stream, in the log, its archive and Vector's
+archive on the Pi, where only the off-box copy blanks it. A bearer header is no
+risk there, as the log keeps no header but `User-Agent`. Traefik reads the query as Go does, the key decoded and in its
+own case, and so does Audiobookshelf, so a key spelt otherwise is no token to
+either and is logged and refused 401 as any other request.
+
+**What a naive change would break.** Folding `audiobookshelf-token` into
+`audiobookshelf`, or giving it an access log: every listener's token lands in
+the log and its archives on the Pi. A rule on the key in another case: the
+tokens are logged again. `make validate` sends requests with a token in their
+query, an empty one among them, to `audiobookshelf-token` alone and every other
+request to `audiobookshelf`. It fails the router with an access log.
+
+### Audiobookshelf signs in through its own OpenID client (2026-12-22)
+
+`access.yaml` declares the client `audiobookshelf`: confidential, the redirect
+URIs `https://audiobooks.${DOMAIN}/auth/openid/callback` and
+`https://audiobooks.${DOMAIN}/auth/openid/mobile-redirect` matched strictly, the
+`openid`, `profile` and `audiobookshelf_role` scopes and
+`AUDIOBOOKSHELF_OIDC_CLIENT_SECRET`, derived from `MEDIA_SSO_SEED`. Its profile
+scope is Jellyfin's, so `preferred_username` is `sso-<username>`. The scope
+`audiobookshelf_role` gives `gateway-admins` the role `admin` and the media
+groups, `jellyfin-users` and `jellyfin-admins`, the role `user`. Anyone else
+gets none. Its application, in the Media group, is bound to the same three
+groups.
+
+**Why.** Audiobookshelf makes an account at its first sign-in under
+`preferred_username`, and finds it after that by its subject alone, as the media
+VM sets it. Jellyfin's scope keeps every such name apart from the local account,
+which may not begin `sso-`. It reads its role from the claim it is told at each
+sign-in and takes the highest of `admin`, `user` and `guest`. It turns away an
+account given none (`server/auth/OidcAuthStrategy.js` at v3.0.1), so the groups
+decide who administers it. Its phone apps return through
+`/auth/openid/mobile-redirect`, which hands the code on to the app, with PKCE.
+It needs no address, so it gets no e-mail scope. `make validate` compares the
+client with the media VM's Audiobookshelf: the ID and secret, the application
+`scripts/audiobookshelf.sh` names, the claim it reads and the two return
+addresses.
+
+**What a naive change would break.** The role scope dropped: Audiobookshelf
+turns everyone away. `admin` for the media groups: every listener
+administers it. A third redirect URI: a code could be returned elsewhere. The
+application renamed alone: the issuer Audiobookshelf asks for is no longer
+Authentik's, and every sign-in fails.
+
 ### The personal apps sign in through OpenID clients of their own (2026-12-02)
 
-The personal VM's Actual, Ghostfolio, Wallos, linkding, Nametag and openGym sit
-behind forward auth and sign in through OpenID clients of their own: `actual`,
-`ghostfolio`, `wallos`, `linkding`, `nametag` and `opengym`. openNutrition has
-no OpenID sign-in at 0.3.2, so its forward-auth application, `openNutrition`,
-shown in the library, is the gateway's only part in its sign-in, and behind it
-each partner keeps an account of openNutrition's own.
+The personal VM's Actual, Ghostfolio, Wallos, linkding, Nametag, openGym and
+Inbox Zero sit behind forward auth and sign in through OpenID clients of their
+own: `actual`, `ghostfolio`, `wallos`, `linkding`, `nametag`, `opengym` and
+`inbox_zero` (Inbox Zero signs in through its own OpenID client). openNutrition
+has no OpenID sign-in at 0.3.2, so its forward-auth application,
+`openNutrition`, shown in the library, is the gateway's only part in its
+sign-in, and behind it each partner keeps an account of openNutrition's own.
 
 **Why.** Forward auth decides who reaches an app, not who they are inside it,
 and each partner needs an account of their own in these apps. Forward auth stays
@@ -3994,6 +4512,39 @@ household group, adding `refresh_token` or returning by `regex` fails
 `make validate`. Renaming a client's slug without the personal VM's discovery
 and issuer URLs fails every sign-in, which `make validate` names with personal/
 beside.
+
+### Inbox Zero signs in through its own OpenID client (2026-12-15)
+
+The client `inbox_zero`, application `inbox-zero` in the library, returns to
+`https://inbox.${DOMAIN}/api/auth/sso/callback/authentik` alone, maps upstream's
+`openid` and `profile` and a scope of its own, `inbox_zero`, and is bound to
+`personal`. That scope's claim `inbox_zero_email` is the account's address in
+lower case, given only where the attribute `email_verified` is `true`, and
+nothing otherwise. The forward-auth provider that held the bare name
+`Inbox Zero` until then is declared absent first, as openGym's was, and comes
+back as `Inbox Zero forward auth`, hidden from the library. The application
+opens at `https://inbox.${DOMAIN}`, where the personal VM's image sends a
+visitor without a session to its own page that signs in at once.
+
+**Why.** Inbox Zero signs in by Better Auth's SSO plugin, which reads the
+address from the user's details and takes it as the account's subject too, and
+reads no `email_verified` from a provider (personal/docs/decisions.md, Inbox
+Zero signs in through Authentik). A claim given only for a vouched-for address
+keeps an invitee's typed address from making an account there, since without it
+the sign-in is refused, and keyed on the address, the accounts Google's sign-in
+made before are linked by the personal VM rather than left behind. The ID is the
+slug with an underscore for its hyphen, since a secret's name,
+`INBOX_ZERO_OIDC_CLIENT_SECRET`, holds no hyphen, and its issuer stays the
+slug's. The personal VM writes the client's endpoints into Inbox Zero itself, so
+the plugin's registry is refused here (Inbox Zero's webhooks, schedules and
+unused features are refused).
+
+**What a naive change would break.** Upstream's `email` claim, or the
+`Personal email` scope, in place of `inbox_zero` makes an account for whatever
+address an invitee typed. The client added without the absent entry finds and
+changes the forward-auth provider of the same name, and the route loses its
+forward auth. The slug renamed without the personal VM's `ESTATE_SSO_ISSUER`
+fails every sign-in, which `make validate` names with personal/ beside.
 
 ### Every OpenID client's secret is required (2026-12-07)
 
@@ -4293,7 +4844,7 @@ route.
 ### The CrowdSec plugin is `maxlerebourg`'s (2026-10-03)
 
 Traefik's CrowdSec plugin is
-`github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin`, pinned at v1.8.4.
+`github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin`, pinned at v1.8.5.
 
 **Why.** It is upstream's own module. A similar path once pinned here,
 `maxlanternier/...`, does not exist: it is 404 on the Go module proxy and absent
@@ -4310,8 +4861,12 @@ client's own
 `allow` decision refused its address. v1.8.4 sends AppSec the request target in
 origin form. v1.8.3 sent an absolute-form request's whole URL, which CrowdSec
 v1.8.3 refuses as `malformed_uri` and files as a WAF alert against the caller.
-v1.8.4 also marks its ban and captcha pages `no-store, private`. The latest run
-is in docs/records.md, under The CrowdSec plugin v1.8.4.
+v1.8.4 also marks its ban and captcha pages `no-store, private`. v1.8.5 hands on
+the whole body AppSec read. Before it, a backend that answered while it read the
+body could be given one cut short, under the 64 KiB AppSec reads or just past it
+(#466). It also matches a decision to an address however the address is
+written, and passes over one for a range of addresses (#454). The latest run is
+in docs/records.md, under The CrowdSec plugin v1.8.5.
 
 **What a naive change would break.** "Correcting" the spelling back fails the
 build of Traefik's image, and in `traefik.yaml` alone stops Traefik at start
@@ -5083,7 +5638,7 @@ every private range (`10.0.0.0/8`, `100.64.0.0/10`, `172.16.0.0/12` and
 `192.168.0.0/16`) and the declared LAN, WireGuard, DMZ and IoT ranges.
 
 **Why.** Squid sits on `gw_edge`, so it can reach every routed container by
-address, though it cannot resolve their names: `dns_nameservers ${PI_LAN_IP}`
+address, though it cannot resolve their names: `dns_nameservers 172.28.0.12`
 replaces the container's own resolvers (`src/dns_internal.cc`), and AdGuard and
 Unbound hold no container names. With source-only ACLs, any LAN client could
 proxy to `gw-dozzle`'s or `authentik-server`'s address and arrive behind the
@@ -5105,6 +5660,30 @@ declared outside the private ones is still refused.
 unauthenticated path to every admin UI, reachable with one `curl -x`. So does a
 `DOCKER_SUBNET` that misses a network, since the containers on it are then
 reached by address, past every chain.
+
+### Squid resolves at AdGuard's address on `gw_edge` (2026-12-13)
+
+Squid's `dns_nameservers` is `172.28.0.12`, AdGuard's fixed address on
+`gw_edge`, the bridge both containers are on. `make validate` fails any other
+value, and an AdGuard at any other address on `gw_edge`.
+
+**Why.** It named `${PI_LAN_IP}` before. A lookup there left the bridge for the
+Pi's own address and came back through the DNAT on AdGuard's published port,
+masqueraded on the way: a path through netavark's rules and the conntrack entry
+of Squid's one UDP socket, whose source port stays the same for as long as
+Squid runs. On the Pi, `make setup` ended with Squid giving no answer for
+`deb.debian.org` in ten seconds. In a sandbox the same path answered every time:
+with the gateway's ruleset loaded, after AdGuard's stand-in restarted and with
+eth0's address removed and put back. So the cause on the Pi is not proven
+(docs/records.md). On the bridge a lookup passes between two containers with
+no NAT, and the forward chain already accepts same-bridge traffic, so whatever
+the cause was, the path has fewer parts to fail.
+
+**What a naive change would break.** `${PI_LAN_IP}` puts the NAT back in every
+lookup. A public resolver takes AdGuard's blocklists away from everything the
+VMs fetch through Squid. AdGuard's name resolves nowhere here, as no network has
+a name service. Moving AdGuard on `gw_edge` without this line leaves Squid
+asking an empty address, or another container.
 
 ### Squid's `cache_dir` is aufs, not ufs (2026-10-03)
 
@@ -5335,7 +5914,8 @@ port too. It also fails an Uptime Kuma monitor or Homepage status that asks a
 container on no network it shares, and `INFO` or `stats` back on the shared
 proxy. `make smoke` has throwaway containers on `gw_edge` and `gw_socket` ask
 for Dozzle by name and at its address, which must fail. It also asks the proxy's
-socket for each read and each refusal.
+socket for each read and each refusal, never through a link (Root opens the
+containers' volumes without following a link).
 
 **What a naive change would break.** Putting Dozzle on `gw_edge` or `gw_socket`
 hands every container there every log, and so does adding any other container to
@@ -5495,7 +6075,7 @@ checkpoint offset whenever logrotate's rename-and-create gives the new file a
 recycled inode, dropping everything written until the next restart. The default
 is `impl Default for FingerprintConfig` in `src/sources/file.rs`. Each move of
 Vector's pin runs the new release and the old taking over each other's
-checkpoints while the log grows (docs/records.md, under Vector 0.63.0).
+checkpoints while the log grows (docs/records.md, under Vector).
 
 **What a naive change would break.** Re-adding `strategy: device_and_inode` for
 "stability" brings back silent, intermittent loss of the access log, the one
@@ -5512,7 +6092,7 @@ line, and takes a line stamped as the last one, in the same generation, as new
 (`log_since` and `new_event` in `src/sources/docker_logs/mod.rs`). When a
 container it follows exits, it asks the API again and again, and that
 container's last line would reach the archive, and the off-box copy, 69 to 128
-times (docs/records.md, under Vector 0.63.0). Each line is stamped as it is
+times (docs/records.md, under Vector). Each line is stamped as it is
 written, so two lines share all four keys only when a container wrote the same
 text twice within one tick of the host's clock, and then the archive keeps one.
 A container that stays quiet while more than 5000 lines of others pass can have
@@ -5576,10 +6156,13 @@ hosted elsewhere takes the same URL.
 The ping means healthy, not powered. `heartbeat.sh` sends it only while AdGuard
 answers keepalived's rewrite probe and Unbound its TTL-0 record on
 `${PI_LAN_IP}:53`, Traefik answers HTTPS on `:443`, both bouncers pulled within
-two minutes and Kuma stored a check within five. Kuma publishes no port, so the
+two minutes and Kuma stored a check within five, and, while `ALERT_URL` is the
+Pi's own ntfy, ntfy answers its health check at its address on `gw_edge`
+(Alerts go to the Pi's own ntfy). Kuma publishes no port, so the
 last is read from its SQLite database, whose newest `heartbeat` row every check
-writes (`server/model/monitor.js`). Otherwise the reasons go to `/fail`, which
-alerts at once.
+writes (`server/model/monitor.js`), through no link Kuma could put in its
+volume (Root opens the containers' volumes without following a link).
+Otherwise the reasons go to `/fail`, which alerts at once.
 
 The first failed run goes to `/log`, which changes no state
 (`hc/api/models.py`), so a `make restart` pages nobody. The unit fails only when
@@ -5590,8 +6173,8 @@ through the router: `gateway.nft`'s `output` chain accepts it, and the host's
 last resolver is public, so a Pi whose AdGuard is down still reports it. The
 body is the reasons, naming variables, never values. Healthchecks keeps the WAN
 address and curl's version with each ping. The check has a period of 5 minutes
-and a grace of 10, made by setup's heartbeat step or by hand (docs/01-install.md,
-and The heartbeat's check is made from a key used once).
+and a grace of 10, made by setup's heartbeat step or by hand
+(docs/01-install.md, and The heartbeat's check is made from a key used once).
 
 **What a naive change would break.** One check pinged by both hosts stays up
 while either lives, and hides the other's silence. A ping sent before the
@@ -5863,16 +6446,55 @@ already asked for a second factor before Kuma is reached.
 **What a naive change would break.** Turning Kuma's own two-factor on fails
 every monitors step and every smoke test at the login.
 
+### Alerts go to the Pi's own ntfy (2026-12-22)
+
+The Pi runs ntfy, at `ntfy.${DOMAIN}` on `chain-internal`, and setup's ntfy
+step, which `make reload` repeats, points an empty `ALERT_URL` and
+`HOUSEHOLD_ALERT_URL` at it, `https://estate:<NTFY_PASSWORD>@ntfy.<domain>/`
+then `alerts` or `household`. Two accounts, `estate` to publish and `reader`
+to read, are provisioned at each start from bcrypt hashes ntfy makes of the
+passwords it is handed as files (`config/static/ntfy/start.sh`), and every
+other account and topic is refused. Uptime Kuma posts to it on `gw_edge` with
+a Basic header. Proxmox keeps the user part as a secret and sends the same
+header. iPhones are woken through `NTFY_UPSTREAM`, which is told a message's
+ID and a hash of its topic's URL alone.
+
+**Why.** Every alert went to ntfy.sh, a third party, and the household's rent
+notices left their amounts out for that reason. A failure's text names units,
+hosts and the age of backups, and a notice names what is owed. On the Pi, each
+stays in the house, and the rent book can say what it knows
+(personal/docs/decisions.md). ntfy is one small Go binary the phones' apps
+already speak, and it needs no database server. Its own accounts work with apps
+that cannot pass Authentik's forward auth. The password rides in the URL's user
+part because every sender already takes a URL: curl and Proxmox turn it into a
+header, and only Kuma needs it moved into one.
+
+**What a naive change would break.** A token in `?auth=`, which ntfy's
+documentation offers, lands in Traefik's access log, which keeps the query
+whole and which Vector ships. A route on `chain-admin` locks the phones out,
+as their apps cannot pass Authentik. Hashes written into `.env` or the
+rendered `server.yml` make a password change a two-step edit that drifts, and
+put a credential in a file the config renderer and its readers share. Kuma
+posting to `ntfy.<domain>` fails: its containers resolve no name under
+`DOMAIN`, and through Traefik it would arrive from `gw_edge`, which
+`lan-only` refuses. The standby's `ALERT_URL` on the Pi is an alert that the
+Pi has stopped sent to the Pi, and the Pi refuses the standby on every route
+under `DOMAIN` besides, so the standby's `make validate` fails one under
+`DOMAIN`. Without the heartbeat's probe a stopped ntfy is silent, since every
+alert of it would go through it. Without `NTFY_UPSTREAM` an iPhone shows
+nothing until its app is opened.
+
 ## The admin dashboard
 
 ### Homepage is the admin dashboard, on `chain-admin` (2026-12-02)
 
 Homepage is the admin dashboard at `admin.${DOMAIN}`, on `chain-admin`. It shows
 a link and a status per tool, Dozzle's in its container tile, Uptime Kuma's
-tally, a Security group summarising CrowdSec, an Updates group naming the pins
-with a release three days old, every container's state and the Pi's own figures,
-with no credential. It runs as nobody on a read-only root, and its `Host` check
-admits `admin.${DOMAIN}` and `homepage:3000` alone.
+tally, a Security group summarising CrowdSec, a Hardware group with the Pi's
+temperature over the last day and its firmware's throttling, an Updates group
+naming the pins with a release three days old, every container's state and the
+Pi's own figures, with no credential. It runs as nobody on a read-only root,
+and its `Host` check admits `admin.${DOMAIN}` and `homepage:3000` alone.
 
 **Why.** Every widget that shows a tool's own figures needs that tool's
 administrator: AdGuard's signs in with its admin password, CrowdSec's machine
@@ -5916,7 +6538,7 @@ profile, Jellyfin, SearXNG and Actual Budget, so its status means the VM is up
 rather than that an option is off. Actual Budget's link answers the group
 `personal` alone, which an administrator is not in unless added by hand, so from
 this dashboard it opens Authentik's refusal while its status is measured all the
-same. The latest run is in docs/records.md, under Homepage v2.9.1.
+same. The latest run is in docs/records.md, under Homepage v2.11.0.
 
 **What a naive change would break.** A tool's widget or a Proxmox token puts a
 credential where every administrator's browser reads it, and `make validate`
@@ -5926,43 +6548,67 @@ the LAN. A pin at v2.5.0 or older reopens GHSA-qxcr-4rv3-v23r, and shows the
 defaults at the first view after each start. A status asking another address
 than the route's monitor is green while the tool is down.
 
-### The admin dashboard in liquid glass (2026-11-30)
+### The admin dashboard in liquid glass (2026-12-14)
 
-`custom.css` draws every pane of the admin dashboard translucent over a slow
-field of PurpleCoral's colours, and `settings.yaml` gives sections of equal
-height and a quick launch that searches descriptions.
+`custom.css` draws every pane of the admin dashboard as glass over a slow field
+of PurpleCoral's colours, after Apple's liquid glass. The banner is a pane of
+its own, and the Pi's figures and the clock sit below it as separate tiles
+under the title "Pi". `settings.yaml` gives sections of equal height and a
+quick launch that searches descriptions.
 
 **Why.** The household's Homarr wears the same palette and material
 (media/docs/decisions.md), and so does Uptime Kuma's status page (Uptime Kuma
 keeps one declared status page). Each pane is blurred and saturated over what
-lies behind it, with a hairline edge, a rim lit along its upper edge, a sheen
-and a lifting shadow. It rises a little under the pointer. Group titles carry a
-gradient bead, and statuses glow in their state's colour. Gauges fill with the
+lies behind it. Its fill is lighter at the top, with a hairline edge, a lensing
+glow just inside it and a lifting shadow. A 1px rim catches the light at its
+upper left and, fainter, at its lower right, and a sheen pools at the upper
+left. Under the pointer a card rises and its glass, rim and sheen brighten
+together, and it gives a little when pressed. Group titles carry a gradient
+bead, and statuses glow in their state's colour. Gauges fill with the
 household's gradient, and figures and sections sit in wells. Quick launch,
 opened by typing anywhere, is a glass sheet over a veiled page. Homepage's
 styles sit in cascade layers, which an unlayered rule outranks, but it paints
 `html`, `body` and `#__next` unlayered after this file, so the field is the
 root's.
 
+The hover is one registered custom property, `--lg-lift`, from 0 to 1, which
+the fill, the rim's gradient and the sheen's position all read. A registered
+property animates where a gradient does not, so all three brighten together
+and no layer moves. The sheen once moved as a box under the pointer, and its
+rounded edge showed inside the card as a smaller second rim. Homepage clips
+each group's panes to its panel for its collapse, so the panel takes room
+around its edges for their shadows and gives it back to the layout.
+
+The resources widget and the clock step aside with `display: contents`, so the
+Pi's figures and the clock share one row of tiles, which wraps. Below 80rem
+Homepage keeps its content 952px wide, so there they sit three to a line, and
+on a phone two.
+
 Light follows Homepage's own switch. A browser asking for less transparency gets
 opaque panes. One asking for more contrast gets firmer edges and text, and one
-asking for less motion a still field. The stylesheet names no address but the
-banner and holds no backslash, as `make validate` requires, so nothing is
-fetched elsewhere. No search provider is set, so quick launch sends nothing
-typed anywhere, and `hideVisitURL` offers no address typed as one to visit.
+asking for less motion a still field and still panes. The stylesheet names no
+address but the banner and holds no backslash, as `make validate` requires, so
+nothing is fetched elsewhere. No search provider is set, so quick launch sends
+nothing typed anywhere, and `hideVisitURL` offers no address typed as one to
+visit.
 
 **What a naive change would break.** Removing the root's field leaves the panes
-over Homepage's flat colour, glass with nothing to bend. Turning off
-`useEqualHeights` breaks the grid into steps. A search provider sends each typed
-name off-box.
+over Homepage's flat colour, glass with nothing to bend. Moving the sheen or
+the rim as a box under the pointer shows its edge inside the card again, and a
+hover carried by a gradient alone snaps, since a gradient does not transition.
+Dropping the panel's padding cuts each group's shadows in a hard line. Turning
+off `useEqualHeights` breaks the grid into steps. A search provider sends each
+typed name off-box. Homepage's markup moving in a release, the widget's label
+or `#information-widgets-right` among it, breaks the row of tiles, which only a
+look at the page after a bump shows.
 
 ### Homepage shows the household's banner (2026-10-11)
 
 Homepage shows the household's banner,
 `config/static/homepage/purplecoral-header.jpg`, mounted as one file, read-only,
 in `/app/public/images`, which Homepage serves at `/images/`. `custom.css` draws
-it as a full line of `#information-widgets`' section, above the Pi's figures,
-and names no other address.
+it as a pane of its own, a full line of `#information-widgets`' section above
+the Pi's tiles, and names no other address.
 
 **Why.** The file is the household's banner, 2064 by 512 and 55,311 bytes, with
 its metadata dropped losslessly: an EXIF block carrying a unique image ID, and
@@ -5977,8 +6623,10 @@ its edges meet the widgets' and the tiles'.
 
 The brand fills x 483 to 1586 and y 143 to 368 of the image, and the edges are
 glow, so `background-size: cover` keeps it whole from 3 to 1 on a phone to 7.2
-to 1 at 1720 px, Homepage's widest column without `fullWidth`. The file is in
-`STATIC_READS`, so `make reload` recreates Homepage for a changed image.
+to 1 at 1720 px, Homepage's widest column without `fullWidth`. From 40rem the
+box is 5 to 1, up to 15rem tall, so the banner never dwarfs the tiles below.
+The file is in `STATIC_READS`, so `make reload` recreates Homepage for a
+changed image.
 
 **What a naive change would break.** A directory mounted at `/app/public/images`
 hides the image's own files. A stylesheet naming another host makes every
@@ -6168,6 +6816,46 @@ Mounting the file alone shows the first summary for ever. A summary written
 after Homepage's start answers 404, which `make smoke` names. Listing every
 decision with `-a` costs the Pi the whole community blocklist every two minutes.
 
+### The Hardware group reads the Pi's sensors from a summary (2026-12-21)
+
+The admin dashboard's Hardware group shows the Pi's temperature over the last
+day and its firmware's account of throttling, from a summary the host writes.
+`gateway-hardware-summary.timer` runs `scripts/hardware-summary.sh` every two
+minutes, ten seconds into each odd minute. Each run samples the hottest thermal
+zone, keeps the last 24 hours of samples in `/run/gateway-hardware/samples`,
+asks `vcgencmd get_throttled` and writes `hardware.json` into
+`gw_dashboard_hardware`. Homepage mounts that volume read-only at
+`/app/public/hardware`, and its two `customapi` widgets read it at
+`http://homepage:3000/hardware/hardware.json`. Temperature gives the highest and
+the lowest sample with the time of each, beside `HEALTH_TEMP_C`. Throttling
+gives each of the firmware's four states as *No*, *Since boot* or *Now*. The Pi
+tile above the groups keeps the temperature now, which the resources widget
+reads.
+
+**Why.** The resources widget reads one thermal zone as it is and keeps
+nothing, and Homepage can neither run `vcgencmd` nor hold a key for a tool that
+could (Homepage is the admin dashboard, on `chain-admin`). Glances was weighed
+and left: a container and an API more, for figures one script reads. The
+summary is the Security group's pattern, so the dashboard holds nothing and no
+new widget type is allowed. The hottest zone is the one
+`../tools/host-health.sh` alerts on, so the tile and the alert read the same
+sensor, on a Pi 4 its only one. A day of samples says whether the Pi runs hot
+now. The flags say whether it reached a limit at any moment since boot, which
+samples two minutes apart can miss. Two minutes is the Security group's cadence,
+on the minutes it leaves free. Each figure is rounded half up to a tenth, as
+Homepage rounds the Pi tile's, so both show one figure for one reading. The
+samples live in `/run`, so the card takes the summary alone, and a reboot
+starts them afresh, as it does the flags. The times are in `.env`'s `TZ`, which
+the timers name too.
+
+**What a naive change would break.** Python's own rounding takes half to even,
+so a reading of 71.25°C would show 71.2 here and 71.3 in the Pi tile. A fixed
+zone such as `thermal_zone0` in place of the hottest would part from the alert
+on a board with more than one. A summary without the seed answers 404 until
+Homepage restarts, and mounting the file alone shows the first summary for
+ever, as for the Security group. Run every minute it doubles the journal's
+lines for a view, and on the even minutes it starts with the Security group's.
+
 ### The Updates group names the pins with a newer release (2026-10-24)
 
 The admin dashboard's Updates group names the pins with a newer release at least
@@ -6323,6 +7011,60 @@ later command as the operator could read.
 **What a naive change would break.** A group that opens root's Podman, or a
 wider socket, hands root to every member, or to every local account, without
 sudo ever asking. Running the install under sudo leaves a root-owned `.env`.
+
+### Root opens the containers' volumes without following a link (2026-12-19)
+
+Each script that opens a file in a named volume as root does so through
+`../tools/nofollow.py` (the estate's docs/decisions.md, Root opens a container's
+files without following a link):
+
+- `heartbeat.sh` reads Uptime Kuma's `kuma.db`.
+- `backup.sh` snapshots CrowdSec's `crowdsec.db` and wg-easy's `wg-easy.db`.
+- `wg-easy-config.sh` reads `wg-easy.db` for `--check` and empties its hooks,
+  and `wg-easy-totp.sh` reads admin's TOTP from it.
+- `smoke.sh` sends each read and each refusal it tries to Dozzle's socket proxy
+  through `docker.sock` in `gw_dozzle_socket`.
+
+A link, a FIFO or anything else where the file or the socket should be fails the
+script or the check, naming the path, with nothing read through it.
+`host-prep.sh` makes the waker's request file through its folder's descriptor,
+under a name that must not exist, and sets its owner and mode through its own.
+
+**Why.** Each container writes its volume, and root, opening a path there,
+followed whatever it put at the name (docs/records.md, root's reads of the
+containers' volumes):
+
+- A link at `crowdsec.db` to another app's database put that database in the
+  archive under CrowdSec's name, for a restore to hand to CrowdSec. wg-easy's
+  holds the server's private key.
+- A link at the proxy's socket to Podman's own sent `smoke.sh`'s requests to
+  Podman's API, which carries out those the proxy refuses: stopping and
+  restarting Dozzle, pruning stopped containers and pulling an image. The proxy
+  holds Podman's socket itself, so this guards the probe, not Podman.
+- `empty_hooks` wrote through a link into the database it named. A FIFO at
+  `wg-easy.db` held `wg-easy-totp.sh` until it was killed, and one at `kuma.db`
+  held the heartbeat until its `timeout`.
+- `install` set the request file's mode by its path once the file was made, so
+  the waker, swapping a link in as each was made, had a host file set to 0600.
+
+For reads of their own databases, Kuma and wg-easy gain nothing through a link
+that they could not write in place. There the rule is kept so that no read of a
+volume rests on an argument of its own.
+
+**Checked and left as they are.** logrotate 3.22.0 rotates Traefik's access log
+in `gw_traefik_logs`, and refuses a link at the log or at a rotated name and a
+FIFO at a rotated name. `log-prune.sh` removes a link in `gw_logs_archive` as a
+link, never what it names. The dashboard's summaries are written to volumes
+only root writes, which Homepage mounts read-only, as `gw-adguard-theme` mounts
+its folder. The other changes of owner and mode act on a volume's mountpoint,
+which no container can replace, and the restores and Postgres's upgrade work
+inside helper containers.
+
+**What a naive change would break.** Opening a volume's file by its path again,
+or testing it with `-f` or `-S` first, follows a link the container put there:
+the backup archives another app's database, and the smoke test has Podman carry
+out what it asks to see refused. `install`, `chmod` or `chown` by path in the
+waker's folder lets the waker choose the file they change.
 
 ### `make reload` is `setup.sh --reload` (2026-10-03)
 
@@ -6499,7 +7241,8 @@ the design's:
   `1.1.1.1`, then `9.9.9.9`)
 - `ping_group_range` and `ip_unprivileged_port_start` inside each container's
   own namespace (The LAPI is published on `127.0.0.1:808` alone)
-- the journal for logs
+- the journal for logs, and no event in it for each health check run (the
+  estate's docs/decisions.md, Health checks write nothing to the journal)
 - netavark's nftables driver (The Pi runs netavark's nftables driver).
 
 Written only when it differs, the file restarts nothing on a run that changes
@@ -6528,14 +7271,110 @@ both.
 out of `inet netavark` into iptables-nft's tables, and changes what the firewall
 step was proven beside.
 
+### Wi-Fi and Bluetooth off on the Pi (2026-12-12)
+
+The host step writes `dtoverlay=disable-wifi` and `disable-bt` into
+`/boot/firmware/config.txt`, under an explicit `[all]`, and says to reboot.
+`make smoke` fails while `wlan0` is up. The standby does the same
+(standby/docs/decisions.md, Wi-Fi and Bluetooth off).
+
+**Why.** The Pi serves the LAN by its cable, `LAN_IF`, alone. The Imager offers
+to set up Wi-Fi, and a second interface in `LAN_SUBNET` would answer ARP for the
+Pi's addresses, `DNS_VIP` among them, where `gateway.nft`, which grants by
+interface, admits nothing. Bluetooth has no job here. Both radios draw power
+while idle, all day.
+
+**What a naive change would break.** Wi-Fi turned back on "as a spare link" puts
+the Pi's addresses on an interface no rule describes, and clients whose ARP
+lands there lose DNS.
+
+### The Pi reboots once a week, after the router (2026-12-22)
+
+`gateway-reboot.timer` runs `scripts/weekly-reboot.sh` at `WEEKLY_REBOOT`,
+Sunday at 04:45 as `.env.example` ships it. The router reboots itself at
+`ROUTER_REBOOT`, Sunday at 04:00 (docs/05-router.md §10). The script:
+
+- leaves a Pi up for less than a day alone, since it has had its reboot
+- waits up to 30 minutes while someone is logged in or connected over SSH, a
+  package manager runs, another `gateway-*` job runs or holds its lock, a
+  restore has not finished, an inhibitor would refuse the reboot or
+  Cloudflare's trace does not answer
+- leaves the reboot to the next week if still held
+- otherwise hands `DNS_VIP` to the standby, as `make handover` does, and
+  reboots.
+
+Each outcome goes in `/var/lib/gateway-reboot/last`. `make smoke` passes a Pi
+up for under 8 days, notes one up for under 15 and fails one that has missed
+two reboots, quoting that record. `make validate` refuses a `WEEKLY_REBOOT`
+from 45 minutes before the router's to 30 after it. Uptime Kuma holds the
+gateway's monitors in maintenance for an hour from `WEEKLY_REBOOT`, and every
+group's for 15 minutes from `ROUTER_REBOOT`
+(`config/templates/uptime-kuma/reboot.yaml.tmpl`).
+
+**Why.** unattended-upgrades installs kernels and firmware that only a reboot
+loads, and with `HOST_REBOOT_TIME` empty nothing else reboots the Pi. A weekly
+reboot at a quiet hour keeps every boot recent, so an unplanned one, a power
+cut or a failed card, meets a boot path proven within the week.
+
+The router's own reboot takes the WAN down for a few minutes, and the LAN's
+switching with it, since the Pi and the Proxmox host hang off its ports. A Pi
+that boots then starts CrowdSec without the internet, which no Pi has been seen
+to survive (docs/gaps.md, 54). So the Pi's reboot comes 45 minutes after the
+router's, and waits while the internet does not answer. 04:45 also clears the
+backup at 03:00, the push at 03:45, the drill's start by 04:30 and the summer
+time change, which skips 02:00 to 02:59 one Sunday a year. The latest a held
+reboot can start is 05:15.
+
+A reboot under a terminal cuts an operator's work. One under apt or dpkg can
+leave packages half configured, and one under a backup, drill or push leaves
+a torn archive. Without a terminal, systemctl looks for inhibitors only when
+asked (systemctl-logind.c at systemd v257), so the script asks with
+`systemctl reboot --check-inhibitors=yes --dry-run`. Weak inhibitors, which
+root's reboot passes, hold nothing.
+
+Handing `DNS_VIP` over first keeps the LAN's lookups answered throughout,
+rather than from when the Pi's advertisements stop. keepalived resets the
+handover flag at every start, so the Pi takes the address back once its probes
+pass. With failover off the LAN's lookups wait a minute or two.
+
+The unit runs no container, so it carries the estate's sandbox, which holds no
+`CAP_SYS_BOOT`. logind lets root reboot by its user ID alone (bus-polkit.c at
+systemd v257), and the unit adds `/etc/keepalived` to write for the handover's
+flag (../../docs/decisions.md, The scheduled units that run no container are
+sandboxed). A week held fails nothing, since `make smoke` reports the missed
+reboot. A reboot logind refuses, for an inhibitor taken since the check, fails
+the unit after the Pi takes `DNS_VIP` back, and `OnFailure=` reports it. The
+shutdown the script starts may stop it before it exits, and systemd counts a
+oneshot ended by SIGTERM as failed, hence `SuccessExitStatus=SIGTERM`. With
+`Persistent=false` a reboot missed while the Pi was off is not owed, and no
+catch-up reboots a Pi that has just booted. All of it ran under systemd 257
+(docs/records.md, The weekly reboot).
+
+**Limits.** With failover on, the standby's watch fails each run that finds it
+holding `DNS_VIP`, and pages on the second. A reboot whose stack takes long
+enough to span two of the watch's runs, five minutes apart, pages from the
+standby, as any outage that long does. The heartbeat's check on
+healthchecks.io allows 15 minutes without a ping, and the heartbeat sends the
+first unhealthy run after a boot as a log line, not a failure.
+
+**What a naive change would break.** A `WEEKLY_REBOOT` inside the router's
+window boots the Pi without the internet, which `make validate` refuses. A
+reboot that skips the holds cuts a backup, an upgrade or a session, and one
+without the internet check boots into an outage. `Persistent=true` reboots the
+Pi minutes after it boots from a missed week. Without
+`SuccessExitStatus=SIGTERM` a clean reboot is a failure whenever the shutdown
+stops the script first. Taking the unit out of the sandbox gains nothing, since
+logind asks for no capability.
+
 ### Health checks start fast, then run every two minutes (2026-12-09)
 
 Every service's health check runs every 120 seconds, with a `start_interval` of
 5 seconds. `tools/quadlet.py` writes `start_interval` as Podman's startup check:
 the same command, run every 5 seconds from the start until it first passes,
 which marks the container healthy and hands over to the regular check.
-`validate.sh` fails a check without a `start_interval` from 1 to 10 seconds, or
-with an interval no slower than it.
+Every other host follows the same pace, and `tools/estate.py check` holds each
+to it (../../docs/decisions.md, Every host's health checks run every two
+minutes).
 
 **Why.** Each run is a `podman healthcheck run`, a process of Podman's and an
 exec into the container, and it took about 100 ms of CPU on a test host
@@ -6744,7 +7583,9 @@ erroring.
 backup that is the wrong kind of broken: it restores. The drill asserts both
 halves, so reverting one without the other fails loudly. `sqlite3.connect(path)`
 in place of `mode=rw` creates a missing file, so a wrong path yields an empty
-database that passes every check.
+database that passes every check. Opening the database by its path at all
+follows a link CrowdSec put at its name, and archives whatever it names (Root
+opens the containers' volumes without following a link).
 
 ### wg-easy's SQLite is taken with the online backup API (2026-10-03)
 
@@ -7009,8 +7850,9 @@ The Proxmox host resolves through `${PI_LAN_IP}`, then `1.1.1.1`, with
 **Why.** The single resolver of docs/05-router.md §2 is for DHCP clients, which
 choose among resolvers freely. Debian's resolver asks in order and moves on only
 when the first fails, so AdGuard answers while it is up and the hypervisor can
-still update while it is down. The host needs no name in `${DOMAIN}`
-(docs/08-proxmox.md §5).
+still update while it is down. The host needs one name in `${DOMAIN}`, for the
+quiet hours alone, and stays up while it does not resolve (docs/08-proxmox.md
+§5).
 
 **What a naive change would break.** Without the fallback, the hypervisor cannot
 update or download while the Pi is down. With the public resolver first, every
@@ -7034,6 +7876,210 @@ firewall up.
 whole LAN, the TV and the vacuum included, to the login page. Dropping
 `${PI_LAN_IP}` takes away the monitor and the route, which is the one way in
 from away.
+
+### The host is set up over SSH, its firewall by its script (2026-12-12)
+
+Every step after the installer is a command over SSH, from the Pi or a
+machine in `${ADMIN_SUBNET}`, and `scripts/proxmox-host.sh --firewall` writes
+the firewall above. The Pi runs the host's script by `make proxmox-host`, and
+the gateway's setup offers that run as its last step once `PROXMOX_HOST` is
+set. The web UI keeps the first login and the second factor, which need a
+browser and a code to scan (docs/08-proxmox.md).
+
+**Why.**
+
+- **The Pi holds what the run needs** (2026-12-24). Its `.env` names the host
+  and holds `ALERT_URL`, which a silent prompt for a paste left empty without
+  a word. Setup asks for the address before anything renders, so the host's
+  route, monitors and tile come with the install. It offers the host its
+  setup last, so a host out of reach holds up nothing of the Pi's.
+- **A command can be read, repeated and checked.** A step in the web UI leaves
+  no record of what was clicked, and a reinstall repeats it from memory. A
+  command is the same each time, and `--check` reads back what the script
+  wrote.
+- **The firewall is the step where a mistake costs most.** A wrong set or
+  alias locks the admin out, and once the media VM holds the card the host's
+  screen is dark. Before it writes anything, the script refuses an entry that
+  holds the host's own address, which makes the set the LAN, and a session
+  from an address the set would not admit.
+- **`--check` fails the alias gone or widened**, the change that silently
+  readmits the whole LAN.
+- **`.env` holds the resolvers and the firewall too** (2026-12-24).
+  `make proxmox-host` passes both from it unless `ARGS` names its own, so a
+  host the Pi set up does not wait on a hand step with its web UI open to the
+  LAN, or its apt on the resolver DHCP gave it. The resolvers come first,
+  through Proxmox's own API, as apt and the test notification look names up.
+
+**What a naive change would break.** Turning the firewall on from `.env`
+without a question locks out an operator who reached the Pi from a LAN address
+outside `${ADMIN_SUBNET}`: the next login to the web UI or SSH from that machine
+is refused. So `make proxmox-host` asks first on a terminal, and without one
+leaves the firewall as it is. Writing `cluster.fw` whole drops the
+operator's own rules, groups and aliases: the script rewrites the option, the
+alias and the set alone. Comparing the file byte for byte rewrites it after
+every save from the web UI, which sorts it: the script compares what the three
+say. Without the session check, a run from outside the set ends the admin's
+access at the next login.
+
+### The Pi's account takes the Proxmox host's post-quantum host key alone (2026-12-24)
+
+Once `make proxmox-host` passes, the account that ran it takes the host's
+ML-DSA-44 with Ed25519 host key and no other. The key the run printed goes
+into `known_hosts`. Then `~/.ssh/config.d/selfhost-proxmox.conf`, which the
+first line of `~/.ssh/config` includes, names it alone for the host. A fresh
+login on it must pass, or the file is put back (docs/08-proxmox.md §6).
+
+**Why.**
+
+- **OpenSSH 10.6 asks for the post-quantum key last.** Its default list puts
+  `ssh-mldsa44-ed25519` after every other kind, and a client prefers the kinds
+  `known_hosts` already holds. A client that met the host by Ed25519 so stays
+  on Ed25519.
+- **A `^` only reorders.** `HostKeyAlgorithms ^ssh-mldsa44-ed25519` puts the
+  key first and keeps the rest, so a host that offers Ed25519 alone is still
+  taken. Naming the key alone refuses that host (records.md).
+- **The include comes first.** ssh keeps the first value it reads for each
+  setting, so a line appended after a `Host *` block would lose to it.
+
+**What a naive change would break.** Holding the account before the key is in
+`known_hosts` makes ssh report the host's key as changed, and refuse it.
+Taking the key from `ssh-keyscan` trusts whoever answers at the address: the
+key comes from the run, over a session the key already known vouched for. A
+hold that no login proves could lock the account out unseen. A reinstalled
+host offers no post-quantum key until its script runs again, so the held
+account is refused, as an impostor is (docs/failure-modes.md).
+
+### The Pi restarts the Proxmox host on a new boot ID, and asks first (2026-12-24)
+
+A run of the host's script that needs a restart, as `--gpu` does, prints
+`Restart due:` when the Pi sends it. `make proxmox-host` then asks on a
+terminal, naming the guests running, and restarts the host where the operator
+agrees. It reads `/proc/sys/kernel/random/boot_id` before the restart, waits
+until the host answers with another, then runs the check
+(docs/08-proxmox.md §6).
+
+**Why.**
+
+- **A restart stops every guest.** So it is asked, never assumed: off a
+  terminal, only `PROXMOX_RESTART=yes` restarts the host.
+- **`ssh root@ reboot` returns at once.** A check run straight after it is cut
+  off as the host shuts down, with the card's line unread (records.md).
+- **The boot ID proves the boot.** A host still shutting down answers ping and
+  even SSH for a moment. Another boot ID can only come from a new boot.
+
+**What a naive change would break.** Waiting for ping or an SSH answer alone
+can take the old boot for the new one, and check a host on its way down.
+Restarting off a terminal by default would stop the guests of a run meant only
+to change a setting.
+
+### The Pi makes and installs the LAN VMs, and writes their host firewall (2026-12-24)
+
+`make proxmox-vm`, which the gateway's setup offers as its `vms` step, makes
+each LAN VM with `proxmox-vm.sh` and installs it from the Pi: the checkout,
+`.env`, `make setup`, Proxmox's firewall around it and `make smoke`. It asks
+for everything first, then runs unattended, answering each VM's questions over
+SSH (docs/08-proxmox.md §10).
+
+**Why.**
+
+- **The Pi holds nearly every value.** `make vm-env` carries the shared ones,
+  and the operator's own, Mullvad's number, SearXNG's contact, the Omada
+  devices and Renovate's token, are asked once before anything changes. A
+  build of an hour then needs nobody watching.
+- **An answer is given only when it is true.** sudo is answered on a prompt
+  the run makes up for the purpose, so no other question gets the password.
+  `keep` and the question after a fresh login are answered only once a fresh
+  login from the Pi passes, the check the operator would make.
+- **The host's firewall is rendered on the Pi.** It is the one control a VM's
+  root cannot reach. Asked for the file, a compromised VM could widen its own
+  limits through the Pi on any run after the first. So the Pi runs the VM
+  directory's own printer from its full clone, with the values it sends the
+  VM and placeholders for the secrets only the VM holds, which no rule reads.
+- **Secrets stay off command lines and disks.** Mullvad's number and the token
+  travel on ssh's input or a terminal, and the run never prints them.
+
+**What a naive change would break.** Answering sudo on its default prompt can
+type the password into whatever asks for one. Writing the VM's own
+`make proxmox-firewall` output to the host lets the VM set its own limits.
+Answering `keep` without a fresh login keeps a firewall that may have locked
+the operator out. Taking a VM's host key from `ssh-keyscan` trusts whoever
+answers at the address: it comes from the build's output, or the guest agent,
+over the host's session the Pi already holds.
+
+### Only a VM whose build did not finish is removed (2026-12-24)
+
+`proxmox-vm.sh` removes a VM that does not start at its first `qm start`, with
+its snippets. `--remove <vmid>` removes one whose build did not finish, and
+`make proxmox-vm` offers it for each such VM, then makes the VM afresh
+(docs/08-proxmox.md §10). Both refuse any other VM.
+
+**Why.**
+
+- **The mark is the build's own.** Such a VM's `cicustom` names the script's
+  snippets, `estate-<vm>-user.yaml` and `estate-<vm>-network.yaml`, which the
+  build clears once the first boot passes. A VM made by hand, or one made
+  whole, never carries it.
+- **Nothing is on it yet.** Its data disk, library disk and card are attached
+  only after the first boot, so `qm destroy` frees the OS, EFI and cloud-init
+  disks of a VM nobody used.
+- **A volume on storage `hdd` is refused.** `qm destroy` frees every volume a
+  VM's configuration names, and a data disk kept from an earlier VM of the same
+  ID (docs/08-proxmox.md §12) would go with it.
+- **No VM is made where none can start.** The survey and the build each
+  refuse a host without `/dev/kvm`, as every first start there fails. The run
+  that met it left a VM per build for the operator to remove by hand.
+
+**What a naive change would break.** Removing a VM by its name takes one the
+operator made by hand with that name. Removing every VM that will not start
+takes one whose card failed after its build, with Debian set up on it.
+`--destroy-unreferenced-disks 1` frees a kept data disk that the VM's
+configuration no longer names.
+
+### The host's script makes `vmbr0` VLAN-aware (2026-12-24)
+
+`proxmox-host.sh` makes `vmbr0` VLAN-aware, and its `--check` fails a bridge
+that is not. `proxmox-vm.sh` refuses to make a VM there, and `make proxmox-vm`
+runs the host's script for it before any build (docs/08-proxmox.md §5).
+
+**Why.**
+
+- **The tag needs it.** Each LAN VM takes VLAN tag 1 (the decision below). On
+  a bridge that is not VLAN-aware, that tag cuts the VM off from the LAN.
+- **The step was by hand, and easy to miss.** A host left with the
+  installer's bridge made VMs that powered off on their first boot, as none
+  reached Debian's mirror, with nothing to say why.
+- **The change is the web UI's own.** It writes the same two lines the
+  **VLAN aware** tick writes, and applies them as **Apply Configuration**
+  does. The host keeps its address throughout.
+- **A failed change is undone.** A reload that fails, or leaves the bridge as
+  it was, puts the file back and reloads again. Changes the web UI holds
+  unapplied stop the run first, as the reload would apply them too.
+
+**What a naive change would break.** Untagged guests would reach the LAN on
+the installer's bridge, but each would become a trunk for the DMZ's VLAN once
+the bridge is made aware. Writing the file without `ifreload -a` changes
+nothing until the next boot.
+
+### A disk that holds anything is wiped only once `wipe` is typed (2026-12-24)
+
+`make proxmox-vm` shows what each free disk holds. A disk the chosen use
+would refuse is offered for wiping, and `proxmox-vm.sh --wipe` erases it only
+once the operator types `wipe`. Enter chooses again.
+
+**Why.**
+
+- **The run stopped at the disk.** `proxmox-host.sh --hdd` refuses a disk
+  with a filesystem on it, rightly, after every question had been answered.
+  Asked first, the operator decides with the disk's contents in view.
+- **A word, not a key.** `y` or Enter could erase a disk by habit. Typing
+  `wipe` cannot be done by accident, and the question names what is erased.
+- **It wipes what the host does not hold.** The host's own disks, a disk a VM
+  names and one the device mapper or a RAID holds are refused, whatever is
+  typed.
+
+**What a naive change would break.** Formatting whatever disk is chosen would
+erase one the operator only meant to look at. Refusing every disk that is not
+blank, as before, leaves the operator to wipe it by hand and run again.
 
 ### Every guest on `vmbr0` but the DMZ's takes VLAN tag 1 (2026-10-07)
 
@@ -7061,7 +8107,8 @@ the host does (docs/08-proxmox.md §11).
 
 Tag 1 on a bridge that is not VLAN-aware is wrong the other way: Proxmox builds
 `vmbr0v1` on `nic0.1` for it (`tap_plug` and `activate_bridge_vlan`), and the
-guest's traffic leaves tagged.
+guest's traffic leaves tagged. So the host's script makes `vmbr0` VLAN-aware
+(the decision above).
 
 ### The Proxmox host is a desktop with a Ryzen 5 2600 (2026-10-11)
 
@@ -7092,6 +8139,221 @@ fail to start or Proxmox swap, since its 6 GiB is taken whole. A floor below the
 stated ones lets the balloon push a guest's databases into swap. ZFS on 16 GB
 takes the DMZ's margin. The media VM set to start at boot before its card is
 proven turns one hang at the handover into one at every boot.
+
+### The Proxmox host's cores run `schedutil` (2026-12-14)
+
+`scripts/proxmox-host.sh` puts every core on the `schedutil` governor at each
+boot, in place of the `performance` that Proxmox's kernel starts them on
+(docs/08-proxmox.md §14).
+
+**Why.** Proxmox's kernel build makes `performance` the default
+(`debian/rules.d/config-common.opts`), which holds every core of the Ryzen 5
+2600 at its highest frequency all day, for guests that are idle most of it.
+`schedutil` takes the scheduler's own measure of each core's load, so it raises
+a busy core within milliseconds and lets an idle one fall. A tmpfiles.d line
+sets it at each boot, with no package or daemon to keep. The card keeps its own
+clocks, so transcoding is untouched.
+
+**What a naive change would break.** `powersave`, under acpi-cpufreq, this
+CPU's driver, holds every core at its lowest frequency, and every guest slows
+with it. A governor set by hand in sysfs is lost at the next boot, and
+`--check` would not notice.
+
+### The Proxmox host sleeps through the quiet hours by its own decision (2026-12-15)
+
+With `PROXMOX_QUIET_HOURS` set on the Pi and `--quiet-hours` run on the host,
+the host powers off within the hours once its guests are idle. It boots at
+their end by the clock's alarm, or sooner by the magic packet the Pi sends when
+a guest's route is asked for (docs/08-proxmox.md §14).
+
+**Why.**
+
+- **The host decides, from what the Pi tells it.** The Pi alone sees every
+  request, and the host alone sees its guests' traffic, its logins and its
+  backups. So the host asks the Pi and adds what it knows. Neither holds a key
+  to the other: the question is a route Traefik serves to the host's address
+  alone, and the answer carries the hours and one time, never a path or a name.
+- **Traefik's counts, not its access log.** Seven guests' routes keep no access
+  log, for the paths they would record (SearXNG's router writes no access log,
+  and Actual's, Ghostfolio's and Inbox Zero's routers write no access log).
+  Traefik counts every service's requests with no
+  path and no client, theirs included, so the waker sums the guests' counts and
+  reads no log at all. A sum that moved since the host last asked is a request
+  then, five minutes late at most.
+- **Every doubt keeps the host up.** No answer from the Pi, a log too short to
+  rule a request out, no measure of the traffic yet and a locked guest each
+  hold it up, and the next run asks again five minutes later. A host left up
+  costs a few watts. A host asleep while in use costs the household its
+  services.
+- **What reaches the host past Traefik holds it up as well.** A client other
+  than the Pi connected to the host's SSH, web UI or SPICE proxy is a session
+  at its own address, which `who` misses without a terminal and Traefik never
+  counts. Proxmox names each task's worker `task UPID:...` (`fork_worker` in
+  `RESTEnvironment.pm`), so a backup by its schedule runs with no process
+  named `vzdump`, and every task holds the host up by that name. apt, dpkg and
+  unattended-upgrades hold it up too, as Debian's timer runs the upgrade
+  between 06:00 and 07:00, within most quiet hours.
+- **systemd's inhibitors are asked for, and a refusal is undone.** Without a
+  terminal, systemctl looks for an inhibitor only when `--check-inhibitors=yes`
+  asks (`systemctl-logind.c` at v257), so the run asks, by `--dry-run` while
+  it decides and again as it sleeps. logind refuses an inhibited sleep even
+  unasked (`logind-dbus.c` at v257), so a refusal clears the alarm and starts
+  again the guests the run stopped.
+- **The wake has no start limit.** systemd stops a path unit once the unit it
+  starts reaches its limit (`path.c` at v257), and no page wakes the host
+  until the next boot or `make reload`. `gateway-wake.service` has none, and
+  the waker writes its request at most once in 10 seconds, so a client
+  retrying a guest that is down starts `scripts/wake.sh` no more often.
+- **The waking page is the innermost middleware, on the guests' routes
+  alone.** It turns only the 502, 503 and 504 of the guest's own service into
+  the page, after the route's chain has let the request in, so a request the
+  chain refuses wakes nothing. `make validate` holds every guest's route to it,
+  last, and every other route to its absence.
+- **Uptime Kuma pauses, by a declared window.** A maintenance window over the
+  host's group and its guests', converged by `make reload` like the monitors,
+  keeps a sleeping host from alerting. The Pi's own monitors stay on.
+- **Poweroff by default.** A passed-through card does not live through the
+  host's suspend, so the media VM stops for it either way. Poweroff draws the
+  least, and costs a few minutes' boot. Suspend stays an option for a board
+  that proves it.
+
+**What a naive change would break.** A sleep the Pi orders, by SSH or an API
+token, gives the one host facing the internet a credential that powers the
+hypervisor off. Reading the access log for requests misses the seven routes
+that keep none, and the host would power off under someone using Actual at
+night. The waking middleware ahead of the chain answers the chain's
+own failures, such as Authentik's 502 while it restarts, with the waking page,
+and wakes the host for nothing. Counting Uptime Kuma's checks or the host's own
+question as requests keeps the host up all night. Without the window, every
+guest's monitor alerts on every night the host sleeps, and the alerts that
+matter drown. Matching `vzdump` by its process name misses every backup its
+schedule starts, and the host powers off under it. Matching unattended-upgrades
+by its process name also matches `unattended-upgrade-shutdown`, which waits all
+day, and the host never sleeps. Counting the Pi's own connections as sessions
+holds the host up whenever Homepage's probe of its web UI, or Traefik's pooled
+connection to it, happens to be open. systemd's default start limit on
+`gateway-wake.service` lets one client retrying a guest that is down stop every
+wake until the next boot. A refusal left unread keeps the alarm set and, under
+suspend, the media VM shut down until the host next boots.
+
+### A route devices poll wakes nothing (2026-12-22)
+
+`config/templates/traefik/dynamic/personal-polled.yaml.tmpl` holds the
+personal VM's routes that the household's devices poll in the background:
+the bills' calendar, `bills` at `bills.${DOMAIN}`, alone for now. It is not
+one of the guests' files, so `make validate` holds its routes to carrying no
+`wake`, and the waker counts none of their requests. While the host sleeps,
+such a route answers 503 once its health check has failed. The calendar's
+rule passes its one secret path on `chain-internal` and writes no access log
+(personal/docs/decisions.md, The bills).
+
+**Why.**
+
+- A phone refreshes a subscribed calendar every few hours, and overnight on
+  its charger above all. Counted, those refreshes would keep the host up
+  through the quiet hours. With `wake`, each would boot a sleeping host for
+  a file that changes once a morning.
+- Nobody waits on a background refresh. A calendar that cannot refresh keeps
+  the events it has, and the next refresh after the hours brings the
+  morning's.
+- A file of its own makes that structural: the waker's list of files and
+  the check's guests stay one list, with no exception kept in two places.
+  The comparison with personal/ reads every template named for the VM, so
+  its ports are still checked.
+
+**What a naive change would break.** The route in `personal.yaml.tmpl` keeps
+the host up all night, or wakes it at each refresh. A route someone waits
+on, a page or an app's own sync, in this file never wakes the host for them.
+
+### Wi-Fi and Bluetooth off on the Proxmox host (2026-12-14)
+
+`scripts/proxmox-host.sh` writes `/etc/modprobe.d/selfhost-radios.conf`, which
+holds `install cfg80211 /bin/false` and `install bluetooth /bin/false`, and
+blocks each Wi-Fi and Bluetooth radio by rfkill at once. `--radios on` leaves
+them on, and later runs keep that choice (docs/08-proxmox.md §6). The Pi turns
+its radios off in its firmware (Wi-Fi and Bluetooth off on the Pi).
+
+**Why.**
+
+- **Nothing here uses them.** The host reaches the LAN by its cable, through
+  `vmbr0`, which holds the address plan's one address for it. Bluetooth has no
+  job.
+- **A loaded driver listens to everyone in range.** A Wi-Fi driver reads the
+  frames of every network nearby while it scans, and the kernel's Bluetooth
+  stack answers whoever is near. Both have had flaws open that way to an
+  attacker with no password and no pairing: CVE-2022-41674, an overflow in
+  mac80211 that injected frames reach, and BleedingTooth's CVE-2020-12351, in
+  Bluetooth's L2CAP. On the host that holds every guest, the radios' range
+  should be no way in. With no driver, nothing reads a frame.
+- **The cores, not each driver.** Proxmox's kernel, 7.0.14-33-pve, builds
+  `cfg80211` and `bluetooth` as modules, beside 195 Wi-Fi and 26 Bluetooth
+  modules. Every one of them that drives a radio depends on one of the two,
+  and modprobe runs an install command for a dependency too, ending the load
+  when it fails. So two lines cover every card, one bought later included,
+  where a `blacklist` line stops one driver's load by its device alone.
+- **rfkill for now, the file from the next boot.** A hypervisor can run for
+  months between boots. rfkill stops each radio at once, without unloading a
+  driver from under the running system, and systemd-rfkill keeps the block
+  across boots.
+- **Refused while Wi-Fi is up**, as the Pi leaves its radios on when `LAN_IF`
+  is Wi-Fi. A host on Wi-Fi would lose its network.
+- **The firmware's switch is better still**, where the board has one, as the
+  radio then draws nothing and no kernel sees it (docs/08-proxmox.md §2). The
+  script cannot read that switch, so it holds the kernel's side.
+
+**What a naive change would break.** A `blacklist` line per driver misses a
+driver loaded by name or as another's dependency, and every card it does not
+name. `/bin/true` in place of `/bin/false` lets modprobe go on to the driver,
+which then fails on the symbols `cfg80211` never gave it, at every boot. The
+file deleted by hand brings the drivers back at the next boot but not the
+radios, which systemd-rfkill restores blocked. `--radios on` clears its saved
+blocks as well.
+
+### The Proxmox host's disks warn through root's mail (2026-12-22)
+
+`scripts/proxmox-host.sh` starts smartd on a file of its own,
+`/etc/smartmontools/selfhost.conf`, by a drop-in for `smartmontools.service`,
+with a short self-test of every disk daily and a long one monthly. It installs
+`bsd-mailx` where `/usr/bin/mail` is missing, and adds `selfhost-disks`, an
+hourly check of the thin pools and filesystems that mails root
+(docs/08-proxmox.md §15).
+
+**Why.**
+
+- **One way out.** Proxmox hands root's mail to its notifications, which the
+  script already sends to `ALERT_URL` (docs/08-proxmox.md §9). smartd mails
+  root already, so the disks' warnings take the way every other notification
+  of the host takes, and a test of one is a test of all.
+- **smartd's mail went nowhere.** Proxmox's smartd sends its warning by
+  `/usr/bin/mail`, from `/etc/smartmontools/run.d/10mail`, and nothing in
+  Proxmox VE 9 installs it: pve-manager 9.3.1 depends on postfix and on no mail
+  client. Without it smartd logs that it cannot, and nobody is told.
+- **A file of its own.** `/etc/smartd.conf` is a conffile of Proxmox's
+  smartmontools, 7.5-pve2. An edit would stop each upgrade that changes it to
+  ask, and keeping the edit would keep Proxmox's next change out. The drop-in
+  keeps `$smartd_opts`, which `/etc/default/smartmontools` sets.
+- **Self-tests.** smartd's checks read what a disk says of itself, and a bad
+  sector that nothing reads stays unknown until a guest needs it. A long test
+  reads every sector once a month, and a short one each day tests the rest.
+  13:00 keeps them clear of the quiet hours most homes would choose, and smartd
+  runs a test that the host or the disk slept through once it wakes.
+- **The quiet hours wait for a self-test.** A power-off or a suspend ends one
+  unfinished, and a long test of a large HDD takes most of a day, so a test
+  that always met the night would never finish.
+- **Pools and filesystems, hourly.** Proxmox warns of neither, and LVM's own
+  monitor writes a filling pool's warning to the journal alone. A full thin
+  pool fails every write of every guest disk on it, so an hour's notice
+  matters, and a daily reminder keeps it in view without one each hour.
+- **A test at the first run.** One mail shows the whole way works, from `mail`
+  through postfix and root's forward to the notification target.
+
+**What a naive change would break.** `-n standby` dropped wakes a sleeping disk
+at each check, every 30 minutes, and without its `,48` a disk that sleeps all
+day goes unasked for days. `/etc/smartd.conf` edited in place makes each
+upgrade that changes it ask. The self-test hold taken out of selfhost-quiet
+leaves a long test that meets the night never finishing. A check that compares
+each run's percentages, not which limits are passed, mails hourly while a pool
+fills.
 
 ## The house's network
 
@@ -7236,8 +8498,8 @@ Its router is on `chain-admin-sameorigin`, `chain-admin`'s middlewares with
 `chain-household`'s (IT-Tools is framed by its own origin).
 
 **Why.** The controller exports a report by loading its own page at
-`#/reportPdf` in a hidden frame and printing it from there (`index-C2d7CARP.js`
-at 6.3.0.112). It sends `X-Frame-Options: SAMEORIGIN` itself, with a policy of
+`#/reportPdf` in a hidden frame and printing it from there (`report-BGWzuZEh.js`
+at 6.4.0.53). It sends `X-Frame-Options: SAMEORIGIN` itself, with a policy of
 its own whose `frame-src` is `'self'` and which names no `frame-ancestors`
 (apps/docs/records.md). `security-headers` replaces that header with `DENY`,
 under which the browser refuses the frame. `SAMEORIGIN` lets `omada.${DOMAIN}`
@@ -7450,6 +8712,178 @@ stops the updates that carry the television's security fixes. Dropping
 `important` lets a household exception through to it. Naming it by a persistent
 client's name rather than its address leaves the rules matching nothing after a
 rename in AdGuard's UI.
+
+### The Quest is refused Meta's shared CDN (2026-12-23)
+
+While `QUEST_HOST` names the Meta Quest's reserved address, a block of Custom
+filtering rules, between `! BEGIN selfhost-gateway quest` and
+`! END selfhost-gateway quest`, refuses that address `fbcdn.net` and every name
+under it, with `||fbcdn.net^$client=<address>,important`. It keeps
+`oculus.xx.fbcdn.net` and `oculus.fallback.xx.fbcdn.net` for the headset by
+important exceptions, `@@||<name>^$client=<address>,important`. The names are
+`config/static/adguard/quest.txt`'s, where a kept name begins `@@`.
+`adguard-filters.sh` writes the block at the filters step of setup and of every
+reload and proves each name with `check_host`. `make smoke` holds AdGuard to it
+daily.
+
+**Why.** The block is there to stop the headset's system updates, and no name
+serves them alone. The Quest asks `graph.oculus.com` whether one is due, the
+host that also signs it in and runs its store, so the question cannot be
+refused. The one download address found for an update, from 2021, is on
+Facebook's shared CDN: `scontent.fams1-1.fna.fbcdn.net`, in the output of
+Migushthe2nd's QuestFirmwareGrabber. That CDN also serves Facebook's pictures,
+video and pages, so refusing it to the household would break Facebook for
+everyone, and only the headset's own address is refused it. The store's
+downloads and pictures come from `securecdn.oculus.com` and
+`scontent.oculuscdn.com`, which are CNAMEs for `oculus.xx.fbcdn.net`. AdGuard
+checks a CNAME's target against the rules, and an important exception outranks
+an important block (`adguard-filters.sh` cites both in AdGuard's source), so
+the kept names leave sign-in, the store and game downloads working. A kept name
+must sit under a refused one, since an important exception anywhere else would
+only lift the household's lists for the headset, and `adguard-filters.sh`
+refuses one that does not. Empty, as `.env.example` ships it, `QUEST_HOST`
+writes nothing, and emptying it removes the block. The latest run is in
+docs/records.md, under The Quest's rules.
+
+**What it costs.** Facebook's pictures, video and pages fail on the headset, in
+its browser and its apps, and so does anything else Meta serves it from
+`fbcdn.net` outside Oculus's part. Meta may come to require the latest system
+software for the store or for multiplayer, and Steam Link requires v74 or newer
+(docs/11-vr-streaming.md §5). Emptying `QUEST_HOST` and reloading then lets the
+update through. Horizon OS 2.13, rolling out from January to March 2027, is the
+Quest 2's last release, with security fixes to the end of 2027 (Meta, as
+UploadVR reported on 2026-11-02). A headset held back misses them.
+
+**What is unproven.** The download address is from 2021. Meta may now serve
+updates through Oculus's part of the CDN, which the block keeps, and the block
+would then stop nothing. After the headset next looks for an update, AdGuard's
+Query Log, searched for its address, shows whether a name under `fbcdn.net` was
+refused it then (docs/failure-modes.md).
+
+**Not done.** Turning off the headset's updater over ADB no longer serves:
+Oculess's README says that from v42 the home menu does not load while the
+updater is disabled. ibrah3m's Pi-hole list of the Quest's firmware hosts
+refuses `graph.oculus.com`, `facebook.com` and `www.meta.com` to every device
+that takes it.
+
+**What a naive change would break.** Refusing `oculus.com` or `oculuscdn.com`
+stops sign-in, the store and game downloads. Dropping `important` lets a
+household exception such as `@@||fbcdn.net^` through to the headset. A rule for
+`fbcdn.net` without `$client` breaks Facebook for the whole household. Naming
+the headset by a persistent client's name rather than its address leaves the
+rules matching nothing after a rename in AdGuard's UI.
+
+### Steam Link streams within the LAN (2026-12-24)
+
+The Meta Quest 2 streams SteamVR from PC 1, PC 2 and the Steam Machine with
+Steam Link, over the household's Wi-Fi on VLAN 1. The computers are wired. The
+headset joins the household SSID on 5 GHz. The access point holds that radio on
+one fixed channel that needs no DFS, 80 MHz wide, with client isolation off.
+docs/11-vr-streaming.md holds the settings. Nothing on the Pi carries the
+stream. AdGuard proves `steampowered.com` resolves for the household, as it
+does a name each of Facebook's, Reddit's and X's (The household's blocked topics
+follow `.env`).
+
+**Why.** Valve supports Steam Link between a headset and a computer on one
+network alone, with client isolation off and no guest network (its FAQs "Steam
+Link For Meta, HTC and PICO Headsets" and "Remote Play Streaming Suggested
+Network Settings"). No reflector crosses a routed boundary here (No mDNS or
+SSDP reflector at any routed boundary), and the router refuses the IoT network
+the LAN, so the headset stays on the LAN. Valve asks for a wired computer,
+since one on Wi-Fi spends the channel's airtime twice. It asks for 5 GHz, at
+80 or 160 MHz, on an uncongested channel. It supports neither mesh networks
+nor several access points with one SSID or channel.
+
+The channel needs no DFS because a radio using DFS must leave its channel when
+it detects radar, which drops the stream mid-game, and must listen for radar
+before it starts on another channel that needs DFS. Australia's LIPD Class
+Licence 2025 requires DFS on every channel
+from 52 to 144 that it allows (Schedule 1, items 11 and 12, clauses 46 and 47).
+It requires none on 36 to 48, 5150 to 5250 MHz (items 8 and 10), or on 149 to
+165, 5725 to 5850 MHz (item 9). Every 160 MHz channel it allows takes in a DFS
+one, so 80 MHz is the widest steady width.
+
+Steam is one of the services the household keeps because the Steam Machine and
+every stream run on it. A list that came to refuse one of its names would
+break both with no sign but the failure. On 2026-12-24 no list and no topic
+refused the household any of 38 of Steam's, Valve's and Meta's names
+(docs/records.md, Steam's and Meta's names under the lists).
+
+**What it costs.** A fixed channel stays put when a neighbour moves onto it,
+so the operator re-checks it (docs/11-vr-streaming.md §8). Band Steering moves
+the household's dual-band devices onto 5 GHz, whose range is shorter. With
+isolation off, wireless devices on the household SSID reach one another, as
+wired ones on the LAN already do. On the EAP723 the work SSID shares the 5 GHz
+channel, so a call and a stream share its airtime.
+
+**What is unproven.** No stream has run here (docs/gaps.md, 60). Whether the
+EAP723 offers 149 to 161 in Australia is unknown until its channel list in the
+controller shows it. The Steam Machine streams under Valve's experimental Linux
+support.
+
+**Not done.**
+
+- A reflector, or a rule that lets the IoT network reach the computers. The
+  headset stays on the LAN instead.
+- 160 MHz, and DFS channels at any width.
+- 6 GHz, which neither the Quest 2 nor the EAP723 has.
+- A second access point or a mesh node for the play space, which Valve does
+  not support.
+- Bandwidth Control or QoS on the router, which act on what it routes. The
+  stream is switched.
+
+**What a naive change would break.**
+
+- Isolation on the household SSID, or the headset on a guest or IoT network:
+  Steam Link lists no computer. `make validate` notes a `QUEST_HOST` on the IoT
+  network.
+- An automatic channel, or WLAN Optimization left on: the radio can move to a
+  DFS channel or a narrower width, and a radar's detection then drops the
+  stream mid-game.
+- A mesh node or a second access point under the household SSID: unsupported,
+  and the headset may roam mid-stream.
+- Port Isolation on a computer's switch port, or the gaming switch's, once the
+  EAP723's port is isolated: the headset no longer reaches that computer.
+- `steam` or `gaming` in `ADGUARD_BLOCK`: Steam goes dark for the household,
+  the Steam Machine included, and AdGuard then proves it refused.
+
+### The media VM resolves the names its own scripts call (2026-12-23)
+
+While `VM_MEDIA_HOST` names the media VM, a block of Custom filtering rules,
+between `! BEGIN selfhost-gateway media` and `! END selfhost-gateway media`,
+answers that address each name of `config/static/adguard/media.txt`, and every
+name under it, whatever the household's lists say, with
+`@@||<name>^$client=<address>,important`. The file names `api.mullvad.net`.
+`adguard-filters.sh` writes the block at the filters step of setup and of every
+reload and proves each name with `check_host`. `make smoke` holds AdGuard to it
+daily.
+
+**Why.** HaGeZi's DoH/VPN/TOR/Proxy Bypass list, in the default set, refuses
+`mullvad.net` and every name under it, so that a household device cannot slip
+past AdGuard through a VPN's app. The media VM's `scripts/mullvad.sh` asks
+`api.mullvad.net` to register the VM's WireGuard key and to check
+`SERVER_COUNTRIES`, `SERVER_CITIES` and `WIREGUARD_ENDPOINT_PORT`, so the list
+stopped a fresh install's vpn step: AdGuard answered the name with `0.0.0.0`,
+and the script said only that Mullvad's API did not answer. Asked of AdGuard's
+own `check_host` against the twenty default lists, 114 of 116 names the
+estate's hosts ask were answered. The two refused were Mullvad's, both by that
+list's `||mullvad.net^`, and a script here asks only `api.mullvad.net`
+(docs/records.md, The media VM's rules). An exception for that address alone
+keeps the list whole for the household. It is important, so it outranks every
+list and any rule the household adds, and it names the VM by the address the
+gateway already holds for its routes, monitors and firewall. gluetun's own
+lookups leave through its tunnel and never reach AdGuard. Empty, `VM_MEDIA_HOST`
+writes nothing, and emptying it removes the block. While the list still
+refuses the VM, `mullvad.sh` names AdGuard's answer, `VM_MEDIA_HOST` and
+`make reload` as the way out.
+
+**What it costs.** The media VM resolves Mullvad's API and the names under it,
+which nothing there asks but the script.
+
+**What a naive change would break.** An exception without `$client` lets every
+household device reach Mullvad's API, and Mullvad's app with it. Dropping
+`important` lets a household rule that refuses the name win again. Taking the
+list out of the default set loses its guard for the whole house.
 
 ### The work network resolves through AdGuard, unlogged, and may not reach SVLive (2026-12-09)
 

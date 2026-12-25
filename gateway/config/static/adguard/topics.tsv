@@ -4,9 +4,11 @@
 # blocklist for the names that catalogue misses (docs/decisions.md, The
 # household's blocked topics follow .env).
 #
-# Format: topic <TAB> services <TAB> list name <TAB> url. services is a
+# Format: topic <TAB> services <TAB> name <TAB> source. services is a
 # comma-separated list of AdGuard's service IDs, where group:ID stands for
-# every service in one of its groups, as AdGuard itself lists them at each run.
+# every service in one of its groups, as AdGuard itself lists them at each run,
+# or a hyphen alone for none. source is the list's https URL, or a names file
+# beside this one, for a topic no maintained list covers.
 # A word of ADGUARD_BLOCK that is no topic here is one of the catalogue's
 # services, or else one of its groups, so ADGUARD_BLOCK=tiktok,roblox blocks
 # Roblox as well, by the catalogue alone.
@@ -15,7 +17,12 @@
 # enabled, while ADGUARD_BLOCK names the topic, and disabled, never deleted,
 # once it does not. The household's blocked services are exactly what
 # ADGUARD_BLOCK gives, so make reload undoes a service ticked or unticked on
-# that page. The page's schedule is the operator's, and is kept.
+# that page. The page's schedule is the operator's, and is kept. A names
+# file's names are refused the household by rules in AdGuard's Custom
+# filtering rules, one block between BEGIN and END marks for every such topic
+# ADGUARD_BLOCK names, written whole at each run and removed once it names
+# none. The standby sync carries the block, and the work network's exception
+# lifts it.
 #
 # Measured on 2026-12-09 against the union of filters.tsv's lists, 1,413,463
 # names. HaGeZi's TikTok Extended Tracker is 1,015 rules: 465 names that union
@@ -37,3 +44,5 @@ tiktok	tiktok	HaGeZi's TikTok Extended Tracker	https://raw.githubusercontent.com
 dating	group:dating	ShadowWhisperer's Dating List	https://adguardteam.github.io/HostlistsRegistry/assets/filter_57.txt
 gambling	group:gambling	HaGeZi's Gambling medium DNS Blocklist	https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/gambling.medium.txt
 adult	onlyfans	HaGeZi's NSFW DNS Blocklist	https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/nsfw.txt
+delivery	-	Food delivery services	delivery.txt
+ps5_updates	-	PlayStation 5 system updates	ps5_updates.txt

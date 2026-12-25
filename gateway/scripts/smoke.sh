@@ -281,8 +281,8 @@ fi
 # docs/02-networking.md's coverage matrix depend on that rewrite, and without it
 # a fresh install resolves every internal name publicly and looks healthy.
 #
-# Until its setup wizard is done AdGuard runs no DNS server at all (v1.0.2
-# internal/home/home.go L903-L912), so every lookup here would fail for that one
+# Until its setup wizard is done AdGuard runs no DNS server at all (v1.0.3
+# internal/home/home.go L912-L921), so every lookup here would fail for that one
 # reason, each with a different wrong diagnosis. Its install API answers 200 in
 # exactly that state, so it is asked first. dig prints its own errors on stdout,
 # so only address lines count as answers (ask, above).
@@ -300,15 +300,21 @@ if [[ ${agh_wizard} -eq 1 ]]; then
   printf '      answers on %s:53 until make adguard completes it from this host with .env'"'"'s account\n' "${PI_LAN_IP}"
   printf '      (docs/01-install.md, Post-install). The DNS checks below wait for it.\n'
 elif need dig; then
-  ask example.com "${PI_LAN_IP}"; rc=$?; public="${dns_addr}"
+  # The rewrite is the answer AdGuard gives on its own, so it alone says
+  # whether anything answers on 53. A public name waits on Unbound's
+  # recursion, which a WAN outage stops, and AdGuard's wait for its upstream
+  # outlasts dig's, so a public name unanswered is Unbound's, not AdGuard's.
+  ask "media.${DOMAIN}" "${PI_LAN_IP}"; rc=$?; rewrite="${dns_addr}"
   if [[ ${rc} -eq 9 ]]; then
     bad "nothing answers on ${PI_LAN_IP}:53. gw-adguardhome is down, or is not publishing 53 there"
   else
-    if [[ -n "${public}" ]]; then
-      pass "AdGuard answers a public name on ${PI_LAN_IP}:53"
+    if [[ "${rewrite}" == "${PI_LAN_IP}" ]]; then
+      pass "split horizon: *.${DOMAIN} resolves to ${PI_LAN_IP}"
+    elif [[ -z "${rewrite}" ]]; then
+      bad "media.${DOMAIN} does not resolve: the *.${DOMAIN} rewrite is missing from AdGuard"
     else
-      bad "AdGuard answers on ${PI_LAN_IP}:53 but has no address for example.com. Unbound cannot"
-      printf '      recurse (the WAN is down, or the clock is too stale for DNSSEC)\n'
+      bad "media.${DOMAIN} resolves to ${rewrite}, not ${PI_LAN_IP}: internal names are going"
+      printf '      out to the public record. Add the rewrite in AdGuard (docs/01-install.md)\n'
     fi
 
     # A public answer can come out of AdGuard's cache for minutes after Unbound
@@ -323,14 +329,20 @@ elif need dig; then
       printf '      is down, or AdGuard'"'"'s upstream is not 172.28.1.53:53 (docs/01-install.md, Post-install)\n'
     fi
 
-    ask "media.${DOMAIN}" "${PI_LAN_IP}"; rewrite="${dns_addr}"
-    if [[ "${rewrite}" == "${PI_LAN_IP}" ]]; then
-      pass "split horizon: *.${DOMAIN} resolves to ${PI_LAN_IP}"
-    elif [[ -z "${rewrite}" ]]; then
-      bad "media.${DOMAIN} does not resolve: the *.${DOMAIN} rewrite is missing from AdGuard"
+    ask example.com "${PI_LAN_IP}"; public="${dns_addr}"
+    if [[ -n "${public}" ]]; then
+      pass "AdGuard answers a public name on ${PI_LAN_IP}:53"
     else
-      bad "media.${DOMAIN} resolves to ${rewrite}, not ${PI_LAN_IP}: internal names are going"
-      printf '      out to the public record. Add the rewrite in AdGuard (docs/01-install.md)\n'
+      bad "AdGuard answers on ${PI_LAN_IP}:53 but has no address for example.com (${dns_status}). Unbound"
+      printf '      cannot recurse (the WAN is down, or the clock is too stale for DNSSEC)\n'
+    fi
+
+    # That public name can come out of Unbound's cache for an hour after
+    # recursion stops. A name no cache holds cannot (scripts/recursion.sh).
+    if said="$("${ROOT}/scripts/recursion.sh" 2>&1)"; then
+      pass "${said}"
+    else
+      bad "${said}"
     fi
   fi
 else
@@ -365,6 +377,15 @@ else
     pass "this Pi's own traffic leaves from ${PI_LAN_IP}"
   else
     bad "this Pi's traffic to the internet leaves from ${src:-nowhere (no route)}, not ${PI_LAN_IP}"
+  fi
+  if [[ "${LAN_IF}" == wl* ]]; then
+    skip "Wi-Fi: LAN_IF is ${LAN_IF}, so the radio stays on"
+  elif ! ip -o link show wlan0 >/dev/null 2>&1; then
+    pass "wlan0 is absent (the radio is disabled)"
+  elif grep -qE '<([^>]*,)?UP(,[^>]*)?>' < <(ip -o link show wlan0 2>/dev/null); then
+    bad "wlan0 is up: host-prep.sh disables the radio (dtoverlay=disable-wifi). Reboot if it has run"
+  else
+    pass "wlan0 exists but is down"
   fi
 fi
 
@@ -508,7 +529,7 @@ else
     fi
     ka_state="$(grep -oE 'Entering (MASTER|BACKUP|FAULT) STATE' <<<"${ka_log}" | tail -n1 | awk '{print $2}')"
     if [[ -z "${ka_state}" && -z "${covered}" ]] && need ip; then
-      if ip -4 -o addr show dev "${LAN_IF}" 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | grep -Fqx "${DNS_VIP}"; then
+      if grep -Fqx "${DNS_VIP}" < <(ip -4 -o addr show dev "${LAN_IF}" 2>/dev/null | awk '{print $4}' | cut -d/ -f1); then
         note "keepalived's state, inferred from DNS_VIP on ${LAN_IF} since its transition has rotated out of the journal: MASTER"
       else
         note "keepalived's state, inferred from DNS_VIP's absence from ${LAN_IF} since its transition has rotated out of the journal: BACKUP, or a FAULT that looks the same"
@@ -564,7 +585,7 @@ else
     if [[ ${holds} -eq 1 ]]; then
       if ! need arping; then
         skip "a second holder of DNS_VIP: arping is not installed (apt install iputils-arping)"
-      elif ! arping -V 2>&1 | grep -qi iputils; then
+      elif ! grep -qi iputils < <(arping -V 2>&1); then
         skip "a second holder of DNS_VIP: this arping is not iputils', and its -D means something else"
       else
         dad="$(arping -D -c 2 -I "${LAN_IF}" "${DNS_VIP}" 2>&1)"
@@ -665,7 +686,7 @@ else
     agh_user="${ADGUARD_USER//\\/\\\\}"; agh_user="${agh_user//\"/\\\"}"
     agh_pass="${ADGUARD_PASSWORD//\\/\\\\}"; agh_pass="${agh_pass//\"/\\\"}"
     agh_failed=""
-    for ep in dns_info filtering/status rewrite/settings querylog/config stats/config; do
+    for ep in dns_info filtering/status rewrite/settings querylog/config stats/config stats; do
       agh_code="$(printf 'user = "%s:%s"\n' "${agh_user}" "${agh_pass}" |
                   curl -sS -K - -o "${agh_dir}/${ep//\//_}.json" -w '%{http_code}' --max-time 10 \
                     "http://${agh_ip}:3000/control/${ep}" 2>/dev/null)"
@@ -678,7 +699,9 @@ else
       bad "could not read AdGuard's settings: ${agh_failed}. 401 means ADGUARD_USER/ADGUARD_PASSWORD"
       printf '      no longer match its account, 000 that nothing answered on %s:3000\n' "${agh_ip}"
     else
-      verdict="$(FAILOVER="${FAILOVER}" python3 - "${agh_dir}" "${DOMAIN}" 2>&1 <<'AGHPY'
+      verdict="$(FAILOVER="${FAILOVER}" ROUTER_IP="${ROUTER_IP:-}" \
+                 ESTATE_HOSTS="${PI_LAN_IP:-} ${STANDBY_LAN_IP:-} ${PROXMOX_HOST:-} ${VM_MEDIA_HOST:-} ${VM_APPS_HOST:-} ${VM_PERSONAL_HOST:-} ${VM_RENOVATE_HOST:-}" \
+                 python3 - "${agh_dir}" "${DOMAIN}" 2>&1 <<'AGHPY'
 import json, os, sys
 
 where, domain = sys.argv[1], sys.argv[2].lower()
@@ -689,8 +712,9 @@ def load(name):
         return json.load(fh)
 
 try:
-    dns, filtering, rewrites, querylog, stats = (
-        load(n) for n in ("dns_info", "filtering_status", "rewrite_settings", "querylog_config", "stats_config"))
+    dns, filtering, rewrites, querylog, stats, counts = (
+        load(n) for n in ("dns_info", "filtering_status", "rewrite_settings", "querylog_config", "stats_config",
+                          "stats"))
 except (OSError, ValueError) as exc:
     sys.exit("could not parse AdGuard's answers: %s" % exc)
 
@@ -731,6 +755,34 @@ for label, does, doesnt, cfg in (("the query log", "ignores", "does not ignore",
           "%s %s both probe names" % (label, does),
           "%s %s %s: keepalived's probe lands there every two seconds"
           % (label, doesnt, " or ".join(missing) or "the probe names (ignored_enabled is false)"))
+# A relay: devices handed the router, or an access point, as their resolver
+# ask it, and it asks AdGuard, which then meets one client for them all. The
+# rules for TV_HOST, QUEST_HOST, IOT_VACUUM_HOST and VM_MEDIA_HOST match
+# nobody, and every device behind it shares one budget of 20 queries a second
+# (docs/05-router.md section 2). The router's own lookups are a sliver of a
+# day's, so a fifth is the household's. Another client above half, not one of
+# the estate's own hosts, is named as a likely relay.
+total = counts.get("num_dns_queries") or 0
+clients = {}
+for row in counts.get("top_clients") or []:
+    if isinstance(row, dict):
+        for ip, n in row.items():
+            clients[str(ip)] = clients.get(str(ip), 0) + (n if isinstance(n, int) else 0)
+router = os.environ.get("ROUTER_IP", "")
+if isinstance(total, int) and total >= 1000:
+    share = clients.get(router, 0) / total if router else 0
+    check(share < 0.2,
+          "the router asked %d%% of AdGuard's counted queries, so devices ask AdGuard themselves" % (share * 100),
+          "the router at %s asked %d%% of AdGuard's counted queries: devices are handed it as their DNS "
+          "server, so AdGuard meets one client for them all, the per-device rules miss them and they share "
+          "its rate limit. Hand out PI_LAN_IP alone (docs/05-router.md section 2)" % (router, share * 100))
+    estate = set(os.environ.get("ESTATE_HOSTS", "").split()) | {router}
+    for ip, n in sorted(clients.items(), key=lambda kv: -kv[1]):
+        if ip not in estate and n / total >= 0.5:
+            print("NOTE %s asked %d%% of AdGuard's counted queries: if it is an access point or a second "
+                  "router relaying DNS, every device behind it is one client to AdGuard (docs/05-router.md "
+                  "section 2)" % (ip, n * 100 / total))
+            break
 print("DONE")
 AGHPY
 )"
@@ -742,18 +794,21 @@ AGHPY
           case "${line}" in
             OK*)   pass "AdGuard: ${line#OK   }" ;;
             FAIL*) bad "AdGuard: ${line#FAIL }" ;;
+            NOTE*) note "AdGuard: ${line#NOTE }" ;;
           esac
         done <<<"${verdict}"
       fi
       # What make reload applies from .env: the topics ADGUARD_BLOCK names,
-      # their lists and the blocked services, with Facebook, Reddit and X
-      # resolving unless it names them (docs/decisions.md, The household's
-      # blocked topics follow .env), and the rules for the robot vacuum, the
-      # television and the work network, with the work network's client, from
-      # IOT_VACUUM_HOST, TV_HOST, WORK_SUBNET and their names files: held as
+      # their lists, rules and the blocked services, with Facebook, Reddit, X
+      # and Steam resolving unless it names them (docs/decisions.md, The
+      # household's blocked topics follow .env), and the rules for the robot
+      # vacuum, the television, the Quest, the work network and the media VM,
+      # with the work network's client, from IOT_VACUUM_HOST, TV_HOST,
+      # QUEST_HOST, WORK_SUBNET, VM_MEDIA_HOST and their names files: held as
       # those give them, and applied (docs/09-iot.md §6 and §8.3,
-      # docs/10-work-devices.md §7). The topics are always checked, so a check
-      # that says nothing failed.
+      # docs/decisions.md, The Quest is refused Meta's shared CDN, The media VM
+      # resolves the names its own scripts call, docs/10-work-devices.md §7).
+      # The topics are always checked, so a check that says nothing failed.
       said=0
       while IFS= read -r line; do
         case "${line}" in
@@ -763,11 +818,12 @@ AGHPY
         esac
       done < <(ADGUARD_URL="http://${agh_ip}:3000" ./scripts/adguard-filters.sh --check 2>/dev/null)
       if [[ ${said} -eq 0 ]]; then
-        bad "AdGuard: the topics, the blocked services and the rules for the appliances and the work network were not checked: ./scripts/adguard-filters.sh --check says why"
+        bad "AdGuard: the topics, the blocked services and the rules for the appliances, the work network and the media VM were not checked: ./scripts/adguard-filters.sh --check says why"
       fi
       # Its look, under the names of the release it runs, which make adguard
-      # writes again after an update (scripts/adguard-setup.sh). The settings
-      # it also holds are judged above.
+      # writes again after an update, and the two ids it finds the menu by
+      # (scripts/adguard-setup.sh). The settings it also holds are judged
+      # above.
       said=0
       while IFS= read -r line; do
         case "${line}" in
@@ -817,7 +873,7 @@ if need curl; then
       # The post-quantum key exchange, offered alone, as a client with only
       # it would: agreed, or the handshake fails. OpenSSL has ML-KEM from
       # 3.5, Debian 13's (config/templates/traefik/dynamic/tls.yaml.tmpl).
-      if ! openssl list -kem-algorithms 2>/dev/null | grep -qi 'ML-KEM-768'; then
+      if ! grep -qi 'ML-KEM-768' < <(openssl list -kem-algorithms 2>/dev/null); then
         skip "the post-quantum key exchange: this openssl, $(openssl version 2>/dev/null | cut -d' ' -f2), has no ML-KEM, which 3.5 added"
       elif echo | openssl s_client -connect "${PI_LAN_IP}:443" -servername "traefik.${DOMAIN}" \
                  -tls1_3 -groups X25519MLKEM768 >/dev/null 2>&1; then
@@ -894,12 +950,33 @@ elif need curl; then
   fi
 fi
 
+# Audiobookshelf's /init, which makes a root account for whoever asks while it
+# has none, is Traefik's to answer, 418 from audiobookshelf-refused, whatever
+# its case and whether or not Audiobookshelf runs: the media VM makes that
+# account on a one-off that publishes no port, before it serves anyone.
+if [[ -z "${VM_MEDIA_HOST:-}" ]]; then
+  skip "Audiobookshelf's refused /init: VM_MEDIA_HOST is empty, so no media route is rendered"
+elif need curl; then
+  ab_wrong=()
+  for ab_path in /init /INIT/; do
+    code="$(http 8 -k --resolve "audiobooks.${DOMAIN}:443:${PI_LAN_IP}" -X POST -H 'Content-Type: application/json' \
+      -d '{}' "https://audiobooks.${DOMAIN}${ab_path}")"
+    [[ "${code}" == 418 ]] || ab_wrong+=("POST ${ab_path} -> ${code}")
+  done
+  if (( ${#ab_wrong[@]} == 0 )); then
+    pass "Traefik refuses Audiobookshelf's /init at audiobooks.${DOMAIN} in any case (418, asked from ${PI_LAN_IP})"
+  else
+    bad "audiobooks.${DOMAIN} answered ${ab_wrong[*]}, not Traefik's 418: audiobookshelf-refused is not loaded, or not ahead of Audiobookshelf's routes"
+  fi
+fi
+
 # Ghostfolio's token sign-in, POST /api/v1/auth/anonymous, signs in as any
 # account whose security token is given, around the account's own Authentik
-# sign-in, and the anonymous sign-up and the routes that issue a new token
-# make one. Traefik answers each itself, 418 from ghostfolio-refused on
-# chain-internal, in any case and with or without a trailing slash, as
-# Express matches it (config/templates/traefik/dynamic/personal.yaml.tmpl).
+# sign-in, and the anonymous sign-up and the routes that issue a new token,
+# an account's own and an administrator's for any account, make one.
+# Traefik answers each itself, 418 from ghostfolio-refused on chain-internal,
+# in any case and with or without a trailing slash, as Express matches it
+# (config/templates/traefik/dynamic/personal.yaml.tmpl).
 # The probes carry no session, so were the refusal gone, forward auth would
 # stop them before Ghostfolio.
 if [[ -z "${VM_PERSONAL_HOST:-}" ]]; then
@@ -908,7 +985,7 @@ elif need curl; then
   refused_probes "wealth.${DOMAIN}" ghostfolio-refused Ghostfolio "Ghostfolio's token sign-in and sign-up" \
     "a signed-in household member can make a token, or sign in as any account whose token they hold" \
     "POST /api/v1/auth/anonymous" "POST /API/V1/Auth/Anonymous/" "GET /api/v1/auth/anonymous" \
-    "POST /api/v1/user" "POST /api/v1/user/access-token" "POST /API/V1/User/c0ffee/Access-Token/"
+    "POST /api/v1/user" "POST /api/v1/user/access-token" "POST /API/V1/Users/c0ffee/Access-Token/"
 fi
 
 # Inbox Zero's webhooks and scheduled calls are the personal VM's relay's,
@@ -990,7 +1067,7 @@ for body in d.values():
     count="$(printf '%s' "${certs}" | grep -c . || true)"
     if [[ "${count}" -eq 0 ]]; then
       note "acme.json holds no certificate yet: ACME has not completed a first issuance"
-    elif ! printf '%s' "${certs}" | grep -q "\*\.${DOMAIN}"; then
+    elif ! grep -q "\*\.${DOMAIN}" < <(printf '%s' "${certs}"); then
       bad "no wildcard in acme.json: every router ordered its own hostname:"
       printf '%s\n' "${certs}" | sed 's/^/        /'
     elif [[ "${count}" -eq 1 ]]; then
@@ -1090,7 +1167,14 @@ if need curl; then
     # whatever the internet does.
     outward="proxies outward and denies"
     if [[ "${ext}" == "000" ]]; then
-      bad "Squid took a connection on ${PI_LAN_IP}:3128 but gave no answer in 10 s for deb.debian.org: its DNS or the internet is down"
+      # An address needs no lookup, so an answer for one puts the silence on
+      # Squid's resolver, AdGuard on gw_edge, and none on the internet.
+      lit="$(http 8 -x "http://${PI_LAN_IP}:3128" http://1.1.1.1/)"
+      if [[ "${lit}" =~ ^[23] ]]; then
+        bad "Squid gave no answer in 10 s for deb.debian.org but fetched http://1.1.1.1/ by address: AdGuard on gw_edge is not answering its lookups"
+      else
+        bad "Squid took a connection on ${PI_LAN_IP}:3128 but gave no answer in 10 s for deb.debian.org, and none that succeeded for http://1.1.1.1/ by address (${lit}): its container cannot reach the internet"
+      fi
       outward="denies"
     elif [[ ! "${ext}" =~ ^[23] ]]; then
       bad "Squid returned ${ext} for an external request: it answers, but cannot fetch outward"
@@ -1310,18 +1394,25 @@ else
   else
     pass "gw-dozzle-socket-proxy runs config/static/socket-proxy/dozzle.cfg as it stands"
   fi
-  dz_sock="$(pm volume inspect -f '{{.Mountpoint}}' gw_dozzle_socket 2>/dev/null)/docker.sock"
-  if [[ ! -S "${dz_sock}" ]]; then
-    bad "Dozzle's socket proxy was not probed: no socket at ${dz_sock}"
-  else
-    # Each request through the socket, its status printed. 000 when none came.
-    dz_policy="$(python3 -I - "${dz_sock}" gw-dozzle <<'DZPOLICY'
-import http.client, socket, sys
-path, cid = sys.argv[1:3]
+  dz_dir="$(pm volume inspect -f '{{.Mountpoint}}' gw_dozzle_socket 2>/dev/null)"
+  # Each request through the socket, its status printed. 000 when none came.
+  # The proxy writes the volume, so the socket is reached as
+  # ../tools/nofollow.py reaches a container's, never through a link: one to
+  # Podman's own socket would take the requests to refuse to the real API.
+  dz_policy="$(python3 -I -B - "${ROOT}/../tools" "${dz_dir}" gw-dozzle <<'DZPOLICY'
+import http.client, sys
+tools, folder, cid = sys.argv[1:4]
+sys.path.insert(0, tools)
+import nofollow
+try:
+    nofollow.unix(folder, "docker.sock").close()
+except OSError as exc:
+    print("unprobed", exc.strerror)
+    sys.exit()
 class Unix(http.client.HTTPConnection):
     def __init__(self): super().__init__("docker", timeout=10)
     def connect(self):
-        self.sock = socket.socket(socket.AF_UNIX); self.sock.settimeout(10); self.sock.connect(path)
+        self.sock = nofollow.unix(folder, "docker.sock", timeout=10)
 def ask(method, target):
     c = Unix()
     try:
@@ -1353,15 +1444,16 @@ for want, lines in (("allowed", allowed), ("refused", refused)):
         print(want, ask(method, target)[0], line.replace("%s", v))
 DZPOLICY
 )"
-    dz_wrong="$(awk '($1 == "allowed" && $2 != 200) || ($1 == "refused" && $2 != 403)' <<<"${dz_policy}")"
-    if [[ -z "${dz_policy}" ]]; then
-      bad "Dozzle's socket proxy was not probed: python3 printed nothing"
-    elif [[ -n "${dz_wrong}" ]]; then
-      bad "Dozzle's socket proxy answers otherwise than its policy:"
-      printf '%s\n' "${dz_wrong}" | sed 's/^/      /'
-    else
-      pass "Dozzle's socket proxy serves the list, a container's json, logs and stats, events, ping, version and info, and refuses stop, restart, exec, attach, delete, archive, export, pull, prune, images, disk usage, networks and volumes"
-    fi
+  dz_wrong="$(awk '($1 == "allowed" && $2 != 200) || ($1 == "refused" && $2 != 403)' <<<"${dz_policy}")"
+  if [[ -z "${dz_policy}" ]]; then
+    bad "Dozzle's socket proxy was not probed: python3 printed nothing"
+  elif [[ "${dz_policy}" == unprobed* ]]; then
+    bad "Dozzle's socket proxy was not probed: ${dz_dir}/docker.sock: ${dz_policy#unprobed }"
+  elif [[ -n "${dz_wrong}" ]]; then
+    bad "Dozzle's socket proxy answers otherwise than its policy:"
+    printf '%s\n' "${dz_wrong}" | sed 's/^/      /'
+  else
+    pass "Dozzle's socket proxy serves the list, a container's json, logs and stats, events, ping, version and info, and refuses stop, restart, exec, attach, delete, archive, export, pull, prune, images, disk usage, networks and volumes"
   fi
 fi
 
@@ -1514,9 +1606,9 @@ else
   # what it serves and for each thing it must refuse, inspect, whose Config.Env
   # is every container's environment, above all. Homepage itself for each
   # container tile's state. Uptime Kuma's tally through its widget, and the
-  # Security and Updates groups' summaries through their widgets, by their
-  # age. A proxy started without its mounted policy runs upstream's template,
-  # which refuses every container path, so the list fails too.
+  # Security, Hardware and Updates groups' summaries through their widgets, by
+  # their age. A proxy started without its mounted policy runs upstream's
+  # template, which refuses every container path, so the list fails too.
   hp_sock="$(pm inspect -f '{{range .Mounts}}{{if eq .Name "gw_dashboard_socket"}}{{.Destination}}{{end}}{{end}}' gw-homepage 2>/dev/null)"
   # shellcheck disable=SC2016
   hp_inside="$(timeout 90 podman exec gw-homepage node -e '
@@ -1614,17 +1706,17 @@ else
     done < <(grep '^KUMA ' <<<"${hp_inside}")
     grep -q '^STATES ' <<<"${hp_inside}" || bad "the admin dashboard shows no container: config/templates/homepage has no tile with a container"
     grep -q '^KUMA ' <<<"${hp_inside}" || bad "no tile on the admin dashboard reads Uptime Kuma's status page"
-    # gateway-crowdsec-summary.timer replaces the summary of CrowdSec every two
-    # minutes, so ten minutes is five runs missed, and
-    # gateway-updates-summary.timer the summary of the pins every six hours, so
-    # thirteen hours is two. A tile that cannot read its summary at all sits on
-    # a Homepage started before host-prep.sh seeded the file.
-    for summary_group in Security Updates; do
-      if [[ "${summary_group}" == Security ]]; then
-        summary_of="the summary of CrowdSec" summary_by=crowdsec-summary summary_max=600
-      else
-        summary_of="the summary of the pins" summary_by=updates-summary summary_max=46800
-      fi
+    # gateway-crowdsec-summary.timer and gateway-hardware-summary.timer replace
+    # their summaries every two minutes, so ten minutes is five runs missed.
+    # gateway-updates-summary.timer replaces the summary of the pins every six
+    # hours, so thirteen hours is two. A tile that cannot read its summary at
+    # all sits on a Homepage started before host-prep.sh seeded the file.
+    for summary_group in Security Hardware Updates; do
+      case "${summary_group}" in
+        Security) summary_of="the summary of CrowdSec" summary_by=crowdsec-summary summary_max=600 ;;
+        Hardware) summary_of="the summary of the Pi's temperature and throttling" summary_by=hardware-summary summary_max=600 ;;
+        *) summary_of="the summary of the pins" summary_by=updates-summary summary_max=46800 ;;
+      esac
       summary_tiles=0 summary_old=0 summary_err=""
       while read -r _ age group name; do
         [[ "${group}" == "${summary_group}" ]] || continue
@@ -1772,7 +1864,7 @@ print("NOHOST" if not host else "OK " + host if host in got else "BAD %s %s" % (
   esac
 
   # The README switches AppSec off with crowdsecAppsecEnabled "false", the
-  # plugin's default when unset (configuration.go:159 at v1.8.4). The plugin
+  # plugin's default when unset (configuration.go:159 at v1.8.5). The plugin
   # then asks nothing on 7422, and silence there is no fault. Traefik matches
   # the key in any case and reads the value with strconv.ParseBool, so the key
   # spelt any way with a value ParseBool takes for true means it asks.
@@ -1851,7 +1943,7 @@ fi
 # works. The plugin polls every 15 s and the host bouncer every 10 s. The LAPI
 # files pulls from a new address under name@address, so the newest counts.
 # The plugin starts its decision stream once per process, with the key it read
-# then (bouncer.go at v1.8.4). A route rebuild hands AppSec a new key, never the
+# then (bouncer.go at v1.8.5). A route rebuild hands AppSec a new key, never the
 # stream. So when the LAPI accepts the key in .env and Traefik still is not
 # pulling, it is pulling with an older one, and only recreating it helps.
 stale_stream_hint() {
@@ -2267,15 +2359,18 @@ fi
 # peer's address, and with WG_ADMIN_SUBNET set, who holds an administrator's.
 # So are the sources wg0 itself takes from each peer, as WireGuard reports
 # them, which must be those wg-easy gives it, since the firewall takes any
-# address in WG_SUBNET from wg0. A peer with no handshake in 90 days is named,
-# as its key may be on a device lost or sold.
+# address in WG_SUBNET from wg0. So are wg-easy's routing table, which must be
+# off, and every route through wg0, none of which may lead outside the tunnel:
+# one that does takes this Pi's own traffic, all of it for 0.0.0.0/0. A peer
+# with no handshake in 90 days is named, as its key may be on a device lost or
+# sold.
 # ---------------------------------------------------------------------------
 wgcheck="$("${ROOT}/scripts/wg-easy-config.sh" --check 2>&1)"
 case $? in
-  0) pass "wg-easy's database agrees with .env, its setup is closed, every enabled admin account with a password has TOTP on, and no peer can send as another, in the database or on wg0"
+  0) pass "wg-easy's database agrees with .env and its setup is closed. Every enabled admin account with a password has TOTP on. No peer can send as another in the database or on wg0, and no route through wg0 leads outside the tunnel"
      while IFS= read -r line; do note "${line#note  }"; done < <(grep '^note  ' <<<"${wgcheck}") ;;
   2) skip "wg-easy's database and its admins' TOTP: ${wgcheck}" ;;
-  *) bad "wg-easy's database disagrees with .env, has an admin without TOTP or a peer that can send as another, wg0 takes a source wg-easy does not give, or the database could not be read:"
+  *) bad "wg-easy fails its check. Its database disagrees with .env or could not be read, an admin has no TOTP, a peer can send as another, wg0 takes a source wg-easy does not give or a route through wg0 leads outside the tunnel. Each line says which:"
      printf '%s\n' "${wgcheck}" | sed 's/^/      /' ;;
 esac
 # TOTP slows a holder of admin's password without stopping one, and Dozzle and
@@ -2310,13 +2405,25 @@ case $? in
      printf '      instead. A binding named above as one no blueprint declares is removed in Authentik: an\n'
      printf '      apply never removes one.\n' ;;
 esac
+# akadmin is the superuser the bootstrap made, and its password is .env's
+# AUTHENTIK_BOOTSTRAP_PASSWORD until make authentik-password replaces it. That
+# copy is in every backup of .env and in the worker's environment, which Dozzle
+# and Vector can read, so smoke fails while either opens akadmin, as it does
+# for wg-easy's admin above. The check only compares: a wrong password counts
+# no failed attempt.
+akpass="$("${ROOT}/scripts/authentik-password.sh" --check 2>&1)"
+case $? in
+  0) pass "${akpass%.}" ;;
+  *) bad "a password others can read opens akadmin, or whether one does could not be told:"
+     printf '%s\n' "${akpass}" | sed 's/^/      /' ;;
+esac
 
 # ---------------------------------------------------------------------------
 # The outpost, asked as Traefik asks it. The comparison above reads what
 # Authentik holds. This asks whether it refuses. The authentik middleware sends
 # each request on a forward-auth route to authentik-server:9000 on gw_edge, and
 # the embedded outpost rebuilds it from X-Forwarded-Proto, -Host and -Uri
-# (2026.11.0 src/outpost/proxy/application/handlers/forward.rs L25-30). From the
+# (2026.11.1 src/outpost/proxy/application/handlers/forward.rs L25-30). From the
 # Pi a request through Traefik meets lan-only or admin-only first, as the chain
 # split above does, so the outpost is asked directly, for every forward-auth
 # host the blueprints declare: with no session, then with the session cookie it
@@ -2330,7 +2437,7 @@ esac
 # src/secure/signed.rs L37-45, axum-extra 0.12.6 src/extract/cookie/mod.rs
 # L220-225). Only the HMAC's first character is altered, an escape counting as
 # one, so an outpost that skipped the check would find the same id. A 2xx is the
-# request let through, and Traefik passes it on (v3.8.2
+# request let through, and Traefik passes it on (v3.8.3
 # pkg/middlewares/auth/forward.go L305). A 404 is a host the outpost has no
 # provider for, answered by the core instead (src/server/mod.rs L259-290). The
 # outpost keeps nothing for a session that never signed in, so this writes
@@ -2352,7 +2459,7 @@ except (ValueError, KeyError, TypeError, AttributeError):
 # answer for host $1, sending cookie $2 when given. The host goes in Host too:
 # Authentik takes X-Forwarded-Host only from TRUSTED_PROXY_CIDRS, Traefik's
 # address, and this host's bridge address is not among them, so the outpost
-# reads Host instead (packages/ak-axum/src/extract/host.rs at 2026.11.0).
+# reads Host instead (packages/ak-axum/src/extract/host.rs at 2026.11.1).
 outpost_ask() {
   local cookie=() head signed
   [[ -n "${2:-}" ]] && cookie=(-H "Cookie: $2")
@@ -2614,16 +2721,18 @@ else:
               "turn SNMP off (docs/05-router.md §11)")
     for key, port, name in (("ssh", 22, "SSH"), ("telnet", 23, "Telnet")):
         if probes[key] == "open":
-            print("FAIL the router accepts %s on %d from %s, and so from every container on the Pi: turn it "
-                  "off, or limit its management to ADMIN_SUBNET (docs/05-router.md §11)" % (name, port, pi))
+            print("FAIL the router accepts %s on %d from %s, so from anything in the Pi's own network "
+                  "namespace, wg-easy included: turn it off, or limit its management to ADMIN_SUBNET "
+                  "(docs/05-router.md §11)" % (name, port, pi))
     if ipaddress.ip_address(pi) in admin:
         print("NOTE PI_LAN_IP is inside ADMIN_SUBNET, so the router's web UI answering it is not a fault here")
     else:
         for key, port in (("http", 80), ("https", 443)):
             if probes[key] == "open":
                 line = status_line(port)
-                print("FAIL the router's web UI accepts %s on %d%s, and so every container on the Pi: limit its "
-                      "management to ADMIN_SUBNET (docs/05-router.md §11)"
+                print("FAIL the router's web UI accepts %s on %d%s, so anything in the Pi's own network "
+                      "namespace, wg-easy included, reaches it: limit its management to ADMIN_SUBNET "
+                      "(docs/05-router.md §11)"
                       % (pi, port, " (%s)" % line if line else ""))
     print("OK the router offers %s no UPnP, NAT-PMP or PCP, no SNMP on 'public', no SSH, no Telnet%s"
           % (pi, "" if ipaddress.ip_address(pi) in admin else " and no web UI"))
@@ -2831,46 +2940,108 @@ else
   fi
 fi
 
-echo
-if [[ "${#skipped[@]}" -gt 0 ]]; then
-  printf '%s check(s) did not run%s:\n' "${#skipped[@]}" \
-    "$( ((STRICT)) && printf ' (--strict: counted as failures)')"
-  printf '  - %s\n' "${skipped[@]}"
-  echo
+# ---------------------------------------------------------------------------
+# The email aliases, while EMAIL_ALIAS_DOMAIN is set. Their mail goes to
+# Cloudflare's MX hosts alone, as 1.1.1.1 answers for the domain, and Email
+# Routing holds what .env says: routing on, the mailbox verified, the catch-all
+# as EMAIL_CATCH_ALL says and each of the gateway's own addresses there an
+# alias (../tools/email-aliases.py check, which names no alias and no mailbox).
+# Whether a message reaches the mailbox, only one sent to an alias can say.
+# ---------------------------------------------------------------------------
+if [[ -n "${EMAIL_ALIAS_DOMAIN:-}" ]]; then
+  alias_domain="${EMAIL_ALIAS_DOMAIN,,}"
+  if ! need dig; then
+    skip "${alias_domain}'s MX records: dig is needed"
+  else
+    mx_out="$(dig -r +noall +comments +answer +time=3 +tries=1 MX "${alias_domain}" @1.1.1.1 2>/dev/null)"; mx_rc=$?
+    mx_status="$(sed -n 's/^;; ->>HEADER<<-.* status: \([A-Z0-9]*\),.*/\1/p' <<<"${mx_out}" | tail -n1)"
+    mx_hosts="$(awk '$4 == "MX" { print tolower($6) }' <<<"${mx_out}" | sort -u | tr '\n' ' ')"
+    mx_other="$(tr ' ' '\n' <<<"${mx_hosts}" | grep -v -e '^$' -e '[.]mx[.]cloudflare[.]net[.]$' | tr '\n' ' ')"
+    if [[ ${mx_rc} -ne 0 || -z "${mx_status}" ]]; then
+      skip "${alias_domain}'s MX records: 1.1.1.1 gave no answer (${mx_status:-dig exit ${mx_rc}})"
+    elif [[ "${mx_status}" == SERVFAIL ]]; then
+      bad "1.1.1.1 cannot resolve ${alias_domain} (SERVFAIL), so senders cannot find where its aliases' mail goes"
+    elif [[ "${mx_status}" != NOERROR && "${mx_status}" != NXDOMAIN ]]; then
+      skip "${alias_domain}'s MX records: 1.1.1.1 answered ${mx_status}"
+    elif [[ -z "${mx_hosts// /}" ]]; then
+      bad "${alias_domain} publishes no MX record, so every alias refuses mail: make email, then its Email Routing page in Cloudflare's dashboard"
+    elif [[ -n "${mx_other// /}" ]]; then
+      bad "${alias_domain}'s MX records name ${mx_other% } beside or instead of Cloudflare's, so mail sent there misses the aliases: delete them"
+    else
+      pass "${alias_domain}'s MX records are Cloudflare Email Routing's alone"
+    fi
+  fi
+  if ! need python3; then
+    skip "Email Routing's state: python3 is needed"
+  else
+    # While EMAIL_SEND_FROM is set, the members' addresses go through a pipe,
+    # counted and never named. A members' list that could not be read is said
+    # once, and the rest is checked without it.
+    if [[ -n "${EMAIL_SEND_FROM:-}" ]]; then
+      members_err="$(mktemp)"
+      aliases_out="$("${ROOT}/scripts/recovery-mail.sh" members 2>"${members_err}" |
+                     python3 -I "${ROOT}/../tools/email-aliases.py" "${ROOT}/.env" check --members - 2>&1)"
+      aliases_rc=$?
+      [[ -s "${members_err}" ]] && bad "the members' addresses could not be read: $(tr -s ' \n' ' ' <"${members_err}" | sed 's/^ //; s/ $//')"
+      rm -f "${members_err}"
+    else
+      aliases_out="$(python3 -I "${ROOT}/../tools/email-aliases.py" "${ROOT}/.env" check 2>&1)"; aliases_rc=$?
+    fi
+    case ${aliases_rc} in
+      0)
+        while IFS=$'\t' read -r kind text; do
+          case "${kind}" in
+            pass) pass "email aliases: ${text}" ;;
+            bad) bad "email aliases: ${text}" ;;
+            note) note "email aliases: ${text}" ;;
+            "") ;;
+            *) bad "tools/email-aliases.py check printed what it should not: ${kind} ${text}" ;;
+          esac
+        done <<<"${aliases_out}"
+        ;;
+      2) skip "Email Routing's state: Cloudflare could not be reached, or could not answer" ;;
+      *) bad "Email Routing's state could not be read: $(tr -s ' \n' ' ' <<<"${aliases_out}" | sed 's/^ //; s/ $//')" ;;
+    esac
+  fi
 fi
-if [[ "${fail}" -ne 0 ]]; then
-  echo "Smoke test FAILED. Work top down: a crash-looping container invalidates"
-  echo "everything below it."
-elif [[ "${#skipped[@]}" -gt 0 ]]; then
-  echo "No failures, but the run was incomplete: see the skipped checks above."
-else
-  echo "Smoke test passed."
+
+# ---------------------------------------------------------------------------
+# Password recovery's mail, while EMAIL_SEND_FROM is set: the worker logs in
+# to Cloudflare's relay with the token's file and offers the sender, sending
+# nothing (scripts/recovery-mail.sh relay). Whether a reset reaches a member,
+# only one sent can say: make test-mail sends Authentik's test message.
+# ---------------------------------------------------------------------------
+if [[ -n "${EMAIL_SEND_FROM:-}" ]]; then
+  while IFS=$'\t' read -r kind text; do
+    case "${kind}" in
+      pass) pass "recovery mail: ${text}" ;;
+      bad) bad "recovery mail: ${text}" ;;
+      note) note "recovery mail: ${text}" ;;
+      "") ;;
+      *) bad "scripts/recovery-mail.sh relay printed what it should not: ${kind} ${text}" ;;
+    esac
+  done <<<"$("${ROOT}/scripts/recovery-mail.sh" relay 2>&1)"
 fi
-echo
-echo "What it cannot see: whether any device uses $( ((FAILOVER)) && echo DNS_VIP || echo PI_LAN_IP) as its only resolver,"
-echo "or IPv6 from the router, anything resolving over DoH, and the chain split"
-echo "(test those from a LAN client with client-check.sh: docs/02-networking.md"
-echo "and docs/05-router.md §1 explain why). The standby's own filtering and"
-echo "memory (its make smoke), and a dual MASTER that has already healed (read both"
-echo "nodes' keepalived journals, docs/07-standby.md)."
+
 # The secrets that reach their containers as files (docs/secrets.md): in no
 # running container's environment, as container inspect would show it, and
 # each file where host-prep.sh writes it, as it writes it.
 leaked=()
 for c in $(pm ps --format '{{.Names}}' --filter name='^gw-' 2>/dev/null); do
   env_dump="$(pm inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "${c}" 2>/dev/null)"
-  for key in AUTHENTIK_SECRET_KEY PG_PASS CF_DNS_API_TOKEN; do
+  for key in AUTHENTIK_SECRET_KEY PG_PASS CF_DNS_API_TOKEN CF_EMAIL_SEND_TOKEN; do
     [[ -n "${!key:-}" ]] && grep -qF -- "${!key}" <<<"${env_dump}" && leaked+=("${c} holds ${key}")
   done
 done
 if (( ${#leaked[@]} )); then
   bad "a secret is in a running container's environment, which inspect shows: ${leaked[*]}. make reload, which writes the files and recreates them"
 else
-  pass "no running container's environment holds AUTHENTIK_SECRET_KEY, PG_PASS or CF_DNS_API_TOKEN"
+  pass "no running container's environment holds AUTHENTIK_SECRET_KEY, PG_PASS, CF_DNS_API_TOKEN or CF_EMAIL_SEND_TOKEN"
 fi
 {
   wrong=()
   for spec in "authentik/secret_key root 1000 440" "authentik/pg_pass root 1000 440" \
+              "authentik/email_token root 1000 440" \
               "postgres/pg_pass root 70 440" "traefik/cf_dns_api_token root 0 400"; do
     read -r rel user gid mode <<<"${spec}"
     got="$(stat -c '%U %g %a' "/etc/selfhost-gateway/secrets/${rel}" 2>/dev/null)"
@@ -2939,6 +3110,30 @@ else
   fi
 fi
 
+# The weekly reboot (scripts/weekly-reboot.sh): its timer, and a Pi that has
+# gone without it. A week held, by a login or an outage, is a note, as it is
+# owed again the next week. A second is a failure.
+env_default "${ROOT}" WEEKLY_REBOOT
+up_days="$(awk '{ printf "%d", $1 / 86400 }' /proc/uptime 2>/dev/null)"
+last_run="journalctl -u gateway-reboot says why"
+if read -r at _ why 2>/dev/null </var/lib/gateway-reboot/last && [[ "${at}" =~ ^[0-9]+$ ]] &&
+   (( $(date +%s) - at < 8 * 86400 )); then
+  last_run="$(date -d "@${at}" '+%a %-d %b %H:%M'), ${why}"
+fi
+if [[ -z "${WEEKLY_REBOOT}" ]]; then
+  note "WEEKLY_REBOOT is empty, so the Pi reboots only when HOST_REBOOT_TIME or a person reboots it"
+elif ! systemctl is-active --quiet gateway-reboot.timer 2>/dev/null; then
+  bad "gateway-reboot.timer is not active, so the Pi's weekly reboot, ${WEEKLY_REBOOT}, does not happen: make schedule"
+elif [[ -z "${up_days}" ]]; then
+  bad "/proc/uptime could not be read, so whether the Pi has had its weekly reboot is unknown"
+elif (( up_days < 8 )); then
+  pass "gateway-reboot.timer reboots the Pi weekly, ${WEEKLY_REBOOT}, and it has run ${up_days} days since its last boot"
+elif (( up_days < 15 )); then
+  note "the Pi has run ${up_days} days, so last week's reboot did not happen: ${last_run}"
+else
+  bad "the Pi has run ${up_days} days, missing two weekly reboots, ${WEEKLY_REBOOT}: ${last_run}"
+fi
+
 # The packages under the stack, at ../tools/host-packages.txt's versions: the
 # bouncer at its pin and held there, and Debian's, Podman's among them, at
 # their floors, which unattended-upgrades keeps them above.
@@ -2956,4 +3151,26 @@ if [[ -x "${pkgcheck}" ]]; then
   (( checked )) || bad "tools/host-packages.sh --check printed nothing, so the host's packages are unchecked"
 fi
 
+echo
+if [[ "${#skipped[@]}" -gt 0 ]]; then
+  printf '%s check(s) did not run%s:\n' "${#skipped[@]}" \
+    "$( ((STRICT)) && printf ' (--strict: counted as failures)')"
+  printf '  - %s\n' "${skipped[@]}"
+  echo
+fi
+if [[ "${fail}" -ne 0 ]]; then
+  echo "Smoke test FAILED. Work top down: a crash-looping container invalidates"
+  echo "everything below it."
+elif [[ "${#skipped[@]}" -gt 0 ]]; then
+  echo "No failures, but the run was incomplete: see the skipped checks above."
+else
+  echo "Smoke test passed."
+fi
+echo
+echo "What it cannot see: whether any device uses $( ((FAILOVER)) && echo DNS_VIP || echo PI_LAN_IP) as its only resolver,"
+echo "or IPv6 from the router, anything resolving over DoH, and the chain split"
+echo "(test those from a LAN client with client-check.sh: docs/02-networking.md"
+echo "and docs/05-router.md §1 explain why). The standby's own filtering and"
+echo "memory (its make smoke), and a dual MASTER that has already healed (read both"
+echo "nodes' keepalived journals, docs/07-standby.md)."
 exit "${fail}"

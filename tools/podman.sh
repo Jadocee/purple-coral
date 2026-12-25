@@ -11,6 +11,9 @@
 #   STACK_RENDERED  1 where a one-shot of the stacks renders configuration
 #                   into directories under one named rendered, which units
 #                   bind read-only and read as they start
+#   STACK_STATIC    1 where units bind files read-only from the directory's
+#                   own config/static and read them as they start, and no
+#                   other step follows them
 # and ROOT, the directory's own path. Sourced, never executed.
 
 STACK_TOOLS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -267,11 +270,17 @@ stack_conf() {
 # step writes, which the container reads as it starts. With STACK_RENDERED,
 # a render it binds read-only from a directory named rendered counts too:
 # the one-shot writes it at each up, keeping a file whose content has not
-# changed, so its time is that of its last change. No unit names those
+# changed, so its time is that of its last change. With STACK_STATIC, so
+# does a file it binds read-only from the directory's own config/static,
+# which a git pull writes only when its content changes. No unit names those
 # files' contents, so no change to one shows in its unit.
 stack_stale() {
-  local since s started image ran src newest
+  local since s started image ran src newest static=""
   since="$(stat -c %Y "$(stack_conf)" 2>/dev/null)" || since=0
+  # The units name a bind's source by its real path (tools/quadlet.py).
+  if [[ "${STACK_STATIC:-0}" == 1 ]]; then
+    static="$(cd "${ROOT}/config/static" 2>/dev/null && pwd -P)/" || static=""
+  fi
   while IFS= read -r s; do
     [[ "$(pm_ctl is-active "${s}.service" 2>/dev/null)" == active ]] || continue
     ran="$(pm inspect -f '{{.Image}}' "${s}" 2>/dev/null)" || continue
@@ -300,8 +309,9 @@ stack_stale() {
         printf '%s\n' "${s}"
         break
       fi
-    done < <(awk -F'[=:]' -v rendered="${STACK_RENDERED:-0}" '$1 == "Volume" && $NF ~ /(^|,)ro(,|$)/ &&
-               ($2 ~ /^\/etc\/selfhost-/ || (rendered == 1 && $2 ~ /\/rendered\/[^\/]+\/?$/)) {print $2}' \
+    done < <(awk -F'[=:]' -v rendered="${STACK_RENDERED:-0}" -v static="${static}" '$1 == "Volume" &&
+               $NF ~ /(^|,)ro(,|$)/ && ($2 ~ /^\/etc\/selfhost-/ ||
+               (rendered == 1 && $2 ~ /\/rendered\/[^\/]+\/?$/) || (static != "" && index($2, static) == 1)) {print $2}' \
                "$(stack_unit_dir)/${s}.container")
   done < <(stack_services)
   return 0
@@ -398,13 +408,13 @@ built = {s.get("image") for s in model["services"].values() if s.get("build")}
 print(("localhost/" if svc.get("build") or svc.get("image") in built else "") + svc["image"])' "${1:?a service}"
 }
 
-# One service run once, as docker compose run --rm ran it: its settings,
-# its environment from a file only the runner reads, no published port, and
-# the command given, removed when it ends. podman run's own options may come
-# first, up to a --: -i to hand it standard input, -d to leave it running in
-# the background, as docker compose up -d started a service whose profile was
-# off, -e KEY=VALUE for a value over the service's, never a secret, which ps
-# shows. STACK_RUN_AS names the container.
+# One service run once, as docker compose run --rm ran it: its settings, its
+# environment from a file only the runner reads, no published port, and the
+# command given in place of the service's own, removed when it ends. podman
+# run's own options may come first, up to a --: -i to hand it standard input,
+# -d to leave it running in the background, as docker compose up -d started a
+# service whose profile was off, -e KEY=VALUE for a value over the service's,
+# never a secret, which ps shows. STACK_RUN_AS names the container.
 #
 #   stack_run SERVICE [ARG...]
 #   stack_run -i -e KEY=VALUE -- SERVICE [ARG...]
@@ -422,6 +432,7 @@ stack_run() {
   [[ "${STACK_ROOTLESS:-0}" == 1 && "$(id -u)" != "$(stack_uid)" ]] && chown "$(stack_uid)" "${envf}"
   [[ "${STACK_ROOTLESS:-0}" == 1 || "$(id -u)" != 0 ]] && extra+=(--rootless)
   [[ -n "${STACK_RUN_AS:-}" ]] && extra+=(--name "${STACK_RUN_AS}")
+  (( $# )) && extra+=(--no-command)
   mapfile -d '' -t args < <(python3 "${STACK_TOOLS}/quadlet.py" run-args "${ROOT}" "${svc}" --env-file "${envf}" "${extra[@]}")
   if (( ${#args[@]} == 0 )); then
     rm -f -- "${envf}"
@@ -514,11 +525,11 @@ stack_route_metric() {
 # Its gateway is the subnet's first address, always. Podman picks that for a
 # network that is not internal and gives an internal one none unless told,
 # and its Docker API then reports that gateway as the string <nil>. Traefik
-# v3.8.2 and Dozzle v11.6.2, its agent too, read that API with Docker's Go
+# v3.8.3 and Dozzle v11.6.6, its agent too, read that API with Docker's Go
 # client, which parses every gateway as an address: one <nil> and each lists
 # no container at all, so Traefik builds no route from a label and Dozzle
-# stops at start (observed at v11.5.0, and v11.6.2 keeps its moby client,
-# v0.6.3). Docker gave every network a gateway.
+# stops at start (observed at v11.5.0, and both releases' moby client, v0.6.4,
+# still takes the gateway as netip.Addr). Docker gave every network a gateway.
 stack_network_drift() {
   local name="$1" subnet="$2" range="$3" internal="$4" bridge="$5" dns="$6" metric="${7:-}"
   pm network exists "${name}" 2>/dev/null || { echo absent; return 0; }
@@ -577,9 +588,26 @@ stack_network() {
   echo "Created network ${name} on ${bridge}, ${subnet}$([[ -n "${range}" ]] && echo ", handing out ${range}")$([[ "${internal}" == true ]] && echo ", internal")."
 }
 
-# A named volume, made in the stacks' Podman if missing. Root.
+# A named volume, made in the stacks' Podman if missing. Root. With OWNER,
+# UID:GID, it is made that owner's for good. Podman otherwise gives an empty
+# volume the owner and mode of the directory an image mounts it on, at every
+# start until it holds a file (libpod/container_internal_common.go,
+# fixVolumePermissionsUnlocked, at v5.4.2), which a process that is root
+# with no capability to override permissions then cannot write. An empty
+# volume made without OWNER is made again with it, as it holds nothing.
 stack_volume() {
-  pm volume exists "$1" || { pm volume create "$1" >/dev/null && echo "Created volume $1."; }
+  local name="$1" owner="${2:-}" args=(volume create)
+  if pm volume exists "${name}"; then
+    [[ -n "${owner}" ]] || return 0
+    [[ "$(pm volume inspect --format '{{ index .Options "o" }}' "${name}")" == "uid=${owner%%:*},gid=${owner#*:}" ]] &&
+      return 0
+    [[ -z "$(ls -A "$(pm volume inspect --format '{{ .Mountpoint }}' "${name}")")" ]] || return 0
+    pm volume rm "${name}" >/dev/null ||
+      { echo "Volume ${name} is empty and not ${owner}'s: stop what uses it, then run this again." >&2; return 1; }
+  fi
+  [[ -n "${owner}" ]] && args+=(--opt "o=uid=${owner%%:*},gid=${owner#*:}")
+  pm "${args[@]}" "${name}" >/dev/null || return 1
+  echo "Created volume ${name}$([[ -n "${owner}" ]] && echo ", ${owner}'s")."
 }
 
 # A rootless host's account: made if missing, with a home for its images and
@@ -646,7 +674,8 @@ stack_account_prepare() {
 }
 
 # Podman's settings as the estate gives them: the containers' resolvers,
-# logs to journald, and netavark's rules as nftables, beside the estate's.
+# logs to journald, no event for each health check run and netavark's rules
+# as nftables, beside the estate's (docs/decisions.md).
 # The resolvers are DNS_SERVERS, or STACK_DNS_SERVERS where a host fixes its
 # own, with STACK_DNS_OPTIONS' resolver options, each a comma-separated list.
 # And in each container's own network namespace, any account may bind a port
@@ -680,6 +709,7 @@ stack_containers_conf() {
   printf 'default_sysctls = ["net.ipv4.ping_group_range=0 0", "net.ipv4.ip_unprivileged_port_start=0"]\n'
   printf 'log_driver = "journald"\n'
   printf 'http_proxy = false\n'
+  printf '\n[engine]\nhealthcheck_events = false\n'
   printf '\n[network]\nfirewall_driver = "nftables"\n'
 }
 
@@ -699,12 +729,13 @@ stack_host_prepare() {
 # Podman reads each .conf in a containers.conf.d in byte order, after the
 # file beside it, and a later one wins key by key: one sorting after the
 # estate's could undo the firewall driver, the containers' resolvers, their
-# sysctls, the journal for logs or the proxy kept out, and nothing would say
-# so, as Docker's daemon.json once refused a key that contradicted the
-# design. The host step refuses each such key, naming its file. One that
-# sets a key to the estate's own value, or sets a key the estate leaves
-# alone, is left be. Rootful, the drop-ins after 50-selfhost.conf. Rootless,
-# every drop-in of the account's, read after its containers.conf.
+# sysctls, the journal for logs, the health checks kept out of it or the
+# proxy kept out, and nothing would say so, as Docker's daemon.json once
+# refused a key that contradicted the design. The host step refuses each such
+# key, naming its file. One that sets a key to the estate's own value, or sets
+# a key the estate leaves alone, is left be. Rootful, the drop-ins after
+# 50-selfhost.conf. Rootless, every drop-in of the account's, read after its
+# containers.conf.
 #   stack_conf_refuse_undone <the estate's file> <drop-in directory> <the estate's name there, or "">
 stack_conf_refuse_undone() {
   local undone

@@ -13,6 +13,7 @@ http:
       service: dmz-web
       middlewares:
         - chain-internal
+        - wake
       tls:
         certResolver: letsencrypt
         domains:

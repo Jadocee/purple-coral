@@ -3,7 +3,7 @@ SHELL := /bin/bash
 # estate's one tool for them, which asks for sudo itself (../tools/stack.sh).
 STACK := ../tools/stack.sh .
 
-.PHONY: help setup purge reinstall packages reload validate up down restart pull build update logs ps smoke \
+.PHONY: help setup env-import purge reinstall packages reload validate up down restart pull build update logs ps smoke storage \
         backup backup-push backup-verify drill restore firewall firewall-check proxmox-firewall check-tags
 
 help:
@@ -11,6 +11,9 @@ help:
 
 setup: ## Install or resume everything (scripts/setup.sh --list for the steps)
 	@./scripts/setup.sh
+
+env-import: ## Read the Pi's make vm-env from a pipe into .env, made from .env.example where there is none
+	@python3 -I ../tools/vm-env.py import
 
 packages: ## Podman and Debian's other packages at their floors, and age built at its pin
 	@./scripts/setup.sh --only packages
@@ -51,6 +54,9 @@ ps: ## Each unit's state and its container's, health included
 
 smoke: ## Prove the running stack works and does not leak
 	@sudo ./scripts/smoke.sh
+
+storage: ## Partition a blank data disk, or take one labelled podman, and mount it for the account's images and BACKUP_DEST
+	@sudo ../tools/data-disk.sh .
 
 # backup.sh creates BACKUP_DEST root-owned at 0700, so the drill and the push
 # need root to read what the nightly timer writes.

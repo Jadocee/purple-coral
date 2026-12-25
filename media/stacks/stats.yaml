@@ -10,11 +10,12 @@ services:
     image: ghcr.io/cyfershepard/jellystat:1.1.12@sha256:e61c759ec706da378bc8374e797da1dfd298ab30f804cefd82d192c301a888c7
     container_name: media-jellystat
     profiles: [stats]
-    # Root in its image, with Podman's other default capabilities. Those
-    # leave out NET_RAW, which would let it craft packets on each of its three
-    # networks, and the drop keeps it out should they change.
+    # Root in its image, for good: no init changes user, and it mounts
+    # nothing. With no capability it made its tables, answered and
+    # restarted as with the engine's set (docs/records.md, under
+    # capabilities).
     cap_drop:
-      - NET_RAW
+      - ALL
     environment:
       TZ: ${TZ:?TZ must be set in .env}
       POSTGRES_IP: jellystat-db
@@ -66,7 +67,7 @@ services:
 
   jellystat-db:
     <<: *hardening
-    image: docker.io/library/postgres:19.0-alpine@sha256:5ff02674c0b20dbb699e58729e56619dec69c9f3f691f303b629c0326f552c89
+    image: docker.io/library/postgres:19.0-alpine@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8
     container_name: media-jellystat-db
     # start.sh first: it refuses an empty cluster beside an older major's
     # and sizes the server to the VM, then runs the image's entrypoint
@@ -97,7 +98,8 @@ services:
         ipv4_address: 172.30.4.10
     healthcheck:
       test: ["CMD", "pg_isready", "-U", "jfstat", "-d", "jfstat"]
-      interval: 30s
+      interval: 120s
+      start_interval: 5s
       timeout: 10s
       retries: 5
       start_period: 30s

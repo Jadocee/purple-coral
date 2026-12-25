@@ -45,17 +45,22 @@ say() { printf '%s\n' "$*" | fmt -w 80; }
 
 # admin's state in wg-easy's database, read-only: "on" while a code has
 # confirmed its key, "off" while none has, or why it could not be read. Role 1
-# is roles.ADMIN, as wg-easy-config.sh reads it.
+# is roles.ADMIN, as wg-easy-config.sh reads it, and the database is opened as
+# it opens it, through no link wg-easy put in its volume.
 totp_state() {
-  local db
-  db="$(volume_path gw_wg_easy 2>/dev/null)/wg-easy.db"
-  python3 -I - "${db}" <<'STATE'
-import sqlite3, sys
+  python3 -I -B - "${ROOT}/../tools" "$(volume_path gw_wg_easy 2>/dev/null)" <<'STATE'
+import os, sqlite3, sys
+sys.path.insert(0, sys.argv[1])
+import nofollow
+db = os.path.join(sys.argv[2], "wg-easy.db")
 try:
-    con = sqlite3.connect("file:%s?mode=ro" % sys.argv[1], uri=True)
+    con = nofollow.sqlite(sys.argv[2], "wg-easy.db")
     row = con.execute("select totp_verified from users_table where username = 'admin' and role = 1").fetchone()
 except sqlite3.Error as exc:
-    print("could not read %s: %s" % (sys.argv[1], exc))
+    print("could not read %s: %s" % (db, exc))
+    sys.exit(1)
+except OSError as exc:
+    print("could not read %s: %s" % (db, exc.strerror))
     sys.exit(1)
 print("absent" if row is None else "on" if row[0] else "off")
 STATE

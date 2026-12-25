@@ -384,6 +384,36 @@ upstream would point at nothing, or at a public resolver through the
 bootstrap. `validate.sh` checks the address and that `host-prep.sh`'s subnet
 contains it.
 
+### An `up` restarts Unbound after its files change (2026-12-23)
+
+`stack.sh up` restarts each running unit that binds, read-only, a file under
+this directory's `config/static` newer than the container's start
+(`STACK_STATIC`, which `scripts/lib.sh` sets for this host alone, and
+`stack_stale`, tools/podman.sh). That unit is `sb-unbound`, which reads
+`gateway.conf` and `unbound.conf`. So `make up`, `make update` and the `stack`
+step each restart it once a pull has changed either file. AdGuard stays up:
+its unit wants Unbound's, and a restart does not pass along a want.
+
+**Why.** Unbound reads both files as it starts, and neither shows in its unit,
+so no change to one restarted it. After a pull that changed the gateway's
+file, this host answered with the old settings until a reboot or a
+`make restart`, while the parity check, which compares the files, passed. That
+is the divergence the check exists to catch. `git pull` writes a file only
+when its content changes, so the file's time is that of its last change, and
+an `up` that changes nothing restarts nothing. An `up` already restarted a
+unit whose own file changed, even while this host holds `DNS_VIP`, so this
+adds no new kind of interruption.
+
+**Do not:**
+
+- Restart Unbound at every `up`. Each restart empties its cache and leaves
+  AdGuard without an upstream for a moment, which the LAN notices while this
+  host holds `DNS_VIP`.
+- Set `STACK_STATIC` for the gateway as well. Its `stack` step restarts each
+  reader of a file whose content changed (its docs/decisions.md, `make reload`
+  is `setup.sh --reload`), and a rule by time on top would restart Traefik
+  and the rest after a file was rewritten unchanged.
+
 ## The containers and the host
 
 ### Both services drop `NET_RAW` (2026-11-16)
@@ -444,7 +474,8 @@ at the gateway's values, and only when it differs.
 estate's keys need no file of the operator's, and the operator's own settings
 sit in files nothing here writes. The keys are the gateway's: the containers'
 resolvers, `ping_group_range` and the unprivileged port floor inside each
-container, the journal for logs and netavark's nftables driver. Written only
+container, the journal for logs with no event in it for each health check run
+(the estate's docs/decisions.md) and netavark's nftables driver. Written only
 when it differs, it restarts nothing on a run that changes nothing, which would
 take this host's DNS down. A file of the operator's read after it could undo a
 key, and nothing refuses one (the gateway's docs/gaps.md).

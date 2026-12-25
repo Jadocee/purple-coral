@@ -2,7 +2,7 @@ import ipaddr from "ipaddr.js";
 
 const WINDOW_MS = 15 * 60 * 1000;
 const LIMIT = 10;
-const GUESSES = new Set([40, 41]);
+const GUESSES = new Set([40, 41, 44]);
 const windows = new Map();
 
 setInterval(() => {
@@ -25,7 +25,8 @@ function clientKey(ip) {
  * @param {import("hono").Context} c the request, whose clientIp Aurral has settled
  * @param {() => {error?: [number, ...unknown[]]}} authenticate Aurral's own check
  * @returns {Response | {error?: [number, ...unknown[]]}} 429 once the client has
- *   given a wrong password or token LIMIT times in WINDOW_MS, else the check's outcome
+ *   given a wrong password, token or API key LIMIT times in WINDOW_MS, else
+ *   the check's outcome
  */
 export function guardSubsonic(c, authenticate) {
   const now = Date.now();

@@ -89,6 +89,9 @@ OUT_MOUNT="type=bind,\"src=${OUT//\"/\"\"}\",dst=/backup"
 # declared in config/templates/uptime-kuma, and on an empty volume the monitors
 # step of make reload makes the admin account and every monitor again. What
 # is lost is their history, and any monitor made by hand in Kuma's UI.
+#
+# So is gw_ntfy: its two accounts are made again from .env at its start, and
+# what is lost is the last 72 hours of messages, already on the phones.
 VOLUMES=(
   gw_traefik_acme
   gw_adguard_conf
@@ -140,18 +143,27 @@ done
 # _busy_timeout=100000, so a writer arriving mid-copy waits rather than erroring.
 #
 # Both databases are taken through SQLite's online backup API, from the host
-# against the volume's real path, neither image carries a sqlite3 binary.
-sqlite_snapshot() {
-  python3 - "$1" "$2" <<'SNAPSHOT'
+# against the volume's real path, neither image carries a sqlite3 binary. Each
+# app writes its volume, and could put a link to another app's database where
+# its own should be, for the backup to archive under its name and a restore to
+# hand over. So each is opened as ../tools/nofollow.py opens a container's
+# file, and a link, or anything but a regular file, fails the backup.
+sqlite_snapshot() {  # sqlite_snapshot FOLDER NAME DEST
+  python3 -I -B - "${ROOT}/../tools" "$1" "$2" "$3" <<'SNAPSHOT'
 import sqlite3, sys
 
-src_path, dst_path = sys.argv[1], sys.argv[2]
+tools, folder, name, dst_path = sys.argv[1:5]
+sys.path.insert(0, tools)
+import nofollow
 
 # mode=rw, not sqlite3.connect(path). The plain form CREATES a missing file, so
 # a wrong path would produce a valid, empty database that passes every check the
 # drill makes: the exact class of silent pass this snapshot exists to remove.
 # rw rather than ro because only a writable open may replay a hot journal.
-src = sqlite3.connect(f"file:{src_path}?mode=rw", uri=True, timeout=180)
+try:
+    src = nofollow.sqlite(folder, name, mode="rw", timeout=180)
+except OSError as exc:
+    sys.exit(f"{exc.filename}: {exc.strerror}. Nothing was copied from it.")
 dst = sqlite3.connect(dst_path)
 
 # pages=-1 copies the whole database under a single read lock. Copying it in
@@ -165,14 +177,14 @@ dst.close()
 if verdict != "ok":
     sys.exit(f"the snapshot failed integrity_check: {verdict}")
 SNAPSHOT
-  chmod 600 "$2"
+  chmod 600 "$3"
 }
 
 EXTRA_ARTEFACTS=()
 CROWDSEC_DB_STATE='absent: no database in gw_crowdsec_data at backup time'
 CROWDSEC_DATA="$(volume_path gw_crowdsec_data)"
-if [[ -f "${CROWDSEC_DATA}/crowdsec.db" ]]; then
-  sqlite_snapshot "${CROWDSEC_DATA}/crowdsec.db" "${OUT}/crowdsec.db"
+if [[ -e "${CROWDSEC_DATA}/crowdsec.db" || -L "${CROWDSEC_DATA}/crowdsec.db" ]]; then
+  sqlite_snapshot "${CROWDSEC_DATA}" crowdsec.db "${OUT}/crowdsec.db"
   CROWDSEC_DB_STATE='crowdsec.db (SQLite online backup, integrity_check ok)'
   EXTRA_ARTEFACTS+=(./crowdsec.db)
 fi
@@ -186,8 +198,8 @@ WG_EASY_DB_STATE='absent: no database in gw_wg_easy at backup time'
 WG_EASY_TAG="$(sed -n 's/^[[:space:]]*image:[[:space:]]*ghcr\.io\/wg-easy\/wg-easy:\([^@[:space:]]*\)\(@sha256:[0-9a-f]\{64\}\)\{0,1\}$/\1/p' \
                "${ROOT}/stacks/access.yaml" | head -n1)"
 WG_EASY_DATA="$(volume_path gw_wg_easy)"
-if [[ -f "${WG_EASY_DATA}/wg-easy.db" ]]; then
-  sqlite_snapshot "${WG_EASY_DATA}/wg-easy.db" "${OUT}/wg-easy.db"
+if [[ -e "${WG_EASY_DATA}/wg-easy.db" || -L "${WG_EASY_DATA}/wg-easy.db" ]]; then
+  sqlite_snapshot "${WG_EASY_DATA}" wg-easy.db "${OUT}/wg-easy.db"
   WG_EASY_DB_STATE='wg-easy.db (SQLite online backup, integrity_check ok)'
   EXTRA_ARTEFACTS+=(./wg-easy.db)
 fi

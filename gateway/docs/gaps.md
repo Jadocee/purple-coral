@@ -5,7 +5,7 @@ The gaps still open on the Pi. Each keeps its number, so a reference such as
 and what closed it is described where it now lives: a decision in
 docs/decisions.md, a check in the scripts or a run in docs/records.md. The
 closed gaps are in this page's history up to commit 6e0eafe. A new gap takes the
-next number, 57.
+next number, 61.
 
 ### 2. IPv6 can come back on at the router unseen
 
@@ -154,17 +154,12 @@ switch, which holds both docks, and AdGuard for its DNS. Five are open, and the
 network is not built. Until the switch's VLANs are set, the docks are on VLAN 1
 like every other port.
 
-### 44. Six security findings stay open on the Pi
+### 44. Four security findings stay open on the Pi
 
 - **No service on the Pi has a memory limit.** Every service has a PID limit,
   but a limit under a service's peak is an OOM kill of DNS, Authentik, Postgres
   or a transcode. So each waits for its peak to be read on its own host, at its
   busiest, from cgroup v2's `memory.peak`.
-- **wg-easy keeps the engine's default capabilities** in the host's network
-  namespace, with `NET_ADMIN` and `NET_RAW` added, as Podman's default set
-  leaves `NET_RAW` out. `NET_ADMIN` there already reaches the host's routes and
-  firewall, so the rest adds little. Dropping them waits for a run on the Pi,
-  since nothing here can bring WireGuard up in a scratch namespace.
 - **Uptime Kuma 2.5.13 bundles jsonata 2.2.0 and protobufjs 7.2.6**, which carry
   CVEs of code execution, with node-tar 6.2.1, by its `package-lock.json`.
   jsonata's expressions are the JSON-query monitors', and every monitor here is
@@ -270,7 +265,7 @@ merge it, which needs no approval (read from the rulesets, not tried). No host
 takes `dev` but at a person's `git pull`, which is what holds. Two settings on
 GitHub narrow it:
 
-- **Name CI's jobs as checks `main` requires.** A release that fails them
+- **Name CI's job as a check `main` requires.** A release that fails it
   waits, though an administrator's token can still overrule it. It is cheap,
   and ../docs/operator-checklist.md, On GitHub, gives the steps.
 - **Run Renovate as an account of its own**, a collaborator with the Write
@@ -298,14 +293,71 @@ its Auto-enroll, have not been seen, nor a Pi rebooted with its WAN down. The
 first `make reload` on the Pi with the key set is the proof of the enrolment,
 and `make smoke` says whether the console accepted it.
 
-### 56. proxmox-vm.sh has not run on a Proxmox host
+### 56. make proxmox-vm has not installed a VM on a Proxmox host
 
-`tests/proxmox-vm.sh` booted the script's own cloud-init files on the pinned
-image under QEMU, on Proxmox's q35 layout with OVMF and Secure Boot, and logged
-in over SSH by the post-quantum host key (docs/records.md, the LAN VMs' script).
-Its `qm`, `pvesh` and `pvesm` were stand-ins, so Proxmox VE 9's own `qm create`
-with `import-from`, the cloud-init drive it builds from the snippets,
-`qm guest exec`, `qm disk resize` and `qm set` attaching the media VM's disk and
-card have not been seen taking these arguments. The first VM made on the host is
-the proof: the script ends with its host keys and passwords, or names what
-failed and leaves the VM to look into (docs/08-proxmox.md §10).
+The operator's first run of `make proxmox-vm`, on 2026-12-24, made each LAN VM
+on the host (docs/records.md, the LAN VMs made and installed from the Pi).
+Proxmox VE 9's own `qm create` with `import-from`, the cloud-init drive it
+builds from the snippets, `qm guest exec`, `qm disk resize` and `qm set`
+attaching the media VM's disk and card took the script's arguments. The Pi read
+the JSON `qm guest exec` printed as each checkout's directory was made. The
+Renovate VM's login then timed out at its restart, and each other VM's
+`make setup` stopped at preflight. Both are fixed.
+
+Not yet seen: a file written to `/etc/pve/firewall` over SSH, which
+`tests/vm-install.sh` stood in for, and every step after `make setup`. The next
+run from the Pi proves them: each VM installed, or the step it stopped at named
+(docs/08-proxmox.md §10).
+
+### 57. proxmox-host.sh --firewall has not run on a Proxmox host
+
+`tests/proxmox-host.sh` checked the `cluster.fw` the script writes against the
+format in Proxmox's firewall documentation, and its stand-in `pve-firewall`
+read nothing (docs/records.md, the Proxmox host's script). Proxmox VE 9's own
+parser has not read the file, nor its daemon applied it. The first run on the
+host is the proof: `pve-firewall compile >/dev/null` prints nothing about
+`cluster.fw`, `pve-firewall localnet` reports `local_network` as user defined,
+and the rest of docs/08-proxmox.md §8, step 3, holds.
+
+### 58. The quiet hours have not slept or woken a Proxmox host
+
+`tests/proxmox-host.sh` ran `selfhost-quiet` against stand-ins for the clock's
+alarm, `ethtool`, `qm`, `pct`, `ss`, `pgrep`, `curl` and `systemctl`, and
+`gateway-wake.path` ran under systemd with a stand-in for `scripts/wake.sh`
+(docs/records.md, the Proxmox host's script and the waking page). No host has
+been powered off or suspended by the script, booted by its alarm or woken by the
+Pi's magic packet, and it has not read Proxmox VE 9's own workers, `ss` or
+logind. The first night is the proof, once docs/08-proxmox.md §14, step 4, has
+tested the alarm and the packet by hand: `journalctl -u selfhost-quiet` names
+each hold or the sleep, and the host answers at the hours' end.
+
+### 59. Password recovery's mail has met a stand-in relay alone
+
+The flow ran at Authentik 2026.11.1 against a stand-in for Cloudflare's relay,
+and `tools/email-aliases.py` against a stand-in for its API, each refusing what
+Cloudflare's documentation says it refuses (docs/records.md, Password recovery
+by email, and the email aliases' routing and sending). Not run:
+
+- Cloudflare's relay and Email Sending themselves, so neither the token's
+  permission nor the records Email Sending adds to the domain
+- Workers Free's refusal of a recipient not yet verified, which Cloudflare
+  documents and the stand-in did not play
+- a real mailbox's filters, and a mail scanner opening the link
+- the flow in a phone's browser, on the LAN and over WireGuard
+
+`make test-mail` arriving, then a member's own reset from the sign-in page, on
+the LAN and away from home over WireGuard, is the proof.
+
+### 60. Steam Link to the Quest is set out, not streamed
+
+docs/11-vr-streaming.md sets the stream out from Valve's FAQs and Australia's
+radio rules, and no stream has run here (docs/decisions.md, Steam Link streams
+within the LAN). Not run:
+
+- any computer here streaming to the headset, over Wi-Fi or USB
+- the access point's radio as §2 of that page sets it, on either access point
+- the EAP723's channel list, so whether it offers 149 to 161 in Australia
+- the Steam Machine's stream, under Valve's experimental Linux support
+
+That page's §7, run from each computer, is the proof, with the result in
+docs/records.md.

@@ -7,9 +7,9 @@
 # lists are paged. A candidate on GHCR counts only once its image is dated
 # newer than the pin's, and on linuxserver only its build tags count. Three
 # differences here:
-#   - the household job's base image, the FROM line of tools/household's
-#     Dockerfile, is a pin like any in the stacks, and the job's own image,
-#     built here and on no registry, is not asked about.
+#   - each image a Dockerfile under tools/ builds from, the household job's
+#     Node and up-fetch's Rust among them, is a pin like any in the stacks,
+#     and the images built here, on no registry, are not asked about.
 #   - a hold keeps a pin within a release line, not at its tag: postgres's
 #     next 18.x is still reported, and only 19 is held.
 #   - Actual's server, the @actual-app/api the job is built from and the job's
@@ -396,7 +396,7 @@ for line in (l.strip() for l in sys.stdin):
             say("  !! %-52s names no registry: write docker.io/ before it" % image)
             record(image, "unverified", note="names no registry: write docker.io/ before it")
             behind += 1
-        elif image.startswith("personal-wallos:") or image.startswith("personal-inbox-zero:"):
+        elif image.startswith(("personal-wallos:", "personal-inbox-zero:", "personal-up-fetch:")):
             tool = image.split(":")[0][len("personal-"):]
             say("  -- %-52s built here, on no upstream registry. Its FROM line is checked" % image)
             record(image, "current", note="built here, on no upstream registry. Its tag moves with the release"

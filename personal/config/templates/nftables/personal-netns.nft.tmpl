@@ -65,15 +65,18 @@ table inet personal_netns {
     iifname "pers-circle" oifname "pers-circle" accept comment "Nametag to its database"
     iifname "pers-nutrition" oifname "pers-nutrition" accept comment "openNutrition and its seed to its database"
 
-    # Direct egress is the internet and never the LAN: a compromised Wallos
-    # or linkding can reach no host in the house but the resolvers, and the
-    # Pi's 443 for Authentik from the three fixed addresses of the apps that
-    # sign in through it there, where each is one more LAN client, admitted
-    # only to the routes every LAN device already reaches. Each asks the
-    # resolvers itself, from its own address: no network here has a name
-    # service (scripts/lib.sh).
+    # Direct egress is the internet and never the LAN: a compromised Wallos or
+    # linkding can reach no host in the house but the resolvers, and the Pi's
+    # 443 for Authentik from the three fixed addresses of the apps that sign in
+    # through it there, where each is one more LAN client, admitted only to the
+    # routes every LAN device already reaches. Inbox Zero's fixed address
+    # reaches the Pi's 443 for its own sign-in through Authentik, and for
+    # Ollama's route, which admits this VM alone.
+    # Each asks the resolvers itself, from its own address: no network here has
+    # a name service (scripts/lib.sh).
     iifname "pers-direct" ip daddr @resolvers meta l4proto { tcp, udp } th dport 53 accept comment "DNS through the Pi"
     iifname "pers-direct" ip saddr { 172.29.1.11, 172.29.1.12, 172.29.1.13 } ip daddr @pi tcp dport 443 accept comment "Authentik through Traefik: linkding's, Wallos's and Ghostfolio's single sign-on"
+    iifname "pers-direct" ip saddr 172.29.1.14 ip daddr @pi tcp dport 443 accept comment "Authentik and Ollama through Traefik: Inbox Zero's single sign-on and the model it reads mail with"
     iifname "pers-direct" ip daddr @private counter drop comment "direct egress is internet only"
     iifname "pers-direct" accept comment "direct's egress, to the internet"
 

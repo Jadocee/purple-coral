@@ -95,7 +95,7 @@ command -v ssh-keygen >/dev/null || { echo "ssh-keygen is missing: sudo apt inst
 
 # Post-quantum, as OpenSSH 10.6 from Debian's backports makes it
 # (../tools/host-packages.txt).
-ssh -Q key 2>/dev/null | grep -qx ssh-mldsa44-ed25519 ||
+grep -qx ssh-mldsa44-ed25519 < <(ssh -Q key 2>/dev/null) ||
   { echo "This OpenSSH makes no ML-DSA-44 key: make packages installs 10.6 from Debian's backports." >&2; exit 1; }
 type=mldsa44-ed25519
 work="$(mktemp -d)"

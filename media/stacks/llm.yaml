@@ -1,0 +1,61 @@
+x-hardening: &hardening
+  restart: unless-stopped
+  security_opt:
+    - no-new-privileges:true
+  pids_limit: 2048
+
+services:
+  # The household's own model, for Inbox Zero on the personal VM, which
+  # reaches it through the gateway alone (docs/03-services.md). It runs on
+  # the card through Vulkan, as Ollama sets CUDA aside on Debian's driver
+  # (docs/decisions.md, Ollama on the card through Vulkan). The ollama step
+  # pulls the model .env pins and makes inbox-zero of it (scripts/ollama.sh).
+  ollama:
+    <<: *hardening
+    image: docker.io/ollama/ollama:0.40.25@sha256:d77166071334b4e4f1047054cbf9492e444b2d34dcd4b4dea571ef3aeeed896d
+    container_name: media-ollama
+    profiles: [ollama]
+    user: ${PUID:?PUID must be set in .env}:${PGID:?PGID must be set in .env}
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    # The model lives in the card's memory. What stays in the VM's is the
+    # server, the runner and the token table, well inside this: a load the
+    # card cannot take whole would run on the CPU and take every mail's
+    # answer minutes, so its runner is stopped here instead, and the VM's
+    # other services keep their memory.
+    mem_limit: 2g
+    environment:
+      HOME: /ollama
+      OLLAMA_MODELS: /ollama/models
+      OLLAMA_HOST: 0.0.0.0:11434
+      # No model, search or recommendation from ollama.com: what Inbox Zero
+      # sends stays on this VM (envconfig/config.go at v0.40.25).
+      OLLAMA_NO_CLOUD: "1"
+      # One model and one request at a time: a second of either takes as
+      # much of the card again, and Jellyfin transcodes on it too.
+      OLLAMA_MAX_LOADED_MODELS: "1"
+      OLLAMA_NUM_PARALLEL: "1"
+    volumes:
+      - ${CONFIG_ROOT:?CONFIG_ROOT must be set in .env}/ollama:/ollama
+    ports:
+      - ${VM_MEDIA_HOST:?VM_MEDIA_HOST must be set in .env}:11434:11434
+    # Ingress only, which answers the Pi and starts nothing: a mail that
+    # reaches the model has no way out of this VM from here. The step pulls
+    # a model through a server of its own on media_direct.
+    networks:
+      ingress: {}
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 120s
+      start_interval: 5s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+
+networks:
+  ingress:
+    external: true
+    name: media_ingress

@@ -5,7 +5,7 @@
 # the internet, the media VM's download clients above all, and need none of
 # the tools, so their requests are refused here by the connection's own
 # address: ClientIP reads it as home-only does, never from a header
-# (pkg/muxer/http/matcher.go L42-61 at v3.8.2). noop@internal answers 418.
+# (pkg/muxer/http/matcher.go L42-61 at v3.8.3). noop@internal answers 418.
 # VM_HOSTS and VM_CLIENT_IPS are render.sh's, from whichever VMs' addresses
 # are set. With none, there is no VM to refuse and no router here.
 # Above the tools' own routers, whose priority is their rule's length, and

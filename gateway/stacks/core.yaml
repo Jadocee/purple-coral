@@ -1,6 +1,6 @@
 services:
   config-render:
-    image: docker.io/library/alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
+    image: docker.io/library/alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
     container_name: gw-config-render
     command: ["sh", "/render.sh"]
     restart: "no"
@@ -13,13 +13,17 @@ services:
     security_opt:
       - no-new-privileges:true
     pids_limit: 2048
+    # Root, writing into config/rendered, which the operator's checkout owns:
+    # DAC_OVERRIDE alone, as the volumes it writes are root's.
     cap_drop:
-      - NET_RAW
+      - ALL
+    cap_add:
+      - DAC_OVERRIDE
     environment:
       # Only what the container-side trees consume. The nftables, network and
       # bouncer templates are rendered on the host, by the scripts that own
       # those concerns.
-      RENDER_TREES: traefik squid vector crowdsec security-txt homepage
+      RENDER_TREES: traefik squid vector crowdsec security-txt homepage ntfy
       DOMAIN: ${DOMAIN:?DOMAIN must be set in .env}
       ACME_EMAIL: ${ACME_EMAIL:?ACME_EMAIL must be set in .env}
       LAN_SUBNET: ${LAN_SUBNET:?LAN_SUBNET must be set in .env}
@@ -49,6 +53,8 @@ services:
       LOG_REMOTE_TOKEN: ${LOG_REMOTE_TOKEN:-}
       SECURITY_CONTACT: ${SECURITY_CONTACT:?SECURITY_CONTACT must be set in .env}
       SECURITY_EXPIRES: ${SECURITY_EXPIRES:?SECURITY_EXPIRES must be set in .env}
+      # Empty, it renders no relay, and no iPhone is woken (docs/01-install.md).
+      NTFY_UPSTREAM: ${NTFY_UPSTREAM:-}
     volumes:
       - ../config/templates:/templates:ro
       - ../scripts/render.sh:/render.sh:ro
@@ -65,6 +71,8 @@ services:
       # So is the admin dashboard's configuration, which Homepage reads in
       # place: a tile at the next request, a setting at the next rebuild.
       - ../config/rendered/homepage:/out/homepage
+      # And ntfy's, which it reads at its start, as the stack step knows.
+      - ../config/rendered/ntfy:/out/ntfy
 
   docker-socket-proxy:
     # Upstream tags carry a v from v0.4.0 on. The unprefixed 0.3 line stopped
@@ -86,7 +94,7 @@ services:
       CONTAINERS: 1
       # Neither Traefik nor Vector asks for these: INFO was Dozzle's, which has
       # a proxy of its own now, and only Traefik's Swarm provider, not run
-      # here, lists networks (pkg/provider/docker/pswarm.go at v3.8.2).
+      # here, lists networks (pkg/provider/docker/pswarm.go at v3.8.3).
       NETWORKS: 0
       INFO: 0
       IMAGES: 0
@@ -123,7 +131,7 @@ services:
     # images/traefik/Dockerfile builds from, whose floor it explains: move the
     # two together. No registry holds it, so it is never pulled. setup.sh's
     # stack step and make update build it, in seconds when nothing changed.
-    image: gw-traefik:v3.8.2
+    image: gw-traefik:v3.8.3
     build:
       context: ../images/traefik
     pull_policy: never
@@ -211,7 +219,7 @@ services:
   # its tmpfs at each start, maps .txt to text/plain in UTF-8, as RFC 9116
   # requires.
   security-txt:
-    image: docker.io/library/busybox:1.38.0-musl@sha256:80e38f9a1b39188b8bdb28879178edb322a4402b081a9aedda1924609decd6f6
+    image: docker.io/library/busybox:1.38.0-musl@sha256:d08c8fa1bd2ff48a2e28bab531d5076edf66eed42730a526557206210ebe529c
     container_name: gw-security-txt
     restart: unless-stopped
     depends_on:
@@ -250,6 +258,71 @@ services:
       traefik.http.routers.security-txt.tls.domains[0].main: ${DOMAIN}
       traefik.http.routers.security-txt.tls.domains[0].sans: "*.${DOMAIN}"
       traefik.http.services.security-txt.loadbalancer.server.port: "8080"
+
+  # The page a Proxmox guest's route shows while the guest does not answer,
+  # through Traefik's wake middleware, and the quiet hours' one question from
+  # the host (docs/08-proxmox.md §14). Its page touches the one file it may
+  # write, which the Pi's gateway-wake.path watches, and scripts/wake.sh sends
+  # the host its magic packet from there: nothing here reaches the LAN. It
+  # reads Traefik's request counts, never its access log, for when a guest
+  # last had a request. busybox's httpd as nobody, on a read-only root with
+  # no capabilities, as security.txt's. Its environment holds the hours alone.
+  waker:
+    image: docker.io/library/busybox:1.38.0-musl@sha256:d08c8fa1bd2ff48a2e28bab531d5076edf66eed42730a526557206210ebe529c
+    container_name: gw-waker
+    restart: unless-stopped
+    user: "65534:65534"
+    command: ["httpd", "-f", "-p", "8080", "-h", "/www"]
+    environment:
+      TZ: ${TZ}
+      QUIET_HOURS: ${PROXMOX_QUIET_HOURS:-}
+    volumes:
+      # Each file alone, as setup.sh's STATIC_READS follows it.
+      - type: bind
+        source: ../config/static/waker/waking.html
+        target: /www/waking.html
+        read_only: true
+      - type: bind
+        source: ../config/static/waker/cgi-bin/wake
+        target: /www/cgi-bin/wake
+        read_only: true
+      - type: bind
+        source: ../config/static/waker/cgi-bin/quiet
+        target: /www/cgi-bin/quiet
+        read_only: true
+      # Made by scripts/host-prep.sh, nobody's and 0700.
+      - type: bind
+        source: /var/lib/gateway-wake
+        target: /run/wake
+        bind:
+          create_host_path: false
+      # Where cgi-bin/quiet reads which services are the Proxmox host's guests.
+      # The templates, which hold no secret, and never the rendered files.
+      - type: bind
+        source: ../config/templates/traefik/dynamic
+        target: /routes
+        read_only: true
+    # Fixed, where Traefik's waker service and Uptime Kuma's monitor find it.
+    networks:
+      edge:
+        ipv4_address: 172.28.0.18
+    extra_hosts:
+      # Where cgi-bin/quiet reads Traefik's counts: no network here has a name
+      # service.
+      - "traefik:172.28.0.10"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/waking.html"]
+      interval: 120s
+      start_interval: 5s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 2048
+    cap_drop:
+      - ALL
+    read_only: true
 
 networks:
   edge:

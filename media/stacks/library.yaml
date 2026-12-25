@@ -7,7 +7,7 @@ x-hardening: &hardening
 services:
   jellyfin:
     <<: *hardening
-    image: ghcr.io/linuxserver/jellyfin:version-12.4ubu2604@sha256:649412fe26b130d0c1bb534d815f411f9cbf220f4fb4bb1d70b18d1c2a48f760
+    image: ghcr.io/linuxserver/jellyfin:version-12.4ubu2604@sha256:fde80fd0b765cc26d60ae1d61ad33c486c04c76a2f1bce0eb9abacd1febf4448
     container_name: media-jellyfin
     cap_drop:
       - ALL
@@ -67,7 +67,8 @@ services:
       - "aurral:172.30.3.21"
     healthcheck:
       test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost:8096/health"]
-      interval: 30s
+      interval: 120s
+      start_interval: 5s
       timeout: 10s
       retries: 3
       start_period: 90s
@@ -78,14 +79,14 @@ services:
     # tunnel around the gateway (images/aurral). make build, and setup's
     # stack step take it from the estate's registry where CI built it from
     # these files, or build it (../tools/images.sh).
-    image: media-aurral:3.3.0
+    image: media-aurral:3.5.2
     build:
       context: ../images/aurral
     pull_policy: never
     container_name: media-aurral
     profiles: [aurral]
     # Not root, so the entrypoint starts Aurral as this user directly rather
-    # than switching to it (backend/docker-entrypoint.sh at v3.3.0).
+    # than switching to it (backend/docker-entrypoint.sh at v3.5.2).
     user: ${PUID:?PUID must be set in .env}:${PGID:?PGID must be set in .env}
     read_only: true
     tmpfs:
@@ -103,17 +104,17 @@ services:
       AURRAL_PUBLIC_URL: https://music.${DOMAIN:?DOMAIN must be set in .env}
       # Its own origin in place of music.aurral.org, the hosted client
       # Aurral otherwise lets call its API from a browser
-      # (backend/middleware/security.ts at v3.3.0): no page elsewhere is
+      # (backend/middleware/security.ts at v3.5.2): no page elsewhere is
       # handed a household member's session.
       AURRAL_APP_ORIGIN: https://music.${DOMAIN}
       # Only the Pi may name the client in X-Forwarded-For. Unset, Aurral
       # trusts every private address (backend/middleware/clientAddress.ts at
-      # v3.3.0), so a neighbouring container could forge the address its
+      # v3.5.2), so a neighbouring container could forge the address its
       # sign-in limit counts. No AUTH_PROXY_*: the gateway sends no user
       # header Aurral could trust, and one set would sign in whoever forged it.
       TRUST_PROXY: ${PI_LAN_IP:?PI_LAN_IP must be set in .env}
       # Empty, so Aurral never replaces the image's yt-dlp with a download
-      # from GitHub (backend/services/ytdlpUpdate.ts at v3.3.0). The yt-dlp
+      # from GitHub (backend/services/ytdlpUpdate.ts at v3.5.2). The yt-dlp
       # source is off anyway (scripts/aurral.sh).
       AURRAL_YTDLP_ASSET: ""
       # The administrator key scripts/aurral.sh configures Aurral with, sent
@@ -196,7 +197,64 @@ services:
       - "aurral:172.30.3.21"
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://localhost:3001/api/health/live').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
-      interval: 30s
+      interval: 120s
+      start_interval: 5s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+
+  audiobookshelf:
+    <<: *hardening
+    # Upstream's image with its web client built for the root of its own
+    # host, so nothing in the image is written at start and its root can be
+    # read-only (images/audiobookshelf). make build, and setup's stack step
+    # take it from the estate's registry where CI built it from these files,
+    # or build it (../tools/images.sh).
+    image: media-audiobookshelf:3.0.1
+    build:
+      context: ../images/audiobookshelf
+    pull_policy: never
+    container_name: media-audiobookshelf
+    profiles: [audiobooks]
+    # Not root, which upstream's image would run it as, having no user of
+    # its own. It writes to /config, /metadata and Next's cache alone.
+    user: ${PUID:?PUID must be set in .env}:${PGID:?PGID must be set in .env}
+    read_only: true
+    tmpfs:
+      - /tmp
+      # Next's cache of the images it resizes for the web client.
+      - /app/client-react/.next/cache
+    cap_drop:
+      - ALL
+    environment:
+      TZ: ${TZ:?TZ must be set in .env}
+      # Above 1023, as a server not run as root binds no lower port, in place
+      # of upstream's 80.
+      PORT: "13378"
+      CONFIG_PATH: /config
+      METADATA_PATH: /metadata
+    volumes:
+      # Its database, which holds its accounts, its settings and the
+      # gateway's client's secret, and its metadata: covers, authors'
+      # pictures, logs and each transcode while it plays.
+      - ${CONFIG_ROOT:?CONFIG_ROOT must be set in .env}/audiobookshelf/config:/config
+      - ${CONFIG_ROOT}/audiobookshelf/metadata:/metadata
+      # Bookshelf's root, read in place and never written: a cover or the
+      # details Audiobookshelf finds stay under /metadata, as it keeps them
+      # unless told to store them beside each book.
+      - ${DATA_ROOT:?DATA_ROOT must be set in .env}/media/books:/data/media/books:ro
+    ports:
+      - ${VM_MEDIA_HOST:?VM_MEDIA_HOST must be set in .env}:13378:13378
+    networks:
+      # Fixed, outside the dynamic range, for the firewall's exception to
+      # "direct egress is internet only": its single sign-on, as Jellyfin's
+      # and Aurral's. Its books' details and covers come from the internet.
+      direct:
+        ipv4_address: 172.30.1.98
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:13378/healthcheck').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 120s
+      start_interval: 5s
       timeout: 10s
       retries: 3
       start_period: 60s

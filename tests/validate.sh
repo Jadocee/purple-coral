@@ -16,6 +16,11 @@
 #   tests/validate.sh --patch FILE apps  FILE, a diff from the tree's root,
 #                                        applied to the copy, again if given
 #                                        again
+#   tests/validate.sh --since dev        the runs the tree's changes since
+#                                        dev reach, committed or not, and
+#                                        none if they reach none
+#   tests/validate.sh --list --since dev name the runs chosen, a line each,
+#                                        and run none
 #
 # --env and --patch plant a fault without touching the tree, so a check can be
 # shown to fail on what it guards against while the tree is being changed.
@@ -40,17 +45,24 @@ ALL=(standby media apps personal renovate gateway gateway-failover gateway-pi)
 
 strict=0
 pull=0
+list=0
+since=""
 runs=()
 envs=()
 patches=()
 usage() {
-  echo "usage: $0 [--strict] [--pull] [--env FILE]... [--patch FILE]... [gateway|gateway-failover|gateway-pi|standby|media|apps|personal|renovate ...]" >&2
+  echo "usage: $0 [--strict] [--pull] [--list] [--env FILE]... [--patch FILE]... [--since REV | gateway|gateway-failover|gateway-pi|standby|media|apps|personal|renovate ...]" >&2
   exit 2
 }
 while (($#)); do
   case "$1" in
     --strict) strict=1 ;;
     --pull) pull=1 ;;
+    --list) list=1 ;;
+    --since)
+      [[ -n "${2:-}" ]] || { echo "--since needs a revision." >&2; usage; }
+      since="$2"
+      shift ;;
     --env | --patch)
       [[ -f "${2:-}" ]] || { echo "$1 needs a file." >&2; usage; }
       if [[ "$1" == --env ]]; then envs+=("$(realpath "$2")"); else patches+=("$(realpath "$2")"); fi
@@ -60,7 +72,47 @@ while (($#)); do
   esac
   shift
 done
+
+# The runs a change reaches, from the paths it touches. A host's directory
+# reaches its own run and the gateway's three, since the gateway compares
+# itself with each sibling, but standby/ reaches gateway-failover alone of
+# them, as the other two run with it set aside. What every run reads, the
+# tools, the fixtures, this harness and CI's workflow, reaches them all, and
+# Renovate's schedule and its workflow reach Renovate's run. A page outside
+# the hosts' directories reaches none, since tools/estate.py check reads it.
+reached_since() {
+  local path
+  { git -C "${ROOT}" diff -z --name-only --no-renames "$1" -- &&
+      git -C "${ROOT}" ls-files -z --others --exclude-standard; } |
+    while IFS= read -r -d '' path; do
+      case "${path}" in
+        tools/* | tests/validate.sh | tests/fixtures/* | .github/workflows/ci.yml) printf '%s\n' "${ALL[@]}" ;;
+        standby/*) printf '%s\n' standby gateway-failover ;;
+        gateway/*) printf '%s\n' gateway gateway-failover gateway-pi ;;
+        media/* | apps/* | personal/* | renovate/*) printf '%s\n' "${path%%/*}" gateway gateway-failover gateway-pi ;;
+        renovate.json5 | .github/workflows/renovate.yml) echo renovate ;;
+      esac
+    done
+}
+
+if [[ -n "${since}" ]]; then
+  [[ ${#runs[@]} -eq 0 ]] || { echo "--since chooses the runs itself, so name none beside it." >&2; usage; }
+  reached="$(reached_since "${since}")" || { echo "git cannot compare the tree with ${since}." >&2; exit 2; }
+  for run in "${ALL[@]}"; do
+    if grep -qxF "${run}" <<<"${reached}"; then
+      runs+=("${run}")
+    fi
+  done
+  if [[ ${#runs[@]} -eq 0 ]]; then
+    [[ ${list} -eq 1 ]] || echo "Nothing changed since ${since} reaches a run of validate.sh."
+    exit 0
+  fi
+fi
 [[ ${#runs[@]} -gt 0 ]] || runs=("${ALL[@]}")
+if [[ ${list} -eq 1 ]]; then
+  printf '%s\n' "${runs[@]}"
+  exit 0
+fi
 
 # A check that did not run is not a pass. On a host these are notes, since a
 # workstation may lack the tool. Where every tool is installed and every
@@ -110,7 +162,7 @@ failover_env() {
 # CrowdSec's start.sh against the image's entrypoint and the off-box log's
 # redaction in Vector itself, where each image is at hand, and notes it
 # otherwise, a note --strict fails. tests/sandbox.sh check pulls the same three.
-if [[ ${pull} -eq 1 ]] && printf '%s\n' "${runs[@]}" | grep -q '^gateway'; then
+if [[ ${pull} -eq 1 ]] && grep -q '^gateway' < <(printf '%s\n' "${runs[@]}"); then
   python3 -I "${work}/tools/quadlet.py" config "${work}/gateway" --profile '*' --images |
     grep -E '/(docker-socket-proxy|crowdsec|vector):' | sort -u | while IFS= read -r image; do
       podman pull -q "${image}" >/dev/null

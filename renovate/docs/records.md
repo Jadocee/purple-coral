@@ -28,9 +28,9 @@ Docker then, before the estate moved to Podman.
   held the token, sampled each second through the run. The unit failed,
   and `alert.sh` posted the failure with no line of the log in it.
 
-Not run: the whole install since the move to Podman, rootless as the
-account `renovate`. On Proxmox, with its firewall. Against GitHub with a
-real token (section 7, item 1).
+Not run: on Proxmox, with its firewall. Against GitHub with a real token
+(section 7, item 1). The whole install since the move to Podman, rootless
+as the account `renovate`, is the clean install's below.
 
 ### Renovate's clone in memory (2026-11-19)
 
@@ -71,27 +71,47 @@ it).
 
 Not run: on Proxmox. Against GitHub with a real token.
 
-### Renovate at its pin, 45.28.5 (2026-12-11)
+### Renovate at its pin, 45.51.0 (2026-12-24)
 
-Its npm package beside 45.25.0's: 48 files differ, most of them source
-maps. Three managers and a datasource are new, unpkg, elm and rebar, none
-of them the estate's. The github-actions manager now takes its patterns
-for a commit from a shared helper, unchanged: 40 or 64 hex characters in
-full, 6 or 7 abbreviated. GitHub's platform logs a refused merge queue and reads
-SHA-256 repositories, and GitLab's and Composer's fixes touch nothing here.
-The files cited here, `lib/util/git/url.ts` among them, are 45.25.0's as
-built, and the sidecar image's default is still
-`ghcr.io/renovatebot/base-image` 14.9.5. It was taken before the three days
-the estate waits for a release. Under Podman 4.9.3 it validated
-`renovate.json5` strictly, as a global and as a repository configuration,
-and refused a planted tool name. The lookup of this tree, with the local
-platform and on the host's network to reach its proxy, exited 0 after 65
-seconds. It read 125 dependencies and proposed Debian's cloud image
-20261209-2687 and its own 45.28.5, held by the wait, each since taken.
-Without a token it could not look up `actions/checkout` or NVIDIA's
-container toolkit, whose newest tags, v7.0.1 and v1.20.2, are the pins.
+Its 22 commits since 45.49.6, read at its tag, commit a879c72c, and taken
+before the three days the estate waits, move its base image to 14.20.0, share
+how platforms match a pull request's state and list, and keep every hyphen
+part of a Composer constraint. They change no manager, datasource or option
+the estate uses, and the one change to `lib/config/options/index.ts` is the
+base image's default. `lib/util/git/url.ts`, the Debian datasource's
+`packages.ts` and `generate.ts` are unchanged. Under Podman 4.9.3 with no
+network it gave its version, and `renovate-config-validator --strict` accepted
+`renovate.json5` as a repository configuration and as a global one. An option
+planted in a copy, `notAnOption`, was refused, exit 1.
 
-Not run: on this VM. Against GitHub.
+On 2026-12-23, 45.49.6. Its 30 commits since 45.47.3, read at its tag and
+taken before the three days the estate waits, move its base image to 14.18.8,
+rework how a commit is prepared and pushed and add a workaround preset for Zig
+on Codeberg. They change no manager, datasource or option the estate uses, and
+the one change to `lib/config/options/index.ts` is the base image's default.
+`lib/util/git/url.ts`, the Debian datasource's `packages.ts` and `generate.ts`
+are unchanged. Under Podman 4.9.3 with no network it gave its version, and
+`renovate-config-validator --strict` accepted `renovate.json5` as a repository
+configuration and as a global one. An option planted in a copy, `notAnOption`,
+was refused, exit 1.
+
+On 2026-12-22, 45.47.3. Its 39 commits since 45.43.4, read at its tag,
+commit ed01bb28, move its base image to 14.17.1, rename a replacement
+preset's target, add a workaround preset for Mend's self-hosted images and
+six tools to mise's static data. They change no manager, datasource or
+option the estate uses, and the one change to `lib/config/options/index.ts`
+is the base image's default. The files cited here, `lib/util/git/url.ts`,
+the Debian datasource's `packages.ts` and `generate.ts`, are unchanged.
+Under Podman 4.9.3 with no network it gave its version, and
+`renovate-config-validator --strict` accepted `renovate.json5` as a
+repository configuration and as a global one. An option planted in a copy,
+`notAnOption`, was refused, exit 1.
+
+On 2026-12-19, 45.43.4 moved its base image to 14.16.5, dropped a
+replacement preset, added one for Biome and added a global `urlReplacements`
+that reaches Maven alone and does nothing unset.
+
+Not run: the lookup of this tree, on this VM or against GitHub.
 
 ### The post-upgrade tasks' Python (2026-12-09)
 
@@ -201,40 +221,61 @@ or one of Trivy's own pulls under the account. fstrim handing blocks back
 to Proxmox's pool. The removal on a real Podman. Debian's installer on a
 16 GiB disk (section 7, item 3).
 
-### A clean install (2026-12-07)
+### A clean install (2026-12-24)
+
+On 2026-12-24, `fresh` ran preflight, validate, host and firewall again,
+each step as `estate` under the `PATH` OpenSSH's server gives an account
+but root on Debian, without `/usr/sbin`. Each passed, as did the login, the
+baseline's check, the purge and the host step and its check again.
+`host-packages.sh --check` failed one line: the image's sudo, built before
+sudo's floor last moved, which the packages step, not taken, upgrades. The
+runs of 2026-12-14 follow.
 
 In sandbox boxes made fresh (`../docs/sandbox.md`), Debian 13 with OpenSSH
 10.6p2 from the backports and Podman 5.4.2, rootless.
 
-- `setup.sh` ran packages, preflight, validate, host and firewall from
-  nothing, the firewall applied and kept, and stopped at pull: the box
-  reaches no registry. `make purge YES=1` then exited 0, and `setup.sh` ran
-  the same five steps again from there.
+- In a box on the sandbox's LAN, with no gateway, `setup.sh` ran every
+  step. packages, preflight, validate, host and firewall passed, the
+  firewall applied and kept. The machine reaches the internet only through
+  a proxy on its own loopback, so the box's Podman went through a relay to
+  it, trusting its certificate. pull stopped at Trivy's image, since the
+  firewall step's table refuses the account that relay, as it should. With
+  a rule inserted for the test, pull took 21 seconds, and schedule passed.
+- `make smoke` passed 22 checks. Each FAIL left came of the test's own
+  rule, the missing gateway and resolvers, the fixture's token, which
+  GitHub refused, no refresh yet run or the SSH policy, with no key in that
+  box.
 - In a second box, made by `tests/sandbox.sh fresh` with the fixture's
   `.env` and the run's own Ed25519 key set over it as `ADMIN_SSH_KEYS`,
   `make purge YES=1` before any install found nothing and exited 0.
   Preflight found `ens18`, the fixture's `LAN_IF`, holding the VM's address.
   The host step made the account, put sudo-rs in place and applied the SSH
-  policy. `estate` then logged in over SSH by the key, and
-  `host-baseline.sh --check` and `host-packages.sh --check` passed with no
-  FAIL line. The firewall step applied its table and kept it. A purge, the
-  host step again and the baseline's check again passed the same way.
-- Found and fixed: `host-packages.sh --check` took the account's UID from
-  `.env`'s `PUID` alone, which this VM's `.env` does not set, so its engine
-  check failed on every run, and `make smoke` with it. It now reads
-  `STACK_UID` from `scripts/lib.sh` first. In the same box the old script
-  printed `FAIL` for `podman info` and the new one `OK` for Debian's build,
-  as `renovate`.
-- Found and fixed in `fresh`: the fixture gives no key, so the host step had
-  left passwords on, and both checks exit 0, so their FAIL lines had gone
-  unread, the engine check's among them. The entry this replaces said the
-  policy was applied, which it was not. `fresh` now gives each box a key,
-  logs in with it and fails a step on a FAIL line.
-- Found and fixed: `make purge` on a VM whose install stopped before its
-  host step made the service account refused to go on, asking for units
-  under an account that was not there. It now notes there are none yet. Its
-  check for what was left then ended in silence, the account's Podman unable
-  to answer, and now reads that as nothing left.
-- Not run: pull and the steps after it, which need a registry. The same
-  `../tools/reinstall.sh` ran on the personal VM's stack in its test host
-  (the personal VM's docs/records.md).
+  policy. The firewall step applied its table and kept it. `estate` then
+  logged in over SSH by the key from the admin's address on the box's
+  stand-in LAN, through that table, and `host-baseline.sh --check` and
+  `host-packages.sh --check` passed with no FAIL line. A purge, the host
+  step again and the baseline's check again passed the same way.
+- Not run: Renovate against GitHub with a real token, or the VM.
+
+### A renamed repository (2026-12-19)
+
+Against a stand-in for GitHub's API on this machine's loopback, which
+answered the old name `Jadocee/Estate` with 301 to `/repositories/42`, as
+GitHub answers a renamed repository, and that with `Jadocee/purple-coral`.
+
+- `follow_rename`, under `set -euo pipefail`, took the new name and said so.
+  The token reached the redirect's target. The same name in other letter
+  case, a repository the stand-in did not know, an answer that was not
+  JSON, a name that was not owner/name, a null name and no answer at all
+  each left the name as it was, and returned 0.
+- `status.sh --refresh`, as root in a container of the sandbox's image with
+  `.env` naming the old one, asked for the pull requests and issues under
+  the new name and kept them, exiting 0. Before, it kept the error "GitHub
+  answered 301 for the open pull requests".
+- `smoke.sh` failed the token's check, naming the rename and the line for
+  `.env`.
+- The scan's download before the change, by its own `curl -f`, exited 0
+  with GitHub's answer `{"message": "Moved Permanently"}` as the list, which
+  `findings.py plan` read as no image to scan.
+- Not run: `run.sh` or `scan.sh` whole, since each runs its image. Against
+  GitHub, or on the VM.

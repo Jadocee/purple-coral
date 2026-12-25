@@ -17,7 +17,7 @@ them.
 
 ```bash
 sudo mkdir -p /opt/selfhost && sudo chown "$USER": /opt/selfhost
-git clone --filter=blob:none --sparse https://github.com/Jadocee/Estate.git /opt/selfhost
+git clone --filter=blob:none --sparse https://github.com/Jadocee/purple-coral.git /opt/selfhost
 git -C /opt/selfhost sparse-checkout set renovate tools
 cd /opt/selfhost/renovate
 ```
@@ -57,9 +57,21 @@ Secrets and variables > Actions** as `RENOVATE_TOKEN`.
 
 ## 3. Configure and install
 
+From the admin machine, which reaches both over SSH, bring the Pi's values
+into this VM's `.env`: the addresses, `ALERT_URL`, `ADMIN_SSH_KEYS` and, once
+the Pi's `make renovate-key` has made its key, `GATEWAY_STATUS_KEY`:
+
 ```bash
-cp .env.example .env && chmod 600 .env
-nano .env          # the addresses, RENOVATE_TOKEN, ALERT_URL
+ssh <you>@<the Pi> 'cd /opt/selfhost/gateway && make vm-env VM=renovate' |
+  ssh <you>@<this VM> 'cd /opt/selfhost/renovate && make env-import'
+```
+
+`make env-import` makes `.env` from `.env.example` at mode 600 and names each
+key it set, never a value (`../tools/vm-env.py`). Before the Pi is installed,
+`cp .env.example .env && chmod 600 .env` stands in for it. Then, on the VM:
+
+```bash
+nano .env          # RENOVATE_TOKEN, and what the Pi left as the example has it
 make setup
 ```
 
@@ -67,7 +79,7 @@ make setup
 `table inet renovate` and asks you to type `keep` within 120 seconds, from
 the SSH session it did not cut off. Anything else, or nothing, puts the old
 table back. Then write Proxmox's file around the VM (docs/01-proxmox.md,
-section 5) and run `sudo make smoke` again. It fails until that file is in
+section 5) and run `sudo make smoke`. It fails until that file is in
 force.
 
 ## 4. The first run and the first scan
@@ -104,11 +116,12 @@ The gateway's admin dashboard shows this VM's runs and what Renovate
 proposes, read over SSH every six hours (the gateway's docs/04-services.md,
 "Renovate on the dashboard"). Optional, and in three halves:
 
-1. On the Pi, `make renovate-key`, then `make renovate-key SHOW=1`, which
-   prints the line to copy.
-2. Here, that line as `GATEWAY_STATUS_KEY` in `.env`, then `make reload`:
-   the host step gives it to the account `renovate-status`, bound to
-   `scripts/status.sh` and nothing else.
+1. On the Pi, `make renovate-key`.
+2. From the admin machine, the Pi's `make vm-env VM=renovate` piped into
+   `make env-import` here, as in section 3, which carries the key's public
+   half as `GATEWAY_STATUS_KEY`. Then `make reload` here: the host step
+   gives it to the account `renovate-status`, bound to `scripts/status.sh`
+   and nothing else.
 3. On the Pi, set `VM_RENOVATE_HOST` to this VM's address and
    `RENOVATE_HOST_KEY` to the first two words of this VM's
    `/etc/ssh/ssh_host_mldsa44_ed25519_key.pub`, its post-quantum host key,

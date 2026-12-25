@@ -52,7 +52,7 @@ fi
 
 MODE="${mode}" QBT_CONF="${qbt_conf}" JF_NET="${jf_net}" SAB_INI="${sab_ini}" SAB_ON="${sab_on}" \
 PUID="${PUID}" PGID="${PGID}" QBT_USER_REFUSED="${QBT_USER_REFUSED}" python3 - <<'SEED'
-import base64, hashlib, hmac, os, re, secrets, sys
+import base64, hashlib, hmac, os, re, secrets, stat, sys
 
 mode = os.environ["MODE"]
 qbt_conf = os.environ["QBT_CONF"]
@@ -97,7 +97,8 @@ def verifies(stored):
 # Each file's directory is its application's, and so is anything planted in
 # it. Nothing there is followed: a link in the directory's place or the
 # file's fails, and one at the temporary name is removed, rather than take
-# root's read, write or chown to wherever it leads on the host.
+# root's read, write or chown to wherever it leads on the host. A FIFO in the
+# file's place would hold the read, so only a regular file is read.
 def refuse(path, exc):
     sys.exit(f"FAIL     {path} was left alone: {exc.strerror}, and root follows no link its application could put there")
 
@@ -108,7 +109,7 @@ def read(path):
     try:
         dfd = opendir(path)
         try:
-            fd = os.open(os.path.basename(path), os.O_RDONLY | os.O_NOFOLLOW, dir_fd=dfd)
+            fd = os.open(os.path.basename(path), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dfd)
         finally:
             os.close(dfd)
     except FileNotFoundError:
@@ -116,7 +117,11 @@ def read(path):
     except OSError as exc:
         refuse(path, exc)
     with os.fdopen(fd) as fh:
-        return fh.read()
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_size > 64 << 20:
+            sys.exit(f"FAIL     {path} was left alone: it is not a regular file of at most 64 MiB, and root reads nothing else"
+                     " its application could put there")
+        return fh.read(st.st_size)
 
 def write(path, text, mode_bits):
     name = os.path.basename(path)
@@ -261,10 +266,15 @@ elif f"<string>{pi}</string>" not in jf_text:
     print(f"note     Jellyfin's known proxies do not list {pi}: Dashboard -> Networking")
 
 # -------------------------------------------------------------------- SABnzbd
-# ConfigObj's INI, as SABnzbd 5.1.3 reads it (sabnzbd/config.py). The
+# ConfigObj's INI, as SABnzbd 5.2.0 reads it (sabnzbd/config.py). The
 # password in its own encoded form, which it decodes as it reads and which
 # no character of the password can break: a comma would make a list, and a
-# hash a comment.
+# hash a comment. Only the Pi may name the client in X-Forwarded-For. Unset,
+# SABnzbd believes it from every private address (xff_trusted_networks in
+# sabnzbd/misc.py), so a neighbouring container could name a new client
+# with each guess at the password and never meet the sign-in's cooldown
+# (login_cooldown_remaining in sabnzbd/security.py). Its API will not set
+# the list (protect, in sabnzbd/cfg.py), so --converge writes it.
 def sab_password(secret):
     return "!!!encoded!!!" + "".join("%02x" % ord(c) for c in secret)
 
@@ -294,6 +304,7 @@ if os.environ["SAB_ON"] == "yes":
                 "check_new_rel = 0",
                 "auto_browser = 0",
                 f"host_whitelist = sabnzbd.{os.environ.get('DOMAIN', '')},",
+                f"xff_trusted_hosts = {pi},",
                 "[logging]",
                 "",
             ])
@@ -309,11 +320,17 @@ if os.environ["SAB_ON"] == "yes":
             elif section == "misc" and "=" in stripped and not stripped.startswith("#"):
                 k, v = stripped.split("=", 1)
                 found[k.strip()] = (i, v.strip().strip('"').strip("'"))
-        want = {"port": "8085", "api_key": sab_key}
-        wrong = [k for k, v in want.items() if found.get(k, (None, None))[1] != v]
+        want = {"port": "8085", "api_key": sab_key, "xff_trusted_hosts": f"{pi},"}
+        trusted = [h.strip() for h in (found.get("xff_trusted_hosts", (None, None))[1] or "").split(",") if h.strip()]
+        wrong = [k for k, v in want.items() if found.get(k, (None, None))[1] != v and k != "xff_trusted_hosts"]
+        if trusted != [pi] and mode == "converge":
+            wrong.append("xff_trusted_hosts")
+        elif trusted != [pi]:
+            print(f"note     SABnzbd believes X-Forwarded-For from {' and '.join(trusted) or 'every private address'},"
+                  " not the Pi's alone: stop it and run 'sudo ./scripts/seed.sh --converge'")
         if wrong and mode != "converge":
-            problems.append("SABnzbd's " + ", ".join(wrong) + " differ from what the stack and .env give it: stop it and"
-                            " run 'sudo ./scripts/seed.sh --converge'")
+            problems.append("SABnzbd's " + " and ".join(wrong) + (" differs" if len(wrong) == 1 else " differ") +
+                            " from what the stack and .env give it: stop it and run 'sudo ./scripts/seed.sh --converge'")
         elif wrong:
             for k in wrong:
                 if k in found:
@@ -328,7 +345,8 @@ if os.environ["SAB_ON"] == "yes":
             write(sab_ini, "\n".join(lines) + "\n", 0o600)
             print("converged SABnzbd: " + ", ".join(wrong))
         else:
-            print("ok       SABnzbd's port and API key match the stack and .env")
+            print("ok       SABnzbd's port and API key match the stack and .env" +
+                  (", and it believes X-Forwarded-For from the Pi alone" if trusted == [pi] or mode == "converge" else ""))
 
 for p in problems:
     print("FAIL     " + p, file=sys.stderr)

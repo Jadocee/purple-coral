@@ -151,7 +151,7 @@ Leave the advertised DNS server alone until the end.
    ```bash
    sudo apt install git                         # if it is not there
    sudo install -d -o "$USER" -g "$USER" /opt/selfhost
-   git clone --filter=blob:none --sparse https://github.com/Jadocee/Estate.git /opt/selfhost
+   git clone --filter=blob:none --sparse https://github.com/Jadocee/purple-coral.git /opt/selfhost
    git -C /opt/selfhost sparse-checkout set standby tools   # standby/ and the shared tools/
    cd /opt/selfhost/standby
    ./scripts/setup.sh                           # installs the packages, creates .env, then stops
@@ -199,15 +199,14 @@ Leave the advertised DNS server alone until the end.
 | `packages` | yes | `../tools/host-packages.sh`: Podman, netavark, aardvark-dns, crun, conmon and catatonit, keepalived, dig, arping, PyYAML and the rest, all Debian's, at or above their floors. Refuses a release other than Debian 13 (trixie), a package past its pin and a Zero that still has Docker's engine |
 | `env` | no | Creates `.env` from `.env.example` with a generated AdGuard password, then stops for you to edit it |
 | `preflight` | no | Requires podman, python3, curl and openssl. It warns if nft or dig is missing |
-| `validate` | no | `scripts/validate.sh`: variables, addresses, rendering, the stacks, nftables, keepalived. On a fresh Zero `ip_nonlocal_bind` is a note until the `host` step has set it, and a failure after |
-| `host` | yes | `scripts/host-prep.sh`: Podman's settings, sysctls, the memory cgroup, radios off, resolver and clock, the journal cap, `sb_dns` and the volumes, then the OS baseline, `../tools/host-baseline.sh`: unattended-upgrades for Debian's security suite and point updates and the Raspberry Pi archive, a reboot they need at `HOST_REBOOT_TIME`, sudo-rs as sudo once it reads the policy cleanly (`../tools/sudo-rs.sh`), and SSH held to the estate's policy, keys alone among it, once an account that can sudo holds the key Imager installed |
+| `validate` | no | `scripts/validate.sh --install`: variables, addresses, rendering, the stacks, nftables, keepalived, printing only what fails. The diagrams are left to CI and `make validate`. On a fresh Zero `ip_nonlocal_bind` is a note until the `host` step has set it, and a failure after |
+| `host` | yes | `scripts/host-prep.sh`: Podman's settings, sysctls, the memory cgroup, radios off, resolver and clock, the journal cap, `sb_dns` and the volumes, then the OS baseline, `../tools/host-baseline.sh`: unattended-upgrades for Debian's security suite and point updates and the Raspberry Pi archive, a reboot they need at `HOST_REBOOT_TIME`, sudo-rs as sudo once it reads the policy cleanly (`../tools/sudo-rs.sh`), su for the group `sudo` alone, the kernel's settings in `../tools/kernel-hardening.conf`, and SSH held to the estate's policy, keys alone among it, once an account that can sudo holds the key Imager installed |
 | `firewall` | yes | `scripts/firewall-setup.sh`: static `STANDBY_LAN_IP` under systemd-networkd and `table inet standby`. It refuses an address another host answers at, and a login the switch would cut off outside tmux or screen. It asks first, and reverts after 120 seconds unless you type `keep` |
 | `stack` | yes | `../tools/stack.sh . up`: the images pulled, the units rendered and `standby.target` started, once `nft` confirms `table inet standby` is loaded. It refuses otherwise |
 | `adguard` | no | `scripts/adguard-setup.sh`: completes AdGuard's setup wizard from this host and seeds the gateway's values until the first sync. It applies the lean blocklists, query log and statistics, then makes the certificate for AdGuard's HTTPS port, `tls/adguard.crt` |
 | `failover` | yes | `scripts/failover-setup.sh`: keepalived at priority 100 with its three probes. It fails unless the config test and the journal show every probe kept. With nothing changed it reloads keepalived, so the journal shows them afresh |
 | `heartbeat` | no | with `HEALTHCHECKS_API_KEY` set and `HEARTBEAT_URL` empty, `../tools/healthchecks.py` makes this host's check on healthchecks.io, or finds the one already named `standby heartbeat`, stores its ping URL as `HEARTBEAT_URL` and empties the key. A refused key fails the step. healthchecks.io out of reach leaves `.env` as it was, for `./scripts/setup.sh --from heartbeat` |
 | `schedule` | yes | `scripts/schedule.sh`: `standby-watch.timer` every five minutes, `standby-smoke.timer` daily, `standby-health.timer` every five minutes for the disks, memory, temperature and each container's tasks against its PID limit (`../tools/host-health.sh`), `standby-alert@.service` when `ALERT_URL` is set and `standby-heartbeat.timer` every five minutes when `HEARTBEAT_URL` is. Each time is `TZ`'s, named in its timer whatever zone the Zero keeps ([the estate's decisions](../docs/decisions.md), Every timer keeps `TZ`'s time) |
-| `smoke` | no | `scripts/smoke.sh`, advisory at this point |
 
 The firewall comes *before* the stack, the reverse of the gateway's order.
 AdGuard's first-run wizard asks for no login and hands the resolver to whoever
@@ -287,6 +286,9 @@ unless `table inet standby` is loaded, because AdGuard on a fresh volume would
 serve its setup wizard to the whole LAN. As a user, that check runs `nft`
 through `sudo -n`, so run `sudo -v` first. `FORCE=1` overrides both guards.
 Pins move here first, then on the gateway, while the Pi 4 holds `DNS_VIP`.
+`up` and `update` restart Unbound when a pull has changed `gateway.conf` or
+`unbound.conf` since it started, and AdGuard stays up (docs/decisions.md, An
+`up` restarts Unbound after its files change).
 
 `sudo ./scripts/validate.sh` on the Zero adds what needs root: `nft -c` on the
 rendered ruleset and `keepalived --config-test`. What this host cannot check

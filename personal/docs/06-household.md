@@ -31,6 +31,13 @@ purchases.
 - **Sharing a 2Up account?** It has a budget of its own that both of you
   can open, filled for you, and what each of you moves into it shows in
   your own budget under `Joint` (section 12).
+- **Renting?** Type the landlord's reference on every rent payment. The
+  dashboard page `Rent` in Actual says where rent stands, and your phones
+  hear when it is due, paid or behind (section 13).
+- **Schedule every bill in Actual**, under Schedules, with the account it
+  is paid from. Your phones hear when one is due, when one is past its date
+  with no payment linked to it and when an account may not cover what is
+  due out of it, and their calendars show each one (section 14).
 - If the ledger stops, an alert reaches both your phones, and whoever looks
   after the server looks into it (section 8).
 
@@ -49,11 +56,20 @@ make mirror DRY_RUN=1   # say what that would change, change nothing
 make feeds              # fetch Up's feed and import it, once, now (section 11)
 make feeds DRY_RUN=1    # fetch it, and say what the import would add
 make settle             # who owes whom, from both budgets
+make rent               # where rent stands, printed, its schedule and page kept (section 13)
+make rent DRY_RUN=1     # print it, change nothing in Actual
+make bills              # the bills due, late or short, printed, the calendar written (section 14)
+make bills DRY_RUN=1    # print them, write nothing
+make bills-calendar     # the calendar's address, for each phone
 ```
 
 With `HOUSEHOLD_MIRROR=true`, `personal-household.timer` runs the mirror
 every 15 minutes, with Up's feed first while `HOUSEHOLD_UP=true`, and
-reports a failure to `ALERT_URL`.
+reports a failure to `ALERT_URL`. With `HOUSEHOLD_RENT=true`,
+`personal-rent.timer` keeps the rent book each morning and sends its
+notices to `HOUSEHOLD_ALERT_URL`, or to `ALERT_URL` while it is empty. With
+`HOUSEHOLD_BILLS=true`, `personal-bills.timer` reads the bills each morning,
+writes their calendar and sends their notices there too.
 
 ## 1. The model
 
@@ -196,20 +212,21 @@ neither of you (Privacy, below).
 | `HOUSEHOLD_MIRROR` | `true` | installs `personal-household.timer` |
 | `HOUSEHOLD_TOKEN` | empty | the job's session, which `make household` writes here |
 
-4. **`make household`.** It builds the job's image from `tools/household`,
-   then, in this order, each step only where something is missing:
+4. **`make household`.** It builds the job's image from `tools/household`
+   and `up-fetch`'s from `tools/up-fetch`, then, in this order, each step
+   only where something is missing:
 
    - **The job's own account in Actual**, `actual-bot`: an ordinary user,
      and a session that never expires (`ACTUAL_TOKEN_EXPIRATION=never`),
      whose token it writes to `.env` as `HOUSEHOLD_TOKEN`. It writes both
-     into Actual's account database as Actual's own OpenID sign-in would,
-     as the stack's account, which owns that database. Actual checks a
-     session's token against its sessions and users alone (`validate-user.ts`
-     at 26.12.0), so the job needs no sign-in, and reaches Actual straight over
-     `personal_apps`, with neither Traefik nor Authentik in the way. Only
-     once Actual has its owner: the first named account to sign in becomes
-     the owner, and the job's made first would take that. It then fails,
-     naming the address to sign in at.
+     into Actual's account database as Actual's own OpenID sign-in would, as
+     the stack's account, which owns that database. Actual checks a
+     session's token against its sessions and users alone
+     (`validate-user.ts` at 26.12.0), so the job needs no sign-in, and
+     reaches Actual straight over `personal_apps`, with neither Traefik nor
+     Authentik in the way. Only once Actual has its owner: the first named
+     account to sign in becomes the owner, and the job's made first would
+     take that. It then fails, naming the address to sign in at.
    - **The budgets.** A budget `.env` names that Actual does not have is
      made, as Actual's own interface makes a new file, with its default
      categories, once that partner has signed in. As the run ends it is
@@ -410,8 +427,12 @@ elsewhere stays right. The gaps are deliberate.
 ## 8. When the mirror alerts
 
 `personal-alert@.service` reports that `personal-household.service` failed,
-never why (scripts/alert.sh), to `ALERT_URL`. Both partners should subscribe
-to its ntfy topic, or only the operator hears that the ledger stopped. It
+never why (scripts/alert.sh), to `ALERT_URL`, the Pi's own ntfy's `alerts`
+topic once the gateway's `make ntfy` has pointed it there. Both partners
+should subscribe to it, or only the operator hears that the ledger stopped.
+Each phone signs in to `https://ntfy.<domain>` as `reader`, with the
+gateway's `NTFY_READER_PASSWORD` (the gateway's docs/01-install.md, Being
+told when something fails). It
 holds a first failure, which is most often Actual being recreated under the
 job by `make update`, reports the second in a row, and then reminds hourly
 until a run succeeds. The reason is in the journal, and in what the job
@@ -442,7 +463,8 @@ make settle
 | `personal-actual is exited` (or `starting`, `unhealthy`) | Actual is down. The job never starts it | `make up` |
 | `... shares changed during this run` (note) | someone edited the payer's budget mid-run | nothing: the next run copies it |
 
-What Up's feed says when it fails, and what to do, is in section 11.
+What Up's feed says when it fails, and what to do, is in section 11, and
+the rent book's in section 13.
 
 ## 9. Upgrading in lockstep
 
@@ -456,12 +478,13 @@ migrations. Three pins therefore move together: the server's image in
 1. Read Actual's release notes for the new version.
 2. In `tools/household`, `npm install --save-exact @actual-app/api@<version>`,
    which rewrites both files. On a machine without Node 26, run it in
-   `node:26.15.0-alpine` with the directory mounted. Then `npm update`,
+   `node:26.15.1-alpine` with the directory mounted. Then `npm update`,
    which moves each package beneath the API only as far as the range
    declared for it allows, and read `git diff package-lock.json`: nothing
    else should move. The lock is kept once step 4 passes.
 3. Set both tags in `stacks/budget.yaml`.
-4. `cd tools/household && npm ci && npm test`, which starts a throwaway
+4. `cargo build --release` in `tools/up-fetch`, then
+   `cd tools/household && npm ci && npm test`, which starts a throwaway
    server at the new version and runs every step of this document against
    it (`tools/household/README.md`). Should a release run rules on a saved
    edit, its step "the edit runs no rule" fails: the job's own splits are
@@ -495,7 +518,7 @@ that each keeps its owner. Each partner's API keys go with them. Run over
 26.12.0's data, as root (docs/records.md): 26.11.0 then started, the files
 kept their owner and mode, and 26.12.0 after it applied both again.
 
-The base image, `node:26.15.0-alpine`, is held at Node 26 in
+The base image, `node:26.15.1-alpine`, is held at Node 26 in
 `scripts/check-tags.sh`: the job is built and tested on it, an LTS line from
 2026-10-28, in maintenance from 2027-10-20 and supported until 2029-04-30,
 and the API at 26.12.0, and better-sqlite3 13 beneath it, need 22 or later.
@@ -541,9 +564,10 @@ Up's own API instead of a statement they download, and import them into
 their own budget before every mirror run. CommBank and ANZ offer a household
 no such API. docs/plans/bank-feeds.md weighs open banking for them.
 
-**Two containers, by what each holds.** `up-fetch` runs on
-`personal_direct`, which reaches the internet and nothing at home, Actual
-included. It holds each fed partner's Up token and nothing of Actual's. It
+**Two containers, by what each holds.** `up-fetch`, a Rust binary alone
+in an image of its own (`tools/up-fetch`), runs on `personal_direct`, which
+reaches the internet and nothing at home, Actual included. It holds each fed
+partner's Up token and nothing of Actual's. It
 asks `api.up.com.au`, with GET requests alone, for the accounts that partner
 names. It fetches their settled transactions from the last 30 days (once a
 day the last 90, never before the partner's cut-over date) and every hold,
@@ -606,9 +630,9 @@ a statement's would be, so your own rules and rules S, G and T run on it:
 | `HOUSEHOLD_A_UP_SINCE` | `2026-11-01` | the cut-over: the day after the last Up statement A imported by hand. Nothing dated earlier is read or imported |
 | `HOUSEHOLD_B_UP_...` | | the same three for B |
 
-3. `make household`, which builds the image `up-fetch` runs too, and makes
-   each account the maps name where the budget lacks it, on budget and
-   empty.
+3. `make household`, which builds `up-fetch`'s image beside the job's, and
+   makes each account the maps name where the budget lacks it, on budget
+   and empty.
 4. `make feeds DRY_RUN=1`: it fetches, then says for each account how many
    transactions it would add and how many it would match to rows already
    there, imports nothing and leaves the files for the next run. A transfer
@@ -645,12 +669,12 @@ more than six hours old or a file has waited a day.
 | The run says | Meaning | What to do |
 |---|---|---|
 | `Up refused HOUSEHOLD_<X>_UP_TOKEN` | the token was revoked, or mistyped | step 1 again, and the new token in `.env` |
-| `Up did not answer for ...; the next run tries again` (note) | Up was out of reach for one run | nothing |
+| `Up did not answer for ...: the next run tries again` (note) | Up was out of reach for one run | nothing |
 | `Up has not answered for ... since ...` | out of reach for two hours or more | Up's own status, and the VM's internet |
 | `...'s Up has no account named ...: its accounts are ...` | an account renamed in the Up app | correct `HOUSEHOLD_<X>_UP_ACCOUNTS` |
 | `...'s Up has two accounts named ...` | two Up accounts share a name | rename one in the app |
 | `the budget "..." has no open account ... for Up's ...` | the Actual account was renamed or closed. The files wait | correct the account or `.env` |
-| `Up's answer differs from its published API at ...` | Up changed a field the feed reads. Nothing was written | the job needs changing: tools/household/src/up.js |
+| `Up's answer differs from its published API at ...` | Up changed a field the feed reads. Nothing was written | `up-fetch` needs changing, in Up's client (`tools/up-fetch/README.md`) |
 | `... is not a feed this job reads, at ...` | a file in `CONFIG_ROOT/household/feeds` is not one `up-fetch` wrote | delete it. The next fetch reads those days again |
 | `... the balance in Actual differs from Up's without its holds` (note) | the balance check, above | find the transaction |
 | `... no longer in HOUSEHOLD_<X>_UP_ACCOUNTS: left out` (note) | an account taken out of `.env` while its files waited | nothing |
@@ -661,14 +685,15 @@ feeding them. What was imported stays.
 
 **What it trusts.** `up-fetch` can read the fed partners' Up transactions,
 and reach the internet with them, but holds no way into Actual and mounts the
-feeds folder alone. The job, which holds Actual's token, reaches no
-internet. `make validate` holds the two apart: the images, networks, mounts
-and which secrets each is given. The tokens live in `.env`, mode 0600, with
-the job's own. Neither container prints one, nor any amount or payee. Up
-calls its API beta, for personal use: `up-fetch` checks every field it reads
-against the published API, and fails naming the field, never its value, if
-one changes. Tested end to end against a stand-in for Up's API and
-actual-server 26.10.0 to 26.12.0 (`tools/household/README.md`). <!-- not a pin -->
+feeds folder alone. Its image holds the binary alone: no shell, no package
+manager and none of the job's code. The job, which holds Actual's token,
+reaches no internet. `make validate` holds the two apart: the images,
+networks, mounts and which secrets each is given. The tokens live in `.env`,
+mode 0600, with the job's own. Neither container prints one, nor any amount
+or payee. Up calls its API beta, for personal use: `up-fetch` checks every
+field it reads against the published API, and fails naming the field, never
+its value, if one changes. Tested end to end against a stand-in for Up's API
+and actual-server 26.10.0 to 26.12.0 (`tools/household/README.md`). <!-- not a pin -->
 
 ## 12. The joint budget and 2Up
 
@@ -732,3 +757,275 @@ nothing, one token revoked and the other reading 2Up, and an account of one
 partner's own named as the joint one. How Up names the other partner's own
 account on a 2Up transfer, read with one partner's token, is the stand-in's
 assumption, not read from Up (docs/gaps.md).
+
+## 13. Rent
+
+For a household that rents, the job keeps where rent stands, from the
+landlord's last statement and each payment made since. It finds each
+payment in the budget rent is paid from by the reference the landlord gave,
+wherever a bank's file or Up's feed leaves it. Each morning it keeps:
+
+- **The schedule `Rent due`**, once, on the first day rent is not paid for,
+  at the usual payment, to the payee and from the account of the latest
+  payment. Actual shows it as upcoming in the week before that day, due on
+  it and missed after it. A payment Actual links to it shows it paid, and
+  the next run moves it on.
+- **The dashboard page `Rent`**, with two cards. The overview says how far
+  rent is paid, what is owed to today and to the end of the week, the usual
+  payment, the last payment and the last 12 months' payments, then the ways
+  to catch up while rent is behind. The history lists the statement and each
+  charge and payment since, newest first, with what was owed after each and
+  how far rent was then paid.
+- **The day's notices**, which `scripts/rent.sh` sends to
+  `HOUSEHOLD_ALERT_URL`, or `ALERT_URL` while it is empty, each once.
+
+The job owns both cards, and the next run puts back any edit to either. A
+card of your own on the page is left alone.
+
+**How it counts.** Rent is charged a week ahead, on one weekday, and a
+payment pays the oldest rent first. So the balance alone says how far rent
+is paid, and a day part paid counts as paid, as a landlord's statement
+counts it. With $455.00 a week charged on Mondays, $1,105.00 owed on the
+statement of Monday 9 March 2026 is 17 days unpaid before Monday 16 March:
+rent is paid to Thursday 26 February, 11 days behind. A payment of $910.00
+on Thursday 12 March then pays it to that day. The usual payment is the
+rent for the days between payments, here $910.00 a fortnight. A payment of
+another amount leaves the account short, or ahead, by the difference, which
+the overview and the payment's notice name.
+
+**Setting it up.**
+
+1. From the landlord's latest statement: the reference for rent, the
+   statement's date, what the rent account owed on it and the weekly rent.
+   A second account at the same landlord, such as parking, has a reference
+   and a balance of its own.
+2. `.env`. `make validate` checks each value.
+
+| Variable | Example | What it is |
+|---|---|---|
+| `HOUSEHOLD_RENT` | `true` | install `personal-rent.timer`. `make rent` runs whatever this says |
+| `HOUSEHOLD_RENT_BUDGET` | `A` | the budget rent is paid from: `A`, `B` or `JOINT` |
+| `HOUSEHOLD_RENT_REFERENCE` | `RENT4711` | the landlord's reference for rent, at least 4 characters, found in any case anywhere in a payment's imported payee or notes |
+| `HOUSEHOLD_RENT_STATEMENT` | `2026-03-09` | the statement's date |
+| `HOUSEHOLD_RENT_OWING` | `1105.00` | what the rent account owed on it, negative in credit |
+| `HOUSEHOLD_RENT_WEEKLY` | `455.00` | the rent for a week |
+| `HOUSEHOLD_RENT_CHARGE_DAY` | `Monday` | the weekday it is charged on |
+| `HOUSEHOLD_RENT_EVERY` | `14` | the days between payments: 7, 14, 21 or 28 |
+| `HOUSEHOLD_RENT_REMIND` | `2` | how many days before a payment is due the first reminder comes |
+| `HOUSEHOLD_RENT_FUNDS` | `Rent Saver` | the accounts rent is paid from, comma-separated, held against the usual payment. Empty, the latest payment's |
+| `HOUSEHOLD_RENT_ALERT_AMOUNTS` | `false` | whether a notice may carry an amount and an account's name |
+| `HOUSEHOLD_RENT_OTHER_REFERENCE` | `RENT4711NR` | the second account's reference. Empty keeps none |
+| `HOUSEHOLD_RENT_OTHER_OWING` | `120.00` | what it owed on the same statement |
+| `HOUSEHOLD_RENT_OTHER_WEEKLY` | `20.00` | its weekly charge, if it has one |
+
+3. `make rent DRY_RUN=1`. It builds the job's image first, as
+   `make household` does, so one from before the rent book is replaced.
+   Then it prints the book, amounts and all, and says what it would change
+   in Actual. The history's first row is the statement: it should say rent
+   was paid to the day the statement says. A day apart means the charge day
+   or the balance is not the statement's. Then `make rent`, which makes the
+   schedule and the page.
+4. `make reload`, which installs `personal-rent.timer`.
+
+**Paying.** Type the reference on every payment: in a bank transfer's
+description or reference, or in an Up payment's message, which the feed
+keeps. A payment without it is not counted, so rent reads further behind
+than it is. A transfer between your own accounts is never counted, whatever
+it carries.
+
+- **Pay the usual payment**, which the overview names, so the account
+  does not drift.
+- **A repeating payment** set up in your bank's app, at the usual payment
+  and with the reference, pays on time without anyone remembering.
+- **A saver for rent**, fed by Up's feed or your statements: name it in
+  `HOUSEHOLD_RENT_FUNDS`, and the overview and a notice say when it holds
+  less than the next payment.
+- **With Up's feed** (`HOUSEHOLD_UP=true`, section 11), each run fetches
+  first, so a payment counts the morning after Up settles it.
+- **A day apart.** A payment counts from the day your bank dates it. The
+  landlord may receive it a business day later, so the book can read a day
+  ahead of the landlord's.
+
+**The notices.** `personal-rent.timer` runs the book each morning between
+08:15 and 08:30 in `TZ`. Then `scripts/rent.sh` sends each of the day's
+notices it has not sent before to `HOUSEHOLD_ALERT_URL`, the Pi's own
+ntfy's `household` topic, or to `ALERT_URL` while it is empty. Subscribe
+both phones to that topic, as in section 8.
+
+| Notice | When | ntfy priority |
+|---|---|---|
+| `Rent due Wed 18 Mar` | once, `HOUSEHOLD_RENT_REMIND` days before the next payment is due | default |
+| `Rent due tomorrow` | once, the day before | high |
+| `Rent due today` | once, on the day | high |
+| `Rent 3 days behind` | each morning from two days behind | default, high from 7 days, urgent from 14 |
+| `Rent payment in` | once for each payment dated in the last week, with how far rent is now paid | default |
+| `Rent: funds low` | once for each payment due, from its first reminder on, while the funds hold less than the usual payment | high |
+| `Non-rent account owing` | once a week while the second account owes | default |
+
+A notice names amounts and the account rent is paid from only when it goes
+to the household's own ntfy, a URL under `DOMAIN`, which keeps them in the
+house. To another service's URL, such as ntfy.sh, it names neither, and the
+cards in Actual hold them. `HOUSEHOLD_RENT_ALERT_AMOUNTS` overrides that:
+`true` sends them to any URL, and `false` to none, as a notice shows on a
+locked phone. `scripts/rent.sh` sends only from a `rent.json` the job wrote
+that day, and keeps the key of each notice it sent in
+`/var/lib/personal-rent/sent.json` for 400 days.
+
+**A new statement.** Set `HOUSEHOLD_RENT_STATEMENT` and
+`HOUSEHOLD_RENT_OWING` from each one. When the rent changes, set
+`HOUSEHOLD_RENT_WEEKLY` too, from the first statement that charges the new
+rent. Payments dated on or before the statement's day are in its balance,
+and those after it are counted. The next run reads `.env`, so no
+`make reload` is needed. Once the statement is 120 days old, each run
+notes it.
+
+**When it fails.** A failed run alerts as in section 8, every time, as the
+timer runs daily. The reason is in
+`journalctl -u personal-rent -n 30 --no-pager` and in `make rent DRY_RUN=1`.
+
+| The run says | Meaning | What to do |
+|---|---|---|
+| `rent needs HOUSEHOLD_RENT_... in .env` | a value the book needs is empty | set it from the statement |
+| `HOUSEHOLD_RENT_STATEMENT=... is after today, ...` | the date was typed wrong | correct it |
+| `no payment in the budget "..." carries HOUSEHOLD_RENT_REFERENCE since ...` (note) | the reference is wrong, the payments do not carry it or rent is paid from another budget | find a payment in Actual and read its notes and imported payee |
+| `the schedule Rent due repeats, so it is the household's own and not the job's: ...` | a repeating schedule of yours has the job's name | rename yours. The next run makes the job's |
+| `the rent budget has no open account named ..., which HOUSEHOLD_RENT_FUNDS lists` | an account was renamed or closed. The page is written all the same | correct `HOUSEHOLD_RENT_FUNDS` |
+| `the statement is ... days old: ...` (note) | 120 days or more since the statement | set both values from the next one |
+| `rent.json is not today's, so no rent notice is sent: ...` (note) | the job failed before writing it | the journal says why |
+| `the URL did not take a rent notice: curl ended ..., with the answer ...` | ntfy refused it or was out of reach. An answer of 401 or 403 is a password changed on the Pi and not yet carried here | check the URL. Carry the gateway's values again with `make env-import` (docs/02-install.md, section 3). The next run sends that day's notices |
+| `rent.json holds a notice this script does not send: ...` | the job's image and `scripts/notices.py` are from different commits | `make household`, which builds the job from this checkout |
+
+**What it holds.** The book reads the budget rent is paid from with the
+job's own access (section 3) and writes there the schedule and the page
+alone, never a transaction. `CONFIG_ROOT/household/rent.json`, mode 0600,
+holds the day's notices and how far rent is paid. `scripts/notices.py`,
+which `scripts/rent.sh` runs, reads it as root through no link
+(`../tools/nofollow.py`) and gives each notice to curl on its standard
+input, never as an argument. Neither prints an amount or a payee, as the
+timer's journal keeps every line. `make rent` prints the book to the
+terminal that ran it. Tested end to end against actual-server 26.12.0
+(`tools/household/test/rent.test.mjs`), and the sender against a stand-in
+for ntfy (`../tests/notices.sh`). It has not run on the VM (docs/gaps.md,
+item 53).
+
+## 14. Bills
+
+Every bill you schedule in Actual, under **Schedules**, is a reminder on
+both phones and an event in their calendars. Each morning the job reads the
+schedules of the budgets `HOUSEHOLD_BILLS_BUDGETS` names and changes nothing
+in Actual. A bill is a schedule that pays money out to a payee. A transfer
+between a budget's own accounts is not a bill, nor is money in, though both
+count toward what an account will hold on the days ahead.
+
+- **Due.** A notice `HOUSEHOLD_BILLS_REMIND` days before each payment, one
+  the day before and one on the day. None comes for a day already paid.
+- **Not paid.** Once a bill is 3 days past its date with no payment linked
+  to it, a notice says so, once. Actual links an imported payment that
+  matches the schedule's payee, account, amount and date, and the
+  schedule's page links one by hand.
+- **Funds low.** Before a payment is taken, the job counts what the account
+  paying it holds today, less every bill and transfer due out of it by
+  then, plus what is due into it before that day. Should that fall below
+  nothing, one notice names the first such day and every payment due on
+  it, `HOUSEHOLD_BILLS_REMIND` days ahead, as the bills' own come.
+- **The calendar.** Each payment from a month ago to a year ahead, as a
+  day's event named for the bill and its amount, which a phone keeps in a
+  calendar of its own named `Bills`.
+
+Rent's schedule, `Rent due`, is in the calendar and counts toward the funds,
+and its notices are the rent book's (section 13).
+
+**Setting it up.**
+
+1. In Actual, a schedule for each bill, with its payee, the account it is
+   paid from and its amount: `is approximately` for a bill that varies a
+   little, or `is between` for one that varies more. A schedule's own name
+   is what the notices and the calendar call it, or its payee's name where
+   it has none.
+2. `.env`. `make validate` checks each value.
+
+| Variable | Example | What it is |
+|---|---|---|
+| `HOUSEHOLD_BILLS` | `true` | install `personal-bills.timer`. `make bills` runs whatever this says |
+| `HOUSEHOLD_BILLS_BUDGETS` | `JOINT` | the budgets whose schedules are the bills, comma-separated: `A`, `B` or `JOINT`. Empty, `JOINT` while the joint budget is set, else `A` |
+| `HOUSEHOLD_BILLS_REMIND` | `2` | how many days before a bill is due its first notice comes, from 0 to 14 |
+| `HOUSEHOLD_BILLS_CREDIT` | `Card` | the accounts a credit limit covers, by name, comma-separated, never told of as short |
+| `HOUSEHOLD_BILLS_ALERT_AMOUNTS` | `false` | whether a notice may carry an amount and an account's name |
+| `HOUSEHOLD_BILLS_CALENDAR_TOKEN` | | the calendar's secret address, which `make reload` generates while the profile `bills` is on |
+
+3. `make bills DRY_RUN=1`. It builds the job's image first, as
+   `make household` does, then prints each bill due in the next month,
+   each past its date with no payment linked and each account that may be
+   short, and writes nothing. Then `make bills`, which writes the day's
+   notices and the calendar.
+4. `bills` in `COMPOSE_PROFILES`, for the calendar, then `make reload`,
+   which installs `personal-bills.timer`, generates the calendar's address
+   and starts the service that serves it.
+5. `make bills-calendar` prints the address. On each phone, at home or on
+   the VPN: on an iPhone, **Settings**, **Calendar**, **Calendar Accounts**,
+   **Add Account**, **Other**, **Add Subscribed Calendar**, then the address.
+   On Android, the app ICSx⁵, which adds it to the phone's own calendar.
+
+A budget of one partner's alone belongs in `HOUSEHOLD_BILLS_BUDGETS` only
+if both agree, as the notices go to a topic both phones read.
+
+**The notices.** `personal-bills.timer` reads the bills each morning between
+07:45 and 08:00 in `TZ`, ahead of the rent book. Then `scripts/bills.sh`
+sends each of the day's notices it has not sent before to
+`HOUSEHOLD_ALERT_URL`, or to `ALERT_URL` while it is empty, as rent's are.
+
+| Notice | When | ntfy priority |
+|---|---|---|
+| `Power due Wed 18 Mar` | once, `HOUSEHOLD_BILLS_REMIND` days before each payment | default |
+| `Power due tomorrow` | once, the day before | default |
+| `Power due today` | once, on the day | default |
+| `Internet not paid` | once, from 3 days after its date while no payment is linked, until a month after it | high |
+| `Funds low for Power` | once for each account and day it may be short, from `HOUSEHOLD_BILLS_REMIND` days before | high |
+
+A notice's title carries a bill's name in plain letters alone, accents
+dropped, as a notice's header must. A name with anything else is
+`A bill` there, and whole in the notice's text. Amounts and an account's
+name follow `HOUSEHOLD_BILLS_ALERT_AMOUNTS` as rent's follow
+`HOUSEHOLD_RENT_ALERT_AMOUNTS`: by default, only to the household's own
+ntfy. `scripts/bills.sh` sends only from a `bills.json` the job wrote that
+day, and keeps the key of each notice it sent in
+`/var/lib/personal-bills/sent.json` for 400 days.
+
+**The calendar.** The service `bills` serves `calendar/bills.ics`, which
+each run writes, at `https://bills.<DOMAIN>/<token>/bills.ics`. It holds
+each bill's name, amount and account, so its address is its credential,
+as any calendar shared by address is, and the Pi answers it on the LAN and
+the VPN alone. Every other path on that host, a mistyped address among
+them, gets the Pi's own 418, and none is logged. A phone asks for it every
+few hours. While the server sleeps
+in its quiet hours, a phone's request fails and it keeps the events it has,
+and the request never wakes the server. A lost phone, or anyone else who
+has had the address: empty `HOUSEHOLD_BILLS_CALENDAR_TOKEN`, `make reload`,
+then subscribe each phone again from `make bills-calendar`.
+
+**When it fails.** A failed run alerts as in section 8, every time, as the
+timer runs daily. The reason is in
+`journalctl -u personal-bills -n 30 --no-pager` and in
+`make bills DRY_RUN=1`.
+
+| The run says | Meaning | What to do |
+|---|---|---|
+| `... schedules in the budget "..." have an amount or a date the job cannot read whole` (note) | a schedule's amount or date is of a kind the job does not read | `make bills` shows what it made of each. Edit the schedule in Actual |
+| `no budget the bills are read from has an open account named ..., which HOUSEHOLD_BILLS_CREDIT lists` | an account was renamed or closed | correct `HOUSEHOLD_BILLS_CREDIT` |
+| `bills.json is not today's, so no bill notice is sent: ...` (note) | the job failed before writing it | the journal says why |
+| `the URL did not take a bill notice: curl ended ..., with the answer ...` | as for rent (section 13) | as for rent |
+| `bills.json holds a notice this script does not send: ...` | the job's image and `scripts/notices.py` are from different commits | `make household`, which builds the job from this checkout |
+
+**What it holds.** The bills are read with the job's own access (section 3),
+and nothing is written to Actual. `CONFIG_ROOT/household/bills.json`, mode
+0600, holds the day's notices, and `calendar/bills.ics` beside it the
+calendar. The service `bills` runs the job's image with its calendar's
+server alone and mounts that folder alone, read only. It holds nothing of
+Actual's or Up's. `scripts/notices.py` sends both rent's and the bills'
+notices, reads the job's file as root through no link
+(`../tools/nofollow.py`) and gives each notice to curl on its standard
+input. The job's lines in the journal name no bill and no amount. Tested end
+to end against actual-server 26.12.0, with the calendar served from the
+job's image (`tools/household/test/bills.test.mjs`), and the sender against
+a stand-in for ntfy (`../tests/notices.sh`). It has not run on the VM
+(docs/gaps.md, item 54).

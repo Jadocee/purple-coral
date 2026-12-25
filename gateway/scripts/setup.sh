@@ -20,10 +20,12 @@
 #                                      and move wg-easy's peers to WG_SUBNET
 #
 # A reload is the same order with the install-only steps left out: it never
-# writes .env, skips the preflight and the blocklists, though not the robot
-# vacuum's AdGuard rules, which follow .env, and runs the firewall step only
-# when what it would install differs from what is loaded. Changing a value
-# after the install is otherwise the same as installing it.
+# makes .env, though the sso and ntfy steps fill the keys it lacks. It skips
+# the preflight, the accounts' new passwords, the Proxmox host's own setup, the
+# VMs and the blocklists,
+# though not the robot vacuum's AdGuard rules, which follow .env, and runs the
+# firewall step only when what it would install differs from what is loaded.
+# Changing a value after the install is otherwise the same as installing it.
 #
 # Steps needing root call sudo themselves, so run this as the user who owns
 # the checkout rather than as root.
@@ -42,24 +44,28 @@ source "${ROOT}/../tools/progress.sh" ||
 # name|needs root|description
 STEPS=(
   "packages|yes|Podman and Debian's other packages at their floors (../tools/host-packages.sh)"
-  "env|no|Create .env: its secrets generated, its LAN and zone read from this host, and on a terminal the rest asked for"
+  "env|no|Create .env: its secrets generated, its LAN and zone read from this host, and on a terminal the rest asked for, the Proxmox host's address among them"
   "sso|no|Each VM's seed, and every OpenID client's secret derived from it, where .env holds none (../tools/sso-secret.py)"
+  "ntfy|no|The Pi's ntfy: its two passwords where .env holds none, and ALERT_URL and HOUSEHOLD_ALERT_URL pointed at it where each is empty (scripts/ntfy-setup.sh)"
   "preflight|no|Check the tools, a 64-bit host, and that .env is private and describes this LAN"
-  "validate|no|Run every pre-flight check (scripts/validate.sh)"
+  "validate|no|Check .env and what it makes, printing only what fails (scripts/validate.sh --install)"
   "host|yes|Networks, volumes, sysctls, Podman's settings and socket, the OS baseline (scripts/host-prep.sh)"
   "stack|yes|Start the containers, and restart any still running on an older render or config/static file"
   "adguard|yes|Complete AdGuard's setup wizard from this host, and hold its upstream, rate limit, cache, rewrite and look (scripts/adguard-setup.sh)"
   "authentik|yes|Converge Authentik on its blueprints: every route's access, Jellyfin's client, invitations (scripts/authentik-blueprints.sh)"
   "monitors|yes|Converge Uptime Kuma on its declared monitors, status page and alert channel (scripts/uptime-kuma.sh)"
-  "vpn|yes|Keep wg-easy's host, port, DNS, masquerade device and keepalive to .env (scripts/wg-easy-config.sh)"
+  "vpn|yes|Keep wg-easy's host, port, DNS, masquerade device and keepalive to .env, and its routing table off (scripts/wg-easy-config.sh)"
   "firewall|yes|VLAN and default-drop policy, auto-reverting (scripts/dmz-setup.sh)"
   "bouncer|yes|CrowdSec decisions enforced in nftables (scripts/bouncer-setup.sh)"
   "crowdsec|yes|CrowdSec registered with the Central API, sending no alert context or bans by hand, and never banning the allowlist's ranges (scripts/crowdsec-setup.sh)"
   "failover|yes|Floating DNS address and standby hand-off, when configured (scripts/failover-setup.sh)"
   "heartbeat|no|The heartbeat's check on healthchecks.io, made from HEALTHCHECKS_API_KEY while HEARTBEAT_URL is empty (../tools/healthchecks.py)"
-  "schedule|yes|Log rotation, pruning, backup and its off-box copy, drill, daily smoke test, the dashboard's CrowdSec and updates summaries, standby sync, heartbeat, geoblock list (scripts/schedule.sh)"
-  "filters|no|Apply the default AdGuard blocklists, the topics ADGUARD_BLOCK names, and the rules for the robot vacuum, the television and the work network (scripts/adguard-filters.sh)"
-  "smoke|yes|Prove the running deployment actually works (scripts/smoke.sh)"
+  "schedule|yes|Log rotation, pruning, backup and its off-box copy, drill, daily smoke test, the dashboard's CrowdSec and updates summaries, host health, Unbound's recursion probe, standby sync, heartbeat, geoblock list, weekly reboot (scripts/schedule.sh)"
+  "filters|no|Apply the default AdGuard blocklists, the topics ADGUARD_BLOCK names, and the rules for the robot vacuum, the television, the Quest, the work network and the media VM (scripts/adguard-filters.sh)"
+  "email|no|The email aliases on Cloudflare Email Routing while EMAIL_ALIAS_DOMAIN is set: routing on, EMAIL_FORWARD_TO their mailbox, the catch-all and the gateway's own addresses, and while EMAIL_SEND_FROM is set Email Sending and each member's address a destination (../tools/email-aliases.py)"
+  "accounts|yes|wg-easy's TOTP and akadmin's new password, each offered on a terminal while a password .env or a container's environment holds opens the account (scripts/wg-easy-totp.sh and scripts/authentik-password.sh)"
+  "proxmox|no|The Proxmox host's own setup over SSH, offered on a terminal while PROXMOX_HOST is set: this account's key put there, then what make proxmox-host runs (scripts/proxmox-ssh.sh)"
+  "vms|no|The LAN VMs, offered on a terminal once root on the Proxmox host takes this account's key: each made there and installed from here, with what only the operator knows asked first, as make proxmox-vm does (scripts/vm-install.sh)"
 )
 
 DRY_RUN=0
@@ -221,6 +227,40 @@ check_SECURITY_CONTACT() {
   return 0
 }
 
+# As validate.sh holds it: an address of its own on the LAN, outside the range
+# chain-admin admits, as the host is one of the machines that chain protects.
+check_PROXMOX_HOST() {
+  ADDR="$1" LAN="$(env_value LAN_SUBNET)" ADMIN="$(env_value ADMIN_SUBNET)" \
+    TAKEN="$(for key in PI_LAN_IP ROUTER_IP DNS_VIP STANDBY_LAN_IP $(sed -n 's/^\(VM_[A-Z0-9_]*_HOST\)=.*/\1/p' .env); do
+               printf '%s=%s\n' "${key}" "$(env_value "${key}")"
+             done)" python3 -I - <<'ADDR'
+import ipaddress, os, sys
+def refuse(why):
+    print(why)
+    sys.exit(1)
+try:
+    addr = ipaddress.IPv4Address(os.environ["ADDR"])
+except ValueError:
+    refuse("not an IPv4 address, written as four numbers with no leading zero")
+try:
+    lan = ipaddress.ip_network(os.environ["LAN"], strict=False)
+except ValueError:
+    lan = None
+if lan is not None and (addr not in lan or addr in (lan.network_address, lan.broadcast_address)):
+    refuse("not a host on LAN_SUBNET %s, where the Proxmox host is cabled" % lan)
+for line in os.environ["TAKEN"].splitlines():
+    key, _, value = line.partition("=")
+    if value == str(addr):
+        refuse("%s is %s's address: the host needs one of its own" % (addr, key))
+try:
+    admin = ipaddress.ip_network(os.environ["ADMIN"], strict=False)
+except ValueError:
+    admin = None
+if admin is not None and addr in admin:
+    refuse("inside ADMIN_SUBNET %s, the range chain-admin admits, which must not hold a host it protects" % admin)
+ADDR
+}
+
 # One value, asked until it passes its check or is left empty, printed as
 # KEY=value. The question and a refusal go to the terminal. 2 is the end of
 # input, which leaves this value and the rest for later.
@@ -266,6 +306,17 @@ env_ask() {
     [[ ${rc} -eq 2 ]] && break
   done
   return 0
+}
+
+# PROXMOX_HOST, offered while it is empty and the LAN is set: a host already
+# installed is then in every step's render, its route, monitors and tile among
+# them, and the proxmox step offers to set it up. Enter leaves the estate
+# without one, as .env.example ships it (docs/08-proxmox.md §13).
+env_proxmox() {
+  local line
+  [[ -z "$(env_value PROXMOX_HOST)" && ${LAN_LEFT} -eq 0 ]] || return 0
+  line="$(ask PROXMOX_HOST "PROXMOX_HOST, the Proxmox host's address once it is installed, or Enter for none yet")"
+  [[ -z "${line}" ]] || env_put .env PROXMOX_HOST "${line#*=}"
 }
 
 # The LAN, from this host's default route, in place of the example's, when the
@@ -344,6 +395,7 @@ step_env() {
     if [[ ${DRY_RUN} -eq 0 && -n "$(env_unset)" ]] && on_terminal; then
       echo "    .env exists, and these are still the example's: $(env_unset)"
       env_ask || return 1
+      env_proxmox || return 1
       env_left
       return
     fi
@@ -477,23 +529,27 @@ p.write_text(s)
     step makes. WG_ADMIN_PASSWORD opens wg-easy as 'admin', and
     AUTHENTIK_BOOTSTRAP_PASSWORD opens Authentik as 'akadmin', only until
     make wg-easy-totp and make authentik-password give each account a
-    password of its own, shown once, as the end of the install says. Each
-    VM's seed goes into its .env as SSO_SEED when you install it:
-    MEDIA_SSO_SEED into media/.env and PERSONAL_SSO_SEED into personal/.env.
-    Each VM derives its OpenID clients' secrets from it, as this .env's
-    were. DOZZLE_AGENT_CERT and DOZZLE_AGENT_KEY go into media/.env as they
-    are, for its logs profile, with that VM's address and 7007 in
-    DOZZLE_REMOTE_AGENTS here (docs/03-security.md, "Dozzle's agents"). Each
-    VM's COMPOSE_PROFILES comes back here: the media VM's as MEDIA_PROFILES,
-    the apps VM's as APPS_PROFILES and the personal VM's as
+    password of its own, shown once, as the end of the install says. What
+    a VM shares with this .env reaches its .env through a pipe, from the
+    admin machine, when you install it: each VM's seed as SSO_SEED, Dozzle's
+    pair, the addresses and the rest (../tools/vm-env.py):
+      ssh <you>@<this Pi> 'cd /opt/selfhost/gateway && make vm-env VM=media' |
+        ssh <you>@<the VM> 'cd /opt/selfhost/media && make env-import'
+    For the logs profile, put that VM's address and 7007 in
+    DOZZLE_REMOTE_AGENTS here (docs/03-security.md, "Dozzle's agents"). A
+    VM's COMPOSE_PROFILES comes back here once it differs: the media VM's as
+    MEDIA_PROFILES, the apps VM's as APPS_PROFILES and the personal VM's as
     PERSONAL_PROFILES.
 
-    Leave PROXMOX_HOST, each VM_*_HOST and the DMZ's two hosts empty until
-    each runs. Set them then, and make reload (docs/08-proxmox.md §13).
+    Leave each VM_*_HOST and the DMZ's two hosts empty until each runs.
+    PROXMOX_HOST is asked for below on a terminal, for a Proxmox host already
+    installed. The proxmox step offers to set that host up, and the vms step
+    to make and install the VMs on it, which sets each VM_*_HOST.
 NEXT
   env_detect || return 1
   if on_terminal; then
     env_ask || return 1
+    env_proxmox || return 1
   fi
   env_left
 }
@@ -516,10 +572,38 @@ step_sso() {
   echo "    made in .env: $(paste -sd' ' <<<"${made}")"
   if grep -q '_SSO_SEED$' <<<"${made}"; then
     cat <<'SEED'
-    Copy each new seed once into its VM's .env as SSO_SEED: PERSONAL_SSO_SEED
-    into personal/.env and MEDIA_SSO_SEED into media/.env. The VM's next
-    make reload derives from it every client secret its .env lacks.
+    Each new seed reaches its VM's .env as SSO_SEED, with every client
+    secret, by this Pi's make vm-env piped into that VM's make env-import
+    (../tools/vm-env.py). Then make reload there.
 SEED
+  fi
+}
+
+# The Pi's own ntfy, where every alert goes (docs/01-install.md, Being told
+# when something fails). Its passwords before preflight and validate, which
+# require them, and in make reload, so an install from before ntfy gains
+# them there.
+step_ntfy() {
+  if [[ ${DRY_RUN} -eq 1 ]]; then
+    echo "    would make the ntfy passwords .env lacks, and point an empty ALERT_URL and HOUSEHOLD_ALERT_URL at the Pi's ntfy"
+    return 0
+  fi
+  local said
+  said="$(./scripts/ntfy-setup.sh)" || return 1
+  if [[ -z "${said}" ]]; then
+    echo "    the ntfy passwords are in .env, and ALERT_URL and HOUSEHOLD_ALERT_URL are as they were"
+    return 0
+  fi
+  sed 's/^/    /' <<<"${said}"
+  if grep -q '^pointed' <<<"${said}"; then
+    cat <<'MOVED'
+    Every VM reads the new URLs by this Pi's make vm-env piped into its make
+    env-import, then make reload there. The Proxmox host's notifications move
+    at its next make proxmox-host (docs/08-proxmox.md §9). Each phone signs
+    in to https://ntfy.<domain> as reader, with
+    NTFY_READER_PASSWORD, and subscribes to alerts, household or both
+    (docs/01-install.md, Being told when something fails).
+MOVED
   fi
 }
 
@@ -649,7 +733,7 @@ PY
   )
 }
 
-step_validate() { run ./scripts/validate.sh; }
+step_validate() { run ./scripts/validate.sh --install; }
 step_host()     { run as_root ./scripts/host-prep.sh; }
 step_bouncer()  { run as_root ./scripts/bouncer-setup.sh; }
 step_crowdsec() { run as_root ./scripts/crowdsec-setup.sh; }
@@ -688,7 +772,7 @@ step_vpn() {
 # they read at their last start: Squid, Vector and CrowdSec with all of it, and
 # Traefik with its static file and, for its decision stream, the LAPI key. Its
 # routes it watches, and each rebuild of them re-reads the key for AppSec alone
-# (bouncer.go at plugin v1.8.4 starts the stream once per process). So a
+# (bouncer.go at plugin v1.8.5 starts the stream once per process). So a
 # changed .env or template reached the routes and nothing else, and after a
 # plain 'make up' it still does. The stack step restarts each reader whose
 # files now differ from what it started with. That is recorded in READ_RECORD
@@ -697,7 +781,7 @@ step_vpn() {
 # 'make restart': read what its files held just before this 'up', provided
 # nothing rewrote them after it started. Otherwise what it read is not known,
 # and it is restarted. Each tree is named after the service that reads it.
-READERS=(traefik squid vector crowdsec)
+READERS=(traefik squid vector crowdsec ntfy)
 READ_RECORD="${ROOT}/config/rendered/.readers"
 # Each file a service mounts from config/static, as service|path under it.
 # Read at the service's start like a render, and no up restarts it for a
@@ -716,7 +800,11 @@ STATIC_READS=(
   "dozzle-socket-proxy|socket-proxy/dozzle.cfg"
   "dozzle|dozzle/dozzle.yml"
   "homepage|homepage/purplecoral-header.jpg"
+  "ntfy|ntfy/start.sh"
   "unbound|unbound/unbound.conf"
+  "waker|waker/waking.html"
+  "waker|waker/cgi-bin/wake"
+  "waker|waker/cgi-bin/quiet"
 )
 # Every reader the stack step follows, the rendered trees' first, and the
 # files STATIC_READS gives each, as rendered_state names them, between spaces.
@@ -937,8 +1025,7 @@ step_firewall() {
   [[ ${DRY_RUN} -eq 1 ]] || FIREWALL_RAN=1
   # The DDNS updater's last cycle ran under the ruleset this one replaced: on
   # the reload that first loads gw-ddns's rules, a first cycle that reached
-  # nothing, and its next is five minutes away, after the smoke step reads it.
-  # Restarted, it runs one now.
+  # nothing, and its next is five minutes away. Restarted, it runs one now.
   if [[ ${DRY_RUN} -eq 0 && "$(systemctl is-active gw-cloudflare-ddns.service 2>/dev/null)" == active ]]; then
     echo "    restarting gw-cloudflare-ddns, so its next cycle runs under this ruleset"
     as_root "${ROOT}/../tools/stack.sh" "${ROOT}" restart cloudflare-ddns >/dev/null || return 1
@@ -962,14 +1049,17 @@ step_adguard() {
 # new install. This never fails the install: it either applies them or
 # explains when to.
 # A reload leaves the blocklists as the operator keeps them and applies only
-# what follows .env: the topics' lists and the blocked services, from
+# what follows .env: the topics' lists and rules and the blocked services, from
 # ADGUARD_BLOCK (docs/decisions.md, The household's blocked topics follow
-# .env), and the rules for the vacuum, the television and the work network,
-# from IOT_VACUUM_HOST, TV_HOST and WORK_SUBNET (docs/09-iot.md §6 and §8.3,
-# docs/10-work-devices.md §7).
+# .env), and the rules for the vacuum, the television, the Quest, the work
+# network and the media VM, from IOT_VACUUM_HOST, TV_HOST, QUEST_HOST,
+# WORK_SUBNET and VM_MEDIA_HOST (docs/09-iot.md §6 and §8.3,
+# docs/decisions.md, The Quest is refused Meta's shared CDN,
+# docs/10-work-devices.md §7, docs/decisions.md, The media VM resolves the
+# names its own scripts call).
 step_filters() {
-  local args=() what="blocklists, topics and the rules for the vacuum, the television and the work network"
-  [[ ${RELOAD} -eq 1 ]] && args=(--rules) what="the topics and the rules for the vacuum, the television and the work network"
+  local args=() what="blocklists, topics and the rules for the vacuum, the television, the Quest, the work network and the media VM"
+  [[ ${RELOAD} -eq 1 ]] && args=(--rules) what="topics and the rules for the vacuum, the television, the Quest, the work network and the media VM"
   if [[ ! -f .env ]] || ! grep -qE '^[[:space:]]*ADGUARD_USER=.' .env; then
     skip "AdGuard's account is not in .env: run 'make adguard-filters' once it is"
     return 0
@@ -979,25 +1069,158 @@ step_filters() {
     return 0
   fi
   ./scripts/adguard-filters.sh "${args[@]}" ||
-    echo "    ${what} not applied, for the reason above: make adguard-filters applies them once it is put right"
+    echo "    some or all of the ${what} did not apply, for the reasons above: make adguard-filters applies them once they are put right"
   return 0
 }
 
-step_smoke() {
+# Last, since nothing on the Pi waits on it: Cloudflare holds all of it. A
+# refused token, or a problem it reports, fails the step. Cloudflare out of
+# reach changes nothing, and the next make reload asks again. Aliases on
+# another mailbox stay there until make email MOVE=1 moves them, which sets
+# EMAIL_MOVE. While EMAIL_SEND_FROM is set, the members' addresses are read
+# from Authentik as root and piped to the tool, which makes each a
+# destination that Cloudflare sends a reset to.
+step_email() {
   if [[ ${DRY_RUN} -eq 1 ]]; then
-    printf '    would run: sudo ./scripts/smoke.sh\n'
+    printf '    would keep Email Routing for EMAIL_ALIAS_DOMAIN to .env while it is set, and Email Sending while EMAIL_SEND_FROM is\n'
     return 0
   fi
-  # Advisory, not fatal: several of its checks depend on the post-install
-  # steps in docs/01-install.md, which cannot be automated, so a first run
-  # legitimately fails on acme.json, and, as root or where sudo does not ask,
-  # on wg-easy's TOTP,
-  # which needs a code from the operator's authenticator, so no script here
-  # turns it on, and which goes on only after the vpn step above. The install
-  # has already happened by this point either way.
-  as_root ./scripts/smoke.sh ||
-    echo "    smoke test not clean: finish the post-install steps in docs/01-install.md, then 'make smoke'"
-  return 0
+  local move=()
+  [[ "${EMAIL_MOVE:-}" == 1 ]] && move=(--move)
+  if [[ -n "$(env_value EMAIL_ALIAS_DOMAIN)" && -n "$(env_value EMAIL_SEND_FROM)" ]]; then
+    as_root ./scripts/recovery-mail.sh members | python3 -I ../tools/email-aliases.py .env setup "${move[@]}" --members -
+  else
+    python3 -I ../tools/email-aliases.py .env setup "${move[@]}"
+  fi
+  case $? in
+    0) return 0 ;;
+    2) echo "    The next make reload asks again." >&2; return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# Offers make <target> while the check that follows says a password others
+# can read opens <account>, and names make <target> as the way to close it.
+# Otherwise the check's own words say what to do.
+account_offer() {
+  local who="$1" target="$2" what="$3" said rc yes
+  shift 3
+  said="$(as_root "$@" 2>&1)"; rc=$?
+  case "${rc}" in
+    0) echo "    ${who}: no password others can read opens it."; return 0 ;;
+    1) printf '%s\n' "${said}" | fold -s -w 74 | sed 's/ *$//; s/^/    /' ;;
+    *) skip "whether a password others can read opens ${who} could not be told. sudo make smoke says once it can"; return 0 ;;
+  esac
+  [[ "${said}" == *"make ${target}"* ]] || return 0
+  if ! on_terminal; then
+    skip "not on a terminal, which make ${target} needs. sudo make smoke fails until it has run"
+    return 0
+  fi
+  read -r -p "    Run make ${target} now, which ${what}? [Y/n] " yes || yes=n
+  if [[ "${yes,,}" == n* ]]; then
+    skip "make ${target} when you choose. sudo make smoke fails until it has run"
+    return 0
+  fi
+  as_root "./scripts/${target}.sh"
+}
+
+# The two passwords the install leaves where others can read them: wg-easy's
+# admin password in .env and its container's environment, and akadmin's
+# bootstrap password in .env and the worker's. Each command shows its new
+# password once, so a terminal alone is offered them. Both are offered even
+# when the first fails, and make wg-easy-totp and make authentik-password run
+# the same later (docs/01-install.md, Post-install).
+step_accounts() {
+  local failed=0
+  if [[ ${DRY_RUN} -eq 1 ]]; then
+    printf '    would offer wg-easy'"'"'s TOTP and akadmin'"'"'s new password while a password others can read opens either\n'
+    return 0
+  fi
+  account_offer "wg-easy's admin" wg-easy-totp "turns TOTP on and shows a new password once" \
+    ./scripts/wg-easy-config.sh --check-password || failed=1
+  account_offer akadmin authentik-password "shows akadmin's new password once" \
+    ./scripts/authentik-password.sh --check || failed=1
+  return "${failed}"
+}
+
+# This account's key on root@host, which the script logs in with. ssh-copy-id
+# adds the keys the host does not take yet, asking for root's password once,
+# which a fresh Proxmox host takes until the script's policy refuses it. A host
+# that takes one already is left as it is, where ssh-copy-id would only warn
+# that it skipped each key.
+proxmox_key() {
+  local host="$1"
+  ssh -n -o BatchMode=yes -o ConnectTimeout=10 root@"${host}" true 2>/dev/null && return 0
+  if ! compgen -G "${HOME}/.ssh/id_*.pub" >/dev/null; then
+    echo "    This account has no SSH key, so ssh-keygen makes one. Its passphrase, which Enter leaves empty, is asked at each login."
+    ssh-keygen -q -t ed25519 -f "${HOME}/.ssh/id_ed25519" || return 1
+  fi
+  cat <<'TRUST'
+    If ssh asks whether to trust the host's key, compare its fingerprint with
+    what ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub prints in the web
+    UI's Shell.
+TRUST
+  ssh-copy-id root@"${host}" && return 0
+  cat >&2 <<KEY
+    This account's key is not on root@${host}. Once the host refuses passwords,
+    add it in the web UI's Shell (docs/failure-modes.md), then run this step
+    again.
+KEY
+  return 1
+}
+
+# The Proxmox host's own setup, last, so a host out of reach holds up nothing
+# of this Pi's. A terminal alone is offered it: the host's first login asks
+# for root's password and for trust in the host's key. make proxmox-host runs
+# the same later (docs/08-proxmox.md §6).
+step_proxmox() {
+  local host yes
+  host="$(env_value PROXMOX_HOST)"
+  if [[ -z "${host}" ]]; then
+    skip "PROXMOX_HOST is empty. Once the host is installed, set it, then make reload and make proxmox-host (docs/08-proxmox.md §13)"
+    return 0
+  fi
+  if [[ ${DRY_RUN} -eq 1 ]]; then
+    printf '    would offer to set up the Proxmox host at %s over SSH, as make proxmox-host does\n' "${host}"
+    return 0
+  fi
+  if ! on_terminal; then
+    skip "not on a terminal, which the host's first login needs. make proxmox-host sets it up (docs/08-proxmox.md §6)"
+    return 0
+  fi
+  read -r -p "    Set up the Proxmox host at ${host} now, over SSH? [Y/n] " yes || yes=n
+  if [[ "${yes,,}" == n* ]]; then
+    skip "make proxmox-host sets it up when you choose (docs/08-proxmox.md §6)"
+    return 0
+  fi
+  proxmox_key "${host}" || return 1
+  ./scripts/proxmox-ssh.sh
+}
+
+# The LAN VMs, last, once root on the host takes this account's key, which
+# the proxmox step puts there. A terminal alone is offered them: they ask for
+# what only the operator knows, and which VMs it wants. make proxmox-vm runs
+# the same later (docs/08-proxmox.md §10).
+step_vms() {
+  local host
+  host="$(env_value PROXMOX_HOST)"
+  if [[ -z "${host}" ]]; then
+    skip "PROXMOX_HOST is empty, so the VMs wait for the host. make proxmox-vm makes them once it is set up (docs/08-proxmox.md §10)"
+    return 0
+  fi
+  if [[ ${DRY_RUN} -eq 1 ]]; then
+    printf '    would offer to make and install the LAN VMs on the Proxmox host at %s, as make proxmox-vm does\n' "${host}"
+    return 0
+  fi
+  if ! on_terminal; then
+    skip "not on a terminal, which the VMs' questions need. make proxmox-vm makes them (docs/08-proxmox.md §10)"
+    return 0
+  fi
+  if ! ssh -n -o BatchMode=yes -o ConnectTimeout=10 root@"${host}" true 2>/dev/null; then
+    skip "root@${host} takes no key of this account's yet. make proxmox-host, then make proxmox-vm (docs/08-proxmox.md §10)"
+    return 0
+  fi
+  ./scripts/vm-install.sh
 }
 
 # --- driver -----------------------------------------------------------------
@@ -1010,14 +1233,14 @@ for entry in "${STEPS[@]}"; do
   [[ -n "${FROM}" && "${name}" == "${FROM}" ]] && started=1
   [[ ${started} -eq 1 ]] || continue
   [[ -z "${ONLY}" || "${ONLY}" == "${name}" ]] || continue
-  [[ ${RELOAD} -eq 1 && " env preflight " == *" ${name} "* ]] && continue
+  [[ ${RELOAD} -eq 1 && " env preflight accounts proxmox vms " == *" ${name} "* ]] && continue
   SELECTED+=("${entry}")
 done
 
 if [[ ${RELOAD} -eq 1 ]]; then
-  echo "Applying .env to the running install. The env and preflight steps belong to an"
-  echo "install and are left out, and the filters step writes the rules for the vacuum"
-  echo "and the work network alone."
+  echo "Applying .env to the running install. The env, preflight, accounts, proxmox and"
+  echo "vms steps belong to an install and are left out, and the filters step writes the"
+  echo "topics and the rules alone, leaving the blocklists as they are."
 fi
 status=0
 
@@ -1056,14 +1279,14 @@ Reload complete. What .env also names, and no script here can change:
               one UDP forward. DMZ_SUBNET: the static route (docs/05-router.md)
   Public DNS  WG_HOST: an A record at the WAN address, DNS-only, which
               gw-cloudflare-ddns keeps while CF_DDNS_API_TOKEN is set. Its
-              proxy status stays as you leave it. DOMAIN: no address records
-              at all, publicly
+              proxy status stays as you leave it. make wan checks it.
+              DOMAIN: no address records at all, publicly
   AdGuard     a WG_HOST outside DOMAIN, if peers at home should reach wg0
               directly (docs/01-install.md, Changing .env after the install).
               The *.<domain> rewrite follows DOMAIN and PI_LAN_IP by itself
-  Media VM    DOMAIN, MEDIA_SSO_SEED or a JELLYFIN_, HOMARR_, QUI_ or
-              AURRAL_OIDC_CLIENT_SECRET set by hand: the same value in
-              media/.env, the seed as SSO_SEED and a secret as
+  Media VM    DOMAIN, MEDIA_SSO_SEED or a JELLYFIN_, HOMARR_, QUI_, AURRAL_
+              or AUDIOBOOKSHELF_OIDC_CLIENT_SECRET set by hand: the same
+              value in media/.env, the seed as SSO_SEED and a secret as
               <APP>_SSO_CLIENT_SECRET, then its make reload, and its
               make sso for Jellyfin
   Personal VM DOMAIN, PERSONAL_SSO_SEED or an <APP>_OIDC_CLIENT_SECRET
@@ -1076,6 +1299,13 @@ Reload complete. What .env also names, and no script here can change:
               needs the router's reservation, outside its DHCP pool
   Uptime Kuma UPTIME_KUMA_PASSWORD: the admin account's password, changed
               in Kuma's settings too, or the monitors step is refused
+  ntfy        NTFY_PASSWORD, which the ntfy step put in ALERT_URL and
+              HOUSEHOLD_ALERT_URL: each VM's make vm-env and env-import,
+              then its make reload, and make proxmox-host for the Proxmox
+              host. NTFY_READER_PASSWORD: each phone's sign-in
+  Email       EMAIL_FORWARD_TO: the link Cloudflare mails it, opened before
+              any alias forwards there, then make email MOVE=1 for the
+              aliases made before it
   Devices     DMZ hosts after a changed DMZ_PI_IP or PI_LAN_IP. WireGuard peers
               after a changed WG_HOST, WG_PORT, PI_LAN_IP or WG_SUBNET, which the
               vpn step lists above. An administrator's own device, given an
@@ -1095,17 +1325,30 @@ a router:
                DHCP DNS = <PI_LAN_IP> alone
                (<DNS_VIP> alone once failover is on), VLAN 20, static route.
                Change the DNS once make smoke's DNS lines pass
-  2. wg-easy   make wg-easy-totp: TOTP on for admin, its key shown here as
-               a QR code, and a new password shown once. WG_ADMIN_PASSWORD
-               stays in .env as it is. sudo make smoke and the daily run fail
-               until it is done. After that no script can write to wg-easy:
-               make reload names any value to set by hand (docs/01-install.md)
-  3. Authentik make authentik-password: a new password for akadmin, shown
-               once, and a value in .env that opens nothing. Then sign in at
-               https://auth.<domain> as akadmin and enrol a second factor.
-               The routes, groups and Jellyfin's client are already there.
-               make invite adds someone to the household (docs/01-install.md)
-  4. Standby   optional, and off while DNS_VIP and STANDBY_LAN_IP are empty.
+  2. WG_HOST   make wan: the WAN address, whether a forward can reach the
+               Pi through it, and the A record WG_HOST needs, DNS only.
+               Then a peer on a phone, tested on mobile data
+               (docs/02-networking.md, The endpoint from away)
+  3. wg-easy   unless the accounts step ran it, make wg-easy-totp: TOTP on
+               for admin, its key shown here as a QR code, and a new
+               password shown once. WG_ADMIN_PASSWORD stays in .env as it
+               is. sudo make smoke and the daily run fail until it is done.
+               After that no script can write to wg-easy: make reload names
+               any value to set by hand (docs/01-install.md)
+  4. Authentik unless the accounts step ran it, make authentik-password: a
+               new password for akadmin, shown once, and a value in .env
+               that opens nothing. sudo make smoke and the daily run fail
+               until it is done. Then sign in at https://auth.<domain> as
+               akadmin and enrol a second factor. The routes, groups and
+               Jellyfin's client are already there. make invite adds
+               someone to the household (docs/01-install.md)
+  5. Proxmox   optional, with PROXMOX_HOST set and its step run: the host's
+               upgrade and reboot, then TOTP for root@pam. Its firewall,
+               which the step turns on from .env, proved from a phone
+               outside ADMIN_SUBNET (docs/08-proxmox.md §6 to §8). Each VM
+               the vms step installed: its address reserved on the router
+               for the MAC that step printed (docs/05-router.md §1)
+  6. Standby   optional, and off while DNS_VIP and STANDBY_LAN_IP are empty.
                To turn it on: set both and make reload. Then build
                standby/ on a Pi Zero 2 W, put its AdGuard
                account in .env as STANDBY_ADGUARD_USER and

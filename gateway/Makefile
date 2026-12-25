@@ -5,9 +5,10 @@ STACK := ../tools/stack.sh .
 
 .PHONY: help setup packages reload validate up down stop start purge reinstall restart render logs ps pull update backup restore drill \
         backup-push backup-verify check-tags cache-report schedule adguard adguard-filters vacuum-report smoke client-env \
-        inventory inventory-baseline \
+        inventory inventory-baseline wan vm-env \
         ban unban decisions crowdsec crowdsec-enrol dmz bouncer clean invite authentik-password wg-easy-totp monitors \
-        failover handover reclaim failover-status standby-sync geo secret-files pg-upgrade renovate-key nametag nutrition
+        failover handover reclaim failover-status standby-sync geo secret-files pg-upgrade renovate-key nametag nutrition wake proxmox-host proxmox-vm ntfy \
+        email aliases alias alias-burn test-mail
 
 help:
 	@grep -E '^[a-z-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
@@ -93,7 +94,7 @@ ps: ## Each unit's state and its container's, health included
 adguard: ## Complete AdGuard's wizard if open, and hold its upstream, rate limit, cache, rewrite and look (CHECK=1 compares only)
 	@sudo ./scripts/adguard-setup.sh $(if $(filter 1,$(CHECK)),--check)
 
-adguard-filters: ## Apply the default blocklists to AdGuard Home (idempotent), ADGUARD_BLOCK's topics, and the rules for the vacuum, the television and the work network
+adguard-filters: ## Apply the default blocklists to AdGuard Home (idempotent), ADGUARD_BLOCK's topics, and the rules for the vacuum, the television, the Quest, the work network and the media VM
 	@./scripts/adguard-filters.sh
 
 vacuum-report: ## What the robot vacuum asked AdGuard, name by name, against vacuum.txt: make vacuum-report [DAYS=7]
@@ -111,11 +112,20 @@ invite: ## A one-use link that adds someone to the household: make invite [FOR=n
 authentik-password: ## A new random password for akadmin, shown once, and one in .env that opens nothing
 	@sudo ./scripts/authentik-password.sh
 
+test-mail: ## Authentik's test message to EMAIL_FORWARD_TO through Cloudflare, the route a password reset takes
+	@sudo ./scripts/recovery-mail.sh test
+
 wg-easy-totp: ## TOTP on for wg-easy's admin, its key shown as a QR code, and a new password shown once
 	@sudo ./scripts/wg-easy-totp.sh
 
 monitors: ## Make Uptime Kuma hold exactly the monitors and status page in config/templates/uptime-kuma (CHECK=1 compares only)
 	@sudo ./scripts/uptime-kuma.sh $(if $(filter 1,$(CHECK)),--check)
+
+vm-env: ## What VM=media, apps, personal or renovate shares with this .env, for a pipe into its make env-import (SHOW=1 prints it)
+	@SHOW='$(SHOW)' python3 -I ../tools/vm-env.py export '$(VM)'
+
+wan: ## This connection's WAN address, whether a forward can reach the Pi through it, and the record WG_HOST needs [ROUTER_WAN=address]
+	@./scripts/wan.sh $(if $(ROUTER_WAN),--router-wan '$(ROUTER_WAN)')
 
 client-env: ## Print the addressing a LAN client needs to run scripts/client-check.sh (nothing secret)
 	@./scripts/client-check.sh --print-env
@@ -125,6 +135,29 @@ inventory: ## Who is on the LAN, what it grants them, and what has appeared sinc
 
 inventory-baseline: ## Record the current LAN membership as the baseline (FORCE=1 records it with a source down)
 	@sudo ./scripts/lan-inventory.sh --baseline $(if $(filter 1,$(FORCE)),--force)
+
+ntfy: ## The Pi's ntfy: its passwords where .env holds none, and ALERT_URL and HOUSEHOLD_ALERT_URL pointed at it where each is empty
+	@./scripts/setup.sh --only ntfy
+
+# The email aliases on Cloudflare Email Routing (../tools/email-aliases.py).
+# NAME and NOTE are read from the command line alone, so a NAME the login
+# shell exports is never taken for an alias. Each reaches the tool as typed:
+# make's own value, unexpanded, in single quotes with each quote in it
+# escaped, so a $ is kept and a quote is never shell syntax. Never exported,
+# since make expands a value it puts in the environment.
+typed = $(if $(findstring command line,$(origin $(1))),$(subst ','\'',$(value $(1))))
+unexport NAME NOTE
+email: ## Email Routing for EMAIL_ALIAS_DOMAIN as .env says: mailbox, catch-all, the gateway's own addresses, and Email Sending while EMAIL_SEND_FROM is set (MOVE=1 moves aliases on another mailbox to it)
+	@EMAIL_MOVE='$(filter 1,$(MOVE))' ./scripts/setup.sh --only email
+
+aliases: ## Every email alias at EMAIL_ALIAS_DOMAIN, what each does, and what becomes of an address with none
+	@python3 -I ../tools/email-aliases.py .env list
+
+alias: ## An email alias forwarding to EMAIL_FORWARD_TO, or a burnt one put back: make alias [NAME=shop] [NOTE='the shop']
+	@python3 -I ../tools/email-aliases.py .env add '$(call typed,NAME)' '$(call typed,NOTE)'
+
+alias-burn: ## Drop an email alias's mail from now on, whatever the catch-all does: make alias-burn NAME=shop
+	@python3 -I ../tools/email-aliases.py .env burn '$(call typed,NAME)'
 
 dozzle-pair: ## Make the pair Dozzle and its agents authenticate with, where .env holds none (RENEW=1 replaces it)
 	@./scripts/dozzle-pair.sh $(if $(filter 1,$(RENEW)),--renew)
@@ -203,8 +236,22 @@ standby-sync: ## Push AdGuard settings to the standby now and verify (FORCE=1 ov
 	    { echo "Failed, or not installed. See: journalctl -u gateway-standby-sync.service -n 60" >&2; exit 1; }; \
 	fi
 
-schedule: ## Install log rotation, pruning, the nightly backup and its off-box copy, weekly drill, daily smoke test, CrowdSec's daily upkeep, the dashboard's CrowdSec and updates summaries, standby sync, heartbeat and geoblock list
+schedule: ## Install log rotation, pruning, the nightly backup and its off-box copy, weekly drill, daily smoke test, CrowdSec's daily upkeep, the dashboard's CrowdSec and updates summaries, host health, Unbound's recursion probe, standby sync, heartbeat, geoblock list and weekly reboot
 	@sudo ./scripts/schedule.sh
+
+wake: ## Wake the Proxmox host by its magic packet, unless it answers already (PROXMOX_MAC, docs/08-proxmox.md §14)
+	@sudo ./scripts/wake.sh
+
+# ARGS, the script's options, and REBOOT are read from the command line
+# alone, so a variable the shell exports neither restarts the host nor adds an
+# option. ARGS reaches the script as typed, as NAME and NOTE do above.
+unexport ARGS REBOOT
+proxmox-host: ## The Proxmox host's setup over SSH with ALERT_URL, its resolvers and its firewall from .env, then this account's ssh held to its post-quantum host key (CHECK=1 compares, ARGS='--gpu auto', REBOOT=1 restarts the host, waits for it and checks it)
+	@./scripts/proxmox-ssh.sh $(if $(filter 1,$(call typed,REBOOT)),--reboot) $(if $(filter 1,$(CHECK)),--check) '$(call typed,ARGS)'
+
+# VM is read from the command line alone here, as ARGS is above.
+proxmox-vm: ## Make and install the LAN VMs on the Proxmox host from here, asking first for what only the operator knows (VM='media apps' names them, docs/08-proxmox.md §10)
+	@./scripts/vm-install.sh '$(call typed,VM)'
 
 decisions: ## List active CrowdSec bans
 	$(STACK) exec crowdsec cscli decisions list

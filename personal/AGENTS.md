@@ -15,8 +15,9 @@ The personal stack for one Proxmox VM on the LAN, behind the Raspberry Pi
 that runs gateway/. The Pi terminates TLS, authenticates and routes. This VM
 runs the couple's own apps: Actual Budget, Ghostfolio with its Postgres and
 Valkey, Wallos, linkding and the household ledger's job, which keeps the two
-partners' private budgets agreeing on who owes whom. openGym, Inbox Zero,
-Nametag and openNutrition are installs of their own, each behind a profile.
+partners' private budgets agreeing on who owes whom and keeps the rent book.
+openGym, Inbox Zero, Nametag and openNutrition are installs of their own,
+each behind a profile.
 
 The gateway's design assumes two things about the VM that only the VM can
 enforce: that it answers the Pi and nothing else, and that what runs on it,
@@ -31,9 +32,10 @@ follows: each app's own way round Authentik is shut, and the data leaves the
 VM only encrypted.
 
 Still open: nothing has run on a Proxmox host or on the VM itself, only
-openGym's sign-in here has run through Authentik itself and neither of Up's
-feeds has run against Up (section 7, items 3, 38, 41 and 42). openGym's
-backup and restore have not run, nor has its memory been measured (item 39).
+openGym's sign-in here has run through Authentik itself, neither of Up's
+feeds has run against Up and no rent notice has gone through ntfy (section
+7, items 3, 38, 41, 42 and 53). openGym's backup and restore have not run,
+nor has its memory been measured (item 39).
 
 ---
 
@@ -50,20 +52,24 @@ Pi (PI_LAN_IP) ──► VM_PERSONAL_HOST:<port> ──► table inet personal, 
  personal_direct, icc off                               personal_ingress, icc off
  linkding 172.29.1.11  wallos 172.29.1.12               actual 172.29.2.10
  ghostfolio 172.29.1.13  up-fetch, run only             nametag 172.29.2.16
-                                                        opengym-api 172.29.2.17
+ inbox-zero 172.29.1.14                                 opengym-api 172.29.2.17
                  │                                      opengym
                  │                                                          │
                  ▼ the internet, DNS_SERVERS,                               ▼ .10, .16, .17: the Pi's 443
    .11 to .13: the Pi's 443, for Authentik            .16: public tcp 465 and 587,
-   (no other address at home)                         and DNS_SERVERS, ✗ nothing else
+   .14: the Pi's 443, for Ollama                      and DNS_SERVERS, ✗ nothing else
+   (no other address at home)
 
  personal_folio (internal): ghostfolio, ghostfolio-db, ghostfolio-cache.
  personal_apps (internal): actual, and the household job while it runs.
+ personal_ingress: the bills' calendar too, from a dynamic address, with
+   no egress at all.
  personal_gym (internal): opengym, and opengym-api at 172.29.6.10.
  personal_inbox (internal): inbox-zero, inbox-zero-db, inbox-zero-cache,
    inbox-zero-kv, inbox-zero-relay. inbox-zero and its relay are on
-   personal_direct too, from dynamic addresses: Gmail, Google's sign-in,
-   the model and Pub/Sub, pulled.
+   personal_direct too, inbox-zero at 172.29.1.14 and the relay from a
+   dynamic address: Gmail, Google's sign-in, a provider's model and
+   Pub/Sub, pulled.
  personal_circle (internal): nametag, and nametag-db at 172.29.8.10.
  personal_nutrition (internal): opennutrition, the seed while it runs, and
    opennutrition-db at 172.29.9.10. opennutrition is on personal_direct
@@ -76,7 +82,7 @@ Pi (PI_LAN_IP) ──► VM_PERSONAL_HOST:<port> ──► table inet personal, 
 
 | Network | Bridge | Subnet, dynamic range | Internal | ICC | Egress the firewall allows |
 |---|---|---|---|---|---|
-| `personal_direct` | `pers-direct` | 172.29.1.0/24, .128/25 | no | off | the internet, up-fetch's Up API among it, from a dynamic address while it runs, and DNS to `DNS_SERVERS`. The Pi's 443 from linkding's, Wallos's and Ghostfolio's fixed addresses alone, and no other address at home |
+| `personal_direct` | `pers-direct` | 172.29.1.0/24, .128/25 | no | off | the internet, up-fetch's Up API among it, from a dynamic address while it runs, and DNS to `DNS_SERVERS`. The Pi's 443 from the fixed addresses of linkding, Wallos and Ghostfolio, for Authentik, and of Inbox Zero, for Ollama, alone, and no other address at home |
 | `personal_ingress` | `pers-ingress` | 172.29.2.0/24, .128/25 | no | off | none, but the Pi's 443 from the fixed addresses of Actual, Nametag and openGym's server, and public tcp 465 and 587 and DNS to `DNS_SERVERS` from Nametag's: it exists so a container can publish a port, openGym's nginx's among them |
 | `personal_apps` | `pers-apps` | 172.29.3.0/24, .128/25 | yes | on | none: Actual and the household job |
 | `personal_folio` | `pers-folio` | 172.29.4.0/24, .128/25 | yes | on | none: Ghostfolio, its Postgres and its Valkey |
@@ -89,8 +95,8 @@ The eight rows are `PERSONAL_NETWORKS` in `scripts/lib.sh`, the fixed
 addresses `PERSONAL_FIXED` there, and the ports each app publishes on
 `VM_PERSONAL_HOST`, host to container, are Actual's 5006:5006, Ghostfolio's
 3333:3333, Wallos's 8282:80, linkding's 9090:9090, openGym's 8383:8080,
-Inbox Zero's 8484:3000, Nametag's 8585:3000 and openNutrition's
-8686:3000.
+Inbox Zero's 8484:3000, Nametag's 8585:3000, openNutrition's 8686:3000 and
+the bills' calendar's 8787:8080.
 
 ---
 
@@ -131,12 +137,12 @@ Inbox Zero's 8484:3000, Nametag's 8585:3000 and openNutrition's
 5. **Every exception in the firewall is keyed to a fixed address**, below
    its network's dynamic range, set by the service's `ipv4_address`,
    declared in `PERSONAL_FIXED` and written literally in the namespace's
-   template.
-   `validate.sh` ties the three together both ways, reading the template as
-   nft lists it, holds the exception to the Pi's 443 to the six apps
-   that sign in through Authentik, and fails any accept towards the LAN,
-   from a network other than `personal_direct`, that names no fixed source
-   address. `smoke.sh` proves each from inside the container that holds it.
+   template. `validate.sh` ties the three together both ways, reading the
+   template as nft lists it, holds the exception to the Pi's 443 to the
+   seven apps that sign in through Authentik and Inbox Zero's model, and
+   fails any accept towards the LAN, from a network other than
+   `personal_direct`, that names no fixed source address. `smoke.sh` proves
+   each from inside the container that holds it.
 6. **No network has a name service, and the Pi is admitted before the
    relay.** Each network is made with no name service, so each container
    asks `DNS_SERVERS` itself, from its own address, where the namespace's
@@ -250,22 +256,27 @@ Inbox Zero's 8484:3000, Nametag's 8585:3000 and openNutrition's
     Actual's own import. That import gives a row typed by hand, or a
     transfer's far side, the matching transaction's ID. It also stamps those
     accounts' split lines (invariant 18), with a starting balance only in an
-    account that holds nothing yet. The harness in `tools/household/test`
-    holds each against actual-server 26.12.0, the rows it must leave alone
-    among them (section 5).
+    account that holds nothing yet. The rent book changes no transaction.
+    In the budget `HOUSEHOLD_RENT_BUDGET` names, it keeps the one-time
+    schedule `Rent due`, found by its name, and the two cards of the
+    dashboard page `Rent`, each found by its first line. It leaves a
+    repeating schedule of that name and every other card alone. The harness in `tools/household/test` holds
+    each against actual-server 26.12.0, the rows it must leave alone among
+    them (section 5).
 18. **Up's feed is split by what each half holds, and `validate.sh` holds
-    the split.** `up-fetch` is the household job's own image, never
-    pulled, with `node /app/src/up-fetch.js` as its entrypoint, on
-    `personal_direct` alone, mounting `CONFIG_ROOT/household/feeds` at
-    `/feeds` and nothing else, on a read-only root, and given no
-    `HOUSEHOLD_TOKEN`, `ACTUAL_SERVER_URL` or budget password. The job,
-    also read-only, is given no Up token. An `up-fetch` that reached Actual
-    or held its token would put both budgets one hop from the internet. A
-    job holding an Up token would put that token one hop from Actual's
-    compromise. The feed imports settled transactions alone, never one
-    whose Up ID the account already holds, deleted or not, and stamps every
-    split line in a fed account that an import could merge into, first.
-    `tools/household/test/up.test.mjs` holds each.
+    the split.** `up-fetch` is an image of its own, built from
+    `tools/up-fetch` and never pulled: the Rust binary alone, FROM scratch,
+    run by the image's own entrypoint. It is on `personal_direct` alone,
+    mounting `CONFIG_ROOT/household/feeds` at `/feeds` and nothing else, on
+    a read-only root and given no `HOUSEHOLD_TOKEN`, `ACTUAL_SERVER_URL` or
+    budget password. The job, also read-only, is given no Up token. An
+    `up-fetch` that reached Actual or held its token would put both budgets
+    one hop from the internet. A job holding an Up token would put that
+    token one hop from Actual's compromise. The feed imports settled
+    transactions alone, never one whose Up ID the account already holds,
+    deleted or not, and stamps every split line in a fed account that an
+    import could merge into, first. `tools/household/test/up.test.mjs`
+    holds each.
 
 ---
 
@@ -285,33 +296,38 @@ The contract, all of it:
   openNutrition while `nutrition` is.
   The router reserves `VM_PERSONAL_HOST`, 192.168.0.23 in the examples,
   outside its DHCP pool (the gateway's docs/05-router.md).
-- Each port the gateway routes to (5006, 3333, 8282, 9090, 8383, 8484, 8585
-  and 8686) is published here on `VM_PERSONAL_HOST`, in short syntax. Its
-  `personal.yaml.tmpl` has one router per service here, named for it:
-  `actual` at `budget.${DOMAIN}`, `ghostfolio` at `wealth.${DOMAIN}`,
-  `wallos` at `subs.${DOMAIN}`, `linkding` at `links.${DOMAIN}`, `opengym`
-  at `gym.${DOMAIN}`, `inbox-zero` at `inbox.${DOMAIN}`, `nametag` at
-  `circle.${DOMAIN}` and `opennutrition` at `nutrition.${DOMAIN}`, with
-  `opennutrition-integration` beside it. Each router's health check, and its
-  Uptime Kuma monitor keyed by the same name, asks the path the service's
-  healthcheck here asks, read from
+- Each port the gateway routes to (5006, 3333, 8282, 9090, 8383, 8484,
+  8585, 8686 and 8787) is published here on `VM_PERSONAL_HOST`, in short
+  syntax. Its `personal.yaml.tmpl` has one router per service here, named
+  for it: `actual` at `budget.${DOMAIN}`, `ghostfolio` at
+  `wealth.${DOMAIN}`, `wallos` at `subs.${DOMAIN}`, `linkding` at
+  `links.${DOMAIN}`, `opengym` at `gym.${DOMAIN}`, `inbox-zero` at
+  `inbox.${DOMAIN}`, `nametag` at `circle.${DOMAIN}` and `opennutrition` at
+  `nutrition.${DOMAIN}`, with `opennutrition-integration` beside it. Its
+  `personal-polled.yaml.tmpl` has `bills` at `bills.${DOMAIN}`, which
+  devices poll in the background, so it wakes no sleeping host. Each
+  router's health check, and its Uptime Kuma monitor keyed by the same
+  name, asks the path the service's healthcheck here asks, read from
   `http://127.0.0.1:<container port><path>`: `/health`, `/api/v1/health`,
-  `/health.php`, `/health`, `/api/health`, `/api/health`, `/api/health` and
-  `/api/v1/health`. Inbox Zero's webhooks and scheduled routes are refused
-  there, 418, as only its relay here calls them, and so are Nametag's
-  scheduled calls, which `scripts/circle.sh` makes on the VM, its billing
-  and its own password sign-up and reset. Ghostfolio's sign-in by security
-  token, its anonymous sign-up and the routes that issue a token are refused
-  there too, so its sign-in through Authentik is the one way to an account.
-  openNutrition's AI settings and its sign-in for another device are refused
-  there as well, as `AI_PROVIDER=none` here holds only until one save of the
-  first.
-- Every route but `opennutrition-integration` is on `chain-personal`,
-  chain-household's composition (security-headers, lan-only, compress,
-  authentik), and every application on it admits the group `personal` alone.
-  `opennutrition-integration` serves openNutrition's pairing redeem and
-  summary to openGym's web app on `chain-internal`, by their exact paths and
-  methods, for the origin `INTEGRATION_ORIGINS` names here. Every chain's
+  `/health.php`, `/health`, `/api/health`, `/api/health`, `/api/health`,
+  `/api/v1/health` and `/health`. Inbox Zero's webhooks and scheduled
+  routes are refused there, 418, as only its relay here calls them, and so
+  are Nametag's scheduled calls, which `scripts/circle.sh` makes on the VM,
+  its billing and its own password sign-up and reset. Ghostfolio's sign-in
+  by security token, its anonymous sign-up and the routes that issue a token
+  are refused there too, so its sign-in through Authentik is the one way to
+  an account. openNutrition's AI settings and its sign-in for another device
+  are refused there as well, as `AI_PROVIDER=none` here holds only until one
+  save of the first.
+- Every route but `opennutrition-integration` and `bills` is on
+  `chain-personal`, chain-household's composition (security-headers,
+  lan-only, compress, authentik), and every application on it admits the
+  group `personal` alone. `opennutrition-integration` serves openNutrition's
+  pairing redeem and summary to openGym's web app on `chain-internal`, by
+  their exact paths and methods, for the origin `INTEGRATION_ORIGINS` names
+  here. `bills` serves the calendar's one secret path on `chain-internal`,
+  as a phone's calendar passes no forward auth, and `bills-refused` answers
+  the rest of its host with Traefik's 418. Every chain's
   `security-headers` empties `CF-Connecting-IP`, which openNutrition's
   throttles would read first. Membership is given by hand in Authentik,
   never by an invitation, which lands in `jellyfin-users` or another group
@@ -436,8 +452,9 @@ make smoke
 
 A change to a published port, a health path, a sign-in setting or a shared
 value: run the gateway's `make validate` with this directory beside it as
-well. A change under `tools/household`, or a move of Actual's pin:
-`cd tools/household && npm ci && npm test` (docs/06-household.md,
+well. A change under `tools/household` or `tools/up-fetch`, or a move of
+Actual's pin: `cargo test` and `cargo build --release` in `tools/up-fetch`,
+then `cd tools/household && npm ci && npm test` (docs/06-household.md,
 section 9).
 
 ---

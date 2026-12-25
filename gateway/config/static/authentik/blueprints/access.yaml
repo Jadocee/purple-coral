@@ -1,9 +1,10 @@
 # Who reaches what, declared here rather than clicked together in Authentik's
 # UI: the four groups, a forward-auth provider and application for every
 # route that carries forward auth, the embedded outpost that answers for them,
-# and the OpenID clients Jellyfin's SSO plugin, Homarr, qui, Aurral and the
-# personal VM's Actual, Ghostfolio, Wallos, linkding, Nametag and openGym sign
-# in through. openNutrition there has forward auth alone.
+# and the OpenID clients Jellyfin's SSO plugin, Homarr, qui, Aurral,
+# Audiobookshelf and the personal VM's Actual, Ghostfolio, Wallos, linkding,
+# Nametag, openGym and Inbox Zero sign in through. openNutrition there has
+# forward auth alone.
 #
 # Every chain-admin router has an application here bound to gateway-admins,
 # and every chain-personal router one bound to personal. An application with
@@ -14,7 +15,7 @@
 #
 # Each application the user interface's library shows wears an icon from the
 # Font Awesome set Authentik's pages already carry (fa://, elements/AppIcon.ts
-# at 2026.11.0), in place of its initial, so the library fetches no image from
+# at 2026.11.1), in place of its initial, so the library fetches no image from
 # another site, which the pages' content security policy would refuse anyway.
 # make validate fails on a shown application without one.
 #
@@ -38,7 +39,7 @@ context:
     mode: forward_single
     # Off, as upstream advises where the application reads Authorization
     # itself, as the *arrs and Proxmox do. It does not stop an app password
-    # signing in without the second factor: the 2026.11.0 outpost takes the
+    # signing in without the second factor: the 2026.11.1 outpost takes the
     # header either way, and this picks only a 401 over the sign-in redirect
     # (src/outpost/proxy/auth.rs and application/handlers/mod.rs). What stops
     # it is Traefik sending the outpost no Authorization at all
@@ -561,7 +562,7 @@ entries:
     # AURRAL_SSO_CLIENT_ID is this client_id, and its secret this secret.
     # Aurral asks for openid and profile with PKCE (S256) and a nonce, sends
     # its secret by HTTP Basic, and reads the groups claim again at each
-    # sign-in (backend/services/oidcAuth.ts at v3.3.0). It admits the
+    # sign-in (backend/services/oidcAuth.ts at v3.5.2). It admits the
     # household's media groups and gateway-admins, as its own
     # OIDC_ALLOWED_GROUPS does, and makes gateway-admins its administrators.
     # It keys an account on the issuer and sub, so a household member who
@@ -595,6 +596,67 @@ entries:
       attrs: {order: 1}
     - model: authentik_policies.policybinding
       identifiers: {target: !KeyOf app-aurral, group: !KeyOf gateway-admins}
+      attrs: {order: 2}
+
+  audiobookshelf:
+    # The client the media repository's Audiobookshelf signs in through, at
+    # audiobooks.DOMAIN with no forward auth, as Jellyfin's: its
+    # AUDIOBOOKSHELF_SSO_CLIENT_ID is this client_id, and its secret this
+    # secret, which media/scripts/audiobookshelf.sh puts in Audiobookshelf's
+    # settings. Its web client returns to /auth/openid/callback, and its
+    # phone apps to /auth/openid/mobile-redirect, which hands the code on to
+    # the app (server/auth/OidcAuthStrategy.js at v3.0.1). It asks for
+    # openid, profile and email, and for the scope its group claim names,
+    # which decides each account's role at every sign-in. It makes an account
+    # for a newcomer, keyed on sub and named by preferred_username, and
+    # refuses no name already taken. So its profile is Jellyfin's, with
+    # sso-<username>: an invitee who chose the name of the media VM's local
+    # administrator would otherwise get an account beside it of that name,
+    # which a password sign-in may then find instead. No e-mail scope: it
+    # needs no address.
+    - model: authentik_providers_oauth2.scopemapping
+      id: scope-audiobookshelf-role
+      identifiers: {name: Audiobookshelf role}
+      attrs:
+        scope_name: audiobookshelf_role
+        description: Your role in Audiobookshelf
+        expression: |
+          if ak_is_group_member(request.user, name="gateway-admins"):
+              return {"audiobookshelf_role": ["admin"]}
+          if ak_is_group_member(request.user, name="jellyfin-users") or ak_is_group_member(request.user, name="jellyfin-admins"):
+              return {"audiobookshelf_role": ["user"]}
+          return {}
+    - model: authentik_providers_oauth2.oauth2provider
+      id: provider-audiobookshelf
+      identifiers: {name: Audiobookshelf}
+      attrs:
+        <<: *provider-flows
+        client_type: confidential
+        client_id: audiobookshelf
+        client_secret: !Env AUDIOBOOKSHELF_OIDC_CLIENT_SECRET
+        grant_types: [authorization_code]
+        redirect_uris:
+          - matching_mode: strict
+            url: !Format [https://audiobooks.%s/auth/openid/callback, !Context domain]
+          - matching_mode: strict
+            url: !Format [https://audiobooks.%s/auth/openid/mobile-redirect, !Context domain]
+        signing_key: !Find [authentik_crypto.certificatekeypair, [name, authentik Self-signed Certificate]]
+        property_mappings:
+          - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-openid]]
+          - !KeyOf scope-jellyfin-profile
+          - !KeyOf scope-audiobookshelf-role
+    - model: authentik_core.application
+      id: app-audiobookshelf
+      identifiers: {slug: audiobookshelf}
+      attrs: {name: Audiobookshelf, group: Media, provider: !KeyOf provider-audiobookshelf, meta_icon: fa://fa-headphones}
+    - model: authentik_policies.policybinding
+      identifiers: {target: !KeyOf app-audiobookshelf, group: !KeyOf jellyfin-users}
+      attrs: {order: 0}
+    - model: authentik_policies.policybinding
+      identifiers: {target: !KeyOf app-audiobookshelf, group: !KeyOf jellyfin-admins}
+      attrs: {order: 1}
+    - model: authentik_policies.policybinding
+      identifiers: {target: !KeyOf app-audiobookshelf, group: !KeyOf gateway-admins}
       attrs: {order: 2}
 
   apps:
@@ -728,7 +790,7 @@ entries:
     # them: this claim is the same for both, so each partner's own Authentik
     # identity signs in to that one account. Only for members of personal,
     # counted through inherited groups as a binding counts them
-    # (ak_is_group_member reads User.all_groups at 2026.11.0), so the claim
+    # (ak_is_group_member reads User.all_groups at 2026.11.1), so the claim
     # stays the couple's whatever else Wallos's client is ever bound to.
     - model: authentik_providers_oauth2.scopemapping
       id: scope-wallos
@@ -952,7 +1014,7 @@ entries:
       attrs: {order: 0}
     # openGym admits whom the claim its OIDC_GROUPS_CLAIM names places in one
     # of its OIDC_ALLOWED_GROUPS. Upstream's profile scope lists the groups a
-    # user is in directly, and none they inherit (2026.11.0), so this claim
+    # user is in directly, and none they inherit (2026.11.1), so this claim
     # counts membership of personal as a binding does, through inherited
     # groups too (ak_is_group_member).
     - model: authentik_providers_oauth2.scopemapping
@@ -967,7 +1029,7 @@ entries:
           return {"opengym_groups": []}
     # openGym asks for openid, profile, email and opengym with PKCE (S256),
     # sends its secret by HTTP Basic, and accepts an ID token only from the
-    # issuer its discovery document names, exactly (api/oidc at 1.4.6). It
+    # issuer its discovery document names, exactly (api/oidc at 1.4.7). It
     # keys a profile on iss and sub, and makes one at a first sign-in only
     # for someone the claim above places in personal.
     - model: authentik_providers_oauth2.oauth2provider
@@ -996,21 +1058,72 @@ entries:
       identifiers: {target: !KeyOf app-opengym, group: !KeyOf personal}
       attrs: {order: 0}
 
-    # Inbox Zero signs in through Google, the same consent that grants the
-    # mailbox, and admits the addresses the personal VM's .env lists: forward
-    # auth, bound to personal alone, stands in front of that.
+    # Until 2026-12-15 Inbox Zero signed in through Google alone, behind this
+    # forward-auth provider under the name Inbox Zero, which the client below
+    # takes. It goes first, as openGym's did, and where it never existed this
+    # does nothing.
+    - model: authentik_providers_proxy.proxyprovider
+      identifiers: {name: Inbox Zero}
+      state: absent
     - model: authentik_providers_proxy.proxyprovider
       id: provider-inbox
-      identifiers: {name: Inbox Zero}
+      identifiers: {name: Inbox Zero forward auth}
       attrs:
         <<: *forward-auth
         external_host: !Format [https://inbox.%s, !Context domain]
     - model: authentik_core.application
       id: app-inbox
       identifiers: {slug: inbox}
-      attrs: {name: Inbox Zero, group: Personal, provider: !KeyOf provider-inbox, meta_icon: fa://fa-inbox}
+      attrs: {name: Inbox Zero forward auth, group: Personal, provider: !KeyOf provider-inbox, meta_hide: true}
     - model: authentik_policies.policybinding
       identifiers: {target: !KeyOf app-inbox, group: !KeyOf personal}
+      attrs: {order: 0}
+    # Inbox Zero makes an account at a first sign-in and finds one by
+    # address, so this claim, its subject and its address alike, is given
+    # only for an address an administrator has vouched for, as the
+    # attribute email_verified: true on the account says (see
+    # scope-personal-email). Without it the sign-in is refused, rather than
+    # taking an address an invitee typed at enrolment. Lower case, as the
+    # personal VM keys the accounts it links to this client.
+    - model: authentik_providers_oauth2.scopemapping
+      id: scope-inbox-zero
+      identifiers: {name: Inbox Zero address}
+      attrs:
+        scope_name: inbox_zero
+        description: Your verified email address
+        expression: |
+          if request.user.attributes.get("email_verified", False) is True and request.user.email:
+              return {"inbox_zero_email": request.user.email.lower()}
+          return {}
+    # Inbox Zero signs in by Better Auth's SSO plugin with PKCE (S256), sends
+    # its secret by HTTP Basic, and asks the endpoints the personal VM writes
+    # into its database at every start, so it never fetches discovery
+    # (tools/inbox-zero/sso.mjs). Its own address list then decides who may
+    # make an account, and connecting Gmail is Google's consent after that.
+    # Forward auth, bound to personal alone, stays in front.
+    - model: authentik_providers_oauth2.oauth2provider
+      id: provider-inbox-zero
+      identifiers: {name: Inbox Zero}
+      attrs:
+        <<: *provider-flows
+        client_type: confidential
+        client_id: inbox_zero
+        client_secret: !Env INBOX_ZERO_OIDC_CLIENT_SECRET
+        grant_types: [authorization_code]
+        redirect_uris:
+          - matching_mode: strict
+            url: !Format [https://inbox.%s/api/auth/sso/callback/authentik, !Context domain]
+        signing_key: !Find [authentik_crypto.certificatekeypair, [name, authentik Self-signed Certificate]]
+        property_mappings:
+          - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-openid]]
+          - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-profile]]
+          - !KeyOf scope-inbox-zero
+    - model: authentik_core.application
+      id: app-inbox-zero
+      identifiers: {slug: inbox-zero}
+      attrs: {name: Inbox Zero, group: Personal, provider: !KeyOf provider-inbox-zero, meta_icon: fa://fa-inbox}
+    - model: authentik_policies.policybinding
+      identifiers: {target: !KeyOf app-inbox-zero, group: !KeyOf personal}
       attrs: {order: 0}
 
     - model: authentik_providers_proxy.proxyprovider
@@ -1029,7 +1142,7 @@ entries:
     # Nametag asks for openid, email and profile with PKCE, refuses a sign-in
     # whose email_verified is not true, and finds an account by e-mail
     # address, making one where none has it, whatever its registration switch
-    # says (handleOAuthSignIn in lib/auth.ts at 0.69.0): the binding to
+    # says (handleOAuthSignIn in lib/auth.ts at 0.70.0): the binding to
     # personal, and an address an administrator has vouched for, decide who
     # has one.
     - model: authentik_providers_oauth2.oauth2provider
@@ -1057,7 +1170,7 @@ entries:
       identifiers: {target: !KeyOf app-nametag, group: !KeyOf personal}
       attrs: {order: 0}
 
-    # openNutrition has accounts of its own and no OpenID sign-in (0.3.2):
+    # openNutrition has accounts of its own and no OpenID sign-in (0.3.3):
     # forward auth, bound to personal alone, stands in front of them. The
     # two routes openGym's web app calls cross-origin are on chain-internal,
     # never here (personal.yaml.tmpl).

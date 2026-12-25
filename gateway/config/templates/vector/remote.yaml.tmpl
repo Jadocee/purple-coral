@@ -7,7 +7,7 @@
 # Credentials in query strings are blanked on the way out, and only here: the
 # access log and the local archive keep them, because CrowdSec's scenarios read
 # query arguments. Traefik keeps every query parameter in RequestPath unless told
-# otherwise: at v3.8.2 queryParameters defaults to keep
+# otherwise: at v3.8.3 queryParameters defaults to keep
 # (pkg/observability/types/logs.go L113-L115 and L145-L151), and
 # pkg/middlewares/accesslog/logger.go L245-L260 copies RawQuery into
 # RequestPath when it is kept.
@@ -24,13 +24,13 @@
 # of {", so that is what is blanked after /auth/.
 # A visitor with no session is sent to /outpost.goauthentik.io/start?rd=<the
 # URL asked for>, its query whole (redirect_to_start in
-# src/outpost/proxy/application/handlers/mod.rs at 2026.11.0), so rd is
+# src/outpost/proxy/application/handlers/mod.rs at 2026.11.1), so rd is
 # blanked as well: a search typed signed out would leave the house in it. The
 # OAuth state that follows carries the same URL, and state is blanked already.
 # A Subsonic client signs each call to Aurral's /rest/ with p=, the password
 # in the clear or as enc:<its hex>, or with t=, the MD5 of the password and the
 # salt in s=, which a guess can be tested against offline (getParameter and
-# decodePassword in backend/routes/subsonic.ts at v3.3.0). Those names are too
+# decodePassword in backend/routes/subsonic.ts at v3.5.2). Those names are too
 # short to blank everywhere, so p and t are blanked on lines that hold /rest/.
 transforms:
   remote_redacted:

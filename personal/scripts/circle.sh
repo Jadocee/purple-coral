@@ -120,7 +120,7 @@ if [[ "${NAMETAG_SSO_CLIENT_ID:-}" != nametag ]]; then
 fi
 if ! secret_ok "${NAMETAG_SSO_CLIENT_SECRET:-}" && ! secret_ok "${SSO_SEED:-}" && [[ ! -t 0 ]]; then
   echo "No terminal to ask on, and .env holds neither NAMETAG_SSO_CLIENT_SECRET nor SSO_SEED, from which" >&2
-  echo "make reload derives it: copy the gateway's PERSONAL_SSO_SEED into SSO_SEED, then this again." >&2
+  echo "make reload derives it: bring the gateway's PERSONAL_SSO_SEED by make env-import, then this again." >&2
   exit 1
 fi
 

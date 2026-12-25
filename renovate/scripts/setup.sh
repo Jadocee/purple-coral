@@ -23,16 +23,15 @@ source "${ROOT}/../tools/progress.sh" ||
 # No stack starts here: Renovate is a job, which the schedule step's timer
 # runs. Nothing is generated either: the one secret is a GitHub token, which
 # only its owner can make (docs/02-install.md, section 2).
-STEPS=(packages preflight validate host firewall pull schedule smoke)
+STEPS=(packages preflight validate host firewall pull schedule)
 declare -A WHAT=(
   [packages]="Podman and Debian's other packages at their floors (root)"
   [preflight]="the tools, and that .env describes this host"
-  [validate]="scripts/validate.sh"
+  [validate]="scripts/validate.sh --install: .env and what it makes, printing only what fails"
   [host]="the account renovate, its Podman, and the OS baseline (root)"
   [firewall]="table inet renovate, with a 120-second revert unless kept (root)"
   [pull]="pull Renovate's and Trivy's images, pinned in compose.yaml, as the account renovate"
   [schedule]="the weekly run and scan, the resources check and the smoke test's timers (root)"
-  [smoke]="prove the VM is ready for its next run (root)"
 )
 RELOAD_STEPS=(packages validate host firewall pull schedule)
 
@@ -99,7 +98,7 @@ step_preflight() {
   echo "Preflight passed: $(podman --version), ${LAN_IF} holds ${VM_RENOVATE_HOST}."
 }
 
-step_validate() { ./scripts/validate.sh; }
+step_validate() { ./scripts/validate.sh --install; }
 step_host() { as_root ./scripts/host-prep.sh; }
 step_firewall() {
   if [[ "${mode}" == reload ]] && as_root ./scripts/firewall.sh --check; then
@@ -128,7 +127,6 @@ step_pull() {
   (( gone == 0 )) || echo "Removed ${gone} of the account's images, which no pin here names."
 }
 step_schedule() { as_root ./scripts/schedule.sh; }
-step_smoke() { as_root ./scripts/smoke.sh; }
 
 # --- run --------------------------------------------------------------------
 if [[ "${mode}" == reload ]]; then
@@ -163,3 +161,4 @@ for s in "${run[@]}"; do
   trap - EXIT
 done
 progress_end "done"
+[[ -n "${only}" ]] || ${dry} || echo "Next: sudo make smoke proves the result, and its daily timer runs it from now on."

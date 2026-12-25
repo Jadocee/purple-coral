@@ -3,9 +3,9 @@ SHELL := /bin/bash
 # them, which asks for sudo itself (../tools/stack.sh).
 STACK := ../tools/stack.sh .
 
-.PHONY: help setup purge reinstall packages reload validate up down restart pull build update logs ps smoke heal \
-        backup backup-push backup-verify drill restore firewall firewall-check proxmox-firewall check-tags downloads seeding aurral jellyfin firstrun plugins sso dashboard transcode \
-        storage gpu \
+.PHONY: help setup env-import purge reinstall packages reload validate up down restart pull build update logs ps smoke heal \
+        backup backup-push backup-verify drill restore firewall firewall-check proxmox-firewall check-tags downloads seeding aurral audiobooks jellyfin firstrun plugins sso dashboard transcode \
+        ollama storage gpu \
         dispatcharr-db tunnel-key
 
 help:
@@ -13,6 +13,9 @@ help:
 
 setup: ## Install or resume everything (scripts/setup.sh --list for the steps)
 	@./scripts/setup.sh
+
+env-import: ## Read the Pi's make vm-env from a pipe into .env, made from .env.example where there is none
+	@python3 -I ../tools/vm-env.py import
 
 packages: ## Podman and Debian's other packages at their floors, and age built at its pin
 	@./scripts/setup.sh --only packages
@@ -28,6 +31,7 @@ up: validate tunnel-key ## Start everything COMPOSE_PROFILES enables, stop what 
 	@sudo ./scripts/qui-account.sh
 	@sudo ./scripts/autobrr-account.sh
 	@sudo ./scripts/aurral.sh --onboard
+	@sudo ./scripts/audiobookshelf.sh --init
 	@sudo ./scripts/dispatcharr-db.sh
 	$(STACK) up
 
@@ -41,6 +45,7 @@ restart: tunnel-key ## Recreate every container
 	@sudo ./scripts/qui-account.sh
 	@sudo ./scripts/autobrr-account.sh
 	@sudo ./scripts/aurral.sh --onboard
+	@sudo ./scripts/audiobookshelf.sh --init
 	@sudo ./scripts/dispatcharr-db.sh
 	$(STACK) install
 	$(STACK) restart
@@ -62,15 +67,19 @@ update: validate tunnel-key pull build ## Pull and build, then recreate whatever
 	@sudo ./scripts/qui-account.sh
 	@sudo ./scripts/autobrr-account.sh
 	@sudo ./scripts/aurral.sh --onboard
+	@sudo ./scripts/audiobookshelf.sh --init
 	@sudo ./scripts/dispatcharr-db.sh
 	$(STACK) up
 
-# gluetun reads its key from the file host-prep.sh writes, which the host step
-# of make setup and make reload writes and these targets skip. Missing, Podman
-# would fail to create gluetun, the tunnel down until then.
+# gluetun reads its key from the file host-prep.sh writes, and keeps its
+# server list in the folder it makes, which the host step of make setup and
+# make reload makes and these targets skip. Missing, Podman would fail to
+# create gluetun, the tunnel down until then. The folder's parent may be
+# root's alone, hence sudo.
 tunnel-key:
 	@test -f /etc/selfhost-media/wireguard_private_key || { echo "/etc/selfhost-media/wireguard_private_key, gluetun's key, is missing: make reload writes it from .env" >&2; exit 1; }
 	@test -f /etc/selfhost-media/wireguard_preshared_key || { echo "/etc/selfhost-media/wireguard_preshared_key, gluetun's preshared key, empty without one, is missing: make reload writes it from .env" >&2; exit 1; }
+	@sudo test -d /var/lib/selfhost-media/gluetun || { echo "/var/lib/selfhost-media/gluetun, where gluetun keeps its server list, is missing: make reload makes it" >&2; exit 1; }
 
 logs: ## Follow every container's logs in the journal
 	@$(STACK) logs
@@ -115,7 +124,7 @@ proxmox-firewall: ## Print the firewall Proxmox keeps around this VM, for /etc/p
 downloads: ## Converge the download side's wiring to config/static/downloads/downloads.yaml (CHECK=1 compares only)
 	@./scripts/downloads.sh $(if $(filter 1,$(CHECK)),--check)
 
-seeding: ## Converge qBittorrent's share limit: by default, no seeding
+seeding: ## Converge qBittorrent's share limit and queue: by default, no seeding
 	@./scripts/qbittorrent-seeding.sh
 
 storage: ## Partition a blank library disk, or take one labelled media, and mount it for DATA_ROOT and BACKUP_DEST
@@ -139,11 +148,17 @@ sso: ## Install and converge Jellyfin's sign-in through Authentik
 aurral: ## Converge Aurral's sources, its security and its Lidarr plugin (scripts/aurral.sh)
 	@sudo ./scripts/aurral.sh
 
+audiobooks: ## Converge Audiobookshelf's sign-in through Authentik and its library (scripts/audiobookshelf.sh)
+	@sudo ./scripts/audiobookshelf.sh
+
 dashboard: ## Converge Homarr on config/static/homarr/dashboard.yaml
 	@sudo ./scripts/homarr.sh
 
 transcode: ## Prove the NVIDIA card inside Jellyfin, then transcode on it
 	@sudo ./scripts/jellyfin-transcode.sh
+
+ollama: ## Pull the pinned model for Inbox Zero, make inbox-zero of it and prove it on the card
+	@sudo ./scripts/ollama.sh
 
 check-tags: ## Report pinned images that have moved on upstream
 	@./scripts/check-tags.sh

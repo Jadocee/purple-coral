@@ -49,8 +49,10 @@ VOLUMES=(
   gw_vector_data
   gw_logs_archive
   gw_uptime_kuma
+  gw_ntfy
   gw_dashboard_socket
   gw_dashboard_security
+  gw_dashboard_hardware
   gw_dashboard_updates
   gw_dozzle_socket
 )
@@ -104,18 +106,27 @@ for entry in "${NETWORKS[@]}"; do
     "$(stack_route_metric "${name}" "${names[@]}")"
 done
 
+# AdGuard's two are root's from the start. It runs as root with no capability
+# but binding 53, and its image's directories are nobody's, so a volume
+# Podman gave their owner would stop it at its first start
+# (../tools/podman.sh, stack_volume). ntfy's is 2586's, the account it runs
+# as, which its image has no directory for.
 for vol in "${VOLUMES[@]}"; do
-  stack_volume "${vol}"
+  case "${vol}" in
+    gw_adguard_work|gw_adguard_conf) stack_volume "${vol}" 0:0 ;;
+    gw_ntfy) stack_volume "${vol}" 2586:2586 ;;
+    *) stack_volume "${vol}" ;;
+  esac
 done
 
 # AdGuard checks its work directory at every start and warns unless it is 0700
-# (v1.0.2 internal/permcheck), but never tightens it on a fresh install, so
+# (v1.0.3 internal/permcheck), but never tightens it on a fresh install, so
 # this does. stacks/dns.yaml mounts the volume with nocopy so that it survives
 # the first start.
 chmod 0700 "$(volume_path gw_adguard_work)"
 
 # Authentik keeps uploads below /data/media, and its image links that to /media
-# (2026.11.0's lifecycle/container/Dockerfile), outside the volume.
+# (2026.11.1's lifecycle/container/Dockerfile), outside the volume.
 # stacks/identity.yaml mounts gw_authentik_media nocopy so the link is never
 # copied in, which also leaves the volume's root to root: it is given to the
 # image's user, 1000, which creates /data/media itself.
@@ -128,8 +139,11 @@ chown 1000:1000 "${authentik_media}"
 # later, so a placeholder is there before the stack step starts it, until
 # gateway-crowdsec-summary.timer writes the first real summary.
 "${ROOT}/scripts/crowdsec-summary.sh" --seed
-# The same for the Updates group's summary of the pins, in
+# The same for the Hardware group's summary of the Pi's temperature and
+# throttling, in gw_dashboard_hardware, until gateway-hardware-summary.timer
+# writes it, and for the Updates group's summary of the pins, in
 # gw_dashboard_updates, until gateway-updates-summary.timer writes it.
+"${ROOT}/scripts/hardware-summary.sh" --seed
 "${ROOT}/scripts/updates-summary.sh" --seed
 
 # AdGuard's look (stacks/dns.yaml, adguard-theme): the directory
@@ -145,6 +159,30 @@ if ! cmp -s "${ROOT}/config/static/adguard/theme/adguard-theme.css" "${theme_dir
     "${theme_dir}/.adguard-theme.css.new"
   mv -f "${theme_dir}/.adguard-theme.css.new" "${theme_dir}/adguard-theme.css"
 fi
+
+# Where gw-waker's page leaves its request to wake the Proxmox host, which
+# gateway-wake.path watches (scripts/schedule.sh): nobody's, as the page runs,
+# and 0700. The file is made here too, so that the path unit has a file to
+# watch from the start. The waker binds the directory with create_host_path off.
+# It is made through the folder's descriptor and given its owner and mode
+# through its own, never by install, which sets the mode by path once the file
+# is made: a link the waker put in its place meanwhile would take that mode to
+# the file it names.
+install -d -o 65534 -g 65534 -m 0700 /var/lib/gateway-wake
+python3 -I - <<'REQUEST'
+import os
+folder = os.open("/var/lib/gateway-wake", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+try:
+    fd = os.open("request", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=folder)
+except FileExistsError:
+    pass
+else:
+    os.fchown(fd, 65534, 65534)
+    os.fchmod(fd, 0o600)
+    os.close(fd)
+finally:
+    os.close(folder)
+REQUEST
 
 # The pair Dozzle and its agents authenticate each other with
 # (scripts/dozzle-pair.sh), from .env's DOZZLE_AGENT_CERT and DOZZLE_AGENT_KEY,
@@ -306,6 +344,30 @@ systemctl restart systemd-timesyncd 2>/dev/null || true
 
 modprobe wireguard || true
 echo wireguard >/etc/modules-load.d/wireguard.conf
+
+# --- the radios ---------------------------------------------------------------
+# The Pi serves the LAN by its cable, LAN_IF, alone. Wi-Fi, which the Imager
+# offers to set up, would put a second interface in LAN_SUBNET that answers ARP
+# for the Pi's addresses where gateway.nft grants nothing, and Bluetooth has no
+# job here. Both draw power at idle. Under an explicit [all], as an overlay
+# after a model filter such as [cm5] applies to that model alone.
+CONFIG=/boot/firmware/config.txt
+if [[ "${LAN_IF}" == wl* ]]; then
+  echo "note: LAN_IF is ${LAN_IF}, the Wi-Fi, so the radios are left on."
+elif [[ -f "${CONFIG}" ]]; then
+  radios=()
+  for overlay in dtoverlay=disable-wifi dtoverlay=disable-bt; do
+    grep -qx "${overlay}" "${CONFIG}" || radios+=("${overlay}")
+  done
+  if (( ${#radios[@]} > 0 )); then
+    cp "${CONFIG}" "${CONFIG}.$(date +%Y%m%d%H%M%S).bak"
+    printf '\n[all]\n' >>"${CONFIG}"
+    printf '%s\n' "${radios[@]}" >>"${CONFIG}"
+    echo "Wi-Fi and Bluetooth go off at the Pi's next boot (${CONFIG}). Reboot it when the household can spare DNS for a minute."
+  fi
+else
+  echo "note: there is no ${CONFIG}, so Wi-Fi and Bluetooth are left as they are."
+fi
 
 # --- the operating system ----------------------------------------------------
 # Security updates applied unattended, sudo-rs as sudo, and SSH installed if

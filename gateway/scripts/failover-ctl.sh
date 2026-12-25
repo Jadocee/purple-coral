@@ -59,7 +59,7 @@ keepalived_up() {
 }
 
 holds_vip() {
-  ip -4 -o addr show dev "${LAN_IF}" 2>/dev/null | grep -qF " ${DNS_VIP}/"
+  grep -qF " ${DNS_VIP}/" < <(ip -4 -o addr show dev "${LAN_IF}" 2>/dev/null)
 }
 
 neigh_mac() {

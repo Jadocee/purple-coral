@@ -268,21 +268,4 @@ if [[ ${restart_rc} -ne 0 ]] || ! systemctl is-active --quiet "${SERVICE}"; then
   exit 1
 fi
 
-echo "Bouncer running. Registered bouncers according to the LAPI:"
-pm exec gw-crowdsec cscli bouncers list 2>/dev/null || {
-  echo "  (could not reach the container, check 'make ps')"
-}
-
-echo
-echo "Its table is separate from the gateway's and hooks ahead of it:"
-nft list tables | sed 's/^/  /'
-cat <<'NOTE'
-
-sudo ./scripts/smoke.sh verifies enforcement end to end, as the daily
-gateway-smoke.timer run does: it adds a two-minute decision for a documentation
-address, finds it in the bouncer's set and that set's drop rules, and forges a
-datagram from it that must be dropped (docs/03-security.md).
-
-Never flush the whole ruleset to reload the gateway policy: dmz-setup.sh
-replaces only the gateway tables, which leaves active bans in place.
-NOTE
+echo "Bouncer running, in its own table ahead of the gateway's. make smoke proves it drops."

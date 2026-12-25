@@ -16,3 +16,4 @@ services:
   jellyfin: *nvidia
   tdarr: *nvidia
   dispatcharr: *nvidia
+  ollama: *nvidia

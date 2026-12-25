@@ -64,7 +64,7 @@ entries:
       not_configured_action: configure
       # Zero, stated so that an apply puts it back. Above zero, a browser that
       # presented a factor within it skips the stage on a cookie
-      # (stages/authenticator_validate/stage.py:373-419 at 2026.11.0).
+      # (stages/authenticator_validate/stage.py:373-419 at 2026.11.1).
       last_auth_threshold: seconds=0
       # Static tokens are the recovery codes a user adds from their own
       # settings. They answer the stage but are never offered as the only one.
@@ -196,7 +196,7 @@ entries:
   # first set it (AUTHENTIK_REPUTATION__EXPIRY in identity.yaml, a day by
   # default), so five wrong passwords turn away a device no one has signed in
   # from within the hour (policies/reputation/ and
-  # stages/authenticator_validate/stage.py at 2026.11.0). The address alone:
+  # stages/authenticator_validate/stage.py at 2026.11.1). The address alone:
   # judged before anyone is named, a username matches nothing. A stage rather
   # than the flow's own binding, so the page says why. Every device keeps an
   # address of its own as far as Authentik, a WireGuard peer included, so this
@@ -232,7 +232,7 @@ entries:
   # Passkeys as a first factor: the sign-in page offers the browser's saved
   # passkeys in its username field's autofill, and one that signs in skips
   # the password and the second factor, as upstream's own policies on the
-  # default flow skip both after a passkey (2026.11.0). It stands for both only
+  # default flow skip both after a passkey (2026.11.1). It stands for both only
   # with user verification, the device's PIN or biometric, which this stage
   # therefore requires, and make smoke holds there. A security key enrolled
   # before the setup above required a PIN still serves as a second factor.

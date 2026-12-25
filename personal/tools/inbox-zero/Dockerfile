@@ -13,8 +13,11 @@
 #
 # kv.mjs answers the HTTP protocol Inbox Zero's Redis client speaks from the
 # stack's Valkey, and relay.mjs pulls Gmail's notifications and makes the
-# scheduled calls, so nothing outside reaches the VM. Their tests run in the
-# build, so an image whose helpers fail them is never made.
+# scheduled calls, so nothing outside reaches the VM. sso.mjs writes the
+# household's Authentik client into the database before the server starts,
+# and sign-in.html, where /login now leads, signs in through it and goes on
+# to connecting a mailbox. Their tests run in the build, so an image whose
+# helpers fail them is never made.
 # stacks/inbox.yaml builds this as personal-inbox-zero, tagged with the
 # release upstream names: move the two together.
 FROM ghcr.io/elie222/inbox-zero:2.30.0@sha256:e9970c499a79b8a15bbab21363d1b87ea247c75b2721f036c7cee0e2c78d1fcc AS upstream
@@ -70,19 +73,55 @@ RUN set -eu; \
       if [ -d "${o}" ]; then chown "$(stat -c %u:%g "${o}")" "${d}"; chmod "$(stat -c %a "${o}")" "${d}"; fi; \
     done
 
-# The helpers' tests, on the Node and the ioredis this image carries. The
-# build fails if either has moved.
+# /login leads to the household's sign-in page, served from public/ beside
+# upstream's own files, unless it carries an error, so a failed sign-in
+# still shows upstream's page with Google's button. So does / without a
+# session, where upstream shows its landing page, and where Authentik's
+# library sends each of you. The redirects join the others Next.js reads
+# from routes-manifest.json at every request: /login's after its own
+# internal ones, and /'s after upstream's two for a session. The build fails
+# where upstream already redirects /login or the manifest has no list of
+# redirects.
+FROM site AS sign-in
+COPY sign-in.html sign-in.js /tmp/estate/
+RUN set -eu; \
+    f=/app/apps/web/.next/routes-manifest.json; \
+    node -e ' \
+      const fs = require("fs"); const f = process.argv[1]; \
+      const m = JSON.parse(fs.readFileSync(f, "utf8")); \
+      if (!Array.isArray(m.redirects)) { console.error(f + " holds no redirects: is this the release it was written for?"); process.exit(1); } \
+      if (m.redirects.some((r) => r.source === "/login")) { console.error("upstream redirects /login itself: read it first"); process.exit(1); } \
+      const at = m.redirects.findIndex((r) => !r.internal); \
+      m.redirects.splice(at < 0 ? m.redirects.length : at, 0, { source: "/login", destination: "/estate/sign-in.html", \
+        missing: [{ type: "query", key: "error" }], statusCode: 307, regex: "^(?!/_next)/login(?:/)?$" }); \
+      const root = m.redirects.map((r) => r.source).lastIndexOf("/"); \
+      m.redirects.splice(root < 0 ? m.redirects.findIndex((r) => r.source === "/login") + 1 : root + 1, 0, { source: "/", \
+        destination: "/estate/sign-in.html", missing: [{ type: "cookie", key: "__Secure-better-auth.session_token" }], \
+        statusCode: 307, regex: "^(?!/_next)/(?:/)?$" }); \
+      fs.writeFileSync(f, JSON.stringify(m));' "${f}"; \
+    mkdir -p "/out/app/apps/web/.next" /out/app/apps/web/public/estate; \
+    cp -p "${f}" "/out${f}"; \
+    install -m 0644 /tmp/estate/sign-in.html /tmp/estate/sign-in.js /out/app/apps/web/public/estate/
+
+# The helpers' tests, on the Node, the ioredis and the pg this image
+# carries. The build fails if any has moved. The origin is sso.mjs's, which
+# holds the return address its environment names to the one Better Auth
+# builds from it.
 FROM upstream AS helpers
-COPY kv.mjs relay.mjs /opt/estate/
+ARG ORIGIN
+COPY kv.mjs relay.mjs sso.mjs /opt/estate/
 COPY test /opt/estate/test
 RUN set -eu; \
     node -e 'require("module").createRequire("/app/apps/worker/package.json")("ioredis")'; \
-    node --test /opt/estate/test/*.test.mjs > /tmp/test.log 2>&1 || { cat /tmp/test.log >&2; exit 1; }
+    node --input-type=module -e 'import { PG } from "/opt/estate/sso.mjs"; (await import("node:module")).createRequire(PG)("pg");'; \
+    node --test /opt/estate/test/*.test.mjs > /tmp/test.log 2>&1 || { cat /tmp/test.log >&2; exit 1; }; \
+    printf '%s\n' "${ORIGIN}" > /opt/estate/origin
 
 FROM upstream
-COPY --from=site /out/ /
-COPY --from=helpers /opt/estate/kv.mjs /opt/estate/relay.mjs /opt/estate/
-# The server starts once every migration has applied. Upstream's start goes
-# on without them (docker/scripts/start.sh at 2.30.0), and would serve a
-# schema older than its code.
-CMD ["sh", "-c", "/app/docker/scripts/migrate.sh && exec node apps/web/server.js"]
+COPY --from=sign-in /out/ /
+COPY --from=helpers /opt/estate/kv.mjs /opt/estate/relay.mjs /opt/estate/sso.mjs /opt/estate/origin /opt/estate/
+# The server starts once every migration has applied, and the sign-in
+# through Authentik is written over them. Upstream's start goes on without
+# them (docker/scripts/start.sh at 2.30.0), and would serve a schema older
+# than its code.
+CMD ["sh", "-c", "/app/docker/scripts/migrate.sh && node /opt/estate/sso.mjs && exec node apps/web/server.js"]

@@ -19,6 +19,9 @@ umask 022
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 # shellcheck source=scripts/lib.sh
 source "${ROOT}/scripts/lib.sh"
+# The sandbox of each unit here that runs no container
+# (../tools/unit-sandbox.conf), its directives alone.
+SANDBOX="$(sed '/^#/d;/^$/d' "$(cd "${ROOT}/.." && pwd)/tools/unit-sandbox.conf")"
 
 require_root
 load_env "${ROOT}/.env"
@@ -189,6 +192,7 @@ WorkingDirectory=${ROOT}
 ExecStart=${ROOT}/scripts/heartbeat.sh
 ${CLEARCOUNT}
 TimeoutStartSec=2min
+${SANDBOX}
 HEARTBEAT
 
   cat >/etc/systemd/system/standby-heartbeat.timer <<HEARTBEATTIMER
@@ -234,6 +238,7 @@ Type=oneshot
 WorkingDirectory=${ROOT}
 ExecStart=${ROOT}/scripts/alert.sh %i
 TimeoutStartSec=90s
+${SANDBOX}
 ALERT
   chmod 0644 /etc/systemd/system/standby-alert@.service
   ALERTS="standby-alert@.service                to ALERT_URL: the watch, the heartbeat and the resources after 2 runs, then hourly, and smoke after 2 days, or at once for a container restart"

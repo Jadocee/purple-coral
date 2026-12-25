@@ -4,14 +4,15 @@
 # only when it has exactly the files and the domain it was built from, and
 # builds it itself otherwise, as before. A reference is written once.
 #
-# Only a push to main publishes: the merge of a pull request into main, which
-# CI checked. That pull request builds the same images with a token that
-# reads packages and writes none, so a release that breaks a patch fails
-# there, and no branch writes a reference first that a reviewed change would
-# then find published and every host would pull (docs/decisions.md, "A
-# private registry"). No other push or pull
-# request starts it, since Actions minutes are counted (2026-11-17,
-# AGENTS.md §6). A build can be started by hand on any other branch.
+# Only a push to main publishes: the merge of a release candidate, a pull
+# request from dev into main, which CI checked. That pull request builds the
+# same images with a token that reads packages and writes none, so a release
+# that breaks a patch fails there, and no branch writes a reference first that
+# a reviewed change would then find published and every host would pull
+# (docs/decisions.md, "A private registry"). No other push or pull request
+# starts a build, since Actions minutes are counted (docs/decisions.md, "CI on
+# a release candidate alone"), and a newer push to the release cancels the
+# build of the one before. A build can be started by hand on any other branch.
 # The hosts deploy dev, so a host whose files main has not published since
 # builds that image itself.
 #
@@ -34,6 +35,7 @@ on:
       - ".github/workflows/images.yml"
   pull_request:
     branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - "*/images/**"
       - "personal/tools/**"
@@ -49,7 +51,7 @@ permissions:
 
 concurrency:
   group: images-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   publish:
@@ -107,7 +109,10 @@ jobs:
 
   build:
     name: build ${{ matrix.dir }}'s images
-    if: github.event_name == 'pull_request' || github.ref != 'refs/heads/main'
+    if: >-
+      (github.event_name != 'pull_request' && github.ref != 'refs/heads/main') ||
+      (github.head_ref == 'dev' && !github.event.pull_request.draft &&
+      github.event.pull_request.head.repo.full_name == github.repository)
     permissions:
       contents: read
       packages: read

@@ -13,7 +13,12 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "${ROOT}" || exit 1
 fail=0
 
-pass() { printf 'OK    %s\n' "$1"; }
+# make setup and make reload pass --install, and a check that passes is
+# then not printed.
+INSTALL=0
+[[ "${1:-}" == --install ]] && INSTALL=1
+
+pass() { ((INSTALL)) || printf 'OK    %s\n' "$1"; }
 bad()  { printf 'FAIL  %s\n' "$1"; fail=1; }
 note() { printf 'note  %s\n' "$1"; }
 
@@ -110,7 +115,7 @@ fw_values="$(firewall_values)" ||
   fw_values="firewall_values in scripts/lib.sh did not run: LAN_IF, PI_LAN_IP, ADMIN_SUBNET and DNS_SERVERS were NOT checked"
 values="$(FIREWALL_VALUES="${fw_values}" KNOWN_PROFILES="${KNOWN_PROFILES}" RUN_ONLY_PROFILES="${RUN_ONLY_PROFILES}" \
           PERSONAL_RANGE="${PERSONAL_RANGE}" REPO="${ROOT}" STACK_TOOLS="${STACK_TOOLS}" python3 -B - .env <<'VALUES'
-import datetime, ipaddress, os, re, sys
+import datetime, ipaddress, os, re, sys, urllib.parse
 
 env = {}
 for raw in open(sys.argv[1]):
@@ -231,7 +236,7 @@ for k, why in (("GHOSTFOLIO_DB_PASSWORD", ", as DATABASE_URL carries it unescape
     if env.get(k) and not re.fullmatch(r"[0-9a-f]{32,}", env[k]):
         fail(f"{k} is not 32 or more lowercase hex characters, the form setup.sh generates{why}")
 # Nametag refuses to start with a session key under 32 characters or a cron
-# secret under 16 (lib/env.ts at 0.69.0).
+# secret under 16 (lib/env.ts at 0.70.0).
 for k, least in (("GHOSTFOLIO_ACCESS_TOKEN_SALT", 32), ("GHOSTFOLIO_JWT_SECRET", 32), ("NAMETAG_AUTH_SECRET", 32),
                  ("NAMETAG_CRON_SECRET", 16)):
     if env.get(k) and len(env[k]) < least:
@@ -250,7 +255,9 @@ if currency and not re.fullmatch(r"[A-Z]{3}", currency):
 # hold the same value and only the seed is copied. setup.sh's env step, which
 # make reload runs, fills each one that is empty. Each app refuses to start
 # without its own, so the core's four are required, Nametag's while circle is
-# on and openGym's while gym is.
+# on and openGym's while gym is. Inbox Zero's, while inbox is on, is too:
+# without it the image's start writes no client, and Google's sign-in would
+# be the one left.
 profiles = [p.strip() for p in env.get("COMPOSE_PROFILES", "").split(",") if p.strip()]
 import importlib.util
 spec = importlib.util.spec_from_file_location("sso_secret", os.path.join(os.environ["REPO"], "..", "tools", "sso-secret.py"))
@@ -267,6 +274,8 @@ if "circle" in profiles:
     clients["NAMETAG"] = "nametag"
 if "gym" in profiles:
     clients["OPENGYM"] = "opengym"
+if "inbox" in profiles:
+    clients["INBOX_ZERO"] = "inbox_zero"
 assert set(clients.values()) <= set(sso.CLIENTS["personal"]), "a client here that tools/sso-secret.py does not derive"
 for app, cid in clients.items():
     if env.get(f"{app}_SSO_CLIENT_ID") != cid:
@@ -274,8 +283,8 @@ for app, cid in clients.items():
              " access.yaml declares")
     secret = env.get(f"{app}_SSO_CLIENT_SECRET", "")
     if not secret and not seed:
-        fail(f"{app}_SSO_CLIENT_SECRET and SSO_SEED are both empty: copy the gateway's PERSONAL_SSO_SEED, from its"
-             " .env, into SSO_SEED here, and make reload derives the secret")
+        fail(f"{app}_SSO_CLIENT_SECRET and SSO_SEED are both empty: bring the gateway's PERSONAL_SSO_SEED here by"
+             " its make vm-env piped into make env-import, and make reload derives the secret")
     elif not secret:
         note(f"{app}_SSO_CLIENT_SECRET is empty: setup.sh's env step derives it from SSO_SEED, which make reload runs")
     elif not re.fullmatch(r"[A-Za-z0-9._~-]{32,}", secret):
@@ -294,7 +303,7 @@ for i, a in enumerate(secrets):
 
 # --- Nametag's mail -------------------------------------------------------------
 # Nametag will not start with any of a port, an account or a password and no
-# host (lib/env.ts at 0.69.0), so without a host all three stay empty. With
+# host (lib/env.ts at 0.70.0), so without a host all three stay empty. With
 # one, it sends by nodemailer: TLS from the first byte when secure, else
 # STARTTLS, which SMTP_REQUIRE_TLS makes it insist on. The firewall lets it
 # reach 465 and 587 on the internet alone.
@@ -389,8 +398,9 @@ if (h("JOINT_OWNER") or "A") not in ("A", "B"):
     fail(f"HOUSEHOLD_JOINT_OWNER={h('JOINT_OWNER')!r} is not A or B")
 
 # Up's feed (docs/06-household.md, section 11), checked as up-fetch and the
-# job check it (tools/household/src/config.js): a partner is fed with a token,
-# accounts and a cut-over date together, or with none of them.
+# job check it (tools/up-fetch/src/config.rs and tools/household/src/config.js):
+# a partner is fed with a token, accounts and a cut-over date together, or with
+# none of them.
 up = h("UP") or "false"
 if up not in ("true", "false"):
     fail("HOUSEHOLD_UP must be true or false")
@@ -427,6 +437,8 @@ for p, o in (("A", "B"), ("B", "A")):
         continue
     if re.search(r"\s", token):
         fail(f"HOUSEHOLD_{p}_UP_TOKEN holds a space: copy the token alone")
+    elif token and not re.fullmatch(r"[!-~]+", token):
+        fail(f"HOUSEHOLD_{p}_UP_TOKEN holds a character no Up token has: copy the token alone")
     # A token alone reads the joint accounts and feeds nothing of the partner's.
     if token and not raw and not since and joint_raw:
         readers.append(p)
@@ -457,6 +469,152 @@ if up == "true":
     if mirror != "true":
         note("HOUSEHOLD_UP is true and HOUSEHOLD_MIRROR is false: the feed runs only by hand, make feeds")
 
+# The rent book (docs/06-household.md, section 13), checked as the job checks
+# it (tools/household/src/config.js). Its timer runs while HOUSEHOLD_RENT is
+# true, which needs the reference and the last statement.
+rent = h("RENT") or "false"
+if rent not in ("true", "false"):
+    fail("HOUSEHOLD_RENT must be true or false")
+if rent == "true":
+    lacking = ["HOUSEHOLD_" + k for k in ("A_NAME", "A_BUDGET", "B_NAME", "B_BUDGET", "RENT_REFERENCE", "RENT_STATEMENT",
+                                         "RENT_OWING", "RENT_WEEKLY") if not h(k)]
+    if lacking:
+        fail("HOUSEHOLD_RENT is true, and the rent book needs " + ", ".join(lacking) + " (docs/06-household.md, section 13)")
+    if not h("TOKEN"):
+        note("HOUSEHOLD_RENT is true and HOUSEHOLD_TOKEN is empty: make household makes the job's session, which the"
+             " rent book signs in with (docs/06-household.md, section 3)")
+    if not env.get("HOUSEHOLD_ALERT_URL") and not env.get("ALERT_URL"):
+        note("HOUSEHOLD_RENT is true, and HOUSEHOLD_ALERT_URL and ALERT_URL are empty: the rent book keeps its schedule"
+             " and page in Actual, and sends no notice")
+    notice_url = env.get("HOUSEHOLD_ALERT_URL") or env.get("ALERT_URL", "")
+    notice_host = (urllib.parse.urlsplit(notice_url).hostname or "").lower()
+    domain = env.get("DOMAIN", "").lower()
+    if notice_url and h("RENT_ALERT_AMOUNTS") != "false" and not (
+            domain and (notice_host == domain or notice_host.endswith("." + domain))):
+        if h("RENT_ALERT_AMOUNTS") == "true":
+            note("HOUSEHOLD_RENT_ALERT_AMOUNTS is true and the rent notices go to another service's URL, which is told"
+                 " each amount and an account's name")
+        else:
+            note("the rent notices go to another service's URL, so they carry no amount: the Pi's own ntfy is told"
+                 " them (the gateway's make ntfy, then make vm-env VM=personal | make env-import)")
+rent_budget = h("RENT_BUDGET") or "A"
+if rent_budget not in ("A", "B", "JOINT"):
+    fail(f"HOUSEHOLD_RENT_BUDGET={rent_budget!r} is not A, B or JOINT")
+elif rent_budget == "JOINT" and not h("JOINT_BUDGET"):
+    fail("HOUSEHOLD_RENT_BUDGET is JOINT, and HOUSEHOLD_JOINT_BUDGET is empty")
+# Matched anywhere in a payment's imported payee or notes, in any case.
+for k in ("RENT_REFERENCE", "RENT_OTHER_REFERENCE"):
+    if h(k) and len(h(k).strip()) < 4:
+        fail(f"HOUSEHOLD_{k} is shorter than 4 characters, which would match ordinary payments")
+if h("RENT_OTHER_REFERENCE") and h("RENT_OTHER_REFERENCE").strip().lower() == h("RENT_REFERENCE").strip().lower():
+    fail("HOUSEHOLD_RENT_OTHER_REFERENCE is HOUSEHOLD_RENT_REFERENCE, so no payment could tell the two accounts apart")
+if (h("RENT_OTHER_OWING") or h("RENT_OTHER_WEEKLY")) and not h("RENT_OTHER_REFERENCE"):
+    fail("HOUSEHOLD_RENT_OTHER_OWING and HOUSEHOLD_RENT_OTHER_WEEKLY need HOUSEHOLD_RENT_OTHER_REFERENCE, the non-rent"
+         " account's own reference")
+elif h("RENT_OTHER_REFERENCE") and not h("RENT_OTHER_OWING"):
+    fail("HOUSEHOLD_RENT_OTHER_REFERENCE is set, and HOUSEHOLD_RENT_OTHER_OWING, the non-rent account's balance on the"
+         " statement, is empty")
+# Dollars and cents, as rentbook.js's centsOf reads them.
+for k, signed, positive in (("RENT_OWING", True, False), ("RENT_WEEKLY", False, True),
+                            ("RENT_OTHER_OWING", True, False), ("RENT_OTHER_WEEKLY", False, False)):
+    value = h(k).strip()
+    m = re.fullmatch(r"(-?)(\d{1,7})(?:\.(\d{1,2}))?", value)
+    if value and (not m or (m.group(1) and not signed) or (positive and not int(m.group(2) + (m.group(3) or "0")))):
+        fail(f"HOUSEHOLD_{k}={value!r} is not an amount, such as "
+             + ("1234.50 or -80.00 in credit" if signed else "455.00"))
+if h("RENT_STATEMENT"):
+    try:
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", h("RENT_STATEMENT")):
+            raise ValueError
+        statement = datetime.date.fromisoformat(h("RENT_STATEMENT"))
+    except ValueError:
+        fail(f"HOUSEHOLD_RENT_STATEMENT={h('RENT_STATEMENT')!r} is not a day as YYYY-MM-DD")
+    else:
+        # Today in TZ, as the job reads it. A TZ no zone file knows is
+        # failed below, by systemd's own parser.
+        try:
+            import zoneinfo
+            here = datetime.datetime.now(zoneinfo.ZoneInfo(env.get("TZ") or "UTC")).date()
+        except Exception:
+            here = datetime.date.today()
+        if statement > here:
+            fail(f"HOUSEHOLD_RENT_STATEMENT={statement} is after today, {here}")
+weekdays = ("sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday")
+day_name = (h("RENT_CHARGE_DAY") or "Monday").strip().lower()
+if not any(w == day_name or (len(day_name) == 3 and w.startswith(day_name)) for w in weekdays):
+    fail(f"HOUSEHOLD_RENT_CHARGE_DAY={h('RENT_CHARGE_DAY')!r} is not a weekday, such as Monday")
+every_raw = h("RENT_EVERY") or "14"
+every_ok = bool(re.fullmatch(r"\d+", every_raw)) and int(every_raw) in (7, 14, 21, 28)
+if not every_ok:
+    fail(f"HOUSEHOLD_RENT_EVERY={every_raw!r} is not 7, 14, 21 or 28 days")
+remind_raw = h("RENT_REMIND") or "2"
+if not re.fullmatch(r"\d{1,2}", remind_raw) or int(remind_raw) >= (int(every_raw) if every_ok else 7):
+    fail(f"HOUSEHOLD_RENT_REMIND={remind_raw!r} is not a whole number of days fewer than HOUSEHOLD_RENT_EVERY")
+funds = [x.strip() for x in h("RENT_FUNDS").split(",")] if h("RENT_FUNDS") else []
+if any(not x for x in funds):
+    fail("HOUSEHOLD_RENT_FUNDS has an empty name between commas")
+if len(set(funds)) != len(funds):
+    fail("HOUSEHOLD_RENT_FUNDS names an account twice")
+if h("RENT_ALERT_AMOUNTS") not in ("", "true", "false"):
+    fail("HOUSEHOLD_RENT_ALERT_AMOUNTS must be empty, true or false")
+
+# The bills (docs/06-household.md, section 14), checked as the job checks
+# them (tools/household/src/config.js). Their timer runs while HOUSEHOLD_BILLS
+# is true, and the profile bills serves the calendar each run writes, at the
+# address HOUSEHOLD_BILLS_CALENDAR_TOKEN makes secret.
+bills = h("BILLS") or "false"
+bills_on = "bills" in profiles
+if bills not in ("true", "false"):
+    fail("HOUSEHOLD_BILLS must be true or false")
+if bills == "true":
+    lacking = ["HOUSEHOLD_" + k for k in ("A_NAME", "A_BUDGET", "B_NAME", "B_BUDGET") if not h(k)]
+    if lacking:
+        fail("HOUSEHOLD_BILLS is true, and the bills need " + ", ".join(lacking) + " (docs/06-household.md, section 3)")
+    if not h("TOKEN"):
+        note("HOUSEHOLD_BILLS is true and HOUSEHOLD_TOKEN is empty: make household makes the job's session, which the"
+             " bills are read with (docs/06-household.md, section 3)")
+    if not env.get("HOUSEHOLD_ALERT_URL") and not env.get("ALERT_URL"):
+        note("HOUSEHOLD_BILLS is true, and HOUSEHOLD_ALERT_URL and ALERT_URL are empty: the bills' calendar is written,"
+             " and no notice is sent")
+    notice_url = env.get("HOUSEHOLD_ALERT_URL") or env.get("ALERT_URL", "")
+    notice_host = (urllib.parse.urlsplit(notice_url).hostname or "").lower()
+    domain = env.get("DOMAIN", "").lower()
+    if notice_url and h("BILLS_ALERT_AMOUNTS") != "false" and not (
+            domain and (notice_host == domain or notice_host.endswith("." + domain))):
+        if h("BILLS_ALERT_AMOUNTS") == "true":
+            note("HOUSEHOLD_BILLS_ALERT_AMOUNTS is true and the bill notices go to another service's URL, which is told"
+                 " each amount and an account's name")
+        else:
+            note("the bill notices go to another service's URL, so they carry no amount: the Pi's own ntfy is told"
+                 " them (the gateway's make ntfy, then make vm-env VM=personal | make env-import)")
+    if not bills_on:
+        note("HOUSEHOLD_BILLS is true and the profile bills is off: the bills' calendar is written, and no phone can"
+             " read it (docs/06-household.md, section 14)")
+elif bills_on:
+    fail("the profile bills is on, and HOUSEHOLD_BILLS is false: nothing writes the calendar it serves")
+bills_budgets = [k.strip() for k in (h("BILLS_BUDGETS") or ("JOINT" if h("JOINT_BUDGET") else "A")).split(",")]
+for k in bills_budgets:
+    if k not in ("A", "B", "JOINT"):
+        fail(f"HOUSEHOLD_BILLS_BUDGETS names {k!r}, which is not A, B or JOINT")
+    elif k == "JOINT" and not h("JOINT_BUDGET"):
+        fail("HOUSEHOLD_BILLS_BUDGETS names JOINT, and HOUSEHOLD_JOINT_BUDGET is empty")
+if len(set(bills_budgets)) != len(bills_budgets):
+    fail("HOUSEHOLD_BILLS_BUDGETS names a budget twice")
+bills_remind = h("BILLS_REMIND") or "2"
+if not re.fullmatch(r"\d{1,2}", bills_remind) or int(bills_remind) > 14:
+    fail(f"HOUSEHOLD_BILLS_REMIND={bills_remind!r} is not a whole number of days from 0 to 14")
+credit = [x.strip() for x in h("BILLS_CREDIT").split(",")] if h("BILLS_CREDIT") else []
+if any(not x for x in credit):
+    fail("HOUSEHOLD_BILLS_CREDIT has an empty name between commas")
+if len(set(credit)) != len(credit):
+    fail("HOUSEHOLD_BILLS_CREDIT names an account twice")
+if h("BILLS_ALERT_AMOUNTS") not in ("", "true", "false"):
+    fail("HOUSEHOLD_BILLS_ALERT_AMOUNTS must be empty, true or false")
+if h("BILLS_CALENDAR_TOKEN") and not re.fullmatch(r"[0-9a-f]{64}", h("BILLS_CALENDAR_TOKEN")):
+    fail("HOUSEHOLD_BILLS_CALENDAR_TOKEN is not 64 hexadecimal characters: empty it, and make reload generates one")
+elif bills_on and not h("BILLS_CALENDAR_TOKEN"):
+    fail("the profile bills is on, and HOUSEHOLD_BILLS_CALENDAR_TOKEN is empty: make reload generates it")
+
 # --- backups --------------------------------------------------------------------
 # A post-quantum age recipient, checked to its checksum, as a mistyped one
 # would fail only at night, failing that night's backup
@@ -478,11 +636,12 @@ if remote:
              " an inline connection string or a ',key=value' override puts the credential on rclone's command line,"
              " and backup-push.sh refuses it")
 else:
-    note("BACKUP_OFFBOX_REMOTE is empty, so no archive leaves this VM: one failed disk loses the budgets and every"
-         " backup of them. That is the operator's decision to make (docs/05-operations.md, Backups), not a default to forget")
-alert = env.get("ALERT_URL", "")
-if alert and not re.fullmatch(r"https?://[^\s\"\\]+", alert):
-    fail("ALERT_URL must be an http(s) URL, such as https://ntfy.sh/<topic>")
+    note("BACKUP_OFFBOX_REMOTE is empty, so no archive leaves this VM: the loss of the host takes the budgets and"
+         " every backup of them. That is the operator's decision to make (docs/05-operations.md, Backups), not a default to forget")
+for key in ("ALERT_URL", "HOUSEHOLD_ALERT_URL"):
+    alert = env.get(key, "")
+    if alert and not re.fullmatch(r"https?://[^\s\"\\]+", alert):
+        fail(key + " must be an http(s) URL, such as https://ntfy.sh/<topic>")
 
 # --- openGym ------------------------------------------------------------------
 # Its account IDs are 12 random bytes in base64url (api/server.js).
@@ -496,14 +655,17 @@ elif admins:
          " profile's counts, storage and roles and disables accounts, though no one's workouts")
 
 # --- Inbox Zero ---------------------------------------------------------------
-# Its own sign-in is Google's and its notifications come through Pub/Sub, so
-# with the profile on it starts only with the project's client, topic,
-# subscription and key, the addresses that may make an account, and a model.
-# Each is the household's own, from docs/02-install.md, section 7.
+# It connects Gmail by Google's consent and its notifications come through
+# Pub/Sub, so with the profile on it starts only with the project's client,
+# topic, subscription and key, the addresses that may make an account, and a
+# model, with its key unless it is the media VM's. Each is the household's
+# own, from docs/02-install.md, section 7.
 if "inbox" in profiles:
+    provider = env.get("INBOX_ZERO_LLM_PROVIDER", "")
     lacking = [k for k in ("INBOX_ZERO_ALLOWED_EMAILS", "INBOX_ZERO_GOOGLE_CLIENT_ID", "INBOX_ZERO_GOOGLE_CLIENT_SECRET",
                            "INBOX_ZERO_PUBSUB_TOPIC", "INBOX_ZERO_PUBSUB_SUBSCRIPTION", "INBOX_ZERO_PUBSUB_KEY",
-                           "INBOX_ZERO_LLM_PROVIDER", "INBOX_ZERO_LLM_API_KEY") if not env.get(k)]
+                           "INBOX_ZERO_LLM_PROVIDER") + (("INBOX_ZERO_LLM_API_KEY",) if provider != "ollama" else ())
+               if not env.get(k)]
     if lacking:
         fail("the profile inbox is on, and .env lacks " + ", ".join(lacking) + " (docs/02-install.md, section 7)")
     emails = [e.strip() for e in env.get("INBOX_ZERO_ALLOWED_EMAILS", "").split(",") if e.strip()]
@@ -541,10 +703,15 @@ if "inbox" in profiles:
         elif sub and key.get("project_id") and key["project_id"] != sub.group(1):
             note(f"the relay's service account is {key['project_id']}'s and the subscription {sub.group(1)}'s: it needs"
                  " Pub/Sub Subscriber on that subscription in that project")
-    provider = env.get("INBOX_ZERO_LLM_PROVIDER", "")
-    if provider and provider not in ("anthropic", "openai", "google", "openrouter", "groq"):
-        fail(f"INBOX_ZERO_LLM_PROVIDER is {provider!r}, not anthropic, openai, google, openrouter or groq: the others"
-             " need settings this stack does not pass, or a server on the LAN, which the firewall keeps out of reach")
+    if provider and provider not in ("ollama", "anthropic", "openai", "google", "openrouter", "groq"):
+        fail(f"INBOX_ZERO_LLM_PROVIDER is {provider!r}, not ollama, anthropic, openai, google, openrouter or groq: the"
+             " others need settings this stack does not pass, or a server the firewall keeps out of reach")
+    elif provider == "ollama" and env.get("INBOX_ZERO_LLM_MODEL"):
+        fail(f"INBOX_ZERO_LLM_MODEL is {env['INBOX_ZERO_LLM_MODEL']!r} with ollama, whose one model is inbox-zero, the"
+             " name the media VM's ollama step makes and the stack gives as OLLAMA_MODEL: leave it empty")
+    elif provider == "ollama":
+        note("Inbox Zero reads mail with the media VM's inbox-zero, through https://ollama.DOMAIN on the Pi: the"
+             " media VM's ollama profile and the gateway's MEDIA_PROFILES must name ollama, which this does not see")
 for k in ("INBOX_ZERO_KV_TOKEN", "INBOX_ZERO_CRON_SECRET", "INBOX_ZERO_INTERNAL_API_KEY", "INBOX_ZERO_PUBSUB_TOKEN"):
     if env.get(k) and (len(env[k]) < 32 or not re.fullmatch(r"[A-Za-z0-9]+", env[k])):
         fail(f"{k} is shorter than 32 characters or holds more than letters and digits: setup.sh generates it,"
@@ -680,19 +847,19 @@ fi
 # internet over IPv4, and nothing else at home.
 #
 # The namespace's table, table inet personal_netns, inside the account's
-# network namespace, where the bridges are and each container's address is
-# its source. personal_direct reaches DNS_SERVERS' 53 and the internet, and
-# the Pi's 443 from the fixed addresses of the apps that sign in through
-# Authentik alone. personal_ingress reaches nothing but the Pi's 443 from
-# the fixed addresses of Actual, Nametag and openGym's server, and
-# DNS_SERVERS' 53 and SMTP submission on the internet from Nametag's. The
-# internal networks reach nothing out. No
-# container on the two outward networks reaches its neighbour, each
-# internal network carries its bridge's own traffic, and nothing crosses
-# from one network to another, but openNutrition's fixed address on
-# personal_gym, which opens openGym's server's port there and nothing else,
-# and which nothing there opens. A bridge no network declares, Podman's own
-# podman0 among them, to or from nothing.
+# network namespace, where the bridges are and each container's address is its
+# source. personal_direct reaches DNS_SERVERS' 53 and the internet, and the
+# Pi's 443 from the fixed addresses of the apps that sign in through Authentik
+# and of Inbox Zero, which asks Ollama there, alone. personal_ingress reaches
+# nothing but the Pi's 443 from the fixed addresses of Actual, Nametag and
+# openGym's server, and DNS_SERVERS' 53 and SMTP submission on the internet
+# from Nametag's. The internal networks reach nothing out. No container on the
+# two outward networks reaches its neighbour, each internal network carries
+# its bridge's own traffic, and nothing crosses from one network to another,
+# but openNutrition's fixed address on personal_gym, which opens openGym's
+# server's port there and nothing else, and which nothing there opens. A
+# bridge no network declares, Podman's own podman0 among them, to or from
+# nothing.
 #
 # Every address and port a table names is walked at its edges, and a rule
 # the walk cannot read fails rather than passing unread. And each file is
@@ -717,14 +884,15 @@ published = {int(p) for p in env.get("PERSONAL_PORTS", "").replace(" ", "").spli
 if not published:
     fail("the stacks publish no port, so the walk has no published port to hold the Pi's accept to")
 
-# Each declared network, its bridge, and who on it holds which exception:
-# the apps that sign in through Authentik, on the Pi's 443, and Nametag's
-# mail, DNS_SERVERS' 53 and SMTP submission, each by its fixed address
-# (scripts/lib.sh, PERSONAL_FIXED). Nametag holds both. A container
-# is walked from an address in its network's dynamic range too, and from
-# each address the table names in its subnet, since a container given that
-# address would be the one a rule keyed on it lets through.
-AUTH = {"actual", "linkding", "wallos", "ghostfolio", "nametag", "opengym-api"}
+# Each declared network, its bridge, and who on it holds which exception: the
+# Pi's 443 for the apps that sign in through Authentik and for Inbox Zero,
+# which asks Ollama there, and Nametag's mail, DNS_SERVERS' 53 and SMTP
+# submission, each by its fixed address (scripts/lib.sh, PERSONAL_FIXED).
+# Nametag holds both. A container is walked from an address in its network's
+# dynamic range too, and from each address the table names in its subnet,
+# since a container given that address would be the one a rule keyed on it
+# lets through.
+AUTH = {"actual", "linkding", "wallos", "ghostfolio", "nametag", "opengym-api", "inbox-zero"}
 MAIL = {"nametag"}
 # A fixed address on an internal network that opens one backend's port
 # there and nothing else, and that nothing there opens: service | the
@@ -840,7 +1008,7 @@ if not out:
                     if dns:
                         want, label = "pass", f"{b} to DNS_SERVERS' 53"
                     elif sso:
-                        want, label = "pass", f"{b}'s Authentik clients to the Pi's 443"
+                        want, label = "pass", f"{b}'s Traefik clients to the Pi's 443"
                     elif home(dst):
                         want, label = "drop", f"{b} never home but there"
                     elif not dst.is_global:
@@ -849,7 +1017,7 @@ if not out:
                         want, label = "pass", f"{b} to the internet"
                 elif b == bridge_of.get("personal_ingress"):
                     if sso:
-                        want, label = "pass", f"{b}'s Authentik clients to the Pi's 443"
+                        want, label = "pass", f"{b}'s Traefik clients to the Pi's 443"
                     elif src in mail and (dns or smtp):
                         want, label = "pass", "Nametag's address to DNS_SERVERS' 53 and SMTP submission"
                     else:
@@ -886,7 +1054,7 @@ if not out:
                    f" and the ICMP listed, alone, and the published ports, {', '.join(map(str, sorted(published)))},"
                    f" from the Pi alone. Nothing is routed. UID {account} reaches DNS_SERVERS, the Pi's 443 and the"
                    " internet, nothing else at home. In its namespace personal_direct reaches DNS_SERVERS and the"
-                   " internet, the Pi's 443 from the Authentik clients' addresses alone, personal_ingress its three"
+                   " internet, the Pi's 443 from the Traefik clients' addresses alone, personal_ingress its three"
                    " exceptions alone, and the internal networks nothing out. No neighbour on an outward network"
                    " reaches another, nothing crosses networks, openNutrition's address on personal_gym opens"
                    " openGym's server's port alone, and an undeclared bridge reaches nothing")
@@ -1278,6 +1446,10 @@ def image_repo(image):
     return image.rpartition(":")[0] if ":" in image.rpartition("/")[2] else image
 def oidc(s):
     return any(f"https://auth.{domain}/" in str(v) for v in (s.get("environment") or {}).values())
+# Inbox Zero's model, the media VM's Ollama, through the gateway's route
+# that admits this VM alone.
+def ollama(s):
+    return any(f"https://ollama.{domain}/" in str(v) for v in (s.get("environment") or {}).values())
 
 # The ports as the stack files write them, which is how the gateway's
 # validate.sh reads them: ${VM_PERSONAL_HOST:?...}:HOST:CONTAINER, nothing else.
@@ -1315,13 +1487,13 @@ for name, s in sorted(services.items()):
              " process the VM can start")
     if s.get("privileged"):
         fail(f"{where} is privileged")
-    # NET_RAW crafts packets on any network a container shares. Podman's
-    # defaults leave it out, and a containers.conf can grant it back. Podman
-    # reads a name in any case, with or without CAP_.
+    # Every service drops ALL, so NET_RAW, which crafts packets on any
+    # network a container shares, is never held whatever a containers.conf
+    # grants. Podman reads a name in any case, with or without CAP_.
     caps = {key: {c.upper().removeprefix("CAP_") for c in s.get(key) or []} for key in ("cap_drop", "cap_add")}
-    if not caps["cap_drop"] & {"ALL", "NET_RAW"}:
-        fail(f"{where} keeps NET_RAW, which a containers.conf can grant: it could craft packets on every network"
-             " it shares: drop ALL, or NET_RAW")
+    if "ALL" not in caps["cap_drop"]:
+        fail(f"{where} keeps its runtime's default capabilities: drop ALL, and add back what a run of its start"
+             " shows it needs")
     beyond = caps["cap_add"] - CAP_ADD.get(name, set())
     if beyond:
         fail(f"{where} adds {', '.join(sorted(beyond))}: only Wallos and linkding add capabilities, those their"
@@ -1445,13 +1617,40 @@ for name, s in sorted(services.items()):
         # Inbox Zero's own image with a helper as its command, never pulled:
         # checked with Inbox Zero below.
         pass
-    elif s.get("build"):
-        if name != "household":
-            fail(f"{where} is built here: the household job, Wallos and Inbox Zero are the three images made here")
     elif name == "up-fetch":
-        # The job's own image with its second entrypoint, never pulled:
-        # checked with the job below.
-        pass
+        # Up's feed, built here from tools/up-fetch: Rust compiled on the
+        # pinned Rust image, and the binary alone in an image FROM scratch.
+        # Tagged personal-up-fetch:<the Rust release it builds with>, never
+        # pulled. What it holds is checked with the job below.
+        try:
+            dockerfile = open(os.path.join(repo, "tools/up-fetch/Dockerfile"), encoding="utf-8").read()
+        except OSError:
+            dockerfile = ""
+        froms = re.findall(r"(?mi)^FROM\s+(?:--\S+\s+)*(\S+)", dockerfile)
+        base = froms[0] if froms else ""
+        base_ref, _, base_digest = base.partition("@")
+        if not re.match(r"^(ghcr\.io|docker\.io)/[^:@]+:[^:@]+$", base_ref) or \
+                not re.search(r"(?<![\d.])\d+(\.\d+){2,}(?![\d.])", base_ref.rpartition(":")[2]) or \
+                not re.fullmatch(r"sha256:[0-9a-f]{64}", base_digest):
+            fail(f"tools/up-fetch/Dockerfile builds FROM {base or 'nothing'}, not an exact tag on an explicit registry"
+                 " pinned by its digest")
+        elif image != f"personal-up-fetch:{base_ref.rpartition(':')[2]}":
+            fail(f"{where} image {image!r} is not personal-up-fetch:{base_ref.rpartition(':')[2]}, the release"
+                 " tools/up-fetch/Dockerfile builds with")
+        if froms[1:] != ["scratch"]:
+            fail("tools/up-fetch/Dockerfile's image is not the binary FROM scratch alone: what runs beside the Up"
+                 " tokens would be more than the fetcher")
+        if s.get("pull_policy") != "never":
+            fail(f"{where} may be pulled: personal-up-fetch is built here, and a registry's image of that name is no one's here")
+        if os.path.realpath(str((s.get("build") or {}).get("context") or "")) != os.path.realpath(os.path.join(repo, "tools/up-fetch")):
+            fail(f"{where} is not built from tools/up-fetch")
+    elif s.get("build"):
+        # The job's image, built for the job and for the bills' calendar,
+        # whose server it also holds: Quadlet renders a service's image as
+        # built here only from a service in the same model, and the job's
+        # profile is never on (checked with the job below).
+        if name not in ("household", "bills"):
+            fail(f"{where} is built here: the household job, Up's fetch, Wallos and Inbox Zero are the four images made here")
     else:
         parts = 2 if repo_ == "docker.io/library/postgres" else 3
         if not re.match(r"^(ghcr\.io|docker\.io)/[^:@]+:[^:@]+$", ref) or \
@@ -1524,6 +1723,12 @@ for name, s in sorted(services.items()):
         if not any(re.fullmatch(rf"auth\.{re.escape(domain)}[=:]{re.escape(pi)}", str(e)) for e in hosts):
             fail(f"{where} signs in through Authentik without extra_hosts auth.DOMAIN:PI_LAN_IP. On ingress it has no"
                  " resolver, and elsewhere the name would follow DNS rather than the firewall's exception")
+    if ollama(s):
+        hosts = s.get("extra_hosts") or []
+        hosts = [f"{k}={v}" for k, v in hosts.items()] if isinstance(hosts, dict) else hosts
+        if not any(re.fullmatch(rf"ollama\.{re.escape(domain)}[=:]{re.escape(pi)}", str(e)) for e in hosts):
+            fail(f"{where} asks Ollama through the gateway without extra_hosts ollama.DOMAIN:PI_LAN_IP, so the name"
+                 " would follow DNS rather than the firewall's exception")
     for key, cfg in nets.items():
         addr = (cfg or {}).get("ipv4_address")
         if not addr:
@@ -1692,15 +1897,16 @@ if listed:
         fail(f"the namespace's forward chain accepts from {bridge} to the LAN with no fixed source address,"
              " so every container there inherits the exception")
     clients = {name: {(c or {}).get("ipv4_address") for c in (s.get("networks") or {}).values()} - {None}
-               for name, s in services.items() if oidc(s)}
+               for name, s in services.items() if oidc(s) or ollama(s)}
     if unkeyed:
-        fail("the firewall lets any container reach the Pi's 443: its exception for Authentik must name each client's fixed address")
+        fail("the firewall lets any container reach the Pi's 443: each exception there must name its client's fixed address")
     for name, own in sorted(clients.items()):
         if not own & to_auth:
-            fail(f"service {name} signs in through Authentik, and the firewall lets no fixed address of its reach the"
-                 " Pi's 443: its code exchange would be dropped")
+            fail(f"service {name} " + ("signs in through Authentik" if oidc(services[name]) else "asks Ollama through the gateway")
+                 + ", and the firewall lets no fixed address of its reach the Pi's 443: "
+                 + ("its code exchange" if oidc(services[name]) else "each request") + " would be dropped")
     for a in sorted(to_auth - set().union(*clients.values())):
-        fail(f"the firewall lets {a} reach the Pi's 443, which is no Authentik client's fixed address")
+        fail(f"the firewall lets {a} reach the Pi's 443, which is the fixed address of no client of Authentik or Ollama")
 
 # The databases backup.sh dumps and restore.sh loads, as PERSONAL_DATABASES
 # names them, against the stack: each is a service with that engine, account,
@@ -1833,12 +2039,13 @@ fetcher = services.get("up-fetch")
 if not fetcher:
     fail("there is no up-fetch service: Up's feed (docs/06-household.md, section 11)")
 elif job:
-    if fetcher.get("image") != job.get("image"):
-        fail(f"up-fetch runs {fetcher.get('image')!r}, not the household job's own {job.get('image')!r}")
-    if fetcher.get("pull_policy") != "never":
-        fail("up-fetch may be pulled: personal-household is built here, and a registry's image of that name is no one's here")
-    if fetcher.get("entrypoint") != ["node", "/app/src/up-fetch.js"]:
-        fail(f"up-fetch's entrypoint is {fetcher.get('entrypoint')!r}, not node /app/src/up-fetch.js")
+    if fetcher.get("image") == job.get("image"):
+        fail(f"up-fetch runs {fetcher.get('image')!r}, the household job's own image, which carries the job's code"
+             " and Actual's API beside the Up tokens")
+    ran = {k: fetcher.get(k) for k in ("entrypoint", "command") if fetcher.get(k) is not None}
+    if ran:
+        fail(f"up-fetch sets {', '.join(f'{k} {v!r}' for k, v in ran.items())}: its image's own entrypoint, the"
+             " fetcher alone, is what runs")
     fenv, jenv = fetcher.get("environment") or {}, job.get("environment") or {}
     held = sorted(k for k in fenv if k in ("HOUSEHOLD_TOKEN", "ACTUAL_SERVER_URL") or "E2E" in k)
     if held:
@@ -1846,6 +2053,12 @@ elif job:
     tokens = sorted(k for k in jenv if k.endswith("_UP_TOKEN"))
     if tokens:
         fail("the household job is given " + ", ".join(tokens) + ", but it reaches Actual, and must hold no Up token")
+    # The rent book's reference and amounts, and the bills' settings, stay
+    # with the job.
+    rent_values = sorted(k for k in fenv if k.startswith(("HOUSEHOLD_RENT", "HOUSEHOLD_BILLS")))
+    if rent_values:
+        fail("up-fetch is given " + ", ".join(rent_values) + ", but it reaches the internet, and the rent book and the"
+             " bills are the job's alone")
     feeds = os.path.normpath(os.path.join(config_root, "household", "feeds"))
     mounts = [(os.path.normpath(v.get("source") or ""), v.get("target")) for v in fetcher.get("volumes") or []]
     if mounts != [(feeds, "/feeds")]:
@@ -1853,6 +2066,34 @@ elif job:
              ": the budgets' copies and the job's lock are not its to read")
     if not fetcher.get("read_only") or not job.get("read_only"):
         fail("up-fetch and the household job must both run on a read-only root")
+
+# The bills' calendar (docs/06-household.md, section 14): the job's own image,
+# running its server alone, on the calendar's folder alone and read only, with
+# nothing of Actual's or Up's, and on ingress alone, where it answers the Pi
+# and reaches nothing.
+cal = services.get("bills")
+if not cal:
+    fail("there is no bills service: the bills' calendar (docs/06-household.md, section 14)")
+else:
+    if job and cal.get("image") != job.get("image"):
+        fail(f"the bills service runs {cal.get('image')!r}, not the household job's image, {job.get('image')!r}")
+    if os.path.realpath(str((cal.get("build") or {}).get("context") or "")) != os.path.realpath(os.path.join(repo, "tools/household")):
+        fail("the bills service is not built from tools/household, as the job's image it runs is")
+    if cal.get("entrypoint") != ["node", "/app/src/calendar.js"]:
+        fail("the bills service must run node /app/src/calendar.js, the calendar's server, and never the job")
+    given = sorted((cal.get("environment") or {}))
+    if given != ["HOUSEHOLD_BILLS_CALENDAR_TOKEN"]:
+        fail("the bills service is given " + (", ".join(given) or "nothing") + ", not HOUSEHOLD_BILLS_CALENDAR_TOKEN"
+             " alone: it answers the network, and holds nothing of Actual's or Up's")
+    calendar = os.path.normpath(os.path.join(config_root, "household", "calendar"))
+    mounts = [(os.path.normpath(v.get("source") or ""), v.get("target"), bool(v.get("read_only"))) for v in cal.get("volumes") or []]
+    if mounts != [(calendar, "/calendar", True)]:
+        fail(f"the bills service mounts {', '.join(f'{a}:{b}' for a, b, _ in mounts) or 'nothing'}, not {calendar}:/calendar"
+             " alone, read only: the budgets' copies, the feeds and the job's lock are not its to read")
+    if not cal.get("read_only"):
+        fail("the bills service must run on a read-only root")
+    if sorted(cal.get("networks") or {}) != ["ingress"]:
+        fail("the bills service must be on ingress alone, where it answers the Pi and reaches nothing")
 
 # Each app's own sign-in, pinned here rather than left to its UI or its
 # defaults, behind the gateway's forward authentication.
@@ -1887,7 +2128,7 @@ PINS = {
 }
 # openGym signs in through Authentik, and by passkey to an administrator's
 # profile alone, bound to its route's name (api/oidc and api/server.js at
-# 1.4.6).
+# 1.4.7).
 PINS["opengym-api"] = {
     "OIDC_ISSUER": (f"https://auth.{domain}/application/o/opengym/",
                     "it would find another application's client, or none, at discovery"),
@@ -1912,7 +2153,7 @@ PINS["opengym-api"] = {
     "TRAINERS": ("0", "openGym would let trainer and gym accounts read and change what a member shares"),
 }
 # Nametag signs in through Authentik alone, and reaches nothing on the
-# internet but its mail (lib/env.ts and lib/auth.ts at 0.69.0).
+# internet but its mail (lib/env.ts and lib/auth.ts at 0.70.0).
 PINS["nametag"] = {
     "NEXTAUTH_URL": (f"https://circle.{domain}", "its sign-in would return to an address the route does not serve"),
     "OIDC_ISSUER_URL": (f"https://auth.{domain}/application/o/nametag/",
@@ -1953,7 +2194,7 @@ if "nametag" in services:
              " Postgres would refuse it")
 # openNutrition keeps accounts of its own behind forward auth, reads openGym's
 # server on its own network, and sends no meal photo to a model's provider
-# (src/server/config.ts and src/modules/integration/opengym.ts at 0.3.2).
+# (src/server/config.ts and src/modules/integration/opengym.ts at 0.3.3).
 PINS["opennutrition"] = {
     "APP_URL": (f"https://nutrition.{domain}", "its cookies, links and passkeys would name an address the route does"
                                                " not serve"),
@@ -2005,7 +2246,7 @@ for app, pins in PINS.items():
             fail(f"{app}'s {k} is {repr(have[k]) if k in have else 'unset'}, not {want!r}: {why}")
 # openGym's first profile is made admin by nothing, nobody signs in by
 # password, and its server answers its web container alone (api/server.js and
-# web/nginx.conf.template at 1.4.6).
+# web/nginx.conf.template at 1.4.7).
 for k, why in (("FIRST_USER_ADMIN", "whoever made the first profile would be admin, seeing every profile's workouts"),
                ("PASSWORD_LOGIN", "a password would sign in beside the passkeys, throttled per address, and every"
                                   " address here is the Pi's")):
@@ -2048,7 +2289,14 @@ if "inbox-zero" in services:
         "NEXT_PUBLIC_CONTACTS_ENABLED": ("false", "it would ask Google for every contact as well as the mail"),
         "NEXT_PUBLIC_WELCOME_UPGRADE_ENABLED": ("false", "it would offer the hosted service's plans"),
         "NEXT_PUBLIC_DISABLE_REFERRAL_SIGNATURE": ("true", "a reply could carry upstream's referral link"),
-        "SSO_LOGIN_ENABLED": ("false", "it would offer a sign-in of its own beside Google's"),
+        "SSO_LOGIN_ENABLED": ("false", "its sign-in page would link a page asking for an organisation, whose"
+                              " /api/sso/ the gateway refuses"),
+        "ESTATE_SSO_ISSUER": (f"https://auth.{domain}/application/o/inbox-zero/", "its start would write another"
+                              " application's endpoints, and every sign-in through Authentik would fail there"),
+        "ESTATE_SSO_REDIRECT_URI": (f"https://inbox.{domain}/api/auth/sso/callback/authentik", "it would not be the"
+                                    " return address Better Auth sends, and its start would write no client"),
+        "ESTATE_SSO_SCOPES": ("openid profile inbox_zero", "the gateway's client gives a vouched-for address with the"
+                              " scope inbox_zero alone, and without it every sign-in through Authentik is refused"),
         "APP_REVIEW_DEMO_ENABLED": ("false", "it would sign in the app stores' review accounts"),
         "CLI_LLM_ENABLED": ("false", "it could run a command line tool in a model's place"),
     }.items():
@@ -2214,4 +2462,9 @@ for f in scripts/*.sh; do
 done
 (( orphans )) || pass "every script is a setup.sh step, a scheduled unit or a make target"
 
+if [[ ${fail} -eq 0 ]]; then
+  echo "All checks passed."
+else
+  echo "Validation failed."
+fi
 exit "${fail}"

@@ -3,7 +3,7 @@
 The gaps still open on the media VM. Each keeps its number, so a reference
 such as "section 7, item 17" reads here. A gap that closes is removed, and
 its fix is described where it now lives. A new gap takes the next number,
-59.
+62.
 
 ### 5. No GPU has run here
 
@@ -24,12 +24,15 @@ through. What ran in its place (docs/records.md):
   the codecs it is told to as NVDEC and NVENC refuse them. The samples it
   decodes were made by the real FFmpeg for all twelve names, and the
   tone-mapping filter's options were checked against it.
+- `scripts/ollama.sh` against Ollama's pinned image on the CPU, and Debian's
+  Vulkan ICD installed by the `gpu` step, its ICD in a stand-in spec.
 
-Not seen: the card on `vfio-pci` after the host's reboot, the VM starting
-with it, NVIDIA's module loaded on it, the spec `nvidia-cdi-refresh` writes
-from the real driver, and the card's own answers to `make transcode`. Each
-is first seen on the host and the VM, by `proxmox-host.sh --check`,
-`make gpu` and `make transcode`.
+The operator's first install, on 2026-12-24, held the card on `vfio-pci`
+after the host's restart and started the VM with it (docs/records.md). Not
+seen: NVIDIA's module loaded on it, the spec `nvidia-cdi-refresh` writes
+from the real driver, the card's own answers to `make transcode`, and
+Ollama's Vulkan runner finding the card and answering on it. Each is first
+seen in the VM, by `make gpu`, `make transcode` and `make ollama`.
 
 ### 7. Intro Skipper's detection has not run on real episodes
 
@@ -121,24 +124,17 @@ CVE-2026-88092 (docs/records.md). Sonarr 4.0.20 runs on .NET 6.0.13, out of
 support. Each moves with its next release, behind `chain-admin` and its own
 Forms sign-in until then.
 
-### 47. Dispatcharr's nginx is behind
-
-Dispatcharr 0.34.1's image carries Ubuntu's nginx 1.28.3-2ubuntu1.12.
-Ubuntu's next build adds the fixes for five of November's nginx advisories,
-in the mail proxy, HTTP/2, HTTP/3 and the resolver, none of which its
-configuration uses (`docker/nginx.conf` at v0.34.1). The image built here
-keeps upstream's packages apart from Redis's, so the fix arrives with
-upstream's next release. It sits behind `chain-admin` until then.
-
 ### 48. The stack has not run whole, on Podman or on the VM
 
 Each piece the move to Podman rests on ran in a Debian 13 test host, and
 five of the stack's services ran there with the stack's own capability flags
-(docs/records.md). Not run:
+(docs/records.md). On 2026-12-14 the whole install ran in a sandbox box,
+every unit outside gluetun's namespace healthy. Not run:
 
-- the stack's own services on their units
+- the services in gluetun's namespace on their units
 - heal's repair of a member stranded otherwise
-- gluetun's tunnel and its health check
+- gluetun's tunnel and its health check, and the `vpn` step against
+  Mullvad's own API with a real account
 - the GPU (item 5)
 - the `storage` step on the library HDD itself, which ran on a stand-in
   disk in a VM under QEMU and on loop devices (docs/records.md).
@@ -188,14 +184,14 @@ firewall of its own is out of reach both ways.
 
 ### 55. Bookshelf's and Janitorr's images are behind
 
-Bookshelf softcover-v0.4.21.182 runs on Alpine 3.21, which Trivy reports
-out of support, with curl, libxml2, libxslt and ImageSharp behind. Janitorr
+Bookshelf softcover-v0.4.21.182 runs on Alpine 3.21, which Trivy reports out
+of support, with curl, libxml2, libxslt and ImageSharp behind. Janitorr
 v1.8.0's Tomcat 10.1.44 and Spring 6.2.10 carry flaws of authentication
-bypass and code execution, read by Trivy 0.76.2 on 2026-12-06 (the
-gateway's docs/records.md, the estate audited). Each is the newest release
-of its app. Bookshelf sits behind `chain-admin`. Janitorr publishes no port and has no route, so only the
-containers on its networks reach it. Each closes with a release on current
-packages, which Renovate moves in.
+bypass and code execution, read by Trivy 0.76.2 on 2026-12-06 (the gateway's
+docs/records.md, the estate audited). Each is the newest release of its app.
+Bookshelf sits behind `chain-admin`. Janitorr publishes no port and has no
+route, so only the containers on its networks reach it. Each closes with a
+release on current packages, which Renovate moves in.
 
 ### 56. Aurral has met no real download
 
@@ -205,3 +201,21 @@ through Aurral (docs/records.md). Its sign-in through Authentik's client
 client, and no Soulseek login has been made (item 50). Its discovery has
 not read the internet's music data. Each is first seen on the VM, where
 `make smoke` runs Aurral's tests daily.
+
+### 59. Ollama answers on Vulkan, not CUDA
+
+Ollama sets aside CUDA on the 1070 Ti below driver 570, and Debian carries
+550 (docs/decisions.md, Ollama on the card through Vulkan). Vulkan's speed
+on Pascal against CUDA's has not been measured here, and its answers on the
+card not seen (item 5). It closes when trixie or its backports carry driver
+570 or newer and Ollama's CUDA runner keeps the card: `nvidia-smi` then
+names 570 or newer, and Ollama's log names CUDA.
+
+### 61. Audiobookshelf has met no Authentik
+
+Audiobookshelf ran on its pin with its account, library and settings as
+`make audiobooks` gives them, and its Authentik button led to Authentik's
+authorize address with its client's return (docs/records.md). No sign-in
+has completed through Authentik, in the browser or the phone apps, and no
+book Bookshelf filed has reached it. Each is first seen on the VM, where
+`make smoke` runs its checks daily.

@@ -49,16 +49,18 @@ services:
       INIT_ALLOWED_IPS: 0.0.0.0/0
     volumes:
       - wg-easy:/etc/wireguard
+    # NET_ADMIN alone, for wg0's link, addresses and routes in the host's
+    # namespace. The hooks the image seeds run legacy iptables, which opens a
+    # raw socket, but wg-easy-config.sh empties them, so nothing here needs
+    # NET_RAW (docs/records.md, under capabilities). SYS_MODULE in the host
+    # network namespace is host root by another name: it can load an
+    # arbitrary kernel module. host-prep.sh loads wireguard and pins it in
+    # /etc/modules-load.d. 15.5.0 never calls modprobe, which is also why
+    # /lib/modules is no longer mounted.
+    cap_drop:
+      - ALL
     cap_add:
-      # NET_ADMIN, and NET_RAW, which Podman's default set leaves out where
-      # Docker's held it: the image's hooks run legacy iptables, which opens a
-      # raw socket, in the host's namespace, where NET_ADMIN already reaches
-      # further. Nothing more. SYS_MODULE in the host network namespace is host
-      # root by another name: it can load an arbitrary kernel module.
-      # host-prep.sh loads wireguard and pins it in /etc/modules-load.d. 15.5.0
-      # never calls modprobe, which is also why /lib/modules is no longer mounted.
       - NET_ADMIN
-      - NET_RAW
     security_opt:
       - no-new-privileges:true
     pids_limit: 2048
@@ -68,7 +70,7 @@ services:
     # from a commit-pinned recipe. _edge is the only risk this track publishes.
     # It runs as _daemon_ (584792) under Pebble, so a gw_squid_cache first
     # written by the 24.04 image belongs to proxy (13) and must be recreated.
-    image: docker.io/ubuntu/squid:7.2-26.04_edge@sha256:27ff111b12b5d32c38b31355d0b45b4aefa575bb4fce6262b81db0ef44faa1ab
+    image: docker.io/ubuntu/squid:7.2-26.04_edge@sha256:ce85cbfd7261f87b3679b2972e65e275cbf32676219b3bd01ba4039f1fb6fd44
     container_name: gw-squid
     restart: unless-stopped
     depends_on:
@@ -92,8 +94,10 @@ services:
     security_opt:
       - no-new-privileges:true
     pids_limit: 2048
+    # _daemon_ holds no capability, so dropping them all empties only the
+    # bounding set.
     cap_drop:
-      - NET_RAW
+      - ALL
 
   # Keeps WG_HOST's A record at this connection's WAN address, where that
   # address is not static (AGENTS.md §5). Optional: it runs while

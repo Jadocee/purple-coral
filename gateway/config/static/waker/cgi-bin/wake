@@ -1,0 +1,19 @@
+#!/bin/sh
+# Traefik's wake middleware asks this for the page a Proxmox guest's route
+# shows in place of its 502, 503 or 504. Writing the time to the request file
+# is all it does: the Pi's gateway-wake.path sees it, and scripts/wake.sh sends
+# the host its magic packet only while the host does not answer. It writes at
+# most once in 10 seconds, so a client retrying a guest that is down starts
+# scripts/wake.sh no more often, and the page's own retries, 20 seconds apart,
+# each still send a packet. Traefik keeps the original status and passes these
+# headers on (customerrors at v3.8.3).
+now="$(date +%s)"
+was=""
+read -r was 2>/dev/null </run/wake/request
+case "${was}" in '' | *[!0-9]*) was=0 ;; esac
+[ $((now - was)) -lt 10 ] || echo "${now}" >/run/wake/request 2>/dev/null
+printf 'Content-Type: text/html; charset=utf-8\r\n'
+printf 'Cache-Control: no-store\r\n'
+printf 'Retry-After: 20\r\n'
+printf "Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'\r\n\r\n"
+cat /www/waking.html

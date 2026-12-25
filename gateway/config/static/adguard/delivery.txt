@@ -1,0 +1,89 @@
+# The food delivery services ADGUARD_BLOCK's delivery refuses the whole
+# household while it names that topic: each name here and every name under
+# it, by rules make reload writes into AdGuard's Custom filtering rules. The
+# work network is not touched (docs/decisions.md, Food delivery and
+# PlayStation 5 updates are topics of names).
+#
+# One name a line, lower case, with no wildcard: each covers the names under
+# it, so a name under another adds nothing. A name goes here, then make
+# reload, which rewrites the rules.
+#
+# AdGuard's catalogue holds no delivery service, and no maintained list of
+# them was found on 2026-12-14, so these are the services' own domains, each
+# checked that day to resolve and to serve its service's site or app. None of
+# them was refused by the household's lists.
+
+# DoorDash, with Caviar, and DoorDash's content network.
+doordash.com
+cdn4dd.com
+trycaviar.com
+
+# Wolt.
+wolt.com
+
+# Deliveroo, at each country's domain, and Deliveroo's content network.
+deliveroo.com
+deliveroo.co.uk
+deliveroo.ie
+deliveroo.fr
+deliveroo.it
+deliveroo.be
+deliveroo.ae
+deliveroo.hk
+deliveroo.com.sg
+deliveroo.sg
+deliveroo.com.au
+deliveroo.com.kw
+roocdn.com
+
+# Uber Eats and Postmates. uber.com itself also serves Uber's rides, which
+# stay open, so the Uber Eats app may still reach the servers the two share.
+ubereats.com
+eats.uber.com
+postmates.com
+
+# Menulog, Australia's and New Zealand's, and its sister services in other
+# countries, whose apps share the API at just-eat.io.
+menulog.com.au
+menulog.co.nz
+just-eat.io
+just-eat.co.uk
+just-eat.ie
+just-eat.es
+justeat.it
+just-eat.dk
+just-eat.ch
+takeaway.com
+thuisbezorgd.nl
+lieferando.de
+lieferando.at
+pyszne.pl
+skipthedishes.com
+10bis.co.il
+
+# Grubhub and Seamless.
+grubhub.com
+seamless.com
+
+# Delivery Hero's services.
+foodpanda.com
+talabat.com
+glovoapp.com
+pedidosya.com
+foodora.se
+foodora.no
+foodora.at
+efood.gr
+e-food.gr
+yemeksepeti.com
+hungerstation.com
+baemin.com
+
+# The rest: EASI, in Australia, and others abroad.
+easi.com.au
+zomato.com
+swiggy.com
+rappi.com
+ifood.com.br
+didi-food.com
+hungrypanda.co

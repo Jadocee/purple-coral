@@ -53,7 +53,7 @@ transforms:
   # docker_logs follows a container from a whole second before its last line
   # and takes a line stamped as the last one, in the same generation of the
   # container, as new (log_since and new_event, src/sources/docker_logs/mod.rs
-  # L1028-L1033 and L1069 at v0.63.0). When a container it is following exits
+  # L1028-L1033 and L1069 at v0.64.0). When a container it is following exits
   # it asks again and again, and that container's last line reached the archive
   # 69 to 128 times (docs/records.md, under Vector). A line already seen, with
   # the same container, stream, stamp and text, is dropped. Podman's journald
@@ -99,7 +99,7 @@ sinks:
     path: "/archive/%Y-%m-%d/{{ gw_stream }}.ndjson.gz"
     # Without this the day directories are cut on UTC days, ten or eleven hours
     # out from Sydney's and from logrotate's daily boundary. The offset is fixed
-    # when the sink is built (v0.63.0 src/sinks/util/mod.rs
+    # when the sink is built (v0.64.0 src/sinks/util/mod.rs
     # timezone_to_offset), so where TZ keeps daylight saving, as Sydney's does,
     # the boundary is an hour out from each change until Vector next starts,
     # which any recreate or reboot does.

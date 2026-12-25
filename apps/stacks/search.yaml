@@ -15,7 +15,7 @@ services:
     # images/searxng/Dockerfile builds from: move the two together. No
     # registry holds it, so it is never pulled. setup.sh's stack step and
     # make build build it, in seconds when nothing changed.
-    image: apps-searxng:2026.12.6-8db8dcca1
+    image: apps-searxng:2026.12.23-bb5d8579f
     build:
       context: ../images/searxng
     pull_policy: never
@@ -73,7 +73,8 @@ services:
     # (searx/botdetection/trusted_proxies.py).
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "--header", "X-Real-IP: 127.0.0.1", "http://127.0.0.1:8080/healthz"]
-      interval: 30s
+      interval: 120s
+      start_interval: 5s
       timeout: 10s
       retries: 3
       start_period: 30s

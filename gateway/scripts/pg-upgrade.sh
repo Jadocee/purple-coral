@@ -55,6 +55,8 @@ on_volume() { pm run --rm --network none -v "${VOLUME}:/v" "${HELPER_IMAGE}" "$@
 
 PG_IMAGE="$(pg_image)"
 [[ -n "${PG_IMAGE}" ]] || { echo "stacks/identity.yaml names no docker.io/library/postgres image." >&2; exit 1; }
+PG_CAPS="$(pg_caps)"
+[[ -n "${PG_CAPS}" ]] || { echo "stacks/identity.yaml adds authentik-postgres no capability." >&2; exit 1; }
 if ! pm image exists "${PG_IMAGE}"; then
   pm pull -q "${PG_IMAGE}" >/dev/null || { echo "Cannot pull ${PG_IMAGE}, so the Postgres it runs is unknown." >&2; exit 1; }
 fi
@@ -208,7 +210,7 @@ if [[ "$(pm container inspect --format '{{.State.Running}}' "${CONTAINER}" 2>/de
   stack down authentik-postgres
   pm rm -f -i "${OLD_RUN}" >/dev/null
   pm run -d --name "${OLD_RUN}" --network none --security-opt no-new-privileges:true \
-    -v "${VOLUME}:/var/lib/postgresql" "${old_image}" >/dev/null
+    --cap-drop ALL --cap-add "${PG_CAPS}" -v "${VOLUME}:/var/lib/postgresql" "${old_image}" >/dev/null
   source_ctr="${OLD_RUN}"
 fi
 pg_ready "${source_ctr}" || { echo "PostgreSQL ${old} never became ready on the old cluster." >&2; exit 1; }
@@ -232,6 +234,7 @@ step "Replaying it into a new PostgreSQL ${target} cluster"
 on_volume rm -rf -- "/v/${target}/upgrade"
 pm rm -f -i "${NEW_RUN}" >/dev/null
 pm run -d --name "${NEW_RUN}" --network none --security-opt no-new-privileges:true \
+  --cap-drop ALL --cap-add "${PG_CAPS}" \
   -e POSTGRES_DB=authentik -e POSTGRES_USER=authentik -e POSTGRES_PASSWORD_FILE=/run/secrets/pg_pass \
   -e "PGDATA=/var/lib/postgresql/${target}/upgrade" \
   -v "${VOLUME}:/var/lib/postgresql" \

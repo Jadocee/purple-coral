@@ -17,12 +17,12 @@ http:
           # Homepage's Host check on every path (GHSA-qxcr-4rv3-v23r). No
           # browser sends it, and Homarr and Seerr are Next.js too, so it is
           # taken off every request here: an empty value deletes the header
-          # (pkg/middlewares/headers/header.go L128-L129 at v3.8.2).
+          # (pkg/middlewares/headers/header.go L128-L129 at v3.8.3).
           X-Prerender-Revalidate: ""
           # Traefik replaces the client's X-Forwarded-For and X-Real-Ip with
           # its own, since no entry point trusts another's, but passes
           # CF-Connecting-IP, which no Cloudflare sets here. openNutrition
-          # reads it before either (clientIp, server/http.ts at 0.3.2), so a
+          # reads it before either (clientIp, server/http.ts at 0.3.3), so a
           # caller could name a new address each time and pass its limits on
           # sign-in and pairing codes. Taken off every request.
           CF-Connecting-IP: ""
@@ -35,7 +35,7 @@ http:
     # its own: IT-Tools' visual subnet calculator, the SSO plugin's page after
     # Authentik, which frames Jellyfin's web client to finish the sign-in, and
     # the controller's report export, which frames the controller's own page
-    # to print it (index-C2d7CARP.js at 6.3.0.112). None sends
+    # to print it (report-BGWzuZEh.js at 6.4.0.53). None sends
     # frame-ancestors, so DENY blocks all three. Another origin still cannot
     # frame them. Every other field is security-headers', which validate.sh
     # holds (decided on 2026-11-30, 2026-12-05 and 2026-12-09).
@@ -111,7 +111,7 @@ http:
         maxResponseBodySize: 65536
         # The outpost is sent the session cookie and, with trustForwardHeader,
         # Traefik's X-Forwarded-* set, never Authorization. Sent one, the
-        # 2026.11.0 outpost signs in an app password with no second factor,
+        # 2026.11.1 outpost signs in an app password with no second factor,
         # whatever intercept_header_auth says (src/outpost/proxy/auth.rs:
         # 226-269). Empty, the list sends every header. The application still
         # receives Authorization: Traefik forwards the request, not this list.
@@ -186,7 +186,7 @@ http:
     # data: (authentik-blueprints.sh), and an icon must be uploaded, not
     # linked. One script from elsewhere, Apple's, which the sign-in loads
     # before it sends someone to Apple
-    # (web/src/flow/sources/apple/AppleLoginInit.ts at 2026.11.0), named down to
+    # (web/src/flow/sources/apple/AppleLoginInit.ts at 2026.11.1), named down to
     # its path. Inline script and style stay, which Authentik's pages need, so
     # this bounds what an injected page could load and send, not whether it
     # runs. Traefik sets the header over any the backend sent (unrolled/secure
@@ -201,7 +201,7 @@ http:
     # guide beside the list, a user's or a group's notes, a blueprint's
     # description and a provider's instructions, are rendered by a Markdown
     # parser that runs no text as script (web/src/elements/ak-mdx/markdown.ts
-    # at 2026.11.0), so no script is built from a string here either.
+    # at 2026.11.1), so no script is built from a string here either.
     authentik-csp-admin:
       headers:
         contentSecurityPolicy: "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' wss://auth.${DOMAIN}; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"

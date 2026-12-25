@@ -100,6 +100,12 @@ With the `qui` profile on, qui reads its session secret from
 that is missing. Run `make reload` after such a pull, and after changing
 `WIREGUARD_PRIVATE_KEY` or `QUI_SESSION_SECRET`.
 
+To give the VM a new Mullvad key, empty `WIREGUARD_PRIVATE_KEY` and
+`WIREGUARD_ADDRESSES` and run `make reload` on a terminal: its `vpn` step
+registers a new device with the account number. The old device stays on the
+account, and counts towards its limit, until it is removed on Mullvad's
+account page.
+
 ## The download side
 
 `make downloads` converges what `config/static/downloads/downloads.yaml`
@@ -121,7 +127,7 @@ for Seerr's setup and `SEERR_API_KEY`. Bazarr's integration waits for
 `BAZARR_API_KEY`. The `jellyfin` and `firstrun` steps make each before the
 `downloads` step, which otherwise says what it waits for.
 
-qui's instance, qBittorrent by its API key with Local Filesystem Access,
+qui's instance, qBittorrent by its API key with Local file access,
 and its orphan scan's grace and Auto-cleanup, are `make downloads`'s too,
 under `qui:`, so a change to them in qui's Settings fails `make smoke`
 until `make downloads` puts it back. Everything else in qui is the
@@ -135,6 +141,15 @@ accounts or the local network bypass there. Everything else in Aurral, its
 discovery, playlists, flows and users among them, is the household's own. A
 key that changes in `.env`, Prowlarr's or Lidarr's, reaches Aurral at the
 next `make reload`, whose `aurral` step follows `downloads`.
+
+Audiobookshelf's sign-in and where it keeps covers and details are `make
+audiobooks`'s, from `.env`, as is a library on `/data/media/books`. A change
+to either in Audiobookshelf's settings fails `make smoke` until `make
+audiobooks` puts it back, as does a missing library. Everything else in
+Audiobookshelf, its users, collections, playlists and each listener's
+progress among them, is the household's own. `make audiobooks` signs in as
+`AUDIOBOOKSHELF_ADMIN_USER`, so a password changed in Audiobookshelf goes in
+`.env` as well.
 
 Profilarr's database stays at the commit `make downloads` cloned, and its
 daily sync repeats that commit's profiles. A newer one is pulled in
@@ -162,8 +177,9 @@ keeps ([the estate's docs/decisions.md](../../docs/decisions.md)):
   in none.
 - the rest of `CONFIG_ROOT` as files, leaving out caches, logs, transcodes,
   `dispatcharr/recordings`, Homarr's Valkey dump, the live database files,
-  the old cluster Dispatcharr's carry keeps, and `rendered/`, which every
-  `up` writes again.
+  the old cluster Dispatcharr's carry keeps, Ollama's models, which the
+  `ollama` step pulls again at their pinned digest, and `rendered/`, which
+  every `up` writes again.
 - `.env` encrypted to `BACKUP_AGE_RECIPIENT`, or only its variable names when
   there is none: an archive is a weaker place for the stack's credentials
   than the VM. With a recipient set and `age` not installed, the backup
@@ -329,12 +345,17 @@ stacks hang in their start.
 | SABnzbd's news server fails its test, naming an untrusted certificate or a hostname mismatch | The provider's certificate names another host than `SABNZBD_SERVER_HOST`, or no public authority signed it. Use the host name the provider's own guide gives for TLS, which its certificate names. Lowering the check is not the fix: the account's password crosses that connection |
 | SABnzbd's news server fails its test with an authentication error | The provider refused `.env`'s account: `make reload` sends `.env`'s password again once it is right. One changed in SABnzbd's UI is replaced by `.env`'s at the next converge |
 | `make reload` stops at its seed step naming SABnzbd's port or API key | `sabnzbd.ini` was changed by hand. Stop it, `sudo ../tools/stack.sh . down sabnzbd`, then `sudo ./scripts/seed.sh --converge` puts back the port and `.env`'s key |
+| `make reload` notes that SABnzbd believes `X-Forwarded-For` from more than the Pi, or SABnzbd's page through the gateway answers "Access denied" and its log names a peer not in `xff_trusted_hosts` | Its `sabnzbd.ini` was written before SABnzbd 5.2.0 took the list, or `PI_LAN_IP` changed since. Stop it, `sudo ../tools/stack.sh . down sabnzbd`, then `sudo ./scripts/seed.sh --converge` writes `.env`'s `PI_LAN_IP` there |
 | `make smoke` fails because slskd is not signed in to Soulseek | Its log says why: `sudo ../tools/stack.sh . logs slskd`. A refused login means another account holds `SLSKD_SOULSEEK_USERNAME`: empty both it and `SLSKD_SOULSEEK_PASSWORD`, and `make reload` makes a new account. A refused connection means the tunnel's provider blocks Soulseek's server |
 | soularr fetches an album Lidarr then refuses | Lidarr's profile for music does not take that format: soularr's `allowed_filetypes` must follow it (docs/03-services.md, soularr). The album waits in `/data/soulseek/downloads/failed_imports`, and soularr skips it next time |
 | `media-heal` fails with "no unit runs them to restart" | A container no unit of the stacks runs, one started by hand into gluetun's namespace, was stranded when gluetun restarted. The members have rejoined. `sudo podman rm -f` the container it names |
 | `backup.sh` refuses, or `make smoke` says, a restore has not finished | A restore stopped part-way. Run it again, or, with `CONFIG_ROOT` known good, remove `/var/lib/selfhost-media/restore-unfinished` |
+| `backup.sh` or a drill refuses, or the health alert says, that `/srv/media/data` or `/srv/backup` is not mounted | The library disk failed or came loose, and the VM booted without it (docs/01-proxmox.md, section 2). The host's **Disks** page shows its S.M.A.R.T. health, and `lsblk -f` in the VM whether `scsi1` is there. Once it is back, `make storage` mounts both, and `make up` starts the containers that waited |
 | `media-drill` fails with "podman could not run pg_restore" | Podman could not pull the Postgres image the stacks pin, which nothing else keeps unless `stats` or `iptv` is on, and Docker Hub limits anonymous pulls. Podman's own line before it says why. The archive was not judged: `make drill` once the pull succeeds |
 | gluetun never becomes healthy. Its log shows handshake or i/o timeouts | The tunnel's port is not `VPN_ENDPOINT_PORT`, so the VM drops it: `sudo nft list chain inet media forward` shows the "nothing else leaves the VPN bridge" counter rising. Or the provider rejected the key or address |
+| The `vpn` step says AdGuard on the Pi answers `api.mullvad.net` with `0.0.0.0` | The gateway's lists refuse Mullvad's names, and its `VM_MEDIA_HOST` is empty or not this VM's address. Set it there to this VM's address, run `make reload` on the gateway, then `./scripts/setup.sh --from vpn` here (the gateway's docs/decisions.md, The media VM resolves the names its own scripts call) |
+| The `vpn` step says the account already has as many devices as Mullvad allows | It names each device with the date it was added. Remove one on Mullvad's account page, then `./scripts/setup.sh --from vpn` |
+| The `vpn` step says `SERVER_COUNTRIES` or `SERVER_CITIES` names a place where Mullvad has no WireGuard relay, or that the two match none | A misspelt or retired location, with which gluetun would find no server, or with `OWNED_ONLY` on, a country where Mullvad owns no relay. The message lists Mullvad's cities in those countries. Correct `.env`, choosing a country where Mullvad owns relays before turning `OWNED_ONLY` off (docs/decisions.md), then `make reload` |
 | gluetun healthy, but nothing resolves in the namespace | The DNS-over-TLS upstream is unreachable through the provider. gluetun's log names it |
 | A LAN host other than the Pi reaches a UI directly | `table inet media` is not loaded: `make firewall-check`, then `make firewall` |
 | An app given another at `VM_MEDIA_HOST` and its port times out, as Profilarr's Sonarr might | The VM's firewall drops a container's connection to a published port, which would otherwise reach the app round Authentik: give it the other's name (`http://sonarr:8989` and so on), or `localhost` inside gluetun's namespace (docs/03-services.md). `sudo nft list chain inet media forward` shows the count of "no container reaches a published port" rising |
@@ -376,13 +397,13 @@ stacks hang in their start.
 | qui's password is lost | `sudo podman exec -it media-qui qui change-password --config-dir /etc/qui/config.toml --username <name>`, which asks for the new one. Without `--config-dir` it writes a configuration of its own into `/config`, which qui never reads |
 | qui's Settings, Logs, will not save a change | Intended: its configuration file is the repository's, read-only, and the stack file sets the level |
 | qui cannot reach qBittorrent | `make downloads CHECK=1` names what in qui's instance differs from `downloads.yaml`, or that its test fails and why, and `make downloads` puts it back, a changed `QBITTORRENT_API_KEY` among it. Otherwise qBittorrent is down, or gluetun, which carries its name, is restarting |
-| qui's orphan scan, MediaInfo or file downloads say Local Filesystem Access is off | Someone turned it off in Settings, Instances, which `make smoke` fails: `make downloads` turns it on again. qui sees `/data/torrents` as qBittorrent does |
+| qui's orphan scan, MediaInfo or file downloads say Local file access is off | Someone turned it off in Settings, Instances, which `make smoke` fails: `make downloads` turns it on again. qui sees `/data/torrents` as qBittorrent does |
 | An \*arr finds an extract gone before it imports it | qui's orphan scan deleted it: Unpackerr's extracts sit beside their archive, named by no torrent, until imported. `make downloads` keeps its Auto-cleanup off and its grace period at 1440 minutes, and `make smoke` fails either changed. Read each preview before confirming it |
 | `make downloads` or `make smoke` notes that qui keeps its own password, not `QUI_PASSWORD` | qui's password was changed in qui, and `.env` holds the old one, so qui's instance is neither compared nor converged. Put the new one in `.env` as `QUI_PASSWORD`, then `make downloads` |
 | `qbit.${DOMAIN}` shows qBittorrent's own sign-in page, not qui | Intended while qui does not answer: the gateway's Traefik asks qui's `/health` every 10 seconds and sends `qbit.${DOMAIN}` to qBittorrent's WebUI until qui answers again, within seconds. qui's journal says why it stopped. With the `qui` profile off, qBittorrent's page is the one there is |
 | qui's sign-in through Authentik fails before Authentik's page, and qui's journal says `OIDC provider discovery failed` | qui could not read Authentik's discovery document, and tries again at the next sign-in. As for Homarr's above, with qui's `172.30.2.76` as the address the firewall must admit to the Pi's 443. While it fails, qui's password form is hidden: take `QUI_SSO_CLIENT_SECRET` out of `.env` and `make reload` to sign in with the password |
 | qui's sign-in through Authentik comes back to qui and fails, `failed to exchange token` | `QUI_SSO_CLIENT_SECRET` is not the gateway's `QUI_OIDC_CLIENT_SECRET`: `SSO_SEED` here is not the gateway's `MEDIA_SSO_SEED`, or one of the two secrets was set by hand. Or the gateway has not run `make reload` since its client was added. The gateway's `make validate` compares the two where it can read this `.env` |
-| `make reload` says `SSO_SEED` is empty, so no sign-in secret is derived | The gateway's `MEDIA_SSO_SEED` has not been copied here: copy it into `SSO_SEED`, then `make reload`. Until then Jellyfin and qui keep their own logins |
+| `make reload` says `SSO_SEED` is empty, so no sign-in secret is derived | The gateway's `MEDIA_SSO_SEED` has not reached this `.env`: pipe the gateway's `make vm-env VM=media` into `make env-import` here (docs/02-install.md, section 3), then `make reload`. Until then Jellyfin and qui keep their own logins |
 | `make reload` notes that autobrr refused `AUTOBRR_USER` with `AUTOBRR_PASSWORD`, so no key was made | autobrr's account was made before them, or its password was changed in autobrr: put its own name and password in `.env` and `make reload`, or make a key in autobrr's **Settings > API keys** with the four scopes the note names and put it in `AUTOBRR_API_KEY` |
 | `make reload` says Jellyfin refused `JELLYFIN_ADMIN_USER` with `JELLYFIN_ADMIN_PASSWORD` | `JELLYFIN_API_KEY` is empty or refused, and `.env` holds no administrator Jellyfin accepts: its wizard was completed by hand, or the password was changed in Jellyfin. Put the administrator's own in `.env`, or make a key in Dashboard, API Keys and put it in `JELLYFIN_API_KEY` |
 | Authentik refuses someone who asks for qui | Intended: qui's client admits `gateway-admins` alone, as `qbit.${DOMAIN}`'s forward auth does |
@@ -395,6 +416,16 @@ stacks hang in their start.
 | `make aurral` says Aurral has no Lidarr plugin | `config/static/aurral/plugins/lidarr` is missing from the checkout or not mounted: `git status` shows the first, and `make up` mounts it |
 | Aurral's sign-in through Authentik fails as it comes back to Aurral | `AURRAL_SSO_CLIENT_SECRET` is not the gateway's `AURRAL_OIDC_CLIENT_SECRET`: `SSO_SEED` here is not the gateway's `MEDIA_SSO_SEED`, or one secret was set by hand. The gateway's `make validate` compares them |
 | Authentik refuses someone who asks for Aurral | Intended for anyone in none of `jellyfin-users`, `jellyfin-admins` and `gateway-admins`, the groups Aurral's client admits. The gateway's `make invite` adds a person to one |
+| `make up`, `make restart` or `make update` stops, saying Audiobookshelf is not on this host yet | The `audiobooks` profile went into `COMPOSE_PROFILES` with no `make reload` since, so Audiobookshelf's image is not built or `CONFIG_ROOT/audiobookshelf/config` not made. `make reload` does both, then makes Audiobookshelf's account before it serves |
+| `make up`, `make restart`, `make update` or the `stack` step stops, saying whether Audiobookshelf's database has a root account could not be read | The image's `node` could not open `CONFIG_ROOT/audiobookshelf/config/absdatabase.sqlite`, and the lines below the message say why. Audiobookshelf is left as it is until that is fixed |
+| `make smoke` says Audiobookshelf has no root account | Audiobookshelf started on an empty or reset database outside `make up`, `make restart`, `make update` and the `stack` step, which make the account first. `sudo make up` stops Audiobookshelf, makes the account on a one-off and starts it again. Until then the gateway refuses `/init` to everyone |
+| `make smoke` says Audiobookshelf's home leads elsewhere than `/login` | Audiobookshelf runs upstream's image, whose web client is built for a path below its host, not the one `images/audiobookshelf` builds: `make build`, then `make up` |
+| `make audiobooks` or `make smoke` says Audiobookshelf refused `AUDIOBOOKSHELF_ADMIN_USER` with `AUDIOBOOKSHELF_ADMIN_PASSWORD` | The password was changed in Audiobookshelf's users page: put the one it holds in `.env` |
+| `make audiobooks` or `make smoke` says Audiobookshelf is turning sign-ins away | Ten passwords failed at its form in ten minutes, whoever typed them (docs/04-security.md). Run it again once that time has passed |
+| `make audiobooks` says Audiobookshelf kept its own value for a setting | Audiobookshelf skipped a value it does not accept, as a release that changes its settings would. Its log names the value: read the release's notes for the change |
+| A book Bookshelf filed is missing from Audiobookshelf | Its watcher missed the change. Scan the library from its menu in Audiobookshelf, which reads the folder again and writes nothing in it |
+| Audiobookshelf's sign-in through Authentik fails as it comes back to Audiobookshelf | `AUDIOBOOKSHELF_SSO_CLIENT_SECRET` is not the gateway's `AUDIOBOOKSHELF_OIDC_CLIENT_SECRET`: `SSO_SEED` here is not the gateway's `MEDIA_SSO_SEED`, or one secret was set by hand. The gateway's `make validate` compares them |
+| Authentik refuses someone who asks for Audiobookshelf | Intended for anyone in none of `jellyfin-users`, `jellyfin-admins` and `gateway-admins`, the groups Audiobookshelf's client admits. The gateway's `make invite` adds a person to one |
 | `make up`, `make restart`, `make update`, `make reload`, `make restore` or `make dashboard` stops, saying where onboarding stands in Homarr's database could not be read | The image's `node` could not read `CONFIG_ROOT/homarr/db/db.sqlite` as `PUID`: the reason is above the line. The command stops there, before the units are installed, and starts or updates no service at all. `database is locked` is Homarr writing for longer than the five seconds the read waits: run the command again. Otherwise `sudo ls -ln ${CONFIG_ROOT}/homarr/db` shows the owner |
 | `make dashboard` says Homarr's onboarding is at its group step, or that the database has no `homarr-converge` | Homarr started before its bootstrap, and someone onboarded it on its own page. Nothing in it is kept outside the declaration: `sudo rm -r ${CONFIG_ROOT}/homarr`, then `make dashboard` |
 | `make dashboard` says Homarr cannot read Authentik's discovery document | As for Jellyfin's single sign-on above, after the same wait, with Homarr's `172.30.2.75` as the address the firewall must admit to the Pi's 443, and a name that does not resolve meaning the `extra_hosts` pin is missing. The line names which |
@@ -410,6 +441,9 @@ stacks hang in their start.
 | `make smoke` says media-decluttarr exited and was restarted within five minutes: it exits some thirty seconds after each start | Every client it was given was refused at start, its key or password wrong, or an \*arr's language not English: `../tools/stack.sh . logs decluttarr` names each. One refused alone, or one that does not answer, is skipped instead, with a warning every cycle |
 | `config-render` exited 1 | A template needs a token that is empty, usually one of the keys Janitorr reads, which `make firstrun` makes. `../tools/stack.sh . logs config-render` names it |
 | A container cannot write `/config` | Its tree belongs to another account, typically after a migration: `sudo chown -R PUID:PGID` that directory |
+| `make smoke` says the data tree is not as `host-prep.sh` leaves it | A folder it names was given to another account, by a container's start or by hand, or a link stands where one was. `sudo make reload` gives each its owner back and names any link, which it changes nothing through. Then find what did it: an image whose start gives its mounts to `PUID` must mount no folder that holds another (docs/decisions.md) |
+| Removing an entry directly in `torrents/`, `usenet/complete/`, `media/` or another folder that holds others says "Operation not permitted" | Those folders are root's and sticky, so no service can rename a folder another mounts. An app's entry there is the app's: remove it in the app, or with `sudo` |
+| A step, `dispatcharr-db.sh` or a restore stops on a path in an app's folder: a link, a file in a folder's place, a file that is not a regular one, or, for a restore, something already where a snapshot goes. Nothing was read, changed or put back through it | No app makes one on its own, so treat the app as compromised. Look with `sudo ls -la` at the path named, put the app's own file back from the tree a restore set aside or from a backup, and run the step again. An archive that carries one fails each restore the same way: restore an earlier one |
 | Jellyfin shows every client as the Pi | `network.xml` lost the Pi from Known Proxies: Dashboard, Networking |
 | Jellyfin or Seerr cannot fetch metadata | `media_direct` resolves only through `DNS_SERVERS`. Check that AdGuard answers there |
 | An app or script of your own is refused 401 by Jellyfin | Jellyfin 12 takes a key or token only as `Authorization: MediaBrowser ...` or `?ApiKey=`, and refuses `X-Emby-Authorization`, `X-Emby-Token`, `X-MediaBrowser-Token` and `?api_key=`. Update the client |

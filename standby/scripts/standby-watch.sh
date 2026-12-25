@@ -98,7 +98,7 @@ else
   fi
 fi
 
-if ip -4 -o addr show dev "${LAN_IF}" 2>/dev/null | grep -qF " ${DNS_VIP}/"; then
+if grep -qF " ${DNS_VIP}/" < <(ip -4 -o addr show dev "${LAN_IF}" 2>/dev/null); then
   now="$(date +%s)"
   first="$(cat "${SINCE}" 2>/dev/null)"
   if [[ ! "${first}" =~ ^[0-9]+$ ]]; then
@@ -117,7 +117,7 @@ if ip -4 -o addr show dev "${LAN_IF}" 2>/dev/null | grep -qF " ${DNS_VIP}/"; the
     confirmed=0
     # iputils' arping -D exits 1 when anyone else answers ARP for the address,
     # which turns an inferred split-brain into an observed one.
-    if command -v arping >/dev/null 2>&1 && arping -V 2>&1 | grep -qi iputils; then
+    if command -v arping >/dev/null 2>&1 && grep -qi iputils < <(arping -V 2>&1); then
       dad="$(arping -D -c 2 -I "${LAN_IF}" "${DNS_VIP}" 2>&1)"
       if [[ $? -eq 1 ]]; then
         confirmed=1

@@ -50,7 +50,14 @@ In a Debian 13 test host with systemd 257 as PID 1, `schedule.sh` ran with
 
 Not run: a calendar timer at its time. On the VM.
 
-### Setup from nothing, as far as the test kernel allows (2026-12-07)
+### Setup from nothing, as far as the test kernel allows (2026-12-24)
+
+On 2026-12-24, each step ran as `estate` under the `PATH` OpenSSH's
+server gives an account but root on Debian, without `/usr/sbin`. With
+`scripts/lib.sh` as it was, preflight failed, "Missing: nft runuser", as
+it had on the real VM. With `/usr/sbin` added to that `PATH` there,
+preflight, validate and firewall passed from nothing, and `fresh` skipped
+the host step as below. The run of 2026-12-14 follows.
 
 By `tests/sandbox.sh fresh` (`../docs/sandbox.md`), in a new isolated box,
 Debian 13 with OpenSSH 10.6p2 from the backports and Podman 5.4.2, rootless,
@@ -58,8 +65,7 @@ with the fixture's `.env` and the run's own Ed25519 key set over it as
 `ADMIN_SSH_KEYS`.
 
 - `make purge YES=1` on a box no install had touched found nothing and
-  exited 0. Before the fix the Renovate VM's records give, it refused, the
-  service account not yet made.
+  exited 0.
 - `setup.sh` ran packages, preflight, validate and firewall from nothing.
   Preflight found `ens18`, the fixture's `LAN_IF`, holding the VM's address.
   The firewall step applied `table inet apps` and kept it. A purge after
@@ -67,7 +73,41 @@ with the fixture's `.env` and the run's own Ed25519 key set over it as
 - `fresh` skipped the host step, which stops at its first check on a kernel
   without IPv6 (docs/gaps.md, item 8), and with it the login and the checks
   that judge it, and said why.
-- Not run: the host step and the steps after it.
+- Not run: the host step and the steps after it, which the next entry ran.
+
+### The whole install in a box (2026-12-14)
+
+In the sandbox's apps box on its LAN, on Ubuntu 24.04.5 with cgroup v1,
+with no gateway. The box's Podman reached the internet through a relay to
+its machine's proxy, and a rule inserted for the test let the account reach
+the relay, as the personal VM's records give. The kernel has no IPv6, so
+the box's copy of the host step went on past that check.
+
+- packages, preflight, env, validate, host and firewall passed.
+- Buildah fetches an `ADD` URL itself, past any proxy, so each of the 44
+  the images' Dockerfiles name was fetched on that machine and checked
+  against its pinned checksum, and every one matched. The box's copies of
+  the Dockerfiles took each by `COPY` in its place. BentoPDF's,
+  changedetection.io's, IT-Tools' and SearXNG's images then built in the
+  account's store.
+- The Omada controller, changedetection.io, CyberChef and SearXNG came up
+  healthy. BentoPDF, IT-Tools and PrivateBin stopped at start on their
+  `[::]:8080` listens (docs/gaps.md, item 8).
+- With `convert` added to `COMPOSE_PROFILES`, ConvertX came up and
+  `convertx-account.sh` made its account. A second run left it as it was.
+- schedule passed. backup stopped, as docs/03-services.md says it does,
+  since the Omada controller, its wizard unfinished, had written no backup.
+  Run once without `omada`, it archived the one SQLite database, and
+  `make drill` restored that archive and passed.
+- `make smoke` passed 46 checks. Each FAIL left came of the missing IPv6,
+  gateway or internet, the Omada controller's unfinished wizard, the test's
+  own rule or the SSH policy, with no key in that box.
+- Found and fixed: the stack step made ConvertX's account only once every
+  unit was healthy, so a service that never was left ConvertX to whoever
+  opened it first until the fault was found. It is now made whatever
+  `stack.sh up` found, and the step still fails.
+- Not run: the three nginx images with their IPv6 listens, a sign-in
+  through Authentik, the Omada controller's own backup or the VM.
 
 ### A clean install (2026-12-01)
 
@@ -106,6 +146,89 @@ Through `../tests/validate.sh` on a copy of the tree, the fixture installed
 at mode 600 passed, and at 644, 640 and 604 each failed, naming the mode.
 
 Not run: on this VM.
+
+### The trees (2026-12-19)
+
+`host-prep.sh`'s trees step, cut out and run as root on scratch trees, each
+link put in place as `PUID` from a container under Podman 4.9.3. Then the
+whole script in the sandbox's apps box, built from this tree, its IPv6
+check passed over in the box's copy, as the kernel there has none.
+
+- From nothing, it made `CONFIG_ROOT` and its six folders, each `PUID:PGID`
+  at 750, as before the change. A second run changed no owner or mode.
+- Before the change, a link to a root-owned folder put at `privatebin` was
+  handed to `PUID` at 750 by the next run. After it, the same link stopped
+  the run, naming it, with that folder left root's at 755.
+- In the box, the script made the same tree in `/srv/apps`, root's, and a
+  second run changed nothing. With `privatebin` a link to `/etc`, put
+  there as `apps`, it stopped naming the link, and `/etc` stayed root's at
+  755. With the folder put back, it passed.
+
+Not run: on this VM.
+
+### Root's reads and writes in the apps' folders (2026-12-19)
+
+The env step's read of changedetection.io's datastore, before and after the
+change, cut out and run as root on scratch trees.
+
+- Before, a link at `changedetection.json` had the read print the hash in
+  the root-only file it named, and a FIFO there held it until it was killed
+  at 5 s. After, the link, the FIFO and a link to `/dev/zero` each read as
+  no hash, the FIFO in 33 ms, so a password would be generated, and a plain
+  datastore gave its hash as before.
+- The same day, with the read moved to `../tools/nofollow.py`, in Debian
+  13's image: a plain datastore, a link at it, a link in its folder's place,
+  a FIFO, a link to `/dev/zero`, a file of 64 MiB and a byte and a missing
+  file each gave what the code before the move gave.
+- `restore.sh` places snapshots with media/'s code, unchanged, which was run
+  on scratch trees and whole in media/'s box (its docs/records.md).
+
+Not run: the env step or `restore.sh` whole, in the apps box or on this VM.
+
+### The data disk, by script (2026-12-18)
+
+`tests/data-disk.sh` ran `../tools/data-disk.sh`, the `storage` step, in a
+privileged container of the pinned `debian:trixie` image on loop disks,
+kernel 6.18, with the fixtures' `.env`: 58 passed, 0 failed, 1 skipped.
+
+- With no disk it changed nothing and said so. A `BACKUP_DEST` whose parent
+  is `/srv` was refused, with nothing written to the disk.
+- A blank 64 GiB disk took a GPT table of `backup`, 13107 MiB, and `podman`,
+  the rest, both ext4, nothing on `podman` held back for root. Both were
+  mounted by label from `fstab` with `nofail`, under one marker. The
+  account's home moved onto `podman` with every owner, mode, link count,
+  overlay whiteout, opaque attribute and checksum the same, and the archive
+  in `BACKUP_DEST` onto `backup`. Nothing was left beneath either mount.
+  `user@2000.service` was made to require the home's mount. A second run
+  changed nothing.
+- A drop-in removed, a line without `nofail` and an unmounted `backup` each
+  failed `--check`, and the next run put each back.
+- The 64 GiB disk grown to 96 GiB beneath its mounts, `--check` noted 32
+  GiB past `podman`. The step grew `podman` into them, moved the table's
+  copy to the disk's end, which `sfdisk --verify` passed, and left `backup`,
+  the home's files and the archive as they were. A second run grew nothing.
+  An XFS `podman` on a 16 GiB disk grown to 24 GiB was grown, filesystem
+  and all, while mounted. Room past a `backup` after `podman` was left
+  unused, and said so.
+- Skipped: ext4 grown while mounted. The container lacked
+  `CAP_SYS_RESOURCE`, which the kernel asks of `resize2fs` online, so the
+  step named the refusal and exited 1, `podman` already grown. A VM's root
+  holds it.
+- The disk kept and the VM rebuilt, it was taken as it was, its files at a
+  home that did not exist. The same disk given to the personal VM was
+  refused, naming the `apps` archives on it, and nothing was mounted.
+- Refused: a disk with another filesystem, left untouched, one under 8 GiB,
+  `podman` on ext2, an `fstab` mounting the label elsewhere, a mount beneath
+  the home, a home that is a mount of something else and an account whose
+  processes outlived 30 seconds, its home not moved. An XFS disk labelled
+  `podman` with no `backup` was taken, `BACKUP_DEST` left where it was.
+- A 1.1 TiB disk's `backup` was held to 204800 MiB. The personal VM's disk
+  was mounted at its own account's home, which its manager was made to wait
+  for.
+
+The step on a VM booted from the pinned image, with the disk gone at boot and
+the VM made again around it, is recorded in the gateway's docs/records.md,
+The LAN VMs' script.
 
 ## The firewall
 
@@ -164,20 +287,56 @@ ConvertX 8 at rest, and SearXNG 8 once its server was bound to IPv4.
 
 Not run: on this VM, or ConvertX converting.
 
-### SearXNG (2026-12-06)
+### SearXNG (2026-12-23)
 
-At its pin, built here from this tree's Dockerfile and run in the sandbox's
-media box on Podman 5.4.2, with this stack's flags as `tools/quadlet.py`
-renders them, `settings.yml` and `limiter.toml`. The box has no network and
-cannot apply a PID limit, so neither was there.
+The build of 2026-12-23, `bb5d8579f`, read against `7338ddb46` and taken
+before the three days the estate waits. It removes the `command` engine,
+which upstream's `settings.yml` named only in comments, for its security,
+and fixes the cache's check of a table's name and the weather of wttr.in and
+DuckDuckGo. `searx/utils.py`, `tracker_patterns.py`, `webapp.py` and
+Wikipedia's engine are as they were. Built from this tree's Dockerfile on
+Podman 4.9.3 with no network and run as below, `/healthz` answered 200
+within a second of its start and a search page was 200 in 0.04 seconds with
+no engine reachable. Of 259 engines, 80 were on, and none runs a command.
+The five this VM removes were gone. Its errors were the tracker list's fetch
+and Radio Browser's start, which need the network. Python 3.14.8.
 
-- The tracker list asked GitHub first, then ClearURLs' two hosts. Python
-  3.14.8 on Void Linux.
+On 2026-12-22, the build of 2026-12-20, `7338ddb46`, read against
+`d370bd309`. It adds an engine for Parallel's search API, left inactive in
+upstream's `settings.yml` as it needs a key, and reads Keenable's snippet as
+text. The merged settings, `searx/utils.py`, `tracker_patterns.py`,
+`webapp.py` and Wikipedia's engine are as they were. Built from this tree's
+Dockerfile on Podman 4.9.3 with no network and run as 977:977, read-only
+with no capability, with `settings.yml`, `limiter.toml` and the stack's
+`GRANIAN_HOST`, `/healthz` answered 200 within 2 seconds of its start. A
+search page was 200 in 0.23 seconds with no engine reachable. Of 258
+engines, 80 were on, the new one not among them, and the five this VM
+removes were gone. Its errors were the tracker list's fetch and Radio
+Browser's start, which need the network. Python 3.14.8.
+
+On 2026-12-19, the build of 2026-12-18, `d370bd309`, taken before the
+three days the estate waits, moves PyYAML to 6.0.5 and curl_cffi to
+0.17.1. It lets the `xpath` engine ask for a browser's fingerprint and
+fixes Yahoo's results with no text. Upstream's `settings.yml` asks for
+Firefox's fingerprint for `torch` alone, an onion engine this VM's
+settings remove. Built from this tree's Dockerfile on Podman 4.9.3 with no
+network and run as 977:977, read-only with no capability, with
+`settings.yml` and `limiter.toml`, `/healthz` answered 200 within 3
+seconds of its start. A search page was 200 in under half a second with no
+engine reachable, and the tracker list asked GitHub first, then ClearURLs'
+hosts, with no way out to reach them. Its one error was Radio Browser's
+start, which needs the network. Python 3.14.8. `searx/utils.py`,
+`tracker_patterns.py`, `webapp.py`, Wikipedia's engine and the limiter's
+settings and trusted proxies are as they were.
+
+On 2026-12-06, at the pin before, built here from this tree's Dockerfile
+and run in the sandbox's media box on Podman 5.4.2, with this stack's flags
+as `tools/quadlet.py` renders them, `settings.yml` and `limiter.toml`. The
+box has no network and cannot apply a PID limit, so neither was there.
+
 - The healthcheck as the stack runs it passed, and `/healthz` answered 10
   seconds after a restart. 80 engines were on of 258, Wikipedia's,
-  Wikidata's and OpenStreetMap's among them, with the limiter off. A search
-  page was 200 in 3 seconds with no engine reachable. No engine is new in
-  `searx/settings.yml`.
+  Wikidata's and OpenStreetMap's among them, with the limiter off.
 - OpenStreetMap's labels read back after loading in 0.09 seconds, in German,
   French and English, and `/tmp` then held 3.4 MB of its 64.
 - At the build of 2026-11-29: the contact in Wikipedia's and Wikidata's
@@ -186,13 +345,55 @@ cannot apply a PID limit, so neither was there.
 
 Not run: a search that reaches an engine. On this VM.
 
-### changedetection.io (2026-12-11)
+### changedetection.io (2026-12-23)
 
-0.71.2's image built from its Dockerfile beside 0.71.1's, the archives
-copied in, as Podman 4.9.3 refuses `ADD --checksum`. Each started as the
-stack starts it, as 2000:2000 with `SALTED_PASS` set, against a stand-in
-site on Podman 4.9.3. Its tag was taken before the three days the estate
-waits for a release.
+0.71.5, on 2026-12-23, read against 0.71.4 and taken before the three days
+the estate waits. It sets its cookies' path from the prefix a proxy
+forwards, per request, reworks favicons, clears a notification's error once
+one succeeds and adds Gemini's thinking level. Its API's sign-in, the diff
+page, the fetcher, the login sessions, the datastore, the MCP blueprint and
+its Dockerfile are 0.71.4's, and `__init__.py` changes its version alone.
+Built as below, every check of the build held. Run as below, it wrote a
+datastore at schema 36 with no watch, every file 1000's. `/` with no session
+went to `/login?redirect=/`, the API refused no key with 403, the two
+scripts under `static/js` answered 200 and `/settings` gave no CORS header
+to a foreign `Origin`. A sign-in set both cookies at path `/` and wrote
+`login-sessions.json`. `/mcp/v1`, `/.well-known/oauth-authorization-server`
+and `/oauth/authorize` answered 404 with a session and a `POST` to `/mcp/v1`
+405. Idle, it stopped in 1.3 seconds, exit 0, and no line of its log held
+the password. Not run: a stop during a check.
+
+0.71.4, on 2026-12-18 and taken before the three days the estate waits:
+its image built from its Dockerfile on Podman 4.9.3, the archives
+downloaded, checked against the Dockerfile's sums and copied in. Every
+check of the build held. Upstream's base moved to Debian 13 with Python
+3.13.18. In the image: `verify=True` twice and `verify=False` nowhere in
+the fetcher, a fresh datastore's own watches off and no jsDelivr in the
+app. Started as 1000:1000 on a read-only root with no capability, `/tmp`
+open to all as Podman 4.9.3 takes no `uid=` for a tmpfs:
+
+- It wrote a datastore at schema 36 with no watch, every file 1000's. `/`
+  with no session went to `/login?redirect=/`, the API refused no key with
+  403 and the two scripts under `static/js` answered 200. `/settings` gave
+  no CORS header to a foreign `Origin`.
+- A sign-in set both cookies, and a new `login-sessions.json` joined the
+  datastore, written as every file there is, to a copy that then replaces
+  it. `/mcp/v1`, `/.well-known/oauth-authorization-server` and
+  `/oauth/authorize` answered 404 with a session, and a `POST` to
+  `/mcp/v1` 405.
+- Idle, it stopped in 0.9 seconds, exit 0. Stopped during a check of a
+  stand-in that held its answer, it ended in 5.5 seconds, exit 0, saying
+  the unfinished check runs again when next due.
+- `ALLOW_IANA_RESTRICTED_ADDRESSES` keeps its meaning, false here. The new
+  `ALLOW_IANA_PRIVATE_HOSTS`, names let past that refusal one by one, is
+  unset. A check whose fetch never ends is now stopped after 5 minutes,
+  and a worker removed finishes its check first.
+
+On 2026-12-11, 0.71.2's image built from its Dockerfile beside 0.71.1's,
+the archives copied in, as Podman 4.9.3 refuses `ADD --checksum`. Each
+started as the stack starts it, as 2000:2000 with `SALTED_PASS` set,
+against a stand-in site on Podman 4.9.3. Its tag was taken before the
+three days the estate waits for a release.
 
 - Every check of the build held at 0.71.2: the diff page asks jsDelivr
   for the two scripts alone, the fetcher passes `verify=False` twice, now
@@ -289,15 +490,26 @@ and no error logged.
 
 Not run: its operations in a browser. On this VM.
 
-### BentoPDF (2026-11-19)
+### BentoPDF (2026-12-18)
 
-At its pin, as built here: the build's own checks passed, and the page, a
-package and a font came from the site, which named neither jsDelivr nor
-githack and whose policy names no other host. On 2026-11-03, in Chromium,
-merge, PDF to text, PDF/A, compression and OCR each worked, and the browser
-asked no host but the site.
+At its pin, as built here with `ORIGIN` `http://localhost:18080`, by Podman
+4.9.3 from a copy of the Dockerfile whose `ADD --checksum` lines were
+`COPY`s of the same 41 files, each checked against its sum first, since
+that Podman lacks `--checksum`. The build's own checks passed, the tools'
+policy and `require-corp` among them. Served from a copy of its nginx
+configuration without the IPv6 listen (docs/gaps.md, item 8), Word to PDF,
+Markdown to PDF, LibreOffice's worker and its engine each sent
+`Cross-Origin-Embedder-Policy: require-corp` and admitted images from the
+site alone. `/docs` kept upstream's `credentialless` and its policy.
 
-Not run: its tools in a browser at the pin. On this VM.
+In Chromium, Word to PDF converted a one-paragraph `.docx` to a one-page
+PDF in 4 seconds, `crossOriginIsolated` true. So was it on the home page,
+Markdown to PDF, OCR and merge. The browser asked no host but the site, and
+no request failed.
+
+Not run: Safari (docs/gaps.md, item 2). Merge, PDF to text, PDF/A,
+compression and OCR at the pin, which last worked in Chromium on 2026-11-03.
+On this VM.
 
 ### ConvertX (2026-10-30)
 
@@ -320,6 +532,31 @@ converted, a hung `soffice` ended at the time limit with no `soffice.bin` or
 `oosplash` left, and the conversion queued behind it then ran.
 
 Not run: on this VM.
+
+### ConvertX without a sign-in of its own (2026-12-11)
+
+At its pin, under Podman on a test host, with this stack's four flags and
+a data directory of its own:
+
+- From empty, `convertx-account.sh` found `/setup` answering its form and
+  made the account. Run again, it found `/setup` sending to `/login` and
+  changed nothing.
+- `smoke.sh`'s ConvertX checks passed. Two visits to `/` were given two
+  identities, each above 2^24. With a wrong `CONVERTX_PASSWORD`, the
+  sign-in check noted ConvertX's 403.
+- One browser converted a Markdown file to HTML with pandoc and downloaded
+  it. A second asking for that download and that job's archive was sent to
+  `/results`, its results page answered 404, and its history did not name
+  the file.
+- With `UNAUTHENTICATED_USER_SHARING` true, both visits were given the
+  identity 0, and the check failed. With `ALLOW_UNAUTHENTICATED` false, `/`
+  gave no identity, and it failed. On an empty data directory, the account
+  check failed.
+- The gateway's `validate.sh` failed ConvertX's route moved to
+  `chain-internal`.
+
+Not run: on this VM, through the gateway's route, or with the stack's
+read-only root and dropped capabilities.
 
 ### ConvertX's account and changedetection.io's password (2026-12-04)
 
@@ -365,10 +602,78 @@ does not match the password, `convert` on without `CONVERTX_EMAIL`, and
 
 Not run: on this VM, and ConvertX's account through the gateway's route.
 
-### The Omada controller (2026-12-09)
+### The Omada controller (2026-12-24)
 
-6.3.0.112, the pinned digest, on Podman 4.9.3, as the stack runs it apart
-from its account: 1000:1000, read-only with `init`, no capability,
+On 2026-12-24, the tag's build of 2026-12-23 against the pin's of 2026-12-22,
+under Podman 4.9.3 and taken before the three days the estate waits. Its 146
+packages are at the same versions, and no file in it differs from the pin's
+in name or size: the same contents built again. It was not run.
+
+On 2026-12-23, the tag's build of 2026-12-22 against the pin's, whose image
+for amd64 was made on 2026-12-19, under Podman 4.9.3 and taken before the
+three days the estate waits. Of its 4,501 regular files under `/bin`,
+`/etc`, `/lib`, `/opt`, `/sbin`, `/usr` and `/var`, 22 changed: Kerberos's
+libraries from 1.20.1-6ubuntu2.12 to 1.20.1-6ubuntu2.13, Java's trusted
+certificates and the package manager's records. Run as below, with its two
+tmpfs mounts at mode 1777, from an empty data and logs directory with no
+network, it was up in 44 seconds, `configured` false and 6.4.0.53. `/`
+answered 200 with `SAMEORIGIN` and HSTS at `max-age=0`. `CapEff` was 0, and
+Java and MongoDB ran as 1000. It stopped in 9 seconds, exit 143.
+
+On 2026-12-22, the tag's build of that day against the pin's of 2026-12-19,
+under Podman 4.9.3. Of its 5,257 regular files, 24 changed: Perl's base from
+5.38.2-3.2ubuntu0.8 to 5.38.2-3.2ubuntu0.9, and Java's trusted certificates.
+Run as below, but with its two tmpfs mounts at mode 1777, as this Podman
+takes no owner for one, from an empty data and logs directory with no
+network, it was up in 47 seconds, `configured` false and 6.4.0.53. `/`
+answered 200 with `SAMEORIGIN` and HSTS at `max-age=0`. `CapEff` was 0, and
+Java and MongoDB ran as 1000. It stopped in 9 seconds, exit 143.
+
+On 2026-12-19, the tag's build of that day against the pin's of
+2026-12-18, under Podman 4.9.3 and taken before the three days the estate
+waits. It removes `unzip`, which nothing here runs, and compresses the web
+root's archive again, its files the same. Java's trusted certificates are
+the same 112, and `entrypoint.sh`, `healthcheck.sh`, Java 25.0.5.1 and the
+controller's libraries are as they were. Run as below, from an empty data
+and logs directory with no network, it was up in 39 seconds, `configured`
+false and 6.4.0.53. `/` answered 200 with the same three headers, `CapEff`
+was 0, and Java and MongoDB ran as 1000. It stopped in 7 seconds, exit
+143, MongoDB's shutdown logged. Trivy was not run on it.
+
+On 2026-12-18, 6.4.0.53 over 6.3.0.112's data, under Podman 4.9.3 and
+taken before the three days the estate waits, each as the stack runs it
+apart from its account: 1000:1000, read-only with `init`, no capability,
+`no_new_privs`, 2048 PIDs, both tmpfs mounts, `ROOTLESS` true and
+`SHOW_SERVER_LOGS` false, its data and logs bound from an empty
+directory. Its `entrypoint.sh` and `healthcheck.sh` are those of
+6.3.0.112, byte for byte.
+
+- 6.3.0.112 answered `/api/info` in 55 seconds and was up at 60,
+  `configured` false. Within 5 seconds it wrote
+  `data/db/upgrade_precheck.json`, counting 0 devices 6.4 drops. Its stop
+  ran out the grace period and was killed, exit 137, after MongoDB logged
+  its shutdown.
+- 6.4.0.53 over that data logged its upgrade precheck as passed against
+  6.3.0.112, moved the firmware port, `upgrade.https.port`, to 8044 and was
+  up in 36 seconds, `configured` false and the same controller.
+- `/` and `/api/info` answered 200, and `/login` and an unknown path 404.
+  Each carried `X-Frame-Options: SAMEORIGIN`, its own
+  `Content-Security-Policy` with `frame-src 'self'` and
+  `Strict-Transport-Security` with `max-age=0`. 8044 answered over HTTPS
+  with a redirect. A report's hidden frame is now in `report-BGWzuZEh.js`.
+- Idle: 1.80 GB and 189 PIDs, `CapEff` 0 for its first process, MongoDB
+  and Java, each the account 1000. After a minute idle, it stopped in 8
+  seconds, exit 143, MongoDB's shutdown logged.
+- The controller moved to Spring Boot 4.1.0, Spring 7.0.8, Tomcat 11.0.22,
+  Jackson 2.21.4 and 3.1.4 and MongoDB's driver 5.4.0. Netty 4.1.133,
+  Bouncy Castle 1.84, MongoDB 8.0.40, Java 25.0.5.1 and Ubuntu 24.04.5 are
+  as they were.
+- Trivy 0.77.0 found 10 CRITICAL and 42 HIGH findings with a fix in
+  6.4.0.53, every one in the controller's Java libraries, and 11 and 51 in
+  6.3.0.112 the same day (section 7, item 33).
+
+On 2026-12-12, 6.3.0.112, then pinned, on Podman 4.9.3, as the stack runs
+it apart from its account: 1000:1000, read-only with `init`, no capability,
 `no_new_privs`, both tmpfs mounts and `ROOTLESS` and `SHOW_SERVER_LOGS` as
 set, its data and logs bound from an empty directory:
 
@@ -394,8 +699,8 @@ set, its data and logs bound from an empty directory:
   20 seconds, exit 0, or at the grace period, killed, exit 137: three of
   four after a minute or more idle. In every stop MongoDB logged its
   shutdown within 10 seconds of SIGTERM, and the controller's own hook said
-  it had stopped. A dump of the threads while one waited showed Spring closing a
-  task scheduler and waiting for it to end.
+  it had stopped. A dump of the threads while one waited showed Spring
+  closing a task scheduler and waiting for it to end.
 - The same release's rebuild of 2026-12-09, `sha256:09226ee2ed2c`, which
   moves MongoDB from 8.0.38 to 8.0.40 and takes Ubuntu's updates to glibc,
   Expat, HarfBuzz and zstd: over the data the earlier build wrote,
@@ -413,10 +718,19 @@ set, its data and logs bound from an empty directory:
   the keystore made again from the same certificates. Run as above with no
   network, `/api/info` answered 200 with 6.3.0.112 in 25 seconds,
   `configured` false, and `CapEff` read 0 as the account 1000.
+- On 2026-12-12, the tag's next rebuild (`sha256:c2b389125a77` in
+  `sha256:22ec0c53363d`'s place), taken before the three days the estate
+  waits. Its 48 differing files of 4,507 are Ubuntu's updates to tar
+  (1.35+dfsg-3ubuntu0.5) and GnuPG (2.4.4-2ubuntu17.7), Java's trusted
+  certificates, `data-html.tar.gz`, `/etc/shadow` and logs, the
+  controller's libraries as they were. Run as above with no network,
+  `/api/info` answered 200 with 6.3.0.112 and API version 3, `configured`
+  false. Its stop ran out the 10 seconds given here and was killed.
 
-Not run: on this VM or under its units, Podman 5.4.2's rootless relay, a
-device's adoption, the Backup Schedule writing `autobackup`, a restore, a
-firmware fetch, the firewall's rules with a device behind them, and a
+Not run: on this VM or under its units, Podman 5.4.2's rootless relay, the
+wizard at 6.4, a device's adoption or its upgrade precheck with a device
+counted, the Backup Schedule writing `autobackup`, a restore, a firmware
+fetch on 8044, the firewall's rules with a device behind them, and a
 report's export in a browser through the gateway.
 
 ## Backups and checks

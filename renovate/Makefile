@@ -1,12 +1,15 @@
 SHELL := /bin/bash
 
-.PHONY: help setup purge reinstall packages reload validate run scan findings status logs pull smoke firewall firewall-check proxmox-firewall
+.PHONY: help setup env-import purge reinstall packages reload validate run scan findings status logs pull smoke firewall firewall-check proxmox-firewall
 
 help:
 	@grep -E '^[a-z-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2}'
 
 setup: ## Install or resume everything (scripts/setup.sh --list for the steps)
 	@./scripts/setup.sh
+
+env-import: ## Read the Pi's make vm-env from a pipe into .env, made from .env.example where there is none
+	@python3 -I ../tools/vm-env.py import
 
 packages: ## Podman and Debian's other packages at their floors
 	@./scripts/setup.sh --only packages

@@ -1,6 +1,11 @@
 # shellcheck shell=bash
 # Shared helpers for the host-side scripts. Sourced, never executed.
 
+# Debian gives /usr/sbin, where nft and runuser are, to root's PATH alone,
+# in a login and in a command ssh runs alike. Steps run as root find them
+# through sudo's secure_path, and the operator's checks find them here.
+case ":${PATH}:" in *:/usr/sbin:*) ;; *) PATH="${PATH}:/usr/sbin" ;; esac
+
 # .env is a Compose env file, not a shell script. Sourcing it would execute
 # anything it contains and expand a doubled '$$' into a process ID, so every
 # script parses it literally through here: no quotes stripped, no '$'
@@ -76,6 +81,10 @@ render_trees() {
 STACK_PROJECT=personal STACK_ROOTLESS=1 STACK_ACCOUNT=personal STACK_ENV_DIR=/etc/selfhost-personal/env
 # shellcheck disable=SC2034  # read by ../tools/podman.sh
 STACK_NETNS_NFT=/etc/selfhost-personal/netns.nft
+# The account's home, where its images and containers are kept: on the data
+# disk where the VM has one (../tools/data-disk.sh).
+# shellcheck disable=SC2034  # read by host-prep.sh and ../tools/data-disk.sh
+STACK_HOME=/var/lib/selfhost-personal/podman
 # shellcheck source=../../tools/podman.sh
 source "${ROOT}/../tools/podman.sh" 2>/dev/null || {
   echo "tools/ is not checked out beside this directory, and the stacks run through it:" >&2
@@ -202,6 +211,20 @@ require_root() {
   [[ $EUID -eq 0 ]] || { echo "Run as root." >&2; exit 1; }
 }
 
+# Refuses a BACKUP_DEST whose filesystem /etc/fstab mounts and is not mounted
+# now. Its disk missing at boot, nofail leaves the empty directory beneath it,
+# on the OS disk: the timer's archives would fill that disk, and a drill or a
+# restore would find none there (../tools/data-disk.sh).
+require_backup_dest() {
+  local target
+  while read -r target; do
+    [[ "${target}" == /* && "${target}" != / && "${BACKUP_DEST%/}/" == "${target%/}/"* ]] || continue
+    mountpoint -q "${target}" ||
+      { echo "${target}, where /etc/fstab mounts BACKUP_DEST's filesystem, is not mounted. Nothing was done: make storage mounts it." >&2; exit 1; }
+  done < <(findmnt -s -n -l -o TARGET 2>/dev/null)
+  return 0
+}
+
 # One backup, drill or restore at a time, and what a run killed outright left
 # in BACKUP_DEST removed once the lock is held. Each makes its working files
 # there, a backup its .staging-* and personal-*.tar.gz.partial and a drill or
@@ -293,6 +316,8 @@ PERSONAL_NETWORKS=(
 #                                          and the DNS to find the server
 #   opennutrition                          openGym's server on its port,
 #                                          and nothing else on personal_gym
+#   inbox-zero                             Ollama, the media VM's model,
+#                                          through Traefik on the Pi's 443
 # validate.sh ties this list to the stacks and to the namespace's template
 # both ways. An address the template names that no service fixes is an
 # exception waiting for whichever container gets it next.
@@ -305,6 +330,7 @@ PERSONAL_FIXED=(
   "nametag|personal_ingress|172.29.2.16"
   "opengym-api|personal_ingress|172.29.2.17"
   "opennutrition|personal_gym|172.29.6.11"
+  "inbox-zero|personal_direct|172.29.1.14"
 )
 
 # The backends, fixed below their networks' dynamic ranges so that each app
@@ -330,7 +356,7 @@ PERSONAL_NAMED=(
 # in COMPOSE_PROFILES, where a typo starts nothing and says nothing, and holds
 # the invariants to the model with all of these on.
 # shellcheck disable=SC2034  # read by validate.sh
-KNOWN_PROFILES="gym inbox circle nutrition jobs"
+KNOWN_PROFILES="gym inbox circle nutrition bills jobs"
 
 # The profiles whose services are never started by `up`: each is a one-shot
 # that scripts/household.sh and its timer run once each time, as the
@@ -365,7 +391,7 @@ PERSONAL_DATABASES=(
 # every profile on.
 personal_dirs() {
   local app
-  for app in actual ghostfolio-db wallos wallos/db wallos/logos opengym household household/feeds; do
+  for app in actual ghostfolio-db wallos wallos/db wallos/logos opengym household household/feeds household/calendar; do
     printf '%s\n' "${CONFIG_ROOT}/${app}"
   done
   if profile_on inbox; then printf '%s\n' "${CONFIG_ROOT}/inbox-zero-db"; fi

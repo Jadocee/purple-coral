@@ -5,7 +5,7 @@
 # interface's library of applications and its settings in the same glass.
 #
 # The styles are look.css beside this file, which the worker reads as it
-# applies this (the !File tag, blueprints/v1/common.py at 2026.11.0). The hash
+# applies this (the !File tag, blueprints/v1/common.py at 2026.11.1). The hash
 # its hourly pass keeps covers what !File reads (blueprints/v1/hash.py), so
 # that pass applies this again when this file or look.css changes, and
 # authentik-blueprints.sh compares what Authentik holds with both and applies
@@ -16,7 +16,7 @@
 # The logo, icon and reefs are files in config/static/authentik/brand, which
 # stacks/identity.yaml mounts into the server at web/dist/assets/purplecoral,
 # so each is named by its path under /static/dist/, served by Authentik itself
-# (the static backend, admin/files/backends/static.py at 2026.11.0). The pages'
+# (the static backend, admin/files/backends/static.py at 2026.11.1). The pages'
 # content security policy takes images from Authentik and data: alone, and
 # the file field takes no data: address. %(theme)s is the theme the page is
 # drawn in, light or dark (THEME_VARIABLE in backends/base.py). Authentik's own
@@ -36,7 +36,7 @@
 # Each flow the household meets names its reef itself, the sign-in too, though
 # a flow that names none is drawn with the brand's. The challenge a flow's
 # page fetches names Authentik's photograph for such a flow
-# (Flow.background_url, flows/models.py at 2026.11.0, asked without a request),
+# (Flow.background_url, flows/models.py at 2026.11.1, asked without a request),
 # and the page puts that in the reef's place whenever its theme changes while
 # it is open, as when the system turns dark at dusk (FlowExecutor.ts). Named,
 # the challenge and the page agree. look.css draws the reef from the page's
@@ -75,7 +75,7 @@ entries:
       branding_default_flow_background: /static/dist/assets/purplecoral/background.svg
       branding_custom_css: !File /blueprints/custom/look.css
       # The user interface's own settings (web/src/common/ui/config.ts at
-      # 2026.11.0), which the admin interface reads too. Its background is a
+      # 2026.11.1), which the admin interface reads too. Its background is a
       # reef over the palette's field, as on a flow's page, through the
       # properties look.css sets. The setting is one background for every
       # page the interface shows, so it names both reefs, and look.css
@@ -163,6 +163,14 @@ entries:
       slug: default-password-change
     conditions:
       - !Find [authentik_flows.flow, [slug, default-password-change]]
+    attrs:
+      background: /static/dist/assets/purplecoral/security.svg
+  # A forgotten password reset by email, while recovery.yaml keeps the flow.
+  - model: authentik_flows.flow
+    identifiers:
+      slug: gateway-recovery
+    conditions:
+      - !Find [authentik_flows.flow, [slug, gateway-recovery]]
     attrs:
       background: /static/dist/assets/purplecoral/security.svg
   # An application opening, with or without asking first (access.yaml uses the

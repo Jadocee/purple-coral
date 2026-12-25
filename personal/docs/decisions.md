@@ -185,7 +185,8 @@ internal network cuts an app off from its own database.
 ### The account's own sockets held to the resolvers, the Pi's 443 and the internet (2026-11-27)
 
 What the account starts outside the declared networks, an ad hoc `podman
-run` or the household job's build, leaves through pasta as its own sockets.
+run` or the household job's or Up's fetch's build, leaves through pasta as
+its own sockets.
 The VM's output chain holds the account's UID to DNS to `DNS_SERVERS`, the
 Pi's 443 and the public internet, never another address at home.
 
@@ -254,8 +255,9 @@ only when it differs.
 
 **Why.** The account is the estate's, made for the stack, so its settings
 hold nothing of the operator's to keep: the resolvers, `ping_group_range`
-and the unprivileged port floor in each container, the journal for logs and
-netavark's nftables driver (AGENTS.md section 3, invariant 6). A registry
+and the unprivileged port floor in each container, the journal for logs with
+no event in it for each health check run (the estate's docs/decisions.md)
+and netavark's nftables driver (AGENTS.md section 3, invariant 6). A registry
 mirror, which an operator keeps under Docker Hub's pull limit, sits in
 `registries.conf.d`, which nothing here writes. Written only when it
 differs, the file restarts nothing on a run that changes nothing.
@@ -298,9 +300,10 @@ visitor is then reached only through it: Actual's password bootstrap when
 its first start could not reach Authentik, Ghostfolio's anonymous sign-up
 and token sign-in, Wallos's first registration until the stack step makes
 it, Inbox Zero's sign-up and Nametag's. Behind it, Actual, Ghostfolio,
-Wallos, linkding, Nametag and openGym sign in through their own OpenID
-clients, so each partner is a person of their own in the app, but for
-Wallos's one shared account. Inbox Zero signs in by Google's sign-in.
+Wallos, linkding, Nametag, openGym and Inbox Zero sign in through their own
+OpenID clients, so each partner is a person of their own in the app, but for
+Wallos's one shared account. Inbox Zero keeps Google's sign-in for one
+through Authentik that fails.
 
 The binding to `personal`, given by hand, is the gateway's (its
 docs/decisions.md), so an invitation's account reaches none of it.
@@ -965,6 +968,42 @@ budgets one hop from the internet. Re-importing what is there rewrites every
 split purchase every 15 minutes and refills what the household emptied.
 Dropping the stamps lets a new purchase vanish into a split's line.
 
+### Up's fetch is Rust, alone in its image, on a client of its own (2026-12-21)
+
+`up-fetch` is a Rust binary built from `tools/up-fetch` into an image of its
+own: the binary alone, `FROM scratch`, tagged with the Rust release it
+builds with. It reads Up through `up-banking`, a crate in the up-banking-rs
+repository, named by its commit in `Cargo.toml` and by its checksum in
+`Cargo.lock`. The job's image carries no fetcher. The import stays in Node,
+since `@actual-app/api` is Actual's own budget engine, in JavaScript.
+
+**Why.**
+
+- The fetch is the half that holds the Up tokens on the internet, so what
+  runs beside them is the fetcher alone: no shell, no package manager, no
+  Node and none of the job's code or the packages beneath its API. The job's
+  image carried all of them. The fetch's image is some 5 MB.
+- Nothing in Up's client is the household's, so it is a crate of its own,
+  tested in its own repository, which other code can read Up through.
+- Rust builds one static binary that needs no runtime in its image, and its
+  compiler refuses a field used as the wrong type, which Node meets on a run.
+- The Rust fetch says what the Node one said, so the household's end-to-end
+  tests run against it as they ran against Node, but for two messages whose
+  semicolons the estate's typography refuses. It also refuses a token
+  holding a character no token has and a `TZ` that names no zone, before
+  anything connects. A redirect is a failure naming its status, where Node
+  took it for Up out of reach and tried again. Each file is flushed to disk
+  before it is renamed, as Node's were not.
+
+**What a naive change would break.** Running `up-fetch` from the job's
+image again puts the job's code and every package beneath its API beside
+the Up tokens. A base with a shell, or a certificate store, gives a fetch
+that was compromised tools it has no use for: the client trusts the Web
+PKI's roots it was compiled with. Naming `up-banking` by a branch rather
+than a commit lets a `cargo update` change what the fetch runs with no
+change here to read. A build without `--locked` resolves crates the lock
+does not name.
+
 ### 2Up: a joint budget of its own, fed once (2026-12-01)
 
 A 2Up account is fed into a budget of its own, owned by one partner and open
@@ -999,6 +1038,130 @@ which the balance check would name at every run.
 **What a naive change would break.** Each starting balance would be typed by
 hand. One worked out without a file that reaches the cut-over counts what
 the feed never read.
+
+### The rent book: counted from the last statement, kept in Actual, told once (2026-12-22)
+
+The job works out where rent stands from the landlord's last statement
+(its date and balance in `.env`) and the payments made since
+(docs/06-household.md, section 13). A payment is money out of the budget
+rent is paid from that carries the landlord's reference in its imported
+payee or notes, and never a transfer, a refund, a deleted row or the
+mirror's row. One carrying both references is the longer's. Rent is charged
+a week ahead and a payment pays the oldest first, so the balance alone says
+how far rent is paid, a day part paid counting as paid. In that budget the
+job keeps:
+
+- one schedule, `Rent due`, once, on the first day not paid for, moved
+  when that day moves. A repeating schedule of that name is refused as the
+  household's own
+- the dashboard page `Rent`, with two markdown cards, each known by its
+  first line and written whole. Any other card there is left alone.
+
+It changes no transaction. It writes the day's notices to
+`CONFIG_ROOT/household/rent.json`, each body twice, without amounts and
+with them, and `scripts/notices.py`, which `scripts/rent.sh` runs as root,
+sends each once, by its key, from a file written that day alone, to
+`HOUSEHOLD_ALERT_URL`, or `ALERT_URL` while it is empty. It sends the body with amounts and an account's name to
+a URL under `DOMAIN`, the Pi's own ntfy, and the plain one to any other,
+unless `HOUSEHOLD_RENT_ALERT_AMOUNTS` says always or never. The query bounds
+a payment's date with an object for each operator, as
+`[{ $gte: from }, { $lte: today }]`.
+
+**Why.**
+
+- The statement is the landlord's own reckoning. Counted from it, nothing
+  before it needs to be right in Actual, and a payment missed or mistyped
+  is put right by the next one. A day part paid counts as the statement
+  counts it, so the book's "paid to" is the landlord's.
+- Payments come on varied days and at varied amounts. A repeating schedule
+  would show a payment made early as missed, or move on with nothing paid.
+  One dated the first day not paid for is the day that matters, and
+  Actual's own statuses then say it: upcoming in the week before, due on
+  the day, missed after it and paid once a payment is linked (`getStatus`,
+  `@actual-app/core` 26.12.0).
+- No report of Actual's counts rent in days paid. The job works it out and
+  writes the answer as markdown, which a card shows as it is.
+- The job is on `personal_apps`, which reaches nothing out, and is given no
+  `ALERT_URL`. Root's script sends from the file instead, so the job stays
+  off the internet. A key per notice makes a daily run say each thing once:
+  a reminder once for each day due and a payment once. While rent is behind,
+  that is said once a day.
+- A notice is worth most when it says what is owed, and the household's
+  own ntfy keeps that in the house (the gateway's docs/decisions.md, Alerts
+  go to the Pi's own ntfy). Another service's URL, such as ntfy.sh, is a
+  third party, which by default never learns it. Until 2026-12-22 every
+  alert went to ntfy.sh, so no notice carried an amount by default. The
+  sender chooses, as it alone knows where it sends, so the job stays off
+  the network and needs no URL.
+- ActualQL reads one operator from a field's object and drops the rest
+  without a word (`compileConditions`, `@actual-app/core` 26.12.0). Both
+  bounds in one object let a payment typed ahead of its day become the
+  last payment, the one the schedule takes its account from. The job's
+  test found it.
+
+**What a naive change would break.** A repeating schedule marks a payment
+made early as a miss. Taking over a repeating schedule of the household's
+destroys their own. A page rewritten whole deletes the household's cards.
+Sending from the job puts it one hop from the internet. Amounts sent to
+any URL by default hand the household's arrears to a third party, and none
+to any leaves the household's own ntfy saying less than it may. Both bounds
+in one object show a payment typed ahead as the last one made.
+
+### The bills: Actual's own schedules, told once and served as a calendar by address (2026-12-22)
+
+The job reads every schedule of the budgets `HOUSEHOLD_BILLS_BUDGETS` names
+(docs/06-household.md, section 14) and changes nothing in Actual. A bill is
+a schedule that pays money out, to a payee that is not one of the budget's
+own open accounts. Its dates are Actual's own (`getScheduleDates`), and it
+is paid once a payment linked to it is dated on or after its next date, or
+two days before where its date is approximate and Actual does not post it.
+Each morning the job writes `CONFIG_ROOT/household/bills.json`, the day's
+notices with each body twice as rent's are, and `calendar/bills.ics`, a
+year of bills as all-day events, each known by its schedule's ID and its
+day. `scripts/notices.py`, which `scripts/bills.sh` runs as root, sends the
+notices as it sends rent's. An account is told of as short when what it
+holds today, less what is due out of it by a day and plus what is due into
+it before that day, falls below nothing, unless `HOUSEHOLD_BILLS_CREDIT`
+names it. The service `bills` serves the calendar from the job's own image
+on `personal_ingress`, at a path of 64 hexadecimal characters the setup
+generates, compared in constant time. The gateway routes that path alone,
+on `chain-internal`, writing no access log, from a file of routes that wake
+nothing (the gateway's docs/decisions.md, A route devices poll wakes
+nothing).
+
+**Why.**
+
+- Actual already holds each bill's dates, amount and account, and links an
+  imported payment to its schedule. Read from there, nothing is kept twice,
+  and the job's "paid" is the one Actual's own Schedules page shows.
+- Only what Actual knows is counted. Money due in on the day a debit is
+  taken may land after it, so it counts only from the day before. A credit
+  card's limit is not in Actual, so its bills cannot be held against it.
+- A late bill is told of once, and only within a month of its date: a first
+  run would otherwise tell of every schedule long forgotten.
+- A phone's calendar subscribes by address. iOS's subscribed calendars and
+  ICSx⁵ send no cookie and follow no sign-in, so forward auth would end
+  every refresh, and the outpost must never read an `Authorization` header
+  (the gateway's validate.sh). So the address is the credential, as every
+  calendar shared by address is: 256 bits, on the LAN and the VPN alone, in
+  no log.
+- A UID kept from run to run makes a phone update an event in place, and
+  one that changed would leave each old event beside its replacement.
+- The server is the job's image with Node's standard library, so the house
+  gains no image and no dependency, and on `personal_ingress` it reaches
+  nothing.
+- One sender for rent's and the bills' notices is one to test
+  (`../tests/notices.sh`).
+
+**What a naive change would break.** Forward auth on the route ends every
+phone's refresh. The route among the guests' routes keeps the Proxmox host
+up through its quiet hours, and `wake` on it wakes the host at each
+overnight refresh. A rule wider than the one path hands the household more
+of the VM than the calendar. An access log keeps the address, and without
+the refusal beside the route a mistyped one is logged in full. Money due in
+counted on its own day hides a shortfall on that day. A UID that changes
+duplicates every event on every phone. A late bill told of without bound
+floods the phones on the first run.
 
 ### The household job runs as a one-off of its service alone, never starting Actual (2026-11-27)
 
@@ -1136,20 +1299,68 @@ running now and then. Made `once`, and a SIGTERM to the run, as `timeout` or
 ### Inbox Zero on this VM, under the profile `inbox` (2026-12-01)
 
 Inbox Zero runs on this VM under the profile `inbox`, behind forward auth
-bound to `personal`, and signs in through Google alone, which admits the
-addresses `INBOX_ZERO_ALLOWED_EMAILS` lists.
+bound to `personal`, and makes an account only for an address
+`INBOX_ZERO_ALLOWED_EMAILS` lists.
 
 **Why.** It reads, sorts and drafts the couple's mail, which belongs with
-the rest of what is theirs alone, not with the household's apps. Google's
-sign-in is also the consent that grants the mailbox, so an OpenID client in
-Authentik would be a second sign-in that grants nothing. Forward auth is
-Authentik's whole part. It is optional, as it needs a Google project and a
-model's key of the household's own.
+the rest of what is theirs alone, not with the household's apps. It is
+optional, as it needs a Google project of the household's own. How each of
+you signs in is the next decision.
 
 **What a naive change would break.** A profile on by default would fail
 `make validate` on every install without a Google project. An Authentik
 client in place of forward auth leaves the app's first visitor to Google
 alone.
+
+### Inbox Zero signs in through Authentik, and Gmail is connected after (2026-12-15)
+
+Inbox Zero signs each partner in through the gateway's OpenID client
+`inbox_zero`, and its next page asks for the Gmail to connect, by Google's
+own consent. The container writes the client into Inbox Zero's database
+before its server starts (`tools/inbox-zero/sso.mjs`), from the five
+`ESTATE_SSO_` values the stack gives it, and links each account that exists
+already to its address. `/login`, and `/` without a session, lead to the
+household's page, `/estate/sign-in.html`, which starts the sign-in at once
+and goes on to **Connect your mailbox**. It waits out Better Auth's limit of
+three starts in ten seconds from one address, which a quick reload meets,
+rather than show an error. The client's claim `inbox_zero_email` carries the
+address, in lower case, only where an administrator has set
+`email_verified: true`, and Inbox Zero takes it as the account's subject and
+its address alike. Google's own sign-in stays, behind the same forward auth,
+for a sign-in through Authentik that fails.
+
+**Why.** Each partner signed in twice before: Authentik at the gateway, then
+Google at Inbox Zero, whose consent also granted the mailbox. Now the first
+is the only sign-in, as for Nametag and openGym, and connecting Gmail is one
+step that says what it grants. Upstream's single sign-on, Better Auth's SSO
+plugin at 1.6.10, is always registered but offers no button: its page asks
+for an address and an organisation and calls `/api/sso/`, which the gateway
+refuses, since it would let anyone signed in register a provider. Its
+sign-in, `/api/auth/sign-in/sso`, takes a provider's ID alone, so a page of
+the household's own starts it, and a provider row with every endpoint
+written in needs neither that registration nor discovery, which Better Auth
+refuses for an origin outside its trusted ones. The plugin links a sign-in
+to an account found by address only for a provider it trusts, and Inbox Zero
+trusts Google and Apple alone, with no column to mark another, so the start
+links each account itself, and one made by Google's sign-in before keeps its
+mailboxes and rules. Better Auth does not check a provider's
+`email_verified` here, so the claim stands in for `email`: without it the
+sign-in is refused (`missing_user_info`), and an address nobody vouched for
+makes no account. Keyed on the address, an address changed in Authentik
+signs in as a new account, and connecting the same Gmail there moves the old
+account's mailbox into it, as upstream merges a mailbox linked to another of
+its accounts. The redirects are written into `routes-manifest.json`, which
+Next.js reads at every request, as the image has no middleware of its own to
+carry them.
+
+**What a naive change would break.** `SSO_LOGIN_ENABLED` on links upstream's
+organisation page, whose calls the gateway refuses. The client keyed on
+Authentik's `sub` leaves every account Google's sign-in made unlinked, and
+its first sign-in through Authentik refused as `account not linked`.
+Authentik's `email` claim mapped in its place admits an address nobody
+vouched for. The `/login` redirect without its exception for `error` sends a
+failed sign-in back to Authentik, where it fails again, and Google's way in
+is out of reach.
 
 ### Inbox Zero is an install of its own (2026-12-02)
 
@@ -1291,10 +1502,10 @@ like, meeting briefs, the bulk cleaner and the model settings, so the model
 is `.env`'s for both and nobody stores a key of their own. In the stack,
 which the server reads at run time, these are off: booking links, filing
 attachments to Drive, follow-up reminders, contacts, the external API, the
-upgrade prompts, the referral line in sent mail, single sign-on, the
-app-review demo and the model on the command line. The gateway refuses each
-one's routes (gateway/docs/decisions.md), and `make validate` holds the
-stack to the ten.
+upgrade prompts, the referral line in sent mail, upstream's page asking for
+an organisation to sign in through, the app-review demo and the model on the
+command line. The gateway refuses each one's routes
+(gateway/docs/decisions.md), and `make validate` holds the stack to the ten.
 
 **Why.** Each asks for an account, an app or a service nobody here made, or
 opens a door nothing uses. Each connector needs its provider's OAuth app,
@@ -1316,6 +1527,35 @@ which would serve a schema older than its code.
 
 **What a naive change would break.** A server answering on a half-migrated
 database writes what the next release cannot read.
+
+### Inbox Zero reads mail with the media VM's model by default (2026-12-15)
+
+`INBOX_ZERO_LLM_PROVIDER` is `ollama` by default, and Inbox Zero asks the
+media VM's Ollama for `inbox-zero` at `https://ollama.${DOMAIN}/api`, with
+no key. It asks from its fixed address on `personal_direct`, `172.29.1.14`,
+the one address the firewall lets through to the Pi's 443 for it, and
+`ollama.${DOMAIN}` is pinned to the Pi as `auth.${DOMAIN}` is for the
+sign-in clients. A provider on the internet stays one value away, with its
+key.
+
+**Why.** The mail is the couple's most private data, and a provider on the
+internet reads every mail a rule or the assistant considers. The media VM's
+card idles most of the day, and the model on it, Qwen3 4B, calls Inbox
+Zero's tools and fits beside Jellyfin's transcodes (the media VM's
+docs/decisions.md, Ollama on the card through Vulkan). It costs nothing per
+mail. The route is the gateway's, on `chain-personal-vm`, so no new path
+crosses the LAN: this VM already reaches the Pi's 443, and the media VM
+answers the Pi alone. The price is the model's size: a provider's largest
+model sorts and drafts better than a 4B one, which is the operator's choice
+to make in `.env`.
+
+**What a naive change would break.** `OLLAMA_BASE_URL` at the media VM's own
+address meets two firewalls that refuse it, this VM's, which keeps every
+container from the LAN, and the media VM's, which answers the Pi alone. A
+model named in `INBOX_ZERO_LLM_MODEL` with `ollama` asks Ollama for one it
+has not pulled, which `make validate` fails. Inbox Zero's address on
+`personal_direct` left dynamic would hand the exception to whichever
+container got `.14` next.
 
 ## Nametag
 
@@ -1734,30 +1974,32 @@ takes the same.
 **What a naive change would break.** Renumbering at restore gives a file to
 the wrong account wherever an image runs as its own.
 
-### Backups on the VM's own disk, an age recipient required, the copy off the VM the operator's to switch on (2026-10-09)
+### Backups on the VM's data disk, an age recipient required, the copy off the VM the operator's to switch on (2026-10-09)
 
-Archives go to `BACKUP_DEST`, beside `CONFIG_ROOT`. `BACKUP_AGE_RECIPIENT`
-is required: `validate.sh` fails it empty or with a bad checksum, and
-`backup.sh` fails a night it cannot encrypt `.env`, after writing the
-archive with the variable names alone. `BACKUP_OFFBOX_REMOTE` empty is a
-decision, not a default: `validate.sh` notes it on every run, `host-prep.sh`
-notes that the archives share `CONFIG_ROOT`'s disk, and `smoke.sh` notes it
-daily without failing. The host's weekly dump takes this VM only to the
+Archives go to `BACKUP_DEST`, on the data disk from the host's second HDD, or
+beside `CONFIG_ROOT` on a VM made without one. `BACKUP_AGE_RECIPIENT` is
+required: `validate.sh` fails it empty or with a bad checksum, and
+`backup.sh` fails a night it cannot encrypt `.env`, after writing the archive
+with the variable names alone. `BACKUP_OFFBOX_REMOTE` empty is a decision,
+not a default: `validate.sh` notes it on every run, `host-prep.sh` notes it
+where the archives share `CONFIG_ROOT`'s disk and `smoke.sh` notes it daily
+without failing. The host's weekly dump takes this VM's OS disk only to the
 host's own USB disk, never a NAS share or `local` (the gateway's
 docs/08-proxmox.md, section 12).
 
-**Why.** The VM has no second disk. Archives on its own disk undo a mistake
-made in an app and give the drill something to prove, and they die with that
-disk, which the copy off the VM survives. Each archive holds the household's
-finances, and `.env` holds the sign-on seed and secrets and the keys that
-open Ghostfolio's and Inbox Zero's data. A dump is the VM's disk
-unencrypted, the finances and `.env` in the clear, so it stays where the
-VM's disk already is, within the host's reach alone, and with a NAS the
-rebuild is the recovery (docs/01-proxmox.md, sections 3 and 4).
+**Why.** Archives on the data disk undo a mistake made in an app, give the
+drill something to prove and outlive the SSD that holds what they copy (the
+estate's docs/decisions.md, The rootless VMs' bulk on a data disk from the
+HDD). They die with the host, which the copy off the VM survives. Each
+archive holds the household's finances, and `.env` holds the sign-on seed and
+secrets and the keys that open Ghostfolio's and Inbox Zero's data. A dump is
+the VM's disk unencrypted, the finances and `.env` in the clear, so it stays
+where the VM's disk already is, within the host's reach alone, and with a NAS
+the rebuild is the recovery (docs/01-proxmox.md, sections 3 and 4).
 
 **What a naive change would break.** An optional recipient leaves the
 finances and the sign-in secrets in the clear in every archive. A silent
-empty remote reads as a backup policy that survives the disk. A dump on a
+empty remote reads as a backup policy that survives the host. A dump on a
 NAS share puts the finances unencrypted on another machine, which every
 archive was encrypted to avoid.
 
@@ -1790,23 +2032,23 @@ copies. A key that can delete leaves them to whoever takes root here.
 before it moves `CONFIG_ROOT` aside and removes it once the stack is back,
 and the backup refuses while it stands. A second attempt keeps the first's
 line. The restore refuses at once, changing nothing, while a one-off run of
-the household job holds a mount of the tree, and stops
-`personal-household.timer` for its length, keyed on its being enabled so a
-retry starts it again.
+the household job holds a mount of the tree. It stops
+`personal-household.timer` and `personal-rent.timer` for its length, each
+keyed on its being enabled so a retry starts it again.
 
 **Why.** A restore that fails after the move leaves half a restore in its
 place, and the next night's archive of it would become the newest and, night
 by night, prune the good ones. The first attempt's line names the tree that
 holds the stack as it was before either. Every way out before the tree is
-moved, and the restore's end, start the timer again, since the tree it reads
-is then whole. Only half a restore leaves it stopped. A container still
+moved starts the timers again, as does the restore's end, since the tree
+they read is then whole. Only half a restore leaves them stopped. A container still
 running after the stop also says that the rest of the stack was stopped, and
 that `make up` starts it.
 
 **What a naive change would break.** Without the marker, a failed restore
-becomes the newest archive and pushes the good ones out. Without the timer
-stopped, the mirror writes a budget the moment Actual returns, before the
-restore has finished.
+becomes the newest archive and pushes the good ones out. Without the timers
+stopped, the mirror or the rent book writes a budget the moment Actual
+returns, before the restore has finished.
 
 ### `make purge` and `make reinstall` remove what the install made and install it again (2026-12-01)
 

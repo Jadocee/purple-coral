@@ -29,7 +29,10 @@ with these settings and installs Debian on it (the gateway's
 docs/08-proxmox.md, section 10). The web UI shows them under the VM's
 **Hardware** and **Options**. With `--data-disk` and `--gpu` it attaches the
 library disk and the card as well, and setup's `storage` and `gpu` steps make
-each ready in the VM (sections 2 and 3).
+each ready in the VM (sections 2 and 3). The gateway's `make proxmox-vm` runs
+the script from the Pi, handing the card over first, then installs the VM as
+docs/02-install.md does. It asks first for what only the operator knows,
+Mullvad's account number among it.
 
 | Setting | Value | Why |
 |---|---|---|
@@ -38,7 +41,7 @@ each ready in the VM (sections 2 and 3).
 | Memory | 6 GiB, all of it pinned once the card is passed through (section 3) | below |
 | OS disk | Debian 13's cloud image, grown to 64 GiB, SCSI controller VirtIO SCSI single, Discard, IO thread and SSD emulation on, on SSD storage | images (about 15 GB), `CONFIG_ROOT` and Jellyfin's metadata. The databases want low latency |
 | Network | VirtIO on `vmbr0`, the LAN bridge, VLAN Tag `1`, *Firewall* ticked | Proxmox filters the VM from outside it once section 6 gives it rules. Until then the tick passes everything. With no tag the VM's port joins every VLAN the bridge carries, the DMZ's included, and Proxmox's firewall checks a tagged frame's source MAC alone (the gateway's docs/08-proxmox.md, section 5) |
-| Options | Qemu Agent on. **Start at boot** left off by the script, and set in the VM's Options, or by `qm set <vmid> --onboot 1`, once section 3's passthrough is proven (the host back from a reboot with the card on `vfio-pci`, `nvidia-smi` naming it in the VM and `make transcode` passing) | clean shutdowns from the host, and the VM's address shown in the web UI. This VM takes the card the host boots on: started by hand, a passthrough that misbehaves fails one start you are watching, not every boot of a host whose screen is dark |
+| Options | Qemu Agent on. **Start at boot** left off by the script, and set in the VM's Options, or by `qm set <vmid> --onboot 1`, once section 3's passthrough is proven (the host back from a reboot with the card on `vfio-pci`, `nvidia-smi` naming it in the VM and `make transcode` passing). **Use tablet for pointer** off, which the script sets | clean shutdowns from the host, and the VM's address shown in the web UI. No USB pointer for the host to keep up while the VM idles (the estate's docs/decisions.md, The LAN VMs made by script). This VM takes the card the host boots on: started by hand, a passthrough that misbehaves fails one start you are watching, not every boot of a host whose screen is dark |
 
 **Memory.** This VM gets 6 GiB, and once the card is passed through all of
 it is pinned for the card's use, so none of it goes back to the host while
@@ -75,7 +78,7 @@ name found (section 2):
 
 ```bash
 ssh root@<the Proxmox host> bash -s -- media 192.168.0.22 <you> --dns 192.168.0.2 \
-  --gpu 01:00 --data-disk /dev/disk/by-id/ata-<model>_<serial> < scripts/proxmox-vm.sh
+  --gpu auto --data-disk /dev/disk/by-id/ata-<model>_<serial> < scripts/proxmox-vm.sh
 ```
 
 Without `--gpu` the VM has no card, and Jellyfin transcodes on the CPU.
@@ -121,7 +124,7 @@ This host has three disks:
 |---|---|---|
 | the 250 GB SSD | Proxmox VE, and every VM's OS disk (`local-lvm`) | the gateway's docs/08-proxmox.md |
 | one HDD | this VM's library, `DATA_ROOT`, and on a partition of its own the nightly archives, `BACKUP_DEST` | option a, below |
-| the other HDD | nothing of this stack's: it is yours, and nothing here touches it | |
+| the other HDD | nothing of this stack's: the thin pool `hdd`, which holds the apps and personal VMs' data disks | the gateway's docs/08-proxmox.md, section 10 |
 
 The archives sit on the HDD rather than beside `CONFIG_ROOT` on the SSD, so
 that either disk's loss is recovered from the other:
@@ -175,8 +178,8 @@ leaves tens of GiB of a multi-terabyte disk to the library. Each is mounted
 by its label from `/etc/fstab`:
 
 ```
-LABEL=media   /srv/media/data ext4 defaults,noatime 0 2
-LABEL=backup  /srv/backup ext4 defaults,noatime 0 2
+LABEL=media   /srv/media/data ext4 defaults,noatime,nofail 0 2
+LABEL=backup  /srv/backup ext4 defaults,noatime,nofail 0 2
 ```
 
 `DATA_ROOT=/srv/media/data` and `BACKUP_DEST=/srv/backup/media`, the
@@ -185,6 +188,13 @@ them. The step never mounts over files on the VM's own disk, which the mount
 would hide. With no disk attached and `MEDIA_DISK` empty, it says that both
 stay on the VM's own disk.
 
+`nofail` lets the VM boot without the disk, should it fail or come loose,
+and stay reachable over SSH. Every container that binds `DATA_ROOT` then
+waits for its mount, and the backup and the drill refuse to run. The health
+timer reports the missing mount within five minutes (docs/decisions.md).
+Once the disk is back, `make storage` mounts it, and `make up` starts what
+waited.
+
 They are two filesystems on purpose. The \*arrs mount `DATA_ROOT` whole, and
 an archive holds every app's keys, so the archives stay outside it. 200 GiB
 leaves room for `BACKUP_KEEP`'s fourteen archives as Jellyfin's metadata
@@ -192,13 +202,14 @@ grows. `df -h /srv/backup` shows how much is left.
 
 A disk that already holds a library worth keeping, on ext4 or XFS, needs no
 formatting. Label its filesystem `media` (`e2label`, or `xfs_admin -L`), and
-the step mounts it as it is, with a filesystem labelled `backup` beside it if
-the disk has one. Without one, `BACKUP_DEST` stays on the VM's own disk. Then
-rearrange the library's tree as docs/05-operations.md describes. Any other
-disk that is not blank is refused untouched, with a list of what it holds. On
-NTFS or exFAT a library cannot serve: copy it off, start the disk blank and
-copy it back. Starting it blank erases it: `wipefs -a` on each of its
-partitions, then on the disk.
+the step mounts it as it is, with a filesystem labelled `backup` beside it
+if the disk has one. Without one, `BACKUP_DEST` stays on the VM's own disk.
+Then, with `sudo`, move what it holds into the folders the `host` step makes
+under `media/`: `DATA_ROOT` is root's, so nothing else can take an entry out
+of it (docs/decisions.md). Any other disk that is not blank is refused
+untouched, with a list of what it holds. On NTFS or exFAT a library cannot
+serve: copy it off, start the disk blank and copy it back. Starting it blank
+erases it: `wipefs -a` on each of its partitions, then on the disk.
 
 The host still sees the physical disk, so it goes on watching its
 S.M.A.R.T. health in the same **Disks** list. Its notifications report a
@@ -254,20 +265,39 @@ usual ones on an AMD board such as this host's:
 - The card in the top x16 slot, the one wired to the CPU, where it normally
   gets an IOMMU group of its own.
 
-**2. The host.** From the admin machine's checkout, in `gateway/`, find the
-card's address, hand the card over, reboot the host and check it:
+**2. The host.** From the Pi's `gateway/`, hand the card over:
+
+```bash
+make proxmox-host ARGS='--gpu auto'
+#   --gpu auto: the card at 0000:01:00, 10de:1b82.
+#   Restart it now, and check it once it is back? [Y/n]
+```
+
+The card goes to `vfio-pci` from the host's next boot, so the run offers the
+restart. It then waits for the host to answer on a new boot, and checks it
+(the gateway's docs/08-proxmox.md, section 6). From another machine's
+checkout, in `gateway/`, the same by hand waits for the host before its
+check:
+
+```bash
+ssh root@<the Proxmox host> bash -s -- --gpu auto < scripts/proxmox-host.sh
+ssh root@<the Proxmox host> reboot
+#   once the host answers again, after a minute or more:
+ssh root@<the Proxmox host> bash -s -- --check < scripts/proxmox-host.sh
+```
+
+`--gpu auto` finds the card itself: on this host, with no integrated
+graphics, the only display card there is. Beside an iGPU the host boots on
+it takes the other, and with more cards than that it names them and stops.
+`--gpu` also takes an address, the one lspci prints at the start of the
+card's line, without its `.0`, for all of the card's functions: `01:00`
+here, though on this host's AMD board it may well be another. This lists
+the cards and their addresses:
 
 ```bash
 ssh root@<the Proxmox host> lspci -nn | grep -iE 'vga|3d|display'
 #   01:00.0 VGA compatible controller [0300]: ... GP104 [GeForce GTX 1070 Ti] [10de:1b82]
-ssh root@<the Proxmox host> bash -s -- --gpu 01:00 < scripts/proxmox-host.sh
-ssh root@<the Proxmox host> reboot
-ssh root@<the Proxmox host> bash -s -- --check < scripts/proxmox-host.sh
 ```
-
-The address, `01:00` here, is the board's: on this host's AMD board it may
-well be another. `--gpu` takes the one `lspci` prints at the start of the
-card's line, without its `.0`, for all of the card's functions.
 
 `--gpu` hands each function, the GPU and its HDMI audio, to `vfio-pci` at
 every boot from the next, so that no host driver claims either. It writes
@@ -302,17 +332,17 @@ working passthrough. Mend what kept the network away, then reboot as normal.
 This is why the VM's **Start at boot** stays off until passthrough is proven
 (section 1).
 
-**3. The VM.** `scripts/proxmox-vm.sh media ... --gpu 01:00` (section 1)
-makes the VM with the card. It refuses the card while any of its functions
-is not yet `vfio-pci`'s, or while another VM has it. Debian's first boot runs
-without the card and blacklists `nouveau`, the kernel's own driver for
-NVIDIA's cards, so that it never takes the card ahead of NVIDIA's driver.
-The script then attaches the card as `hostpci0`, with all its functions and
-PCI-Express, and starts the VM. Ballooning is off for this VM, card or none:
-passthrough pins all of the VM's memory for the card's DMA, so a balloon
-could never give any back, and the host needs the VM's whole memory free to
-start it. Primary GPU stays off: the card transcodes, and the VM keeps its
-own console.
+**3. The VM.** `scripts/proxmox-vm.sh media ... --gpu auto` (section 1)
+makes the VM with the card, the one display card `vfio-pci` holds. It
+refuses the card while any of its functions is not yet `vfio-pci`'s, or
+while another VM has it. Debian's first boot runs without the card and
+blacklists `nouveau`, the kernel's own driver for NVIDIA's cards, so that it
+never takes the card ahead of NVIDIA's driver. The script then attaches the
+card as `hostpci0`, with all its functions and PCI-Express, and starts the
+VM. Ballooning is off for this VM, card or none: passthrough pins all of the
+VM's memory for the card's DMA, so a balloon could never give any back, and
+the host needs the VM's whole memory free to start it. Primary GPU stays
+off: the card transcodes, and the VM keeps its own console.
 
 With the card, the VM is made with Secure Boot off, as its EFI disk holds no
 keys. With Secure Boot on, the kernel would refuse NVIDIA's module until the
@@ -423,7 +453,8 @@ its frames reach GPU memory, and HDR10 must be decoded, tone-mapped and
 encoded on the card. VC-1 alone is taken on trust, as FFmpeg has no encoder to
 make a sample of it, and the step and `make smoke` say so. Any other codec it
 cannot make a sample of fails. The step then sets Jellyfin's Dashboard,
-Playback, Transcoding page to NVENC with exactly those codecs. It names
+Playback, Transcoding page to NVENC with exactly those codecs, and trickplay
+to decode on the card from key frames alone (docs/decisions.md). It names
 anything the card cannot do and sets nothing until the list is corrected,
 because Jellyfin fails every stream in a codec it believes the card decodes
 when the card cannot. `make smoke` repeats the proof daily, so a kernel or
@@ -454,6 +485,7 @@ GPU workers. A Dispatcharr stream profile whose FFmpeg arguments use
 |---|---|
 | host `dmesg`: `BAR 1: can't reserve` | the host booted on the card without `initcall_blacklist=sysfb_init`: the host's `--check` says so, and `--gpu` adds it |
 | `proxmox-vm.sh`: `did not start with the card` | the host's `journalctl -k -b \| grep -i vfio` says why. `qm set <vmid> --delete hostpci0` starts the VM without it meanwhile |
+| `qm start`: `failed to reset PCI device`, then the VM runs | harmless: the kernel has no reset for the card alone, and Proxmox starts no VM whose card does not answer. `make transcode` proves the card |
 | `nvidia-smi` in the VM: `couldn't communicate with the NVIDIA driver` | the module is not loaded: `make gpu` says why, from Secure Boot's key to a module built for another kernel |
 | Jellyfin's unit fails: `setting up CDI devices: unresolvable CDI devices nvidia.com/gpu=all` | `/var/run/cdi/nvidia.yaml` is missing: `make gpu` runs `nvidia-cdi-refresh` again, and `journalctl -u nvidia-cdi-refresh` says why it failed |
 | `make transcode`: `nvidia-smi is not in the container` | Jellyfin's unit was rendered without the card: `make up` renders it from `COMPOSE_FILE` again and restarts it |
@@ -545,8 +577,8 @@ below restores it, for the nights since the dump. Without a dump:
 5. Finish the install against the restored apps:
    `./scripts/setup.sh --from stack`. It runs every step from the stack on,
    among them `schedule`, which installs the heal, backup, drill and smoke
-   timers that the restore does not, and ends with the smoke test. Then
-   `sudo make smoke` again after anything it fails on is fixed.
+   timers that the restore does not. Then `sudo make smoke`, and again
+   after anything it fails on is fixed.
 
 ## 5. The way back in
 

@@ -59,7 +59,7 @@ http:
           # A stylesheet is all this route serves, so a request with a body
           # is refused with 413. The failover holds each body in memory to
           # send it again, with no limit unless one is set
-          # (pkg/server/service/loadbalancer/failover/failover.go at v3.8.2).
+          # (pkg/server/service/loadbalancer/failover/failover.go at v3.8.3).
           maxRequestBodyBytes: 0
     adguard-theme:
       loadBalancer:

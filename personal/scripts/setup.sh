@@ -19,21 +19,21 @@ source "${ROOT}/scripts/lib.sh"
 source "${ROOT}/../tools/progress.sh" ||
   { echo "tools/ is not checked out beside this directory: git -C ${ROOT}/.. sparse-checkout add tools" >&2; exit 1; }
 
-STEPS=(packages preflight env validate host firewall stack household schedule backup smoke)
+STEPS=(packages preflight env validate storage host firewall stack household schedule backup)
 declare -A WHAT=(
   [packages]="Podman and Debian's other packages at their floors (root)"
   [preflight]="the tools, and that .env describes this host"
   [env]="generate every empty secret in .env, never one a database already holds, and derive each sign-in secret from SSO_SEED"
-  [validate]="scripts/validate.sh"
+  [validate]="scripts/validate.sh --install: .env and what it makes, printing only what fails"
+  [storage]="partition a blank data disk from the host's HDD, or take one labelled podman, and mount it for the account's images and BACKUP_DEST (root)"
   [host]="the account and its Podman, the trees, bridge filtering, the networks and the OS baseline (root)"
   [firewall]="table inet personal, with a 120-second revert unless kept (root)"
   [stack]="pull the images, build the household job's, start everything COMPOSE_PROFILES enables, and set Wallos and Ghostfolio up (root)"
   [household]="with HOUSEHOLD_MIRROR=true, check that both budgets hold the shared model"
   [schedule]="the backup, off-VM copy, drill, smoke and household timers (root)"
   [backup]="an archive now, which smoke requires and the first drill reads (root)"
-  [smoke]="prove the running stack works and does not leak (root)"
 )
-RELOAD_STEPS=(packages env validate host firewall stack household schedule)
+RELOAD_STEPS=(packages env validate storage host firewall stack household schedule)
 
 mode=all from="" only="" dry=false
 while (( $# )); do
@@ -190,6 +190,13 @@ GEN
     unbound INBOX_ZERO_PUBSUB_TOKEN hex32
     unbound INBOX_ZERO_KV_TOKEN hex32
     unbound INBOX_ZERO_CACHE_PASSWORD hex
+    # The gateway's client for it, which access.yaml fixes, so an install
+    # from before it signs in through Authentik from this reload on. Its
+    # secret is derived below, with the others.
+    if [[ "${INBOX_ZERO_SSO_CLIENT_ID:-}" != inbox_zero ]]; then
+      put INBOX_ZERO_SSO_CLIENT_ID inbox_zero
+      echo "set INBOX_ZERO_SSO_CLIENT_ID to inbox_zero, the gateway's client"
+    fi
   fi
   # Nametag's, only while its profile is on (make circle). Its database's
   # account is bound to its database. The session key and the secret its
@@ -206,6 +213,12 @@ GEN
     bound OPENNUTRITION_DB_PASSWORD opennutrition-db hex \
       "Postgres took it when it made the database, and no other opens it."
   fi
+  # The bills' calendar's secret address, only while its profile is on
+  # (docs/06-household.md, section 14). A new one ends every phone's
+  # subscription, so one already set is kept.
+  if profile_on bills; then
+    unbound HOUSEHOLD_BILLS_CALENDAR_TOKEN hex32
+  fi
 
   # Each OpenID client's secret, derived from SSO_SEED, the gateway's
   # PERSONAL_SSO_SEED, as the gateway derives its own copy: the seed is the
@@ -218,7 +231,8 @@ GEN
   keys="$(python3 -I ../tools/sso-secret.py vm .env personal)" || rc=$?
   if (( rc == 3 )) && [[ -t 0 ]]; then
     echo "Each app here signs in through Authentik by a client of the gateway's, and both sides derive its"
-    echo "secret from one seed: PERSONAL_SSO_SEED in the gateway's .env. Copy it here once."
+    echo "secret from one seed: PERSONAL_SSO_SEED in the gateway's .env, which its make vm-env carries here"
+    echo "through make env-import (docs/02-install.md, section 3). Or paste it now."
     while :; do
       read -r -s -p "SSO_SEED: " value || { echo; return 1; }
       echo
@@ -246,7 +260,8 @@ GEN
   (( changed )) || echo "Every secret is already set."
 }
 
-step_validate() { ./scripts/validate.sh; }
+step_validate() { ./scripts/validate.sh --install; }
+step_storage() { as_root "${ROOT}/../tools/data-disk.sh" "${ROOT}"; }
 step_host() { as_root ./scripts/host-prep.sh; }
 step_firewall() {
   if [[ "${mode}" == reload ]] && as_root ./scripts/firewall.sh --check; then
@@ -257,13 +272,14 @@ step_firewall() {
 step_stack() {
   local stack="${ROOT}/../tools/stack.sh"
   as_root "${stack}" "${ROOT}" pull
-  # The household job's image, and Wallos's, pulled from the estate's
-  # registry where CI published them for exactly these files, else built
-  # here (tools/images.sh), into the account's own images. No pin names the
-  # job's, so the pull passes over it. Every time, not once: its tag names
-  # the server it was built for, not the job's own code, and a cached build
-  # that nothing changed takes seconds. Otherwise the timer would build it in
-  # the middle of a run, or run code older than the checkout.
+  # The household job's, up-fetch's and Wallos's images, pulled from the
+  # estate's registry where CI published them for exactly these files, else
+  # built here (tools/images.sh), into the account's own images. No pin
+  # names the jobs', so the pull passes over them. Every time, not once:
+  # each one's tag names what it was built for or with, not its own code,
+  # and a cached build that nothing changed takes seconds. Otherwise the
+  # timer would build them in the middle of a run, or run code older than
+  # the checkout.
   as_root ./scripts/household.sh build
   as_root "${ROOT}/../tools/images.sh" "${ROOT}"
   # The units, rendered from the stacks and .env into the account's: those of
@@ -272,14 +288,19 @@ step_stack() {
   # started before its Podman's settings last did, and each waited for until
   # it is healthy (tools/stack.sh). A run of the household job is a one-off,
   # no unit's, and left to finish.
-  as_root "${stack}" "${ROOT}" up
+  local failed=0
+  as_root "${stack}" "${ROOT}" up || failed=1
   # What each app would otherwise ask its first visitor for: Wallos's one
   # account, Ghostfolio's currency and sign-up, and openNutrition's food
   # data, while its profile is on (scripts/wallos.sh, scripts/wealth.sh and
-  # scripts/nutrition.sh).
-  as_root ./scripts/wallos.sh
-  as_root ./scripts/wealth.sh
-  as_root ./scripts/nutrition.sh --seed
+  # scripts/nutrition.sh). Each is made even when another service never
+  # turned healthy, or one of the others failed: the step fails all the
+  # same, but a sign-up left open until the fault is found is one a stranger
+  # can take.
+  as_root ./scripts/wallos.sh || failed=1
+  as_root ./scripts/wealth.sh || failed=1
+  as_root ./scripts/nutrition.sh --seed || failed=1
+  return "${failed}"
 }
 # The mirror copies each partner's shares through rules and accounts the
 # converge made. On budgets without them it has nothing right to copy. The
@@ -305,10 +326,9 @@ step_household() {
 }
 step_schedule() { as_root ./scripts/schedule.sh; }
 # smoke.sh fails while BACKUP_DEST holds no archive, and the first night's is
-# up to a day away: without this, every first install would end in that
-# failure. Not a --reload step, which changes nothing worth an archive.
+# up to a day away: without this, the first make smoke after an install
+# would fail on it. Not a --reload step, which changes nothing worth an archive.
 step_backup() { as_root ./scripts/backup.sh; }
-step_smoke() { as_root ./scripts/smoke.sh; }
 
 # --- run --------------------------------------------------------------------
 if [[ "${mode}" == reload ]]; then
@@ -343,3 +363,4 @@ for s in "${run[@]}"; do
   trap - EXIT
 done
 progress_end "done"
+[[ -n "${only}" ]] || ${dry} || echo "Next: sudo make smoke proves the result, and its daily timer runs it from now on."

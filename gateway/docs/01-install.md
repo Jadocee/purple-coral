@@ -10,7 +10,7 @@ a user and enable SSH with a public key rather than a password. Then, over SSH:
 
 ```bash
 sudo mkdir -p /opt/selfhost && sudo chown $USER: /opt/selfhost
-git clone https://github.com/Jadocee/Estate.git /opt/selfhost   # the whole estate, of which the Pi's part is gateway/
+git clone https://github.com/Jadocee/purple-coral.git /opt/selfhost   # the whole estate, of which the Pi's part is gateway/
 cd /opt/selfhost/gateway
 make setup
 ```
@@ -32,33 +32,38 @@ root, and every later command as you could not read it.
 | `packages` | yes | `../tools/host-packages.sh`: Podman, netavark, aardvark-dns, crun, conmon and catatonit from Debian's archive, at or above their floors in `../tools/host-packages.txt`. It adds CrowdSec's distribution-neutral source for the bouncer step, under the key in `../tools/apt-keys/`, and installs Debian's other packages at or above their floors, PyYAML, dig, logrotate, qrencode, age and rclone among them. keepalived and arping join them while `DNS_VIP` is set. First because the env step asks Podman for an earlier install's volumes. Again at each `make reload`, so a floor raised in the repository reaches the Pi at its next reload. Refuses a release other than Debian 13 (trixie) before it writes anything, and takes away the backports source and pin an earlier run wrote for that release. It also refuses a package past its pin, and a host with Docker's engine. It installs Raspberry Pi's archive keyring at 2025.1+rpt1 where an older one binds the archive's key by SHA-1, which apt refuses, and waits for another apt that holds the lock, as the daily update does just after a boot. Then it refuses packages that dpkg left unpacked or half configured, as a stopped upgrade leaves them |
 | `env` | no | creates `.env` at mode 600, reads the LAN and the zone from this host and, on a terminal, asks for the values only you know. It generates the thirteen secrets, `WG_ADMIN_PASSWORD`, `AUTHENTIK_BOOTSTRAP_PASSWORD` and `UPTIME_KUMA_PASSWORD` among them, and the pair Dozzle and its agents authenticate each other with, by `scripts/dozzle-pair.sh`. It refuses while an earlier install's volumes still hold the old ones ([Reinstalling](#reinstalling)), and while Podman cannot be asked whether they do, which it asks through sudo |
 | `preflight` | no | checks for podman, python3 and PyYAML, which the packages step installed, then warns if nft or logrotate is missing. It checks that `.env` is mode 600, narrowing it if not. It also checks that Podman runs 64-bit and that `.env`'s `LAN_SUBNET` and `ROUTER_IP` are this host's own network and route |
-| `validate` | no | every pre-flight check below |
-| `host` | yes | networks, volumes, sysctls, Podman's settings and its API socket, the journal's cap, then the OS baseline, `../tools/host-baseline.sh`: unattended-upgrades for Debian's security suite and point updates and the Raspberry Pi archive, a reboot they need at `HOST_REBOOT_TIME` or none, sudo-rs as sudo once it reads the policy cleanly (`../tools/sudo-rs.sh`), and SSH, installed if it is not and held to the estate's policy ([03-security.md](03-security.md#ssh-on-every-host)), keys alone among it, once an account that can sudo holds a key, which on a terminal it asks for. Without one, password logins stay on and `make smoke` fails |
+| `validate` | no | the pre-flight checks below, as `validate.sh --install` ([Validation](#validation)) |
+| `host` | yes | networks, volumes, sysctls, Podman's settings and its API socket, the journal's cap, Wi-Fi and Bluetooth off from the next boot, then the OS baseline, `../tools/host-baseline.sh`: unattended-upgrades for Debian's security suite and point updates and the Raspberry Pi archive, a reboot they need at `HOST_REBOOT_TIME` or none, sudo-rs as sudo once it reads the policy cleanly (`../tools/sudo-rs.sh`), su for the group `sudo` alone, the kernel's settings in `../tools/kernel-hardening.conf` ([03-security.md](03-security.md#the-kernel-on-every-host)), and SSH, installed if it is not and held to the estate's policy ([03-security.md](03-security.md#ssh-on-every-host)), keys alone among it, once an account that can sudo holds a key, which on a terminal it asks for. Without one, password logins stay on and `make smoke` fails |
 | `stack` | yes | `../tools/stack.sh . up`: the units rendered and put where Quadlet reads them, `gateway.target` started and each unit waited for until healthy. Then restarts any of Traefik, Squid, Vector and CrowdSec still running on an older render, whichever command rendered it, and any service still running on an older file it mounts from `config/static`: CrowdSec's `acquis.yaml` and `start.sh`, Unbound's `unbound.conf`, Dozzle's `dozzle.yml` and the three socket proxies' configurations. First, the firewall step, when the loaded ruleset does not name every bridge the host step made |
 | `adguard` | yes | completes AdGuard's setup wizard from the host, with `ADGUARD_USER` and the `ADGUARD_PASSWORD` the `env` step generates, at AdGuard's own address, where nothing else reaches it. Then it holds the settings the gateway depends on, the household's look among them: the upstream, the rate limit, the cache and the `*.${DOMAIN}` rewrite, with filtering and rewrites on (`adguard-setup.sh`, and `make adguard` alone) |
 | `authentik` | yes | waits for Authentik's first start for as long as it makes progress, saying each minute how many migrations have run. It stops, with the log lines that say why, if a container stops, restarts twice or nothing moves for ten minutes (`STALL_TIMEOUT`, and `READY_TIMEOUT` bounds the whole at an hour). Then compares it with the blueprints and applies those it differs from: the groups, every forward-auth route's provider and bindings, Jellyfin's and Homarr's clients, the invitation flow and the sign-in pages' look (`authentik-blueprints.sh`) |
-| `monitors` | yes | makes Uptime Kuma's admin account on its first start, then gives it exactly the monitors in `config/templates/uptime-kuma` and the `ALERT_URL` channel (`uptime-kuma.sh`) |
-| `vpn` | yes | keeps wg-easy to `.env`: the endpoint, port and DNS it gives peers, its device and the peer keepalive, and empties its hooks (`wg-easy-config.sh`) |
+| `monitors` | yes | makes Uptime Kuma's admin account on its first start, then gives it exactly the monitors in `config/templates/uptime-kuma` and the `ALERT_URL` channel (`uptime-kuma.sh`). It notes each monitor down at the time. For a push monitor, systemd says why its job went quiet: its timer stopped, or its last run failed, overran or passed without the report arriving. A failed health check adds the first breach it found |
+| `vpn` | yes | keeps wg-easy to `.env`: the endpoint, port and DNS it gives peers, its device and the peer keepalive. It empties its hooks and sets its routing table to `off` (`wg-easy-config.sh`) |
 | `firewall` | yes | VLAN and default-drop policy, auto-reverting unless you type `keep` within 120 seconds. On a first run, and whenever `trusted_admin` changes, it first asks you to confirm a fresh SSH login from a second terminal, inside the same 120 seconds. It refuses a `PI_LAN_IP` another host answers on, and outside tmux or screen a terminal that reached the Pi at an address the switch removes ("Applying it safely" in [02-networking.md](02-networking.md)). Skipped when the stack step applied it earlier in the same run and nothing has changed since |
 | `bouncer` | yes | CrowdSec decisions enforced in nftables. It registers either bouncer key again if the LAPI refuses it |
 | `crowdsec` | yes | CrowdSec's own state, which its environment cannot declare (`crowdsec-setup.sh`): registered with the Central API, which a first start without egress leaves undone, sending a console neither alert context nor bans by hand, the LAPI allowlist `gateway` holding the whitelist's ranges and `CROWDSEC_ALLOWLIST`'s, and enrolled in the household's console where `CROWDSEC_ENROL_KEY` is set ([03-security.md](03-security.md#operating-it)) |
 | `failover` | yes | with `DNS_VIP` and `STANDBY_LAN_IP` set, keepalived: this Pi holds the floating DNS address while healthy and hands it to the standby otherwise. With both empty, failover is off and the step removes what an earlier run installed |
 | `heartbeat` | no | with `HEALTHCHECKS_API_KEY` set and `HEARTBEAT_URL` empty, makes the heartbeat's check on healthchecks.io, or finds the one already named `gateway heartbeat`, stores its ping URL as `HEARTBEAT_URL` and empties the key (`../tools/healthchecks.py`, and [Being told when the Pi goes quiet](#being-told-when-the-pi-goes-quiet)). A refused key fails the step. healthchecks.io out of reach leaves `.env` as it was, for the next `make reload` |
-| `schedule` | yes | rotation, pruning, nightly backup, weekly drill, daily smoke test, CrowdSec's daily upkeep, the dashboard's CrowdSec and updates summaries, the off-box copy once `BACKUP_OFFBOX_REMOTE` and `BACKUP_AGE_RECIPIENT` are set, the standby sync once its account is in `.env`, the heartbeat once `HEARTBEAT_URL` is and the WireGuard geoblock's list once `GEO_ALLOW` is, its first list loaded at once ([03-security.md](03-security.md#geoblocking-wireguard)) |
-| `filters` | no | the default AdGuard blocklists, nineteen of them, the topics `ADGUARD_BLOCK` names, and the rules for the robot vacuum, the television and the work network. A reload applies all but the blocklists |
-| `smoke` | yes | proves the running deployment works: advisory on a first run |
+| `schedule` | yes | rotation, pruning, nightly backup, weekly drill, daily smoke test, CrowdSec's daily upkeep, the dashboard's CrowdSec and updates summaries, the off-box copy once `BACKUP_OFFBOX_REMOTE` and `BACKUP_AGE_RECIPIENT` are set, the standby sync once its account is in `.env`, the heartbeat once `HEARTBEAT_URL` is and the WireGuard geoblock's list once `GEO_ALLOW` is, its first list loaded at once ([03-security.md](03-security.md#geoblocking-wireguard)), and the Pi's weekly reboot at `WEEKLY_REBOOT` after the router's ([decisions.md](decisions.md), The Pi reboots once a week, after the router) |
+| `filters` | no | the default AdGuard blocklists, twenty of them, the topics `ADGUARD_BLOCK` names, and the rules for the robot vacuum, the television, the Meta Quest, the work network and the media VM. A reload applies all but the blocklists |
+| `email` | no | with `EMAIL_ALIAS_DOMAIN` set, keeps Cloudflare Email Routing to `.env`: routing on with subaddressing, `EMAIL_FORWARD_TO` a destination, the catch-all as `EMAIL_CATCH_ALL` says and an alias for each of the gateway's own addresses at the domain (`../tools/email-aliases.py`, and [Email aliases](#email-aliases)). With `EMAIL_SEND_FROM` set as well, Email Sending on for the domain with no copy kept, and each active member's address a destination, read from Authentik and never printed ([Password recovery by email](#password-recovery-by-email)). A refused token, or a problem it reports, fails the step. Cloudflare out of reach leaves everything as it was, for the next `make reload` |
+| `accounts` | yes | on a terminal, offers `make wg-easy-totp` while a password Dozzle and Vector can read opens wg-easy's `admin`, and `make authentik-password` while `AUTHENTIK_BOOTSTRAP_PASSWORD`, in `.env` or in the worker's environment, opens `akadmin` ([Post-install](#post-install) steps 3 and 4). Each shows its new password once. Off a terminal it names the command alone, and `make smoke` fails until each has run. `make reload` leaves it out |
+| `proxmox` | no | with `PROXMOX_HOST` set, on a terminal, offers the Proxmox host its own setup. `ssh-copy-id` puts this account's key on root there where the host does not take it already, an Ed25519 key made first where the account has none, then it runs what `make proxmox-host` runs ([08-proxmox.md](08-proxmox.md) §6). After the Pi's own steps, so a host out of reach holds up nothing of the Pi's. `make reload` leaves it out |
+| `vms` | no | with root on the Proxmox host taking this account's key, on a terminal, offers each LAN VM the host and `.env` do not both hold, and afresh each whose build did not finish, then makes and installs those taken, as `make proxmox-vm` does ([08-proxmox.md](08-proxmox.md) §10). A host that can start no VM, or has no `vmbr0`, stops it before any question. A disk offered that holds anything is wiped only once `wipe` is typed. It asks first for what only you know, Mullvad's account number, SearXNG's contact, the Omada devices and Renovate's token among it. Last, after the host's own step. `make reload` leaves it out |
 
 The `env` step reads the LAN from this host's default route: `LAN_IF`,
 `LAN_SUBNET`, `PI_LAN_IP` as the address the Pi has now, `ROUTER_IP` and
-`ADMIN_SUBNET` as the LAN's `.224/28`. It takes them only from an interface on
-a private /24, and on a terminal it shows them first. `TZ` becomes the host's
-zone unless that is UTC. Then, on a terminal, it asks for the values only you
-know: `DOMAIN`, `ACME_EMAIL`, `CF_DNS_API_TOKEN`, which is not shown as you type
-it, `WG_HOST` and `SECURITY_CONTACT`. Each is checked as `validate.sh` would
-check it, so a typo, a placeholder or a `WG_HOST` inside `DOMAIN` is asked
-again. Once all are set the install carries on. Enter leaves one for later, and
-without a terminal none is asked. The run then stops after `env` and names
-what is still to set: fill it in `.env`, and resume with
+`ADMIN_SUBNET` as the LAN's `.224/28`. It takes them only from an interface on a
+private /24, and on a terminal it shows them first. `TZ` becomes the host's zone
+unless that is UTC. Then, on a terminal, it asks for the values only you know:
+`DOMAIN`, `ACME_EMAIL`, `CF_DNS_API_TOKEN`, which is not shown as you type it,
+`WG_HOST` and `SECURITY_CONTACT`. Each is checked as `validate.sh` would check
+it, so a typo, a placeholder or a `WG_HOST` inside `DOMAIN` is asked again.
+After them it asks for `PROXMOX_HOST`, for a Proxmox host already installed: an
+address of its own on the LAN, outside `ADMIN_SUBNET`, which Enter leaves empty.
+Once the values only you know are set, the install carries on. Enter leaves one
+for later, and without a terminal none is asked. The run then stops after `env`
+and names what is still to set: fill it in `.env`, and resume with
 `./scripts/setup.sh --from env`, which asks on a terminal for any still unset.
 
 Your SSH public key goes in `ADMIN_SSH_KEYS`, ML-DSA-44 with Ed25519, Ed25519,
@@ -108,8 +113,10 @@ AdGuard's wizard first.
 `PROXMOX_HOST`, each `VM_*_HOST`, `DMZ_WEB_HOST` and `DMZ_API_HOST` empty,
 this Pi routes to, watches, tiles and names none of the host's guests, and
 `make validate` holds no VM's directory to it. Set each as it comes up and
-`make reload`. [08-proxmox.md](08-proxmox.md) §13 has the steps, and what
-waits until then.
+`make reload`. A host installed before the Pi can be named at the `env` step.
+The `proxmox` step then sets it up, and the `vms` step makes and installs its
+VMs, setting each `VM_*_HOST` itself. [08-proxmox.md](08-proxmox.md) §13 has
+the steps, and what waits until then.
 
 Individual steps, when something needs redoing:
 
@@ -248,6 +255,16 @@ Individual steps, when something needs redoing:
 The last group enforces the invariants in AGENTS.md mechanically. If a check
 fails, the fix is the configuration, not the check.
 
+`make setup` and `make reload` run it as `validate.sh --install`. A check that
+passes is not printed, so what is left is each failure, each note and the last
+line. The checks that test the repository rather than this host are left out:
+the CrowdSec entrypoint and the socket proxy's template against their images,
+Vector's redaction run over samples, `standby-sync.sh`'s self-test and the
+diagrams. CI runs those on each release candidate that reaches the gateway,
+and `make validate` runs everything. Neither install nor reload ends in
+`make smoke`: run it once the post-install steps are done, and the daily timer
+runs it after that.
+
 ### Where a value in `.env` ends up
 
 A variable that did not arrive is behind several of the failure modes in
@@ -315,24 +332,23 @@ make reload
 ```
 
 `make reload` is `setup.sh --reload`: the install's own steps, in the
-install's own order, without the three that belong only to an install. It
+install's own order, without the four that belong only to an install. It
 writes `.env` in its `sso` step alone, and only what `.env` lacks, and skips the
 preflight and the blocklists. Each step changes only what differs:
 
 | Step | In a reload |
 |---|---|
 | `sso` | makes a VM's seed and derives an OpenID client's secret where `.env` holds none, keeping every value already set, so a client added to `access.yaml` gets its secret here. A new seed is named, to be copied once into that VM's `.env` as `SSO_SEED` |
-| `validate` | every check, as always. Nothing is applied from an `.env` that fails |
+| `validate` | `validate.sh --install`, as at install. Nothing is applied from an `.env` that fails |
 | `host` | this host's resolvers, sysctls and Podman's settings, with any network or volume that is missing |
 | `stack` | runs the firewall step first when the loaded ruleset does not name every bridge the host step made, so no container is moved onto a network it drops. Then restarts each unit whose settings changed, and each that reads a rendered file that changed, or a changed file it mounts from `config/static` as it is: CrowdSec's `acquis.yaml` and `start.sh`, Unbound's `unbound.conf`, Dozzle's `dozzle.yml` and the three socket proxies' configurations. A restart is a new container from the unit, and Traefik watches only its routes. It starts the DDNS updater when `COMPOSE_PROFILES` names `ddns`, and stops and removes its unit when it no longer does |
 | `authentik` | compares Authentik with its blueprints and applies only those it differs from: a changed `DOMAIN` moves every forward-auth host and the outpost's sign-in address, a changed `*_OIDC_CLIENT_SECRET` reaches its client, and an edit made in the UI since is undone. While they agree nothing is written |
 | `monitors` | adds, changes and removes Uptime Kuma's monitors to match the files and `.env`: an address, a VM's profiles (`MEDIA_PROFILES`, `APPS_PROFILES`, `PERSONAL_PROFILES`) or `ALERT_URL` changed there, or a monitor edited in Kuma's UI. A monitor paused there stays paused |
-| `vpn` | wg-easy's endpoint, port and DNS for peers, its listen port, device and keepalive, and its hooks emptied. The tunnel's subnet moves only with `make reload RENUMBER=1` |
+| `vpn` | wg-easy's endpoint, port and DNS for peers, its listen port, device and keepalive, its hooks emptied and its routing table `off`. The tunnel's subnet moves only with `make reload RENUMBER=1` |
 | `firewall` | skipped while the ruleset and network units it would install are installed and loaded. Otherwise it prints what changes, applies it and asks for `keep` within 120 seconds. When `trusted_admin` changes, it asks for a fresh SSH login first, inside the same 120 seconds. Then it restarts the DDNS updater if it runs, so its next cycle meets the new rules at once |
 | `bouncer` | a key the LAPI refuses is registered again. The bouncer restarts only if its configuration changed |
 | `crowdsec` | the allowlist brought to `CROWDSEC_ALLOWLIST` and the whitelist, a value removed from either leaving it as well. A console option turned on since is turned off, a missing Central API registration made and the enrolment sent where `CROWDSEC_ENROL_KEY` is newly set. CrowdSec reloads only when an option or the registration changed, or the console has accepted it since. A value it will not take stops `make validate` first |
 | `failover`, `schedule` | rewritten, then reloaded where their inputs changed |
-| `smoke` | the whole deployment, checked afterwards |
 
 Every reload ends by naming what `.env` also describes and no script here can
 change: the router, the public DNS records, AdGuard's own settings, each VM's
@@ -418,12 +434,12 @@ bound to them:
   sees it.
 
 **`PI_LAN_IP`** is the address your SSH session is most likely using. The switch
-removes the old one, so `dmz-setup.sh` refuses the reload outside tmux or screen.
-Run it inside `tmux` or from a console, then connect to the new address, run
-`tmux attach` and type `keep` there. The router needs
-the same change before anything else works, in the WireGuard forward, the static
-route to the DMZ and the advertised DNS. Each device picks up the advertised DNS
-only when its lease renews, so lower the lease time a lease period beforehand
+removes the old one, so `dmz-setup.sh` refuses the reload outside tmux or
+screen. Run it inside `tmux` or from a console, then connect to the new address,
+run `tmux attach` and type `keep` there. The router needs the same change before
+anything else works, in the WireGuard forward, the static route to the DMZ and
+the advertised DNS. Each device picks up the advertised DNS only when its lease
+renews, so lower the lease time a lease period beforehand
 ([05-router.md](05-router.md) §2). With failover on, DHCP advertises
 `${DNS_VIP}`, which does not move.
 
@@ -482,6 +498,14 @@ crossed, then reminds hourly. Each success tells Uptime Kuma's push monitor,
 which pages when twenty minutes pass silent. On 8 GB, with 2 GB kept for
 Authentik, the minimum it states, memory is the one to watch.
 
+`gateway-recursion.timer` runs `scripts/recursion.sh` every five minutes. It
+asks Unbound for a random name under `${DOMAIN}`, which no cache holds, and
+each answer tells Uptime Kuma's push monitor, which pages when twenty minutes
+pass silent. Unbound's cache answers names already asked for an hour after
+recursion stops, so this is the check that sees it stop. A WAN outage fails
+it by design, so it alerts through Uptime Kuma alone, held through the weekly
+reboots (docs/decisions.md, Recursion is proved by a name no cache holds).
+
 The daily `gateway-smoke.timer` runs it with `--strict`, where a check that
 could not run is a failure. Unset `ADGUARD_*` or `STANDBY_ADGUARD_*` is a
 choice rather than a check that could not run, so it is reported as a note and
@@ -539,14 +563,45 @@ outside what a gateway that is not the default route can observe: see
 
 ## Being told when something fails
 
-Set `ALERT_URL` in `.env` and re-run `sudo ./scripts/schedule.sh`. An ntfy
-topic works as a bare URL:
+The Pi runs its own ntfy, at `https://ntfy.<domain>`, reached from home and
+over the VPN alone (`chain-internal`), and every alert goes there. The
+install's ntfy step, which `make reload` repeats, makes its two passwords and
+points an empty `ALERT_URL` and `HOUSEHOLD_ALERT_URL` at it:
 
 ```bash
-# the topic IS the credential: generate one, do not name it after the house
-printf 'ALERT_URL=https://ntfy.sh/%s\n' "$(openssl rand -hex 12)" >> .env
+make ntfy              # "made NTFY_PASSWORD", "pointed ALERT_URL at the Pi's ntfy, topic alerts"
 sudo ./scripts/schedule.sh
 ```
+
+It keeps two accounts and two topics, and nobody signs up. `estate` publishes,
+by `NTFY_PASSWORD`, which each URL carries in its user part:
+`https://estate:<NTFY_PASSWORD>@ntfy.<domain>/alerts`. `reader` reads, by
+`NTFY_READER_PASSWORD`, which each phone signs in with. Neither may do the
+other's part. `alerts` is the operator's, every failure below. `household` is
+both partners', for the personal VM's notices, such as rent's
+(personal/docs/06-household.md, section 13). A URL that is already another
+service's, such as an `https://ntfy.sh/<topic>` from before, is left as it
+is, and `make validate` notes that what it is sent leaves the house: empty it
+and run `make ntfy` to move it here.
+
+Each VM and the Proxmox host send to the same URL, so carry it to them once
+it changes:
+
+```bash
+ssh <pi> 'cd /opt/selfhost/gateway && make vm-env VM=media' |
+  ssh <vm> 'cd /opt/selfhost/media && make env-import'      # then make reload there, for each VM
+```
+
+and run `make proxmox-host` again, which carries it to the Proxmox host
+([08-proxmox.md](08-proxmox.md) §9). Then, on each phone, install the ntfy app,
+add the server `https://ntfy.<domain>` with the user `reader` and
+`NTFY_READER_PASSWORD`, and subscribe to `alerts`, `household` or both. Away
+from home a phone reaches the Pi over the VPN alone, which connects by itself
+once the phone is set up as [02-networking.md](02-networking.md) says, under
+"Connecting by itself away from home". An iPhone is woken through
+`NTFY_UPSTREAM`, ntfy.sh by default, which is told a message's ID and a hash of
+its topic's URL, never its title or text. The app then fetches the message from
+the Pi itself. Android's app holds its own connection to the Pi instead.
 
 That installs `gateway-alert@.service` and puts `OnFailure=` on the nightly
 backup, the weekly restore drill and the daily smoke test. It does the same for
@@ -578,14 +633,16 @@ sudo systemctl start gateway-alert@gateway-backup.service   # should notify
 ```
 
 **What it cannot tell you** is that the Pi is off, or that its internet is down:
-a failure notification needs the failing host well enough to send it, and Uptime
-Kuma runs on the Pi. The standby covers the first of those. It alerts from its
-own `ALERT_URL`, a different ntfy topic, when it has held `DNS_VIP` for five to
-ten minutes ([07-standby.md](07-standby.md)). The reverse holds while the
-standby sync is configured: a dead standby fails it, and this Pi reports that
-about 30 minutes in. A WAN outage is silence to both, and so is a power cut that
-takes both boxes. Silence looks like success. The heartbeat below turns that
-silence into an alert, raised outside the house.
+a failure notification needs the failing host well enough to send it, and both
+Uptime Kuma and ntfy run on the Pi. The standby covers the first of those. It
+alerts from its own `ALERT_URL`, a topic on a service outside the house, which
+`make validate` there holds it to, when it has held `DNS_VIP` for five to ten
+minutes ([07-standby.md](07-standby.md)). The reverse holds while the standby
+sync is configured: a dead standby fails it, and this Pi reports that about 30
+minutes in. A WAN outage is silence to both, and so is a power cut that takes
+both boxes, or an ntfy that has stopped. Silence looks like success. The
+heartbeat below turns that silence into an alert, raised outside the house, and
+it fails while ntfy does not answer.
 
 ### Being told when the Pi goes quiet
 
@@ -722,7 +779,7 @@ checkout, with its `.env`, sits beside this one.
 
 | Seed here | In the VM's `.env` | Its clients |
 |---|---|---|
-| `MEDIA_SSO_SEED` | media: `SSO_SEED` | `jellyfin`, `homarr`, `qui` and `aurral` |
+| `MEDIA_SSO_SEED` | media: `SSO_SEED` | `jellyfin`, `homarr`, `qui`, `aurral` and `audiobookshelf` |
 | `PERSONAL_SSO_SEED` | personal: `SSO_SEED` | `actual`, `ghostfolio`, `wallos`, `linkding`, `nametag` and `opengym` |
 
 To rotate one client's secret, set the same new value by hand in both files,
@@ -1106,7 +1163,7 @@ the pinned one by the `make up` below, as any older cluster is.
 
 ```bash
 make down
-sudo podman run --rm -v gw_authentik_db_prerestore:/from:ro -v gw_authentik_db:/to docker.io/library/alpine:3.25.0 \
+sudo podman run --rm -v gw_authentik_db_prerestore:/from:ro -v gw_authentik_db:/to docker.io/library/alpine:3.25.1 \
   sh -c 'rm -rf /to/..?* /to/.[!.]* /to/* && cp -a /from/. /to/'
 sudo rm -f /var/lib/gateway-restore/unfinished
 make up
@@ -1184,7 +1241,8 @@ the plan. A cold spare is:
    ./scripts/setup.sh --only validate
    ./scripts/setup.sh --only host      # networks, volumes, the OS baseline, the secret files
    sudo ./scripts/restore.sh --from /srv/backup/gateway/<generation>
-   ./scripts/setup.sh --from stack     # every step after, schedule and smoke among them
+   ./scripts/setup.sh --from stack     # every step after, schedule among them
+   sudo make smoke
    ```
 
    Then the host steps a restore leaves to you, above: `dmz-setup.sh`,
@@ -1555,7 +1613,7 @@ make pg-upgrade DROP_OLD=1
    rather than retrying, since AdGuard refuses this Pi for 15 minutes after five
    failed logins. A forgotten password is set anew in AdGuard's own file, which
    keeps each account as a name and a bcrypt hash (`users` in
-   `AdGuardHome.yaml`, `internal/home/auth.go` at v1.0.2):
+   `AdGuardHome.yaml`, `internal/configmgr/web.go` at v1.0.3):
 
    ```bash
    sudo apt install apache2-utils      # for htpasswd
@@ -1588,15 +1646,30 @@ make pg-upgrade DROP_OLD=1
    rebuild. Without them the script prompts. None of these lists reaches the
    standby, which owns a lean set of its own.
 
-   What AdGuard blocks beyond them is `ADGUARD_BLOCK` in `.env`:
-   `tiktok,dating,gambling` by default, with `adult` the fourth topic, and any
-   service or group on AdGuard's Blocked services page beside them, such as
-   `roblox`. Each topic blocks its services in AdGuard's catalogue and adds a
-   list for the names the catalogue misses. Facebook, Reddit and X stay open
-   unless named. Change the line and run `make reload`. The page's services
-   follow the line, so a service ticked there is unticked at the next reload,
-   while its schedule stays yours (docs/decisions.md, The household's blocked
-   topics follow `.env`).
+   What AdGuard blocks beyond them is `ADGUARD_BLOCK` in `.env`. By default it
+   names the topics `tiktok`, `dating`, `gambling`, `delivery` and
+   `ps5_updates`, with `adult` the sixth, and 52 services on AdGuard's Blocked
+   services page that the household does not use. Any other service or group
+   there may join them, such as `roblox`. `tiktok`, `dating`, `gambling` and
+   `adult` block their services in AdGuard's catalogue and add a list for the
+   names the catalogue misses. `delivery`, the food delivery services, and
+   `ps5_updates`, the PlayStation 5's system updates, refuse the names in their
+   own files. Facebook, Reddit, X and Steam stay open unless named. Change the
+   line and run `make reload`.
+   The page's services follow the line, so a service ticked there is unticked
+   at the next reload, while its schedule stays yours (docs/decisions.md, The
+   household's blocked topics follow `.env`).
+
+   The Meta Quest's system updates come from the CDN Facebook shares, so no
+   topic can refuse them to the household. Reserve the headset's address on
+   the router, set `QUEST_HOST` to it and run `make reload`. AdGuard then
+   refuses that one address `fbcdn.net`, but for the two names under it that
+   `config/static/adguard/quest.txt` keeps, through which the store's
+   downloads come. Facebook's pictures, video and pages stop loading on the
+   headset. The update host was last seen in 2021, so after the headset next
+   looks for an update, search AdGuard's Query Log for its address to see what
+   it was refused at that time (docs/decisions.md, The Quest is refused Meta's
+   shared CDN).
 
    AdGuard holds its rules in memory: the first eighteen lists came to about 1.9
    million rules in 381 MiB, against 20 MiB empty, and the default topics add
@@ -1609,7 +1682,8 @@ make pg-upgrade DROP_OLD=1
    other list it was given until it is deleted in Filters, DNS blocklists. On an
    8 GB Pi alongside Authentik that is comfortable. On 4 GB, comment out TIF
    first and watch the container's memory before adding it back.
-2. **Router**: forward UDP `${WG_PORT}` to the Pi and nothing else, and
+2. **Router**: forward UDP `${WG_PORT}` to the Pi and nothing else, once
+   `make wan` shows the router holds the WAN address itself, and
    advertise `${PI_LAN_IP}` as the *only* DNS server (`${DNS_VIP}` alone
    once failover is on), but only after step 1's `make smoke` shows AdGuard
    answering. Reserve the Pi's address, keep `${ADMIN_SUBNET}` out of the DHCP
@@ -1623,13 +1697,14 @@ make pg-upgrade DROP_OLD=1
    grants them and which controls are actually available. Appliances on a
    network of their own are built in [09-iot.md](09-iot.md).
 3. **wg-easy**: `scripts/setup.sh` has already run `scripts/wg-easy-config.sh`.
-   It empties wg-easy's hooks, as the firewall masquerades peers, and sets the
-   two things wg-easy cannot take from the environment: the interface's device
-   (`${LAN_IF}`, where wg-easy's own default is `eth0`) and a peer keepalive of
-   25. Both must be in place **before the first peer is
-   created**, since a peer copies the keepalive when it is made. They must also
-   precede TOTP, because the script writes them through a login that TOTP
-   refuses.
+   It empties wg-easy's hooks, as the firewall masquerades peers, and sets its
+   routing table to `off`, so that no peer's Server Allowed IPs take the Pi's
+   own traffic. It also sets the two things wg-easy cannot take from the
+   environment: the interface's device (`${LAN_IF}`, where wg-easy's own default
+   is `eth0`) and a peer keepalive of 25. Both must be in place **before the
+   first peer is created**, since a peer copies the keepalive when it is made.
+   They must also precede TOTP, because the script writes them through a login
+   that TOTP refuses.
 
    wg-easy's Hooks tab runs arbitrary shell as root in the host network
    namespace, so this account can rewrite the firewall. Every `gw_edge`
@@ -1638,7 +1713,8 @@ make pg-upgrade DROP_OLD=1
    tried, though, so a container that holds the password, as Dozzle and Vector
    can, is slowed rather than stopped (docs/decisions.md, wg-easy's admin
    account has its TOTP on). So **turn on TOTP** and **change the password**,
-   both by `make wg-easy-totp`, from a terminal, through wg-easy's own API:
+   both by `make wg-easy-totp`, which setup's `accounts` step offers on a
+   terminal, through wg-easy's own API:
 
    1. It runs `scripts/wg-easy-config.sh` first, while a login still works, so
       wg-easy agrees with `.env` before TOTP closes that login.
@@ -1678,11 +1754,13 @@ make pg-upgrade DROP_OLD=1
    install](#changing-env-after-the-install)).
 4. **Authentik** at `https://auth.<domain>`, from the LAN or over WireGuard:
    Authentik is not public. First run `make authentik-password` from a
-   terminal. It gives `akadmin` a new random password, shown once for your
-   password manager, and `AUTHENTIK_BOOTSTRAP_PASSWORD` in `.env` a random
-   value, so neither `.env` nor the worker's environment holds a password that
-   opens `akadmin` (docs/decisions.md, akadmin's password is changed by
-   command, shown once). Each run replaces the password the last one showed.
+   terminal, unless setup's `accounts` step did. It gives `akadmin` a new
+   random password, shown once for your password manager, and
+   `AUTHENTIK_BOOTSTRAP_PASSWORD` in `.env` a random value, so neither `.env`
+   nor the worker's environment holds a password that opens `akadmin`
+   (docs/decisions.md, akadmin's password is changed by command, shown once).
+   Each run replaces the password the last one showed. Until it has run,
+   `make smoke` and the daily run fail.
    Then sign in as `akadmin` with it. The first login makes the account enrol a
    passkey or TOTP, as every login must. Nothing else is clicked together:
    the blueprints in `config/static/authentik/blueprints/`, which the
@@ -1704,7 +1782,8 @@ make pg-upgrade DROP_OLD=1
      `mediahub.<domain>`, Homarr's own sign-in then decides who gets a board.
    - Jellyfin's OpenID client, `jellyfin`, whose secret is
      `JELLYFIN_OIDC_CLIENT_SECRET`, derived from `MEDIA_SSO_SEED` as Homarr's,
-     qui's and Aurral's are: media/docs/02-install.md takes it from there.
+     qui's, Aurral's and Audiobookshelf's are: media/docs/02-install.md takes
+     it from there.
    - Homarr's OpenID client, `homarr`, whose secret is
      `HOMARR_OIDC_CLIENT_SECRET`, bound to `jellyfin-users` and
      `gateway-admins`, the groups Homarr gives boards to: the media VM's
@@ -1717,6 +1796,11 @@ make pg-upgrade DROP_OLD=1
      `AURRAL_OIDC_CLIENT_SECRET`, bound to `jellyfin-users`, `jellyfin-admins`
      and `gateway-admins`, the last Aurral's administrators, for the music app
      at `music.<domain>`: the media VM's docs/02-install.md takes it from there.
+   - Audiobookshelf's OpenID client, `audiobookshelf`, whose secret is
+     `AUDIOBOOKSHELF_OIDC_CLIENT_SECRET`, bound to `jellyfin-users`,
+     `jellyfin-admins` and `gateway-admins`, the last Audiobookshelf's
+     administrators, for the audiobook app at `audiobooks.<domain>`: the
+     media VM's docs/02-install.md takes it from there.
    - passkeys on the sign-in page: one enrolled as a second factor signs in
      alone from the username field's autofill, its device asking for its
      PIN or biometric (docs/03-security.md, Passkeys).
@@ -1819,7 +1903,11 @@ make pg-upgrade DROP_OLD=1
    but the optional DDNS updater below, and the install completes without it,
    because DNS-01 only ever writes a `_acme-challenge` TXT record. Create an A
    record for `${WG_HOST}`, in the public zone, pointing at the WAN address and
-   set to **DNS-only (grey cloud)**, or let the updater keep it. `${DOMAIN}` is
+   set to **DNS-only (grey cloud)**, or let the updater keep it. `make wan`
+   finds the WAN address, says whether a forward on the router can reach the
+   Pi through it and checks the record. Finding the address, carrier-grade and
+   double NAT, the dashboard's steps and a first peer tested from outside are
+   in [02-networking.md](02-networking.md#the-endpoint-from-away). `${DOMAIN}` is
    the private zone: give it **no** address records, and delete any `${DOMAIN}`
    or `*.${DOMAIN}` record it holds, because every name in it is answered by
    AdGuard alone, on the LAN and over WireGuard. The zone itself must still be
@@ -1867,22 +1955,17 @@ make pg-upgrade DROP_OLD=1
    other's records. To turn it off, empty both lines and `make reload`. The
    record stays as the updater last left it.
 
-   **Check `acme.json` after first issuance.** Every router asks for the same
-   `${DOMAIN}` and `*.${DOMAIN}` pair, so ACME should deduplicate them into a
-   single wildcard certificate:
-
-   ```bash
-   sudo podman exec gw-traefik cat /var/lib/traefik/acme.json |
-     python3 -c 'import json,sys; d=json.load(sys.stdin);
-     print([c["domain"] for c in d["letsencrypt"]["Certificates"]])'
-   ```
-
-   One entry with `{"main": "<domain>", "sans": ["*.<domain>"]}` is correct. A
-   list with one entry per hostname means a router lost its `domains` block:
-   `make validate` fails on that, so it should not be reachable.
-7. **Confirm the host bouncer enforces**: see docs/03-security.md. A bouncer
-   that registered but is not banning is indistinguishable from one that works
-   until the day it matters.
+   **The certificate**: nothing to check by hand. Every router asks for the
+   same `${DOMAIN}` and `*.${DOMAIN}` pair, so ACME issues one wildcard.
+   `make smoke` reads `acme.json` and fails unless it holds that certificate
+   alone, since one per hostname would publish the service map to Certificate
+   Transparency. `make validate` fails a router without its `domains` block,
+   which is how one would be ordered.
+7. **The host bouncer**: nothing to check by hand. A bouncer that registered
+   but does not ban looks like one that works until the day it matters, so
+   `make smoke` bans an address no client holds for two minutes and checks
+   that the kernel drops a datagram forged from it (docs/03-security.md,
+   "Beyond HTTP: the host bouncer").
 8. **Uptime Kuma** at `https://status.<domain>`, past Authentik, then its own
    login: `admin` and `UPTIME_KUMA_PASSWORD`. Nothing needs setting. Every
    monitor is already there, grouped. Add one in `config/templates/uptime-kuma`,
@@ -1900,7 +1983,11 @@ make pg-upgrade DROP_OLD=1
    simulation, the bans in force and the community blocklist's size, then the
    scenarios and sources seen most and the newest alerts, from a summary
    the schedule step's `gateway-crowdsec-summary.timer` writes every two
-   minutes. Its Updates group names, for this Pi and each VM, the pins with a
+   minutes. Its Hardware group gives the Pi's temperature at its highest and
+   lowest in the last day beside the `HEALTH_TEMP_C` it alerts at, with the
+   firmware's account of under-voltage and throttling, now and since boot,
+   from a summary `gateway-hardware-summary.timer` writes every two minutes.
+   Its Updates group names, for this Pi and each VM, the pins with a
    newer release at least three days old, from each directory's own
    `check-tags.sh`, which `gateway-updates-summary.timer` runs every six hours
    in this checkout and the VMs' directories beside it (or where `MEDIA_REPO`,
@@ -1910,7 +1997,7 @@ make pg-upgrade DROP_OLD=1
    `make validate` fails one whose link no route takes from the admin range, or
    whose status asks something other than that route's monitor, and a container
    the stacks run without its tile. It holds no credential, so it shows no
-   tool's own figures but that summary, which the host writes for it
+   tool's own figures but the summaries the host writes for it
    (docs/03-security.md).
 
 ### Outside the repository
@@ -1922,8 +2009,8 @@ once, and recheck them after any router firmware update or Omada re-adoption.
 |---|---|---|
 | Edge router | one forward, one advertised resolver, VLAN `${DMZ_VLAN_ID}` switched and never routed, the static route to the DMZ and the management lock-down | [05-router.md](05-router.md) §9's checklist and §10's re-checks |
 | Access points | bridge mode with DHCP, DNS relay, UPnP and VPN off, plus a new passphrase whenever one is shared | [06-segments.md](06-segments.md) §3.2 |
-| Proxmox host | its firewall, its resolvers and a VLAN-aware `vmbr0` | [08-proxmox.md](08-proxmox.md) §5 and §8 |
-| Cloudflare | `${WG_HOST}` DNS-only, no address records in `${DOMAIN}` and two scoped tokens | [Post-install](#post-install) steps 5 and 6 |
+| Proxmox host | the second factor for `root@pam` | [08-proxmox.md](08-proxmox.md) §7 |
+| Cloudflare | `${WG_HOST}` DNS-only, no address records in `${DOMAIN}` and two scoped tokens. With the email aliases, a third token and the mailbox's link opened. With password recovery, a fourth token and each member's link opened while the account is on Workers Free | [Post-install](#post-install) steps 5 and 6, [Email aliases](#email-aliases) and [Password recovery by email](#password-recovery-by-email) |
 | healthchecks.io | one check for the Pi and one for the standby | [Being told when the Pi goes quiet](#being-told-when-the-pi-goes-quiet) |
 | Off-box storage | a key that can write but not delete, versioning and the rule for incomplete uploads | [Copying it off the device](#copying-it-off-the-device) |
 | The standby, if failover is on | the Pi Zero 2 W built and checked | [07-standby.md](07-standby.md) §8 and §11 |
@@ -2061,3 +2148,120 @@ give them one under Directory, Users, Set password.
 Each provider's sign-in has run only against a stand-in, in the sandbox. What
 Apple's, Google's and GitHub's own sites have still to show is a known gap
 (docs/gaps.md, item 50).
+
+### Email aliases
+
+An address at a domain of the household's for each service that asks for one,
+every one forwarding to a single mailbox, and any that draws spam burnt without
+touching the rest: a leak names the service it came from and costs one
+address. Cloudflare Email Routing receives the mail and forwards it, so none of
+it reaches the Pi, which keeps the routing to `.env` through
+`../tools/email-aliases.py` (docs/decisions.md, Email aliases forward through
+Cloudflare Email Routing). It forwards and never sends: a reply goes from the
+mailbox's own address. Where the household needs to reply from an alias,
+SimpleLogin does that as a paid service, outside this repository.
+
+1. Choose the domain: a zone of its own on the Cloudflare account, such as
+   `DOMAIN`'s or `WG_HOST`'s, that takes no mail elsewhere, since its MX records
+   become Cloudflare's. Not a subdomain: Cloudflare's catch-all covers a zone's
+   own domain alone, so an address made up on the spot there would be refused.
+2. Make a custom API token in Cloudflare with `Zone:Zone:Read`,
+   `Zone:Zone Settings:Edit` and `Zone:Email Routing Rules:Edit`, its zone
+   resources that zone alone, and `Account:Email Routing Addresses:Edit` on its
+   account. Never `CF_DNS_API_TOKEN` or `CF_DDNS_API_TOKEN`, which
+   `make validate` refuses.
+3. In `.env`, set `EMAIL_ALIAS_DOMAIN` to the domain, `EMAIL_FORWARD_TO` to the
+   mailbox, `EMAIL_CATCH_ALL` to `forward`, `drop` or `reject` and
+   `CF_EMAIL_API_TOKEN` to the token, then run `make email`, which `make reload`
+   also runs as its last step. It turns Email Routing on, which adds
+   Cloudflare's MX records, a DKIM record and an SPF record where the domain
+   has none. An SPF record already there needs
+   `include:_spf.mx.cloudflare.net` added by hand, and `make email` says so
+   while it lacks it. It turns subaddressing on and adds the mailbox as a
+   destination, and Cloudflare mails the mailbox a link.
+4. Open the link, then run `make email` again. It sets the catch-all, and gives
+   `SECURITY_CONTACT`'s address and `ACME_EMAIL`, where either is at the domain,
+   an alias of its own, so a later catch-all of `drop` or `reject` never loses
+   them.
+5. Send a message to an alias from another account, and see it arrive. Nothing
+   else proves the whole path.
+
+The household sends nothing from the domain, so a DMARC record of
+`v=DMARC1; p=reject` at `_dmarc.<domain>` stops anyone else sending as it.
+Nothing here writes it, since the token cannot edit DNS records.
+
+Then, from the Pi's checkout:
+
+| Command | What it does |
+|---|---|
+| `make alias NAME=shop NOTE='the shop'` | `shop@<domain>` forwards to the mailbox, the note kept as the rule's name in Cloudflare. A burnt alias is put back. Without `NAME` the alias is ten random letters and digits, printed last |
+| `make alias-burn NAME=shop` | its mail is dropped from now on, unseen, and its sender is told nothing, whatever the catch-all does. `NAME` may be the whole address |
+| `make aliases` | every alias at the domain, what each does and its note, and what becomes of an address with none |
+| `make email MOVE=1` | once a changed `EMAIL_FORWARD_TO` has opened its link, points every alias that still forwards to another mailbox at it |
+
+`shop+anything@<domain>` reaches `shop`'s alias too, and is burnt with it. With
+`EMAIL_CATCH_ALL=forward`, an address given out before `make alias` made it
+still arrives, so `make alias` matters most for the addresses meant to last,
+and `make alias-burn` is how a made-up one is stopped. It keeps a rule that
+drops and never deletes one, since a deleted rule would hand the address back
+to the catch-all. A domain holds at most 200 rules, burnt ones among them, and
+`make smoke` notes from 180, when burnt ones that draw nothing can be deleted
+in Cloudflare's dashboard.
+
+`make smoke` fails an MX record at the domain that is not Cloudflare's, routing
+off or misconfigured, a mailbox whose link was never opened, a catch-all that
+differs from `EMAIL_CATCH_ALL` and a burnt or missing alias for the gateway's
+own addresses. Its lines name no alias and no mailbox. Between its runs,
+Uptime Kuma asks `1.1.1.1` for the domain's MX records each minute and alerts
+when none is one of Cloudflare's hosts.
+
+To turn the aliases off in `.env`, empty `EMAIL_ALIAS_DOMAIN`,
+`EMAIL_FORWARD_TO` and `CF_EMAIL_API_TOKEN`. `make email` and `make smoke` then
+leave Cloudflare alone, and it goes on forwarding as it was. To stop the mail
+too, disable Email Routing on the domain in Cloudflare's dashboard, which
+removes its records, then revoke the token. Password recovery, below, needs
+them, so empty its keys first.
+
+### Password recovery by email
+
+A member who has forgotten their password follows **Forgot username or
+password?** on the sign-in page, gives their username or address, and
+Authentik mails a link to the account's own address through Cloudflare Email
+Sending (docs/decisions.md, Password recovery by email through Cloudflare).
+The link lasts 30 minutes and opens on the LAN or over WireGuard, as every page
+here does. It opens on a page that asks to continue, then asks for the
+account's second factor, then a new password. It logs nobody in: the member
+then signs in with the new password. An account with no second factor is
+turned away, so an administrator resets it under Directory, Users. It needs the
+email aliases on.
+
+1. Make a custom API token in Cloudflare with `Account:Email Sending:Edit` on
+   the aliases' account and nothing else. Never one of the other three, which
+   `make validate` refuses.
+2. In `.env`, set `EMAIL_SEND_FROM` to an address at `EMAIL_ALIAS_DOMAIN`, such
+   as `recovery` at it, and `CF_EMAIL_SEND_TOKEN` to the token, then run
+   `make reload`. It writes the token's file, gives Authentik its mail settings
+   and the flow, and runs `make email`. That turns Email Sending on for the
+   domain, which adds the records that sign its mail, and a DMARC record where
+   the domain has none. It turns off the copy Cloudflare would keep of each
+   message, reset links among them, and gives `EMAIL_SEND_FROM` an alias that
+   forwards to `EMAIL_FORWARD_TO`, so a reply reaches someone.
+3. While the account is on Workers Free, Cloudflare sends only to addresses
+   verified on it. `make email` adds each active member's address, as
+   Authentik holds it, and Cloudflare mails each a link to confirm it. Each
+   member opens theirs once, and `make smoke` counts any not yet opened,
+   naming none. Run `make email` again whenever a member joins or changes
+   their address. Workers Paid lifts the limit, and nothing here changes with
+   it.
+4. Run `make test-mail`, which sends Authentik's test message to
+   `EMAIL_FORWARD_TO` the way a reset goes, and see it arrive.
+
+`make smoke` has Authentik's worker log in to Cloudflare's relay with the
+token's file and offer `EMAIL_SEND_FROM` as the sender, sending nothing, and
+fails a refusal of either. It fails Email Sending turned off and the copies
+kept.
+
+To turn recovery off, empty `EMAIL_SEND_FROM` and `CF_EMAIL_SEND_TOKEN` and run
+`make reload`, which deletes the flow and the sign-in page's link, then revoke
+the token. Email Sending stays on until it is disabled in Cloudflare's
+dashboard.

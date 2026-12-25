@@ -15,22 +15,29 @@ holds for all of them.
 | `renovate/` | Renovate's VM: the estate's pins, proposed weekly | renovate/AGENTS.md |
 | `docs/` | the estate's own pages, listed in README.md | as needed |
 | `tests/`, `tools/` | the test runners and the scripts every host shares, below | before changing one |
-| `.github/workflows/` | CI and the image build on a pull request into `main`, publishing on a push to `main`, and Renovate by hand | when one fails |
+| `.github/workflows/` | CI and the image build on a release candidate (a pull request from `dev` into `main`), publishing on a push to `main` and Renovate by hand | when one fails |
 
 **Tests.**
 
 | Script | What it runs | When |
 |---|---|---|
-| `tests/validate.sh` | every directory's `validate.sh` against `tests/fixtures/`, on a scratch copy. `--env` and `--patch` plant a fault in the copy | before every push |
+| `tests/validate.sh` | every directory's `validate.sh` against `tests/fixtures/`, on a scratch copy. `--env` and `--patch` plant a fault in the copy, and `--since` runs only what a change reaches | before every push |
 | `tests/sandbox.sh` | each host as a box of Debian 13 under systemd, with Podman inside ([docs/sandbox.md](docs/sandbox.md)) | to run a change on a host's stacks before a host does |
 | `tests/sandbox.sh check` | `tests/validate.sh --strict` in a box | where this machine's Podman is older than the hosts' |
 | `tests/sandbox.sh fresh` | each host's install from nothing in a new box, a line for each step | when a setup step, a purge or the baseline changes |
-| `tests/sudo-rs.sh` | `tools/sudo-rs.sh` through its checks, in a Debian 13 container | when the script or sudo-rs's floor changes |
+| `tests/sudo-rs.sh` | `tools/sudo-rs.sh` through its checks, then the baseline's su, in a Debian 13 container | when either, or sudo-rs's floor, changes |
+| `tests/host-health.sh` | the health check's weekly read of every package's files under `/usr`, and its check of the filesystems `/etc/fstab` mounts at boot, in a Debian 13 container | when either changes |
+| `tests/weekly-reboot.sh` | `gateway/scripts/weekly-reboot.sh` in a Debian 13 container, with stand-ins for systemd, the logins, SSH, the package managers, the internet and the handover: each hold named once, the wait to its deadline, the handover before the reboot and a refused reboot taken back | when the script changes |
 | `tests/ssh.sh` | the baseline's SSH part, with logins tried against the policy | when that part or openssh-server's floor changes |
-| `tests/proxmox-host.sh` | `gateway/scripts/proxmox-host.sh` in a container dressed as a Proxmox VE 9 host, `--gpu` against a sysfs of stand-in devices | when the script or openssh-server's floor changes |
-| `tests/proxmox-vm.sh` | `gateway/scripts/proxmox-vm.sh` against a stand-in for Proxmox, booting the pinned cloud image under QEMU and logging in over SSH, the media VM with a library disk and its `storage` step. `--quick` checks its refusals and cloud-init's files alone | when the script, its image or openssh-server's floor changes |
+| `tests/proxmox-host.sh` | `gateway/scripts/proxmox-host.sh` in a container dressed as a Proxmox VE 9 host, `--gpu`, the quiet hours and the radios against a sysfs of stand-in devices, with `--hdd`'s thin pool against stand-in disks and LVM. Then `make proxmox-host` and the gateway setup's `env` and `proxmox` steps as an account of the Pi's, held to the host's post-quantum key, with the restart a run needs and each way ssh fails | when the script, `gateway/scripts/proxmox-ssh.sh`, `gateway/scripts/ssh-hold.sh`, those steps, `tools/kernel-hardening.conf` or openssh-server's floor changes |
+| `tests/proxmox-vm.sh` | `gateway/scripts/proxmox-vm.sh` against a stand-in for Proxmox, booting the pinned cloud image under QEMU and logging in over SSH, the apps VM with a data disk from storage `hdd` and the media VM with a library disk, each with its `storage` step and then booted with the disk gone. The apps VM is then made again around the data disk it left. `--quick` checks its refusals and cloud-init's files alone | when the script, its image, openssh-server's floor or a `storage` step changes |
+| `tests/vm-install.sh` | `make proxmox-vm` and the gateway setup's `vms` step as an account of the Pi's, in a Debian 13 container with a stand-in Proxmox host and four stand-in VMs, each an sshd in a mount namespace of its own. The questions, the card's handover, each build, the post-quantum holds, the Pi's `.env` and reload, then each VM's checkout, `.env` and `make setup` answered through `gateway/scripts/vm-drive.py`, under sudo and sudo-rs. The firewall rendered on the Pi, kept or put back by a fresh login, a VM's printer altered to widen it, and a second run over VMs made before | when `gateway/scripts/vm-install.sh`, `gateway/scripts/vm-drive.py`, the survey in `gateway/scripts/proxmox-vm.sh`, the `vms` step or a VM's questions change |
+| `tests/data-disk.sh` | `tools/data-disk.sh`, the apps and personal VMs' `storage` step, in a privileged Debian 13 container on loop disks: a blank disk partitioned and mounted with the account's home moved onto it whole, a kept disk taken as it is, a disk grown on the host taken up by `podman` and its refusals | when the step changes |
 | `tests/media-vm.sh` | the media VM's `storage` and `gpu` steps in a privileged Debian 13 container, on loop disks and a stand-in PCI bus, with Debian's NVIDIA driver built by DKMS and the toolkit installed at its pin. `--ca FILE` trusts a proxy's certificate authority | when either step, the toolkit's pin or the driver's packages change |
+| `tests/vm-env.sh` | `tools/vm-env.py` from the gateway's fixture to each VM: what each is sent, the media VM's links among them, a second run that changes nothing, `COMPOSE_PROFILES` kept once the VM has its own, and input refused whole when it is another VM's, cut short or carries a key the VM does not take | when the tool, a `vm-env` or `env-import` target or a VM's `.env.example` changes |
 | `tests/age.sh` | age built at its pin by `tools/go/Containerfile`, a post-quantum key and an archive to it, `tools/age_recipient.py`'s refusals and `tools/host-packages.sh --check` on the build | when age's pin, the Containerfile or the recipient check changes |
+| `tests/notices.sh` | `personal/scripts/notices.py`, which sends rent's and the bills' notices, against a stand-in for ntfy on a loopback port: each notice's headers, each sent once, its bodies with and without amounts, and its refusals | when the sender, `tools/nofollow.py` or a notice the household job writes changes |
+| `tests/email-aliases.sh` | `tools/email-aliases.py` against a stand-in for Cloudflare's API on a loopback port: routing started, the mailbox's link awaited, the catch-all and the gateway's own addresses kept, aliases made, burnt, put back and moved, rules read across pages and its refusals, with the token in a header alone. With `EMAIL_SEND_FROM` set, Email Sending started and kept without copies under a token of its own, and the members' addresses made destinations and counted, never printed | when the tool, or the part of Cloudflare's API it speaks, changes |
 
 **Shared tools.**
 
@@ -42,14 +49,18 @@ holds for all of them.
 | `tools/images.sh` | pulls the images made here where CI built them from the same files, and builds them otherwise | when an image is made |
 | `tools/host-packages.sh` | installs the host's packages at the versions `tools/host-packages.txt` gives, with Debian's backports as a source pinned to what the list takes from it, and builds its Go commands, age, at their pins with `tools/go/Containerfile`. `--check` reports them, `--sources` writes the sources alone | each `setup.sh`'s first step and every `make reload`. Each `smoke.sh` reads it. `tests/ssh.sh` and the sandbox's image run `--sources` |
 | `tools/age_recipient.py` | holds `BACKUP_AGE_RECIPIENT` to age's post-quantum recipient, checked to its checksum, and says why another is refused | each `validate.sh` that backs up |
-| `tools/host-baseline.sh` | sets the system under each stack: unattended-upgrades, sudo-rs and SSH. `--check` reports it, `--keys` prints the host keys | each `host-prep.sh`. Each `smoke.sh` reads it |
+| `tools/host-baseline.sh` | sets the system under each stack: unattended-upgrades, sudo-rs, su for the group `sudo`, the kernel's settings in `tools/kernel-hardening.conf` and SSH. `--check` reports it, `--keys` prints the host keys | each `host-prep.sh`. Each `smoke.sh` reads it |
 | `tools/sudo-rs.sh` | puts sudo-rs in sudo's place, and the original back at any failure | `tools/host-baseline.sh` |
-| `tools/host-health.sh` | checks a host's disks, memory, PID limits and a Pi's temperature against `.env` | each `<host>-health.timer`, every five minutes |
+| `tools/host-health.sh` | checks a host's disks, memory, PID limits and a Pi's temperature against `.env`, and reads every package's files under `/usr` against dpkg's checksums each week | each `<host>-health.timer`, every five minutes |
+| `tools/unit-sandbox.conf` | the systemd sandbox of each scheduled unit that runs no container: no device, no kernel setting, no new privilege and five capabilities ([docs/decisions.md](docs/decisions.md)) | each `schedule.sh`, for the alert handlers, the Pi's log prune, wake on request and weekly reboot, the standby's heartbeat and the VMs' off-box push and read-back |
 | `tools/offbox-verify.sh` | reads the newest off-box copy back against what its push recorded | each `<host>-offbox-verify.timer`, twice a month |
 | `tools/progress.sh` | draws each `setup.sh`'s progress bar | every `setup.sh` |
 | `tools/sso-secret.py` | derives each OpenID client's secret from its VM's seed, so the gateway and the VM compute the same value. `gateway` makes the seeds, `vm` fills a VM's secrets | the gateway's `sso` step, and the media and personal VMs' env step |
+| `tools/vm-env.py` | carries the values a VM's `.env` shares with the gateway's, the seed and its secrets among them, through a pipe: `export` prints them on the Pi, refusing a terminal, and `import` writes them into the VM's `.env`, made from `.env.example` where there is none | the gateway's `make vm-env`, piped from the admin machine into a VM's `make env-import` |
 | `tools/healthchecks.py` | makes a host's heartbeat check on healthchecks.io from `HEALTHCHECKS_API_KEY`, or finds it by its name, then stores its ping URL as `HEARTBEAT_URL` and empties the key | the gateway's and the standby's `heartbeat` step |
-| `tools/envfile.py` | reads a host's `.env` and writes it back in one step, its owner and mode kept | `tools/sso-secret.py`, `tools/healthchecks.py` and the media VM's `scripts/gpu.sh` |
+| `tools/email-aliases.py` | keeps Cloudflare Email Routing for `EMAIL_ALIAS_DOMAIN` to `.env`, and makes, burns and lists the household's email aliases. While `EMAIL_SEND_FROM` is set, it keeps the domain's Email Sending for Authentik's password recovery, and makes each address `--members` reads a destination. `check` reports it to `make smoke`, naming no alias, no mailbox and no member | the gateway's `email` step, `make email`, `make alias`, `make alias-burn`, `make aliases` and `make smoke` |
+| `tools/envfile.py` | reads a host's `.env` and writes it back in one step, its owner and mode kept | `tools/sso-secret.py`, `tools/healthchecks.py`, `tools/email-aliases.py`, `tools/vm-env.py` and the media VM's `scripts/gpu.sh` |
+| `tools/nofollow.py` | opens, as root, a file in a folder a container writes, through no link: a regular file read whole up to 64 MiB, a SQLite connection kept only to the file it checked, or a socket reached by its descriptor | the gateway's `heartbeat.sh`, `backup.sh`, `wg-easy-config.sh`, `wg-easy-totp.sh` and `smoke.sh`, the media VM's `setup.sh` and `firstrun.sh`, the apps VM's `setup.sh` and the personal VM's `smoke.sh` and `notices.py` |
 | `tools/reinstall.sh` | removes a host's install (`purge`) and makes it again (`reinstall`) | `make purge` and `make reinstall` on the standby and the VMs |
 
 `tools/estate.py check` holds:
@@ -61,7 +72,10 @@ holds for all of them.
   upstream release
 - every relative link, and the typography of pages, comments and messages
 - the copies kept in several directories, and the diagrams
-- the host packages' list and keys, and every timer's zone
+- the host packages' list and keys, every timer's zone, and no unit with
+  `tools/unit-sandbox.conf` running Podman
+- each Postgres's start, and every health check's startup check and two-minute
+  pace
 - the workflows' grants, pins, triggers, scripts and checkouts
 
 **Each directory stands alone on its host.** Its scripts find their tree from
@@ -145,17 +159,19 @@ checkout reinstalls its units from the new one.
 
 ## 4. Workflow
 
-1. Branch from `dev`. Make one pull request per change, however many
-   directories it touches.
+1. Branch from `dev`. Make one pull request into `dev` per change, however
+   many directories it touches. `dev` reaches `main` by a release candidate, a
+   pull request from `dev` into `main`, opened when `dev` is to be released.
 2. Read the briefing of each directory touched, and the gateway's when a VM's
    routes, sign-in, monitors or profiles change. Search each one's
    `docs/decisions.md` for what the change touches, and read every section
    that names it. A change to behaviour a section describes updates that
    section in the same commit.
 3. Run `tests/validate.sh --strict` and `python3 tools/estate.py check` before
-   pushing. CI runs them on a pull request into `main` alone
-   (`.github/workflows/ci.yml`), so for a pull request into `dev` they are the
-   proof. The first runs each directory's `validate.sh` against
+   pushing. CI runs them on a release candidate alone, `validate.sh` for each
+   run its changes reach (`.github/workflows/ci.yml`), so for a pull request
+   into `dev` they are the proof. `--since origin/dev` chooses the runs the
+   same way here. The first runs each directory's `validate.sh` against
    `tests/fixtures/`, never a real `.env`. It runs the gateway three times: with
    failover off and no `standby/` beside it, with failover on, and with no
    Proxmox host. A fixture gains a variable when `.env.example` gains one.

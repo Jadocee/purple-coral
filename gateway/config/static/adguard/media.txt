@@ -1,0 +1,18 @@
+# The names the media VM resolves whatever the household's lists say, while
+# VM_MEDIA_HOST gives its address in .env: each name here and every name
+# under it. A list the house applies refuses some of the estate's own calls
+# from that VM, and AdGuard lets that one address through by important
+# exceptions make reload writes, which outrank every list and any rule the
+# household makes. The rest of the house is not touched (docs/decisions.md,
+# The media VM resolves the names its own scripts call).
+#
+# One name a line, lower case, with no wildcard: each covers the names under
+# it, so a name under another adds nothing. A name goes here, then make
+# reload, which rewrites the rules.
+
+# Mullvad's API, which the media VM's scripts/mullvad.sh asks to register the
+# VM's WireGuard key and to check SERVER_COUNTRIES, SERVER_CITIES and
+# WIREGUARD_ENDPOINT_PORT. HaGeZi's DoH/VPN/TOR/Proxy Bypass list, which
+# filters.tsv applies to the whole house, refuses mullvad.net and every name
+# under it. gluetun's own lookups go through the tunnel, past AdGuard.
+api.mullvad.net

@@ -55,7 +55,16 @@ In a Debian 13 test host with systemd 257 as PID 1, `schedule.sh` ran with
 Not run: a calendar timer at its time (docs/gaps.md, item 7). This VM's own
 `backup.sh --nightly`.
 
-### Setup from nothing, and after a purge (2026-12-07)
+### Setup from nothing, and after a purge (2026-12-24)
+
+On 2026-12-24, `fresh` ran preflight, validate, host and firewall again,
+each step as `estate` under the `PATH` OpenSSH's server gives an account
+but root on Debian, without `/usr/sbin`. Each passed, as did the login, the
+baseline's check, the purge and the host step and its check again. Before
+`scripts/lib.sh` added `/usr/sbin` to that `PATH`, preflight on the real VM
+named `nft runuser` as missing. `host-packages.sh --check` failed one line: the
+image's sudo, built before sudo's floor last moved, which the packages
+step, not taken, upgrades. The run of 2026-12-14 follows.
 
 By `tests/sandbox.sh fresh` (`../docs/sandbox.md`), in a new isolated box,
 Debian 13 with OpenSSH 10.6p2 from the backports and Podman 5.4.2, rootless,
@@ -63,24 +72,60 @@ with the fixture's `.env` and the run's own Ed25519 key set over it as
 `ADMIN_SSH_KEYS`.
 
 - `make purge YES=1` on a box no install had touched found nothing and
-  exited 0. Before the fix the Renovate VM's records give, it refused, the
-  service account not yet made.
+  exited 0.
 - `setup.sh` ran packages, preflight, validate, host and firewall from
   nothing. Preflight found `ens18`, the fixture's `LAN_IF`, holding the VM's
   address. The host step made the account, the trees and the 7 networks, put
-  sudo-rs in place and applied the SSH policy. `estate` then logged in over
-  SSH by the key, and `host-baseline.sh --check` and
-  `host-packages.sh --check` passed with no FAIL line. The firewall step
-  applied `table inet personal` and kept it.
+  sudo-rs in place and applied the SSH policy. The firewall step applied
+  `table inet personal` and kept it.
+- `estate` then logged in over SSH by the key from the admin's address on
+  the box's stand-in LAN, through that table, and `host-baseline.sh --check`
+  and `host-packages.sh --check` passed with no FAIL line.
 - `make purge YES=1` then removed the 7 networks and `CONFIG_ROOT`, and
   exited 0. The host step ran again from there, and the baseline's check
   passed again.
-- Found and fixed in `fresh`: the fixture gives no key, so the host step had
-  left passwords on, and both checks exit 0, so their FAIL lines had gone
-  unread. The entry this replaces said the policy was applied, which it was
-  not. `fresh` now gives each box a key, logs in with it and fails a step on
-  a FAIL line.
-- Not run: the stack and the steps after it, which need the internet.
+- Not run: the stack and the steps after it, which the next entry ran.
+
+### The whole install in a box (2026-12-14)
+
+In the sandbox's personal box on its LAN, on Ubuntu 24.04.5 with cgroup v1,
+with no gateway. That machine reaches the internet only through a proxy on
+its own loopback, so the box's Podman went through a relay to it, trusting
+its certificate, and a rule inserted for the test let the account reach the
+relay, which `table inet personal` refuses as it should. Each one-off run
+of a service with a PID limit had the test's own override of it
+(`../docs/sandbox.md`, "On a cgroup v1 machine").
+
+- packages, preflight, validate, host and firewall passed. The stack step
+  pulled the images and built the household job's, Wallos's and Inbox
+  Zero's in the account's store. 16 of the 17 units came up healthy. Inbox
+  Zero's relay never did, since the fixture's service account key holds no
+  key its decoder reads.
+- That stopped the step before Wallos's account, Ghostfolio's set-up and
+  openNutrition's food data were made, and `make smoke` found Wallos open
+  to its first visitor. Run by hand, each did its part: the couple's Wallos
+  account made in AUD and keyed to its claim, and 363 of USDA's foods and 14
+  supplement labels loaded.
+- household, schedule and backup passed, the backup snapshotting 4 SQLite
+  databases.
+- `make smoke` passed 64 checks. Each FAIL left came of the missing gateway
+  and its Authentik, Actual unbootstrapped without it, the relay's key, the
+  missing internet, the test's own rule or the SSH policy, with no key in
+  that box.
+- Found and fixed: the stack step made those three only once every unit was
+  healthy, so a service that never was left Wallos's and Ghostfolio's
+  sign-ups to whoever came first until the fault was found. Each is now
+  made whatever `stack.sh up` found, and the step still fails. Run again,
+  the step waited out the relay, found Wallos's account and the food data
+  in place, and failed.
+- Not run: a sign-in through Authentik, the egress checks with the
+  internet or the VM (docs/gaps.md, item 41).
+
+### The data disk (2026-12-15)
+
+The `storage` step, `../tools/data-disk.sh`, is the apps VM's as well, and
+its test, this VM's disk among its cases, is recorded in
+apps/docs/records.md, The data disk, by script.
 
 ### A clean install (2026-12-01)
 
@@ -146,6 +191,23 @@ at mode 600 passed, and at 644, 640 and 604 each failed, naming the mode.
 Not run: on this VM.
 
 ## The firewall
+
+### The firewall at a boot (2026-12-15)
+
+In the sandbox's personal box, under systemd 257 as PID 1, installed from
+nothing by `tests/sandbox.sh fresh` with its 13 steps passing, then kept.
+
+- The firewall step had applied table inet personal, installed
+  `/etc/nftables.conf` and enabled `nftables.service` with its drop-in,
+  leaving the unit itself unstarted.
+- The box stopped and started again, in a new network namespace.
+  `nftables.service` ran at that boot and succeeded, the table was there,
+  and `firewall.sh --check` found the table, the file and the unit as
+  `.env` renders them.
+- With the unit disabled, a boot loaded no table and the check failed,
+  naming the table as not loaded. Enabled again, the next boot loaded it.
+
+Not run: the VM's own boot (docs/gaps.md, item 41).
 
 ### A firewall file's own text held to its table (2026-11-30)
 
@@ -244,17 +306,56 @@ OpenID provider.
 Not run: a disabled user's key and a switched login method, which were read.
 On this VM.
 
-### Ghostfolio 3.104.0 (2026-12-11)
+### Ghostfolio (2026-12-22)
 
-On this test host's Podman 4.9.3, as root rather than under the account's
-systemd: Ghostfolio, its Postgres 19.0 and its Valkey 9.2.2 with the
-stack's flags, addresses and settings, from the fixture's `.env`, and
-`scripts/wealth.sh` and `smoke.sh`'s Ghostfolio checks from this tree,
-their helpers pointed at root's Podman and the script's restart at
-`podman restart`. A stand-in for Authentik answered its three endpoints at
-`auth.${DOMAIN}` over TLS under a test CA, given to Ghostfolio alone
-through `NODE_EXTRA_CA_CERTS`, and a client in Python played the browser,
-asking port 3333 where the gateway would. Ghostfolio reached nothing else.
+3.108.0, on 2026-12-22, read against 3.106.0 through 3.107.0. It adds a
+scratchpad to each account, offered only with experimental features and to
+the MCP server, which the stack keeps off, and moves the administrator's
+controllers to another folder with their routes as they were. `main.ts`, the
+auth, user and users controllers, the property and configuration services
+and `createUser` are as they were. On Podman 4.9.3, in a pod with Postgres
+19.0 and Valkey 9.2.2, as 1000:1000 on a read-only root with no capability
+and the stack's settings: 3.106.0 made its 134 migrations on an empty
+database, and its health answered 200 in 26 seconds. The anonymous sign-up
+made the first account. 3.108.0 over that database applied its two, the
+scratchpad's table and its scope for MCP accesses, and answered in 8
+seconds. That account's session read its user, the users and the admin page,
+200 each, and the scratchpad was refused 403. `/mcp` answered 404, and the
+permissions offered OpenID and sign-up and no token sign-in.
+
+On 2026-12-18, 3.106.0, taken before the three days the estate waits,
+removes three routes deprecated since 3.96.0: `api/v1/admin/user`,
+`api/v1/user/:id` and `api/v1/user/:id/access-token`. The administrator's
+token for any account is made at `api/v1/users/:id/access-token`, which the
+gateway did not refuse until this move. On Podman 4.9.3, in a pod with
+Postgres 19.0 and Valkey 9.2.2 at their pins, Postgres through the estate's
+`start.sh`, as 1000:1000 on a read-only root with the stack's settings: it
+applied 134 migrations to an empty database, and its health answered 200 in
+12 seconds. Its permissions offered OpenID and sign-up and no token sign-in.
+
+- The anonymous sign-up made the first account, an administrator, with a
+  token and a session. With that session,
+  `POST /api/v1/users/<id>/access-token` answered 201 with a new token, and
+  `POST /api/v1/user/<id>/access-token` 404. Without a session, the
+  administrator's route and the account's own answered 401.
+- `GET /api/v1/admin/user` answered 404, and `GET /api/v1/users` 200.
+- `smoke.sh`'s count found 1 of 1 accounts holding a token.
+- `auth.controller.ts`, `auth.service.ts`, `auth.module.ts`, the property
+  and configuration services are as they were. `main.ts` changes only how
+  it reads `HOST` and `PORT`, and `createUser` still gives a new account
+  USD, `DEFAULT_CURRENCY`. Neither the sign-in nor `wealth.sh` was run
+  again.
+
+3.104.0, on 2026-12-11, on this test host's Podman 4.9.3, as root rather
+than under the account's systemd: Ghostfolio, its Postgres 19.0 and its
+Valkey 9.2.2 with the stack's flags, addresses and settings, from the
+fixture's `.env`, and `scripts/wealth.sh` and `smoke.sh`'s Ghostfolio checks
+from this tree, their helpers pointed at root's Podman and the script's
+restart at `podman restart`. A stand-in for Authentik answered its three
+endpoints at `auth.${DOMAIN}` over TLS under a test CA, given to Ghostfolio
+alone through `NODE_EXTRA_CA_CERTS`, and a client in Python played the
+browser, asking port 3333 where the gateway would. Ghostfolio reached
+nothing else.
 
 - 3.103.0 from empty, with 134 migrations: `wealth.sh` added AUD and
   restarted Ghostfolio, and a second run changed nothing. A sign-in through
@@ -335,15 +436,37 @@ stand-in stood. The sign-in through the gateway in a browser, which carries
 the cookie and the fragment. 3.104.0 from an empty database, whose 134
 migrations are 3.103.0's. The timer that runs the script. On this VM.
 
-### Wallos 6.1.0 (2026-12-11)
+### Wallos (2026-12-18)
 
-On this test host's Podman 4.9.3, as root rather than under the account's
-systemd: Wallos with the stack's capabilities and flags, its settings from
-the fixture's `.env`, and `ip_unprivileged_port_start` at 0 as the estate's
-Podman settings set it, with `scripts/wallos.sh` and `smoke.sh`'s Wallos
-checks from this tree, their `lib.sh` pointed at root's Podman. Both images
-were built here from `tools/wallos`, 6.0.1's from the tree before this
-move. The containers had no proxy and no IPv6.
+On 2026-12-18, 6.2.0, read against 6.1.1 and taken before the three days
+the estate waits for a release. It adds `api/users/register.php`, a
+registration through the API that the page's now shares, and says in the
+API's sign-in options whether the server has any account. `startup.sh`,
+`login.php`, `api/users/login.php`, `includes/local_password.php` and the
+icon search are the same. Built here from `tools/wallos` under Podman
+4.9.3 and run from empty with the stack's flags, its settings from the
+fixture's `.env` and `ip_unprivileged_port_start` at 0, it applied its
+migrations to 000078, and `health.php` answered 200 in 2 seconds.
+
+- With no account, `login.php` sent a stranger to `registration.php`. The
+  sign-in options offered no registration and no password, naming
+  Authentik and `no_users` true, and the new endpoint refused a
+  registration with `password_login_disabled`.
+- `wallos.sh` registered `household` and keyed it to the claim, and a
+  second run changed nothing. The account held no local password and was
+  the only one.
+- Then `login.php` answered 200 with no password field and a link to
+  Authentik, `registration.php` sent a stranger to `login.php`, and the
+  API refused a password sign-in and a registration alike, each with
+  `password_login_disabled`. `smoke.sh` now asks the new endpoint too.
+
+On 2026-12-11, 6.1.0, on this test host's Podman 4.9.3, as root rather than
+under the account's systemd: Wallos with the stack's capabilities and flags,
+its settings from the fixture's `.env`, and `ip_unprivileged_port_start` at
+0 as the estate's Podman settings set it, with `scripts/wallos.sh` and
+`smoke.sh`'s Wallos checks from this tree, their `lib.sh` pointed at root's
+Podman. Both images were built here from `tools/wallos`, 6.0.1's from the
+tree before this move. The containers had no proxy and no IPv6.
 
 - Both images passed their own build's checks.
 - 6.0.1 from empty: 77 migrations. `wallos.sh` registered `household` in
@@ -418,11 +541,19 @@ With IPv6 (docs/gaps.md, item 6). A logo search from a browser behind the
 gateway. On this VM. 6.1.0 under Podman 5.4.2 and the account's systemd, or
 over a database holding subscriptions.
 
-### Valkey (2026-12-09)
+### Valkey (2026-12-22)
 
-9.2.2 as the stack runs it, as uid 1000 on a read-only root with no
-capability: healthy after half a second, a key set and read with the
+On 2026-12-22, 9.2.2 rebuilt on 2026-12-21 on Alpine 3.25.1, with the flags
+and password Ghostfolio's and Inbox Zero's stacks give it, as uid 1000 on a
+read-only root with no capability: healthy within a second, with a key set
+and read with the password. A request with no password was refused as
+`NOAUTH` and one with a wrong password as `WRONGPASS`.
+
+On 2026-12-09, 9.2.2 as the stack runs it, as uid 1000 on a read-only root
+with no capability: healthy after half a second, a key set and read with the
 password and refused without it.
+
+Not run: beside Ghostfolio or Inbox Zero, under the stacks' units.
 
 ### PostgreSQL 19.0 (2026-12-07)
 
@@ -474,7 +605,7 @@ read-only root, tmpfs at `/tmp` and `/var/run/postgresql`, its volume on
 
 Not run: on the VM, or under a memory limit.
 
-### openGym (2026-12-05)
+### openGym (2026-12-24)
 
 openGym 1.4.6's server and web container on their pinned images under the
 account's own Podman 5.4.2 in the sandbox's personal box, each started with
@@ -530,6 +661,23 @@ authenticator app, and made passkeys with a virtual authenticator.
   `https://gym.home.fixture.test/?link=` and the code opened the code's
   sheet, naming the profile, and **Create passkey** signed the device in
   with a new passkey.
+- On 2026-12-24, the server's and web container's builds of 1.4.7 from the
+  same commit, 30ae44c5, under Podman 4.9.3, taken before the three days the
+  estate waits. Each moves Alpine's packages alone: the server's to Alpine
+  3.25.1 with apk-tools 3.0.15 and BusyBox r13, the web container's to
+  apk-tools 3.0.15 and BusyBox r35. As 1000 with a read-only root and no
+  capability, the server listened on 3000 and the web container served `/`
+  with 200. Not run: the web container's path to the server.
+- On 2026-12-14, the server and web container 1.4.6 from empty, then 1.4.7
+  over its `/data`, under Podman 4.9.3 as 1000 with a read-only root, no
+  capability and the stack's settings, taken before the three days the
+  estate waits. 1.4.7 answered `/api/health` through nginx in a second, `/`
+  200 and `/api/tokens` 404. The server stopped in 0.4 seconds with its init
+  and without one, as 1.4.7 handles SIGTERM itself. Read, not set:
+  `REAL_IP_FROM`, new in the web container, which takes the visitor from
+  `X-Forwarded-For` when a listed proxy connects. The address the account's
+  relay shows nginx on the VM has not been measured, so a listed address
+  could name no proxy at all.
 - On 2026-12-04, the server 1.4.5 from empty, then 1.4.6 over its `/data`,
   as 2000 with a read-only root and no capability: healthy in 6 seconds.
   With the stack's settings, `GET /api/tokens`, `POST /api/tokens/revoke`,
@@ -599,10 +747,95 @@ Not run: these units under the account's own Podman. Google itself
 (docs/gaps.md, item 45). The gateway's refusal through a running Traefik,
 which its validate reads from the routers alone.
 
-### Nametag (2026-12-02)
+### Inbox Zero's sign-in through Authentik (2026-12-15)
 
-Under Docker with Postgres 18.7 and the settings `stacks/circle.yaml` gives
-them, as the stack's account on a read-only root with no capability.
+Under Podman, on the image built from the stack's Dockerfile for
+`https://inbox.fixture.test`, with Postgres 19.0: first against a stand-in
+for Authentik's OpenID provider at its `/application/o/inbox-zero/` paths,
+then against Authentik 2026.11.0 on its pinned image, given the gateway's
+`access.yaml` alone. Chromium drove the pages and signed in by password.
+
+- The image built with the helpers' 26 tests passing, six of them the
+  sign-on helper's, and with upstream's own `pg` 8.20.0 loaded by it.
+- The first start wrote Authentik's client. A user added to the database
+  between starts had no subject until the next start gave it one, as
+  `partner.b@fixture.test` for `Partner.B@fixture.test`, and the start after
+  that logged
+  `[sso] Authentik's client unchanged, 1 account(s) given its subject`.
+- With no session, `/` and `/login` answered 307 to
+  `/estate/sign-in.html`, `/?x=1` kept its query, and `/login?error=sso`
+  served upstream's page. With a session cookie, `/` went to `/automation`,
+  as upstream sends it.
+- Against the stand-in, from `/` and from `/login?next=%2Fautomation`, the
+  page asked for client `inbox_zero` with the scopes
+  `openid profile inbox_zero` and PKCE, came back through
+  `/api/auth/sso/callback/authentik` signed in and landed on
+  `/connect-mailbox`. Its "Add Google" went to Google's consent with the
+  redirect URI `https://inbox.fixture.test/api/google/linking/callback`,
+  offline access and the consent prompt. Refused, each with its own error:
+  an existing account's sign-in before the start gave it a subject
+  (`account not linked`, then signed in after a restart), a sign-in without
+  the claim (`missing_user_info`), an address `INBOX_ZERO_ALLOWED_EMAILS`
+  does not list (`signup_not_allowed`) and a wrong client secret
+  (`token_response_not_found`).
+- Authentik's worker applied the blueprint to an empty database, and the
+  client read back as it is declared: confidential, `inbox_zero`, a strict
+  return to `https://inbox.fixture.test/api/auth/sso/callback/authentik`,
+  its three mappings, the self-signed key and the secret from the worker's
+  environment. Through it, a partner whose account Inbox Zero held before
+  signed in to that account, and another to a new one, each going on to
+  Google's consent. An account not vouched for ended `missing_user_info`,
+  one vouched for but not listed ended `signup_not_allowed`, and Authentik
+  itself refused an account outside `personal`.
+- As an upgrade, Authentik converged on the previous blueprint, Inbox
+  Zero's forward auth under the name Inbox Zero, then applied this one by
+  itself 20 seconds after it was written over the file. The old provider
+  went, the forward auth was `Inbox Zero forward auth` on the hidden
+  application `inbox` and still on the embedded outpost, and the client
+  took the name. With the new secret, Inbox Zero's start wrote the client
+  again and the first partner signed in to the same account.
+- It found one fault, since fixed. Better Auth lets one address start three
+  sign-ins in ten seconds and answers the fourth 429 with
+  `X-Retry-After: 10`, which left the page offering Google. The page now
+  waits that long and says so. Run again, it signed in at its second try.
+- `smoke.sh`'s queries read the client's issuer and ID back, and counted 0
+  unlinked accounts, then 1 with the added user, then 0 after a restart.
+- The gateway's validate found the seven OpenID clients returning here,
+  Inbox Zero's among them, each secret derived from this `.env`'s seed.
+- `validate.sh` with eight faults, each in a fresh copy, each failing and
+  named: another application's issuer and scopes asking for `email` in
+  place of `inbox_zero`, both caught here and by the gateway's run, the
+  client ID left out of `.env`, the stack without Authentik's address in
+  `extra_hosts`, the gateway's client returning to another path, its routes
+  without the refusal of the plugin's registry or refusing all of
+  `/api/auth/`, and `tools/sso-secret.py` without the client.
+
+Not run: the gateway's routes, forward authentication and certificate in
+front, and Authentik's second factor and look, which the run left out.
+Google's consent and the linking's return (docs/gaps.md, items 3 and 45).
+
+### Nametag (2026-12-22)
+
+On 2026-12-22, under Podman 4.9.3 beside Postgres 19.0, with the settings
+`stacks/circle.yaml` gives them, as the stack's account on a read-only root
+with no capability.
+
+- 0.69.0 from an empty database applied 36 migrations, was healthy in 6
+  seconds and stopped with exit 0. 0.70.0 over its data found no migration
+  pending and was healthy in 6 seconds. 0.70.0 from an empty database
+  applied the same 36 and was healthy in 5.
+- At 0.70.0, `/api/health` reported its database connected, and
+  `/api/auth/providers` listed `oidc` alone, named Authentik. The scheduled
+  geocoding call answered 401 without the secret or with a wrong one. With
+  it, the call answered 200, reporting geocoding off. 0.70.0's one change is
+  a second geocoder, Photon, chosen by `GEOCODER_PROVIDER`.
+  `DISABLE_GEOCODING` still keeps either from being asked.
+- From empty, Postgres logged one error, `relation "users" does not exist`,
+  from the query Nametag makes before it migrates, as at 0.69.0.
+
+On 2026-12-02, under Docker with Postgres 18.7 and the settings
+`stacks/circle.yaml` gives them, as the stack's account on a read-only root
+with no capability.
 
 - 0.68.0 from an empty database applied 35 migrations and was healthy in 16
   seconds. 0.69.0 over it applied its one new migration and was healthy in 3
@@ -677,55 +910,71 @@ at its fixed address, under Podman 4.9.3 in a test host.
 Not run: on the VM, behind the gateway's Authentik, wildcard certificate
 and CrowdSec, or with the phone apps (docs/gaps.md, item 50).
 
-### openNutrition 0.3.2 over 0.3.1's data (2026-12-09)
+### openNutrition 0.3.3 over 0.3.2's data (2026-12-14)
 
 Both on their pinned images with Postgres 19.0 and the stack's settings,
 under Podman 4.9.3 in a test host, each as the stack's account on a
-read-only root with no capability.
+read-only root with no capability, taken before the three days the estate
+waits for a release.
 
-- Under 0.3.1 from empty, it applied 19 migrations and the seed loaded 363
-  USDA foods and 14 NIH labels. The admin, an invite, the partner's account
-  by it, a diary entry, a weigh-in and a pairing code redeemed for a token
-  were each made.
-- 0.3.1 stopped in 0.26 s with exit 143. 0.3.2 over its data was healthy
-  in 1.6 s with 22 migrations, its three new ones applied. Each table kept
-  its rows, the admin's session answered 200 and the token's summary was
-  byte for byte the one 0.3.1 gave. The token on `/api/v1/me` answered 403
-  and the summary without it 401. A sign-up with no invite was refused,
-  403 `invite_required`.
-- A preflight from openGym's origin answered 204 with that origin allowed,
-  and from another, or from `OPENGYM_URL`'s own, 204 with none. A search
-  for apples found 8 foods. The seed run again left 363.
-- In memory the app took 106 MB and its Postgres 33 MB. The database's
-  data took 50 MB.
-- 0.3.1 again over 0.3.2's data was healthy in 1.7 s, and the session, the
-  diary, the token's summary and a new weigh-in each answered as before.
+- 0.3.2 from empty applied 22 migrations, answered its health check in a
+  second and stopped with exit 143. 0.3.3 over its data added no migration,
+  as it brings none, and answered in a second. It stopped in 0.3 seconds
+  with exit 0, as it now closes the database on SIGTERM.
+- The seed of 0.3.3 loaded 363 USDA foods and 14 NIH labels, and run again
+  left 363. The first sign-up on the empty server made the admin, and a
+  second with no invite was refused, 403 `invite_required`. A search
+  without a session answered 401.
 
-Read, not run: with `INTEGRATION_ORIGINS` and `OPENGYM_URL` both unset,
-0.3.2 allows every http(s) origin on the pairing code and the summary
-(`originAllowed` in `src/server/http.ts`), where 0.3.1 allowed none.
-`validate.sh` asks for both. Its other changes, a country on Open Food
-Facts' searches, a meal plan, a list of frequent foods and two Chinese
-locales, add no setting and no host.
+Read, not run: a token a member makes in Settings now takes only
+`summary:read` and `coach:read` (`SELF_GRANTABLE_SCOPES` in
+`src/modules/integration/service.ts`). With `INTEGRATION_ORIGINS` and
+`OPENGYM_URL` both unset, 0.3.3 allows every http(s) origin on the pairing
+code and the summary (`originAllowed` in `src/server/http.ts`, unchanged
+since 0.3.2). `validate.sh` asks for both. Its other changes, a compact
+overview, a tour, a day swapped between training and rest and fibre in the
+summary, add no setting and no host.
 
 Not run: on the VM, beside openGym or behind the gateway (docs/gaps.md,
 item 50).
 
 ## The household ledger
 
-### The harness on Node 26.15.0 (2026-12-11)
+### The harness and its lock on Node 26.15.1 (2026-12-22)
 
 Under root's Podman 4.9.3, the engine the harness runs unless told another.
 
-- The image on node:26.15.0-alpine, a security release with fixes in TLS,
-  HTTP/2 and undici, from a copy of the Dockerfile differing only in its
-  `npm ci` line, which read a cache filled that day from npm's registry,
-  `--offline`, with no network: Node v26.15.0 on Alpine 3.25.0, with
-  OpenSSL 3.5.10 and undici 8.14.1, `better-sqlite3` loading its prebuilt
-  binary, SQLite 3.54.1, no compiler and no npm cache, `/app` the tree's 18
-  files. As 2000, read-only, with no capability, the job answered with its
-  usage and `up-fetch` refused for want of tokens.
-- The tree as committed: 64 of 64 in 153 s through that image.
+- On 2026-12-22, `npm update` in node:26.15.1-alpine, as
+  docs/06-household.md, section 9, says, moved lru-cache from 11.6.3 to
+  11.6.4 and nothing else, from registry.npmjs.org with a sha512 integrity.
+  Its code differs from 11.6.3's in quoting and two lines of its diagnostics
+  channel, and the job loads none of it. `npm ci` then installed the lock's
+  35 packages, and the tree passed 94 of 94 in 142 s from source on this
+  host's Node 22, with `tools/up-fetch`'s release build at up-banking's new
+  commit (Up's feed, below).
+- The lock, moved as docs/06-household.md, section 9, says, taken before
+  the three days the estate waits: es-toolkit 1.54.0, fflate 0.8.4,
+  lru-cache 11.6.3 and sax 2.0.0, each from registry.npmjs.org with a
+  sha512 integrity, and nothing else. sax 2.0.0 is a rewrite in TypeScript
+  for Node 22 and later, published from its repository's workflow with
+  provenance. It refuses white space before an XML declaration and reads
+  `\r\n` as `\n`.
+- None of the four is loaded. `@actual-app/api`'s Node bundle carries its
+  own xml2js and sax and requires nothing from `node_modules` but
+  `better-sqlite3`, with no computed `require`. xml2js 0.6.2 over sax 2.0.0
+  read an OFX and a CAMT file as over 1.6.1, apart from those two changes.
+- The image on node:26.15.1-alpine, from a copy of the Dockerfile differing
+  only in its `npm ci` line, which read a cache filled that day from npm's
+  registry, `--offline`, with no network: Node v26.15.1, with OpenSSL
+  3.5.10, `better-sqlite3` loading its prebuilt binary, SQLite 3.54.1, the
+  lock's 35 packages and no npm cache. As 2000, read-only, with no
+  capability, the job answered with its usage.
+- The tree with that lock: 64 of 64 in 155 s through that image, and 64 of
+  64 in 114 s from source on this host's Node 22.
+
+On 2026-12-11, the image on node:26.15.0-alpine, a security release with
+fixes in TLS, HTTP/2 and undici, built the same way, passed 64 of 64 in
+153 s.
 
 The runs below were made on Node 26.14.0.
 
@@ -748,8 +997,7 @@ The runs below were made on Node 26.14.0.
 
 Not run: the job through Podman against a running stack. The image built on
 the VM from npm's registry (docs/gaps.md, item 5). The P4 step against an
-older release. The tree from source on Node 26.15.0, as this host's Node is
-22.
+older release. The tree from source on Node 26, as this host's Node is 22.
 
 ### `make household` and 2Up (2026-12-01)
 
@@ -804,27 +1052,186 @@ The closed account's first run found the mirror would write into it:
 `openIou` now refuses a closed account as converge does. All 56 of the job's
 tests then passed.
 
-### Up's feed (2026-10-27)
+### Up's feed (2026-12-22)
+
+On 2026-12-22, `up-banking` moved to commit 7cdc7d29, whose two commits
+change the crate's CI alone. `cargo build --release --locked` took 27 s, its
+9 unit tests passed and `cargo fmt --check` was clean. The household tree
+then passed 94 of 94 with that build (The harness and its lock, above).
+
+On 2026-12-21, `up-fetch` rewritten in Rust on Up's client, `up-banking` at
+commit b8d7248, under root's Podman 4.9.3.
 
 - `tools/household/test/up.test.mjs`, against a stand-in for Up's API on a
-  loopback port: 19 of 19, from source and again with each step in the built
-  image.
-- What the first runs found, each fixed and then held by a step: Actual's
-  import counts a split's lines among the rows it adds. Re-importing a row
-  already there wrote a split purchase's category again at every run.
-  ActualQL's default `inline` splits leave a split's parent out. The feed
-  now skips every row whose Up ID the account holds, read with `splits:
-  'all'` and the deleted rows.
-- P5's hazard: with a split's lines unstamped, a dry run counted a new
-  purchase of a line's amount as a match. Stamped first, the run added it.
-- `validate.sh` failed each of 23 changes for its own reason alone. Among
-  them were the feed's switches neither true nor false or on with no partner
-  fed, malformed tokens and accounts, impossible cut-overs and the job's
-  secrets given to `up-fetch` or Up's to the job. The rest changed
-  `up-fetch` itself: its network, image, entrypoint, mounts or root.
+  loopback port: 19 of 19 with the release build of `tools/up-fetch`, and 19
+  of 19 again with each fetch in its built image. `setup.test.mjs` passed 7
+  of 7, and the whole tree 64 of 64 in 103 s from source on this host's Node
+  22.
+- Two messages lost their semicolons, and the steps reading them changed to
+  match: the note for a 503 from Up ends `(Up answered 503): the next run
+  tries again`, and the failure for an answer pointing at another host ends
+  `, so nothing was sent there`.
+- A build that took Up's balance as the settled one, holds and all, failed 3
+  of the 19.
+- The image: Rust 1.100.1 on Alpine 3.25.1 compiled the fetcher, and its 9
+  unit tests passed in the build. What is left is the static binary alone,
+  5.2 MB in one layer, run as 65534:65534 by its own entrypoint. With no
+  network, a read-only root, no capability and `no-new-privileges`, it made
+  the partner's feed folder with mode 0700, said Up had not answered since
+  the feed began and exited 1.
+- Up's client passed rustfmt, Clippy with warnings denied and its 21 tests
+  on Rust 1.100.1, and its tests on Rust 1.85, the oldest it supports.
+- `validate.sh` failed each of 13 planted changes, naming it: the image's
+  tag behind the Dockerfile's release, the job's own image, an entrypoint
+  set, a pull allowed, another build context, a last stage other than
+  `scratch`, a base with no digest, a token holding a character no Up token
+  has, Actual's token given to `up-fetch`, an Up token given to the job, a
+  second mount, a writable root and a second network. The job's image also
+  failed the tag check.
 
 Not run: Up itself (docs/gaps.md, item 38). `household.sh`'s fetch and
-`smoke.sh`'s Up block against a running stack.
+`smoke.sh`'s Up block against a running stack. The image built by the VM's
+account (docs/gaps.md, item 5). Quadlet's render of the stack, which wants
+the hosts' Podman 5.4.2.
+
+### The rent book (2026-12-22)
+
+Each notice's body written twice, without amounts and with them, and
+`scripts/rent.sh` choosing the URL and the body (docs/06-household.md,
+section 13), on this host's Node 22.
+
+- `rentbook.test.mjs`: 20 of 20, the new case pairing each plain body and
+  full body under one key and title. `rent.test.mjs`: 11 of 11, a notice's
+  title and plain body holding no amount, payee or reference, and its full
+  body the amounts. The whole tree passed 95 of 95 in 131 s.
+- `scripts/rent.sh`, with a stub `household.sh`, against a stand-in for
+  ntfy on a loopback port, both names resolved there by curl's own
+  configuration. With `HOUSEHOLD_RENT_ALERT_AMOUNTS` empty, a
+  `HOUSEHOLD_ALERT_URL` under `DOMAIN` with a user part took both notices
+  with their amounts and a Basic header, and an `ALERT_URL` elsewhere,
+  with `HOUSEHOLD_ALERT_URL` empty, took the plain bodies. `true` sent the
+  amounts elsewhere, and `false` kept them from the URL under `DOMAIN`.
+  With both URLs empty it said so and exited 0. A `rent.json` with no full
+  body failed with exit 1 when the URL was under `DOMAIN`, naming the
+  commits, and was sent plain elsewhere.
+- `validate.sh`, given planted values by `tests/validate.sh --env`, failed
+  `HOUSEHOLD_RENT_ALERT_AMOUNTS=yes` and an `ftp:` `HOUSEHOLD_ALERT_URL`,
+  each by name. It noted notices sent to another service's URL, plain by
+  default and with amounts while `true`.
+- Later that day the sending moved from `scripts/rent.sh` into
+  `scripts/notices.py`, which the bills share. `../tests/notices.sh` ran it
+  with rent's own notice, noun and setting among its checks (The bills,
+  below).
+
+Not run: the job in its built image, and `scripts/rent.sh` against the Pi's
+own ntfy rather than a stand-in.
+
+On 2026-12-21, the job's `rent` command and `scripts/rent.sh`, under root's
+Podman 4.9.3 with actual-server 26.12.0, before a notice carried both
+bodies:
+
+- `tools/household/test/rentbook.test.mjs`, the arithmetic, cards and
+  notices with no server: 19 of 19. `rent.test.mjs`, the job against two
+  budgets holding payments from a bank's file and from Up's feed: 11 of 11
+  from source and 11 of 11 with the job in its built image. The whole tree
+  then passed 94 of 94 in 115 s from source on this host's Node 22.
+- Eleven faults, each planted alone in a copy, failed at least one step: no
+  transfer guard, no guard for the mirror's rows, split lines counted apart,
+  money in counted, both date bounds in one object, the job's cards never
+  found again, `rent.json` rewritten on every run, a repeating schedule
+  named `Rent due` taken over, the first reference winning over a longer
+  one, a reminder a day earlier than `HOUSEHOLD_RENT_REMIND` says and a
+  funds notice a day early.
+- Both date bounds in one object counted a payment typed ahead as made.
+  ActualQL applies the first operator of an object and drops the rest
+  unsaid (`compileConditions`, `@actual-app/core` 26.12.0), so the job
+  gives each bound an object of its own (docs/decisions.md).
+- `scripts/rent.sh`, with a stub `household.sh`, against a stand-in for
+  ntfy on a loopback port: today's four notices were sent, their keys kept
+  in `/var/lib/personal-rent/sent.json`, mode 0600 in a folder of 0700. A
+  second run sent none, nor did a `rent.json` of yesterday's.
+- One notice answered with 500 failed the run with exit 1 and kept no key.
+  The next run sent that one alone. A title and a body holding CR, LF and
+  quotes each arrived on one line, with no header added.
+- `rent.json` as a link, a priority of 9 or `true`, 21 notices, notices as
+  an object and a key holding a slash were each refused, with nothing sent.
+  20 notices were all sent. With `ALERT_URL` empty, with no `rent.json` and
+  with no notice today it said so and exited 0. With the job failing it
+  still sent the day's notices, then exited with the job's status.
+- `restore.sh`'s stop of the household's timers and its `finish`, against a
+  stub `systemctl` with neither timer enabled, one or both: each enabled one
+  was stopped and started again, and a restore left half done kept them
+  stopped, naming each.
+- `validate.sh` named each of 20 wrong values planted across three `.env`
+  files, among them a reference under four characters, the non-rent
+  reference the rent's own, a statement after today, a
+  `HOUSEHOLD_RENT_REMIND` not under `HOUSEHOLD_RENT_EVERY` and a budget of
+  `C`. It also failed `up-fetch` given `HOUSEHOLD_RENT_REFERENCE`.
+- In Actual's web app, under Chromium, the page `Rent` drew both cards'
+  tables, and with a statement 200 days old the history card scrolled
+  within its box. The schedule `Rent due` showed as Missed, at `~910.00`.
+- The arithmetic agreed to the cent with a landlord's real statement: its
+  paid-to day, its days behind and its rent accrued. Its figures stay off
+  this page.
+- The job's image, built from the tree's Dockerfile with this host's proxy
+  certificate mounted for `npm ci`: the lock's 35 packages, `rent.js` and
+  `rentbook.js` in it and `Australia/Sydney` resolved. The mounts left two
+  empty files behind, so that image served the test alone.
+
+Not run: `personal-rent.timer` under systemd. `household.sh rent` through
+`stack_run`, with Up's feed fetched first (docs/gaps.md, item 53). A notice
+through ntfy.sh to a phone. `smoke.sh`'s check of the timer on a host.
+Quadlet's render of the stack, which wants the hosts' Podman 5.4.2.
+
+### The bills (2026-12-22)
+
+The job's `bills` command, the calendar's server, `scripts/notices.py`
+sending for both the rent and the bills, and the Pi's route to the calendar
+(docs/06-household.md, section 14), under root's Podman 4.9.3 with
+actual-server 26.12.0, on this host's Node 22.
+
+- `tools/household/test/billbook.test.mjs`, the notices, shortfalls and
+  calendar with no server: 15 of 15. `calendar.test.mjs`, the server: 6 of
+  6. `bills.test.mjs`, the job against a budget whose schedules were made
+  through Actual's API, a payment linked by the rule Actual made for its
+  schedule: 6 of 6 from source, and 6 of 6 with the job and the server in
+  the image built from the tree, each read only with no capability. The
+  whole tree passed 122 of 122 in 133 s from source.
+- Eleven faults, each planted alone in a copy, failed at least one unit
+  test: money in counted on the day it arrives, a transfer counted as a
+  bill, a late notice past 31 days, an account a credit limit covers
+  counted short, a UID without its day, a reminder a day earlier than
+  `HOUSEHOLD_BILLS_REMIND` says, the rent book's schedule told as a bill,
+  any token served, a link in the calendar's place followed, a `POST`
+  answered and no limit on the file's size.
+- `../tests/notices.sh`, the sender against a stand-in for ntfy on a
+  loopback port: 21 of 21. The amounts went to a URL under `DOMAIN` and
+  were kept from any other unless `HOUSEHOLD_BILLS_ALERT_AMOUNTS` is
+  `true`, and rent's own setting chose nothing for the bills. A URL that
+  did not answer, and a 403, failed the run with nothing recorded. A
+  `bills.json` of another day, a key the job never writes, a title no
+  header may carry, 101 notices and a link in the file's place were each
+  refused. The sender made to send the amounts to any URL failed it.
+- `validate.sh`, given planted values by `tests/validate.sh --env`, failed
+  eight, each by name: `HOUSEHOLD_BILLS=yes`, a budget of `C`, a reminder of
+  15 days, a token of three characters, the profile `bills` on with
+  `HOUSEHOLD_BILLS` false or with no token,
+  `HOUSEHOLD_BILLS_ALERT_AMOUNTS=yes` and an empty name in
+  `HOUSEHOLD_BILLS_CREDIT`. Given `--patch`, it failed six changes to the
+  stack, each by name: the calendar given `ACTUAL_PASSWORD`, its folder
+  writable, on `apps` too, running the job, on a writable root and Up's
+  fetch given `HOUSEHOLD_BILLS_REMIND`. With the bills on and the
+  household's names given, it passed.
+- The gateway's route, rendered under Traefik v3.8.3 in front of the server
+  in its image, verified against a certificate made for the test: the
+  address answered 200, the file byte for byte with the security headers,
+  and every other path on the host Traefik's 418, a mistyped address
+  among them. None was logged (the gateway's docs/records.md).
+
+Not run: `personal-bills.timer` under systemd. A phone's subscription
+through the Pi, and a notice through its ntfy (docs/gaps.md, item 54).
+`smoke.sh`'s checks of the timer and the calendar on a host. Quadlet's
+render of the service, which wants the hosts' Podman 5.4.2.
 
 ### The tests under Podman (2026-11-27)
 
@@ -914,6 +1321,37 @@ tree.
   naming docs/05-operations.md.
 
 Not run: on this VM. Against B2 (docs/gaps.md, item 11) or AWS itself.
+
+### The drill's parse and the probe with no capability (2026-12-19)
+
+Under Podman 4.9.3 with every capability dropped, as both now run:
+
+- `pg_restore` on Postgres 19.0's image read a custom-format dump on its
+  standard input, as the drill passes it, and returned 3 for one cut to
+  300 bytes.
+- The probe on Alpine 3.25.1 held no effective capability. In one
+  container, `nc` told an open port from a refused one and `wget` fetched
+  a page.
+
+Not run: as the VM's account, rootless.
+
+### The smoke test's read of Up's feeds (2026-12-19)
+
+The feed check in `smoke.sh`, before and after the change, cut out and run
+as root on a scratch tree, and then its whole block with the pass and fail
+helpers stubbed.
+
+- Before, a FIFO at a partner's `.state.json` held the check until it was
+  killed. After, a FIFO and a link there each read as no fetch, the FIFO in
+  29 ms, and a plain file last fetched 90 minutes before read as 90.
+- The block passed a plain feed, and said the feed had never fetched for a
+  FIFO and for `household/feeds` replaced with a link.
+- The same day, with the read moved to `../tools/nofollow.py`, in Debian
+  13's image: a plain file, a link at it, a link in a folder's place, a
+  FIFO, a link to `/dev/zero`, a file of 64 MiB and a byte and a missing file
+  each gave what the code before the move gave.
+
+Not run: in the personal box or on this VM.
 
 ### The smoke test's probe on Alpine 3.25.0 (2026-12-04)
 

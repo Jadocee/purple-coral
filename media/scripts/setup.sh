@@ -22,31 +22,33 @@ source "${ROOT}/../tools/progress.sh" ||
 # sso comes before plugins: the plugins step fails anything in Jellyfin's
 # plugins directory but the pins, and the sso step is what replaces the SSO
 # plugin's previous version once its pin moves.
-STEPS=(packages preflight env validate storage gpu host firewall seed stack jellyfin firstrun downloads seeding aurral sso plugins dashboard transcode schedule smoke)
+STEPS=(packages preflight env vpn validate storage gpu host firewall seed stack jellyfin firstrun downloads seeding aurral audiobooks sso plugins dashboard transcode ollama schedule)
 declare -A WHAT=(
   [packages]="Podman and Debian's other packages at their floors (root)"
   [preflight]="the tools, and that .env describes this host"
   [env]="generate every empty secret in .env, or adopt the one an app already holds, and derive each sign-in secret from SSO_SEED"
-  [validate]="scripts/validate.sh"
+  [vpn]="with Mullvad, a key registered as one of the account's devices where .env holds none, and the relays .env picks checked"
+  [validate]="scripts/validate.sh --install: .env and what it makes, printing only what fails"
   [storage]="partition a blank library disk, or take one labelled media, and mount it for DATA_ROOT and BACKUP_DEST (root)"
   [gpu]="the passed-through card's driver, NVIDIA's container toolkit or the firmware, then GPU and COMPOSE_FILE in .env (root)"
   [host]="the account, the trees, Podman's settings and socket, the networks, the secret files and the OS baseline (root)"
   [firewall]="table inet media, with a 120-second revert unless kept (root)"
   [seed]="qBittorrent's account, key and static port, Jellyfin's known proxy, and SABnzbd's port and keys (root)"
-  [stack]="pull and build the images, onboard Aurral and make autobrr's, Homarr's and qui's accounts before they serve, start everything COMPOSE_PROFILES enables, Janitorr once its keys exist, and make AUTOBRR_API_KEY (root)"
+  [stack]="pull and build the images, onboard Aurral and make Audiobookshelf's, autobrr's, Homarr's and qui's accounts before they serve, start everything COMPOSE_PROFILES enables, Janitorr once its keys exist, and make AUTOBRR_API_KEY (root)"
   [jellyfin]="Jellyfin's first run: its wizard, administrator and libraries, JELLYFIN_API_KEY, and Janitorr's account (root)"
   [firstrun]="Seerr's setup, Jellystat's and Dispatcharr's first accounts and Tdarr's libraries, the keys Seerr, Bazarr and Jellystat make, and Janitorr's start (root)"
   [downloads]="the download side's wiring from config/static/downloads/downloads.yaml: logins, categories, root folders, clients, Prowlarr's apps and indexers, SABnzbd, and slskd's state"
   [seeding]="qBittorrent's share limit from .env: by default, stop each torrent as it completes"
   [aurral]="Aurral's download sources, its security and its Lidarr plugin, with the aurral profile on (root)"
+  [audiobooks]="Audiobookshelf's sign-in through Authentik, its covers kept apart from the books and its Books library, with the audiobooks profile on (root)"
   [sso]="Jellyfin's sign-in through Authentik, once JELLYFIN_SSO_CLIENT_SECRET is in .env (root)"
   [plugins]="Jellyfin's pinned plugins: Intro Skipper, and no other in its plugins directory (root)"
   [dashboard]="Homarr's groups, permissions, boards and integrations from config/static/homarr/dashboard.yaml, with the homarr profile on (root)"
   [transcode]="prove the NVIDIA card inside Jellyfin, then set Jellyfin to transcode on it (root)"
+  [ollama]="with the ollama profile on, pull the pinned model for Inbox Zero, make inbox-zero of it and prove it answers on the card (root)"
   [schedule]="the heal, backup, drill and smoke timers, and the off-box push once configured (root)"
-  [smoke]="prove the running stack works and does not leak (root)"
 )
-RELOAD_STEPS=(packages env validate storage gpu host firewall seed stack jellyfin firstrun downloads seeding aurral sso plugins dashboard transcode schedule)
+RELOAD_STEPS=(packages env vpn validate storage gpu host firewall seed stack jellyfin firstrun downloads seeding aurral audiobooks sso plugins dashboard transcode ollama schedule)
 
 mode=all from="" only="" dry=false
 while (( $# )); do
@@ -172,6 +174,22 @@ PUT
          return 1 ;;
     esac
   }
+  # A file below CONFIG_ROOT, as root reads it. An app's account owns all
+  # below its folder, so it could put a link or a FIFO there: the file is read
+  # as ../tools/nofollow.py reads a container's.
+  held_file() {
+    as_root python3 -I -B - "${ROOT}/../tools" "${CONFIG_ROOT}" "$1" <<'HELD'
+import sys
+tools, root, rel = sys.argv[1:4]
+sys.path.insert(0, tools)
+import nofollow
+try:
+    data = nofollow.read(root, *rel.split("/"))
+except OSError as exc:
+    sys.exit("%s/%s could not be read: %s. Nothing was adopted from it." % (root, rel, exc.strerror))
+sys.stdout.buffer.write(data)
+HELD
+  }
 
   local app key file existing held
   for pair in sonarr:SONARR_API_KEY radarr:RADARR_API_KEY prowlarr:PROWLARR_API_KEY \
@@ -181,7 +199,7 @@ PUT
     file="${CONFIG_ROOT}/${app}/config.xml"
     held="$(state '[ -e "$1" ]' "${file}")" || return 1
     if [[ "${held}" == yes ]]; then
-      existing="$(as_root cat "${file}" | python3 -c 'import re,sys; m=re.search(r"<ApiKey>([0-9a-f]{32})</ApiKey>", sys.stdin.read()); print(m.group(1) if m else "")')"
+      existing="$(held_file "${app}/config.xml" | python3 -I -c 'import re,sys; m=re.search(r"<ApiKey>([0-9a-f]{32})</ApiKey>", sys.stdin.read()); print(m.group(1) if m else "")')" || return 1
       if [[ -z "${existing}" ]]; then
         echo "${file} exists and holds no API key this can adopt. Set ${key} by hand." >&2
         return 1
@@ -216,7 +234,7 @@ PUT
     if [[ "${held}" == yes ]]; then
       # Where qBittorrent reads it, as seed.sh does: [WebUI]'s APIKey, or in a
       # file 5.3.0 has not yet moved, [Preferences]' WebUI\APIKey if present.
-      existing="$(as_root cat "${file}" | python3 -c '
+      existing="$(held_file qbittorrent/qBittorrent/qBittorrent.conf | python3 -I -c '
 import re, sys
 section, keys = None, {}
 for line in sys.stdin.read().splitlines():
@@ -316,7 +334,7 @@ print(key if re.fullmatch(r"qbt_[A-Za-z0-9]{28}", key) else "")')" || return 1
     [[ -z "${!key:-}" ]] || continue
     held="$(state '[ -e "$1" ]' "${file}")" || return 1
     if [[ "${held}" == yes ]]; then
-      existing="$(as_root cat "${file}" | python3 -c '
+      existing="$(held_file sabnzbd/sabnzbd.ini | python3 -I -c '
 import re, sys
 m = re.search(r"^%s = ([0-9a-f]{32})[ \t]*$" % sys.argv[1], sys.stdin.read(), re.M)
 print(m.group(1) if m else "")' "${app}")" || return 1
@@ -346,6 +364,13 @@ print(m.group(1) if m else "")' "${app}")" || return 1
   [[ -n "${AURRAL_ADMIN_USER:-}" ]] || { put AURRAL_ADMIN_USER admin; echo "set AURRAL_ADMIN_USER to admin"; }
   [[ -n "${AURRAL_ADMIN_PASSWORD:-}" ]] || { put AURRAL_ADMIN_PASSWORD "$(gen 24)"; echo "generated AURRAL_ADMIN_PASSWORD"; }
   [[ -n "${AURRAL_SSO_CLIENT_ID:-}" ]] || { put AURRAL_SSO_CLIENT_ID aurral; echo "set AURRAL_SSO_CLIENT_ID to aurral"; }
+  # Audiobookshelf's root account, which scripts/audiobookshelf.sh makes
+  # before Audiobookshelf first serves anyone and signs in as on every run,
+  # and its client ID, the gateway's fixed audiobookshelf, for the same
+  # reason as Aurral's.
+  [[ -n "${AUDIOBOOKSHELF_ADMIN_USER:-}" ]] || { put AUDIOBOOKSHELF_ADMIN_USER admin; echo "set AUDIOBOOKSHELF_ADMIN_USER to admin"; }
+  [[ -n "${AUDIOBOOKSHELF_ADMIN_PASSWORD:-}" ]] || { put AUDIOBOOKSHELF_ADMIN_PASSWORD "$(gen 24)"; echo "generated AUDIOBOOKSHELF_ADMIN_PASSWORD"; }
+  [[ -n "${AUDIOBOOKSHELF_SSO_CLIENT_ID:-}" ]] || { put AUDIOBOOKSHELF_SSO_CLIENT_ID audiobookshelf; echo "set AUDIOBOOKSHELF_SSO_CLIENT_ID to audiobookshelf"; }
   # Soulseek makes an account at its first login, with whatever password
   # that login gives, and slskd sends it to Soulseek's server unencrypted,
   # so it is one used nowhere else. A new pair is simply a new account.
@@ -356,14 +381,16 @@ print(m.group(1) if m else "")' "${app}")" || return 1
 
   # Each sign-in secret, derived from SSO_SEED as the gateway derives its own
   # copy from MEDIA_SSO_SEED, where .env holds none (../tools/sso-secret.py).
-  # Without the seed, each stays as it is: Jellyfin, qui and Aurral keep
-  # their own logins while theirs is empty, and Homarr has none.
+  # Without the seed, each stays as it is: Jellyfin, qui, Aurral and
+  # Audiobookshelf keep their own logins while theirs is empty, and Homarr
+  # has none.
   local keys rc=0 value
   keys="$(python3 -I ../tools/sso-secret.py vm .env media)" || rc=$?
   if (( rc == 3 )) && [[ -t 0 ]]; then
-    echo "Jellyfin, Homarr, qui and Aurral sign in through Authentik by clients of the gateway's, and both sides"
-    echo "derive each secret from one seed: MEDIA_SSO_SEED in the gateway's .env. Copy it here once, or"
-    echo "press Enter to leave them on their own logins for now."
+    echo "Jellyfin, Homarr, qui, Aurral and Audiobookshelf sign in through Authentik by clients of the gateway's, and both sides"
+    echo "derive each secret from one seed: MEDIA_SSO_SEED in the gateway's .env, which its make vm-env"
+    echo "carries here through make env-import (docs/02-install.md, section 3). Or paste it now, or press"
+    echo "Enter to leave them on their own logins for now."
     while :; do
       read -r -s -p "SSO_SEED: " value || { echo; return 1; }
       echo
@@ -402,8 +429,11 @@ janitorr_waits() {
     [[ -n "${!k:-}" ]] || echo "${k}"
   done
 }
+# mullvad.sh writes .env, and the steps after read this process's
+# environment over it, as validate.sh does.
+step_vpn() { ./scripts/mullvad.sh; load_env .env; }
 # Those keys may still be empty here: the steps after this make them.
-step_validate() { FIRSTRUN_AHEAD=1 ./scripts/validate.sh; }
+step_validate() { FIRSTRUN_AHEAD=1 ./scripts/validate.sh --install; }
 step_storage() { as_root ./scripts/storage.sh; }
 step_gpu() { as_root ./scripts/gpu.sh; }
 step_host() { as_root ./scripts/host-prep.sh; }
@@ -430,13 +460,15 @@ step_stack() {
   # the icons it was built with, and a pull or a build that nothing changed
   # takes seconds.
   as_root "${ROOT}/../tools/images.sh" "${ROOT}"
-  # Homarr and Aurral offer their onboarding to whoever claims it first on a
-  # database without their account, so each is done before its unit starts
-  # it (homarr.sh, aurral.sh).
+  # Homarr and Aurral offer their onboarding, and Audiobookshelf its root
+  # account, to whoever claims it first on a database without their account,
+  # so each is done before its unit starts it (homarr.sh, aurral.sh,
+  # audiobookshelf.sh).
   as_root ./scripts/homarr.sh --bootstrap
   as_root ./scripts/qui-account.sh
   as_root ./scripts/autobrr-account.sh
   as_root ./scripts/aurral.sh --onboard
+  as_root ./scripts/audiobookshelf.sh --init
   # Dispatcharr's Postgres starts only once its directory exists, which this
   # makes, the all-in-one image's database carried into it first
   # (scripts/dispatcharr-db.sh).
@@ -473,12 +505,13 @@ step_seeding() { ./scripts/qbittorrent-seeding.sh; }
 # After downloads, which makes the category Aurral files its torrents and
 # Usenet downloads under, and firstrun, which makes Lidarr's key.
 step_aurral() { as_root ./scripts/aurral.sh; }
+step_audiobooks() { as_root ./scripts/audiobookshelf.sh; }
 step_plugins() { as_root ./scripts/jellyfin-plugins.sh; }
 step_sso() { as_root ./scripts/jellyfin-sso.sh; }
 step_dashboard() { as_root ./scripts/homarr.sh; }
 step_transcode() { as_root ./scripts/jellyfin-transcode.sh; }
+step_ollama() { as_root ./scripts/ollama.sh; }
 step_schedule() { as_root ./scripts/schedule.sh; }
-step_smoke() { as_root ./scripts/smoke.sh; }
 
 # --- run --------------------------------------------------------------------
 if [[ "${mode}" == reload ]]; then
@@ -513,3 +546,4 @@ for s in "${run[@]}"; do
   trap - EXIT
 done
 progress_end "done"
+[[ -n "${only}" ]] || ${dry} || echo "Next: sudo make smoke proves the result, and its daily timer runs it from now on."

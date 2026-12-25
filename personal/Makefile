@@ -3,16 +3,19 @@ SHELL := /bin/bash
 # estate's one tool for them, which asks for sudo itself (../tools/stack.sh).
 STACK := ../tools/stack.sh .
 
-.PHONY: help setup purge reinstall packages reload validate up down restart pull update logs ps smoke \
+.PHONY: help setup env-import purge reinstall packages reload validate up down restart pull update logs ps smoke storage \
         backup backup-push backup-verify drill restore firewall firewall-check proxmox-firewall \
-        check-tags household household-check settle mirror feeds inbox inbox-google circle \
-        nutrition
+        check-tags household household-check settle mirror feeds rent bills bills-calendar inbox \
+        inbox-google circle nutrition
 
 help:
 	@grep -E '^[a-z-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2}'
 
 setup: ## Install or resume everything (scripts/setup.sh --list for the steps)
 	@./scripts/setup.sh
+
+env-import: ## Read the Pi's make vm-env from a pipe into .env, made from .env.example where there is none
+	@python3 -I ../tools/vm-env.py import
 
 packages: ## Podman and Debian's other packages at their floors, and age built at its pin
 	@./scripts/setup.sh --only packages
@@ -50,6 +53,9 @@ ps: ## Each unit's state and its container's, health included
 
 smoke: ## Prove the running stack works and does not leak
 	@sudo ./scripts/smoke.sh
+
+storage: ## Partition a blank data disk, or take one labelled podman, and mount it for the account's images and BACKUP_DEST
+	@sudo ../tools/data-disk.sh .
 
 # backup.sh creates BACKUP_DEST root-owned at 0700, so the drill needs root to
 # read what the nightly timer writes.
@@ -106,6 +112,29 @@ mirror: ## Split what the rules left whole, then mirror each partner's shares in
 # nothing, leaving the files for the next run.
 feeds: ## Fetch each fed partner's Up transactions and import them into their budget, now
 	@sudo ./scripts/household.sh feeds $(if $(DRY_RUN),--dry-run)
+
+# The rent book now, printed whole, amounts and all: where rent stands, the
+# ways to catch up and the history. It keeps the schedule and the page in
+# Actual as the timer's run does, and sends no notice, which the timer's run
+# does (scripts/rent.sh). DRY_RUN=1 changes nothing in Actual or rent.json.
+# A run builds the job's image only when it is missing, so this builds first,
+# as household does: an image from before the rent book has no rent command,
+# and the timer's runs use the image this leaves.
+rent: ## Say where rent stands, from the last statement and the payments since, and keep its schedule and page
+	@sudo ./scripts/household.sh build
+	@sudo ./scripts/household.sh rent --show $(if $(DRY_RUN),--dry-run)
+
+# The bills now, printed with their amounts: each due within a month, each
+# past its date with no payment linked, and each account that may be short.
+# It writes bills.json and the calendar as the morning's run does, and sends
+# no notice, which personal-bills.timer does (scripts/bills.sh). DRY_RUN=1
+# writes nothing.
+bills: ## List the bills scheduled in Actual, those past their date and the accounts that may be short
+	@sudo ./scripts/household.sh build
+	@sudo ./scripts/household.sh bills --show $(if $(DRY_RUN),--dry-run)
+
+bills-calendar: ## Print the bills' calendar's address, to subscribe to on each phone
+	@sudo ./scripts/bills.sh --address
 
 # Inbox Zero is an install of its own: off, nothing of it is generated, built
 # or started. This asks on the terminal for each value .env lacks, a secret

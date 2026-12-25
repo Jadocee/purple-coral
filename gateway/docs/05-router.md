@@ -20,7 +20,7 @@ vocabulary. If a click path has drifted, the verification still holds.
 | LAN interface | `${ROUTER_IP}` on `${LAN_SUBNET}` | the Pi's `12-lan.network` sets this as its gateway |
 | DHCP pool | excluding `${PI_LAN_IP}`, `${STANDBY_LAN_IP}`, `${DNS_VIP}`, the servers' fixed addresses `${PROXMOX_HOST}`, `${VM_APPS_HOST}`, `${VM_MEDIA_HOST}` and `${VM_PERSONAL_HOST}`, **and all of `${ADMIN_SUBNET}`** | a lease on any of them breaks DNS, a VM or the admin range (below) |
 | Address reservation | reserve `${PI_LAN_IP}` to the Pi's MAC | belt and braces, and it documents the address in the router's own UI |
-| Address reservation | reserve `${PROXMOX_HOST}` to the MAC of the host's `vmbr0`, and `${VM_APPS_HOST}`, `${VM_MEDIA_HOST}` and `${VM_PERSONAL_HOST}` to their VMs' | the host is static from its installer. Every route and monitor here names these addresses, and the firewall names the VMs' (docs/08-proxmox.md §1) |
+| Address reservation | reserve `${PROXMOX_HOST}` to the MAC of the host's `vmbr0`, and `${VM_APPS_HOST}`, `${VM_MEDIA_HOST}`, `${VM_PERSONAL_HOST}` and `${VM_RENOVATE_HOST}` to their VMs'. `make proxmox-vm` prints each VM's MAC | the host is static from its installer. Every route and monitor here names these addresses, and the firewall names the VMs' (docs/08-proxmox.md §1) |
 | Address reservation | reserve `${STANDBY_LAN_IP}` to the standby's MAC: the Pi Zero 2 W's USB Ethernet adapter | the standby takes its first address from DHCP, until its `firewall-setup.sh` makes that address static. The reservation keeps an SSH session alive through the switch |
 | `${DNS_VIP}` | excluded from the pool, and **never** reserved or bound to a MAC | it has no MAC of its own, so a reservation or an IP-MAC binding names one node's and refuses the other's (below) |
 
@@ -169,6 +169,11 @@ Under the router's NAT / Virtual Server configuration, forward to
 | External | Protocol | Internal | For |
 |---|---|---|---|
 | `${WG_PORT}` | UDP | `${WG_PORT}` | WireGuard |
+
+A forward here reaches the Pi only while the router holds the WAN address
+itself. `make wan ROUTER_WAN=<the WAN address on the router's status page>`
+on the Pi says whether it does, and what to ask of the ISP or its modem when
+it does not (docs/02-networking.md, The endpoint from away).
 
 Nothing else, ever. Nothing on the gateway is published to the internet: every
 service answers the LAN and WireGuard peers only (docs/decisions.md, Nothing is
@@ -400,9 +405,8 @@ DMZ. Keep that network off the gateway where the controller allows it. Where
 it does not, connect nothing to the router's LAN ports but the switch's
 uplink, so the VLAN it floods there reaches nothing.
 
-**6. Proxmox.** On the node, **System > Network**, edit `vmbr0`, tick **VLAN
-aware**, then *Apply Configuration*. `/etc/network/interfaces` gains
-`bridge-vlan-aware yes` and `bridge-vids 2-4094`. On each DMZ guest,
+**6. Proxmox.** `make proxmox-host` makes `vmbr0` VLAN-aware, as the node's
+**VLAN aware** tick does (docs/08-proxmox.md §5). On each DMZ guest,
 **Hardware > Network Device** (a container's **Network**): bridge `vmbr0`,
 VLAN Tag `${DMZ_VLAN_ID}`. Inside the guest, static addressing, since nothing
 serves DHCP on the DMZ:
@@ -646,6 +650,7 @@ and stops enforcing.
 | The web UI and SSH answer `${ADMIN_SUBNET}` alone. Telnet, SNMP, remote and cloud management off | System Tools > Admin Setup, §11 | a firmware update or an Omada adoption: `make smoke` notices what the Pi can see |
 | Block Ping from WAN on, and every unused ALG off | Attack Defense, ALG, §11 | a firmware update |
 | Firmware current for the hardware version | System Tools | each TP-Link advisory for the ER7206 |
+| Its reboot schedule, Sunday at 04:00 here, as `ROUTER_REBOOT` in `.env` gives it. The Pi's own reboot follows it by 45 minutes (docs/decisions.md, The Pi reboots once a week, after the router) | its reboot schedule | a firmware update, or any change to it: set `ROUTER_REBOOT` to match, and `make validate` keeps the Pi's clear of it |
 
 **Only what you export is backed up.** `backup.sh` archives Podman volumes, the
 Authentik dump and `.env`. Of the router, it archives only the newest export you

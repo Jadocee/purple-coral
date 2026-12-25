@@ -20,7 +20,12 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "${ROOT}" || exit 1
 fail=0
 
-pass() { printf 'OK    %s\n' "$1"; }
+# make setup and make reload pass --install, and a check that passes is
+# then not printed.
+INSTALL=0
+[[ "${1:-}" == --install ]] && INSTALL=1
+
+pass() { ((INSTALL)) || printf 'OK    %s\n' "$1"; }
 bad()  { printf 'FAIL  %s\n' "$1"; fail=1; }
 note() { printf 'note  %s\n' "$1"; }
 
@@ -144,7 +149,7 @@ for k, v in env.items():
 
 # Wikimedia's policy asks every client for a way to reach its operator, and
 # SearXNG loads its Wikipedia engine only with one (setup() in
-# searx/engines/wikipedia.py at 2026.12.6-8db8dcca1), which the smoke test
+# searx/engines/wikipedia.py at 2026.12.23-bb5d8579f), which the smoke test
 # searches through. It strips a mailto: before sending it.
 contact = env.get("SEARXNG_CONTACT_URL", "")
 if not contact:
@@ -283,8 +288,8 @@ if remote:
     elif recipient and os.environ["HAVE_RCLONE"] != "yes":
         note("BACKUP_OFFBOX_REMOTE is set, and rclone is not installed here: backup-push.sh cannot push: sudo apt install rclone")
 else:
-    note("BACKUP_OFFBOX_REMOTE is empty: every archive is on the VM's one disk, where it undoes a mistake made in an"
-         " app and not the loss of that disk (docs/01-proxmox.md, section 4)")
+    note("BACKUP_OFFBOX_REMOTE is empty: every archive stays on this host, where it undoes a mistake made in an"
+         " app and not the loss of the host (docs/01-proxmox.md, section 4)")
 
 # alert.sh hands it to curl inside a double-quoted line of curl's own
 # configuration, where a quote or a backslash would end or escape it. Never
@@ -510,7 +515,7 @@ if readable(SETTINGS, "SearXNG reads it as 977, and stops at start"):
                 fail(f"{SETTINGS} sets {path}: a secret in git. SEARXNG_SECRET in .env is SearXNG's, and wins over"
                      " the file")
         # A space, which searxng_useragent takes before general.contact_url and
-        # then strips (searx/utils.py at 2026.12.6-8db8dcca1). Empty, the
+        # then strips (searx/utils.py at 2026.12.23-bb5d8579f). Empty, the
         # User-Agent of every engine that names itself carries
         # SEARXNG_CONTACT_URL. Any other value names this instance to them all.
         outgoing = settings.get("outgoing") if isinstance(settings.get("outgoing"), dict) else {}
@@ -1325,9 +1330,11 @@ PINS = {
                                 " one switch in its settings from open")},
     "convertx": {
         "ACCOUNT_REGISTRATION": ("false", "anyone who reaches it could make an account, after the first"),
-        "ALLOW_UNAUTHENTICATED": ("false", "it would convert for anyone with no account at all"),
-        "UNAUTHENTICATED_USER_SHARING": ("false", "visitors with no account would see each other's files"),
-        "HTTP_ALLOWED": ("false", "its sign-in cookie would lose the Secure flag")},
+        "ALLOW_UNAUTHENTICATED": ("true", "each member would sign in again after the gateway's sign-in, to the one"
+                                          " account, and see every other member's files"),
+        "UNAUTHENTICATED_USER_SHARING": ("false", "every browser would be given the one identity, and reach every"
+                                                  " other's files"),
+        "HTTP_ALLOWED": ("false", "each browser's cookie would lose the Secure flag")},
 }
 ABSENT = {"convertx": {"PUID": "its entrypoint would renumber its account in /etc/passwd and chown its trees,"
                                " which the read-only root and the missing capabilities refuse, and stop",
@@ -1693,4 +1700,9 @@ else
   done
 fi
 
+if [[ ${fail} -eq 0 ]]; then
+  echo "All checks passed."
+else
+  echo "Validation failed."
+fi
 exit "${fail}"

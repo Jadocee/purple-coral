@@ -4,9 +4,10 @@
 #   ./scripts/backup-push.sh            push every archive since the last pushed
 #   ./scripts/backup-push.sh --force    push the newest again even if it went
 #
-# Ported from the gateway's scripts/backup-push.sh. This VM has one disk, and
-# BACKUP_DEST is on it (docs/01-proxmox.md, section 4): the nightly archives
-# undo a mistake made in an app, and this copy is what outlives the disk.
+# Ported from the gateway's scripts/backup-push.sh. BACKUP_DEST is on this
+# host, on the data disk from its HDD where the VM has one (docs/01-proxmox.md,
+# section 4): the nightly archives undo a mistake made in an app, and this
+# copy is what outlives the host.
 #
 # It is deliberately its own script and its own systemd unit rather than a
 # step at the end of backup.sh, for three reasons that all bite:

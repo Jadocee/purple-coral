@@ -64,18 +64,31 @@ services:
     <<: *hardening
     image: ghcr.io/qdm12/gluetun:v3.41.3@sha256:fa19cc76b2af13d57a8d3dc3066f2ada061b1c761b8aecf989b3877c0486e027
     container_name: media-gluetun
-    # The image's own check, its config's at v3.41.3, written out so that
+    # The image's own check, its command at v3.41.3, written out so that
     # the members' units wait for the tunnel as Compose waited for it.
     healthcheck:
       test: ["CMD-SHELL", "/gluetun-entrypoint healthcheck"]
-      interval: 5s
+      interval: 120s
+      start_interval: 5s
       timeout: 5s
       start_period: 10s
       retries: 3
+    # NET_ADMIN for its firewall, routes and tunnel, NET_BIND_SERVICE for its
+    # DNS on 53, and nothing more (docs/records.md, under capabilities). Root
+    # with no DAC capability keeps to its files' modes, which takes three
+    # things here: a server list in a directory root owns, PUID and PGID of
+    # root's, since gluetun gives what it writes under /tmp/gluetun to them,
+    # and that folder made in advance, since gluetun makes it at mode 644,
+    # which root without one cannot enter.
+    cap_drop:
+      - ALL
     cap_add:
       - NET_ADMIN
+      - NET_BIND_SERVICE
     devices:
       - /dev/net/tun:/dev/net/tun
+    tmpfs:
+      - /tmp/gluetun:size=1m,mode=0700,noexec,nosuid,nodev
     environment:
       TZ: ${TZ:?TZ must be set in .env}
       VPN_SERVICE_PROVIDER: ${VPN_SERVICE_PROVIDER:?VPN_SERVICE_PROVIDER must be set in .env}
@@ -98,6 +111,7 @@ services:
       WIREGUARD_MTU: ${WIREGUARD_MTU:-}
       SERVER_COUNTRIES: ${SERVER_COUNTRIES:-}
       SERVER_CITIES: ${SERVER_CITIES:-}
+      OWNED_ONLY: ${OWNED_ONLY:-off}
       # Spelled out, not left to defaults: DOT is only a retro alias for
       # DNS_SERVER at v3.41, and the upstream type is its own switch.
       DNS_SERVER: "on"
@@ -114,8 +128,19 @@ services:
       HTTP_CONTROL_SERVER_ADDRESS: 127.0.0.1:8000
       HTTP_CONTROL_SERVER_AUTH_CONFIG_FILEPATH: /gluetun-auth/config.toml
       UPDATER_PERIOD: 24h
+      PUID: "0"
+      PGID: "0"
     volumes:
-      - ${CONFIG_ROOT:?CONFIG_ROOT must be set in .env}/gluetun:/gluetun
+      # The provider's servers and their WireGuard keys, which choose where
+      # the tunnel goes, in a folder root owns at 0700 that host-prep.sh
+      # makes, outside CONFIG_ROOT, whose folders the stack's account owns.
+      # gluetun rebuilds the list from its image and its updater, so no
+      # backup carries it.
+      - type: bind
+        source: /var/lib/selfhost-media/gluetun
+        target: /gluetun
+        bind:
+          create_host_path: false
       - ../config/static/gluetun/auth.toml:/gluetun-auth/config.toml:ro
       - ../config/static/gluetun/qbittorrent-port.sh:/gluetun-hooks/qbittorrent-port.sh:ro
       - ../config/static/gluetun/post-rules.txt:/iptables/post-rules.txt:ro
@@ -188,26 +213,27 @@ services:
 
   qbittorrent:
     <<: [*hardening, *lsio-caps, *namespace]
-    image: ghcr.io/linuxserver/qbittorrent:5.3.1@sha256:d8a89f6696f87d5c8490cdea6c18ce997841dd86444920c17989eb4faddd345a
+    image: ghcr.io/linuxserver/qbittorrent:5.3.1@sha256:af8cc154ff9011302b023e3e9b62366e6c5abaadacb9cbb18b8c346a2802835e
     container_name: media-qbittorrent
     environment:
       <<: *lsio-env
       WEBUI_PORT: "8080"
     volumes:
-      - ${CONFIG_ROOT}/qbittorrent:/config
+      - ${CONFIG_ROOT:?CONFIG_ROOT must be set in .env}/qbittorrent:/config
       # The download client sees downloads and nothing else: it can neither
       # read nor damage the library.
       - ${DATA_ROOT:?DATA_ROOT must be set in .env}/torrents:/data/torrents
     healthcheck:
       test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost:8080/"]
-      interval: 30s
+      interval: 120s
+      start_interval: 5s
       timeout: 10s
       retries: 3
       start_period: 60s
 
   sabnzbd:
     <<: [*hardening, *lsio-caps, *namespace]
-    image: ghcr.io/linuxserver/sabnzbd:5.1.3@sha256:b41d0e9402e150fe9f913cb5a69888655df6722444a4dd9fbfe44f60c24db077
+    image: ghcr.io/linuxserver/sabnzbd:5.2.0@sha256:361b58afad0cd626c467b70ee96380e8d06b7770146d5013271245fa3cc9590a
     container_name: media-sabnzbd
     profiles: [usenet]
     # The image gives SABnzbd a host and no port, so it listens where
@@ -221,10 +247,11 @@ services:
       # Usenet's downloads alone, at the path every *arr sees them by, so an
       # import is a move within one filesystem. The library stays out of reach.
       - ${DATA_ROOT}/usenet:/data/usenet
-    # The version needs no key (sabnzbd/interface.py, check_apikey, at 5.1.3).
+    # The version needs no key (sabnzbd/interface.py, check_apikey, at 5.2.0).
     healthcheck:
       test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost:8085/api?mode=version"]
-      interval: 30s
+      interval: 120s
+      start_interval: 5s
       timeout: 10s
       retries: 3
       start_period: 60s
@@ -267,14 +294,15 @@ services:
     # The image's own check, on the port the template gives the web server.
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:5030/health"]
-      interval: 30s
+      interval: 120s
+      start_interval: 5s
       timeout: 10s
       retries: 3
       start_period: 60s
 
   prowlarr:
     <<: [*hardening, *lsio-caps, *namespace]
-    image: ghcr.io/linuxserver/prowlarr:3.1.0@sha256:425932f2e287921add8ce5378730de5120e4375f697006d948f1cd6abc209f67
+    image: ghcr.io/linuxserver/prowlarr:3.2.1@sha256:e89b1e7cabe90c1764742170febaaf01bb8feb2e59c1bbcdb76a3db20fd33c3f
     container_name: media-prowlarr
     environment:
       <<: *lsio-env
@@ -292,7 +320,8 @@ services:
       - ../config/static/prowlarr:/config/Definitions/Custom:ro
     healthcheck:
       test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost:9696/ping"]
-      interval: 30s
+      interval: 120s
+      start_interval: 5s
       timeout: 10s
       retries: 3
       start_period: 60s
@@ -318,14 +347,15 @@ services:
       LOG_LEVEL: info
     healthcheck:
       test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost:8191/health"]
-      interval: 60s
+      interval: 120s
+      start_interval: 5s
       timeout: 10s
       retries: 3
       start_period: 60s
 
   sonarr:
     <<: [*hardening, *lsio-caps, *namespace]
-    image: ghcr.io/linuxserver/sonarr:4.0.20@sha256:8f4571cb63ab8f187723a0aa23c9346f5d12b85352e864267e1885ccbafca535
+    image: ghcr.io/linuxserver/sonarr:4.0.20@sha256:cc6192b35a9e29b784f7ea5f5d0aed048efbecc31289283c502814c51cb56ec7
     container_name: media-sonarr
     environment:
       <<: *lsio-env
@@ -337,16 +367,21 @@ services:
       # The whole tree in one mount, so an import is a hardlink or an atomic
       # move. Two mounts of the same filesystem are two devices to link().
       - ${DATA_ROOT}:/data
+      # Tdarr's cache, hidden. Tdarr's start owns what is in it by path, as
+      # root, so an entry swapped for a link there as it starts hands PUID
+      # whatever Tdarr mounts (docs/decisions.md, on DATA_ROOT's owners).
+      - ${CONFIG_ROOT}/.empty:/data/transcode:ro
     healthcheck:
       test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost:8989/ping"]
-      interval: 30s
+      interval: 120s
+      start_interval: 5s
       timeout: 10s
       retries: 3
       start_period: 60s
 
   radarr:
     <<: [*hardening, *lsio-caps, *namespace]
-    image: ghcr.io/linuxserver/radarr:7.0.3@sha256:aadd795db4c32fd8a94afce373491d37e8030a1c876b845b5eb37f18e79b9bda
+    image: ghcr.io/linuxserver/radarr:7.1.2@sha256:70ac2568d013c5dbdd19c4d44096aa21bf6bd4f72df1c0acbb5a032074b3ca3d
     container_name: media-radarr
     environment:
       <<: *lsio-env
@@ -356,16 +391,19 @@ services:
     volumes:
       - ${CONFIG_ROOT}/radarr:/config
       - ${DATA_ROOT}:/data
+      # Tdarr's cache, hidden here as in Sonarr.
+      - ${CONFIG_ROOT}/.empty:/data/transcode:ro
     healthcheck:
       test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost:7878/ping"]
-      interval: 30s
+      interval: 120s
+      start_interval: 5s
       timeout: 10s
       retries: 3
       start_period: 60s
 
   lidarr:
     <<: [*hardening, *lsio-caps, *namespace]
-    image: ghcr.io/linuxserver/lidarr:3.1.6@sha256:d5d36bde027db0f0a220998405133b91f2e0bb72126a581677457c05a251d6e4
+    image: ghcr.io/linuxserver/lidarr:3.1.6@sha256:a41dc107e2ef71a8f6dd4dffb0e3d996dbdf1861203198f59b8a522953d1e77d
     container_name: media-lidarr
     profiles: [music]
     environment:
@@ -376,6 +414,8 @@ services:
     volumes:
       - ${CONFIG_ROOT}/lidarr:/config
       - ${DATA_ROOT}:/data
+      # Tdarr's cache, hidden here as in Sonarr.
+      - ${CONFIG_ROOT}/.empty:/data/transcode:ro
       # From 3.1.6 Lidarr loads any plugin under /config/plugins at every
       # start, code run as Lidarr with the whole of /data, and installs one
       # from any GitHub repository for whoever holds its key: Homarr,
@@ -387,7 +427,8 @@ services:
       - ${CONFIG_ROOT}/.empty:/config/plugins:ro
     healthcheck:
       test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost:8686/ping"]
-      interval: 30s
+      interval: 120s
+      start_interval: 5s
       timeout: 10s
       retries: 3
       start_period: 60s
@@ -407,9 +448,12 @@ services:
     volumes:
       - ${CONFIG_ROOT}/bookshelf:/config
       - ${DATA_ROOT}:/data
+      # Tdarr's cache, hidden here as in Sonarr.
+      - ${CONFIG_ROOT}/.empty:/data/transcode:ro
     healthcheck:
       test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost:8787/ping"]
-      interval: 30s
+      interval: 120s
+      start_interval: 5s
       timeout: 10s
       retries: 3
       start_period: 60s
@@ -421,7 +465,7 @@ services:
     # from: move the two together. Nothing pulls it by this name: make
     # build and setup's stack step take it from the estate's registry where CI
     # built it from these files, or build it (../tools/images.sh).
-    image: media-bazarr:1.6.2
+    image: media-bazarr:1.6.3
     build:
       context: ../images/bazarr
     pull_policy: never
@@ -433,17 +477,18 @@ services:
       - ${CONFIG_ROOT}/bazarr:/config
       - ${DATA_ROOT}/media:/data/media
     # Under Basic authentication, which make smoke accepts, Bazarr answers /
-    # with 401. Under Form or none, with 200 (bazarr/app/ui.py at v1.6.2).
+    # with 401. Under Form or none, with 200 (bazarr/app/ui.py at v1.6.3).
     healthcheck:
       test: ["CMD-SHELL", "curl -sS -o /dev/null -w '%{http_code}' http://localhost:6767/ | grep -qxE '200|401'"]
-      interval: 30s
+      interval: 120s
+      start_interval: 5s
       timeout: 10s
       retries: 3
       start_period: 60s
 
   autobrr:
     <<: [*hardening, *namespace]
-    image: ghcr.io/autobrr/autobrr:v1.92.0@sha256:31e3bddf14c9e9ade98610b3f105626dbc67e99b9574e03f3c3866dac01f5fb4
+    image: ghcr.io/autobrr/autobrr:v1.94.0@sha256:f2349a4f6065a77123495195e1b6f4055817488f846b0515a749c5d2d5ead0a4
     container_name: media-autobrr
     profiles: [autobrr]
     user: ${PUID}:${PGID}
@@ -459,7 +504,8 @@ services:
       - ${CONFIG_ROOT}/autobrr:/config
     healthcheck:
       test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost:7474/api/healthz/liveness"]
-      interval: 30s
+      interval: 120s
+      start_interval: 5s
       timeout: 10s
       retries: 3
       start_period: 30s
@@ -472,7 +518,7 @@ services:
   # the websocket server off every interface but loopback.
   dispatcharr:
     <<: *hardening
-    image: ghcr.io/dispatcharr/dispatcharr:0.34.1@sha256:3716ebb0aba133fe8b3d311505dc49966b7fddff742d9ab710ccd19d04658195
+    image: ghcr.io/dispatcharr/dispatcharr:0.35.1@sha256:0885574e929b77e7b7d2f5ab9715b0b731dc84757411a9543aeb6acef35673f5
     container_name: media-dispatcharr
     profiles: [iptv]
     network_mode: service:gluetun
@@ -484,12 +530,19 @@ services:
         condition: service_healthy
       dispatcharr-cache:
         condition: service_healthy
-    # Its init, which makes PUID's account (docker/init/01-user-setup.sh at
-    # v0.34.1), keeps Podman's other default capabilities. Those leave out
-    # NET_RAW, which would let it craft packets in the namespace, and the drop
-    # keeps it out should they change.
+    # Its init makes PUID's account (docker/init/01-user-setup.sh at
+    # v0.35.1), writes its key into /data, which PUID owns, starts nginx
+    # and uWSGI as that account and, at a stop, signals them, which is
+    # KILL's: without it a stop took 10 seconds rather than 3. FOWNER it
+    # never needed (docs/records.md, under capabilities).
     cap_drop:
-      - NET_RAW
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - KILL
+      - SETGID
+      - SETUID
     environment:
       <<: *dispatcharr-env
       PUID: ${PUID}
@@ -499,7 +552,7 @@ services:
     volumes:
       - ${CONFIG_ROOT}/dispatcharr:/data
       # Its DVR writes to /data/recordings, fixed (apps/channels/tasks.py at
-      # v0.34.1), which its init makes and owns like its other data
+      # v0.35.1), which its init makes and owns like its other data
       # directories, a mount of their own included
       # (docker/init/03-init-dispatcharr.sh). So recordings fill the HDD, not
       # the 64 GiB OS disk, and nothing else of DATA_ROOT is mounted here.
@@ -508,11 +561,11 @@ services:
   # Celery's workers and its scheduler, which fetch the M3U and guide sources
   # and record, so in the tunnel like the web container. As the stack's
   # account: upstream's start script for it makes no account and needs none
-  # (docker/entrypoint.celery.sh at v0.34.1). It waits for the web
+  # (docker/entrypoint.celery.sh at v0.35.1). It waits for the web
   # container's secret key in /data/jwt and for its migrations.
   dispatcharr-celery:
     <<: *hardening
-    image: ghcr.io/dispatcharr/dispatcharr:0.34.1@sha256:3716ebb0aba133fe8b3d311505dc49966b7fddff742d9ab710ccd19d04658195
+    image: ghcr.io/dispatcharr/dispatcharr:0.35.1@sha256:0885574e929b77e7b7d2f5ab9715b0b731dc84757411a9543aeb6acef35673f5
     container_name: media-dispatcharr-celery
     profiles: [iptv]
     network_mode: service:gluetun
@@ -544,7 +597,7 @@ services:
 
   dispatcharr-db:
     <<: *hardening
-    image: docker.io/library/postgres:19.0-alpine@sha256:5ff02674c0b20dbb699e58729e56619dec69c9f3f691f303b629c0326f552c89
+    image: docker.io/library/postgres:19.0-alpine@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8
     container_name: media-dispatcharr-db
     profiles: [iptv]
     network_mode: service:gluetun
@@ -584,18 +637,19 @@ services:
     # listens on, so only the real server passes.
     healthcheck:
       test: ["CMD", "pg_isready", "-q", "-h", "127.0.0.1", "-U", "dispatch", "-d", "dispatcharr"]
-      interval: 30s
+      interval: 120s
+      start_interval: 5s
       timeout: 10s
       retries: 5
       start_period: 30s
 
   # Dispatcharr's cache, Celery's broker and its channel layer, nothing
   # durable: Dispatcharr empties what it keeps here at every start
-  # (scripts/wait_for_redis.py at v0.34.1). It reaches the server through the
+  # (scripts/wait_for_redis.py at v0.35.1). It reaches the server through the
   # shell, so the password is on no command line a unit writes.
   dispatcharr-cache:
     <<: *hardening
-    image: docker.io/valkey/valkey:9.2.2-alpine@sha256:ae04a5023e8dcdcf6aee74542ca38e1e55769bad888e7b2fb99c232b6a63b21a
+    image: docker.io/valkey/valkey:9.2.2-alpine@sha256:63acba13b60aa26caba528dd1db935fc635607daf043cd49f76162187059784c
     container_name: media-dispatcharr-cache
     profiles: [iptv]
     network_mode: service:gluetun
@@ -619,7 +673,8 @@ services:
       REDISCLI_AUTH: ${DISPATCHARR_REDIS_PASSWORD}
     healthcheck:
       test: ["CMD-SHELL", "valkey-cli ping | grep -qx PONG"]
-      interval: 30s
+      interval: 120s
+      start_interval: 5s
       timeout: 10s
       retries: 3
       start_period: 10s

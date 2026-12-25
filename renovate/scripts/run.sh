@@ -34,6 +34,7 @@ if [[ -z "${RENOVATE_REPOSITORY:-}" ]]; then
   echo "RENOVATE_REPOSITORY is empty: name the repository as owner/name." >&2
   exit 1
 fi
+follow_rename https://api.github.com
 export RENOVATE_TOKEN RENOVATE_REPOSITORY
 # In the workflow, the runner's own Podman, as the user the job runs as. On
 # the VM, the account renovate's (../tools/podman.sh).

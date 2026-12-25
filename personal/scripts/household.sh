@@ -6,7 +6,9 @@
 # account reads:
 #
 #   ./scripts/household.sh build               build personal-household:26.12.0
-#                                              from tools/household's lock file
+#                                              from tools/household's lock file,
+#                                              and up-fetch's image from
+#                                              tools/up-fetch's
 #   ./scripts/household.sh identity            the job's own account in Actual,
 #                                              actual-bot, its session in .env
 #                                              as HOUSEHOLD_TOKEN, and its access
@@ -26,12 +28,30 @@
 #                                              transactions and import them,
 #                                              and nothing else
 #   ./scripts/household.sh balance             say who owes whom
+#   ./scripts/household.sh rent [--show] [--dry-run]
+#                                              where rent stands, kept in
+#                                              rent.json for scripts/rent.sh
+#                                              and in Actual as a schedule
+#                                              and a dashboard page.
+#                                              --show prints the book. While
+#                                              HOUSEHOLD_UP is true, fetch
+#                                              and import Up's feed first
+#   ./scripts/household.sh bills [--show] [--dry-run]
+#                                              every bill scheduled in Actual,
+#                                              kept in bills.json for
+#                                              scripts/bills.sh and in the
+#                                              calendar the bills service
+#                                              serves. --show prints the bills.
+#                                              While HOUSEHOLD_UP is true,
+#                                              fetch and import Up's feed first
 #
-# make household, make household-check, make mirror, make feeds and make
-# settle run these. personal-household.timer runs mirror every 15 minutes
-# while HOUSEHOLD_MIRROR is true (scripts/schedule.sh), and a failure, the two
-# IOU accounts disagreeing included, reaches ALERT_URL through
-# personal-alert@.service.
+# make household, make household-check, make mirror, make feeds, make settle,
+# make rent and make bills run these. personal-household.timer runs mirror
+# every 15 minutes while HOUSEHOLD_MIRROR is true, personal-rent.timer runs
+# scripts/rent.sh each morning while HOUSEHOLD_RENT is true, and
+# personal-bills.timer runs scripts/bills.sh while HOUSEHOLD_BILLS is true
+# (scripts/schedule.sh). A failure, the two IOU accounts disagreeing
+# included, reaches ALERT_URL through personal-alert@.service.
 #
 # Up's feed is two containers, by what each holds (docs/06-household.md,
 # section 11): up-fetch, on personal_direct with the Up tokens and no Actual
@@ -48,8 +68,9 @@
 # first. The job's own
 # exit status is this script's: 0, 1 for any failure or difference, 2 for a
 # configuration that cannot work, 75 when another run held its lock
-# throughout. Nothing it prints carries an amount or a payee but balance's own
-# answer, as the timer's journal keeps every line.
+# throughout. Nothing it prints carries an amount or a payee but balance's
+# answer and what rent --show and bills --show print, as the timer's journal
+# keeps every line.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -58,7 +79,7 @@ cd "${ROOT}"
 source "${ROOT}/scripts/lib.sh"
 
 usage() {
-  echo "usage: $0 build | identity | converge | check | mirror [--dry-run] | feeds [--dry-run] | balance" >&2
+  echo "usage: $0 build | identity | converge | check | mirror [--dry-run] | feeds [--dry-run] | balance | rent [--show] [--dry-run] | bills [--show] [--dry-run]" >&2
   exit 2
 }
 command="${1:-}"
@@ -66,6 +87,12 @@ command="${1:-}"
 case "${command}" in
   build|identity|converge|check|balance) (( $# == 0 )) || usage ;;
   mirror|feeds) [[ $# -eq 0 || ( $# -eq 1 && "$1" == --dry-run ) ]] || usage ;;
+  rent|bills)
+    (( $# <= 2 )) || usage
+    for flag in "$@"; do
+      [[ "${flag}" == --show || "${flag}" == --dry-run ]] || usage
+    done
+    [[ $# -lt 2 || "$1" != "$2" ]] || usage ;;
   *) usage ;;
 esac
 require_root
@@ -73,14 +100,15 @@ load_env "${ROOT}/.env"
 
 say() { printf '%-5s %s\n' "$1" "$2"; }
 
-# The job's image, from the estate's registry where CI published it for
-# exactly these files, else built here, in the account's own images
-# (../tools/images.sh). The build pulls its base image itself. npm ci, a step
-# of it, fetches the lock file's packages from npm's registry,
-# better-sqlite3's prebuilt binary inside its own, as the account's own
-# connections, which table inet personal holds to the resolvers and the
-# internet, no other host at home, and Proxmox's firewall grants the
-# internet like any egress.
+# The job's image and up-fetch's, from the estate's registry where CI
+# published them for exactly these files, else built here, in the account's
+# own images (../tools/images.sh). Each build pulls its base image itself.
+# The job's npm ci fetches the lock file's packages from npm's registry,
+# better-sqlite3's prebuilt binary inside its own, and up-fetch's cargo
+# fetches its crates from crates.io and Up's client from GitHub, as the
+# account's own connections, which table inet personal holds to the
+# resolvers and the internet, no other host at home, and Proxmox's firewall
+# grants the internet like any egress.
 build() { COMPOSE_PROFILES="jobs" "${ROOT}/../tools/images.sh" "${ROOT}"; }
 if [[ "${command}" == build ]]; then
   build
@@ -276,25 +304,31 @@ fi
 # budgets by name with the bot's token, which converge makes first when .env
 # has none. Converge builds the rules, which name the accounts, the split and
 # the settlement text. The mirror starts at the cut-over date, and first
-# splits what the rules left whole on those accounts by that split. The job
-# then checks each value's shape.
+# splits what the rules left whole on those accounts by that split. The rent
+# book starts from the last statement and the reference on each payment. The
+# bills need nothing more: the budgets they are read from default to the
+# joint one, or A's. The job then checks each value's shape.
 need=(HOUSEHOLD_A_NAME HOUSEHOLD_A_BUDGET HOUSEHOLD_B_NAME HOUSEHOLD_B_BUDGET)
 [[ "${command}" == converge ]] || need+=(HOUSEHOLD_TOKEN)
 case "${command}" in
   converge|check)
     need+=(HOUSEHOLD_SPLIT HOUSEHOLD_A_ACCOUNTS HOUSEHOLD_A_SETTLE_MATCH HOUSEHOLD_B_ACCOUNTS HOUSEHOLD_B_SETTLE_MATCH) ;;
   mirror) need+=(HOUSEHOLD_SINCE HOUSEHOLD_SPLIT HOUSEHOLD_A_ACCOUNTS HOUSEHOLD_B_ACCOUNTS) ;;
+  rent) need+=(HOUSEHOLD_RENT_REFERENCE HOUSEHOLD_RENT_STATEMENT HOUSEHOLD_RENT_OWING HOUSEHOLD_RENT_WEEKLY) ;;
 esac
 missing=()
 for var in "${need[@]}"; do
   [[ -n "${!var:-}" ]] || missing+=("${var}")
 done
 if (( ${#missing[@]} )); then
-  say FAIL "${command} needs ${missing[*]} in .env: docs/06-household.md, section 3, says where each comes from" >&2
+  section=3
+  [[ "${command}" == rent ]] && section=13
+  [[ "${command}" == bills ]] && section=14
+  say FAIL "${command} needs ${missing[*]} in .env: docs/06-household.md, section ${section}, says where each comes from" >&2
   exit 2
 fi
 fetch=false
-if [[ "${command}" == feeds || ( "${command}" == mirror && "${HOUSEHOLD_UP:-false}" == true ) ]]; then
+if [[ "${command}" == feeds || ( "${command}" =~ ^(mirror|rent|bills)$ && "${HOUSEHOLD_UP:-false}" == true ) ]]; then
   fetch=true
   if [[ -z "${HOUSEHOLD_A_UP_TOKEN:-}${HOUSEHOLD_B_UP_TOKEN:-}" ]]; then
     say FAIL "Up's feed needs HOUSEHOLD_A_UP_TOKEN or HOUSEHOLD_B_UP_TOKEN in .env: docs/06-household.md, section 11, says where each comes from" >&2
@@ -315,11 +349,13 @@ if [[ "${command}" == converge || "${command}" == check ]]; then
   identity "${command}" || exit 1
 fi
 
-# The job's image, up-fetch's too, built first if it is missing, as Compose
-# built it.
-image="$(COMPOSE_PROFILES="jobs" python3 -I "${STACK_TOOLS}/quadlet.py" config "${ROOT}" --format json |
-  python3 -I -c 'import json, sys; print(json.load(sys.stdin)["services"]["household"]["image"])')"
-pm image exists "localhost/${image}" || build >&2
+# The job's image and up-fetch's, built first if either is missing, as
+# Compose built them.
+images="$(COMPOSE_PROFILES="jobs" python3 -I "${STACK_TOOLS}/quadlet.py" config "${ROOT}" --format json |
+  python3 -I -c 'import json, sys; s = json.load(sys.stdin)["services"]; print(s["household"]["image"], s["up-fetch"]["image"])')"
+for image in ${images}; do
+  pm image exists "localhost/${image}" || { build >&2; break; }
+done
 
 fetched=0
 if [[ "${fetch}" == true ]]; then
@@ -327,9 +363,15 @@ if [[ "${fetch}" == true ]]; then
   # before the feed, as the stack's account, which up-fetch writes as.
   feeds="${CONFIG_ROOT}/household/feeds"
   [[ -d "${feeds}" ]] || install -d -o "${PUID}" -g "${PGID}" -m 0750 "${feeds}"
-  # up-fetch is never pulled: it is the job's own image, which make household
-  # builds.
+  # up-fetch is never pulled: its image is built here, by make household.
   stack_run up-fetch || fetched=$?
+fi
+# The calendar's folder, which the bills service serves read only, made as
+# the stack's account for an install from before it, as host-prep.sh makes
+# it for one after.
+if [[ "${command}" == bills ]]; then
+  calendar="${CONFIG_ROOT}/household/calendar"
+  [[ -d "${calendar}" ]] || install -d -o "${PUID}" -g "${PGID}" -m 0750 "${calendar}"
 fi
 
 args=("${command}" "$@")

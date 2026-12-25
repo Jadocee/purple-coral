@@ -38,6 +38,9 @@ systemd-analyze calendar "daily ${TZ:?TZ must be set in .env}" >/dev/null 2>&1 |
 # redirection, it would take the caller's umask, or keep an earlier file's mode.
 units=/etc/systemd/system
 tools="$(cd "${ROOT}/.." && pwd)/tools"
+# The sandbox of each unit here that runs no container
+# (../tools/unit-sandbox.conf), its directives alone.
+SANDBOX="$(sed '/^#/d;/^$/d' "${tools}/unit-sandbox.conf")"
 on_failure=""
 if [[ -n "${ALERT_URL:-}" ]]; then
   on_failure="OnFailure=apps-alert@%n.service"
@@ -49,6 +52,7 @@ Description=Report the failure of %i
 Type=oneshot
 TimeoutStartSec=2min
 ExecStart=${ROOT}/scripts/alert.sh %i
+${SANDBOX}
 UNIT
 else
   rm -f "${units}/apps-alert@.service"
@@ -150,7 +154,10 @@ fi
 # each catch-up draws its own delay and the push may run first, which is why
 # backup-push.sh sends every archive since the last it pushed, not the newest
 # alone. Bounded by a home upstream rather than anything on this VM, so its
-# bound is generous, and still finite.
+# bound is generous, and still finite. A failed copy is tried again 10
+# minutes on, four tries at most, and alerts after the last alone: the
+# router's Sunday reboot or the Pi's can cut one short (the estate's docs/
+# decisions.md, Off-box copies tried again).
 if [[ -n "${BACKUP_OFFBOX_REMOTE:-}" && -n "${BACKUP_AGE_RECIPIENT:-}" ]]; then
   install -T -m 0644 /dev/stdin "${units}/apps-backup-push.service" <<UNIT
 [Unit]
@@ -158,6 +165,8 @@ Description=Copy each new apps backup off the VM, encrypted
 Wants=network-online.target
 After=network-online.target apps-backup.service
 JobTimeoutSec=2h 15min
+StartLimitIntervalSec=3h
+StartLimitBurst=4
 ${on_failure}
 
 [Service]
@@ -165,7 +174,11 @@ Type=oneshot
 TimeoutStartSec=2h
 WorkingDirectory=${ROOT}
 ExecStart=${ROOT}/scripts/backup-push.sh
+Restart=on-failure
+RestartSec=10min
+RestartMode=direct
 ExecStartPost=-/bin/rm -f /var/lib/apps-alert/%n.failures /var/lib/apps-alert/%n.sent
+${SANDBOX}
 UNIT
   timer apps-backup-push "Nightly off-box copy of the apps backup" \
     "OnCalendar=*-*-* 03:30 ${TZ}" "RandomizedDelaySec=20min" "Persistent=true"
@@ -189,6 +202,7 @@ Type=oneshot
 TimeoutStartSec=1h
 WorkingDirectory=${ROOT}
 ExecStart=${tools}/offbox-verify.sh ${ROOT}
+${SANDBOX}
 UNIT
     timer apps-offbox-verify "Twice-monthly read-back of the apps backup's off-box copy" \
       "OnCalendar=*-*-01,15 10:40 ${TZ}" "RandomizedDelaySec=20min" "Persistent=true"
@@ -211,7 +225,7 @@ else
     echo "note: BACKUP_OFFBOX_REMOTE is set and BACKUP_AGE_RECIPIENT is not, so no off-box copy"
     echo "      is installed: backup-push.sh sends nothing off the VM in the clear."
   else
-    echo "note: no off-box copy. The archives share the VM's one disk, and outlive nothing that"
+    echo "note: no off-box copy. The archives stay on this host, and outlive nothing that"
     echo "      takes it. BACKUP_OFFBOX_REMOTE and BACKUP_AGE_RECIPIENT add one (docs/01-proxmox.md, section 4)."
   fi
 fi

@@ -4,7 +4,11 @@
 # and, where there is a sensor, the SoC's temperature, with a Raspberry Pi's
 # throttling (docs/decisions.md). Up or down said nothing of a
 # disk at 97% until Postgres failed on it, and a container held at its PID
-# limit stays up while it can start nothing.
+# limit stays up while it can start nothing. Each filesystem /etc/fstab
+# mounts at boot, mounted: one marked nofail, as the media VM's library is,
+# lets the host boot without its disk and says nothing. Then every file dpkg
+# installed under /usr, read against the checksum dpkg keeps for it once a
+# week, a few packages at each run (2026-12-12).
 #
 #   tools/host-health.sh <dir>            what <host>-health.timer runs
 #   tools/host-health.sh <dir> --check    the same, and the timer itself. Each
@@ -22,7 +26,9 @@
 #   HEALTH_PIDS_PCT=75    a container's tasks, threads included, per cent of
 #                         its PID limit, at most
 # The breaches go to /run/selfhost-health/<dir>.breaches for the alert, and
-# the file goes when all is well.
+# the file goes when all is well. The packages' reads keep their place and
+# what they found in /var/lib/selfhost-health/packages, and --check reads it
+# without reading any package.
 #
 # It prints OK, FAIL and note lines, as the smoke tests do.
 set -uo pipefail
@@ -91,6 +97,11 @@ while read -r source _ _ _ used mount; do
   used="${used%\%}"
   (( used > limit )) && bad "${mount} has used ${used}% of its inodes, past ${limit}%: no file can be made once they are gone"
 done < <(df -Pi --local "${fs_types[@]}" 2>/dev/null | tail -n +2)
+while read -r mount options; do
+  [[ "${mount}" == /* && ",${options}," != *,noauto,* ]] || continue
+  mountpoint -q "${mount}" ||
+    bad "${mount} is not mounted, though /etc/fstab mounts it at boot: its disk is missing or failed, and what is written there lands on the disk beneath"
+done < <(findmnt -s -n -l -o TARGET,OPTIONS 2>/dev/null)
 
 total="$(awk '/^MemTotal:/ {print $2}' /proc/meminfo)"
 avail="$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo)"
@@ -164,6 +175,100 @@ if command -v vcgencmd >/dev/null; then
     elif (( throttled & 0xF0000 )); then
       note "the firmware reports under-voltage or throttling since boot, not now (get_throttled ${throttled})"
     fi
+  fi
+fi
+
+# Every file dpkg installed under /usr against the checksum dpkg keeps for it,
+# a package at a time for about SWEEP_BUDGET seconds of each run, until a
+# sweep has read them all. The next sweep starts a week after the last began.
+# A package found changed is read again at every run, so the breach stands
+# until its files are put back. /usr alone, the programs and libraries Debian
+# keeps read-only: dpkg passes over the configuration files it knows, and a
+# host's other files under /etc, /var and /boot are its own to change. A
+# missing file is passed over too, as dpkg's path-exclude leaves files out by
+# design.
+PKGS=/var/lib/selfhost-health/packages
+SWEEP_EVERY=$(( 7 * 86400 ))
+SWEEP_BUDGET=20
+
+# A package's files under /usr whose checksum is not dpkg's, from dpkg
+# --verify's fixed columns: the third flag is the checksum's, the eleventh
+# character marks a configuration file, and the path starts at the thirteenth.
+changed_files() {
+  nice -n 19 dpkg --verify "$1" </dev/null 2>/dev/null |
+    awk 'substr($0, 3, 1) == "5" && substr($0, 11, 1) != "c" && substr($0, 13) ~ /^\/usr\// { print substr($0, 13) }'
+}
+read_package() {
+  local changed
+  changed="$(changed_files "$1")"
+  if [[ -n "${changed}" ]]; then
+    printf '%s\n' "${changed}" >"${PKGS}/changed/$1"
+  else
+    rm -f "${PKGS}/changed/$1"
+  fi
+}
+# Lines as a phrase: "a, b and c", or the first three and how many more.
+listed() {
+  awk '{ a[NR] = $0 } END { k = NR > 3 ? 3 : NR; s = a[1]; for (i = 2; i <= k; i++) s = s (i == k && NR <= 3 ? " and " : ", ") a[i]; if (NR > 3) s = s " and " NR - 3 " more"; print s }'
+}
+
+if command -v dpkg >/dev/null; then
+  if [[ "${mode}" == run ]] && install -d -m 0700 "${PKGS}/changed" 2>/dev/null; then
+    mapfile -t installed < <(dpkg-query -W -f '${db:Status-Abbrev} ${binary:Package}\n' 2>/dev/null | awk '$1 == "ii" { print $2 }' | LC_ALL=C sort)
+    declare -A is_installed=()
+    for p in "${installed[@]}"; do
+      is_installed["${p}"]=1
+    done
+    for f in "${PKGS}"/changed/*; do
+      [[ -e "${f}" ]] || continue
+      if [[ -n "${is_installed[${f##*/}]:-}" ]]; then
+        read_package "${f##*/}"
+      else
+        rm -f "${f}"
+      fi
+    done
+    started="$(cat "${PKGS}/started" 2>/dev/null)"
+    [[ "${started}" =~ ^[0-9]+$ ]] || started=0
+    now="$(date +%s)"
+    if [[ ! -e "${PKGS}/next" ]] && (( now - started >= SWEEP_EVERY && ${#installed[@]} )); then
+      echo "${now}" >"${PKGS}/started"
+      echo "${installed[0]}" >"${PKGS}/next"
+    fi
+    if [[ -e "${PKGS}/next" ]]; then
+      from="$(cat "${PKGS}/next")"
+      began=${SECONDS}
+      left=""
+      while read -r p; do
+        if (( SECONDS - began >= SWEEP_BUDGET )); then
+          left="${p}"
+          break
+        fi
+        read_package "${p}"
+      done < <(printf '%s\n' "${installed[@]}" | LC_ALL=C awk -v from="${from}" '$0 >= from')
+      if [[ -n "${left}" ]]; then
+        echo "${left}" >"${PKGS}/next"
+      else
+        rm -f "${PKGS}/next"
+        date +%s >"${PKGS}/finished"
+      fi
+    fi
+  fi
+
+  changed=()
+  for f in "${PKGS}"/changed/*; do
+    [[ -e "${f}" ]] && changed+=("${f##*/}")
+  done
+  finished="$(cat "${PKGS}/finished" 2>/dev/null)"
+  if (( ${#changed[@]} )); then
+    files="$(for p in "${changed[@]}"; do sed "s|\$| (${p})|" "${PKGS}/changed/${p}"; done)"
+    n="$(wc -l <<<"${files}")"
+    what="${n} files under /usr differ"
+    (( n == 1 )) && what="1 file under /usr differs"
+    bad "${what} from what dpkg installed: $(listed <<<"${files}"). Something changed them since, a program, a person or the disk: find out which, then sudo apt-get install --reinstall ${changed[*]} puts them back"
+  elif [[ "${finished}" =~ ^[0-9]+$ ]]; then
+    ok "every file dpkg installed under /usr matched its checksum at the last weekly read, finished $(date -d "@${finished}" '+%Y-%m-%d %H:%M')"
+  else
+    note "the first read of every file dpkg installed under /usr is under way, and none has differed yet"
   fi
 fi
 

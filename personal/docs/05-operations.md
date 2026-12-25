@@ -39,11 +39,11 @@ Upstream has numbered no image since 2.30.0 (docs/gaps.md, item 44), so
 
 Three pins move together, never one alone: Actual's server in
 `stacks/budget.yaml`, `@actual-app/api` in `tools/household/package.json`
-and its lock file, and the household job's tag, `personal-household:<version>`.
-The job runs Actual's budget engine itself, and a release apart it can refuse
-the server's migrations. `make check-tags` and `make validate` both fail them
-apart, and docs/06-household.md, section 9, gives the steps, the job's own
-tests at the new version among them.
+and its lock file, and the household job's tag,
+`personal-household:<version>`. The job runs Actual's budget engine itself,
+and a release apart it can refuse the server's migrations. `make check-tags`
+and `make validate` both fail them apart, and docs/06-household.md, section
+9, gives the steps, the job's own tests at the new version among them.
 
 The gateway's admin dashboard reads the same check: a timer on the Pi runs
 this directory's `scripts/check-tags.sh --json --min-age 3` and shows which
@@ -77,9 +77,9 @@ renders them, the household timer's, `make smoke`'s and a restore's
 included, until `.env` holds it: `tools/quadlet.py` reads every stack file
 whatever the profiles, as Compose did. After such a pull, run `make reload`
 first, whose `env` step generates a secret it
-can, or put in the value the message names. The household job's image is
-built again by `make household` and by the `stack` step of `make reload`,
-never by `make update`.
+can, or put in the value the message names. The household job's image and
+Up's fetch's are built again by `make household` and by the `stack` step of
+`make reload`, never by `make update`.
 
 ## Backups
 
@@ -161,8 +161,9 @@ make restore ARCHIVE=/srv/backup/personal/personal-20261009-023012.tar.gz
 ```
 
 It drills the archive first, and a restore of one that fails does not begin.
-Then, once you type `restore`, it stops `personal-household.timer` if it is
-enabled and refuses if a run of the household job is under way. It stops
+Then, once you type `restore`, it stops `personal-household.timer` and
+`personal-rent.timer`, each if it is enabled, and refuses if a run of the
+household job is under way. It stops
 every profile's containers, records that a restore has begun and moves
 `CONFIG_ROOT` aside rather than deleting it. It unpacks the archive in its
 place, every file with the owner and mode it was archived with. It starts
@@ -170,7 +171,7 @@ each database server on its own and empty, then loads its dump. Postgres
 loads in one transaction, so a load that fails commits nothing. A database
 whose profile is off is loaded all the same, ready for the day it is on,
 then removed again. Then it starts the stack, removes its record, starts the
-household timer again and names the tree it set aside. Remove that tree once
+household's timers again and names the tree it set aside. Remove that tree once
 the apps are checked.
 
 A restore that stops before moving `CONFIG_ROOT` (refused for a run of the
@@ -189,12 +190,12 @@ before either.
 
 ### The copy off the VM
 
-`BACKUP_DEST` is on the disk it backs up, so the archives undo a mistake made
-in an app but not a lost disk. Set both of these, and the `schedule` step
-installs `personal-backup-push.timer`, which encrypts each night's newest
-archive whole and copies it off at about 03:50, after the backup and once
-the apps VM's own push and the media VM's backup have started (Timers,
-below):
+`BACKUP_DEST` is on the data disk, on the host's second HDD, so the archives
+undo a mistake made in an app and outlive the SSD, but not a lost host. Set
+both of these, and the `schedule` step installs `personal-backup-push.timer`,
+which encrypts each night's newest archive whole and copies it off at about
+03:50, after the backup and once the apps VM's own push and the media VM's
+backup have started (Timers, below):
 
 ```bash
 # .env
@@ -314,16 +315,19 @@ time).
 | `personal-smoke.timer` | daily at 05:00, likewise | `scripts/smoke.sh` | 30 minutes |
 | `personal-health.timer` | five minutes after boot, then every five. Always | `../tools/host-health.sh` | 2 minutes |
 | `personal-household.timer` | five minutes after boot, then fifteen after each run ends. With `HOUSEHOLD_MIRROR=true` | `scripts/household.sh mirror` | 10 minutes |
+| `personal-rent.timer` | daily at 08:15 (up to 15 minutes later), and at boot if a day was missed. With `HOUSEHOLD_RENT=true` | `scripts/rent.sh` | 15 minutes |
+| `personal-bills.timer` | daily at 07:45 (up to 15 minutes later), and at boot if a day was missed. With `HOUSEHOLD_BILLS=true` | `scripts/bills.sh` | 15 minutes |
 | `personal-wealth.timer` | five minutes after boot, then five after each run ends. Always | `scripts/wealth.sh` | 5 minutes |
 | `personal-circle.timer` | daily at 07:45 (up to 15 minutes later), and at boot if a day was missed. With the profile `circle` | `scripts/circle.sh --run` | 15 minutes |
 
 `scripts/schedule.sh`, the `schedule` step of `make setup` and
-`make reload`, installs each one `.env` asks for and removes the push's and
-the household mirror's when their settings are off, so none keeps firing on
-a setting that is gone. `make smoke` fails a timer `.env` asks for that is
-not waiting, and one it does not ask for that is. The backup's time keeps
+`make reload`, installs each one `.env` asks for and removes the push's, the
+household mirror's, the rent book's and the bills' when their settings are
+off, so none keeps firing on a setting that is gone. `make smoke` fails a
+timer `.env` asks for that is not waiting, and one it does not ask for that
+is. The backup's time keeps
 clear of the apps VM's backup at about 02:40 and the media VM's at about
-03:15 (each with its own twenty minutes), all on the same host's one disk.
+03:15 (each with its own twenty minutes), all reading the same host's SSD.
 The push's starts after the apps VM's own push (03:30 to 03:50), which
 shares the house's uplink, and after the media VM's backup (03:15 to 03:35)
 has begun reading that disk. It waits for this VM's backup in any case. A
@@ -397,14 +401,19 @@ reminder at most hourly until a run succeeds, which clears the count
 | openGym's `/api/health` answers 503, or it saves nothing | Its server cannot write `CONFIG_ROOT/opengym`: the disk is full, or the tree belongs to another account, as in the row on a container that cannot write its own tree below |
 | openGym's notifications never arrive, and `../tools/stack.sh . logs opengym-api` names each push that failed | Intended: its server reaches nothing outside the VM, so no push service can be reached. Turn notifications off in openGym's Settings on each device (docs/04-security.md, What remains) |
 | The `env` step refuses: a directory holds a database and a secret is empty | `.env` lost the value the database was made with. Put it back from the `.env` it was made with, or from an archive's `env.age` (docs/01-proxmox.md, section 4), or remove that directory to start the database afresh, losing what it holds |
-| The `env` step asks for `SSO_SEED`, or says it and a client secret are both empty | `.env` holds neither the seed nor a secret it would derive: copy the gateway's `PERSONAL_SSO_SEED` into `SSO_SEED` (docs/02-install.md, section 2), or type it when the step asks, on a terminal, without echo |
+| The `env` step asks for `SSO_SEED`, or says it and a client secret are both empty | `.env` holds neither the seed nor a secret it would derive: pipe the gateway's `make vm-env VM=personal` into `make env-import` here (docs/02-install.md, section 3), or type it when the step asks, on a terminal, without echo |
 | `make validate` notes a client secret is not what `SSO_SEED` derives | It was set by hand, as before the seeds, and still signs in while the gateway's copy is the same. Empty it and `make reload` to derive it, once the gateway's is derived too |
 | Every command that renders the stacks stops with `required variable ... is missing a value` | `.env` lacks it: one of the four sign-in secrets, which the `env` step derives from `SSO_SEED`, or a secret `make reload` generates |
 | `make smoke` says a mailbox's Gmail watch has lapsed | Gmail ended it, seven days after Inbox Zero last asked, and no new mail there is processed. The relay renews each every six hours: `../tools/stack.sh . logs inbox-zero-relay` names a renewal Inbox Zero refused. Signing in to Inbox Zero again renews it at once |
 | `make smoke` says the relay's last pull was not answered, or `inbox-zero-relay` is unhealthy | Its state names why: Pub/Sub refusing the pull (the service account lost Pub/Sub Subscriber on the subscription, or the subscription was deleted), Google refusing the key (deleted in the console: `make inbox-google` makes a new one) or no route to Google. Notifications wait in the subscription seven days, and Inbox Zero reads each mailbox's history from where it stopped, so none is lost in that time |
 | `make smoke` says the webhook refused the relay's notifications | `INBOX_ZERO_PUBSUB_TOKEN` differs between the two containers, which `make validate` fails, or one was recreated before the other: `make reload` |
 | Inbox Zero restarts at every start, its log ending in a migration's failure | It serves only once every migration has applied (docs/decisions.md). Its Postgres refused it, or a migration failed: the lines before name which. `make backup` keeps the dump of the database as it was |
-| Inbox Zero's Google sign-in says the app is blocked, or the address may not sign up | The address is not a test user of the consent screen, or not in `INBOX_ZERO_ALLOWED_EMAILS` (docs/02-install.md, section 7) |
+| Connecting Gmail, or Google's own sign-in, says the app is blocked | The Google address is not a test user of the consent screen while it is in Testing: add it, or publish the app (docs/02-install.md, section 7, step 2) |
+| Signing in to Inbox Zero ends on its error page with `missing_user_info` | Authentik gave no vouched-for address: the account has none, or its attribute `email_verified` is not `true`. An administrator sets it once the address is known to be that partner's (docs/02-install.md, section 2) |
+| Signing in ends with `signup_not_allowed` | The address Authentik holds for that partner is not in `INBOX_ZERO_ALLOWED_EMAILS`: add it and `make reload` |
+| Signing in ends with `account not linked` | Google's own sign-in made an account with that address since Inbox Zero last started, and the start links each one: `../tools/stack.sh . restart inbox-zero` |
+| Signing in ends with `invalid_provider` and `token_response_not_found` | Authentik refused the client: this `INBOX_ZERO_SSO_CLIENT_SECRET` is not the gateway's `INBOX_ZERO_OIDC_CLIENT_SECRET`, or the gateway's `make reload` has not made the client yet. Copy the seed again, empty the secret and `make reload` here, or reload the gateway first |
+| The household's sign-in page says signing in did not start | Inbox Zero holds no client to sign in through: `../tools/stack.sh . logs inbox-zero` names why in a line starting `[sso]`, most often an empty `INBOX_ZERO_SSO_CLIENT_SECRET`. **Sign in with Google instead** still works meanwhile. With `Too many requests`, this address started more than three sign-ins in ten seconds, three times over: wait a minute and open the page again |
 | Each partner must link their mailbox again every week | The consent screen is still in Testing, where Google ends each refresh token after seven days: publish it, docs/02-install.md, section 7, step 2 |
 | `make smoke` says Inbox Zero's bridge failed its round trip | `inbox-zero-kv` or `inbox-zero-cache` is down, or their password differs: `../tools/stack.sh . logs inbox-zero-kv`. Inbox Zero cannot link a mailbox meanwhile |
 | `make validate` says `NAMETAG_SSO_CLIENT_SECRET` and `SSO_SEED` are both empty | `make circle` derives it once `SSO_SEED` is set, asking for the seed on a terminal while it is empty (docs/02-install.md, section 8) |

@@ -5,8 +5,8 @@
 #   the rest of the tree as files.
 #
 # Never the library. It is re-obtainable, and too large to copy nightly beside
-# the rest. Nothing else copies it either, as this host keeps no Proxmox
-# backups (docs/01-proxmox.md section 4).
+# the rest. Nothing else copies it either: the host's weekly dump leaves its
+# disk out (docs/01-proxmox.md section 4).
 #
 # A live database file is not copied with the rest. Read in one pass while the
 # application writes, it collects pages from different transactions and can
@@ -20,6 +20,7 @@ source "${ROOT}/scripts/lib.sh"
 
 require_root
 load_env "${ROOT}/.env"
+require_backup_dest
 # The timer runs this without validate.sh, and to the prune at the end 0 or
 # an empty value would mean keeping no archive, tonight's included.
 [[ "${BACKUP_KEEP:-}" =~ ^[1-9][0-9]*$ ]] ||
@@ -50,15 +51,18 @@ mkdir -p "${stage}/sqlite" "${stage}/postgres"
 
 # Directories whose contents are caches, logs or regenerated on demand, as
 # Homarr's Valkey dump is: widget caches, log history and sessions with the
-# integrations (packages/redis at v2.16.0). The Postgres data directories are
+# integrations (packages/redis at v2.17.1). The Postgres data directories are
 # here because they are dumped instead, the all-in-one image's cluster that
 # Dispatcharr's carry keeps among them, and rendered/ because every `up`
 # writes it again from .env. Dispatcharr's DVR writes to /data/recordings,
-# fixed at v0.34.1 (apps/channels/tasks.py): media, like the library, and
+# fixed at v0.35.1 (apps/channels/tasks.py): media, like the library, and
 # growing while a recording runs. DATA_ROOT/recordings is mounted there, so
 # on this side of the mount dispatcharr/recordings is an empty mount point.
+# Ollama's models are gigabytes the ollama step pulls again, at their pinned
+# digest. Audiobookshelf's streams are the segments of each transcode while
+# it plays, removed when it stops.
 EXCLUDES=(cache Cache logs log transcodes MediaCover ipc-socket rendered jellystat-db dispatcharr-db
-          dispatcharr/db dispatcharr/recordings homarr/redis)
+          dispatcharr/db dispatcharr/recordings homarr/redis ollama/models audiobookshelf/metadata/streams)
 
 python3 - "${CONFIG_ROOT}" "${stage}/sqlite" "${stage}/live.list" "${EXCLUDES[@]}" <<'SNAP'
 import os, sqlite3, stat, sys, urllib.parse

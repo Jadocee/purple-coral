@@ -2,12 +2,12 @@ http:
   routers:
     # Takes /outpost.goauthentik.io/ on every protected host, ahead of that
     # host's own router. sign_out reaches Authentik only this way
-    # (src/outpost/proxy/application/mod.rs at 2026.11.0). Without this router
+    # (src/outpost/proxy/application/mod.rs at 2026.11.1). Without this router
     # it reaches the protected route instead. The sign-in callback lands here
     # too, so every device that can reach a protected route must reach this one,
     # and it carries chain-identity for the same reason the Authentik UI does:
     # see middlewares.yaml. The wildcard is one label, as every host routed here
-    # is (Traefik v3.8.2, pkg/muxer/muxer.go). validate.sh fails a forward-auth
+    # is (Traefik v3.8.3, pkg/muxer/muxer.go). validate.sh fails a forward-auth
     # host on which it does not cover the prefix but /auth/, and a rule that may
     # answer a path outside the prefix: at this priority it would take that path
     # from the router it belongs to. The outpost's forward-auth endpoints, under
@@ -32,7 +32,7 @@ http:
 
     # Authentik's uploads, under the policy Authentik sets on them itself: a
     # sandbox, no script and no style but inline (src/server/static.rs at
-    # 2026.11.0). chain-identity's authentik-csp, which lets inline script run,
+    # 2026.11.1). chain-identity's authentik-csp, which lets inline script run,
     # would replace it. chain-internal is chain-identity without that policy
     # and without CrowdSec, which judges only callers lan-only refuses next.
     # Above Authentik's own router, whose priority is its rule's length, and
@@ -58,7 +58,7 @@ http:
     # page asks for after, the API and the static files, and the user interface
     # and every flow stay on Authentik's own router under authentik-csp. Each of
     # the admin interface's views has an address of its own under /if/admin/,
-    # which Authentik answers with the one page (core/urls.py at 2026.11.0), so
+    # which Authentik answers with the one page (core/urls.py at 2026.11.1), so
     # the prefix takes them all. Placed as authentik-files is.
     authentik-admin:
       rule: 'Host(`auth.${DOMAIN}`) && PathPrefix(`/if/admin/`)'
@@ -82,7 +82,7 @@ http:
     # of these, and CAPTCHA stages. Each is changed by a blueprint on disk
     # instead, as the gateway's own are. Reads stay, for the admin
     # interface's lists. Traefik matches a path with every character decoded
-    # but the reserved ones (pkg/muxer/http/mux.go at v3.8.2), and Authentik
+    # but the reserved ones (pkg/muxer/http/mux.go at v3.8.3), and Authentik
     # passes an encoded slash on for Django to decode, so the pattern takes
     # one wherever a slash can stand. Traefik answers 418 itself
     # (noop@internal). Placed as authentik-files is.

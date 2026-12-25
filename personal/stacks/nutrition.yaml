@@ -13,12 +13,12 @@ x-hardening: &hardening
 services:
   opennutrition:
     <<: *hardening
-    image: ghcr.io/duartesantos8/opennutrition:0.3.2@sha256:717fd807f37f3f7672cbc8138564cc81a7b9e30d33697f6aa5ec796a6202f2ab
+    image: ghcr.io/duartesantos8/opennutrition:0.3.3@sha256:1dc9eb3f8ba040313eb82fbb226d82310aa5e8dba029e44f8262b1f62277f03c
     container_name: personal-opennutrition
     profiles: [nutrition]
     # Its image runs as app, a system account, and starts Next.js's
     # standalone server, which migrates the database first (AUTO_MIGRATE,
-    # src/instrumentation.ts at 0.3.2) and writes nothing but Next.js's image
+    # src/instrumentation.ts at 0.3.3) and writes nothing but Next.js's image
     # cache and the meal photos it keeps, under UPLOAD_DIR. So it runs as the
     # stack's account on a read-only root with no capability.
     user: ${PUID:?PUID must be set in .env}:${PGID:?PGID must be set in .env}
@@ -38,7 +38,7 @@ services:
       # Its own accounts, behind forward auth: it has no OpenID client of its
       # own. The first account made is its admin, and every one after it
       # needs a code the admin makes in Settings, Account, Invites
-      # (registrationMode in src/modules/account/service.ts at 0.3.2).
+      # (registrationMode in src/modules/account/service.ts at 0.3.3).
       REGISTRATION_OPEN: "false"
       LOGIN_REQUIRED: "true"
       COOKIE_SECURE: "true"
@@ -64,7 +64,7 @@ services:
       USDA_ENABLED: "false"
       # Meal photos would go to a model's provider. Off here, and the
       # gateway refuses the admin's switch that would outrank it
-      # (loadAiConfig in src/modules/ai/settings.ts at 0.3.2).
+      # (loadAiConfig in src/modules/ai/settings.ts at 0.3.3).
       AI_PROVIDER: none
       PRIVACY_OPERATOR: ${OPENNUTRITION_CONTACT:-}
       PRIVACY_CONTACT: ${OPENNUTRITION_CONTACT:-}
@@ -91,10 +91,11 @@ services:
     depends_on:
       opennutrition-db:
         condition: service_healthy
-    # 200 only while its database answers (app/api/v1/health at 0.3.2).
+    # 200 only while its database answers (app/api/v1/health at 0.3.3).
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/v1/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
-      interval: 30s
+      interval: 120s
+      start_interval: 5s
       timeout: 10s
       retries: 3
       start_period: 120s
@@ -103,11 +104,11 @@ services:
   # supplement labels, loaded by scripts/nutrition.sh when the profile is
   # turned on, and by setup.sh while the database holds no food. It reaches
   # nothing but the database, and is safe to run more than once
-  # (scripts/seed.ts at 0.3.2).
+  # (scripts/seed.ts at 0.3.3).
   opennutrition-seed:
     <<: *hardening
     restart: "no"
-    image: ghcr.io/duartesantos8/opennutrition-tools:0.3.2@sha256:767a3fc587023b7e72f3e8aca45a61386f5cc061909cb1df59bb9a5df1c714e4
+    image: ghcr.io/duartesantos8/opennutrition-tools:0.3.3@sha256:cb021ec5e94263da3983a2cfc1ab007990cfbd9e5e62d79e58e881ecda566fd4
     container_name: personal-opennutrition-seed
     profiles: [jobs]
     # Its image runs as root and needs nothing of it: tsx compiles into the
@@ -134,7 +135,7 @@ services:
     <<: *hardening
     # Held at 19 (scripts/check-tags.sh, HELD): a major moves once its data
     # is carried to a new cluster, which start.sh insists on, not with a tag.
-    image: docker.io/library/postgres:19.0-alpine@sha256:5ff02674c0b20dbb699e58729e56619dec69c9f3f691f303b629c0326f552c89
+    image: docker.io/library/postgres:19.0-alpine@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8
     container_name: personal-opennutrition-db
     # start.sh first: it refuses an empty cluster beside an older major's
     # and sizes the server to the VM, then runs the image's entrypoint
@@ -166,7 +167,8 @@ services:
         ipv4_address: 172.29.9.10
     healthcheck:
       test: ["CMD", "pg_isready", "-U", "opennutrition", "-d", "opennutrition"]
-      interval: 30s
+      interval: 120s
+      start_interval: 5s
       timeout: 10s
       retries: 5
       start_period: 30s

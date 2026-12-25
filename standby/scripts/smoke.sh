@@ -114,7 +114,15 @@ for name in "${CONTAINERS[@]}"; do
   case "${health}" in
     healthy)   pass "${name} is running and healthy" ;;
     unhealthy) bad "${name} is running but unhealthy: sudo podman inspect ${name} shows the failing check" ;;
-    starting)  skip "${name}'s health: its first healthcheck has not finished. Re-run in a minute" ;;
+    starting)
+      # A startup check holds a container at starting until it first passes,
+      # so one that never passes reads starting, never unhealthy.
+      started="$("${podq[@]}" inspect -f '{{.State.StartedAt.Unix}}' "${name}" 2>/dev/null)"
+      if [[ "${started}" =~ ^[0-9]+$ ]] && (( $(date +%s) - started > 900 )); then
+        bad "${name} has read starting for $(( ($(date +%s) - started) / 60 )) min, so its health check has never passed: sudo podman inspect ${name}"
+      else
+        skip "${name}'s health: its startup check has not passed yet. Re-run in a minute"
+      fi ;;
     *)         skip "${name}'s health: it has no healthcheck, so running is all that can be said" ;;
   esac
   before="${seen_count["${name}|${unit}"]:-}"
@@ -499,7 +507,7 @@ print(" ".join(sorted(seen)))
 
   if ! ip -o link show wlan0 >/dev/null 2>&1; then
     pass "wlan0 is absent (the radio is disabled)"
-  elif ip -o link show wlan0 2>/dev/null | grep -qE '<([^>]*,)?UP(,[^>]*)?>'; then
+  elif grep -qE '<([^>]*,)?UP(,[^>]*)?>' < <(ip -o link show wlan0 2>/dev/null); then
     bad "wlan0 is up: host-prep.sh disables the radio (dtoverlay=disable-wifi). Reboot if it has run"
   else
     pass "wlan0 exists but is down"
@@ -659,7 +667,7 @@ else
     # left, the address says which side of VRRP this host is on.
     ka_state="$(grep -oE 'Entering (MASTER|BACKUP|FAULT) STATE' <<<"${ka_log}" | tail -n1 | awk '{print $2}')"
     if [[ -z "${ka_state}" && ${rotated} -eq 1 ]]; then
-      if ip -4 -o addr show dev "${LAN_IF}" 2>/dev/null | grep -qF " ${DNS_VIP}/"; then
+      if grep -qF " ${DNS_VIP}/" < <(ip -4 -o addr show dev "${LAN_IF}" 2>/dev/null); then
         note "keepalived's state inferred, not read: MASTER, as ${LAN_IF} holds DNS_VIP"
       else
         note "keepalived's state inferred, not read: BACKUP, as ${LAN_IF} does not hold DNS_VIP"
@@ -688,7 +696,7 @@ else
     pass "keepalived's three probes pass on this standby (adguard, unbound, clock)"
   fi
 
-  if ip -4 -o addr show dev "${LAN_IF}" 2>/dev/null | grep -qF " ${DNS_VIP}/"; then
+  if grep -qF " ${DNS_VIP}/" < <(ip -4 -o addr show dev "${LAN_IF}" 2>/dev/null); then
     note "this standby holds DNS_VIP ${DNS_VIP}: the Pi 4 is down, unhealthy or handed over"
     printf '      (standby-watch.timer alerts on this, the gateway'"'"'s make failover-status says why)\n'
   else
@@ -720,26 +728,6 @@ else
   fi
 fi
 
-echo
-if [[ "${#skipped[@]}" -gt 0 ]]; then
-  printf '%s check(s) did not run%s:\n' "${#skipped[@]}" \
-    "$( ((STRICT)) && printf ' (--strict: counted as failures)')"
-  printf '  - %s\n' "${skipped[@]}"
-  echo
-fi
-if [[ "${fail}" -ne 0 ]]; then
-  echo "Smoke test FAILED. Work top down: a restarting container invalidates"
-  echo "everything below it."
-elif [[ "${#skipped[@]}" -gt 0 ]]; then
-  echo "No failures, but the run was incomplete: see the skipped checks above."
-else
-  echo "Smoke test passed."
-fi
-echo
-echo "What it cannot see: whether the gateway's sync is keeping this standby's"
-echo "rules current (the Pi's make smoke), whether VRRP adverts pass between the two"
-echo "nodes (only a handover drill shows that, docs/07-standby.md in the gateway"
-echo "repository), and a filter rebuild's memory peak until one happens."
 # --- the operating system -----------------------------------------------------
 # The system, security updates, sudo and SSH's policy, as
 # tools/host-baseline.sh holds every host to them: Debian 13, sshd -T, the
@@ -798,4 +786,24 @@ if [[ -x "${pkgcheck}" ]]; then
   (( checked )) || bad "tools/host-packages.sh --check printed nothing, so the host's packages are unchecked"
 fi
 
+echo
+if [[ "${#skipped[@]}" -gt 0 ]]; then
+  printf '%s check(s) did not run%s:\n' "${#skipped[@]}" \
+    "$( ((STRICT)) && printf ' (--strict: counted as failures)')"
+  printf '  - %s\n' "${skipped[@]}"
+  echo
+fi
+if [[ "${fail}" -ne 0 ]]; then
+  echo "Smoke test FAILED. Work top down: a restarting container invalidates"
+  echo "everything below it."
+elif [[ "${#skipped[@]}" -gt 0 ]]; then
+  echo "No failures, but the run was incomplete: see the skipped checks above."
+else
+  echo "Smoke test passed."
+fi
+echo
+echo "What it cannot see: whether the gateway's sync is keeping this standby's"
+echo "rules current (the Pi's make smoke), whether VRRP adverts pass between the two"
+echo "nodes (only a handover drill shows that, docs/07-standby.md in the gateway"
+echo "repository), and a filter rebuild's memory peak until one happens."
 exit "${fail}"

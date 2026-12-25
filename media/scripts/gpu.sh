@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The card passed through to the VM (docs/01-proxmox.md, section 3), made
-# ready for Jellyfin, Tdarr and Dispatcharr: setup's gpu step, after storage
-# and before the host step. Run as root.
+# ready for Jellyfin, Tdarr, Dispatcharr and Ollama: setup's gpu step, after
+# storage and before the host step. Run as root.
 #
 #   scripts/gpu.sh            apply
 #   scripts/gpu.sh --check    report, as smoke.sh does
@@ -14,9 +14,11 @@
 #   nvidia  Debian's own driver, the 550 branch trixie carries, which still
 #           supports Pascal, from its non-free component: built by DKMS for
 #           each kernel and loaded at once, as the VM's first boot kept
-#           nouveau off the card. NVIDIA's container toolkit at
-#           ../tools/host-packages.txt's pin, whose nvidia-cdi-refresh writes
-#           the card's spec for Podman at each boot.
+#           nouveau off the card. Its Vulkan driver beside it, which Ollama
+#           runs on, as it sets CUDA aside below the 570 branch on Pascal
+#           (docs/decisions.md, Ollama on the card through Vulkan). NVIDIA's
+#           container toolkit at ../tools/host-packages.txt's pin, whose
+#           nvidia-cdi-refresh writes the card's spec for Podman at each boot.
 #   intel   the GPU firmware Debian's non-free-firmware carries, for low-power
 #   amd     encoding, and the render node, /dev/dri/renderD128.
 #
@@ -47,7 +49,7 @@ RELEASE=trixie
 SB_VAR="${SYS}/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c"
 MODULES=/proc/modules
 DKMS_KEY=/var/lib/dkms/mok.pub
-NVIDIA_PACKAGES=(nvidia-kernel-dkms nvidia-smi libcuda1 libnvcuvid1 libnvidia-encode1 nvidia-persistenced)
+NVIDIA_PACKAGES=(nvidia-kernel-dkms nvidia-smi libcuda1 libnvcuvid1 libnvidia-encode1 nvidia-vulkan-icd nvidia-persistenced)
 TOOLKIT=nvidia-container-toolkit-base
 CDI_SPEC=/var/run/cdi/nvidia.yaml
 RENDER=/dev/dri/renderD128
@@ -138,13 +140,20 @@ if [[ "${mode}" == check ]]; then
     else
       bad "nvidia-smi cannot reach the card: make gpu says why"
     fi
-    if [[ -s "${CDI_SPEC}" ]] && nvidia-ctk cdi list 2>/dev/null | grep -qx 'nvidia.com/gpu=all'; then
+    if [[ -s "${CDI_SPEC}" ]] && grep -qx 'nvidia.com/gpu=all' < <(nvidia-ctk cdi list 2>/dev/null); then
       ok "${CDI_SPEC} gives Podman the card, nvidia.com/gpu=all"
     else
       bad "${CDI_SPEC} gives Podman no nvidia.com/gpu=all, so Jellyfin's unit cannot start: make gpu"
     fi
     systemctl is-enabled --quiet nvidia-cdi-refresh.service 2>/dev/null ||
       bad "nvidia-cdi-refresh.service is not enabled, so no boot writes the card's spec: make gpu"
+    # The toolkit puts the ICD in the spec only while the package that makes
+    # it is installed (internal/discover/graphics.go at v1.20.3).
+    if grep -q 'vulkan/icd.d/nvidia_icd' "${CDI_SPEC}" 2>/dev/null; then
+      ok "${CDI_SPEC} gives containers NVIDIA's Vulkan driver, which Ollama runs on"
+    else
+      bad "${CDI_SPEC} gives containers no Vulkan driver, so Ollama would answer on the CPU: make gpu"
+    fi
   else
     if [[ -c "${RENDER}" ]]; then
       ok "${RENDER}, the ${want} card's render node"
@@ -282,7 +291,7 @@ else
   if sb_on; then
     install_missing mokutil
     [[ -s "${DKMS_KEY}" ]] || die "Secure Boot is on, and DKMS made no key to sign the module with: ${DKMS_KEY} is missing."
-    if ! mokutil --test-key "${DKMS_KEY}" 2>&1 | grep -q 'is already enrolled'; then
+    if ! grep -q 'is already enrolled' < <(mokutil --test-key "${DKMS_KEY}" 2>&1); then
       mokutil --revoke-import >/dev/null 2>&1 || true
       # Every reader takes all its input, so no pipe is cut short under pipefail.
       pw="$(head -c 512 /dev/urandom | tr -dc 'abcdefghjkmnpqrstuvwxyz23456789' | cut -c1-12)"
@@ -330,7 +339,7 @@ MOK
   systemctl enable --quiet nvidia-cdi-refresh.service nvidia-cdi-refresh.path
   systemctl restart nvidia-cdi-refresh.service ||
     die "nvidia-cdi-refresh could not write the card's spec: journalctl -u nvidia-cdi-refresh says why."
-  nvidia-ctk cdi list 2>/dev/null | grep -qx 'nvidia.com/gpu=all' ||
+  grep -qx 'nvidia.com/gpu=all' < <(nvidia-ctk cdi list 2>/dev/null) ||
     die "${CDI_SPEC} gives Podman no nvidia.com/gpu=all: journalctl -u nvidia-cdi-refresh says why."
   echo "${CDI_SPEC} gives Podman the card, and nvidia-cdi-refresh writes it again at each boot and driver upgrade."
 fi

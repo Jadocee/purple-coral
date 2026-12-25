@@ -11,6 +11,11 @@
    where it is declared, so the scaled lengths are declared again inside the
    canvas. Outside it the scale is 1. */
 
+/* --lg-lift carries a pane from rest to hover. Registered, it animates, so
+   fill, rim and sheen brighten together and no layer moves, which would
+   show its own edge inside the pane. */
+@property --lg-lift { syntax: "<number>"; inherits: true; initial-value: 0; }
+
 :root {
   --lg-violet: 139 92 246;
   --lg-orchid: 217 70 239;
@@ -27,9 +32,9 @@
   --lg-orb: 0.32;
   --lg-text: rgb(28 22 52);
   --lg-text-dim: rgb(62 54 96 / 0.8);
-  --lg-fill-top: rgb(255 255 255 / 0.72);
-  --lg-fill-bottom: rgb(255 255 255 / 0.4);
-  --lg-fill-hover: rgb(255 255 255 / 0.86);
+  --lg-fill-top: 0.72;
+  --lg-fill-bottom: 0.4;
+  --lg-fill-up: 0.14;
   --lg-solid: rgb(250 249 255 / 0.97);
   --lg-sheet: rgb(252 251 255 / 0.84);
   --lg-edge: rgb(46 32 104 / 0.1);
@@ -45,9 +50,9 @@
   --lg-orb: 0.58;
   --lg-text: rgb(246 244 255);
   --lg-text-dim: rgb(218 213 244 / 0.74);
-  --lg-fill-top: rgb(255 255 255 / 0.13);
-  --lg-fill-bottom: rgb(255 255 255 / 0.04);
-  --lg-fill-hover: rgb(255 255 255 / 0.19);
+  --lg-fill-top: 0.13;
+  --lg-fill-bottom: 0.04;
+  --lg-fill-up: 0.06;
   --lg-solid: rgb(24 20 44 / 0.96);
   --lg-sheet: rgb(22 18 40 / 0.82);
   --lg-edge: rgb(255 255 255 / 0.11);
@@ -125,8 +130,9 @@ body::after {
 .mantine-AppShell-navbar,
 .board-grid-item-content {
   color: var(--lg-text);
-  background: linear-gradient(165deg, var(--lg-fill-top), var(--lg-fill-bottom)) !important;
-  -webkit-backdrop-filter: blur(var(--lg-blur)) saturate(1.8);
+  background: linear-gradient(165deg,
+    rgb(255 255 255 / calc(var(--lg-fill-top) + var(--lg-lift) * var(--lg-fill-up))),
+    rgb(255 255 255 / var(--lg-fill-bottom))) !important;
   backdrop-filter: blur(var(--lg-blur)) saturate(1.8);
   border: 0 !important;
 }
@@ -148,10 +154,12 @@ body::after {
     inset 0 calc(-1px * var(--lg-s)) 0 var(--lg-rim-low),
     inset 0 0 0 calc(1px * var(--lg-s)) var(--lg-edge),
     0 calc(14px * var(--lg-s)) calc(34px * var(--lg-s)) calc(-14px * var(--lg-s)) var(--lg-shadow) !important;
-  transition: transform 0.5s var(--lg-spring), background 0.35s var(--lg-ease);
+  transition: transform 0.5s var(--lg-spring), --lg-lift 0.45s var(--lg-ease);
 }
 
-/* The rim, brightest where the light falls, and the sheen pooled there. */
+/* The rim, brightest where the light falls, and the sheen pooled there.
+   Under the pointer the rim's light swings and the sheen drifts within its
+   box, which stays put. */
 .board-grid-item-content::before,
 .board-grid-item-content::after {
   content: "";
@@ -164,24 +172,17 @@ body::after {
 
 .board-grid-item-content::before {
   padding: calc(1px * var(--lg-s));
-  background: linear-gradient(140deg, var(--lg-rim), transparent 34%, transparent 66%, var(--lg-rim-low));
-  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-  -webkit-mask-composite: xor;
+  background: linear-gradient(calc(140deg + var(--lg-lift) * 18deg), var(--lg-rim), transparent 34%, transparent 66%, var(--lg-rim-low));
   mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
 }
 
 .board-grid-item-content::after {
-  background: radial-gradient(120% 70% at 12% -12%, var(--lg-sheen), transparent 55%);
-  transition: transform 0.6s var(--lg-ease);
+  background: radial-gradient(120% 70% at calc(12% + var(--lg-lift) * 8%) calc(-12% + var(--lg-lift) * 6%), var(--lg-sheen), transparent 55%);
 }
 
 .board-grid-item-content:hover {
+  --lg-lift: 1;
   transform: translateY(calc(-2px * var(--lg-s)));
-  background: linear-gradient(165deg, var(--lg-fill-hover), var(--lg-fill-bottom)) !important;
-}
-
-.board-grid-item-content:hover::after {
-  transform: translate(4%, 6%);
 }
 
 .app-wrapper:active {
@@ -269,7 +270,6 @@ body::after {
 [data-board-selection-toolbar] {
   color: var(--lg-text);
   background: var(--lg-sheet) !important;
-  -webkit-backdrop-filter: blur(24px) saturate(1.8);
   backdrop-filter: blur(24px) saturate(1.8);
   border: 1px solid var(--lg-edge) !important;
   border-radius: 18px !important;
@@ -278,7 +278,6 @@ body::after {
 
 .mantine-Modal-overlay,
 .mantine-Spotlight-overlay {
-  -webkit-backdrop-filter: blur(6px);
   backdrop-filter: blur(6px);
 }
 
@@ -352,14 +351,7 @@ main[data-advanced-focus-background] [data-board-canvas-content]::before {
   .board-grid-item-content { --lg-blur: calc(16px * var(--lg-s)); }
 }
 
-/* No backdrop-filter, or less transparency asked for: near opaque panes. */
-@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  .mantine-AppShell-header,
-  .board-grid-item-content {
-    background: var(--lg-solid) !important;
-  }
-}
-
+/* Less transparency asked for: near opaque panes. */
 @media (prefers-reduced-transparency: reduce) {
   .mantine-AppShell-header,
   .mantine-AppShell-navbar,
@@ -369,7 +361,6 @@ main[data-advanced-focus-background] [data-board-canvas-content]::before {
   .mantine-Spotlight-content,
   .mantine-Modal-content {
     background: var(--lg-solid) !important;
-    -webkit-backdrop-filter: none;
     backdrop-filter: none;
   }
 
@@ -391,7 +382,6 @@ main[data-advanced-focus-background] [data-board-canvas-content]::before {
   }
 
   .board-grid-item-content,
-  .board-grid-item-content::after,
   .app-wrapper img,
   .app-wrapper svg {
     transition: none;

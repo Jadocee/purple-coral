@@ -123,6 +123,16 @@ html[data-theme="dark"] {
   initial-value: 0deg;
 }
 
+/* The lift a glass button or tile takes under the pointer, registered as
+ * --lg-spin is so it animates. The top of a pane's fill is mixed from
+ * --lg-fill-top towards --lg-fill-hover as it rises. Swapping one gradient
+ * for another would snap, since a gradient does not transition. */
+@property --lg-lift {
+  syntax: "\3C number\3E";
+  inherits: false;
+  initial-value: 0;
+}
+
 /* The field, the reef swaying over it and a slow glow, on a flow's page
  * alone. The reef is the flow's background, or the brand's where it names
  * none, which the server sets as Authentik's custom property on the page's
@@ -276,7 +286,6 @@ html[data-theme="dark"] ak-interface-user {
   color: var(--lg-text);
   border-radius: var(--lg-radius);
   background: linear-gradient(165deg, var(--lg-fill-top), var(--lg-fill-bottom)) var(--lg-tint);
-  -webkit-backdrop-filter: blur(var(--lg-blur)) saturate(1.8);
   backdrop-filter: blur(var(--lg-blur)) saturate(1.8);
   animation: lg-rise 0.9s var(--lg-ease) both;
 }
@@ -299,18 +308,16 @@ html[data-theme="dark"] ak-interface-user {
 
 :host(ak-flow-executor) .pf-c-login__main::after {
   padding: 1.5px;
-  background: conic-gradient(from var(--lg-spin, 0deg),
+  background: conic-gradient(from var(--lg-spin),
     rgb(var(--lg-violet-deep)), rgb(var(--lg-violet)), rgb(var(--lg-lavender)),
     rgb(var(--lg-plum)), rgb(var(--lg-peach)), rgb(var(--lg-coral)), rgb(var(--lg-violet-deep)));
-  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-  -webkit-mask-composite: xor;
   mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
   opacity: var(--lg-iris);
   animation: lg-spin 16s linear infinite;
 }
 
 /* The logo. Authentik names it "authentik Logo" for a screen reader, in
- * text no brand setting reaches (FlowExecutor.ts at 2026.11.0). Drawn again
+ * text no brand setting reaches (FlowExecutor.ts at 2026.11.1). Drawn again
  * from the theme's own file, the one the page has fetched, with the brand's
  * title as its alternative text, it looks as it did and is read as
  * PurpleCoral. A browser that cannot replace an image so keeps Authentik's. */
@@ -330,7 +337,6 @@ html[data-theme="dark"] ak-interface-user {
 :host(ak-flow-executor) ak-loading-overlay {
   border-radius: inherit;
   background: rgb(255 255 255 / 0.08);
-  -webkit-backdrop-filter: blur(6px);
   backdrop-filter: blur(6px);
 }
 
@@ -353,7 +359,6 @@ html[data-theme="dark"] ak-interface-user {
 
 :host(ak-flow-card) .pf-c-title.pf-m-3xl {
   background-image: var(--lg-title-ink, none);
-  -webkit-background-clip: var(--lg-title-clip, border-box);
   background-clip: var(--lg-title-clip, border-box);
   -webkit-text-fill-color: var(--lg-title-fill, currentcolor);
   font-family: var(--lg-title-font, var(--pf-c-title--FontFamily));
@@ -439,9 +444,9 @@ html[data-theme="dark"] ak-interface-user {
     0 0 0 4px rgb(var(--lg-coral) / 0.2);
 }
 
-:host([part~="challenge"]) .pf-c-form-control:-webkit-autofill,
-:host(ak-stage-authenticator-validate-code) .pf-c-form-control:-webkit-autofill,
-:host(ak-stage-authenticator-validate-webauthn) .pf-c-form-control:-webkit-autofill {
+:host([part~="challenge"]) .pf-c-form-control:autofill,
+:host(ak-stage-authenticator-validate-code) .pf-c-form-control:autofill,
+:host(ak-stage-authenticator-validate-webauthn) .pf-c-form-control:autofill {
   -webkit-text-fill-color: var(--lg-text);
   caret-color: var(--lg-text);
   box-shadow:
@@ -464,7 +469,8 @@ html[data-theme="dark"] ak-interface-user {
     transform 0.5s var(--lg-spring),
     box-shadow 0.35s var(--lg-ease),
     background-position 0.8s var(--lg-ease),
-    background-color 0.35s var(--lg-ease);
+    background-color 0.35s var(--lg-ease),
+    --lg-lift 0.35s var(--lg-ease);
 }
 
 :host([part~="challenge"]) .pf-c-button.pf-m-primary,
@@ -531,8 +537,7 @@ html[data-theme="dark"] ak-interface-user {
 :host(ak-stage-authenticator-validate-webauthn) .pf-c-button.pf-m-secondary,
 :host(ak-stage-authenticator-validate-webauthn) .pf-c-button.pf-m-tertiary {
   color: var(--lg-text);
-  background: linear-gradient(165deg, var(--lg-fill-top), var(--lg-fill-bottom));
-  -webkit-backdrop-filter: blur(12px) saturate(1.6);
+  background: linear-gradient(165deg, color-mix(in srgb, var(--lg-fill-hover) calc(var(--lg-lift) * 100%), var(--lg-fill-top)), var(--lg-fill-bottom));
   backdrop-filter: blur(12px) saturate(1.6);
   box-shadow:
     inset 0 1px 0 var(--lg-rim),
@@ -548,7 +553,7 @@ html[data-theme="dark"] ak-interface-user {
 :host(ak-stage-authenticator-validate-webauthn) .pf-c-button.pf-m-secondary:hover,
 :host(ak-stage-authenticator-validate-webauthn) .pf-c-button.pf-m-tertiary:hover {
   transform: translateY(-1px);
-  background: linear-gradient(165deg, var(--lg-fill-hover), var(--lg-fill-bottom));
+  --lg-lift: 1;
   box-shadow:
     inset 0 1px 0 var(--lg-rim),
     inset 0 0 0 1px rgb(var(--lg-violet) / 0.3),
@@ -600,7 +605,7 @@ html[data-theme="dark"] ak-interface-user {
   border-radius: calc(var(--lg-radius-inner) + 0.375rem);
   color: var(--lg-text);
   text-align: start;
-  background: linear-gradient(165deg, var(--lg-fill-top), var(--lg-fill-bottom));
+  background: linear-gradient(165deg, color-mix(in srgb, var(--lg-fill-hover) calc(var(--lg-lift) * 100%), var(--lg-fill-top)), var(--lg-fill-bottom));
   box-shadow:
     inset 0 1px 0 var(--lg-rim),
     inset 0 0 0 1px var(--lg-edge),
@@ -609,7 +614,7 @@ html[data-theme="dark"] ak-interface-user {
 
 :host([part~="challenge"]) .pf-c-button.authenticator-button:hover {
   transform: translateY(-1px);
-  background: linear-gradient(165deg, var(--lg-fill-hover), var(--lg-fill-bottom));
+  --lg-lift: 1;
   box-shadow:
     inset 0 1px 0 var(--lg-rim),
     inset 0 0 0 1px rgb(var(--lg-violet) / 0.35),
@@ -694,7 +699,6 @@ html[data-theme="dark"] ak-interface-user {
 :host(ak-library-impl) .pf-c-page__title {
   width: fit-content;
   background-image: var(--lg-ink);
-  -webkit-background-clip: text;
   background-clip: text;
   -webkit-text-fill-color: transparent;
   font-family: var(--lg-font-display);
@@ -720,8 +724,7 @@ html[data-theme="dark"] ak-interface-user {
   --pf-c-card--BackgroundColor: transparent;
   border: 0;
   border-radius: 1.25rem;
-  background: linear-gradient(165deg, var(--lg-fill-top), var(--lg-fill-bottom)) var(--lg-tint);
-  -webkit-backdrop-filter: blur(18px) saturate(1.6);
+  background: linear-gradient(165deg, color-mix(in srgb, var(--lg-fill-hover) calc(var(--lg-lift) * 100%), var(--lg-fill-top)), var(--lg-fill-bottom)) var(--lg-tint);
   backdrop-filter: blur(18px) saturate(1.6);
   box-shadow:
     inset 0 1px 0 var(--lg-rim),
@@ -730,13 +733,13 @@ html[data-theme="dark"] ak-interface-user {
   transition:
     transform 0.5s var(--lg-spring),
     box-shadow 0.35s var(--lg-ease),
-    background 0.35s var(--lg-ease);
+    --lg-lift 0.35s var(--lg-ease);
 }
 
 :host(ak-library-impl) [part="card"]:hover,
 :host(ak-library-impl) [part="card"]:focus-within {
   transform: translateY(-2px);
-  background: linear-gradient(165deg, var(--lg-fill-hover), var(--lg-fill-bottom)) var(--lg-tint);
+  --lg-lift: 1;
   box-shadow:
     inset 0 1px 0 var(--lg-rim),
     inset 0 0 0 1px rgb(var(--lg-violet) / 0.35),
@@ -760,7 +763,6 @@ html[data-theme="dark"] ak-interface-user {
 :host(ak-library-impl) [part="card-title"] .clamp-wrapper {
   font-size: 0.9375rem;
   overflow-wrap: break-word;
-  -webkit-hyphens: auto;
   hyphens: auto;
 }
 
@@ -769,7 +771,6 @@ html[data-theme="dark"] ak-interface-user {
  * outside that root. */
 :host(ak-library-impl) ak-app-icon::part(icon) {
   background-image: var(--lg-ink);
-  -webkit-background-clip: text;
   background-clip: text;
   -webkit-text-fill-color: transparent;
   color: transparent;
@@ -803,8 +804,7 @@ html[data-theme="dark"] ak-interface-user {
   border-radius: 999px;
   color: var(--lg-text);
   font-weight: 600;
-  background: linear-gradient(165deg, var(--lg-fill-top), var(--lg-fill-bottom)) var(--lg-tint);
-  -webkit-backdrop-filter: blur(12px) saturate(1.6);
+  background: linear-gradient(165deg, color-mix(in srgb, var(--lg-fill-hover) calc(var(--lg-lift) * 100%), var(--lg-fill-top)), var(--lg-fill-bottom)) var(--lg-tint);
   backdrop-filter: blur(12px) saturate(1.6);
   box-shadow:
     inset 0 1px 0 var(--lg-rim),
@@ -813,12 +813,12 @@ html[data-theme="dark"] ak-interface-user {
   transition:
     transform 0.5s var(--lg-spring),
     box-shadow 0.35s var(--lg-ease),
-    background 0.35s var(--lg-ease);
+    --lg-lift 0.35s var(--lg-ease);
 }
 
 :host(ak-interface-user) .pf-c-button.pf-m-secondary:hover {
   transform: translateY(-1px);
-  background: linear-gradient(165deg, var(--lg-fill-hover), var(--lg-fill-bottom)) var(--lg-tint);
+  --lg-lift: 1;
   box-shadow:
     inset 0 1px 0 var(--lg-rim),
     inset 0 0 0 1px rgb(var(--lg-violet) / 0.3),
@@ -832,7 +832,6 @@ html[data-theme="dark"] ak-interface-user {
   border-radius: 1.25rem;
   color: var(--lg-text);
   background: linear-gradient(165deg, var(--lg-fill-top), var(--lg-fill-bottom)) var(--lg-tint);
-  -webkit-backdrop-filter: blur(18px) saturate(1.6);
   backdrop-filter: blur(18px) saturate(1.6);
   box-shadow:
     inset 0 1px 0 var(--lg-rim),
@@ -883,20 +882,10 @@ html[data-theme="dark"] ak-interface-user {
   }
 }
 
-@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  :host(ak-flow-executor) .pf-c-login__main,
-  :host(ak-library-impl) [part="card"],
-  :host(ak-interface-user) .pf-c-button.pf-m-secondary,
-  :host(ak-user-settings) .pf-c-card,
-  :host(ak-user-settings-flow-executor) .pf-c-card,
-  :host(ak-user-settings-password) .pf-c-card {
-    background: var(--lg-solid);
-  }
-}
-
 @media (prefers-reduced-transparency: reduce) {
   :host(ak-flow-executor) .pf-c-login__main,
   :host([part~="challenge"]) .pf-c-button.pf-m-secondary,
+  :host([part~="challenge"]) .pf-c-button.pf-m-tertiary,
   :host([part~="challenge"]) .pf-c-button.source-button:not(.pf-m-primary),
   :host([part~="challenge"]) .pf-c-button.authenticator-button,
   :host(ak-library-impl) [part="card"],
@@ -905,9 +894,10 @@ html[data-theme="dark"] ak-interface-user {
   :host(ak-user-settings-flow-executor) .pf-c-card,
   :host(ak-user-settings-password) .pf-c-card,
   :host(ak-stage-authenticator-validate-code) .pf-c-button.pf-m-secondary,
-  :host(ak-stage-authenticator-validate-webauthn) .pf-c-button.pf-m-secondary {
+  :host(ak-stage-authenticator-validate-code) .pf-c-button.pf-m-tertiary,
+  :host(ak-stage-authenticator-validate-webauthn) .pf-c-button.pf-m-secondary,
+  :host(ak-stage-authenticator-validate-webauthn) .pf-c-button.pf-m-tertiary {
     background: var(--lg-solid);
-    -webkit-backdrop-filter: none;
     backdrop-filter: none;
   }
 
@@ -973,7 +963,6 @@ html[data-theme="dark"] ak-interface-user {
   :host(ak-stage-authenticator-validate-webauthn) .pf-c-form-control {
     border: 1px solid CanvasText;
     background: Canvas;
-    -webkit-backdrop-filter: none;
     backdrop-filter: none;
   }
 

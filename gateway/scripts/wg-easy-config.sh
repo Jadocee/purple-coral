@@ -4,14 +4,25 @@
 # INIT_* in stacks/access.yaml seeds wg-easy's database on the first start and
 # is ignored after that, so a value changed in .env later reached nothing. This
 # applies, on every run, what can change in place: the host and port peers are
-# told to dial, the port wg0 listens on, and the DNS server peers are given. It
-# also sets two values that have no INIT_* variable, whose database defaults
-# would otherwise stand: the interface's device eth0, and peer keepalive 0.
+# told to dial, the port wg0 listens on and the DNS server peers are given. It
+# also sets three values that have no INIT_* variable, whose database defaults
+# would otherwise stand: the interface's device eth0, peer keepalive 0 and the
+# routing table auto.
 #
-# It empties wg-easy's hooks first. They are seeded to masquerade peers with
-# legacy iptables, which the Pi's kernel does not have: wg-quick up then fails
-# and wg-easy exits at every start. The firewall masquerades peers instead
-# (config/templates/nftables/gateway.nft.tmpl, gateway_nat).
+# It empties wg-easy's hooks first, and sets its routing table to off, both in
+# its database with wg-easy stopped, so neither needs a login. The hooks are
+# seeded to masquerade peers with legacy iptables, which the Pi's kernel does
+# not have: wg-quick up then fails and wg-easy exits at every start. The
+# firewall masquerades peers instead (config/templates/nftables/
+# gateway.nft.tmpl, gateway_nat).
+#
+# With the table auto, wg-quick routes every peer's Server Allowed IPs through
+# wg0 for all of this host's traffic, its containers' and its peers' included,
+# and a peer given 0.0.0.0/0 there takes everything bound for the internet,
+# which it does not forward: git and image pulls then time out while the LAN
+# still answers (add_default, in the image's wg-quick). Off adds no route at
+# all. wg0's own address routes the tunnel's range, which is all its peers
+# need.
 #
 # The tunnel's CIDR is compared, and changed only with --renumber: wg-easy then
 # gives every peer a new address, which breaks every configuration imported
@@ -30,8 +41,9 @@
 #
 #   --check     compare only, and change nothing. What make smoke runs. It
 #               also fails while an admin account that has a password has no
-#               TOTP (AGENTS.md §5), and while wg0 takes from a peer a source
-#               wg-easy does not give it
+#               TOTP (AGENTS.md §5), while wg0 takes from a peer a source
+#               wg-easy does not give it and while a route sends this host's
+#               own traffic outside the tunnel into wg0
 #   --check-password
 #               ask wg-easy's password login, changing nothing, whether a
 #               password Dozzle and Vector can read still opens admin's
@@ -70,38 +82,49 @@ KEEPALIVE=25
 # does not and admin has TOTP on, so a login would be refused, 4 when it cannot
 # be read, and 2 when it cannot be looked at from here, without python3. The
 # volume is root's Podman's, which require_root above answers. With TOTP on,
-# this read is the only way a converge can succeed. Two of the lines are worse
-# than drift: a setup_step other than 0 means the wizard that creates the
-# administrator for any anonymous caller is open, and eth0 as the device on a Pi
-# whose LAN is not eth0 means peers reach nothing. Under --check, an admin
-# account with a password and no TOTP is a line too.
+# this read is the only way a converge can succeed. Three of the lines are worse
+# than drift. A setup_step other than 0 means the wizard that creates the
+# administrator for any anonymous caller is open. eth0 as the device on a Pi
+# whose LAN is not eth0 means peers reach nothing. A routing table other than
+# off lets one peer's Server Allowed IPs take the Pi's own traffic. Under
+# --check, an admin account with a password and no TOTP is a line too, and so
+# is a route that sends this host's traffic outside the tunnel into wg0.
 #
 # TOTP is read here, never inferred from the API: 15.5.0 answers a TOTP
 # account's Basic login with the same 401 "Session failed" as a wrong password
 # (server/utils/session.ts L102-108), so a refusal cannot tell the two apart.
 db_check() {
-  local db live="" allowed="" shakes=""
+  local folder live="" allowed="" shakes="" routes=""
   # Under --check, the peers wg0 holds, as WireGuard reports them: each
   # public key, and whether a preshared key is set, never the key itself, the
-  # sources wg0 takes from it and when it last completed a handshake. A read
-  # that fails is "unread". One that succeeds with no peers is empty.
+  # sources wg0 takes from it and when it last completed a handshake. Then
+  # every IPv4 route through wg0, in every table, as the host network
+  # namespace wg-easy shares holds it. A read that fails is "unread". One that
+  # succeeds with nothing to list is empty.
   if [[ "${MODE}" == check ]]; then
     live="$(podman exec gw-wg-easy wg show wg0 preshared-keys 2>/dev/null |
             awk 'NF == 2 {print $1, ($2 == "(none)" ? "none" : "set")}'; exit "${PIPESTATUS[0]}")" || live="unread"
     allowed="$(podman exec gw-wg-easy wg show wg0 allowed-ips 2>/dev/null)" || allowed="unread"
     shakes="$(podman exec gw-wg-easy wg show wg0 latest-handshakes 2>/dev/null)" || shakes="unread"
+    routes="$(podman exec gw-wg-easy ip -4 route show table all dev wg0 2>/dev/null)" || routes="unread"
   fi
   if ! command -v python3 >/dev/null; then echo "python3 is not installed"; return 2; fi
-  db="$(volume_path gw_wg_easy 2>/dev/null)/wg-easy.db"
-  WG_LIVE="${live}" WG_ALLOWED="${allowed}" WG_SHAKES="${shakes}" python3 - "${db}" "${MODE}" "${LAN_IF}" "${WG_SUBNET}" "${WG_PORT}" "${WG_HOST}" "${PI_LAN_IP}" "${KEEPALIVE}" \
+  # wg-easy writes its volume, so its database is opened as
+  # ../tools/nofollow.py opens a container's file, through no link it put there.
+  folder="$(volume_path gw_wg_easy 2>/dev/null)"
+  WG_LIVE="${live}" WG_ALLOWED="${allowed}" WG_SHAKES="${shakes}" WG_ROUTES="${routes}" python3 -I -B - "${ROOT}/../tools" "${folder}" "${MODE}" "${LAN_IF}" "${WG_SUBNET}" "${WG_PORT}" "${WG_HOST}" "${PI_LAN_IP}" "${KEEPALIVE}" \
       "${DOMAIN:-<DOMAIN>}" "${WG_ADMIN_SUBNET:-}" <<'WGPY'
 import base64, binascii, datetime, ipaddress, json, os, sqlite3, sys, time
-db, mode, lan_if, subnet, port, host, dns, keepalive, domain, admin_subnet = sys.argv[1:11]
+tools, folder, mode, lan_if, subnet, port, host, dns, keepalive, domain, admin_subnet = sys.argv[1:12]
+sys.path.insert(0, tools)
+import nofollow
+db = os.path.join(folder, "wg-easy.db")
 try:
-    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    con = nofollow.sqlite(folder, "wg-easy.db")
     step = con.execute("select setup_step from general_table").fetchone()[0]
     users = con.execute("select count(*) from users_table").fetchone()[0]
-    dev, cidr, iport = con.execute("select device, ipv4_cidr, port from interfaces_table where name = 'wg0'").fetchone()
+    dev, cidr, iport, rtable = con.execute(
+        "select device, ipv4_cidr, port, routing_table from interfaces_table where name = 'wg0'").fetchone()
     uhost, uport, udns, ka = con.execute(
         "select host, port, default_dns, default_persistent_keepalive from user_configs_table where id = 'wg0'").fetchone()
     hooks = con.execute("select pre_up, post_up, pre_down, post_down from hooks_table where id = 'wg0'").fetchone()
@@ -117,6 +140,9 @@ try:
 except (sqlite3.Error, TypeError) as exc:
     print(f"could not read {db}: {exc}")
     sys.exit(4)
+except OSError as exc:
+    print(f"could not read {db}: {exc.strerror}")
+    sys.exit(4)
 # With admin's TOTP on, make reload's login is refused, so each fix is in the UI.
 totp = bool(totp and totp[0])
 def fix(ui):
@@ -126,6 +152,15 @@ if step != 0 or users == 0:
     out.append(f"setup is not finished (setup_step {step}, {users} users): the wizard is open, and an anonymous request to it creates the administrator")
 if dev != lan_if:
     out.append(f"the interface's device is {dev}, not {lan_if}: {fix('Device in Admin > Interface, then Restart Interface there')}")
+# wg-quick reads Table from wg0.conf, which wg-easy writes from this column
+# (generateServerInterface). Anything but off routes peers' Server Allowed
+# IPs through wg0 (wg-quick's add_route), and auto with 0.0.0.0/0 among them
+# puts all of this host's internet traffic there (add_default).
+if rtable != "off":
+    out.append(f"wg-easy's routing table is {rtable}, not off, so wg-quick routes peers' Server Allowed IPs through wg0."
+               f" With auto, a peer given 0.0.0.0/0 there takes everything this host sends to the internet:"
+               " sudo ./scripts/wg-easy-config.sh sets it to off and restarts wg-easy, needing neither a login nor"
+               " the internet. make reload runs it too")
 if cidr != subnet:
     move = (f"put WG_SUBNET back to {cidr} in .env, or Change CIDR in Admin > Interface and Restart Interface there,"
             " which breaks every configuration imported so far") if totp else "make reload RENUMBER=1 moves every peer"
@@ -171,9 +206,10 @@ if mode == "check":
         claims = [str(r) for r in ranges if r.version == 4 and r.overlaps(wg_net)]
         dead = [str(r) for r in ranges if not (r.version == 4 and r.overlaps(wg_net))]
         if dead:
-            notes.append(f"note  peer {name}'s Server Allowed IPs {', '.join(dead)} lie outside WG_SUBNET {wg_net}, and the "
-                         f"firewall takes nothing else from wg0, IPv6 included, so the site-to-site route they ask for "
-                         f"carries nothing")
+            unrouted = ", and with the routing table off nothing is routed to them" if rtable == "off" else ""
+            notes.append(f"note  peer {name}'s Server Allowed IPs {', '.join(dead)} lie outside WG_SUBNET {wg_net}. The "
+                         f"firewall takes nothing else from wg0, IPv6 included{unrouted}, so the site-to-site link they "
+                         f"ask for carries nothing")
         if claims:
             admins = ", WG_ADMIN_SUBNET's among them" if admin_net and any(
                 ipaddress.ip_network(c).overlaps(admin_net) for c in claims) else ""
@@ -270,6 +306,34 @@ if mode == "check":
         absent = sorted(name for public, (name, _, _) in given.items() if public not in held)
         if absent:
             notes.append(f"note  wg0 does not hold {len(absent)} enabled peer(s): {', '.join(absent)}. R{restart[1:]}")
+    # A route through wg0 to anything outside the tunnel's own range, in any
+    # table, sends this host's own traffic for it to a peer. With the routing
+    # table off wg-quick adds none, and wg0's address gives the one route the
+    # tunnel needs, to its own range. A table other than off, a hook or a
+    # command run by hand adds the rest. The kernel's routes of type local,
+    # broadcast, anycast and multicast are wg0's own address, and lead nowhere.
+    routes = os.environ.get("WG_ROUTES", "")
+    if routes == "unread":
+        notes.append("note  wg0's routes were NOT read (podman exec gw-wg-easy ip route failed), so whether it takes"
+                     " this host's own traffic is unverified")
+    else:
+        tunnel = ipaddress.ip_network(cidr, strict=False)
+        undo = "the routing table's fix above removes it" if rtable != "off" else restart
+        for line in routes.splitlines():
+            words = line.split()
+            if not words or words[0] in ("local", "broadcast", "anycast", "multicast"):
+                continue
+            table = words[words.index("table") + 1] if "table" in words[:-1] else "main"
+            try:
+                dest = ipaddress.ip_network("0.0.0.0/0" if words[0] == "default" else words[0], strict=False)
+            except ValueError:
+                out.append(f"wg0 holds a route this check cannot read, {line.strip()}, so whether it takes this host's"
+                           " own traffic is unknown")
+                continue
+            if dest.version == 4 and dest.subnet_of(tunnel):
+                continue
+            out.append(f"a route sends this host's own traffic for {dest} into wg0 (table {table}), outside the"
+                       f" tunnel's {tunnel}: {undo}")
     # A key a device no longer uses is one whoever holds that device, lost or
     # sold, still holds. A peer whose last handshake is older than this, or
     # that has had none since it was made this long ago, is named, for
@@ -379,41 +443,67 @@ if [[ "${MODE}" == password ]]; then
   exit $?
 fi
 
-# The hooks are emptied in the database with wg-easy stopped: while they fail,
-# wg-easy exits before its API can change them. Stopping it runs the old
-# PostDown first, and wg-quick runs an empty hook as nothing.
-empty_hooks() {
-  local db hooks
-  db="$(volume_path gw_wg_easy 2>/dev/null)/wg-easy.db"
-  [[ -f "${db}" ]] || return 0
-  hooks="$(python3 -c '
+# The hooks are emptied, and the routing table set to off, in the database with
+# wg-easy stopped: while the hooks fail, wg-easy exits before its API can
+# change them, and with TOTP on the API refuses this script's login. Stopping
+# it runs wg-quick down on wg0.conf as it was, its PostDown first, and every
+# route through wg0 goes with wg0. Starting it writes wg0.conf from the
+# database, and wg-quick runs an empty hook as nothing. The database is opened
+# as db_check opens it, through no link wg-easy put in its volume.
+#
+# wg-quick's rules for table 51820, which auto with a 0.0.0.0/0 adds, usually
+# stay until the next boot. wg-quick down removes them only while wg0 keeps
+# the fwmark wg-quick up gave it, and the wg syncconf wg-easy runs after every
+# start and save clears it. They send nothing anywhere while the table is
+# empty, and with the table off nothing fills it.
+SETTLE_PY="$(cat <<'SETTLE'
 import sqlite3, sys
-con = sqlite3.connect(f"file:{sys.argv[1]}?mode=ro", uri=True)
-row = con.execute("select pre_up || post_up || pre_down || post_down from hooks_table where id = ?", ("wg0",)).fetchone()
-print((row[0] if row else "").strip())' "${db}")" || { echo "could not read wg-easy's hooks in ${db}" >&2; return 1; }
-  [[ -z "${hooks}" ]] && return 0
-  systemctl stop gw-wg-easy.service || { echo "could not stop gw-wg-easy to empty its hooks" >&2; return 1; }
-  if ! python3 -c '
-import sqlite3, sys
-con = sqlite3.connect(sys.argv[1])
-with con:
-    con.execute("update hooks_table set pre_up = ?, post_up = ?, pre_down = ?, post_down = ? where id = ?", ("", "", "", "", "wg0"))' "${db}"; then
-    echo "could not empty wg-easy's hooks in ${db}" >&2
+sys.path.insert(0, sys.argv[1])
+import nofollow
+folder, action = sys.argv[2:4]
+try:
+    con = nofollow.sqlite(folder, "wg-easy.db", mode="rw" if action == "settle" else "ro")
+    with con:
+        if action == "settle":
+            con.execute("update hooks_table set pre_up = ?, post_up = ?, pre_down = ?, post_down = ? where id = ?",
+                        ("", "", "", "", "wg0"))
+            con.execute("update interfaces_table set routing_table = ? where name = ?", ("off", "wg0"))
+        else:
+            hooks = con.execute("select pre_up || post_up || pre_down || post_down from hooks_table where id = ?",
+                                ("wg0",)).fetchone()
+            table = con.execute("select routing_table from interfaces_table where name = ?", ("wg0",)).fetchone()
+            print("yes" if hooks and (hooks[0] or "").strip() else "no", "".join(str(table[0] if table else "").split()) or "none")
+except (OSError, sqlite3.Error) as exc:
+    sys.exit("could not %s wg-easy's database in %s/wg-easy.db: %s" % (action, folder, getattr(exc, "strerror", None) or exc))
+SETTLE
+)"
+settle() {
+  local folder state hooks table
+  folder="$(volume_path gw_wg_easy 2>/dev/null)"
+  [[ -e "${folder}/wg-easy.db" || -L "${folder}/wg-easy.db" ]] || return 0
+  state="$(python3 -I -B -c "${SETTLE_PY}" "${ROOT}/../tools" "${folder}" read)" || return 1
+  read -r hooks table <<<"${state}"
+  [[ "${hooks}" == no && "${table}" == off ]] && return 0
+  systemctl stop gw-wg-easy.service || { echo "could not stop gw-wg-easy to settle its database" >&2; return 1; }
+  if ! python3 -I -B -c "${SETTLE_PY}" "${ROOT}/../tools" "${folder}" settle; then
     systemctl start gw-wg-easy.service
     return 1
   fi
   systemctl start gw-wg-easy.service || { echo "could not start gw-wg-easy" >&2; return 1; }
-  echo "hooks emptied, so wg-quick runs no iptables: the firewall masquerades peers"
+  [[ "${hooks}" == yes ]] && echo "hooks emptied, so wg-quick runs no iptables: the firewall masquerades peers"
+  [[ "${table}" != off ]] && echo "routing table set to off, was ${table}, so wg0 takes none of this host's own traffic"
+  return 0
 }
-empty_hooks || exit 1
+settle || exit 1
 
 db_rc=0
 db_said="$(db_check)" || db_rc=$?
 if [[ ${db_rc} -eq 0 ]]; then
   cat <<ALREADY
-wg-easy's database already agrees with .env, so nothing was changed and no
-login was needed: device ${LAN_IF}, wg0 on ${WG_PORT}, tunnel ${WG_SUBNET}, peers
-dialling ${WG_HOST}:${WG_PORT} and resolving through ${PI_LAN_IP}, keepalive ${KEEPALIVE}.
+wg-easy's database agrees with .env, so nothing was changed through its API and
+no login was needed: device ${LAN_IF}, routing table off, wg0 on ${WG_PORT}, tunnel
+${WG_SUBNET}, peers dialling ${WG_HOST}:${WG_PORT} and resolving through ${PI_LAN_IP},
+keepalive ${KEEPALIVE}.
 ALREADY
   exit 0
 fi

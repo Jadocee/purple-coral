@@ -252,11 +252,11 @@ here unchanged, as do the estate's writing rules (the estate's AGENTS.md
   `validate.sh` reads a heredoc's stderr as a failure, so a warning becomes
   one. Every heredoc compiles under 3.11 and 3.13 with warnings as errors.
 - **Versions checked against**, for this host: keepalived 2.3.3 (Debian trixie),
-  AdGuard Home v1.0.2, Unbound 1.26.3, systemd 257, NetworkManager 1.52.1,
+  AdGuard Home v1.0.3, Unbound 1.26.3, systemd 257, NetworkManager 1.52.1,
   OpenSSL 3.5.10 (trixie's, which makes the certificate) and Python, both 3.13
   (trixie's, which runs every script's Python) and 3.11. On the gateway's side:
-  adguardhome-sync v0.10.2 (its `stacks/dns.yaml` pin, whose go.mod requires Go
-  1.27.4) and Python 3.11 and 3.13, which pin the certificate. Off-site:
+  adguardhome-sync v0.10.3 (its `stacks/dns.yaml` pin, whose go.mod requires Go
+  1.27.5) and Python 3.11 and 3.13, which pin the certificate. Off-site:
   healthchecks v4.4 (`hc/api`, `hc/settings.py`), whose `/log`, `/fail`, POST
   handling and endpoint suffixes `heartbeat.sh` and `validate.sh` rely on.
 

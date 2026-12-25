@@ -10,11 +10,15 @@
 #   header           - the banner image atop the boards, uploaded as a media
 #                      named for its content, and the rule naming it that
 #                      ends the custom CSS
-#   apps             - the links on the boards, and what Homarr pings for each
+#   apps             - the links on the boards, and what Homarr pings for
+#                      each. One with vm: is the apps or personal VM's,
+#                      linked while LINK_APPS or LINK_PERSONAL names it, and
+#                      never pinged
 #   integrations     - the services the boards read, each with its key from
 #                      .env. One whose key is made in its own app waits for it
 #   groups           - Authentik's, one of them acting through every integration
-#   boards           - private, their items, who may view them, home boards
+#   boards           - private, their items, who may view them, home boards,
+#                      and the other VMs' links below every widget
 #   costs            - the cost summary a board's notebook shows, worked out
 #                      here from the declared figures
 #   sign-in          - Authentik alone, and its discovery document as Homarr
@@ -99,7 +103,7 @@ def changed(noun, done, gone):
     parts += ["removed the %s%s %s" % (noun, "s" if len(gone) > 1 else "", listed(gone))] if gone else []
     return "; ".join(parts)
 
-# What this script can converge, from Homarr's own definitions at v2.16.0: the
+# What this script can converge, from Homarr's own definitions at v2.17.1: the
 # integration kinds whose one secret is an API key (packages/definitions/src/
 # integration.ts, secretKinds), and the widgets, each with the kinds it takes,
 # whether it refuses to save without one, and how many it takes at most
@@ -138,7 +142,7 @@ LATER = {"BAZARR_API_KEY": "make firstrun adopts Bazarr's from its settings",
 # other field is held to them. The analytics identity is Homarr's own, which
 # no call sets, and so is the last release an administrator was shown as new,
 # which with NO_EXTERNAL_CONNECTION Homarr never learns of
-# (packages/request-handler/src/update-checker.ts at v2.16.0).
+# (packages/request-handler/src/update-checker.ts at v2.17.1).
 DEFAULTS = {"analytics": {"enableGeneral": True},
             "crawlingAndIndexing": {"noIndex": True, "noFollow": True, "noTranslate": True, "noSiteLinksSearchBox": False},
             "board": {"homeBoardId": None, "mobileHomeBoardId": None, "enableStatusByDefault": True, "forceDisableStatus": False},
@@ -181,6 +185,10 @@ EVERYONE, ADMINS, ACCOUNT = "everyone", "credentials-admin", "homarr-converge"
 # watches or requests. SABnzbd's key runs its whole queue.
 OPERATORS, OPERATED = "gateway-admins", {"qBittorrent", "sabNzbd", "prowlarr", "jellyfin", "seerr"}
 
+# The VMs whose services a board may link, each while LINK_<VM> in .env
+# names it, as the gateway's make vm-env writes it there.
+LINKED = ("apps", "personal")
+
 # A text's length as Homarr limits it: JavaScript's, in UTF-16 code units.
 def js_len(s):
     return len(s.encode("utf-16-le")) // 2
@@ -209,15 +217,15 @@ def image_type(data):
 
 # What Homarr's sanitiser keeps of an SVG as it serves it: DOMPurify's svg and
 # svgFilters profiles (apps/nextjs/src/app/api/user-medias/[id]/route.ts at
-# v2.16.0, dompurify 3.4.17 as its image ships it, src/tags.ts, the same as
-# at 3.4.11). Every other element goes, <use> among them, which
-# Illustrator's symbols, Figma's image fills and cairo's glyphs draw through,
-# and a banner drawn so comes out an empty box.
+# v2.17.1, dompurify 3.5.1 as its image ships it, src/tags.ts, which drops
+# four attribute names 3.4.17 listed as elements). Every other element goes,
+# <use> among them, which Illustrator's symbols, Figma's image fills and
+# cairo's glyphs draw through, and a banner drawn so comes out an empty box.
 SVG_NS = "{http://www.w3.org/2000/svg}"
 SVG_KEPT = {n.lower() for n in (
     "svg a altglyph altglyphdef altglyphitem animatecolor animatemotion animatetransform circle clippath defs desc ellipse"
-    " enterkeyhint exportparts filter font g glyph glyphref hkern image inputmode line lineargradient marker mask metadata"
-    " mpath part path pattern polygon polyline radialgradient rect stop style switch symbol text textpath title tref tspan"
+    " filter font g glyph glyphref hkern image line lineargradient marker mask metadata"
+    " mpath path pattern polygon polyline radialgradient rect stop style switch symbol text textpath title tref tspan"
     " view vkern feBlend feColorMatrix feComponentTransfer feComposite feConvolveMatrix feDiffuseLighting"
     " feDisplacementMap feDistantLight feDropShadow feFlood feFuncA feFuncB feFuncG feFuncR feGaussianBlur feImage feMerge"
     " feMergeNode feMorphology feOffset fePointLight feSpecularLighting feSpotLight feTile feTurbulence").split()}
@@ -240,7 +248,7 @@ def svg_elements(data):
     return counted, None
 
 # And of their attributes, those the same profiles name, DOMPurify's svg and
-# xml lists (src/attrs.ts at 3.4.17), matched by their names in lower case,
+# xml lists (src/attrs.ts at 3.5.1), matched by their names in lower case,
 # with any data- or aria- attribute (src/regexp.ts). Every other goes: fr,
 # a radial gradient's focal radius, among them, and a drawing that rests on
 # one comes out otherwise. One in a namespace but xlink's or xml's,
@@ -396,7 +404,7 @@ def load():
 
     # The custom CSS lives in its own file beside the declaration, read as it
     # is but for a byte-order mark, which would void its first rule. Homarr
-    # keeps 16,384 characters (packages/validation/src/theme.ts at v2.16.0)
+    # keeps 16,384 characters (packages/validation/src/theme.ts at v2.17.1)
     # and puts the text in a <style>.
     css = None
     if "css" in top:
@@ -504,8 +512,16 @@ def load():
         where = "apps.%s" % key
         if not isinstance(key, str) or not re.fullmatch(r"[a-z0-9-]+", key):
             bad("the app key %r is not lower-case letters, digits or '-'" % (key,))
-        a = mapping(where, a, {"profile", "name", "href", "ping", "icon"}, ("name", "href", "icon"))
-        profile(where, a)
+        a = mapping(where, a, {"profile", "name", "href", "ping", "icon", "vm"}, ("name", "href", "icon"))
+        if "vm" in a:
+            if a["vm"] not in LINKED:
+                bad("%s.vm is %r, not %s" % (where, a["vm"], " or ".join(LINKED)))
+            if "ping" in a:
+                bad("%s pings a service of the %s VM, which Homarr reaches by no name on media_apps" % (where, a["vm"]))
+            if a.get("profile") is not None:
+                text(where + ".profile", a["profile"], r"[a-z0-9-]+")
+        else:
+            profile(where, a)
         text(where + ".name", a.get("name"), r"\S(.{0,62}\S)?")
         text(where + ".href", a.get("href"), r"https?://\S+")
         text(where + ".icon", a.get("icon"), ICON)
@@ -545,25 +561,30 @@ def load():
         where = "boards.%s" % name
         if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,255}", name):
             bad("the board name %r is not letters, digits, '-' or '_', which Homarr refuses (validation/src/board.ts)" % (name,))
-        b = mapping(where, b, {"view", "tiles", "apps", "widgets"}, ("view",))
+        b = mapping(where, b, {"view", "tiles", "apps", "widgets", "links", "link_tiles"}, ("view",))
         viewers = set(group_list(where + ".view", b.get("view", []), groups))
         if not viewers:
             bad("%s is viewed by no group" % where)
-        if "apps" in b:
-            if not isinstance(b["apps"], list):
-                bad("%s.apps is not a list" % where)
-            for a in b.get("apps") or []:
+        for list_key, tiles_key, other in (("apps", "tiles", False), ("links", "link_tiles", True)):
+            if list_key not in b:
+                continue
+            if not isinstance(b[list_key], list):
+                bad("%s.%s is not a list" % (where, list_key))
+            for a in b.get(list_key) or []:
                 if a not in apps:
-                    bad("%s.apps names the app %r, which apps does not declare" % (where, a))
+                    bad("%s.%s names the app %r, which apps does not declare" % (where, list_key, a))
+                elif ("vm" in (apps[a] or {})) != other:
+                    bad("%s.%s names the app %s, %s" % (where, list_key, a, "which is this VM's: list it in apps" if other
+                                                        else "which is another VM's: list it in links"))
                 item_ids.setdefault("%s-app-%s" % (name, a), []).append(where)
-            tiles = mapping(where + ".tiles", b.get("tiles"), {"base", "mobile"}, ("base", "mobile"))
+            tiles = mapping("%s.%s" % (where, tiles_key), b.get(tiles_key), {"base", "mobile"}, ("base", "mobile"))
             for layout in ("base", "mobile"):
-                t = mapping("%s.tiles.%s" % (where, layout), tiles.get(layout, {}), {"from", "size", "per_row"}, ("from", "size", "per_row"))
+                t = mapping("%s.%s.%s" % (where, tiles_key, layout), tiles.get(layout, {}), {"from", "size", "per_row"}, ("from", "size", "per_row"))
                 ok = (isinstance(t.get("from"), list) and len(t["from"]) == 2 and isinstance(t.get("size"), list)
                       and len(t["size"]) == 2 and isinstance(t.get("per_row"), int) and t["per_row"] >= 1
                       and all(isinstance(n, int) for n in t["from"] + t["size"]))
                 if not ok:
-                    bad("%s.tiles.%s is not from: [x, y], size: [width, height], per_row: n" % (where, layout))
+                    bad("%s.%s.%s is not from: [x, y], size: [width, height], per_row: n" % (where, tiles_key, layout))
         for key, w in (mapping(where + ".widgets", b.get("widgets") or {}, None)).items():
             ww = "%s.widgets.%s" % (where, key)
             w = mapping(ww, w, {"profile", "kind", "integrations", "base", "mobile", "content"}, ("kind", "base", "mobile"))
@@ -713,8 +734,16 @@ def load():
     if problems:
         return None, problems
 
+    linked = {vm: {t.strip() for t in env.get("LINK_%s" % vm.upper(), "").split(",") if t.strip()} for vm in LINKED}
+
     def resolve(on, every_key=False):
         enabled = lambda e: (e or {}).get("profile") is None or e["profile"] in on
+
+        def shown(a):
+            vm = (a or {}).get("vm")
+            if vm is None:
+                return enabled(a)
+            return every_key or (vm in linked[vm] and (a.get("profile") is None or a["profile"] in linked[vm]))
         out = {"settings": {k: dict(v, **(settings.get(k) or {})) for k, v in DEFAULTS.items()}, "groups": [{"name": n, "home": (g or {}).get("home"), "interact": (g or {}).get("interact") is True}
                                                 for n, g in groups.items()],
                "search_engines": {k: {"name": e["name"], "short": e["short"], "urlTemplate": sub(e["url"]), "iconUrl": sub(e["icon"]),
@@ -724,7 +753,7 @@ def load():
             out["settings"]["branding"].update(themeId="custom", customTheme=THEME(css))
         out["header"] = header
         for key, a in apps.items():
-            if enabled(a):
+            if shown(a):
                 out["apps"][key] = {"name": a["name"], "href": sub(a["href"]), "pingUrl": sub(a["ping"]) if a.get("ping") else None,
                                     "iconUrl": sub(a["icon"]), "description": None}
         waiting = {}
@@ -738,18 +767,19 @@ def load():
                                         "app": i.get("app")}
         for name, b in boards.items():
             items = []
-            tiles = [a for a in b.get("apps") or [] if a in out["apps"]]
-            for n, a in enumerate(tiles):
-                place = {}
-                for layout in ("base", "mobile"):
-                    t = b["tiles"][layout]
-                    (x, y), (w, h), per = t["from"], t["size"], t["per_row"]
-                    place[layout] = [x + n % per * w, y + n // per * h, w, h]
-                # From v2.9.0 an app opens by openIn, and a save rewrites the
-                # openInNewTab before it, which would differ at every run
-                # (packages/validation/src/app-model.ts at v2.16.0).
-                items.append(dict({"id": "%s-app-%s" % (name, a), "kind": "app", "app": a, "integrations": [],
-                                   "options": {"openIn": "newTab", "pingEnabled": bool(out["apps"][a]["pingUrl"])}}, **place))
+            for list_key, tiles_key in (("apps", "tiles"), ("links", "link_tiles")):
+                tiles = [a for a in b.get(list_key) or [] if a in out["apps"]]
+                for n, a in enumerate(tiles):
+                    place = {}
+                    for layout in ("base", "mobile"):
+                        t = b[tiles_key][layout]
+                        (x, y), (w, h), per = t["from"], t["size"], t["per_row"]
+                        place[layout] = [x + n % per * w, y + n // per * h, w, h]
+                    # From v2.9.0 an app opens by openIn, and a save rewrites
+                    # the openInNewTab before it, which would differ at every
+                    # run (packages/validation/src/app-model.ts at v2.17.1).
+                    items.append(dict({"id": "%s-app-%s" % (name, a), "kind": "app", "app": a, "integrations": [],
+                                       "options": {"openIn": "newTab", "pingEnabled": bool(out["apps"][a]["pingUrl"])}}, **place))
             for key, w in (b.get("widgets") or {}).items():
                 if not enabled(w):
                     continue
@@ -972,7 +1002,7 @@ def bootstrap():
         api.m("apiKeys.delete", {"apiKeyId": key["id"]})
     # A key that writes, as the converge does. From v2.11 the call takes an
     # object or nothing, and refuses the null a call without one sends
-    # (packages/api/src/router/apiKeys.ts at v2.16.0). Before, it took none.
+    # (packages/api/src/router/apiKeys.ts at v2.17.1). Before, it took none.
     key = (api.m("apiKeys.create", {"readOnly": False}) or {}).get("apiKey", "")
     if not re.fullmatch(r"[0-9a-f]{8}\.[0-9a-f]{48}", key):
         fail("Homarr made no API key of the form it should")
@@ -1097,7 +1127,7 @@ def header_part(api, want):
         fail("config/static/homarr/%s changed while homarr.sh read it: make dashboard again" % want["file"])
         return None, []
     # Each file uploaded, as {id, url} from v2.9.0, its ID alone before
-    # (packages/api/src/router/medias/media-router.ts at v2.16.0).
+    # (packages/api/src/router/medias/media-router.ts at v2.17.1).
     ids = api.upload(want["media"], want["type"], content) or []
     made = ids[0]["id"] if len(ids) == 1 and isinstance(ids[0], dict) and isinstance(ids[0].get("id"), str) else ""
     # The ID goes into the CSS, so it must be what createId makes.
@@ -1168,7 +1198,7 @@ def jobs_part(api):
 
 # Homarr seeds its assistant at every start that finds none, on and asking
 # Homarr's own hosted provider at homarr.dev, whatever NO_EXTERNAL_CONNECTION
-# says (packages/db/migrations/seed.ts at v2.16.0), and every signed-in user is
+# says (packages/db/migrations/seed.ts at v2.17.1), and every signed-in user is
 # then offered a chat that would send what they can read there. Nothing here
 # declares one. clearCredentials turns it off without asking the provider
 # anything, as updateConfiguration would (packages/api/src/router/assistant.ts).
@@ -1185,7 +1215,7 @@ def assistant_part(api):
 
 def widgets_part(api):
     # Homarr seeds its sample custom widgets by id and puts back any that is
-    # missing at each start (seedDefaultCustomWidgetsAsync at v2.16.0). A copy
+    # missing at each start (seedDefaultCustomWidgetsAsync at v2.17.1). A copy
     # stored by upstream's image names jsDelivr, so it is removed, and the
     # next start seeds it again from the image built here, its addresses
     # Homarr's own (images/homarr). One someone made that names jsDelivr is

@@ -37,25 +37,28 @@ load_env .env
 # Each value Inbox Zero needs from the household, in the order asked:
 # key | secret | what it is
 VALUES=(
-  "INBOX_ZERO_ALLOWED_EMAILS|no|the Google addresses that may make an account, comma-separated: yours and your partner's"
+  "INBOX_ZERO_ALLOWED_EMAILS|no|the addresses that may make an account, comma-separated: each partner's as their Authentik account holds it"
   "INBOX_ZERO_GOOGLE_CLIENT_ID|no|the OAuth client's ID, ending in .apps.googleusercontent.com"
   "INBOX_ZERO_GOOGLE_CLIENT_SECRET|yes|the OAuth client's secret"
   "INBOX_ZERO_PUBSUB_TOPIC|no|the topic, projects/<project>/topics/<topic>"
   "INBOX_ZERO_PUBSUB_SUBSCRIPTION|no|the pull subscription, projects/<project>/subscriptions/<name>"
   "INBOX_ZERO_PUBSUB_KEY|yes|the relay's service account key, its JSON file base64-encoded on one line"
-  "INBOX_ZERO_LLM_PROVIDER|no|the model's provider: anthropic, openai, google, openrouter or groq"
+  "INBOX_ZERO_LLM_PROVIDER|no|the model's provider: ollama, the media VM's on its card, or anthropic, openai, google, openrouter or groq"
   "INBOX_ZERO_LLM_API_KEY|yes|the provider's API key"
 )
 
-# Why a value will not do, or nothing when it will.
+# Why a value will not do, or nothing when it will. Ollama, the media VM's,
+# needs no key.
 #   judge KEY VALUE
 judge() {
-  JUDGE_VALUE="$2" python3 -I - "$1" <<'JUDGE'
+  JUDGE_VALUE="$2" JUDGE_PROVIDER="${INBOX_ZERO_LLM_PROVIDER:-}" python3 -I - "$1" <<'JUDGE'
 import base64, binascii, json, os, re, sys
 key, v = sys.argv[1], os.environ["JUDGE_VALUE"]
 project = r"[a-z][a-z0-9-]{4,28}[a-z0-9]"
 why = ""
-if not v:
+if key == "INBOX_ZERO_LLM_API_KEY" and os.environ["JUDGE_PROVIDER"] == "ollama":
+    pass
+elif not v:
     why = "it is empty"
 elif key == "INBOX_ZERO_ALLOWED_EMAILS":
     bad = [e for e in (x.strip() for x in v.split(",")) if not re.fullmatch(r"[^@\s,]+@[^@\s,]+\.[A-Za-z]{2,}", e)]
@@ -75,8 +78,8 @@ elif key == "INBOX_ZERO_PUBSUB_KEY":
         why = "it is not a service account's JSON key, base64-encoded on one line (base64 -w0 key.json)"
     elif k.get("token_uri", "https://oauth2.googleapis.com/token") != "https://oauth2.googleapis.com/token":
         why = "its token_uri is not Google's"
-elif key == "INBOX_ZERO_LLM_PROVIDER" and v not in ("anthropic", "openai", "google", "openrouter", "groq"):
-    why = "it is not anthropic, openai, google, openrouter or groq"
+elif key == "INBOX_ZERO_LLM_PROVIDER" and v not in ("ollama", "anthropic", "openai", "google", "openrouter", "groq"):
+    why = "it is not ollama, anthropic, openai, google, openrouter or groq"
 print(why)
 JUDGE
 }
@@ -155,7 +158,7 @@ for entry in "${VALUES[@]}"; do
       echo
     else
       default=""
-      [[ "${key}" == INBOX_ZERO_LLM_PROVIDER ]] && default=anthropic
+      [[ "${key}" == INBOX_ZERO_LLM_PROVIDER ]] && default=ollama
       read -r -p "${key}, ${what}${default:+ [${default}]}: " value || { echo; exit 1; }
       value="${value:-${default}}"
     fi
@@ -166,7 +169,8 @@ for entry in "${VALUES[@]}"; do
   env_put .env "${key}" "${value}"
   export "${key}=${value}"
 done
-if [[ -z "${INBOX_ZERO_LLM_MODEL:-}" && -t 0 ]]; then
+# Ollama's one model is the media VM's inbox-zero, which the stack names.
+if [[ -z "${INBOX_ZERO_LLM_MODEL:-}" && "${INBOX_ZERO_LLM_PROVIDER:-}" != ollama && -t 0 ]]; then
   read -r -p "INBOX_ZERO_LLM_MODEL, a model's name, or Enter for Inbox Zero's default for the provider: " model || true
   [[ -n "${model:-}" ]] && env_put .env INBOX_ZERO_LLM_MODEL "${model}"
 fi
@@ -179,5 +183,9 @@ echo "Installing: its secrets are generated, its image built for your domain, an
 ./scripts/setup.sh --reload
 echo
 echo "Then on the Pi: add inbox to PERSONAL_PROFILES in the gateway's .env and make reload there, so"
-echo "Uptime Kuma watches it. Each of you then signs in at https://inbox.${DOMAIN} (docs/02-install.md,"
-echo "section 7, step 6)."
+echo "Uptime Kuma watches it. Each of you then signs in through Authentik at https://inbox.${DOMAIN}"
+echo "and connects Gmail there (docs/02-install.md, section 7, step 6)."
+if [[ "${INBOX_ZERO_LLM_PROVIDER:-}" == ollama ]]; then
+  echo "Its model is the media VM's: ollama in COMPOSE_PROFILES there and in MEDIA_PROFILES on the Pi,"
+  echo "each with make reload, the media VM first (its docs/03-services.md)."
+fi

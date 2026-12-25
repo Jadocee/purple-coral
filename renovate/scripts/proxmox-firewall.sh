@@ -3,6 +3,9 @@
 # /etc/pve/firewall/<vmid>.fw on the host (docs/01-proxmox.md, section 5).
 # Nothing here writes it there: a VM that could reach the host's
 # configuration could unwrite the one control its own root cannot touch.
+# The gateway's make proxmox-vm runs it on the Pi, over the Pi's own
+# checkout and the values the Pi sends, so it reads this checkout and
+# .env alone, never the VM's running state.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

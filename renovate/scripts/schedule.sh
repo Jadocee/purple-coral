@@ -32,6 +32,9 @@ systemd-analyze calendar "daily ${TZ:?TZ must be set in .env}" >/dev/null 2>&1 |
 
 units=/etc/systemd/system
 tools="$(cd "${ROOT}/.." && pwd)/tools"
+# The sandbox of each unit here that runs no container
+# (../tools/unit-sandbox.conf), its directives alone.
+SANDBOX="$(sed '/^#/d;/^$/d' "${tools}/unit-sandbox.conf")"
 # The account renovate's own systemd, which its Podman needs for each run:
 # a session that lingers, so it is there at boot without a login.
 uid="$(stack_uid)"
@@ -46,6 +49,7 @@ Description=Report the failure of %i
 Type=oneshot
 TimeoutStartSec=2min
 ExecStart=${ROOT}/scripts/alert.sh %i
+${SANDBOX}
 UNIT
 else
   rm -f "${units}/renovate-alert@.service"

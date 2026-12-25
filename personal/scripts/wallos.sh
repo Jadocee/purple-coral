@@ -12,7 +12,7 @@
 # sign-in, it is marked as having its password managed by the identity
 # provider, so its profile page says so rather than offering a change that
 # needs the password nobody holds (local_password_set,
-# includes/local_password.php at 6.1.0). An account that exists is left as
+# includes/local_password.php at 6.2.0). An account that exists is left as
 # it is, but for the claim, so it is safe to run again.
 #
 #   sudo ./scripts/wallos.sh

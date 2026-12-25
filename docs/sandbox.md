@@ -22,7 +22,7 @@ as Podman inside one needs.
 | `tests/sandbox.sh build [--ca FILE]` | Builds the box image, `localhost/estate-sandbox:trixie`, with every Debian package `tools/host-packages.txt` names, OpenSSH from the backports through the source and pin `tools/host-packages.sh --sources` writes, and age built at its pin by `tools/go/Containerfile` in `/usr/local/bin`. A box starts where a host stands after its packages step. Beside that it holds what testing needs and no host does: ShellCheck at the pin CI's workflow installs, e2fsprogs' `chattr`, and age-keygen at age's pin, off `PATH` in `/usr/local/libexec/estate-sandbox`. The image it replaces goes, unless a box or a snapshot still runs it. `--ca` trusts FILE's certificate in the build, where a proxy on the way to Go's module proxy or PyPI signs its own |
 | `tests/sandbox.sh up HOST [--isolated] [--images] [--env FILE]...` | Makes HOST's box and starts it, or starts it again. The account `estate` has sudo with no password. Each `--env` file's values are set over the box's `.env`, in order |
 | `tests/sandbox.sh sync HOST` | Copies the working tree in again. A file gone from the tree is removed. The `.env`, and what the host's runs wrote, stay |
-| `tests/sandbox.sh run HOST [--root] CMD...` | Runs CMD in the box's checkout, as `estate` or as root |
+| `tests/sandbox.sh run HOST [--root] CMD...` | Runs CMD in the box's checkout, as `estate` or as root. `estate` gets the `PATH` OpenSSH's server gives an account but root on Debian, without `/usr/sbin`, as a command the Pi runs over SSH does |
 | `tests/sandbox.sh shell HOST [--root]` | Opens a shell there |
 | `tests/sandbox.sh pull HOST` | Pulls the images HOST's stacks run into this machine's store, for a box made with `--images`. It reads them from the box's `.env`, so the box must be up |
 | `tests/sandbox.sh snapshot HOST NAME` | Keeps the box as it stands, with its volumes |
@@ -77,9 +77,13 @@ given, and runs these, each a step with a line of its own:
 2. The setup steps packages, preflight, validate, host and firewall, or those
    `--steps` lists, comma separated.
 3. Where the steps include host, a login over SSH as the box's account from
-   inside the box, `tools/host-baseline.sh --check` and
+   the admin's computer on the stand-in LAN, through the host's firewall,
+   `tools/host-baseline.sh --check` and
    `tools/host-packages.sh --check`, then `make purge YES=1`, the host step
    again and the baseline's check again.
+
+A step run as `estate` gets the `PATH` the `run` row above gives it, so one
+that finds a tool on root's `PATH` alone fails here as it would on a host.
 
 The host step applies SSH's policy only once an account that can sudo holds a
 key, and leaves passwords on otherwise. So `fresh` makes a key for the run and
@@ -88,13 +92,14 @@ uses it. The two checks exit 0 whatever they find, so a FAIL line from either
 fails its step, unless it names a setup step the run did not take, such as the
 gateway's bouncer step.
 
-Each step reads the answers it asks for and nothing else: `y` and `keep` for
-the standby's firewall, and `keep` for the other hosts'. A question with no
-answer ends the step rather than waiting. The gateway's firewall asks too
-whether a new SSH login from another host still gets in, which a box cannot
-know, so `fresh` skips that step and says so. Run it by hand. On a kernel
-without IPv6, the apps VM's host step stops at its first check, so `fresh`
-skips it there, with the login and the checks that judge it, and says why.
+Each step reads the answers it asks for and nothing else: `y` and `keep` for the
+standby's firewall, and `keep` for the other hosts'. The gateway's asks to
+proceed, then whether a new SSH login from another host still gets in. Once the
+step has loaded its ruleset, `fresh` makes that login from the admin's computer,
+and answers `y` and `keep` only if it got in. A question with no answer ends the
+step rather than waiting. On a kernel without IPv6, the apps VM's host step
+stops at its first check, so `fresh` skips it there, with the login and the
+checks that judge it, and says why.
 
 A step that fails shows the last lines of its output, and its box is kept to
 look into. Otherwise the box goes, or stays with `--keep`. Each step's output
@@ -148,17 +153,22 @@ A check is proved by making it fail on what it guards against.
 
 **Networks.** Without `--isolated`, a box sits on `estate-sb-lan`, a Podman
 network on the fixtures' LAN, `192.168.0.0/24`, at its host's address. Boxes
-reach each other as the hosts do, and the internet through this machine.
-Podman refuses that network on a machine already on the subnet, so use
-`--isolated` there. An isolated box has no network, only its LAN interface
-with its host's address and a default route, so what reads the host's own
-address finds it. Its lookups fail at once, since each nameserver beyond the
-router is unreachable, so a step that fetches goes on with what it has rather
-than waiting out the resolver. Either way the interface has the name the
-host's `.env` gives `LAN_IF`, `eth0` on the Pis and `ens18` on the VMs, so
-each preflight finds it as on the host. The gateway's and the standby's host
-steps replace `/etc/resolv.conf`, which Podman keeps mounted in a box on the
-network, so make their boxes `--isolated`.
+reach each other as the hosts do, and the internet through this machine. Podman
+refuses that network on a machine already on the subnet, so use `--isolated`
+there. An isolated box has no network, only its LAN interface with its host's
+address and a default route, so what reads the host's own address finds it.
+Behind the interface is a stand-in for the LAN, the network namespace `lan`. It
+sends from the admin's computer's address, the first in the fixtures'
+`ADMIN_SUBNET`, and holds the router's too, so the gateway's firewall step finds
+the router answering. `run HOST --root ip netns exec lan CMD` runs CMD from that
+computer, such as a login through the host's firewall, which admits it as it
+admits the admin range. Past the router every address is unreachable and said so
+at once, as is each nameserver, so a step that fetches goes on with what it has
+rather than waiting out its timeouts. Either way the interface has the name the
+host's `.env` gives `LAN_IF`, `eth0` on the Pis and `ens18` on the VMs, so each
+preflight finds it as on the host. The gateway's and the standby's host steps
+replace `/etc/resolv.conf`, which Podman keeps mounted in a box on the network,
+so make their boxes `--isolated`.
 
 `link` joins two running boxes with a cable: a veth pair with an end in each,
 named for the box at its other end, and a route over it to that box's address
@@ -183,13 +193,12 @@ Traefik's and Uptime Kuma's images for linux/arm64, the Pi's, and an amd64 box
 needs each for amd64, Traefik's with its plugin's archive, which an isolated box
 cannot fetch. Build them here first, under the names that `tools/images.sh
 gateway --list` gives, and the box takes them from the store it reads. An
-isolated VM's box can
-pull nothing, so the units its account enabled, which start at each boot as on
-the VM, wait on images it does not hold. Load each image a test needs into the
-account's store first, and stop the units it does not need. An image a test puts
-in place of a pulled one is named with a registry, such as `sb.test/`, since
-`tools/quadlet.py` renders no unit for a name without one, `localhost/` among
-them.
+isolated VM's box can pull nothing, so the units its account enabled, which
+start at each boot as on the VM, wait on images it does not hold. Load each
+image a test needs into the account's store first, and stop the units it does
+not need. An image a test puts in place of a pulled one is named with a
+registry, such as `sb.test/`, since `tools/quadlet.py` renders no unit for a
+name without one, `localhost/` among them.
 
 **Devices and modules.** A box's `/dev` is its own. Its set-up opens
 `/dev/net/tun` to every account, as udev does on a host, since a rootless
@@ -197,6 +206,12 @@ account's network needs it. Where the box holds no module tree for this
 machine's kernel, a stand-in `modprobe` reports a module the kernel already has
 as loaded, so the apps and personal VMs' host steps load `br_netfilter` as on a
 host. A module the kernel lacks still fails.
+
+**Limits.** Buildah gives each step of a build 1048576 open files and as many
+processes, and crun refuses the step where the box's root cannot raise its own
+that far, as where this machine's root lacks `CAP_SYS_RESOURCE`. There the
+box's set-up gives every container the box's own limits instead, and says so as
+it starts, so the VMs' builds run as on a host.
 
 **Volumes.** Each box keeps root's containers, every login's home and a
 rootless account's home in volumes named for the box. A snapshot copies them
@@ -268,11 +283,11 @@ the last:
 
 ## What it has not run
 
-A whole install of any host and the services that need the internet from a box
-on the LAN. The apps VM's host step on a kernel without IPv6. Of the VMs'
-rootless stacks, only some of the personal VM's services, under its account's
-systemd: its [records](../personal/docs/records.md) give which. Nor has it run
-on a cgroup2 machine, where every limit applies. The copy off the box has gone
-to `offbox`'s stand-in alone, never to a provider. Each host's
+Every host's whole install has run, each in a box of its own, and each host's
 `docs/records.md`, such as the [gateway's](../gateway/docs/records.md), gives
-what else it has run.
+how far. No VM's box has run joined to the gateway's, so no sign-in through
+Authentik has, and no box has reached a VPN provider, a WireGuard peer or ACME.
+The apps VM's host step has run only past its check for IPv6, which the kernel
+it ran on lacked, so BentoPDF, IT-Tools and PrivateBin have not started. Nor has
+it run on a cgroup2 machine, where every limit applies. The copy off the box has
+gone to `offbox`'s stand-in alone, never to a provider.

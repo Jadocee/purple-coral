@@ -1,0 +1,14 @@
+# requires: EMAIL_ALIAS_DOMAIN
+# The email aliases' MX record, as the internet resolves it: one of
+# Cloudflare Email Routing's hosts, or every alias refuses its mail (docs/
+# 01-install.md, Email aliases). Kuma passes it when any host ends so. make
+# smoke holds every host to it each day, with the routing behind them.
+monitors:
+  email-mx:
+    name: Email aliases, public MX record
+    group: gateway
+    type: dns
+    record: MX
+    hostname: ${EMAIL_ALIAS_DOMAIN}
+    server: 1.1.1.1
+    suffix: .mx.cloudflare.net

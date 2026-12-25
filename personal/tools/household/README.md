@@ -2,25 +2,24 @@
 
 The household ledger's job: it converges both partners' Actual budgets on the
 shared model, imports Up's feed, splits the shared purchases the rules never
-saw, mirrors each partner's shares into the other's IOU account, and says who
-owes whom. docs/06-household.md is the whole of it for the people who use it.
-This file is for changing it.
+saw, mirrors each partner's shares into the other's IOU account, says who
+owes whom and keeps the rent book. docs/06-household.md is the whole of it for
+the people who use it. This file is for changing it.
 
 On the VM it runs only through `scripts/household.sh`, as the service
 `household` in `stacks/budget.yaml`, image `personal-household:<version>`,
-built from this directory. The same image's second entrypoint,
-`src/up-fetch.js`, is the service `up-fetch`, which reads Up's API on
+built from this directory. Up's feed is fetched by the service `up-fetch`,
+a Rust binary in an image of its own, built from `../up-fetch`
+([its README](../up-fetch/README.md)). It reads Up's API on
 `personal_direct` and never loads the budget engine.
 
 ```
-Dockerfile          node:26.15.0-alpine, npm ci from the lock file, src/
+Dockerfile          node:26.15.1-alpine, npm ci from the lock file, src/
 package.json        @actual-app/api, pinned to the server's exact version
 package-lock.json   every package beneath it, pinned
 .npmrc              no package's install script runs, here or in the image
-src/main.js         the command line: converge [--check], mirror [--dry-run], feeds [--dry-run], balance
+src/main.js         the command line: converge [--check], mirror [--dry-run], feeds [--dry-run], balance, rent [--show] [--dry-run]
 src/config.js       the HOUSEHOLD_* values, every one checked before anything connects
-src/up-fetch.js     up-fetch's command line: each fed partner's settled Up transactions, to a file
-src/up.js           Up's API, GET requests alone, every field it uses checked
 src/feeds.js        the feeds phase: up-fetch's files imported, each Up transaction once
 src/day.js          a moment as the local day Actual writes
 src/actual.js       the connection, budgets opened by name and made, the awaited batch write
@@ -30,8 +29,10 @@ src/ledger.js       an IOU account's shares and settlements, the mirror's reconc
 src/split.js        the split S or G would have made, for a purchase categorised or tagged after its import
 src/mirror.js       one mirror run: the missing splits, then the copies both ways, then the check
 src/balance.js      who owes whom
+src/rentbook.js     the rent book's arithmetic, cards and notices, pure
+src/rent.js         the rent book's payments, schedule, page and rent.json
 src/lock.js         one run at a time
-src/log.js          the only output: never an amount or a payee, but balance's answer
+src/log.js          the only output: never an amount or a payee, but balance's answer and rent --show's book
 test/               the harness below
 ```
 
@@ -51,8 +52,9 @@ split by the job exactly as rule S or G split a twin given the same at
 import (a dry run, a run, a rerun), and a split made by hand at another
 ratio, copied as a rule's is. The lock is tested in-process.
 
-`test/up.test.mjs` runs `up-fetch` against a stand-in for Up's API on a
-loopback port, which serves what Up publishes two to a page behind each
+`test/up.test.mjs` runs `up-fetch`, the release build in `../up-fetch`,
+against a stand-in for Up's API on a loopback port, which serves what Up
+publishes two to a page behind each
 partner's token, and the job's `feeds` and `mirror` against a server of its
 own: the files and their modes, the windows and the long read, the requests,
 a refused token, Up out of reach within and past its grace, an answer unlike
@@ -72,25 +74,45 @@ it reads 2Up once, with either partner's token, into the joint budget, with
 each partner's money moved in as their contribution and the starting
 balances. It also needs `python3`, as the VM has.
 
-All need Podman and Node 22 or later (26 is the image's). They remove their
+`test/rentbook.test.mjs` holds the rent book's arithmetic to worked cases
+and needs no server. It covers where rent is paid to across charges, part
+days and credit, the ways to catch up, both cards and each notice, with
+amounts and without. `test/rent.test.mjs` runs the job's `rent` against a server of its
+own, a budget for the rent and one beside it: the configuration refused
+before anything connects, payments found by the reference in a statement's
+row, a split and Up's feed, and never a refund, a transfer, a deleted row,
+the mirror's row, a later day or the other budget. Then the schedule made,
+kept and moved, a repeating one of the household's refused, the page and an
+edited card put back with the household's own card kept, `rent.json` left as
+it is when nothing changed, the funds and their notice with and without
+amounts, a dry run and a stale statement.
+
+Each needs Node 22 or later (26 is the image's), and all but
+`rentbook.test.mjs` need Podman. `up.test.mjs` and `setup.test.mjs` also
+need the up-fetch build that `cargo build --release` makes in
+`../up-fetch`. They remove their
 containers when done, or when Ctrl-C or SIGTERM ends the run. Run rootless,
 each container is given the caller's own IDs (`--userns keep-id`), so what
 the job writes to the work directory is the caller's.
 `HOUSEHOLD_TEST_ENGINE=docker` runs them on Docker instead. All 52 then in
-the suite passed under rootless Podman 5.4.2 on 2026-11-27, and all 64 on
-Docker on 2026-12-02 (docs/records.md). `.npmrc` keeps `npm ci` from running
-node-gyp over better-sqlite3, whose prebuilt binary needs no build, so no
-Python or compiler is needed either:
+the suite passed under rootless Podman 5.4.2 on 2026-11-27, all 64 on Docker
+on 2026-12-02 and all 94 under root's Podman 4.9.3 on 2026-12-21
+(docs/records.md). `.npmrc` keeps `npm ci` from running node-gyp over
+better-sqlite3, whose prebuilt binary needs no build, so no Python or
+compiler is needed either:
 
 ```bash
+(cd tools/up-fetch && cargo build --release)
 cd tools/household && npm ci && npm test
 ```
 
-`HOUSEHOLD_TEST_IMAGE=personal-household:<version> npm test` runs each step
-in the built image instead, read-only, with every capability dropped, as
-the stack runs it. `up-fetch` there runs on the host's network, where the
-stand-in listens. `HOUSEHOLD_TEST_SERVER_IMAGE` overrides the server's image,
-and `HOUSEHOLD_TEST_PREFIX` the test container's name.
+`HOUSEHOLD_TEST_IMAGE=personal-household:<version> npm test` runs each of
+the job's steps in its built image instead, read-only, with every capability
+dropped, as the stack runs it. `HOUSEHOLD_TEST_UP_FETCH_IMAGE` does the same
+for `up-fetch` with `personal-up-fetch:<version>`, on the host's network,
+where the stand-in listens, and `HOUSEHOLD_TEST_UP_FETCH` names another
+build of it. `HOUSEHOLD_TEST_SERVER_IMAGE` overrides the server's image, and
+`HOUSEHOLD_TEST_PREFIX` the test container's name.
 
 actual-server allows one address 500 requests a minute, and the whole run
 makes more than that: before each of the later steps the harness reads how

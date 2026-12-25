@@ -15,12 +15,44 @@ http:
         # recovery tool and does not qualify for the exemption in AGENTS.md §4.
         # It manages the whole virtualisation estate, so it gets forward auth.
         - chain-admin
+        - wake
       tls:
         certResolver: letsencrypt
         domains:
           - main: '${DOMAIN}'
             sans:
               - '*.${DOMAIN}'
+
+    # What the host asks before it sleeps through the quiet hours
+    # (docs/08-proxmox.md §14): the hours, and when Traefik last sent a guest a
+    # request. The host's address alone is let in, and nothing else of the
+    # waker is routed.
+    proxmox-quiet:
+      rule: 'Host(`wake.${DOMAIN}`) && Path(`/cgi-bin/quiet`)'
+      entryPoints:
+        - websecure
+      service: waker
+      middlewares:
+        - chain-proxmox-host
+      tls:
+        certResolver: letsencrypt
+        domains:
+          - main: '${DOMAIN}'
+            sans:
+              - '*.${DOMAIN}'
+
+  middlewares:
+    # lan-only's range, then the host's address within it.
+    chain-proxmox-host:
+      chain:
+        middlewares:
+          - security-headers
+          - lan-only
+          - proxmox-only
+    proxmox-only:
+      ipAllowList:
+        sourceRange:
+          - '${PROXMOX_HOST}'
 
   services:
     pve:

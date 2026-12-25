@@ -14,7 +14,7 @@ dir_mode = "0775"
 # No history on disk. From 1.0.0 it keeps one beside this file, which the
 # read-only /config refuses, to resume an extract after a restart. 0 keeps
 # none and resumes nothing, as 0.16 did (pkg/unpackerr/historyfile.go at
-# 1.1.0).
+# 1.1.1).
 keep_history = 0
 
 [[sonarr]]
@@ -49,6 +49,6 @@ protocols = "torrent,TorrentDownloadProtocol"
 # by default, whose API reads and rewrites this configuration, the *arrs' API
 # keys with it. With no password here it makes one at every start and logs it
 # in clear, and the read-only /config refuses the hash
-# (pkg/unpackerr/password.go at 1.1.0). Nothing here asks it anything.
+# (pkg/unpackerr/password.go at 1.1.1). Nothing here asks it anything.
 [webserver]
 listen_addr = ""

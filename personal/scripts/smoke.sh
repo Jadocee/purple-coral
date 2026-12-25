@@ -5,8 +5,8 @@
 # same way: a probe container that could reach nothing at all would otherwise
 # pass every negative test and prove nothing. A check that could not run says
 # so and counts as a failure, never as a pass. One line is neither: with
-# BACKUP_OFFBOX_REMOTE empty, a note says that every archive is on this VM's
-# one disk, which is the operator's decision to make, not a fault.
+# BACKUP_OFFBOX_REMOTE empty, a note says that every archive stays on this
+# host, which is the operator's decision to make, not a fault.
 #
 # What it cannot see from here: that a LAN host other than the Pi is refused
 # at the published ports. The VM is the destination, and its own connections
@@ -29,7 +29,7 @@ pass() { printf 'OK    %s\n' "$1"; }
 bad()  { printf 'FAIL  %s\n' "$1"; fail=1; }
 note() { printf 'note  %s\n' "$1"; }
 
-PROBE=docker.io/library/alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
+PROBE=docker.io/library/alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
 # Cloudflare's trace echoes the caller's address as "ip=...". Reached by
 # address, so no resolver is involved in the answer. Overridable only to test
 # this script against a stand-in internet.
@@ -40,7 +40,7 @@ case "${trace_host}" in
   *:*) trace_port="${trace_host##*:}"; trace_host="${trace_host%:*}" ;;
   *) trace_port=443; [[ "${TRACE}" == http://* ]] && trace_port=80 ;;
 esac
-probe_out() { pm run --rm --network "$1" "${PROBE}" sh -c "$2" 2>/dev/null; }
+probe_out() { pm run --rm --cap-drop ALL --network "$1" "${PROBE}" sh -c "$2" 2>/dev/null; }
 # Runs every LABEL=COMMAND at once in one probe container on NET and prints
 # "LABEL STATUS" for each as it ends. The status is read inside the
 # container, so a probe that never started (a missing network, say) prints
@@ -52,7 +52,7 @@ probe_each() {
   for pair in "$@"; do
     script+="( ${pair#*=} >/dev/null 2>&1; echo \"${pair%%=*} \$?\" ) & "
   done
-  pm run --rm --network "${net}" "${PROBE}" sh -c "${script}wait" 2>/dev/null
+  pm run --rm --cap-drop ALL --network "${net}" "${PROBE}" sh -c "${script}wait" 2>/dev/null
 }
 trace_ip() { sed -n 's/^ip=//p'; }
 # 0 when this VM opens ADDRESS:PORT, 1 when it is refused, 124 when nothing
@@ -366,11 +366,12 @@ done
 # by the name extra_hosts pins to the Pi, with the certificate checked, as the
 # app itself does when someone signs in: the firewall's exception, Proxmox's
 # grant of the Pi's 443, Traefik and the gateway's blueprint, in one request.
-for svc in actual linkding wallos ghostfolio; do
+for svc in actual linkding wallos ghostfolio inbox-zero; do
   running "personal-${svc}" || continue
   issuer="https://auth.${DOMAIN}/application/o/${svc}/"
-  if [[ "${svc}" == actual ]]; then
-    # Actual's image has node and nothing else to make a request with.
+  if [[ "${svc}" == actual || "${svc}" == inbox-zero ]]; then
+    # Actual's image, and Inbox Zero's, have node and nothing else to make a
+    # request with.
     got="$(pm exec "personal-${svc}" node -e '
       const [url, want] = process.argv.slice(1);
       fetch(url, { signal: AbortSignal.timeout(10000) })
@@ -608,7 +609,7 @@ print("; ".join(wrong) or "ok")' 2>/dev/null)"
   # ENABLE_FEATURE_AUTH_TOKEN hides the security-token sign-in, but POST
   # /api/v1/auth/anonymous still takes one from any account that holds one
   # (validateAnonymousLogin, apps/api/src/app/endpoints/auth/auth.service.ts
-  # at 3.104.0). An account made through Authentik holds none until one is
+  # at 3.108.0). An account made through Authentik holds none until one is
   # made in its settings, which docs/02-install.md says never to do.
   tokens="$(pm exec personal-ghostfolio-db psql -U ghostfolio -d ghostfolio -At -c \
     'SELECT count(*) FILTER (WHERE "accessToken" IS NOT NULL) || $$ of $$ || count(*) FROM "User"' 2>/dev/null)"
@@ -630,7 +631,7 @@ fi
 # no password field and a link to the gateway's authorize endpoint. A
 # password posted without the form proves nothing on its own here, since it
 # is refused for want of an account's password either way. From 5.8.2, and
-# at 6.1.0, the setting that drops the field is the one that refuses a posted
+# at 6.2.0, the setting that drops the field is the one that refuses a posted
 # password (login.php, password_login_disabled), so the field's absence is
 # the proof. From 6.0.0 the API signs in by password too, and answers that
 # setting with a code of its own before it reads a name, so its refusal is
@@ -657,6 +658,16 @@ if url="$(app_url personal-wallos 80)"; then
     *'"password_login_disabled"'*) pass "Wallos's API refuses a password, as its sign-in page does (api/users/login.php)" ;;
     *'"code":'*) bad "Wallos's API sign-in answered '${answer:0:160}' rather than refusing a password: OIDC_DISABLE_PASSWORD_LOGIN did not take" ;;
     *) bad "Wallos has no API sign-in to ask (api/users/login.php answered '${answer:0:80}'): it runs an image older than 6.0.0, not built from tools/wallos: make build, then make up" ;;
+  esac
+  # From 6.2.0 the API registers an account too, with no key, on the same
+  # setting: refused while password sign-in is off, the first account
+  # included (api/users/register.php). Its answer is asked for before any
+  # field is read, so nothing is made.
+  answer="$(curl -s -m 15 -H 'Content-Type: application/json' -d '{}' "${url}/api/users/register.php")"
+  case "${answer}" in
+    *'"password_login_disabled"'*) pass "Wallos's API refuses a registration, as its sign-in page refuses a password (api/users/register.php)" ;;
+    *'"code":'*) bad "Wallos's API registration answered '${answer:0:160}' rather than refusing: OIDC_DISABLE_PASSWORD_LOGIN did not take" ;;
+    *) bad "Wallos has no API registration to ask (api/users/register.php answered '${answer:0:80}'): it runs an image older than 6.2.0, not built from tools/wallos: make build, then make up" ;;
   esac
   # Each partner's sign-in finds the one account by the claim alone
   # (scripts/wallos.sh), so a second account, or none keyed, is a partner
@@ -718,7 +729,7 @@ fi
 # Authentik alone, no guest mode, and a code for any other sign-up.
 # /api/oidc/start asks Authentik's discovery from the server's fixed address,
 # then sends the browser to the gateway's client (api/server.js and
-# api/oidc/routes.js at 1.4.6). That reach is the control for the last
+# api/oidc/routes.js at 1.4.7). That reach is the control for the last
 # check: the address opens nothing else.
 if profile_on gym; then
   if url="$(app_url personal-opengym 8080)"; then
@@ -798,6 +809,10 @@ if profile_on inbox; then
       -d '{"message":{"data":"e30="}}' "${url}/api/google/webhook?token=smoke")"
     [[ "${code}" == 403 ]] && pass "Inbox Zero's Gmail webhook refuses a notification without its token" ||
       bad "Inbox Zero's Gmail webhook answered a wrong token ${code}, not 403: anything that reaches it could post notifications"
+    code="$(curl -s -o /dev/null -m 15 -w '%{http_code} %{redirect_url}' "${url}/login")"
+    [[ "${code}" == "307 ${url}/estate/sign-in.html" ]] &&
+      pass "Inbox Zero's /login leads to the household's sign-in through Authentik" ||
+      bad "Inbox Zero's /login answered '${code}', not 307 to /estate/sign-in.html: it runs an image from before it, so make build, then make up"
     # The bridge, from the one container that uses it: a write read back,
     # and the token and Valkey's administration refused.
     verdict="$(printf '%s' "${INBOX_ZERO_KV_TOKEN}" | pm exec -i personal-inbox-zero node -e '
@@ -830,6 +845,19 @@ process.stdin.on("end", async () => {
     else
       bad "Inbox Zero's database has ${applied:-unknown} migrations applied of the image's ${shipped:-unknown}"
     fi
+    # The client its start writes, and each account it has yet to link to
+    # Authentik: one Google's own sign-in made since then.
+    client="$(pm exec personal-inbox-zero-db psql -U inboxzero -d inboxzero -tAc \
+      "select issuer || ' ' || coalesce(\"oidcConfig\"::json->>'clientId', '') from \"ssoProvider\" where \"providerId\" = 'authentik'" 2>/dev/null)"
+    if [[ "${client}" == "https://auth.${DOMAIN}/application/o/inbox-zero/ inbox_zero" ]]; then
+      pass "Inbox Zero holds the gateway's client inbox_zero, which its start writes"
+    else
+      bad "Inbox Zero holds no client to sign in through Authentik with ('${client:0:100}'): ../tools/stack.sh . logs inbox-zero names why, in a line starting [sso]"
+    fi
+    unlinked="$(pm exec personal-inbox-zero-db psql -U inboxzero -d inboxzero -tAc \
+      "select count(*) from \"User\" u where not exists (select 1 from \"Account\" a where a.\"userId\" = u.id and a.provider = 'authentik')" 2>/dev/null)"
+    [[ "${unlinked}" =~ ^[1-9][0-9]*$ ]] &&
+      note "${unlinked} of Inbox Zero's accounts cannot sign in through Authentik until its next start links them: ../tools/stack.sh . restart inbox-zero"
     lapsed="$(pm exec personal-inbox-zero-db psql -U inboxzero -d inboxzero -tAc \
       "select count(*) from \"EmailAccount\" where \"watchEmailsExpirationDate\" is null or \"watchEmailsExpirationDate\" < now()" 2>/dev/null)"
     mailboxes="$(pm exec personal-inbox-zero-db psql -U inboxzero -d inboxzero -tAc 'select count(*) from "EmailAccount"' 2>/dev/null)"
@@ -1086,7 +1114,7 @@ else
   fi
 fi
 if [[ -z "${BACKUP_OFFBOX_REMOTE:-}" ]]; then
-  note "BACKUP_OFFBOX_REMOTE is empty: every archive is on this VM's one disk and goes with it. The operator's decision (docs/05-operations.md, Backups)"
+  note "BACKUP_OFFBOX_REMOTE is empty: every archive stays on this host and goes with it. The operator's decision (docs/05-operations.md, Backups)"
 else
   marker="$(find "${BACKUP_DEST}" -maxdepth 1 -type f -name 'personal-*.tar.gz.pushed' -printf '%f\n' 2>/dev/null | sort | tail -n1)"
   if [[ -z "${marker}" ]]; then
@@ -1103,8 +1131,8 @@ else
 fi
 
 # The timers .env asks for, enabled and waiting, and none it does not: a
-# household timer left behind writes to both budgets after .env turned it
-# off, and a push timer with nowhere to push fails every night.
+# household timer left behind writes to a budget after .env turned it off,
+# and a push timer with nowhere to push fails every night.
 want=(personal-backup personal-drill personal-smoke)
 unwanted=()
 if [[ -n "${BACKUP_OFFBOX_REMOTE:-}" && -n "${BACKUP_AGE_RECIPIENT:-}" ]]; then
@@ -1116,6 +1144,16 @@ if [[ "${HOUSEHOLD_MIRROR:-false}" == true ]]; then
   want+=(personal-household)
 else
   unwanted+=(personal-household)
+fi
+if [[ "${HOUSEHOLD_RENT:-false}" == true ]]; then
+  want+=(personal-rent)
+else
+  unwanted+=(personal-rent)
+fi
+if [[ "${HOUSEHOLD_BILLS:-false}" == true ]]; then
+  want+=(personal-bills)
+else
+  unwanted+=(personal-bills)
 fi
 if profile_on circle; then
   want+=(personal-circle)
@@ -1191,15 +1229,21 @@ elif [[ "${HOUSEHOLD_UP:-false}" == true ]]; then
   for p in A B; do
     token="HOUSEHOLD_${p}_UP_TOKEN" name="HOUSEHOLD_${p}_NAME"
     [[ -n "${!token:-}" ]] || continue
-    age="$(python3 -c '
+    # up-fetch writes the feeds as the stack's account, which could put a
+    # link or a FIFO where root reads: the state is read as
+    # ../tools/nofollow.py reads a container's file.
+    age="$(python3 -I -B - "${ROOT}/../tools" "${CONFIG_ROOT}" household feeds "${p}" .state.json 2>/dev/null <<'AGE'
 import datetime, json, sys
+sys.path.insert(0, sys.argv[1])
+import nofollow
 try:
-    last = json.load(open(sys.argv[1]))["lastOk"]
+    last = json.loads(nofollow.read(*sys.argv[2:]))["lastOk"]
     then = datetime.datetime.fromisoformat(last.replace("Z", "+00:00"))
     print(int((datetime.datetime.now(datetime.timezone.utc) - then).total_seconds() // 60))
 except Exception:
     print("")
-' "${feeds}/${p}/.state.json" 2>/dev/null)"
+AGE
+)"
     if [[ -z "${age}" ]]; then
       bad "${!name:-partner ${p}}'s Up feed has never fetched: make feeds, and journalctl -u personal-household.service"
     elif (( age > 360 )); then
@@ -1247,6 +1291,18 @@ if [[ -x "${baseline}" ]]; then
     done < <("${baseline%/*}/host-health.sh" "${ROOT}" --check 2>&1)
     (( checked )) || bad "tools/host-health.sh --check printed nothing, so the host's resources are unchecked"
   fi
+  # The data disk's mounts, as setup's storage step left them.
+  checked=0
+  while IFS= read -r line; do
+    checked=1
+    case "${line}" in
+      "OK    "*) pass "${line#OK    }" ;;
+      "FAIL  "*) bad "${line#FAIL  }" ;;
+      "note  "*) note "${line#note  }" ;;
+      *) bad "tools/data-disk.sh --check: ${line}" ;;
+    esac
+  done < <("${baseline%/*}/data-disk.sh" "${ROOT}" --check 2>&1)
+  (( checked )) || bad "tools/data-disk.sh --check printed nothing, so the data disk is unchecked"
 else
   bad "tools/ is not checked out beside this directory, so the host's baseline is unchecked: git -C ${ROOT}/.. sparse-checkout add tools"
 fi

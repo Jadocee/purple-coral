@@ -124,6 +124,7 @@ failed() {
 }
 [[ -n "${RENOVATE_TOKEN:-}" ]] || failed "RENOVATE_TOKEN is empty"
 [[ "${RENOVATE_REPOSITORY:-}" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || failed "RENOVATE_REPOSITORY is not owner/name"
+follow_rename "${API}"
 
 # GitHub is asked as smoke.sh asks it: the token in a header from curl's
 # standard input, never an argument every local account could read.

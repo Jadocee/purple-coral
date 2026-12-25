@@ -19,16 +19,19 @@ estate runs on every VM: the root's AGENTS.md, section 6, says why.
 The gateway's `scripts/proxmox-vm.sh` creates the VM on the Proxmox host
 with these settings and installs Debian on it (the gateway's
 docs/08-proxmox.md, section 10). The web UI shows them under the VM's
-**Hardware** and **Options**.
+**Hardware** and **Options**. The gateway's `make proxmox-vm` runs the
+script from the Pi, then installs the VM as docs/02-install.md does, asking
+first for what only the operator knows.
 
 | Setting | Value | Why |
 |---|---|---|
 | Machine | `q35`, BIOS `OVMF (UEFI)`, with an EFI disk on `local-lvm` holding Secure Boot's keys | nothing is passed through here, so either would run it. These are the media VM's, so the host has one kind of guest and one procedure |
 | CPU | type `host`, 2 cores | the default `x86-64-v2-AES` model hides AVX and AVX2, which ConvertX's converters choose at run time where the CPU has them (its log at start lists `djxl v0.11.2 [AVX2,SSE4,SSE2]` on a CPU that does). Two cores: ConvertX converts one file at a time, which ffmpeg spreads over both (about 200% CPU for a video in a test, docs/records.md), and nothing else here is busy for long |
 | Memory | 2 GiB (2048 MiB), *Ballooning Device* ticked, *Minimum memory* 1 GiB (1024 MiB). With the `convert` profile 3 GiB, minimum 2 GiB, and with the `omada` profile 2 GiB more of each | the seven services idle in about 225 MiB together. ConvertX's converters and its 512 MiB `/tmp`, and the Omada controller's Java and MongoDB, are the large consumers (section 2). The host is a 16 GB desktop that holds every guest and Proxmox itself, with the media VM's 6 GiB pinned by its card, so this VM takes no more than it uses: no device is passed through, and the balloon hands back what it is not using when the host runs short (the gateway's docs/08-proxmox.md, section 10, has the whole budget) |
-| OS disk | Debian 13's cloud image, grown to 32 GiB, SCSI controller VirtIO SCSI single, Discard, IO thread and SSD emulation on, on `local-lvm` | the images, from 2.5 GB for the core to 9.9 GB with every profile, `CONFIG_ROOT`, and the nightly archives, which share this disk (section 4) |
+| OS disk | Debian 13's cloud image, grown to 32 GiB, SCSI controller VirtIO SCSI single, Discard, IO thread and SSD emulation on, on `local-lvm` | Debian and `CONFIG_ROOT`, kept on the SSD for the databases' latency. Where the VM has no data disk, the images and the nightly archives as well (section 4) |
+| Data disk | 64 GiB as `scsi1` on `hdd`, the thin pool on the host's second HDD, Discard and IO thread on, *Backup* unticked. Attached where the host has that storage, and only there | the images, from 2.5 GB for the core to 9.9 GB with every profile, their containers and the nightly archives, which would crowd the host's SSD. `make setup`'s `storage` step formats and mounts it (section 4). The host's weekly dump leaves it out: the images are pulled again, and the archives are themselves the backup |
 | Network | VirtIO on `vmbr0`, the LAN bridge, VLAN Tag `1`, *Firewall* ticked | Proxmox filters the VM from outside it once section 6 gives it rules. Until then the tick passes everything. With no tag the VM's port joins every VLAN the bridge carries, the DMZ's included, and Proxmox's firewall checks a tagged frame's source MAC alone (the gateway's docs/08-proxmox.md, section 5) |
-| Options | Qemu Agent on. **Start at boot** yes, which the script sets once the first boot has passed its checks | clean shutdowns from the host, and the VM's address shown in the web UI |
+| Options | Qemu Agent on. **Start at boot** yes, which the script sets once the first boot has passed its checks. **Use tablet for pointer** off, which the script sets | clean shutdowns from the host, and the VM's address shown in the web UI. No USB pointer for the host to keep up while the VM idles (the estate's docs/decisions.md, The LAN VMs made by script) |
 
 Leave the kernel's IPv6 alone: section 3.
 
@@ -39,7 +42,9 @@ ssh root@<the Proxmox host> bash -s -- apps 192.168.0.21 <you> --dns 192.168.0.2
 ```
 
 Add `--convert` before `<` for the `convert` profile's memory, and `--omada`
-for the `omada` profile's (section 2).
+for the `omada` profile's (section 2). `--hdd <GiB>` sizes the data disk,
+and `--hdd 0` makes the VM without one (the gateway's docs/08-proxmox.md,
+section 10).
 
 `<you>` is your own account, the operator. The script gives it your SSH keys
 and a password for sudo, and gives root a password that opens the VM's
@@ -92,17 +97,19 @@ The Omada controller is the other exception: Java and MongoDB idle at about
 minimum, before adding `omada` to `COMPOSE_PROFILES`, the same way. Its
 MongoDB needs AVX, which the CPU type `host` passes through (section 1).
 
-The images take the disk, unpacked. For the core, SearXNG takes 387 MB,
-BentoPDF 1.39 GB (upstream's is 736 MB, with the engines and fonts it serves
-itself), IT-Tools 565 MB with My IP's data, and CyberChef about 185 MB.
-PrivateBin takes 215 MB, changedetection.io 1.66 GB, the Omada controller
-947 MB and ConvertX 5.59 GB on its own. Building BentoPDF's keeps some
-0.6 GB of npm's packages, its fonts and its working copy in the build's
-cached layers, which `../tools/stack.sh . podman image prune -a` frees with
-the stack up, and the next build takes back. An image a pin moved away from stays on the disk
-until removed the same way (docs/05-operations.md). ConvertX also keeps each
-upload and its result in `CONFIG_ROOT/convertx` for a day, so a few large
-videos converted at once take gigabytes there. `df -h /` shows what is left.
+The images take the data disk, unpacked, or the OS disk where the VM has
+none. For the core, SearXNG takes 387 MB, BentoPDF 1.39 GB (upstream's is 736
+MB, with the engines and fonts it serves itself), IT-Tools 565 MB with My
+IP's data, and CyberChef about 185 MB. PrivateBin takes 215 MB,
+changedetection.io 1.66 GB, the Omada controller 947 MB and ConvertX 5.59 GB
+on its own. Building BentoPDF's keeps some 0.6 GB of npm's packages, its
+fonts and its working copy in the build's cached layers, which
+`../tools/stack.sh . podman image prune -a` frees with the stack up, and the
+next build takes back. An image a pin moved away from stays until removed the
+same way (docs/05-operations.md). ConvertX also keeps each upload and its
+result in `CONFIG_ROOT/convertx` for a day, so a few large videos converted
+at once take gigabytes there, on the OS disk. `df -h /` shows what is left
+there, and `df -h /var/lib/selfhost-apps/podman` on the data disk.
 
 ## 3. IPv6 stays in the kernel
 
@@ -133,10 +140,12 @@ settings in `config/static` and `.env`, encrypted or as its variable names,
 every night to `BACKUP_DEST` (docs/05-operations.md). That archive and this
 repository are everything the VM needs to be rebuilt.
 
-This VM has one disk, and the archives are on it, beside what they protect.
-They undo a mistake made in an app (a paste deleted, a watch broken), and
-the weekly drill proves each one restores. They do not outlive the disk. The
-copy that does is off the VM: with `BACKUP_OFFBOX_REMOTE` and
+The archives are on the data disk, on the host's second HDD, apart from the
+SSD that holds what they protect. They undo a mistake made in an app (a paste
+deleted, a watch broken), and the weekly drill proves each one restores. They
+outlive the SSD but not the host. A VM made without a data disk keeps them on
+its OS disk beside `CONFIG_ROOT`, where they outlive neither. The copy that
+outlives the host is off the VM: with `BACKUP_OFFBOX_REMOTE` and
 `BACKUP_AGE_RECIPIENT` both set, `apps-backup-push.timer` encrypts each
 night's archive to the recipient and copies it to an rclone remote. Both are
 optional here: what is at stake is the household's pastes, ConvertX's one
@@ -144,10 +153,12 @@ account and a day's files, and the list of pages watched. `make validate`
 notes while the remote is empty. The decision is recorded in AGENTS.md
 section 5.
 
-**The host's weekly dump holds this whole VM**, as the gateway's
+**The host's weekly dump holds this VM's OS disk**, as the gateway's
 docs/08-proxmox.md, section 12, sets it up: to storage off the SSD, never
-`local`, which is on it. A lost SSD is then a restore rather than a
-rebuild, with the newest archive over it for the nights since the dump.
+`local`, which is on it. The data disk is left out. A lost SSD is then a
+restore rather than a rebuild: the dump restored, the data disk attached
+again as that section's step 6 says, and the newest archive on it restored
+over the dump for the nights since.
 
 **Setting up the off-box copy:**
 
@@ -202,14 +213,18 @@ and settings are yours.
 
 **After a lost VM or SSD**, with a dump of this VM on the host's backup
 storage, restore the VM rather than rebuild it: the gateway's
-docs/08-proxmox.md, section 12, "After a lost SSD", then the newest archive,
-fetched back as above, over it, as step 4 below restores it, for the nights
-since the dump. Without a dump:
+docs/08-proxmox.md, section 12, "After a lost SSD", which attaches the data
+disk again, then the newest archive on it over the dump, as step 4 below
+restores it, for the nights since. Without a dump:
 
 1. Reinstall Proxmox VE if the SSD went (the gateway's docs/08-proxmox.md),
-   then create this VM again (section 1).
-2. Fetch the newest archive back, as above, and recover `.env` from it with
-   the private key:
+   then create this VM again (section 1). Where the host's HDD kept this
+   VM's data disk, `hdd:vm-<vmid>-disk-0`, give the script
+   `--vmid <vmid> --hdd keep` to attach it as it is.
+2. Take the newest archive from the kept data disk, which the storage step
+   mounts at `/srv/backup` (`sudo mount -o ro LABEL=backup /mnt` reads it
+   before then), or fetch it back as above. Recover `.env` from it with the
+   private key:
 
    ```bash
    tar -xzOf apps-<stamp>.tar.gz ./env.age | age -d -i apps.key > .env

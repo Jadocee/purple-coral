@@ -6,13 +6,13 @@
 # reaches the network. An icon not fetched has no file, so the browser asks
 # Homarr for it and is answered 404, never sent to jsDelivr.
 # Its cache is Valkey's, not Redis's: upstream copies Redis 8.8.4's server
-# and client in from the redis image (Dockerfile at v2.16.0), and this build
+# and client in from the redis image (Dockerfile at v2.17.1), and this build
 # puts Valkey's in their place, built for Debian 13 as Homarr's image is.
 # stacks/dashboard.yaml builds this as media-homarr, tagged with the release
 # upstream names: move the two together.
-FROM ghcr.io/homarr-labs/homarr:v2.16.0@sha256:8f697d0d94c04170708d2ea0aa42420ace43ad741639dcb325e232bc1c8bcabc AS upstream
+FROM ghcr.io/homarr-labs/homarr:v2.17.1@sha256:b0b3ce2b5c025331b78c899938eefc56e073bfe973cb387a0d44957cf60ef33a AS upstream
 
-FROM docker.io/valkey/valkey:9.2.2-trixie@sha256:1789cb9924bde095461d6d1f4543deefa5929aaff7808a86f4b8f0f275a60b91 AS valkey
+FROM docker.io/valkey/valkey:9.2.2-trixie@sha256:4f4df4329a2987d49cc51196136f523cbba2f8bd331cca23a7d85ca058e2d28d AS valkey
 
 # The site stage rewrites. The image is upstream's with only the files that
 # stage added or changed copied over it.
@@ -21,11 +21,11 @@ FROM upstream AS site
 # The origin the household reaches Homarr at, https://mediahub.${DOMAIN}:
 # absolute, as Homarr's seed refuses a widget icon that is not an HTTP or
 # HTTPS address and stops at start (seedDefaultCustomWidgetsAsync at
-# v2.16.0).
+# v2.17.1).
 ARG ORIGIN
 
 # The icon of each integration the boards use (packages/definitions/src/
-# integration.ts at v2.16.0), of each app config/static/homarr/dashboard.yaml
+# integration.ts at v2.17.1), of each app config/static/homarr/dashboard.yaml
 # declares, and Homarr's own logo, the sign-in page's wordmark and the
 # language menu's live translation.
 ADD --checksum=sha256:7f53cf083dbb3119ec8c5acbd8049c5033227617e461540f70591ac109124306 https://raw.githubusercontent.com/homarr-labs/dashboard-icons/83f32e08257b66fbd971ac8d7645f5b38d52e85d/svg/jellyfin.svg /tmp/icons/dashboard-icons/svg/jellyfin.svg
@@ -43,8 +43,20 @@ ADD --checksum=sha256:bff6a76e69fd7bdd528b20c16627c7f4aade8a0bfd4a3d05862785e166
 ADD --checksum=sha256:d088d685964572913496c327b84b9208a972f81b673d2cfde31cbadc244d4f70 https://raw.githubusercontent.com/homarr-labs/dashboard-icons/83f32e08257b66fbd971ac8d7645f5b38d52e85d/svg/dispatcharr.svg /tmp/icons/dashboard-icons/svg/dispatcharr.svg
 ADD --checksum=sha256:6f940e9e8384533b000b04ffbbe66e39978255cdacbdd17a8d5f5db15399d371 https://raw.githubusercontent.com/homarr-labs/dashboard-icons/83f32e08257b66fbd971ac8d7645f5b38d52e85d/svg/jellystat.svg /tmp/icons/dashboard-icons/svg/jellystat.svg
 ADD --checksum=sha256:ac03fec3171199a9868382f279dad27a027c561c4cae03477cf221bc95665350 https://raw.githubusercontent.com/homarr-labs/dashboard-icons/83f32e08257b66fbd971ac8d7645f5b38d52e85d/svg/aurral.svg /tmp/icons/dashboard-icons/svg/aurral.svg
+ADD --checksum=sha256:48a539c267b88e3898f8e127dacef04e6625a5e99f8d334c392a8aa65668a8e8 https://raw.githubusercontent.com/homarr-labs/dashboard-icons/83f32e08257b66fbd971ac8d7645f5b38d52e85d/svg/audiobookshelf.svg /tmp/icons/dashboard-icons/svg/audiobookshelf.svg
 ADD --checksum=sha256:b96541cd6d3f9ce30f5b4b8f3beb8f01e73d1054bbb015271f0a899394c9e3a0 https://raw.githubusercontent.com/homarr-labs/dashboard-icons/83f32e08257b66fbd971ac8d7645f5b38d52e85d/png/readarr.png /tmp/icons/dashboard-icons/png/readarr.png
 ADD --checksum=sha256:5830b04ccda6e08cf627b1dd9f4c5ba846fc42873a5e6c70717dfa7434903c5c https://raw.githubusercontent.com/homarr-labs/dashboard-icons/83f32e08257b66fbd971ac8d7645f5b38d52e85d/png/tdarr.png /tmp/icons/dashboard-icons/png/tdarr.png
+ADD --checksum=sha256:e0f4c72fe58055043d04446350e7d3e6a25105e507519b1ceacffd5b9aa89593 https://raw.githubusercontent.com/homarr-labs/dashboard-icons/83f32e08257b66fbd971ac8d7645f5b38d52e85d/svg/searxng.svg /tmp/icons/dashboard-icons/svg/searxng.svg
+ADD --checksum=sha256:7a87d12034df59510f51d4570b8f0cdd43839446bd9d751c76db981e9c0fd3f3 https://raw.githubusercontent.com/homarr-labs/dashboard-icons/83f32e08257b66fbd971ac8d7645f5b38d52e85d/svg/bentopdf.svg /tmp/icons/dashboard-icons/svg/bentopdf.svg
+ADD --checksum=sha256:f29068eb90c8f43d68517e98259cd1a0a63eab74bbeb92ad47d62ba47dd81930 https://raw.githubusercontent.com/homarr-labs/dashboard-icons/83f32e08257b66fbd971ac8d7645f5b38d52e85d/svg/it-tools.svg /tmp/icons/dashboard-icons/svg/it-tools.svg
+ADD --checksum=sha256:da06efa560ad89168d676df525f63d66ceee64dfbdfacbd59ee1d8c55026896e https://raw.githubusercontent.com/homarr-labs/dashboard-icons/83f32e08257b66fbd971ac8d7645f5b38d52e85d/svg/cyberchef.svg /tmp/icons/dashboard-icons/svg/cyberchef.svg
+ADD --checksum=sha256:62784b99734ec548d14153040806df24ba395c5741d8a70e1666cefc12380deb https://raw.githubusercontent.com/homarr-labs/dashboard-icons/83f32e08257b66fbd971ac8d7645f5b38d52e85d/svg/privatebin.svg /tmp/icons/dashboard-icons/svg/privatebin.svg
+ADD --checksum=sha256:481307186e148e3ce33bccc391ac5909f94de3439d362798459095e9244b8e99 https://raw.githubusercontent.com/homarr-labs/dashboard-icons/83f32e08257b66fbd971ac8d7645f5b38d52e85d/png/convertx.png /tmp/icons/dashboard-icons/png/convertx.png
+ADD --checksum=sha256:dcf826ff17a505c00fe8c256a5781679c8b22b761d6ecc85ae8fc244adf77561 https://raw.githubusercontent.com/homarr-labs/dashboard-icons/83f32e08257b66fbd971ac8d7645f5b38d52e85d/svg/changedetection.svg /tmp/icons/dashboard-icons/svg/changedetection.svg
+ADD --checksum=sha256:6ec6621a8d0b69f622ff10d7f957a229f959d94d4bc8c5e3586aebe71c922407 https://raw.githubusercontent.com/homarr-labs/dashboard-icons/83f32e08257b66fbd971ac8d7645f5b38d52e85d/svg/actual-budget.svg /tmp/icons/dashboard-icons/svg/actual-budget.svg
+ADD --checksum=sha256:9d48139ef4232c0e779d1f666214ba1fb298afc9c64814af05e7b5ba6a133175 https://raw.githubusercontent.com/homarr-labs/dashboard-icons/83f32e08257b66fbd971ac8d7645f5b38d52e85d/svg/ghostfolio.svg /tmp/icons/dashboard-icons/svg/ghostfolio.svg
+ADD --checksum=sha256:fce23736b8905228094db01de16e5c2d3e0a4b4e556f9f28818ade1b1502ecac https://raw.githubusercontent.com/homarr-labs/dashboard-icons/83f32e08257b66fbd971ac8d7645f5b38d52e85d/png/wallos.png /tmp/icons/dashboard-icons/png/wallos.png
+ADD --checksum=sha256:cdea23c8696a18ee6ff8899bcfb94f1c063ad8af48c3390ee3c840463d449792 https://raw.githubusercontent.com/homarr-labs/dashboard-icons/83f32e08257b66fbd971ac8d7645f5b38d52e85d/svg/linkding.svg /tmp/icons/dashboard-icons/svg/linkding.svg
 ADD --checksum=sha256:8de597a0eb1cf186a0bc2f274ea4f15055bd25dadceabb81e0ab1b08cfabc73a https://raw.githubusercontent.com/homarr-labs/dashboard-icons/83f32e08257b66fbd971ac8d7645f5b38d52e85d/svg/homarr.svg /tmp/icons/dashboard-icons/svg/homarr.svg
 ADD --checksum=sha256:980f35d2f58fd7d944cbb6851cc43cdf7a159e48791f07da12c7e39d3ff428a5 https://raw.githubusercontent.com/homarr-labs/dashboard-icons/83f32e08257b66fbd971ac8d7645f5b38d52e85d/svg/homarr-wordmark-light.svg /tmp/icons/dashboard-icons/svg/homarr-wordmark-light.svg
 ADD --checksum=sha256:fab2b7dbaf523522e46b51810ab6f1567bb2fa9bb66cca6ceaa530e91369da10 https://raw.githubusercontent.com/homarr-labs/dashboard-icons/83f32e08257b66fbd971ac8d7645f5b38d52e85d/svg/crowdin.svg /tmp/icons/dashboard-icons/svg/crowdin.svg

@@ -47,7 +47,7 @@ services:
   # theirs requires (../tools/quadlet.py). It carries their profiles, so it
   # has a unit only where one of them does.
   config-render:
-    image: docker.io/library/alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
+    image: docker.io/library/alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
     container_name: media-config-render
     profiles: [unpack, declutter, janitorr, soulseek]
     restart: "no"
@@ -91,7 +91,7 @@ services:
 
   unpackerr:
     <<: [*hardening, *rendered, *apps-hosts]
-    image: ghcr.io/unpackerr/unpackerr:1.1.0@sha256:36c5d4a0ecb691ad2ac61f2c40741c7b906fa0a26f83786ef79819c076d5472c
+    image: ghcr.io/unpackerr/unpackerr:1.1.1@sha256:37cb1b91844cc3a4d07972855e203a772cff7a82d840d9ac2584e841f09f6713
     container_name: media-unpackerr
     profiles: [unpack]
     user: ${PUID}:${PGID}
@@ -104,7 +104,7 @@ services:
       UMASK: ${UMASK:?UMASK must be set in .env}
     # Unpackerr reads no UMASK, and Podman starts it under 0022, which takes
     # the group's write from the template's file_mode and dir_mode
-    # (pkg/unpackerr/start.go at 1.1.0 logs the umask and sets none). The
+    # (pkg/unpackerr/start.go at 1.1.1 logs the umask and sets none). The
     # image's shell sets .env's and hands over to the binary.
     entrypoint: ["/bin/sh", "-c", "umask \"$$UMASK\" && exec /unpackerr"]
     volumes:
@@ -162,7 +162,7 @@ services:
   # from which nothing leaves the VM.
   soularr:
     <<: [*hardening, *apps-hosts]
-    image: docker.io/mrusse08/soularr:v1.2.3@sha256:e448d49d0ca6091a35653ff9198ebb4a3acf42abfc2f2056490a9a0f0cffd210
+    image: docker.io/mrusse08/soularr:v1.2.4@sha256:4757a63ceed7a47b195ce5edd6a1c2fd8aed11212ceb379014a827db65a2df9f
     container_name: media-soularr
     profiles: [soulseek]
     depends_on:
@@ -189,7 +189,7 @@ services:
       SCRIPT_INTERVAL: "300"
       # Its web interface serves config.ini, both API keys in it, to anyone
       # who asks, and replaces the file with whatever is posted, all without
-      # a login (webui/webui.py at v1.2.3). Off, nothing listens.
+      # a login (webui/webui.py at v1.2.4). Off, nothing listens.
       WEBUI_ENABLED: "false"
     volumes:
       - ${CONFIG_ROOT}/rendered/soularr:/config:ro
@@ -206,12 +206,18 @@ services:
     image: docker.io/santiagosayshey/profilarr:v1.1.5@sha256:8033e9c6d6995f37625afeb93d7020e99566f549ae83b65f1db7e11048952d0f
     container_name: media-profilarr
     profiles: [profilarr]
-    # Its entrypoint, which takes PUID and PGID, keeps Podman's other default
-    # capabilities. Those leave out NET_RAW, which would let it craft packets
-    # on media_direct and media_apps, and the drop keeps it out should they
-    # change.
+    # Its entrypoint makes PUID's account, takes /config for it with
+    # chown -R, which reads PUID's directories as root, and becomes it
+    # with gosu (/entrypoint.sh at v1.1.5). Nothing more (docs/records.md,
+    # under capabilities). DAC_READ_SEARCH reads as much, but the engine's
+    # set leaves it out: it opens files by handle, past the mounts.
     cap_drop:
-      - NET_RAW
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - SETGID
+      - SETUID
     environment:
       PUID: ${PUID}
       PGID: ${PGID}
@@ -234,23 +240,23 @@ services:
     # gluetun alias with qBittorrent's API key, which make downloads gives it
     # (scripts/downloads.sh), and Authentik on the Pi's 443 to sign people
     # in, and nothing else: what it would fetch from the internet is off.
-    image: ghcr.io/autobrr/qui:v1.37.0@sha256:73e662791712a01dd1f7565b21792a406e3478f7257937e9e0bb110614cc4075
+    image: ghcr.io/autobrr/qui:v1.40.0@sha256:5f84882afaa8ae814b9284355a9dc9858c56b10b5eed0bf174ac8d9143a673d8
     container_name: media-qui
     profiles: [qui]
     # As the stack's account, its entrypoint runs the binary itself: no
-    # su-exec, no chown (distrib/docker/entrypoint.sh at v1.37.0).
+    # su-exec, no chown (distrib/docker/entrypoint.sh at v1.40.0).
     user: ${PUID}:${PGID}
     read_only: true
     cap_drop:
       - ALL
     # Where it unpacks a backup it is asked to import
-    # (internal/api/handlers/backups.go at v1.37.0).
+    # (internal/api/handlers/backups.go at v1.40.0).
     tmpfs:
       - /tmp:size=256m,uid=${PUID},gid=${PGID},mode=0700,noexec,nosuid,nodev
     # Its configuration file is the repository's, read-only, and its database
     # stays in /config. It writes the file only when it is missing, and here
     # saves nothing to it but a log setting changed in its UI, which fails
-    # (internal/config/persist.go at v1.37.0).
+    # (internal/config/persist.go at v1.40.0).
     command: ["serve", "--config-dir", "/etc/qui/config.toml"]
     environment:
       TZ: ${TZ}
@@ -261,7 +267,7 @@ services:
       # qBittorrent's API key among them, is encrypted with. Read from the
       # file host-prep.sh writes from .env, never from the environment, which
       # inspect hands to whoever reads the API (bindOrReadFromFile,
-      # internal/config/config.go at v1.37.0).
+      # internal/config/config.go at v1.40.0).
       QUI__SESSION_SECRET_FILE: /run/secrets/qui_session_secret
       QUI__HOST: 0.0.0.0
       QUI__PORT: "7476"
@@ -273,11 +279,6 @@ services:
       QUI__DISABLE_SELF_UPDATE: "true"
       # Each tracker's icon would be fetched from the tracker's own site.
       QUI__TRACKER_ICONS_FETCH_ENABLED: "false"
-      # Its Report a problem sends a report, logs and all, to
-      # bin.getqui.com at a click, once an experimental switch is on. Off,
-      # every report route answers 403 (internal/api/handlers/
-      # problem_reports.go at v1.37.0).
-      QUI__PROBLEM_REPORTS: "false"
       # Served through the gateway's HTTPS, so its cookie travels over HTTPS
       # alone.
       QUI__SESSION_COOKIE_SECURE: "true"
@@ -289,7 +290,7 @@ services:
       # once its secret is copied here as QUI_SSO_CLIENT_SECRET. Its password
       # form is hidden then: every way to qui passes qbit.DOMAIN's forward
       # auth first, which needs Authentik anyway, and the form only hides
-      # (internal/api/handlers/oidc.go at v1.37.0), so make downloads still
+      # (internal/api/handlers/oidc.go at v1.40.0), so make downloads still
       # signs in with QUI_PASSWORD. Until then, that password alone.
       QUI__OIDC_ENABLED: ${QUI_SSO_CLIENT_SECRET:+true}
       QUI__OIDC_ISSUER: https://auth.${DOMAIN}/application/o/qui/
@@ -357,7 +358,8 @@ services:
     # first. Loopback's GET of /health passes the Host allowlist.
     healthcheck:
       test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://127.0.0.1:7476/health"]
-      interval: 30s
+      interval: 120s
+      start_interval: 5s
       timeout: 5s
       retries: 3
       start_period: 10s
@@ -385,12 +387,15 @@ services:
       # Seeding checks and the Leaving Soon links need the tree at the paths
       # the *arrs use.
       - ${DATA_ROOT}:/data
+      # Tdarr's cache, hidden here as in Sonarr (stacks/vpn.yaml).
+      - ${CONFIG_ROOT}/.empty:/data/transcode:ro
     networks:
       apps:
         ipv4_address: 172.30.3.17
     healthcheck:
       test: ["CMD-SHELL", "wget -T5 -qO- http://localhost:8081/health | grep -q UP"]
-      interval: 30s
+      interval: 120s
+      start_interval: 5s
       timeout: 10s
       retries: 3
       start_period: 60s
@@ -403,17 +408,24 @@ services:
     # Nothing pulls it by this name: make build and setup's stack step
     # take it from the estate's registry where CI built it from these files,
     # or build it (../tools/images.sh), in seconds when nothing changed.
-    image: media-tdarr:3.12.00
+    image: media-tdarr:3.14.00
     build:
       context: ../images/tdarr
     pull_policy: never
     container_name: media-tdarr
     profiles: [tdarr]
-    # Its init, which takes PUID and PGID, keeps Podman's other default
-    # capabilities. Those leave out NET_RAW, which would let it craft packets
-    # on media_direct, and the drop keeps it out should they change.
+    # Its s6 init chowns its folders to PUID, runs Tdarr as abc and, at a
+    # stop, signals what it started as abc, which is KILL's. FOWNER, which
+    # linuxserver's images keep, it never needed (docs/records.md, under
+    # capabilities).
     cap_drop:
-      - NET_RAW
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - KILL
+      - SETGID
+      - SETUID
     environment:
       PUID: ${PUID}
       PGID: ${PGID}
@@ -427,7 +439,7 @@ services:
       nodeName: media-internal
       # Local accounts, bcrypt-hashed. With none yet, Tdarr makes admin as it
       # starts, and so takes no registration (create_seeded_api_key in
-      # Tdarr_Server_Rust at 3.12.00). Its password is seededAdminPassword,
+      # Tdarr_Server_Rust at 3.14.00). Its password is seededAdminPassword,
       # not the key the node and the scripts hold, which Tdarr would take
       # without it. A server made before is moved off the key by the
       # firstrun step (docs/02-install.md).
@@ -440,8 +452,10 @@ services:
       - ${CONFIG_ROOT}/tdarr/configs:/app/configs
       - ${CONFIG_ROOT}/tdarr/logs:/app/logs
       - ${DATA_ROOT}/media:/data/media
-      # On the library's filesystem, so a finished transcode replaces its
-      # source with a rename rather than a second full copy.
+      # On the library's disk, so a long transcode cannot fill the OS disk.
+      # A second mount, so the finished file is copied over its source: no
+      # rename crosses two mounts. No other service sees it (stacks/vpn.yaml,
+      # under Sonarr).
       - ${DATA_ROOT}/transcode:/temp
     ports:
       - ${VM_MEDIA_HOST}:8265:8265

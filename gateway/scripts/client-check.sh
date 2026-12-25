@@ -242,7 +242,7 @@ link="unknown"
 if [[ "${OS}" == Linux && -n "${IFACE}" ]]; then
   [[ -d "/sys/class/net/${IFACE}/wireless" ]] && link="wireless" || link="wired"
 elif [[ "${OS}" == Darwin && -n "${IFACE}" ]]; then
-  if networksetup -listallhardwareports 2>/dev/null | grep -B1 "Device: ${IFACE}$" | grep -q "Wi-Fi"; then
+  if grep -q "Wi-Fi" < <(networksetup -listallhardwareports 2>/dev/null | grep -B1 "Device: ${IFACE}$"); then
     link="wireless"
   else
     link="wired"
@@ -649,7 +649,7 @@ elif [[ ${on_iot} -eq 1 ]]; then
   fi
   [[ -z "${PROXMOX_HOST:-}" ]] && skip "Proxmox's UI from the IoT network: PROXMOX_HOST was not given. make client-env prints it"
   if need dig; then
-    if dig +short +time=3 +tries=1 A example.com @1.1.1.1 2>/dev/null | grep -qE '^[0-9.]+$'; then
+    if grep -qE '^[0-9.]+$' < <(dig +short +time=3 +tries=1 A example.com @1.1.1.1 2>/dev/null); then
       note "a public resolver answers this network directly: AdGuard is advertised here, not enforced (docs/09-iot.md §4.3)"
     else
       pass "no public resolver answers this network: AdGuard is the only way to resolve from here"
