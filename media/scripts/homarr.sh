@@ -623,6 +623,14 @@ def load():
     for item, wheres in item_ids.items():
         if len(wheres) > 1:
             bad("the item %s is declared %d times. Homarr keeps one item per ID" % (item, len(wheres)))
+    # An app no board shows and no integration opens would be made in Homarr
+    # and seen by no one.
+    used = {a for b in boards.values() if isinstance(b, dict) for k in ("apps", "links") for a in b.get(k) or []}
+    used |= {i.get("app") for i in integrations.values() if isinstance(i, dict)}
+    for key in apps:
+        if key not in used:
+            bad("apps.%s is on no board, so nobody sees it: add it to a board's %s" % (
+                key, "links" if "vm" in (apps[key] or {}) else "apps"))
     for name, g in groups.items():
         home = (g or {}).get("home") if isinstance(g, dict) else None
         if home is not None and home not in boards:

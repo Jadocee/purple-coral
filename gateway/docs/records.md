@@ -3315,6 +3315,75 @@ made for it, which curl verified on every request:
 Not run: through the Pi, or from a phone on the LAN and the VPN
 (personal/docs/gaps.md, item 54).
 
+### Dawarich's routes (2026-12-25)
+
+Traefik v3.8.3 on the estate's whole configuration as rendered, its access log
+and the CrowdSec plugin with it, in two network namespaces holding the estate's
+addresses. A program stood in for Authentik's outpost, the waker, CrowdSec and
+every app, and kept what each was sent. Only the TLS was the test's own, a
+certificate made for it, which each request verified:
+
+- Each of 3,408 requests at `places.` went where it should. The 74 pairs of path
+  and method a phone may ask reached the app by a key in the header or the
+  address, from the LAN and from WireGuard, and the app answered a wrong one
+  401. With no key each met the sign-in. Upstream's other routes under
+  `/api/v1`, and every other method on each, answered a key with 418, as did a
+  key of another form. A key in the body alone, or sent as a password, met the
+  sign-in.
+- `/setup` in 18 spellings by six methods, and every change at
+  `/api/v1/users/me` in ten, answered 418, with a session, with a key and with
+  neither. 203.0.113.9, the DMZ and a container got 403 from each router, also
+  while claiming a LAN address.
+- `Forwarded` was sent to all 46 hosts. 39 reached a backend and none was told
+  it.
+- The access log held no line of the four routers. Neither it nor Traefik's own
+  log, at `INFO` and at `DEBUG`, held a key, with the app up, unwell and
+  stopped, and the outpost was told none. The redirect on port 80 logged a key
+  in an `http://` address in full until its entry point's log was turned off,
+  and a host no router takes still does.
+- With the app unwell an upload was answered 503 within 23 s, and with it
+  stopped 502. A request that took longer than a minute to send was cut at 60 s,
+  over HTTP/1.1 and HTTP/2 alike.
+- Traefik's health check took the app for down without `hostname` or without
+  `X-Forwarded-Proto`. Without `status` it took the redirect for well.
+
+The same Traefik in front of Dawarich 1.26.1 itself, with PostGIS and Valkey,
+each as personal/stacks/places.yaml describes it, and the program as its OpenID
+issuer:
+
+- A point in the form each of Dawarich's app, OwnTracks, Overland and Traccar
+  Client sends was answered 200 or 201, with the key in the header and in the
+  address, and drawn on the map. Each got 401 for a key Dawarich never made. Of
+  the reads, 23 were asked with the key, and Dawarich answered each.
+- `countries/borders`, on the list until then, took over a minute on the loaded
+  test host. Dawarich answered nobody else in that time, and Traefik took it for
+  down.
+- Six spellings that pass the refusal behind a sign-in, `/setup%2Fnew`,
+  `/%2Fsetup`, `/setup%00`, `/setup%5Cnew`, `/setup;x` and `/setup%20`, answered
+  404, as did a change at `/api/v1/users%2Fme`.
+- Chrome 158 signed in by the page's own button, opened 40 pages, turned on the
+  map's layers and sent a GPX file through the page. The map's tiles, its
+  lettering and its live updates came. The policy refused nothing but the list
+  of emoji. The page that shows the key kept its own policy, and gave its
+  addresses with `https://`.
+- Uptime Kuma 2.5.13, given its monitors by `uptime-kuma.sh`, sent the two
+  headers for Dawarich alone and found it up, and `--check` then found nothing
+  to change. With Dawarich's headers emptied or changed in Kuma's database, and
+  one given to Wallos, `--check` named each and the next run put it back.
+- `smoke.sh`'s two lines on Dawarich's routes passed, and each failed by name
+  with its router taken out. Its check of the library's icons passed all 39
+  against the style sheet of the pinned Authentik image, and failed a name the
+  sheet lacks and a sheet not served.
+
+`make validate`, with both checkouts beside each other, failed each of 51 faults
+planted one at a time, by name: in the four routers, their order, chains and
+logs, in the policy, in `Forwarded`, in the health check on each side, in the
+client's secret on each side and in the monitor, the binding and the redirect.
+
+Not run: the blueprint applied to Authentik and a sign-in completed through it,
+the routes through the Pi, the map's poster and video, or any app on a phone
+(personal/docs/gaps.md, item 56).
+
 ### Jellyfin's first-run API at the gateway (2026-12-25)
 
 Traefik v3.8.3 on the tree rendered for the tests, with nothing behind

@@ -2209,11 +2209,13 @@ redirect, not the app, so `homarr.sh` refuses `ping` on such an app.
 
 **What a naive change would break.** A personal VM app on a board for a
 wider group shows it to everyone who views that board, while the route
-(chain-personal) still opens it for the `personal` group alone. Hiding it
-would need a board of its own, viewed by a group Homarr's Authentik
-application admits, which the gateway's `validate.sh` holds to its
-blueprint. `make validate` fails such an app in a board's `apps:`, this
-VM's own in `links:` and a `ping` on any app with `vm:`.
+(chain-personal, or Dawarich's chain-personal-map) still opens it for the
+`personal` group alone. Hiding it would need a board of its own, viewed by a
+group Homarr's Authentik application admits, which the gateway's
+`validate.sh` holds to its blueprint. An app declared and left off every
+board would be made in Homarr and seen by nobody. `make validate` fails that,
+such an app in a board's `apps:`, this VM's own in `links:` and a `ping` on
+any app with `vm:`.
 
 ### One search engine, Jellyfin's, declared (2026-10-08)
 

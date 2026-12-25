@@ -36,10 +36,14 @@ if "inbox" in profiles:
     generated += """INBOX_ZERO_DB_PASSWORD INBOX_ZERO_EMAIL_ENCRYPT_SECRET INBOX_ZERO_EMAIL_ENCRYPT_SALT
 INBOX_ZERO_AUTH_SECRET INBOX_ZERO_INTERNAL_API_KEY INBOX_ZERO_CRON_SECRET INBOX_ZERO_PUBSUB_TOKEN
 INBOX_ZERO_KV_TOKEN INBOX_ZERO_CACHE_PASSWORD""".split()
+# Nametag's likewise, only while circle is on, openNutrition's while nutrition
+# is and Dawarich's while places is.
 if "circle" in profiles:
     generated += "NAMETAG_DB_PASSWORD NAMETAG_AUTH_SECRET NAMETAG_CRON_SECRET".split()
 if "nutrition" in profiles:
     generated.append("OPENNUTRITION_DB_PASSWORD")
+if "places" in profiles:
+    generated += "DAWARICH_DB_PASSWORD DAWARICH_SECRET_KEY_BASE DAWARICH_CACHE_PASSWORD".split()
 v.required("""TZ DOMAIN CURRENCY LAN_IF VM_PERSONAL_HOST PI_LAN_IP ADMIN_SUBNET DNS_SERVERS
 CONFIG_ROOT PUID PGID UMASK COMPOSE_FILE BACKUP_DEST BACKUP_KEEP""".split(), generated)
 v.placeholders()
@@ -49,17 +53,20 @@ v.account()
 v.roots()
 
 # --- secrets --------------------------------------------------------------------
-# setup.sh makes each of these 32 hex characters: each database's sits inside
-# its app's DATABASE_URL, where anything else would need escaping.
+# setup.sh makes each of these 32 hex characters: most databases' sit inside
+# their app's DATABASE_URL, and one cache's inside a REDIS_URL, where anything
+# else would need escaping.
 for k, why in (("GHOSTFOLIO_DB_PASSWORD", ", as DATABASE_URL carries it unescaped"), ("GHOSTFOLIO_REDIS_PASSWORD", ""),
                ("NAMETAG_DB_PASSWORD", ", as DATABASE_URL carries it unescaped"),
-               ("OPENNUTRITION_DB_PASSWORD", ", as DATABASE_URL carries it unescaped")):
+               ("OPENNUTRITION_DB_PASSWORD", ", as DATABASE_URL carries it unescaped"),
+               ("DAWARICH_DB_PASSWORD", ""), ("DAWARICH_CACHE_PASSWORD", ", as REDIS_URL carries it unescaped")):
     if env.get(k) and not re.fullmatch(r"[0-9a-f]{32,}", env[k]):
         fail(f"{k} is not 32 or more lowercase hex characters, the form setup.sh generates{why}")
 # Nametag refuses to start with a session key under 32 characters or a cron
-# secret under 16 (lib/env.ts at 0.70.0).
+# secret under 16 (lib/env.ts at 0.70.0). Dawarich starts with any key, and
+# warns of one shape alone, CHANGE_ME, which its own Compose file ships.
 for k, least in (("GHOSTFOLIO_ACCESS_TOKEN_SALT", 32), ("GHOSTFOLIO_JWT_SECRET", 32), ("NAMETAG_AUTH_SECRET", 32),
-                 ("NAMETAG_CRON_SECRET", 16)):
+                 ("NAMETAG_CRON_SECRET", 16), ("DAWARICH_SECRET_KEY_BASE", 64)):
     if env.get(k) and len(env[k]) < least:
         fail(f"{k} is shorter than {least} characters")
 # Wallos makes its one account in this, and Ghostfolio takes it as each
@@ -78,7 +85,8 @@ if currency and not re.fullmatch(r"[A-Z]{3}", currency):
 # without its own, so the core's four are required, Nametag's while circle is
 # on and openGym's while gym is. Inbox Zero's, while inbox is on, is too:
 # without it the image's start writes no client, and Google's sign-in would
-# be the one left.
+# be the one left. Dawarich's is while places is on: it starts without one,
+# and then has no way in, as its passwords are off.
 sso = sso_secret()
 seed = env.get("SSO_SEED", "")
 if sso.unset(seed):
@@ -93,6 +101,8 @@ if "gym" in profiles:
     clients["OPENGYM"] = "opengym"
 if "inbox" in profiles:
     clients["INBOX_ZERO"] = "inbox_zero"
+if "places" in profiles:
+    clients["DAWARICH"] = "dawarich"
 assert set(clients.values()) <= set(sso.CLIENTS["personal"]), "a client here that tools/sso-secret.py does not derive"
 for app, cid in clients.items():
     if env.get(f"{app}_SSO_CLIENT_ID") != cid:
@@ -150,6 +160,17 @@ if contact and not re.fullmatch(r"[^@\s()]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+", co
     fail(f"OPENNUTRITION_CONTACT={contact!r} is not a mail address, which Open Food Facts asks each app to send")
 elif not contact and "nutrition" in profiles:
     note("OPENNUTRITION_CONTACT is empty: openNutrition's lookups name no contact, which Open Food Facts asks for")
+
+# --- Dawarich's administrator ---------------------------------------------------
+# The address of the one account scripts/places.sh keeps as its administrator,
+# or empty for nobody.
+keeper = env.get("DAWARICH_ADMIN_EMAIL", "")
+if keeper and not re.fullmatch(r"[^@\s'\"]+@[^@\s'\"]+", keeper):
+    fail(f"DAWARICH_ADMIN_EMAIL={keeper!r} is not a mail address: it is the one that person has in Authentik, or empty for"
+         " nobody")
+elif keeper and "places" in profiles:
+    note("DAWARICH_ADMIN_EMAIL names an administrator of Dawarich, who can open the other's key, and so all their phone"
+         " has recorded")
 
 # --- the household ledger -------------------------------------------------------
 # Empty is allowed while the mirror is off. A value that is set is checked as
@@ -552,15 +573,15 @@ fi
 # source. personal_direct reaches DNS_SERVERS' 53 and the internet, and the
 # Pi's 443 from the fixed addresses of the apps that sign in through Authentik
 # and of Inbox Zero, which asks Ollama there, alone. personal_ingress reaches
-# nothing but the Pi's 443 from the fixed addresses of Actual, Nametag and
-# openGym's server, and DNS_SERVERS' 53 and SMTP submission on the internet
-# from Nametag's. The internal networks reach nothing out. No container on the
-# two outward networks reaches its neighbour, each internal network carries
-# its bridge's own traffic, and nothing crosses from one network to another,
-# but openNutrition's fixed address on personal_gym, which opens openGym's
-# server's port there and nothing else, and which nothing there opens. A
-# bridge no network declares, Podman's own podman0 among them, to or from
-# nothing.
+# nothing but the Pi's 443 from the fixed addresses of Actual, Nametag,
+# openGym's server and Dawarich, and DNS_SERVERS' 53 and SMTP submission on
+# the internet from Nametag's. The internal networks reach nothing out. No
+# container on the two outward networks reaches its neighbour, each internal
+# network carries its bridge's own traffic, and nothing crosses from one
+# network to another, but openNutrition's fixed address on personal_gym, which
+# opens openGym's server's port there and nothing else, and which nothing
+# there opens. A bridge no network declares, Podman's own podman0 among them,
+# to or from nothing.
 #
 # Every address and port a table names is walked at its edges, and a rule
 # the walk cannot read fails rather than passing unread. And each file is
@@ -592,7 +613,7 @@ if not published:
 # dynamic range too, and from each address the table names in its subnet,
 # since a container given that address would be the one a rule keyed on it
 # lets through.
-AUTH = {"actual", "linkding", "wallos", "ghostfolio", "nametag", "opengym-api", "inbox-zero"}
+AUTH = {"actual", "linkding", "wallos", "ghostfolio", "nametag", "opengym-api", "inbox-zero", "dawarich"}
 MAIL = {"nametag"}
 # A fixed address on an internal network that opens one backend's port
 # there and nothing else, and that nothing there opens: service | the
@@ -756,7 +777,7 @@ if not out:
                    f" and the ICMP listed, alone, and the published ports, {', '.join(map(str, sorted(published)))},"
                    f" from the Pi alone. Nothing is routed. UID {account} reaches DNS_SERVERS, the Pi's 443 and the"
                    " internet, nothing else at home. In its namespace personal_direct reaches DNS_SERVERS and the"
-                   " internet, the Pi's 443 from the Traefik clients' addresses alone, personal_ingress its three"
+                   " internet, the Pi's 443 from the Traefik clients' addresses alone, personal_ingress its"
                    " exceptions alone, and the internal networks nothing out. No neighbour on an outward network"
                    " reaches another, nothing crosses networks, openNutrition's address on personal_gym opens"
                    " openGym's server's port alone, and an undeclared bridge reaches nothing")
@@ -888,8 +909,8 @@ CAP_ADD = {"wallos": {"CHOWN", "DAC_OVERRIDE", "FOWNER", "KILL", "SETGID", "SETU
 # and linkding as root at first, which is the stack's account on the VM,
 # changing account themselves (None: no user:).
 RUNS_AS = {"wallos": None, "linkding": None}
-DATA = ("docker.io/library/postgres", "docker.io/library/mariadb", "docker.io/library/mysql",
-        "docker.io/valkey/valkey", "docker.io/library/redis")
+DATA = ("docker.io/library/postgres", "docker.io/postgis/postgis", "docker.io/library/mariadb",
+        "docker.io/library/mysql", "docker.io/valkey/valkey", "docker.io/library/redis")
 trees = {os.path.normpath(p): puid for p in E["DIRS"].splitlines() if p}
 for line in E["IMAGE_OWNED"].splitlines():
     rel, owner = line.split("|")
@@ -989,8 +1010,10 @@ for name, s in sorted(services.items()):
         else:
             fail(f"{where} mounts {source}, outside CONFIG_ROOT and the repository: nothing backs it up, and nothing made it")
     # An exact release names its version whole: major.minor.patch, or
-    # major.minor for Postgres, whose releases have two parts. A shorter tag
-    # (alpine:3.25, valkey:9) is an alias that moves with each release.
+    # major.minor for Postgres, whose releases have two parts, and for
+    # PostGIS's image over it, whose tags name both majors and PostGIS's
+    # minor, and no more of either (19-3.7-alpine). A shorter tag (alpine:3.25,
+    # valkey:9) is an alias that moves with each release.
     # A pulled image is pinned by its tag and by the digest of the index that
     # tag named when it was chosen, name:tag@sha256:<64 hex>: the tag says
     # which release, the digest that every host runs the same bytes of it.
@@ -1115,7 +1138,7 @@ for name, s in sorted(services.items()):
         if name not in ("household", "bills"):
             fail(f"{where} is built here: the household job, Up's fetch, Wallos and Inbox Zero are the four images made here")
     else:
-        parts = 2 if repo_ == "docker.io/library/postgres" else 3
+        parts = 2 if repo_ in ("docker.io/library/postgres", "docker.io/postgis/postgis") else 3
         if not re.match(r"^(ghcr\.io|docker\.io)/[^:@]+:[^:@]+$", ref) or \
                 not re.search(r"(?<![\d.])\d+(\.\d+){%d,}(?![\d.])" % (parts - 1), tag) or \
                 not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
@@ -1375,8 +1398,11 @@ if listed:
 # names them, against the stack: each is a service with that engine, account,
 # database and profile, and every database server is one of them. A server
 # missing from the list is neither dumped nor, its data directory being left
-# out of the tar, archived at all.
-engines = {"postgres": ("docker.io/library/postgres", "POSTGRES_USER", "POSTGRES_DB")}
+# out of the tar, archived at all. An engine's first image is the one that
+# reads every dump in the drill. The rest serve it too, as PostGIS's does
+# Postgres.
+engines = {"postgres": (("docker.io/library/postgres", "docker.io/postgis/postgis"), "POSTGRES_USER", "POSTGRES_DB")}
+servers = {repo_img for repo_imgs, _, _ in engines.values() for repo_img in repo_imgs}
 by_container = {s.get("container_name"): (n, s) for n, s in services.items()}
 listed_dbs = set()
 for line in E["DATABASES"].splitlines():
@@ -1386,9 +1412,9 @@ for line in E["DATABASES"].splitlines():
     if s is None:
         fail(f"PERSONAL_DATABASES in scripts/lib.sh names {container}, which no service is")
         continue
-    repo_img, ukey, dkey = engines.get(engine, (None, None, None))
+    repo_imgs, ukey, dkey = engines.get(engine, ((), None, None))
     envs = s.get("environment") or {}
-    if image_repo(s.get("image", "")) != repo_img:
+    if image_repo(s.get("image", "")) not in repo_imgs:
         fail(f"PERSONAL_DATABASES has {container} as {engine}, and it runs {s.get('image')}")
     elif (envs.get(ukey), envs.get(dkey)) != (user, db):
         fail(f"PERSONAL_DATABASES has {container}'s account and database as {user} and {db}, and the stack makes"
@@ -1405,17 +1431,28 @@ for line in E["DATABASES"].splitlines():
 # restore.sh's drill reads each dump with the server the stack pins, taken
 # from the stack files' image: lines, and refuses to check any while an
 # engine is pinned at two tags, or none.
-for engine, (repo_img, _, _) in sorted(engines.items()):
-    tags = set()
-    for f in glob.glob("stacks/*.yaml"):
+for engine, (repo_imgs, _, _) in sorted(engines.items()):
+    tags = {repo_img: set() for repo_img in repo_imgs}
+    for f, repo_img in ((f, r) for f in glob.glob("stacks/*.yaml") for r in repo_imgs):
         # [^\S\n] as grep's [[:space:]], within one line: \s would follow an
         # image: whose value YAML has on the next line, which grep never does.
-        tags |= set(re.findall(rf"(?m)^[^\S\n]+image:[^\S\n]*{re.escape(repo_img)}:([^\s#]+)", open(f).read()))
-    if len(tags) != 1:
-        fail(f"the stack files pin {repo_img} at {', '.join(sorted(tags)) or 'no tag'}, not one: restore.sh's drill"
+        tags[repo_img] |= set(re.findall(rf"(?m)^[^\S\n]+image:[^\S\n]*{re.escape(repo_img)}:([^\s#]+)", open(f).read()))
+    reader = tags[repo_imgs[0]]
+    if len(reader) != 1:
+        fail(f"the stack files pin {repo_imgs[0]} at {', '.join(sorted(reader)) or 'no tag'}, not one: restore.sh's drill"
              f" takes the server that reads the {engine} dumps from that pin, and checks none without it")
+        continue
+    # A dump opens only in its own major or a later one, so a server of
+    # another major would be dumped into what the drill cannot read.
+    major = re.match(r"\d+", next(iter(reader)))
+    for repo_img in repo_imgs[1:]:
+        for tag in sorted(tags[repo_img]):
+            if not major or not re.match(rf"{major.group()}(?!\d)", tag):
+                fail(f"the stack files pin {repo_img}:{tag.partition('@')[0]} beside {repo_imgs[0]}:"
+                     f"{next(iter(reader)).partition('@')[0]}, another major of {engine}: restore.sh's drill reads"
+                     " every dump with the second")
 for name, s in sorted(services.items()):
-    if image_repo(s.get("image", "")) in (r for r, _, _ in engines.values()) and s.get("container_name") not in listed_dbs:
+    if image_repo(s.get("image", "")) in servers and s.get("container_name") not in listed_dbs:
         fail(f"service {name} is a database server that PERSONAL_DATABASES in scripts/lib.sh does not name: backup.sh would never dump it")
 # Dumped, so never tarred: a live database's files copied as they change are
 # torn. A bare name in EXCLUDES leaves out a directory at any depth, one with
@@ -1426,7 +1463,7 @@ except (OSError, AttributeError):
     excludes = None
     fail("EXCLUDES in scripts/backup.sh could not be read, so whether it leaves each database's files out of the tar was NOT checked")
 for name, s in sorted(services.items()) if excludes is not None else ():
-    if image_repo(s.get("image", "")) not in (r for r, _, _ in engines.values()):
+    if image_repo(s.get("image", "")) not in servers:
         continue
     for v in s.get("volumes") or []:
         source = os.path.normpath(v.get("source") or "")
@@ -1699,6 +1736,74 @@ if "opennutrition" in services:
         if not url or url.group(1) != env_of("opennutrition-db").get("POSTGRES_PASSWORD"):
             fail(f"{name}'s DATABASE_URL is not opennutrition-db's database as its account, with its"
                  " POSTGRES_PASSWORD: Postgres would refuse it")
+# Dawarich signs in through Authentik alone, asks no service on the internet
+# where anyone has been, and shows its first-run page to nobody (config/ at
+# 1.26.1: initializers/01_constants.rb, environments/production.rb and
+# puma.rb).
+PINS["dawarich"] = {
+    "RAILS_ENV": ("production", "it would sign its sessions with the key its public image holds"),
+    "SELF_HOSTED": ("true", "it would run as the authors' cloud does, with no sign-in by OpenID"),
+    "APPLICATION_HOSTS": (f"places.{domain}", "it would answer the route 403, or answer for any name"),
+    "APPLICATION_PROTOCOL": ("https", "its session cookie could be sent without TLS"),
+    "OIDC_ISSUER": (f"https://auth.{domain}/application/o/dawarich/",
+                    "it would find another application's client, or none, at discovery"),
+    "OIDC_REDIRECT_URI": (f"https://places.{domain}/users/auth/openid_connect/callback",
+                          "its sign-in would return to an address the gateway's client refuses"),
+    "OIDC_PKCE_ENABLED": ("true", "whoever read a sign-in's code on its way back could spend it"),
+    "OIDC_AUTO_REGISTER": ("true", "neither of you could sign in, as nothing else makes an account"),
+    "ALLOW_EMAIL_PASSWORD_LOGIN": ("false", "a password would sign in beside Authentik, on the pages and on the API"),
+    "ALLOW_EMAIL_PASSWORD_REGISTRATION": ("false", "whoever reached it could make an account round Authentik"),
+    "STORE_GEODATA": ("false", "each position that arrives would queue a lookup of its address"),
+    "PRINT_ORDER_URL": ("", "a button would send a map of someone's movements to the authors' printer"),
+    "APP_PATH": ("/none", "its start would write into the image's folders, and stop on the read-only root"),
+    "TMPDIR": ("/var/app/tmp", "a large upload would be held in memory, and end it at its limit"),
+    "PIDFILE": ("/tmp/server.pid", "the start after a power cut would find the last one's, and stop"),
+}
+for k, why in (("PHOTON_API_HOST", "each position sent to a lookup service"),
+               ("NOMINATIM_API_HOST", "each position sent to a lookup service"),
+               ("GEOAPIFY_API_KEY", "each position sent to a lookup service"),
+               ("LOCATIONIQ_API_KEY", "each position sent to a lookup service"),
+               ("SENTRY_DSN", "its errors, and what they quote, sent to Sentry"),
+               ("POSTHOG_ENABLED", "each page seen reported to PostHog from the browser"),
+               ("MANAGER_URL", "each account made reported to the authors' cloud"),
+               ("SUBSCRIPTION_WEBHOOK_SECRET", "routes of the authors' cloud opened, one of which says who has an account"),
+               ("PROMETHEUS_EXPORTER_ENABLED", "its figures served at /metrics to whoever reaches it"),
+               ("SMTP_SERVER", "a password reset by mail beside Authentik, and a server the firewall keeps out of reach"),
+               ("PUID", "its entrypoint changing account, which it has no capability for"),
+               ("PGID", "its entrypoint changing account, which it has no capability for")):
+    if k in env_of("dawarich"):
+        fail(f"dawarich sets {k}: {why}")
+if "dawarich" in services:
+    # What closes the page that makes the first visitor its administrator, and
+    # the switch that outranks ALLOW_EMAIL_PASSWORD_REGISTRATION, ahead of the
+    # server in one command: a server that listened first would offer both.
+    ran = " ".join(str(c) for c in services["dawarich"].get("command") or [])
+    shut = ran.find("DawarichSettings.set_registration_enabled(false)' && exec bundle exec puma")
+    if not 0 <= ran.find("bin/rails runner 'User.mark_setup_complete!;") < shut:
+        fail("dawarich's command does not run User.mark_setup_complete! and turn sign-up off before its server listens:"
+             " whoever opened /setup first would be its administrator")
+    if services["dawarich"].get("mem_limit") != "1073741824":
+        fail(f"dawarich's mem_limit is {services['dawarich'].get('mem_limit') or 'unset'}, not 1g: one import read whole"
+             " could take the memory of every app beside it (docs/decisions.md, \"Dawarich alone has a memory limit\")")
+    reach = {name: sorted(netname(k) for k in (services.get(name) or {}).get("networks") or {})
+             for name in ("dawarich", "dawarich-db", "dawarich-cache")}
+    if reach["dawarich"] != ["personal_ingress", "personal_places"]:
+        fail(f"dawarich is on {', '.join(map(str, reach['dawarich'])) or 'no network'}, not personal_ingress and"
+             " personal_places: it answers the Pi and reaches Authentik on the first, and its database and its cache on"
+             " the second. Any other lets it say where you have been")
+    for name in ("dawarich-db", "dawarich-cache"):
+        if reach[name] != ["personal_places"]:
+            fail(f"{name} is on {', '.join(map(str, reach[name])) or 'no network'}, not personal_places alone: nothing"
+                 " but Dawarich needs it")
+    if env_of("dawarich").get("DATABASE_PASSWORD") != env_of("dawarich-db").get("POSTGRES_PASSWORD"):
+        fail("dawarich's DATABASE_PASSWORD is not dawarich-db's POSTGRES_PASSWORD: Postgres would refuse it")
+    url = re.fullmatch(r"redis://:([^@]*)@dawarich-cache:6379", env_of("dawarich").get("REDIS_URL", ""))
+    if not url or {env_of("dawarich-cache").get(k) for k in ("VALKEY_PASSWORD", "REDISCLI_AUTH")} != {url.group(1)}:
+        fail("dawarich's REDIS_URL is not dawarich-cache's with the password it asks for: every page would fail")
+    # In memory alone, an import cut by a stop of the VM never runs again.
+    if "--save 3600 1 " not in " ".join(str(c) for c in (services.get("dawarich-cache") or {}).get("command") or []):
+        fail("dawarich-cache does not save its queue as it stops: an import that a stop of the VM cut short would never"
+             " run again, though its page calls it completed")
 for app, pins in PINS.items():
     if app not in services:
         fail(f"service {app} is gone, and its sign-in settings with it")

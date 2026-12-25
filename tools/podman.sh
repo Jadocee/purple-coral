@@ -315,13 +315,15 @@ stack_out() {
 # fail. Next, each container STACK_WITHOUT names, as its caller could not do
 # what comes before that one's start, such as making the account its first
 # visitor could claim: one that runs stays as it is, and one that does not is
-# left out. Last, each that requires one left out, as those in gluetun's
-# network namespace require gluetun: left out with it, or as it was where the
-# unit it has does not. STACK_HELD names them all, and STACK_BARRED those that
-# STACK_WITHOUT kept out.
+# left out. Next, each that STACK_KEEP names, as its caller will not have it
+# move yet: it keeps the unit it has, running or not. Last, each that requires
+# one left out, as those in gluetun's network namespace require gluetun: left
+# out with it, or as it was where the unit it has does not. STACK_HELD names
+# them all, STACK_BARRED those that STACK_WITHOUT kept out and STACK_KEPT
+# those that STACK_KEEP kept as they are.
 stack_hold() {
   local rendered="$1" units="$2" f name image how needs more=1
-  STACK_HELD=() STACK_BARRED=()
+  STACK_HELD=() STACK_BARRED=() STACK_KEPT=()
   # The list holds until a caller gives another, empty once each is made:
   # an up without one, by hand, reads it.
   local list="${STACK_ENV_DIR%/*}/without"
@@ -346,6 +348,11 @@ stack_hold() {
       continue
     fi
     cmp -s "${f}" "${units}/${name}.container" && continue
+    if [[ " ${STACK_KEEP:-} " == *" ${name} "* && -e "${units}/${name}.container" ]]; then
+      STACK_HELD+=("${name}")
+      STACK_KEPT+=("${name}")
+      continue
+    fi
     image="$(sed -n 's/^Image=//p' "${f}")"
     if grep -qx 'Pull=never' "${f}"; then
       pm image exists "${image}" && continue
@@ -387,6 +394,23 @@ stack_hold() {
     done
   done
   for name in "${STACK_HELD[@]}"; do rm -f -- "${rendered:?}/${name}.container" "${rendered:?}/env/${name}.env"; done
+}
+
+# Each container in place that the stacks now give another image, one a line:
+# what the next up moves, for a caller with something to do before a new
+# release first runs, as an archive of what it may migrate. Nothing is changed.
+stack_moving() {
+  local rendered units f name
+  rendered="$(mktemp -d)"
+  stack_render "${rendered}" >/dev/null || { rm -rf "${rendered:?}"; return 1; }
+  units="$(stack_unit_dir)"
+  for f in "${rendered}"/*.container; do
+    name="$(basename "${f}")"
+    [[ -e "${f}" && -e "${units}/${name}" ]] || continue
+    [[ "$(sed -n 's/^Image=//p' "${f}")" == "$(sed -n 's/^Image=//p' "${units}/${name}")" ]] ||
+      printf '%s\n' "${name%.container}"
+  done
+  rm -rf "${rendered:?}"
 }
 
 # The units in place, each named for its container (tools/quadlet.py).

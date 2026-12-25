@@ -255,10 +255,16 @@ Individual steps, when something needs redoing:
   where the checkout has a `.env`, the shared values and `COMPOSE_PROFILES`
   agree with this one's (docs/04-services.md, Each VM against its checkout).
   Without one the check says "NOT checked".
-- `chain-personal` is `chain-household`'s composition, every application on
-  it admits the group `personal` alone, nothing forwards to
-  `${VM_PERSONAL_HOST}` on another chain but `chain-admin`, and `personal` is
-  no invitation's group, sits under no group and holds none.
+- `chain-personal` is `chain-household`'s composition, and `chain-personal-map`
+  is that with the policy Dawarich's map needs. Every application on either
+  admits the group `personal` alone. Nothing forwards to `${VM_PERSONAL_HOST}`
+  on another chain but `chain-admin` and three routes that take a credential of
+  the app's own, each held to its paths. `personal` is no invitation's group,
+  sits under no group and holds none.
+- at `places.${DOMAIN}`, every route of Dawarich's API, by every method and with
+  a phone's key in each place it may be, reaches the router it should, and its
+  first-run page reaches none but the refusal (docs/04-services.md, The one API
+  that passes the sign-in).
 - `host-prep.sh` creates every external network and volume, and `setup.sh`
   references every installer script.
 
@@ -798,7 +804,7 @@ checkout, with its `.env`, sits beside this one.
 | Seed here | In the VM's `.env` | Its clients |
 |---|---|---|
 | `MEDIA_SSO_SEED` | media: `SSO_SEED` | `jellyfin`, `homarr`, `qui`, `aurral` and `audiobookshelf` |
-| `PERSONAL_SSO_SEED` | personal: `SSO_SEED` | `actual`, `ghostfolio`, `wallos`, `linkding`, `nametag` and `opengym` |
+| `PERSONAL_SSO_SEED` | personal: `SSO_SEED` | `actual`, `ghostfolio`, `wallos`, `linkding`, `nametag`, `opengym`, `inbox_zero` and `dawarich` |
 
 To rotate one client's secret, set the same new value by hand in both files,
 which both keep, then run `make reload` on both hosts. To rotate all of a VM's,
@@ -809,10 +815,12 @@ media VM in place of its reload.
 
 `make nametag` adds `circle` to `PERSONAL_PROFILES` and reloads, and
 `make nametag OFF=1` takes the profile out again, keeping the client.
-`make nutrition` does the same for openNutrition's `nutrition`, which has no
-client: its route and forward-auth application are there from the install, and
-the profile decides only whether Uptime Kuma watches it. Both run
-`scripts/personal-profile.sh`.
+`make places` does the same for Dawarich's `places`. On a gateway installed
+before Dawarich was here it also derives the client's secret, as any
+`make reload` does. `make nutrition` does it for openNutrition's `nutrition`,
+which has no client: its route and forward-auth application are there from the
+install, and the profile decides only whether Uptime Kuma watches it. All three
+run `scripts/personal-profile.sh`.
 
 Every client's secret and each seed is held to `[A-Za-z0-9._~-]{32,}`, since a
 secret crosses the stacks, the blueprint and a form-encoded token request, and a
@@ -1858,12 +1866,12 @@ make pg-upgrade DROP_OLD=1
      Podman's API and is why the worker has none. Each `chain-admin` application
      is bound to `gateway-admins`, so a household member who can sign in still
      cannot open Sonarr, Proxmox or Dozzle. Each `chain-personal` application,
-     the personal VM's `budget`, `wealth`, `subs`, `links`, `gym`, `inbox` and
-     `circle`, is bound to `personal` alone, so neither the household nor an
-     administrator outside it reaches the couple's apps. `api.<domain>` on
-     `chain-authenticated` admits anyone who can sign in. So do
-     `mediahub.<domain>` and the apps VM's `search`, `pdf`, `tools`, `chef`,
-     `paste`, `convert` and `watch`, on `chain-household`. At
+     the personal VM's `budget`, `wealth`, `subs`, `links`, `gym`, `inbox`,
+     `circle`, `nutrition` and `places`, is bound to `personal` alone, so
+     neither the household nor an administrator outside it reaches the couple's
+     apps. `api.<domain>` on `chain-authenticated` admits anyone who can sign
+     in. So do `mediahub.<domain>` and the apps VM's `search`, `pdf`, `tools`,
+     `chef`, `paste`, `convert` and `watch`, on `chain-household`. At
      `mediahub.<domain>`, Homarr's own sign-in then decides who gets a board.
    - Jellyfin's OpenID client, `jellyfin`, whose secret is
      `JELLYFIN_OIDC_CLIENT_SECRET`, derived from `MEDIA_SSO_SEED` as Homarr's,
@@ -1897,12 +1905,12 @@ make pg-upgrade DROP_OLD=1
      Authentik's look). The admin interface stays as Authentik draws it, but for
      the logo and the name.
    - the personal VM's OpenID clients, `actual`, `ghostfolio`, `wallos`,
-     `linkding` and, while their secrets are set, `nametag` and `opengym`, each
-     bound to `personal` alone, whose secrets are `ACTUAL_OIDC_CLIENT_SECRET`
-     and its siblings, derived from `PERSONAL_SSO_SEED`, with the e-mail
-     mapping `Personal email`, Wallos's `Wallos household account` and
-     openGym's `openGym household`: the personal VM's docs take them from
-     there.
+     `linkding`, `nametag`, `opengym`, `inbox_zero` and `dawarich`, each bound
+     to `personal` alone, whose secrets are `ACTUAL_OIDC_CLIENT_SECRET` and its
+     siblings, derived from `PERSONAL_SSO_SEED`, with the e-mail mapping
+     `Personal email`, Wallos's `Wallos household account`, openGym's
+     `openGym household` and Inbox Zero's `Inbox Zero address`: the personal
+     VM's docs take them from there.
    - the invitation flow. `make invite FOR=<name>` prints a link that works once
      and expires after `DAYS`, seven unless given. Whoever opens it chooses a
      username and either a password or Apple, Google or GitHub, where `.env`

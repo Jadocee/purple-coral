@@ -57,6 +57,26 @@ else
   pass ".env is readable by its owner alone (mode ${envmode})"
 fi
 
+# Each OpenID client's secret, by the name access.yaml has the worker read it
+# under, so a client added there is held to every rule below on its secret.
+# The sso step fills in no name but those tools/sso-secret.py derives, so a
+# client it leaves out would stop every install at the first check below.
+mapfile -t oidc_secrets < <(sed -nE 's/^[[:space:]]+client_secret:[[:space:]]+!Env[[:space:]]+([A-Z0-9_]+)$/\1/p' \
+                              config/static/authentik/blueprints/access.yaml)
+derived="$(python3 - <<'PY'
+import runpy
+for clients in runpy.run_path("../tools/sso-secret.py")["CLIENTS"].values():
+    print("\n".join(client.upper() + "_OIDC_CLIENT_SECRET" for client in clients))
+PY
+)"
+if ((${#oidc_secrets[@]} == 0)); then
+  bad "found no client_secret: !Env NAME in access.yaml, so no OpenID client's secret is checked: the pattern this check reads has changed"
+elif underived="$(comm -3 <(printf '%s\n' "${oidc_secrets[@]}" | sort -u) <(sort -u <<<"${derived}") | tr -d '\t' | xargs)"; [[ -n "${underived}" ]]; then
+  bad "access.yaml's OpenID clients and the ones ../tools/sso-secret.py derives secrets for differ on ${underived}: a client on one side alone has no secret made for it, or a secret nothing reads"
+else
+  pass "each of the ${#oidc_secrets[@]} OpenID clients' secrets is one the sso step derives from its VM's seed"
+fi
+
 required=(
   TZ DOMAIN ACME_EMAIL CF_DNS_API_TOKEN
   LAN_IF LAN_SUBNET PI_LAN_IP ROUTER_IP WG_SUBNET DOCKER_SUBNET ADMIN_SUBNET
@@ -65,12 +85,8 @@ required=(
   WG_HOST WG_PORT WG_ADMIN_PASSWORD
   CROWDSEC_BOUNCER_KEY CROWDSEC_FIREWALL_BOUNCER_KEY
   LOG_RETENTION_DAYS
-  AUTHENTIK_SECRET_KEY PG_PASS JELLYFIN_OIDC_CLIENT_SECRET
-  HOMARR_OIDC_CLIENT_SECRET AUTHENTIK_BOOTSTRAP_PASSWORD UPTIME_KUMA_PASSWORD
-  ACTUAL_OIDC_CLIENT_SECRET GHOSTFOLIO_OIDC_CLIENT_SECRET WALLOS_OIDC_CLIENT_SECRET
-  LINKDING_OIDC_CLIENT_SECRET QUI_OIDC_CLIENT_SECRET NAMETAG_OIDC_CLIENT_SECRET
-  OPENGYM_OIDC_CLIENT_SECRET INBOX_ZERO_OIDC_CLIENT_SECRET AURRAL_OIDC_CLIENT_SECRET
-  AUDIOBOOKSHELF_OIDC_CLIENT_SECRET SECURITY_CONTACT SECURITY_EXPIRES
+  AUTHENTIK_SECRET_KEY PG_PASS AUTHENTIK_BOOTSTRAP_PASSWORD UPTIME_KUMA_PASSWORD
+  "${oidc_secrets[@]}" SECURITY_CONTACT SECURITY_EXPIRES
 )
 
 # Tested against the FILE, not the environment: an exported value would
@@ -212,11 +228,7 @@ fi
 # made from it dialled someone else's host.
 placeholders=(DOMAIN ACME_EMAIL CF_DNS_API_TOKEN CF_DDNS_API_TOKEN WG_HOST WG_ADMIN_PASSWORD
               AUTHENTIK_SECRET_KEY PG_PASS CROWDSEC_BOUNCER_KEY CROWDSEC_FIREWALL_BOUNCER_KEY
-              JELLYFIN_OIDC_CLIENT_SECRET HOMARR_OIDC_CLIENT_SECRET AUTHENTIK_BOOTSTRAP_PASSWORD
-              ACTUAL_OIDC_CLIENT_SECRET GHOSTFOLIO_OIDC_CLIENT_SECRET WALLOS_OIDC_CLIENT_SECRET
-              LINKDING_OIDC_CLIENT_SECRET QUI_OIDC_CLIENT_SECRET NAMETAG_OIDC_CLIENT_SECRET
-              OPENGYM_OIDC_CLIENT_SECRET INBOX_ZERO_OIDC_CLIENT_SECRET AURRAL_OIDC_CLIENT_SECRET
-              AUDIOBOOKSHELF_OIDC_CLIENT_SECRET UPTIME_KUMA_PASSWORD SECURITY_CONTACT
+              AUTHENTIK_BOOTSTRAP_PASSWORD "${oidc_secrets[@]}" UPTIME_KUMA_PASSWORD SECURITY_CONTACT
               EMAIL_ALIAS_DOMAIN EMAIL_FORWARD_TO CF_EMAIL_API_TOKEN EMAIL_SEND_FROM CF_EMAIL_SEND_TOKEN)
 example_value() { grep -m1 -E "^${1}=" .env.example 2>/dev/null | cut -d= -f2-; }
 # The reserved names only as a whole name or a parent of one, so a real zone
@@ -336,16 +348,10 @@ for var in AUTHENTIK_SECRET_KEY PG_PASS CF_DNS_API_TOKEN; do
 done
 # Each OpenID client's secret crosses three parsers: the stacks into the worker,
 # the blueprint into Authentik, and a form-encoded token request from the
-# client, and must match its VM's copy byte for byte (Jellyfin's, Homarr's,
-# qui's, Aurral's and Audiobookshelf's in the media VM's .env, the other seven
-# in the personal VM's), so
-# each is kept to characters none of them treats specially. Each VM's seed
-# reaches its .env the same way, by hand, so it is held to the same.
-for var in JELLYFIN_OIDC_CLIENT_SECRET HOMARR_OIDC_CLIENT_SECRET ACTUAL_OIDC_CLIENT_SECRET \
-           GHOSTFOLIO_OIDC_CLIENT_SECRET WALLOS_OIDC_CLIENT_SECRET LINKDING_OIDC_CLIENT_SECRET \
-           QUI_OIDC_CLIENT_SECRET NAMETAG_OIDC_CLIENT_SECRET OPENGYM_OIDC_CLIENT_SECRET \
-           INBOX_ZERO_OIDC_CLIENT_SECRET AURRAL_OIDC_CLIENT_SECRET AUDIOBOOKSHELF_OIDC_CLIENT_SECRET \
-           PERSONAL_SSO_SEED MEDIA_SSO_SEED; do
+# client, and must match its copy in the media or the personal VM's .env byte
+# for byte, so each is kept to characters none of them treats specially. Each
+# VM's seed reaches its .env the same way, by hand, so it is held to the same.
+for var in "${oidc_secrets[@]}" PERSONAL_SSO_SEED MEDIA_SSO_SEED; do
   value="${!var:-}"
   if [[ -n "${value}" && "${value}" != generate-with* && ! "${value}" =~ ^[A-Za-z0-9._~-]{32,}$ ]]; then
     bad "${var} must be at least 32 of A-Z a-z 0-9 . _ ~ - (openssl rand -hex 32)"
@@ -3401,6 +3407,38 @@ else
   note "PyYAML absent: Traefik's forwardedHeaders was not checked"
 fi
 
+# The entry point that redirects to HTTPS answers every host alike, whatever
+# the host's own router says of the access log. Its line would keep what a
+# router that writes none was asked: a phone's key for Dawarich, a search, the
+# address of the bills' calendar (docs/decisions.md, Traefik logs what it
+# answers itself).
+if python3 -c 'import yaml' 2>/dev/null; then
+  redirecting="$(python3 - "${RENDERED}/traefik/traefik.yaml" 2>&1 <<'REDIRPY'
+import sys, yaml
+try:
+    eps = (yaml.safe_load(open(sys.argv[1])) or {}).get("entryPoints") or {}
+except (OSError, yaml.YAMLError) as exc:
+    sys.exit(f"could not read the rendered traefik.yaml: {exc}")
+redirects = {name: ep for name, ep in eps.items() if ((ep or {}).get("http") or {}).get("redirections")}
+if not redirects:
+    sys.exit("no entry point of the rendered traefik.yaml redirects to HTTPS")
+logged = [name for name, ep in redirects.items() if (ep.get("observability") or {}).get("accessLogs") is not False]
+print(" ".join(logged) if logged else "CLEAN")
+REDIRPY
+)"
+  if [[ "${redirecting}" == CLEAN ]]; then
+    pass "the redirect to HTTPS writes no access log, so nothing a router keeps out of the log is in it by way of port 80"
+  elif [[ "${redirecting}" =~ ^[A-Za-z0-9_-]+( [A-Za-z0-9_-]+)*$ ]]; then
+    bad "the redirect to HTTPS writes an access log on ${redirecting}, with what a router that keeps none was asked:"
+    printf '      give the entry point observability.accessLogs: false (docs/decisions.md, Traefik logs what it answers itself)\n'
+  else
+    bad "the check of the redirect to HTTPS itself failed:"
+    printf '%s\n' "${redirecting}" | sed 's/^/      /'
+  fi
+else
+  note "PyYAML absent: whether the redirect to HTTPS writes an access log was not checked"
+fi
+
 # What dmz-setup.sh loads: gateway.nft, then standby.nft when failover is
 # configured, iot.nft when IOT_SUBNET is set and geo.nft when GEO_ALLOW is,
 # into the chains it declares empty. Checked as that one file.
@@ -5525,9 +5563,17 @@ for key, r in model["http"]["routers"].items():
                         "Proxmox host for an outage of the Pi's own" % key.rsplit("@", 1)[0])
     if at:
         r["middlewares"] = [m for i, m in enumerate(mws) if i not in at]
-    if guest and model["http"]["services"].get(service + "@file", {}).get("source") not in GUEST_FILES:
+    counted = model["http"]["services"].get(service + "@file", {}).get("source") in GUEST_FILES
+    if guest and not counted:
         problems.append("router %s forwards to %s, which no guest's file defines, so the waker counts none of its "
                         "requests and the Proxmox host may sleep while it is used" % (key.rsplit("@", 1)[0], service))
+    # A route kept out of the guests' files is one whose requests are nobody's
+    # use, as a phone's every few minutes are (personal-polled.yaml).
+    elif key.endswith("@file") and not guest and counted:
+        problems.append("router %s of %s forwards to %s, which %s defines for the pages, so the waker counts its "
+                        "requests as somebody's use and the Proxmox host never sleeps: give it a service of its own"
+                        % (key.rsplit("@", 1)[0], r.get("source"), service,
+                           model["http"]["services"][service + "@file"]["source"]))
 # The waker's cgi-bin/quiet counts the requests of the services these files
 # define, so it names the same files.
 try:
@@ -6539,14 +6585,16 @@ for host, (pname, p) in sorted(providers.items()):
                         % (host, pname))
 
 # The couple's apps (AGENTS.md §4). chain-personal is chain-household's
-# composition, held equal below, so only the bindings tell the two apart: every
-# chain-personal host's application admits the personal group alone, never
+# composition, and chain-personal-map that and a page's policy, both held
+# below, so only the bindings tell them from the household's: every host on
+# either has an application that admits the personal group alone, never
 # gateway-admins, whose members administer the network and are not the couple,
 # nor a household group, where every invitation lands. And whatever forwards
-# to the personal VM is on chain-personal, or on chain-admin, which the loop
+# to the personal VM is on one of the two, or on chain-admin, which the loop
 # above holds to gateway-admins alone: on any other chain the household, or
 # with chain-internal every LAN device, reaches the couple's finances.
 chain_of = {name: [m.split("@")[0] for m in mws] for name, (_, mws) in routers.items()}
+PERSONAL = (["chain-personal"], ["chain-personal-map"])
 
 
 # The servers behind a service, a failover's main and fallback both, since it
@@ -6569,26 +6617,28 @@ def backends(name):
 personal_routes, personal_vm = 0, os.environ.get("VM_PERSONAL_HOST", "")
 to_personal = {name for name in routers if personal_vm and any(urlsplit(u).hostname == personal_vm
                                                                for u in backends(name))}
-for name in sorted(n for n, c in chain_of.items() if c == ["chain-personal"]):
+for name in sorted(n for n, c in chain_of.items() if c in PERSONAL):
     personal_routes += 1
     for host in named[name]:
         if host in providers and providers[host][1]["bindings"] != ["group:personal"]:
-            problems.append("router %s is on chain-personal, and %s's application admits %s, not the personal group "
-                            "alone" % (name, providers[host][0], ", ".join(providers[host][1]["bindings"])
-                                       or "anyone who can sign in"))
+            problems.append("router %s is on %s, and %s's application admits %s, not the personal group alone"
+                            % (name, chain_of[name][0], providers[host][0],
+                               ", ".join(providers[host][1]["bindings"]) or "anyone who can sign in"))
 # With no personal VM no router forwards to it: its routes file is not
 # rendered, and a route left elsewhere to an address it no longer has is
 # another host's, judged as that host's. openNutrition's two routes that
 # openGym's web app calls cross-origin, which no preflight could pass through
 # forward auth, are on chain-internal, and that router alone may be: each
 # takes openNutrition's own credential, and the checks of nutrition.${DOMAIN}
-# below hold it to those two paths. So is the bills' calendar, which a phone's
+# below hold it to those two paths. So is what the phones ask of Dawarich,
+# each request with its member's key, which the checks of places.${DOMAIN}
+# hold to a list of paths. So is the bills' calendar, which a phone's
 # calendar polls with no cookie and no sign-in: its address is its
 # credential, and the check below holds its rule to that one path.
-CROSS_ORIGIN = {"opennutrition-integration"}
+CROSS_ORIGIN, BY_KEY = {"opennutrition-integration"}, {"dawarich-api"}
 BY_ADDRESS = {"bills": r"Host(`bills.%s`) && PathRegexp(`^/[0-9a-f]{64}/bills\.ics$`)" % domain}
 for name in sorted(to_personal):
-    if name in CROSS_ORIGIN and chain_of[name] == ["chain-internal"]:
+    if name in CROSS_ORIGIN | BY_KEY and chain_of[name] == ["chain-internal"]:
         continue
     if name in BY_ADDRESS and chain_of[name] == ["chain-internal"]:
         if routers[name][0] != BY_ADDRESS[name]:
@@ -6596,10 +6646,10 @@ for name in sorted(to_personal):
                             "more of the personal VM than the calendar's secret address" % (
                                 name, routers[name][0], BY_ADDRESS[name]))
         continue
-    if chain_of[name] not in (["chain-personal"], ["chain-admin"]):
-        problems.append("router %s forwards to the personal VM (%s) on %s, not chain-personal or chain-admin: the "
-                        "household would reach the couple's apps" % (name, personal_vm,
-                                                                      ", ".join(chain_of[name]) or "no chain"))
+    if chain_of[name] not in PERSONAL + (["chain-admin"],):
+        problems.append("router %s forwards to the personal VM (%s) on %s, not chain-personal, chain-personal-map or "
+                        "chain-admin: the household would reach the couple's apps" % (
+                            name, personal_vm, ", ".join(chain_of[name]) or "no chain"))
 
 # The outpost signs in an Authorization header, Bearer or Basic with an app
 # password, with no second factor and whatever intercept_header_auth says
@@ -7239,6 +7289,113 @@ for method, path, kind in (
             "openNutrition's own pages and sign-in are refused with it" if winner[1] == "noop@internal" else
             "only the pairing redeem and the summary may skip forward auth"))
 
+# Dawarich, whose phones alone pass the sign-in, by a key (docs/04-services.md,
+# "The one API that passes the sign-in"). Its first-run page makes whoever
+# opens it first the administrator, and a change at users/me takes the account
+# away, so both are refused whatever a request carries. A request with a key,
+# in either form a phone sends one, is judged by the key: dawarich-api takes
+# it on the paths of a list, and Traefik refuses it on any other and a key of
+# any other shape, since the sign-in answers by a redirect whose address holds
+# the one asked for, the key in it, and Authentik logs that. PHONES and
+# OTHERS are every route under /api/v1 at 1.26.1 (config/routes.rb), so a rule
+# widened to one fails here. With no key, only the health check that
+# upstream's own app asks first passes the sign-in. The page that shows a key
+# is dawarich-key's, which leaves it Dawarich's own policy.
+places_host, places_key = "places.%s" % domain, "0f" * 32
+PHONES = {
+    "POST": "owntracks/points overland/batches traccar/points points visits visits/batch",
+    "GET": "areas areas/7 countries/visited digests digests/2026 families/locations families/locations/history "
+           "families/mine health insights insights/details maps/statistics photos photos/7/thumbnail "
+           "photos/7/thumbnail.jpg places places/7 places/nearby places/search points points/tracked_months settings "
+           "settings/mobile stats tags/privacy_zones tracks tracks/7 tracks/7/points tracks/7/segments trips trips/7 "
+           "users/me visits visits/7 visits/7/possible_places"}
+OTHERS = {
+    "POST": "achievements/unlocks/7/seen achievements/unlocks/dismiss achievements/unlocks/next areas auth/apple "
+            "auth/google auth/login auth/otp_challenge auth/register demo_data digests families/invitations "
+            "families/invitations/accept families/invitations/preview families/location_requests "
+            "families/location_requests/7/accept families/location_requests/7/decline families/mine immich/enrich "
+            "immich/enrich/scan imports imports/pending mcp notes places points/reapply_anomaly_filter "
+            "points/transitions recalculations subscriptions/callback trips users/exist users/me/two_factor/backup_codes "
+            "users/me/two_factor/confirm users/me/two_factor/setup visits/7/select_place visits/bulk_update "
+            "visits/merge webhooks webhooks/7/regenerate_secret webhooks/7/test",
+    "GET": "achievements achievements/7 countries/borders countries/visited_cities demo_data flights geofence_events "
+           "imports imports/7 locations locations/suggestions maps/hexagons maps/hexagons/bounds maps/hexagons/fog mcp "
+           "notes notes/7 plan ready residency settings/transportation_recalculation_status shared/7/photos "
+           "shared/7/photos/7/thumbnail shared/7/points shared/7/route shared/7/tiles/1/2/3.mvt shared/7/trip "
+           "tiles/hexagons/1/2/3.mvt tiles/points/1/2/3.mvt tiles/tracks/1/2/3.mvt tiles/trips/7/1/2/3.mvt timeline "
+           "webhooks webhooks/7 points.json points/ POINTS pointsx points/7",
+    "PATCH": "achievements/7/sharing areas/7 families/mine families/sharing notes/7 places/7 points/7 "
+             "points/7/mark_valid points/7/position settings settings/mobile tracks/7/segments/7 trips/7 users/me "
+             "visits/7 webhooks/7",
+    "DELETE": "areas/7 demo_data digests/2026 families/invitations/7 families/members/7 families/mine mcp notes/7 "
+              "places/7 points/7 points/bulk_destroy settings/appearance trips/7 users/me users/me/two_factor visits/7 "
+              "webhooks/7"}
+OTHERS["PUT"] = OTHERS["PATCH"]
+# A phone's own path under a method it does not use is refused with the rest,
+# whether Dawarich has such a route or not.
+PHONES, OTHERS = ({method: set(paths.split()) for method, paths in table.items()} for table in (PHONES, OTHERS))
+OTHERS = {method: (paths | set().union(*PHONES.values())) - PHONES.get(method, set()) for method, paths in OTHERS.items()}
+by_header, by_query = ({"authorization": ["Bearer " + places_key]}, {}), ({}, {"api_key": [places_key]})
+nothing, places = ({}, {}), []
+for table, want in ((PHONES, "dawarich-api"), (OTHERS, "dawarich-refused")):
+    for method, paths in table.items():
+        places += [(method, "/api/v1/" + p, sent, want) for p in sorted(paths) for sent in (by_header, by_query)]
+places += [("HEAD", "/api/v1/points", by_header, "dawarich-api")]
+# A key of another shape, and one on the pages, whose addresses hold it.
+places += [("POST", "/api/v1/owntracks/points", sent, "dawarich-refused") for sent in (
+    [({"authorization": [v]}, {}) for v in ("Bearer", "Bearer ", "Bearer x", "bearer " + places_key[:-1],
+                                            "Bearer " + places_key + "0", "Bearer " + places_key.upper())] +
+    [({}, {"api_key": [v]}) for v in ("", "x", places_key[:-1], places_key + "0", places_key.upper())])]
+places += [("GET", path, by_query, "dawarich-refused") for path in ("/", "/map/v2", "/settings/api_key", "/cable",
+                                                                    "/auth/ios/success")]
+places += [("POST", "/api/v1/owntracks/points", ({"authorization": ["bearer  " + places_key]}, {}), "dawarich-api")]
+places += [(method, path, sent, "dawarich-refused") for sent in (nothing, by_header, by_query) for method, path in (
+    ("GET", "/setup"), ("GET", "/setup/"), ("GET", "/setup/new"), ("GET", "/setup.json"), ("POST", "/setup"),
+    ("GET", "/Setup/New"), ("GET", routed("/%73etup")), ("DELETE", "/api/v1/users/me"),
+    ("DELETE", "/api/v1/users/me.json"), ("DELETE", "/API/V1/Users/Me/"), ("PATCH", "/api/v1/users/me"),
+    ("POST", "/api/v1/users/me"), ("DELETE", "/api/v1/users/me/two_factor"))]
+places += [(method, path, nothing, want) for method, path, want in (
+    ("GET", "/api/v1/health", "dawarich-api"), ("HEAD", "/api/v1/health", "dawarich-api"),
+    ("POST", "/api/v1/health", "dawarich"), ("GET", "/api/v1/health/", "dawarich"),
+    ("GET", "/api/v1/ready", "dawarich"), ("POST", "/api/v1/owntracks/points", "dawarich"),
+    ("GET", "/api/v1/points", "dawarich"), ("GET", "/api/v1/users/me", "dawarich"),
+    ("DELETE", "/api/v1/points/7", "dawarich"), ("GET", "/api/v1/shared/7/points", "dawarich"),
+    ("GET", "/", "dawarich"), ("GET", "/map/v2", "dawarich"), ("GET", "/cable", "dawarich"),
+    ("GET", "/users/sign_in", "dawarich"), ("POST", "/users/auth/openid_connect", "dawarich"),
+    ("GET", "/users/auth/openid_connect/callback", "dawarich"), ("GET", "/setupx", "dawarich"),
+    ("GET", "/settings", "dawarich"), ("GET", "/settings/api_keys", "dawarich"),
+    ("GET", "/settings/api_key", "dawarich-key"), ("POST", "/settings/api_key/qr", "dawarich-key"),
+    ("GET", "/settings/api_key.json", "dawarich-key"))]
+unlike = {}
+for method, path, (headers, query), want in places:
+    if not os.environ.get("VM_PERSONAL_HOST") or places_host in waiting:
+        break
+    winner, why = taken({"host": places_host, "path": path, "method": method, "headers": headers, "query": query})
+    if winner is None or winner[0] != want or (winner[1] == "noop@internal") != (want == "dawarich-refused"):
+        sent = ("a key as a bearer token" if headers == by_header[0] else "a key as api_key" if query == by_query[1]
+                else "no key" if (headers, query) == nothing else "%r" % (headers or query))
+        unlike.setdefault((winner[0] if winner else "no router for certain, as %s" % why, want), []).append(
+            "%s %s with %s" % (method, path, sent))
+WHY = {"dawarich-refused": "Dawarich's first-run page makes its first visitor the administrator, a change at users/me "
+                           "takes the account away, and any other request with a key would leave the key in "
+                           "Authentik's logs or do what no phone here needs",
+       "dawarich-api": "a phone passes no sign-in, so it would be sent to one and report nothing",
+       "dawarich": "only a phone's key passes the sign-in",
+       "dawarich-key": "the page that shows a key would be answered under dawarich-csp, which lets inline script "
+                       "run, in place of Dawarich's own policy"}
+for (got, want), requests in sorted(unlike.items()):
+    problems.append("on %s, %s%s reach%s %s, not %s: %s" % (
+        places_host, "; ".join(requests[:3]), " and %d more" % (len(requests) - 3) if len(requests) > 3 else "",
+        "" if len(requests) > 1 else "es", got, want, WHY[want]))
+for name, chain in (("dawarich", "chain-personal-map"), ("dawarich-key", "chain-personal"),
+                    ("dawarich-api", "chain-internal"), ("dawarich-refused", "chain-internal")):
+    if os.environ.get("VM_PERSONAL_HOST") and places_host not in waiting and chain_of.get(name) != [chain]:
+        problems.append("router %s is on %s, not %s: %s" % (name, ", ".join(chain_of.get(name) or []) or "no chain",
+                                                           chain, WHY[name]))
+for name in sorted(n for n, c in chain_of.items() if "chain-personal-map" in c and n != "dawarich"):
+    problems.append("router %s is on chain-personal-map, whose policy is written for Dawarich's pages: it refuses what "
+                    "another app's load, and lets them ask the two hosts Dawarich draws a map from" % name)
+
 # Actual's route, whose /openid-cb?token= carries a sign-in's session token,
 # writes no access log, so no token of its reaches the log, its archive or the
 # off-box copy. Nor does Ghostfolio's, whose paths name the portfolio's
@@ -7248,12 +7405,17 @@ for method, path, kind in (
 # openNutrition's, whose paths carry the days of the couple's diary and the
 # barcodes and searches of what they eat, and the bills' calendar's, whose
 # path is its credential, and its refusal's, whose paths hold that address
-# mistyped.
+# mistyped. Nor do Dawarich's four, whose addresses hold the days and places
+# the couple look at, and a phone's key.
 for name, carried in (("actual", "its sign-in's session token"), ("ghostfolio", "the portfolio's holdings"),
                       ("inbox-zero", "the couple's correspondents"), ("nametag", "the people the couple knows"),
                       ("opennutrition", "the days of the couple's food diary and what they eat"),
                       ("bills", "the calendar's secret address"),
-                      ("bills-refused", "a mistyped calendar address")):
+                      ("bills-refused", "a mistyped calendar address"),
+                      ("dawarich", "the days and places the couple look at"),
+                      ("dawarich-key", "when a phone's key was looked up"),
+                      ("dawarich-api", "the key each phone sends"),
+                      ("dawarich-refused", "a phone's key, mistyped or sent elsewhere")):
     if not os.environ.get("VM_PERSONAL_HOST"):
         break
     key = next((k for k in http["routers"] if k.rsplit("@", 1)[0] == name), None)
@@ -7318,6 +7480,20 @@ for chain in ("chain-personal", "chain-internal"):
     held = [m.split("@")[0] for m in ((middlewares.get(chain) or {}).get("chain") or {}).get("middlewares") or []]
     if held and "security-headers" not in held:
         problems.append("%s lacks security-headers, so CF-Connecting-IP reaches openNutrition as sent" % chain)
+# Nor does Traefik touch Forwarded, which Rack (3.2.9, in Dawarich) reads a
+# caller's address, host and scheme from before any X-Forwarded-* header. It is
+# emptied for every route, as an app here may read it before it says so.
+if base and sent.get("forwarded") != "":
+    problems.append("security-headers does not empty Forwarded: Dawarich reads the client's address, host and scheme "
+                    "from it before X-Forwarded-*, so a caller could name its own and pass its throttles")
+bare = sorted(name for name, (_, mws) in routers.items()
+              if not str(next(r for k, r in http["routers"].items() if k.rsplit("@", 1)[0] == name).get("service")
+                         or "").endswith("@internal")
+              and not {"security-headers", "security-headers-sameorigin"} &
+              (set().union(*(leaves(m) for m in mws)) if mws else set()))
+if bare:
+    problems.append("%s forward%s with neither security-headers nor its sameorigin variant, so CF-Connecting-IP and "
+                    "Forwarded reach the app as sent" % (", ".join(bare), "" if len(bare) > 1 else "s"))
 SAMEORIGIN = (("chain-household-sameorigin", "chain-household", "it-tools", "IT-Tools"),
               ("chain-internal-sameorigin", "chain-internal", "jellyfin", "Jellyfin"),
               ("chain-admin-sameorigin", "chain-admin", "omada", "the Omada controller"))
@@ -7648,12 +7824,13 @@ for group in sorted(g for g in declared["parents"] if g != "personal" and "perso
     problems.append("%s sits under personal, so each of its members passes every chain-personal binding and each of "
                     "the couple's OpenID clients" % group)
 
-# The couple's OpenID clients: every client that returns to a chain-personal
-# route or to the personal VM, or that admits personal at all. Each admits
-# personal alone, as the route's forward auth does, so either gate holds by
-# itself should the other be loosened. Returns, at an exact address, to a
-# route on chain-personal, where forward auth already asks for personal, and
-# offers authorization_code alone, as its app exchanges one code per sign-in.
+# The couple's OpenID clients: every client that returns to one of the
+# couple's routes or to the personal VM, or that admits personal at all. Each
+# admits personal alone, as the route's forward auth does, so either gate
+# holds by itself should the other be loosened. Returns, at an exact address,
+# to a route on chain-personal or chain-personal-map, where forward auth
+# already asks for personal, and offers authorization_code alone, as its app
+# exchanges one code per sign-in.
 personal_clients = 0
 for cname, client in sorted(declared["oidc"].items()):
     returns = []
@@ -7664,7 +7841,7 @@ for cname, client in sorted(declared["oidc"].items()):
                              "headers": {}, "client": reader})
         returns.append((mode, url, winner, why))
     if not ("group:personal" in client.get("bindings", []) or
-            any(w and (chain_of.get(w[0]) == ["chain-personal"] or w[0] in to_personal) for _, _, w, _ in returns)):
+            any(w and (chain_of.get(w[0]) in PERSONAL or w[0] in to_personal) for _, _, w, _ in returns)):
         continue
     personal_clients += 1
     if client.get("bindings") != ["group:personal"]:
@@ -7685,9 +7862,10 @@ for cname, client in sorted(declared["oidc"].items()):
         if winner is None:
             problems.append("whether OpenID client %s's return to %s reaches a chain-personal route cannot be read "
                             "from Traefik's routers: %s" % (cname, url, why))
-        elif chain_of.get(winner[0]) != ["chain-personal"]:
-            problems.append("OpenID client %s returns to %s, which router %s takes on %s, not chain-personal"
-                            % (cname, url, winner[0], ", ".join(chain_of.get(winner[0]) or []) or "no chain"))
+        elif chain_of.get(winner[0]) not in PERSONAL:
+            problems.append("OpenID client %s returns to %s, which router %s takes on %s, not chain-personal or "
+                            "chain-personal-map" % (cname, url, winner[0],
+                                                    ", ".join(chain_of.get(winner[0]) or []) or "no chain"))
 
 # The invitation is taken after the prompts, since a provider's round trip
 # starts the flow again (enrollment.yaml), and must still come before the
@@ -7828,8 +8006,9 @@ print("\n".join("FAIL " + p for p in problems) if problems else
       "OK %d routes carry forward auth, each host with its own provider in the embedded outpost, which is never "
       "sent an Authorization header and whose own router answers /outpost.goauthentik.io/ but auth/ on each. The "
       "%d on chain-admin admit gateway-admins alone and share no host with a looser route but Authentik's outpost "
-      "prefix. The %d on chain-personal admit the personal group alone, as the %d OpenID clients returning there do, "
-      "and nothing else forwards to the personal VM but chain-admin. The personal group is no invitation's, sits under "
+      "prefix. The %d on chain-personal or chain-personal-map admit the personal group alone, as the %d OpenID clients "
+      "returning there do, and nothing else forwards to the personal VM but chain-admin and the paths openGym and the "
+      "couple's phones ask by a credential of the app's own. The personal group is no invitation's, sits under "
       "no group and holds none. Invitations name only marked groups, %s by default, which Jellyfin admits, outside "
       "gateway-admins, jellyfin-admins and personal, through a second factor. "
       "%s. %s. %s. %s. The router for security.txt takes its path on %s alone, and the admin dashboard on admin.%s alone, its %d "
@@ -9181,6 +9360,29 @@ elif personal != household:
     out.append("FAIL chain-personal is %s, not chain-household's composition (%s): the bindings, not the chain, are "
                "what set the couple's apps apart" % (", ".join(personal), ", ".join(household) or "none"))
 
+# chain-personal-map is Dawarich's pages': chain-personal's composition,
+# middleware for middleware, and dawarich-csp, the policy its pages are
+# answered under in place of the one Dawarich only reports by. It names the two
+# hosts a map is drawn from and the sign-in, and nothing broader: a page's
+# script or picture from anywhere else would tell it where the couple have
+# been (docs/decisions.md, "Dawarich, and what its pages may ask of others").
+domain, personal_map = os.environ.get("DOMAIN", ""), chain("chain-personal-map")
+map_policy = str({str(k).lower(): v for k, v in ((mw.get("dawarich-csp") or {}).get("headers") or {}).items()}
+                 .get("contentsecuritypolicy") or "")
+MAP_POLICY = {"default-src": "'self'", "script-src": "'self' 'unsafe-inline'", "style-src": "'self' 'unsafe-inline'",
+              "img-src": "'self' data: blob:", "media-src": "'self' blob:", "font-src": "'self' data:",
+              "connect-src": "'self' wss://places.%s https://tyles.dwri.xyz https://protomaps.github.io" % domain,
+              "worker-src": "'self' blob:", "object-src": "'none'", "base-uri": "'self'", "frame-ancestors": "'none'",
+              "form-action": "'self' https://auth.%s" % domain}
+if personal_map != personal + ["dawarich-csp"]:
+    out.append("FAIL chain-personal-map is %s, not chain-personal's composition (%s) and dawarich-csp: Dawarich is "
+               "answered under rules none of the couple's other apps is" % (
+                   ", ".join(personal_map) or "missing", ", ".join(personal) or "none"))
+if map_policy != "; ".join("%s %s" % kv for kv in MAP_POLICY.items()):
+    out.append("FAIL dawarich-csp's policy is %r, not %r: Dawarich's pages may ask Traefik's own name, the two hosts "
+               "a map is drawn from and the sign-in, and no other" % (
+                   map_policy, "; ".join("%s %s" % kv for kv in MAP_POLICY.items())))
+
 # chain-status is Uptime Kuma's: chain-admin's composition, middleware for
 # middleware, and fonts-self, whose policy takes fonts from Kuma alone. Kuma's
 # page would fetch a flag font from cdn.jsdelivr.net, which no browser here
@@ -9413,12 +9615,12 @@ for name in ["PROXMOX_HOST"] + os.environ["VMS"].split():
 print("\n".join(out + ["DONE"]))
 CHAINPY
   )" || [[ "${chains}" != *DONE ]]; then
-    chains="FAIL the chain-admin, chain-household and chain-personal check did not run to completion: unverified, not passed"
+    chains="FAIL the chain-admin, chain-household, chain-personal and chain-personal-map check did not run to completion: unverified, not passed"
   else
     chains="${chains%DONE}"
   fi
   if [[ -z "${chains//[[:space:]]/}" ]]; then
-    pass "chain-admin is narrower than chain-internal, and not vacuously so. chain-household admits lan-only's range through forward auth, with no rate limit, and chain-personal is its composition"
+    pass "chain-admin is narrower than chain-internal, and not vacuously so. chain-household admits lan-only's range through forward auth, with no rate limit, and chain-personal is its composition, as chain-personal-map is with a policy that names the two hosts Dawarich draws a map from"
     pass "the recovery tools are on chain-recovery, the LAN alone. Peers reach chain-admin $([[ -n "${WG_ADMIN_SUBNET:-}" ]] && echo "from WG_ADMIN_SUBNET alone" || echo "from nowhere, WG_ADMIN_SUBNET being empty")"
     pass "lan-only, home-only and admin-only admit exactly the ranges .env gives them, and the CrowdSec plugin trusts lan-only's alone, so a router carrying one refuses the internet by itself"
     pass "authentik-csp bounds Authentik's pages: no frame, plugin or other base, connections to Authentik alone, images from Authentik and data: alone, and script from Authentik and Apple's one file. The admin interface's page loads no script but Authentik's, and none built from a string. Authentik's uploads keep Authentik's own sandbox, through a route on lan-only"
@@ -9432,7 +9634,7 @@ CHAINPY
     done <<<"${chains}"
   fi
 else
-  note "PyYAML absent: the chain-admin narrowing, chain-household and chain-personal were NOT verified"
+  note "PyYAML absent: the chain-admin narrowing, chain-household, chain-personal and chain-personal-map were NOT verified"
 fi
 
 # ---------------------------------------------------------------------------
@@ -10581,7 +10783,15 @@ else:
 # one whose network it shares, and asks the path the service's own
 # healthcheck asks, on the container port the VM maps that port to, or it
 # reports an optional service down for good, watches another service, or calls
-# healthy a path the service does not answer as health.
+# healthy a path the service does not answer as health. And it asks by the
+# name and the scheme that healthcheck gives, where it gives any: Dawarich
+# answers 403 to a name but its own and 301 to a request not made by HTTPS.
+def by_name(headers):
+    said = ["%s: %s" % (k, re.sub(DOMAIN_REF, domain, str(v)).lower())
+            for k, v in sorted((str(k).lower(), v) for k, v in headers) if k in ("host", "x-forwarded-proto")]
+    return " (%s)" % ", ".join(said) if said else ""
+
+
 mine = {p.strip() for p in os.environ[profvar].split(",") if p.strip()}
 declared = load(sys.argv[5])
 watched, behind, asks = {}, {}, {}
@@ -10617,13 +10827,14 @@ elif yaml:
         if not health:
             unchecked.append(key)
             continue
-        asks[key] = (int(health.group(2)), health.group(3))
+        named = by_name(re.findall(r"(?i)\b(host|x-forwarded-proto): *([^\s'\"]+)", test))
+        asks[key] = (int(health.group(2)), health.group(3) + named)
         # With its query, which some health routes need: SABnzbd's version
         # is mode=version on its API.
-        path = (url.path or "/") + ("?" + url.query if url.query else "")
+        path = (url.path or "/") + ("?" + url.query if url.query else "") + by_name((m.get("headers") or {}).items())
         if asks[key] != (inner, path):
             wrong.append("monitor %s asks :%s%s (the container's :%s), and %s's healthcheck for %s asks :%s%s"
-                         % (key, url.port, path, inner, name, key, health.group(2), health.group(3)))
+                         % (key, url.port, path, inner, name, key, health.group(2), asks[key][1]))
         if url.scheme != health.group(1):
             wrong.append("monitor %s asks over %s, and %s's healthcheck for %s asks over %s"
                          % (key, url.scheme, name, key, health.group(1)))
@@ -10634,7 +10845,7 @@ elif yaml:
         print("FAIL " + w)
     if not wrong:
         print("OK   the %d %s monitors wait for the profiles their services run under, each asks a port its own "
-              "service publishes, and the %d whose healthchecks name a URL ask what those ask"
+              "service publishes, and the %d whose healthchecks name a URL ask what those ask, by the same name"
               % (len(watched), label, len(watched) - len(unchecked)))
     if unchecked:
         print("NOTE the paths of %s NOT compared: %s's healthcheck for each names no http(s)://127.0.0.1 or "
@@ -10745,7 +10956,8 @@ for text in files if asked else []:
             if key is None or key not in theirs:
                 continue
             compared.append(service)
-            got = (published.get(port, (port, None))[0], str(check.get("path") or "/"))
+            sends = dict(check.get("headers") or {}, **({"host": check["hostname"]} if check.get("hostname") else {}))
+            got = (published.get(port, (port, None))[0], str(check.get("path") or "/") + by_name(sends.items()))
             if key in asks and got != asks[key]:
                 wrong.append("service %s's health check asks :%s%s (the container's :%s), and %s's healthcheck for "
                              "%s asks :%s%s: Traefik takes a server out of the route while its check fails"
@@ -10835,8 +11047,10 @@ if os.environ["CLIENTS"] == "1":
         wrong, notes, unreturned = [], [], []
         for cname, c in sorted(clients.items()):
             returns = {entry.partition(" ")[2] for entry in c.get("redirect_uris") or []}
+            # A router no monitor watches has None for its service, and sorts first.
             targets = sorted({(behind.get(router), router) for router, names in hosts.items()
-                              for url in returns if (urlsplit(url).hostname or "").lower() in names})
+                              for url in returns if (urlsplit(url).hostname or "").lower() in names},
+                             key=lambda t: (t[0] or "", t[1]))
             for key, router in targets:
                 if key is None:
                     wrong.append("client %s returns to router %s, which no monitor ties to a service of %s" % (

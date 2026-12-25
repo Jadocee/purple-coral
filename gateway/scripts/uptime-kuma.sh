@@ -221,7 +221,8 @@ for key, m in monitors.items():
     if kind == "http":
         d.update(url=m["url"], accepted=[str(c) for c in m.get("accepted") or ["200-299"]],
                  ignore_tls=bool(m.get("ignore_tls")), expiry=bool(m.get("expiry")),
-                 domain_expiry=bool(m.get("domain_expiry")))
+                 domain_expiry=bool(m.get("domain_expiry")),
+                 headers={str(k): str(v) for k, v in (m.get("headers") or {}).items()} or None)
     elif kind == "dns":
         d.update(hostname=m["hostname"], server=m["server"], record=str(m.get("record", "A")),
                  expect=m.get("expect"), suffix=m.get("suffix"))
@@ -315,9 +316,10 @@ function payload(d, parent, notificationID) {
         accepted_statuscodes: d.accepted || ["200-299"], conditions: [],
     };
     if (d.type === "http") {
+        // Kuma keeps a monitor's headers as the JSON they are typed in as.
         Object.assign(p, {
             url: d.url, method: "GET", ignoreTls: d.ignore_tls, expiryNotification: d.expiry, maxredirects: 10,
-            domainExpiryNotification: d.domain_expiry,
+            domainExpiryNotification: d.domain_expiry, headers: d.headers ? JSON.stringify(d.headers) : null,
         });
     } else if (d.type === "dns") {
         Object.assign(p, {

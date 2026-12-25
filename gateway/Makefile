@@ -7,7 +7,7 @@ STACK := ../tools/stack.sh .
         backup-push backup-verify check-tags cache-report schedule adguard adguard-filters vacuum-report smoke client-env \
         inventory inventory-baseline wan vm-env \
         ban unban decisions crowdsec crowdsec-enrol dmz bouncer clean invite authentik-password wg-easy-totp dozzle-pair monitors \
-        failover handover reclaim failover-status standby-sync geo secret-files pg-upgrade renovate-key nametag nutrition wake proxmox-host proxmox-vm ntfy registry age-key \
+        failover handover reclaim failover-status standby-sync geo secret-files pg-upgrade renovate-key nametag nutrition places wake proxmox-host proxmox-vm ntfy registry age-key \
         email aliases alias alias-burn test-mail
 
 help:
@@ -176,6 +176,9 @@ nametag: ## Nametag's client and monitor: add circle to PERSONAL_PROFILES and re
 
 nutrition: ## openNutrition's monitor: add nutrition to PERSONAL_PROFILES and reload (OFF=1 takes it out)
 	@./scripts/personal-profile.sh nutrition $(if $(filter 1,$(OFF)),--off)
+
+places: ## Dawarich's client and monitor: add places to PERSONAL_PROFILES and reload, which derives its secret (OFF=1 takes places out)
+	@./scripts/personal-profile.sh places $(if $(filter 1,$(OFF)),--off)
 
 check-tags: ## Report which pinned images have moved on upstream
 	@./scripts/check-tags.sh

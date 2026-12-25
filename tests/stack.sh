@@ -10,7 +10,9 @@
 # changed while it was still starting is restarted. One whose image is not
 # here, or that up is told to leave out, is left out or as it was, with each
 # that needs it, and one that never starts is given up, while all else is
-# waited for until it is up. First, by themselves, what tools/stack-why.py
+# waited for until it is up. What the next up moves to another image is told,
+# and stays where up is told to keep it. First, by themselves, what
+# tools/stack-why.py
 # hides, what it leaves as it is and what it takes from AppArmor's records.
 # Then tools/images.sh past a download that fails once, one that fails each
 # time and a registry that says nothing. A second up waits for the first, one
@@ -427,6 +429,20 @@ missing() {
   whole here
   asked current
   id >"${PLANT}/${p}-here.ids"
+  # What comes before the move of two to another image failed, one that runs
+  # and one that does not, and then did not.
+  "${PLANT}/tools/stack.sh" "${PLANT}/${p}" down wants
+  echo 'MOVES=sb.test/plant' >"${PLANT}/${p}/.env"
+  sed -i "s|container_name: ${p}-wants,|& image: \"sb.test/${p}:3\",|" "${PLANT}/${p}/compose.yaml"
+  "${PLANT}/tools/stack.sh" "${PLANT}/${p}" moving >"${PLANT}/${p}-moving.log" 2>&1
+  echo "$?" >"${PLANT}/${p}-moving.rc"
+  images() { ROOT="${PLANT}/${p}" bash -c "${lib}; pm container inspect -f '{{.ImageName}}' ${p}-moves ${p}-wants" | sed 's/:latest$//' | xargs; }
+  STACK_KEEP="${p}-moves ${p}-wants" whole kept
+  id >"${PLANT}/${p}-kept.ids"
+  images >"${PLANT}/${p}-kept.images"
+  whole went
+  id >"${PLANT}/${p}-went.ids"
+  images >"${PLANT}/${p}-went.images"
   # What comes before the start of three failed: one that runs, whose unit has
   # changed, and two that do not, a third requiring one of them.
   "${PLANT}/tools/stack.sh" "${PLANT}/${p}" down made wants
@@ -798,6 +814,20 @@ for p in ph rh; do
     "${p}-joins ${p}-made ${p}-moves ${p}-pulled ${p}-requires ${p}-steady ${p}-wants"
   told "${p}-current"
   expect "... and check then finds nothing behind" is "${rc}" 0
+  told "${p}-moving"
+  expect "${p}: moving names the two whose image differs, and those alone" is "${rc} ${out}" "0 ${p}-moves"$'\n'"${p}-wants"
+  told "${p}-kept"
+  expect "${p}: told to keep both, up exits 3" is "${rc}" 3
+  expect "... naming them" like \
+    "^Left on the image it has, as what comes before its move failed above: ${p}-moves ${p}-wants\. make up tries that again\.$"
+  expect "... the one that ran the same container, and the other started, both on the image they had" is \
+    "$(grep -e -moves "${PLANT}/${p}-kept.ids") $(cat "${PLANT}/${p}-kept.images")" \
+    "$(grep -e -moves "${PLANT}/${p}-here.ids") sb.test/${p}:2 sb.test/plant"
+  expect "... and every other container the same" is "$(grep -v -e -wants "${PLANT}/${p}-kept.ids")" \
+    "$(grep -v -e -wants "${PLANT}/${p}-here.ids")"
+  told "${p}-went"
+  expect "${p}: told no more, up moves both and passes" is "${rc} $(cat "${PLANT}/${p}-went.images")" \
+    "0 sb.test/plant sb.test/${p}:3"
   told "${p}-barred"
   expect "${p}: told to leave three out, up exits 3" is "${rc}" 3
   expect "... the one that runs said to stay, and the others out, with one that needs one of them" like \
@@ -807,7 +837,7 @@ for p in ph rh; do
     "^Not started, or left as it was, as what comes before its start failed above: ${p}-made ${p}-steady ${p}-wants ${p}-requires\. make up tries that again\.$"
   expect "... no image said to be missing" lacks "for want of its image"
   expect "... and the containers of the rest, and of the one that stays, the same" is "$(cat "${PLANT}/${p}-barred.ids")" \
-    "$(grep -v -e -made -e -requires -e -wants "${PLANT}/${p}-here.ids")"
+    "$(grep -v -e -made -e -requires -e -wants "${PLANT}/${p}-went.ids")"
   told "${p}-one"
   expect "${p}: an up of another service after it passes, and starts none of them" is \
     "${rc} $(cat "${PLANT}/${p}-one.ids")" "0 $(cat "${PLANT}/${p}-barred.ids")"

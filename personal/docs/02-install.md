@@ -16,6 +16,7 @@ rest of `.env` has working defaults, or is generated.
 | Who owns Actual, and who administers Ghostfolio | the first account to sign in to each owns it. Actual's owner can open every budget on the server, so a third account may own it instead | the order of first sign-ins (section 4, steps 1 and 2, docs/06-household.md, section 3, Privacy) |
 | A mail provider for Nametag (its submission server, a user, an app password and a From address it lets you send as), or none yet | its reminders, birthdays and weekly digest. Without one, each waits unsent | `NAMETAG_MAIL_*` (section 8, step 4) |
 | Which of you makes openNutrition's first account, and a mail address of yours for Open Food Facts, or none | the first account is its admin, and invites the other. Open Food Facts asks every app that looks up a barcode for a contact | the order of first sign-ups, and `OPENNUTRITION_CONTACT` (section 9) |
+| Whether Dawarich runs, and which of you administers it, or neither | it is on as shipped. Its administrator can open the other's account there, and with it everywhere they have been | `COMPOSE_PROFILES` and the gateway's `PERSONAL_PROFILES`, then `make places ADMIN=<address>` (section 10) |
 | Which of you is A, and each of your names | `HOUSEHOLD_SPLIT` is A's share. The names go into notes and into `IOU <name>` | `HOUSEHOLD_A_NAME`, `HOUSEHOLD_B_NAME` (docs/06-household.md, section 3) |
 | A's percentage of every shared purchase | rule S and the job split every shared purchase by it | `HOUSEHOLD_SPLIT` |
 | The `Shared` categories, agreed between you | a purchase in one is shared, and a share finds its category in the other budget by name. The shipped list is a proposal | `config/static/household/categories.txt`, before `make household` |
@@ -70,31 +71,33 @@ gateway makes. On the Pi:
   nothing here and watches none of it, so set it, then `make reload` there
   (the gateway's docs/08-proxmox.md, section 13). It also holds
   `PERSONAL_PROFILES`, a copy of `COMPOSE_PROFILES` here
-  (`gym,circle,nutrition` as both ship), and `PERSONAL_SSO_SEED`, the seed
-  of every client's secret here. Its `make reload` makes the seed where its
-  `.env` holds none, derives each empty `<APP>_OIDC_CLIENT_SECRET` from it
-  and gives each to its client, and keeps a secret already set. Its
+  (`gym,circle,nutrition,places` as both ship), and `PERSONAL_SSO_SEED`, the
+  seed of every client's secret here. Its `make reload` makes the seed where
+  its `.env` holds none, derives each empty `<APP>_OIDC_CLIENT_SECRET` from
+  it and gives each to its client, and keeps a secret already set. Its
   `make vm-env VM=personal` carries the seed here (section 3). The router
   reserves `VM_PERSONAL_HOST` outside its DHCP pool (the gateway's
   docs/05-router.md, section 1).
 - **Its routes** to this VM are in
   `config/templates/traefik/dynamic/personal.yaml.tmpl`, each on
   `chain-personal`: `budget`, `wealth`, `subs`, `links`, `gym`, `inbox`,
-  `circle` and `nutrition` under `${DOMAIN}`, with openNutrition's two
+  `circle`, `nutrition` and `places` under `${DOMAIN}`, the last on the same
+  chain with a policy of what its pages may load, with openNutrition's two
   routes that openGym's web app calls from the browser on `chain-internal`,
   the LAN and the tunnel alone (section 9). The bills' calendar's route,
-  `bills`, is in `personal-polled.yaml.tmpl` beside it, also on
-  `chain-internal`, for its one secret path alone. AdGuard's `*.${DOMAIN}` rewrite
-  already sends every name to the Pi. A route whose service is not running
-  answers 502. `DOMAIN` is the gateway's private zone: none of these names
-  resolve off the LAN or the tunnel, and none is published. From outside the
-  house, connect WireGuard first.
+  `bills`, for its one secret path alone, and what the phones ask of
+  `places` with a key (section 10) are in `personal-polled.yaml.tmpl` beside
+  it, also on `chain-internal`. AdGuard's `*.${DOMAIN}` rewrite already
+  sends every name to the Pi. A route whose service is not running answers
+  502. `DOMAIN` is the gateway's private zone: none of these names resolve
+  off the LAN or the tunnel, and none is published. From outside the house,
+  connect WireGuard first.
 - **Its blueprints** declare everything Authentik needs: the group
   `personal`, a forward-auth application per route bound to it alone, and
-  the OpenID clients, `actual`, `ghostfolio`, `wallos`, `linkding` and,
-  while the gateway's `.env` holds their secrets, `nametag` and `opengym`,
-  each bound to it alone, with the scope mappings `Personal email`,
-  `Wallos household account` and `openGym household`. Nothing is created in
+  the OpenID clients, `actual`, `ghostfolio`, `wallos`, `linkding`,
+  `nametag`, `opengym`, `inbox_zero` and `dawarich`, each bound to it alone,
+  with the scope mappings `Personal email`, `Wallos household account`,
+  `openGym household` and `Inbox Zero address`. Nothing is created in
   Authentik by hand but who is in the group.
 - **The couple are added to `personal` by hand.** Invite each partner with
   the gateway's `make invite FOR=<name>`, as anyone else: the link makes an
@@ -192,9 +195,9 @@ make setup
 | `env` | you | generates every empty secret, never one bound to a database that already holds data, which it asks root to look for. Derives each client's empty secret from `SSO_SEED`, which it asks for on a terminal while it is empty too |
 | `validate` | you | `scripts/validate.sh --install`, the same gate as `make validate`, printing only what fails |
 | `storage` | root | `../tools/data-disk.sh`: gives a blank data disk from the host's HDD two ext4 partitions, `backup` and `podman`, or takes a disk already labelled so, and mounts them by label at `BACKUP_DEST`'s parent and the `personal` account's home, `/var/lib/selfhost-personal/podman`, moving what each held. It refuses a disk whose `backup` holds another VM's archives, and grows `podman`, the last partition, into a disk grown on the host, while mounted. The account's services then wait for the home's mount, so a disk missing at boot keeps the stack down rather than starting it afresh on the OS disk. A VM without the disk is told so and keeps both on its OS disk (docs/01-proxmox.md, section 2). Again at each `make reload` |
-| `host` | root | the account `personal` at `PUID`, with its subordinate IDs, lingering session and Podman settings, the trees with their owners, bridge filtering and the eight networks in its Podman. Then the OS baseline, `../tools/host-baseline.sh`: unattended-upgrades for Debian's security suite and point updates, rebooting at `HOST_REBOOT_TIME` when they need it, sudo-rs as sudo once it reads the policy cleanly (`../tools/sudo-rs.sh`), su for the group `sudo` alone, the kernel's settings in `../tools/kernel-hardening.conf`, the journal kept on the disk and SSH, installed if missing and held to the estate's keys-only policy once an account that can sudo holds a key, which it asks for on a terminal |
+| `host` | root | the account `personal` at `PUID`, with its subordinate IDs, lingering session and Podman settings, the trees with their owners, bridge filtering and the declared networks in its Podman. Then the OS baseline, `../tools/host-baseline.sh`: unattended-upgrades for Debian's security suite and point updates, rebooting at `HOST_REBOOT_TIME` when they need it, sudo-rs as sudo once it reads the policy cleanly (`../tools/sudo-rs.sh`), su for the group `sudo` alone, the kernel's settings in `../tools/kernel-hardening.conf`, the journal kept on the disk and SSH, installed if missing and held to the estate's keys-only policy once an account that can sudo holds a key, which it asks for on a terminal |
 | `firewall` | root | applies `table inet personal`, then waits for you to type `keep` |
-| `stack` | root | pulls the pinned images and pulls or builds those made here into the account's, the household job's among them, renders its units and stops and removes those of a profile switched off, and starts everything `COMPOSE_PROFILES` enables, waiting for every container to be healthy. A service that does not come up, or whose image cannot be had, is named, with the last lines it has logged, and costs itself alone. Then it makes Wallos's one account (`scripts/wallos.sh`), sets Ghostfolio's sign-up and currency (`scripts/wealth.sh`) and, with `nutrition` on, loads openNutrition's bundled food data once (`scripts/nutrition.sh --seed`) |
+| `stack` | root | pulls the pinned images and pulls or builds those made here into the account's, the household job's among them, renders its units and stops and removes those of a profile switched off, and starts everything `COMPOSE_PROFILES` enables, waiting for every container to be healthy. A service that does not come up, or whose image cannot be had, is named, with the last lines it has logged, and costs itself alone. Where a service in place is about to move to another image, it takes an archive first (docs/05-operations.md, Updating). Then it makes Wallos's one account (`scripts/wallos.sh`), sets Ghostfolio's sign-up and currency (`scripts/wealth.sh`) and, with `nutrition` on, loads openNutrition's bundled food data once (`scripts/nutrition.sh --seed`), and, with `places` on, keeps Dawarich's administrator and its database's PostGIS as they should be (`scripts/places.sh --settle`) |
 | `household` | you | with `HOUSEHOLD_MIRROR=true`, checks that both budgets hold the ledger's model (docs/06-household.md). Otherwise says there is nothing to prepare |
 | `schedule` | root | the backup, drill and smoke timers, and Ghostfolio's every five minutes. The copy off the VM's with `BACKUP_OFFBOX_REMOTE` set, the household mirror's with `HOUSEHOLD_MIRROR=true`, and Nametag's daily calls with `circle` on |
 | `backup` | root | takes an archive now, which `make smoke` requires and the first drill reads, rather than leaving the first to the night |
@@ -334,6 +337,8 @@ app's own sign-in. Each partner signs in through Authentik as themselves.
    in through Authentik: section 8, step 3.
 8. **openNutrition** (`nutrition`) at `https://nutrition.${DOMAIN}`, its
    first account before anyone else's: section 9, step 3.
+9. **Dawarich** (`places`) at `https://places.${DOMAIN}`, each of you
+   signing in through Authentik, then each phone: section 10, steps 3 and 4.
 
 Then `sudo make smoke`, and from a LAN machine that is not the Pi, the one
 check the VM cannot make of itself (docs/04-security.md):
@@ -648,3 +653,114 @@ values in `.env` stay, so `make nutrition` brings it back as it was. Then
 `make nutrition OFF=1` on the Pi, which stops Uptime Kuma watching it. Its
 phone apps cannot pass the gateway's forward auth, so use it in a browser,
 which on a phone can add it to the home screen as an app of its own.
+
+## 10. Dawarich
+
+Dawarich keeps where each of you has been: a map of every day, the trips and
+the countries and distances of each month, drawn from the positions your
+phones send. It is optional, under the profile `places`, which
+`.env.example` ships on, with its Postgres, which holds PostGIS too, and its
+cache beside it on a network of their own that reaches nothing. Each partner
+signs in through Authentik by the gateway's OpenID client `dawarich`, to an
+account of their own, keyed on their Authentik account, and neither sees the
+other's map unless it is shared. Its password sign-in and sign-up are off,
+and its first-run page, which would make whoever opened it the
+administrator, is shut before it first listens. It reaches Authentik and
+nothing else, so no position leaves for anyone to look an address up. It
+knows the countries from the borders in its own database, and names no town
+or street (docs/gaps.md, section 7, item 55).
+
+1. **The gateway's half**, on the Pi:
+
+   ```bash
+   make places
+   ```
+
+   It adds `places` to `PERSONAL_PROFILES` and runs `make reload` there,
+   which derives its client's secret, declares the client in Authentik,
+   opens its routes and puts its monitor into Uptime Kuma. A gateway
+   installed with Dawarich already in its checkout has all of it.
+
+2. **Turn it on**, on the VM:
+
+   ```bash
+   make places
+   ```
+
+   It adds `places` to `COMPOSE_PROFILES` and runs `make reload`: its
+   sign-in secret is derived from `SSO_SEED`, its three others generated,
+   its network and trees made and its three containers started. Its first
+   start makes and fills its database before it answers, which took from
+   one to two and a half minutes where it was timed. An install with
+   `places` in `COMPOSE_PROFILES` from the start needs nothing more
+   (section 3).
+
+3. **Sign in**, each of you, at `https://places.${DOMAIN}`: Authentik first,
+   as `personal`, then **Sign in with Authentik** on Dawarich's page, which
+   asks nothing more. Dawarich makes each account at its first sign-in, and
+   never as an administrator's. `sudo make smoke` then checks its health,
+   its migrations, that it offers Authentik alone, that its API refuses
+   whoever holds no key and that nobody administers it but the one `.env`
+   names.
+
+4. **Each phone**, on the home network or with WireGuard on. In Dawarich's
+   own app, for iPhone and Android, choose **For self-hosters**, then
+   **Scan QR Code**, and scan the code its pages show you under **Account,
+   API access**, within five minutes of signing in. Then let it use your
+   location always. OwnTracks and Overland send to the same account, each by
+   the address that page gives under **Usage examples**, and Traccar Client
+   by `https://places.${DOMAIN}/api/v1/traccar/points?api_key=<your key>`.
+   Away from home a phone sends through WireGuard, and Dawarich's own app
+   keeps what it could not send.
+
+   The key in that code opens everything in the account to whoever holds it.
+   When a phone is lost, sign in from another device and **Generate new API
+   key** on the same page, which ends the old one. Taking someone out of
+   `personal` ends their sign-in and not their phone's key, so do the same
+   first (docs/04-security.md).
+
+5. **Its administrator**, if you want one, after that partner's first
+   sign-in, by the address Authentik has for them:
+
+   ```bash
+   make places ADMIN=<address>
+   ```
+
+   It writes `DAWARICH_ADMIN_EMAIL` to `.env` and makes that account the one
+   administrator, which each `make up`, `make update` and `make reload`
+   keeps so. `make places ADMIN=none` takes it back. An administrator sees
+   Dawarich's jobs and its settings for everyone, and can open the other's
+   key, and so everywhere they have been. Agree on it between you first.
+   Nothing you do with it day to day needs one.
+
+6. **Where you have been so far**, if another app or Google holds it:
+   **Imports** takes Google's Timeline, GPX, GeoJSON, OwnTracks' files and
+   more. Send a large file by day, outside the Proxmox host's quiet hours
+   (the gateway's docs/08-proxmox.md, section 14): 100,000 positions took a
+   minute or two and up to seven more of its own jobs, and ten years of one
+   person's, almost 400,000, six minutes and half an hour more. If the VM
+   stops during an import, the import runs again by itself after the next
+   start, though it may be an hour until its turn comes. Until then Dawarich
+   calls it completed, with too few points or none. If an import still says
+   processing long after a power cut, send the same file again. Points that
+   are already there are not stored twice.
+
+7. **One another's place**, if you both want it: under **Family**, one of you
+   makes a family and invites the other, by a link to copy, as Dawarich
+   sends no mail. Sharing starts off, and each of you turns on your own, for
+   some hours or for good, and your history apart from it.
+
+The map is drawn from tiles that your browser asks of the authors' server,
+`tyles.dwri.xyz`, with the lettering from `protomaps.github.io`. Each learns
+the house's address on the internet and which parts of the map are looked
+at, which says much about where you have been, and nothing of the positions
+themselves. The gateway's policy lets the pages ask those two and no other,
+so another source, which each of you can name in the map's settings, draws
+nothing until the policy names it as well.
+
+`scripts/places.sh --status` says whether it is on, whether `.env` holds the
+client's secret and whether it names an administrator. `make places OFF=1`
+turns it off: the profile leaves `COMPOSE_PROFILES` and its containers stop
+and go. Its database, its files and its values in `.env` stay, so
+`make places` brings it back as it was. Then `make places OFF=1` on the Pi,
+which stops Uptime Kuma watching it.

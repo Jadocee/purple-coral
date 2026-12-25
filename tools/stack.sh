@@ -26,10 +26,14 @@
 #                                           is not here and cannot be pulled
 #                                           stays as it is, or out where it is
 #                                           new, and so does each container
-#                                           STACK_WITHOUT names, in this run
-#                                           and each after it that does not set
-#                                           it. It exits 3 where any is not up
-#                                           or not moved, and all else is
+#                                           STACK_WITHOUT names, in this run and
+#                                           each after it that does not set it. One
+#                                           that STACK_KEEP names keeps the unit it
+#                                           has. It exits 3 where any is not up or
+#                                           not moved, and all else is
+#   tools/stack.sh <dir> moving             each container in place that the next
+#                                           up gives another image, a line each,
+#                                           changing nothing
 #   tools/stack.sh <dir> check              name what an up would change: each unit
 #                                           not in place, not as the stacks and
 #                                           .env give it, or no longer theirs, each
@@ -154,13 +158,23 @@ case "${cmd}" in
     exec 9>&-
     rc=0
     (( $# && ${#here[@]} == 0 )) || stack_wait 3600 "${here[@]}" || rc=3
-    held=() barred=()
+    held=() barred=() kept=()
     for u in "${STACK_HELD[@]}"; do
       (( $# == 0 )) || [[ " ${want[*]} " == *" ${u} "* ]] || continue
-      if [[ " ${STACK_BARRED[*]} " == *" ${u} "* ]]; then barred+=("${u}"); else held+=("${u}"); fi
+      if [[ " ${STACK_BARRED[*]} " == *" ${u} "* ]]; then
+        barred+=("${u}")
+      elif [[ " ${STACK_KEPT[*]} " == *" ${u} "* ]]; then
+        kept+=("${u}")
+      else
+        held+=("${u}")
+      fi
     done
     if (( ${#barred[@]} )); then
       echo "Not started, or left as it was, as what comes before its start failed above: ${barred[*]}. make up tries that again." >&2
+      rc=3
+    fi
+    if (( ${#kept[@]} )); then
+      echo "Left on the image it has, as what comes before its move failed above: ${kept[*]}. make up tries that again." >&2
       rc=3
     fi
     if (( ${#held[@]} )); then
@@ -195,6 +209,7 @@ case "${cmd}" in
     ((rc)) || echo "every unit, its environment and what it runs are as .env and this checkout give them"
     exit "${rc}"
     ;;
+  moving) stack_moving ;;
   down) stack_down "$@" ;;
   restart) stack_restart "$@" ;;
   ps) stack_ps ;;

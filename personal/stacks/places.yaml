@@ -1,0 +1,243 @@
+x-hardening: &hardening
+  restart: unless-stopped
+  security_opt:
+    - no-new-privileges:true
+  pids_limit: 2048
+
+# Dawarich, the couple's record of where they have been. Each one's phone
+# posts its positions with a key of its own, and the app draws the map, the
+# trips and the months from them. Its Postgres with PostGIS and its Valkey
+# are beside it, all three under the profile places. Each of their values may
+# be empty while places is off, and make validate asks for every one once it
+# is on.
+services:
+  dawarich:
+    <<: *hardening
+    image: docker.io/freikin/dawarich:1.26.1@sha256:a954e5b3a8a47dfe5ddc28cce8a840ae02cdd16ceda399ec0ad26366bfb6d737
+    container_name: personal-dawarich
+    profiles: [places]
+    # The web server and the jobs in one process, as the stack's account on a
+    # read-only root with no capability. Its entrypoint waits for the
+    # database, migrates it at every start, forward and never back, and then
+    # runs the command below. What it writes is in the three places below.
+    user: ${PUID:?PUID must be set in .env}:${PGID:?PGID must be set in .env}
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    # An import that is read whole, or a key's call for every position there
+    # is, takes as much memory as it has to hold. At this it ends itself, and
+    # never the budgets beside it (docs/decisions.md, "Dawarich alone has a
+    # memory limit").
+    mem_limit: 1g
+    # Its jobs have 25 seconds to stop in. One cut short is queued again.
+    stop_grace_period: 1m
+    entrypoint: ["web-entrypoint.sh"]
+    # Its page /setup makes whoever opens it first the administrator, with
+    # OpenID on as well, until a mark in the database says that is done. So
+    # the mark is made here, before the server listens, on a database made
+    # anew or restored too. The switch that lets anyone sign up with a
+    # password is kept in the cache, where it outranks the variable below, so
+    # each start turns it off there.
+    command:
+      - sh
+      - -c
+      - >-
+        bin/rails runner 'User.mark_setup_complete!; DawarichSettings.set_registration_enabled(false)'
+        && exec bundle exec puma -t 3:3
+    environment:
+      TZ: ${TZ:?TZ must be set in .env}
+      # The days of its statistics, and each new account's own time zone.
+      TIME_ZONE: ${TZ}
+      RAILS_ENV: production
+      SELF_HOSTED: "true"
+      # The image already holds what its entrypoint would copy into public/ at
+      # each start. Here it finds nothing to copy, so the root stays
+      # read-only.
+      APP_PATH: /none
+      # Uploads and exports are staged on the disk: in memory, one of 350 MB
+      # had it killed at the limit above. The pid file is not, as the start
+      # after a power cut would find it and refuse.
+      TMPDIR: /var/app/tmp
+      HOME: /tmp
+      PIDFILE: /tmp/server.pid
+      # One process: three threads for the pages (puma -t), one job at a time,
+      # and a connection to the database for each of them and to spare.
+      WEB_CONCURRENCY: "0"
+      SIDEKIQ_EMBEDDED: "true"
+      BACKGROUND_PROCESSING_CONCURRENCY: "1"
+      RAILS_MAX_THREADS: "8"
+      # Ruby's heap grows in small steps and is collected sooner, which took
+      # 30 per cent off its peak at no cost in time that showed. Its compiler
+      # would double the work of each start.
+      RUBY_YJIT_ENABLE: "0"
+      RUBY_GC_HEAP_GROWTH_FACTOR: "1.1"
+      RUBY_GC_MALLOC_LIMIT_MAX: "16777216"
+      RUBY_GC_OLDMALLOC_LIMIT_MAX: "16777216"
+      DATABASE_HOST: dawarich-db
+      DATABASE_PORT: "5432"
+      DATABASE_USERNAME: dawarich
+      DATABASE_NAME: dawarich
+      DATABASE_PASSWORD: ${DAWARICH_DB_PASSWORD:-}
+      # Hex, so it needs no escaping in the URL (setup.sh generates it).
+      REDIS_URL: redis://:${DAWARICH_CACHE_PASSWORD:-}@dawarich-cache:6379
+      # Signs the sessions, and is what the credentials of other services it
+      # keeps in the database are encrypted under. Another value signs
+      # everyone out and opens none of them.
+      SECRET_KEY_BASE: ${DAWARICH_SECRET_KEY_BASE:-}
+      # The one name it answers to. Any other gets 403, and a request that did
+      # not come by https a redirect, so a health check sends both headers.
+      APPLICATION_HOSTS: places.${DOMAIN:?DOMAIN must be set in .env}
+      APPLICATION_PROTOCOL: https
+      APPLICATION_URL: https://places.${DOMAIN}
+      # Sign-in through Authentik alone. The gateway's client admits the
+      # personal group, and each partner's first sign-in makes their account,
+      # keyed on their Authentik identity and never an administrator's.
+      # Passwords are off on the pages and on the API.
+      OIDC_ISSUER: https://auth.${DOMAIN}/application/o/dawarich/
+      OIDC_CLIENT_ID: ${DAWARICH_SSO_CLIENT_ID:-}
+      OIDC_CLIENT_SECRET: ${DAWARICH_SSO_CLIENT_SECRET:-}
+      OIDC_REDIRECT_URI: https://places.${DOMAIN}/users/auth/openid_connect/callback
+      OIDC_PKCE_ENABLED: "true"
+      OIDC_PROVIDER_NAME: Authentik
+      OIDC_AUTO_REGISTER: "true"
+      ALLOW_EMAIL_PASSWORD_LOGIN: "false"
+      ALLOW_EMAIL_PASSWORD_REGISTRATION: "false"
+      # Nothing looks up the address of a position: the service asked would
+      # learn every one of them, and the firewall lets this container reach
+      # none. Countries come from the borders in its own database.
+      STORE_GEODATA: "false"
+      # Empty hides the button that sends a poster to the authors' printer.
+      PRINT_ORDER_URL: ""
+    ports:
+      - ${VM_PERSONAL_HOST:?VM_PERSONAL_HOST must be set in .env}:8888:3000
+    volumes:
+      # Every file imported or exported and each route video.
+      - ${CONFIG_ROOT:?CONFIG_ROOT must be set in .env}/dawarich/storage:/var/app/storage
+      # Its compiled code and what it is staging, in no archive.
+      - ${CONFIG_ROOT}/dawarich/tmp:/var/app/tmp
+    # Pinned rather than resolved, so the token exchange goes to the Pi
+    # whatever answers DNS, as every other client of Authentik here does. Its
+    # database and its cache by their fixed addresses on places, which no name
+    # service gives (scripts/lib.sh, PERSONAL_NETWORKS).
+    extra_hosts:
+      - "auth.${DOMAIN}:${PI_LAN_IP:?PI_LAN_IP must be set in .env}"
+      - "dawarich-db:172.29.10.10"
+      - "dawarich-cache:172.29.10.11"
+    # Ingress: nothing it does here needs the internet.
+    networks:
+      # Fixed, outside the dynamic range, so the firewall's exception for its
+      # single sign-on can never fall to another container.
+      ingress:
+        ipv4_address: 172.29.2.18
+      places: {}
+    depends_on:
+      dawarich-db:
+        condition: service_healthy
+      dawarich-cache:
+        condition: service_healthy
+    # 200 only while its database and its cache answer
+    # (app/controllers/api/v1/health_controller.rb at 1.26.1). The first start
+    # makes and fills the database before it listens.
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-T", "5", "-t", "1", "-O", "/dev/null", "--header", "Host: places.${DOMAIN}", "--header", "X-Forwarded-Proto: https", "http://127.0.0.1:3000/api/v1/ready"]
+      interval: 120s
+      start_interval: 5s
+      timeout: 10s
+      retries: 5
+      start_period: 300s
+
+  dawarich-db:
+    <<: *hardening
+    # Postgres 19 with PostGIS 3.7, built weekly by PostGIS's own project on
+    # the image the other databases here run. Held at both numbers
+    # (scripts/check-tags.sh, HELD): a major of Postgres moves once its data
+    # is carried to a new cluster, which start.sh insists on. Within them a
+    # new build is a new digest, and scripts/places.sh then updates the
+    # extension the database holds.
+    image: docker.io/postgis/postgis:19-3.7-alpine@sha256:dcf5c5c627cbbc1335676690aa9efb57221f25b93092a1433218741adc3eaccc
+    container_name: personal-dawarich-db
+    # start.sh first: it refuses an empty cluster beside an older major's,
+    # sets aside one that was never finished and sizes the server to the VM,
+    # then runs the image's entrypoint (config/static/postgres/start.sh,
+    # tools/estate.py postgres).
+    entrypoint: ["/bin/sh", "/estate/start.sh"]
+    command: ["postgres"]
+    profiles: [places]
+    # As the stack's account, like Nametag's, so the backup and a restore
+    # need no second owner.
+    user: ${PUID}:${PGID}
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /var/run/postgresql:uid=${PUID},gid=${PGID},mode=2775
+    cap_drop:
+      - ALL
+    environment:
+      POSTGRES_USER: dawarich
+      POSTGRES_PASSWORD: ${DAWARICH_DB_PASSWORD:-}
+      POSTGRES_DB: dawarich
+      # The share of the VM's memory start.sh sizes the server for.
+      PG_MEMORY_PERCENT: "8"
+    volumes:
+      - ${CONFIG_ROOT}/dawarich-db:/var/lib/postgresql
+      - ../config/static/postgres/start.sh:/estate/start.sh:ro
+    # Fixed, where Dawarich's extra_hosts finds it.
+    networks:
+      places:
+        ipv4_address: 172.29.10.10
+    # Over TCP, which the image's temporary server during initdb never
+    # listens on, so only the real server passes.
+    healthcheck:
+      test: ["CMD", "pg_isready", "-q", "-h", "127.0.0.1", "-U", "dawarich", "-d", "dawarich"]
+      interval: 120s
+      start_interval: 5s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+
+  # Dawarich's cache and its queue of jobs. The queue is why this one saves:
+  # an import cut by a stop of the VM goes back into it, and with no file it
+  # would never run again, though the page calls it completed. It saves as it
+  # stops, and once an hour while anything has changed.
+  dawarich-cache:
+    <<: *hardening
+    image: docker.io/valkey/valkey:9.2.2-alpine@sha256:63acba13b60aa26caba528dd1db935fc635607daf043cd49f76162187059784c
+    container_name: personal-dawarich-cache
+    profiles: [places]
+    user: ${PUID}:${PGID}
+    read_only: true
+    cap_drop:
+      - ALL
+    # The password by the shell, as Ghostfolio's cache takes it
+    # (stacks/wealth.yaml): a job put into this queue is one Dawarich runs.
+    command: ["sh", "-c", "exec valkey-server --requirepass \"$$VALKEY_PASSWORD\" --save 3600 1 --appendonly no"]
+    environment:
+      VALKEY_PASSWORD: ${DAWARICH_CACHE_PASSWORD:-}
+      # valkey-cli presents it from here, so the healthcheck needs no -a on
+      # its command line either.
+      REDISCLI_AUTH: ${DAWARICH_CACHE_PASSWORD:-}
+    volumes:
+      # In no archive: a restored database starts with an empty one.
+      - ${CONFIG_ROOT}/dawarich-cache:/data
+    # Fixed, where Dawarich's extra_hosts finds it.
+    networks:
+      places:
+        ipv4_address: 172.29.10.11
+    healthcheck:
+      test: ["CMD-SHELL", "timeout 8 valkey-cli ping | grep -qx PONG"]
+      interval: 120s
+      start_interval: 5s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+networks:
+  ingress:
+    external: true
+    name: personal_ingress
+  places:
+    external: true
+    name: personal_places

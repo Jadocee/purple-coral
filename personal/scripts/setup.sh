@@ -32,7 +32,7 @@ declare -A WHAT=(
   [storage]="partition a blank data disk from the host's HDD, or take one labelled podman, and mount it for the account's images and BACKUP_DEST (root)"
   [host]="the account and its Podman, the trees, bridge filtering, the networks and the OS baseline (root)"
   [firewall]="table inet personal, with a 120-second revert unless kept (root)"
-  [stack]="pull the images, build the household job's, start everything COMPOSE_PROFILES enables, and set Wallos and Ghostfolio up (root)"
+  [stack]="pull the images, build the household job's, archive the data where an image in place is about to move, start everything COMPOSE_PROFILES enables, and set each app up (root)"
   [household]="with HOUSEHOLD_MIRROR=true, check that both budgets hold the shared model"
   [schedule]="the backup, off-VM copy, drill, smoke and household timers (root)"
   [backup]="an archive now, which smoke requires and the first drill reads (root)"
@@ -132,6 +132,21 @@ step_env() {
     bound OPENNUTRITION_DB_PASSWORD opennutrition-db hex \
       "Postgres took it when it made the database, and no other opens it."
   fi
+  # Dawarich's, only while its profile is on (make places). Its database's
+  # account is bound to its database, as is the key it signs its sessions
+  # with and encrypts the keys it holds for other services with. Its cache's
+  # password joins the two containers, and may change.
+  if profile_on places; then
+    bound DAWARICH_DB_PASSWORD dawarich-db hex \
+      "Postgres took it when it made the database, and no other opens it."
+    bound DAWARICH_SECRET_KEY_BASE dawarich-db hex32 \
+      "Dawarich encrypted the keys it holds for other services with it, and another opens none of them."
+    unbound DAWARICH_CACHE_PASSWORD hex
+    if [[ -z "${DAWARICH_SSO_CLIENT_ID:-}" ]]; then
+      put DAWARICH_SSO_CLIENT_ID dawarich
+      echo "set DAWARICH_SSO_CLIENT_ID to dawarich, the gateway's client"
+    fi
+  fi
   # The bills' calendar's secret address, only while its profile is on
   # (docs/06-household.md, section 14). A new one ends every phone's
   # subscription, so one already set is kept.
@@ -198,22 +213,43 @@ step_stack() {
   # the checkout.
   setup_try as_root ./scripts/household.sh build || rc=3
   setup_try as_root "${ROOT}/../tools/images.sh" "${ROOT}" || rc=3
+  # Several apps migrate their data as a new release starts, and none can go
+  # back (docs/05-operations.md, Updating). So an archive comes before the
+  # first start of any other image than the one in place, whichever command
+  # brought it. While none can be made, what would move stays as it is.
+  local moving keep=""
+  moving="$(as_root "${stack}" "${ROOT}" moving)" || return 1
+  moving="$(paste -sd ' ' <<<"${moving}")"
+  if [[ -n "${moving}" && "${NO_BACKUP:-}" == 1 ]]; then
+    echo "Moving with no archive first, as NO_BACKUP=1 asks: ${moving}."
+  elif [[ -n "${moving}" ]]; then
+    echo "An archive first, as each of these moves to another image: ${moving}."
+    if ! setup_try as_root ./scripts/backup.sh; then
+      echo "No archive was made, so each of those stays on the image it has. Mend what the backup names and run" >&2
+      echo "this again, or, where a new image is what mends it, run it with NO_BACKUP=1." >&2
+      keep="${moving}" rc=3
+    fi
+  fi
   # The units, rendered from the stacks and .env into the account's: those of
   # services COMPOSE_PROFILES no longer enables stopped and removed, the rest
   # started, each restarted whose unit or environment changed, or that
   # started before its Podman's settings last did, and each waited for until
   # it is healthy (tools/stack.sh). A run of the household job is a one-off,
   # no unit's, and left to finish.
-  setup_try as_root "${stack}" "${ROOT}" up || { (( $? == 3 )) || return 1; rc=3; }
-  # What each app would otherwise ask its first visitor for: Wallos's one
-  # account, Ghostfolio's currency and sign-up, and openNutrition's food
-  # data, while its profile is on (scripts/wallos.sh, scripts/wealth.sh and
-  # scripts/nutrition.sh). Each is made even when another service never
-  # turned healthy, or one of the others failed, as a sign-up left open until
-  # the fault is found is one a stranger can take.
+  setup_try as_root env STACK_KEEP="${keep}" "${stack}" "${ROOT}" up ||
+    { (( $? == 3 )) || return 1; rc=3; }
+  # What each app would otherwise ask its first visitor for, or an
+  # administrator: Wallos's one account, Ghostfolio's currency and sign-up,
+  # openNutrition's food data, and Dawarich's administrator and its
+  # database's extension, the last two while their profiles are on
+  # (scripts/wallos.sh, scripts/wealth.sh, scripts/nutrition.sh and
+  # scripts/places.sh). Each is made even when another service never turned
+  # healthy, or one of the others failed, as a sign-up left open until the
+  # fault is found is one a stranger can take.
   setup_try as_root ./scripts/wallos.sh || rc=3
   setup_try as_root ./scripts/wealth.sh || rc=3
   setup_try as_root ./scripts/nutrition.sh --seed || rc=3
+  setup_try as_root ./scripts/places.sh --settle || rc=3
   return "${rc}"
 }
 # The mirror copies each partner's shares through rules and accounts the

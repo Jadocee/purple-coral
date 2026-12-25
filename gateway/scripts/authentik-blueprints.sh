@@ -83,9 +83,9 @@
 # provider (outposts/models.py build_user_permissions). So the embedded
 # outpost's providers are detached inside that transaction first and
 # reattached by access.yaml itself: nothing outside it ever sees the outpost
-# empty, and a rebuild for each provider becomes one. On a first start this
-# waits for the worker to finish its own pass over the blueprints before
-# comparing, rather than racing it.
+# empty, and a rebuild for each provider becomes one for them all. On a first
+# start this waits for the worker to finish its own pass over the blueprints
+# before comparing, rather than racing it.
 #
 #   (none)      apply the blueprints Authentik differs from
 #   --force     apply all of them whether or not it differs
@@ -150,7 +150,8 @@ ENV = {"GATEWAY_DOMAIN": os.environ.get("DOMAIN", ""),
        "LINKDING_OIDC_CLIENT_SECRET": os.environ.get("LINKDING_OIDC_CLIENT_SECRET", ""),
        "NAMETAG_OIDC_CLIENT_SECRET": os.environ.get("NAMETAG_OIDC_CLIENT_SECRET", ""),
        "OPENGYM_OIDC_CLIENT_SECRET": os.environ.get("OPENGYM_OIDC_CLIENT_SECRET", ""),
-       "INBOX_ZERO_OIDC_CLIENT_SECRET": os.environ.get("INBOX_ZERO_OIDC_CLIENT_SECRET", "")}
+       "INBOX_ZERO_OIDC_CLIENT_SECRET": os.environ.get("INBOX_ZERO_OIDC_CLIENT_SECRET", ""),
+       "DAWARICH_OIDC_CLIENT_SECRET": os.environ.get("DAWARICH_OIDC_CLIENT_SECRET", "")}
 ENV.update({key: os.environ.get(key, "") for key in (
     "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "APPLE_SERVICES_ID", "APPLE_TEAM_ID", "APPLE_KEY_ID",
     "APPLE_PRIVATE_KEY", "GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET", "EMAIL_SEND_FROM")})
@@ -174,6 +175,15 @@ def tagged(loader, suffix, node):
 Loader.add_multi_constructor("!", tagged)
 
 
+# A key ENV lacks would read as empty here whatever the worker holds, so what
+# it decides would look different from Authentik's, and be applied, every run.
+def given(key):
+    if key not in ENV:
+        sys.exit("a blueprint reads %s, which is not in ENV here, so what it declares cannot be judged: add it to "
+                 "ENV in this script, and to the worker's environment in stacks/identity.yaml" % key)
+    return ENV[key]
+
+
 def resolve(value, context):
     if isinstance(value, Tag):
         if value.kind == "Format":
@@ -183,16 +193,12 @@ def resolve(value, context):
             return resolve(context.get(value.value), context)
         if value.kind == "Env":
             key, default = (value.value, None) if isinstance(value.value, str) else value.value[:2]
-            return ENV.get(key) or default
+            return given(key) or default
         if value.kind == "KeyOf":
             return ("ref", value.value)
         # A choice on .env alone, made as Authentik makes it (If in
         # blueprints/v1/common.py at 2026.11.1). Any other stays a tag.
         if value.kind == "If" and isinstance(value.value[0], Tag) and value.value[0].kind == "Env":
-            key = value.value[0].value if isinstance(value.value[0].value, str) else value.value[0].value[0]
-            if key not in ENV:
-                sys.exit("an !If reads %s, which the worker is not given here, so its choice cannot be judged: "
-                         "give the worker it in stacks/identity.yaml and add it to ENV in this script" % key)
             branches = value.value[1:] if len(value.value) == 3 else [True, False]
             return resolve(branches[0] if resolve(value.value[0], context) else branches[1], context)
         if value.kind == "Find":
@@ -228,7 +234,7 @@ def resolve(value, context):
 # from .env that does not decides it, whatever another beside it would say. An
 # !If on .env is judged by the branch it takes, unless that branch asks
 # Authentik.
-def conditions_hold(conditions, name):
+def conditions_hold(conditions):
     if not conditions:
         return True
     if not isinstance(conditions, list):
@@ -236,11 +242,6 @@ def conditions_hold(conditions, name):
     known = []
     for c in conditions:
         if isinstance(c, Tag) and c.kind == "Env":
-            key = c.value if isinstance(c.value, str) else c.value[0]
-            if key not in ENV:
-                sys.exit("%s: a condition reads %s, which the worker is not given here, so whether it holds cannot "
-                         "be judged: give the worker it in stacks/identity.yaml and add it to ENV in this script"
-                         % (name, key))
             known.append(bool(resolve(c, {})))
         elif isinstance(c, Tag) and c.kind == "If" and isinstance(c.value[0], Tag) and c.value[0].kind == "Env":
             value = resolve(c, {})
@@ -265,7 +266,7 @@ def load(name):
         raw = [e for section in raw.values() for e in (section or [])]
     entries, skipped = [], set()
     for e in raw:
-        met = conditions_hold(e.get("conditions"), name)
+        met = conditions_hold(e.get("conditions"))
         entry = {"model": e.get("model"), "id": e.get("id"),
                  "state": resolve(e.get("state", "present"), context),
                  "conditions": None if met else e.get("conditions"),

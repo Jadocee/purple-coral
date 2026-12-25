@@ -1416,10 +1416,10 @@ host's own question. The waker notices a sum that moved when the host next
 asks, so a request counts up to five minutes late, which only keeps the host up
 longer. A client that polls a guest through Traefik all night, such as a phone
 app syncing, keeps the host up, and `selfhost-quiet --dry-run` names it as a
-recent request. The routes in `personal-polled.yaml.tmpl`, which devices poll
-in the background with nobody waiting, such as the bills' calendar, are not a
-guest's: they count nothing and wake nothing, and answer 503 while the host
-sleeps (docs/decisions.md, A route devices poll wakes nothing).
+recent request. The routes in `personal-polled.yaml.tmpl`, which devices ask in
+the background with nobody waiting, the bills' calendar and what a phone sends
+Dawarich, are not a guest's: they count nothing and wake nothing, and answer 503
+while the host sleeps (docs/decisions.md, A route devices poll wakes nothing).
 
 **Poweroff or suspend.** `--sleep poweroff`, the default, shuts the host down
 with every guest, and it boots at the hours' end by the clock's alarm. It draws

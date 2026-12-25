@@ -3,7 +3,7 @@
 The gaps still open on the personal VM. Each keeps its number, so a
 reference such as "section 7, item 17" reads here. A gap that closes is
 removed, and its fix is described where it now lives. A new gap takes the
-next number, 55.
+next number, 57.
 
 ### 3. Five apps' sign-ins here have not run through Authentik itself
 
@@ -68,8 +68,8 @@ itself was not reached.
 
 ### 12. Proxmox's firewall was walked, not loaded
 
-`validate.sh` walks the file over 4,203 flows with the example values, and
-`proxmox_firewall` prints byte for byte what the media VM's does, whose
+`validate.sh` walks the file over more than 4,000 flows with the example
+values, and `proxmox_firewall` prints byte for byte what the media VM's does, whose
 output Proxmox's own compiler parsed and compiled (media/docs/records.md).
 No Proxmox host was in reach.
 
@@ -271,3 +271,28 @@ subscribed on an iPhone and in ICSx⁵. A schedule the household made in
 Actual's web app, whose amount or date may take a form the API's own did
 not. The first mornings settle each, with `make bills DRY_RUN=1` read beside
 the Schedules page in Actual.
+
+### 55. Dawarich names no town or street, and its search finds nothing
+
+Dawarich asks a lookup service for the town, the street and the name of each
+place. None is set, as one would learn the coordinates of every position
+(docs/decisions.md, "Dawarich reaches Authentik and nothing else").
+Countries come from the borders in its own database. Its towns, the names it
+would suggest for a place and the map's search stay empty.
+
+A lookup service at home would close it, which upstream calls the safest:
+Photon, over the names in OpenStreetMap. It is a service of its own, with
+its index on a disk, which upstream puts at more than 200 GB for the whole
+world and less for one region. Neither the size nor the memory of an index
+of one country was measured here. It would take a VM with the room, an
+exception for Dawarich's address in table inet personal_netns, and
+`PHOTON_API_HOST`, which `validate.sh` refuses while no such service exists.
+
+### 56. Dawarich has met no phone
+
+A script posted positions in the form of each kind of app (docs/records.md,
+Dawarich): Dawarich's own, whose source is closed, OwnTracks, Overland and
+Traccar. No phone ran one. Not known: whether an app asks for a path that
+the gateway answers 418 to, how it takes a day away from the VPN, and what
+it costs the battery. The first phone settles each, with the gateway's
+access log read beside it for a 418.

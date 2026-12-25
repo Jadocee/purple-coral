@@ -1092,6 +1092,35 @@ elif need curl; then
   fi
 fi
 
+# Dawarich's first-run page makes whoever opens it first the administrator,
+# and a change at users/me takes the account away. Traefik answers both itself,
+# 418 from dawarich-refused on chain-internal, as it does a request that
+# carries a key anywhere but where a phone here sends one. A phone's upload
+# passes the sign-in on its key, so one with a key that was never made must
+# reach Dawarich and be refused there (config/templates/traefik/dynamic/
+# personal-polled.yaml.tmpl).
+if [[ -z "${VM_PERSONAL_HOST:-}" ]]; then
+  skip "Dawarich's routes: VM_PERSONAL_HOST is empty, so no personal route is rendered"
+elif need curl; then
+  printf -v unmade '%064d' 0
+  refused_probes "places.${DOMAIN}" dawarich-refused Dawarich "Dawarich's first-run page and a key off the phones' list" \
+    "a signed-in session reaches the page that makes an administrator, and a key sent there reaches Authentik's logs" \
+    "GET /setup" "GET /SETUP/new" "GET /setup.json" "DELETE /api/v1/users/me" "GET /api/v1/imports?api_key=${unmade}" \
+    "POST /api/v1/owntracks/points?api_key=smoke"
+  if [[ ",${PERSONAL_PROFILES:-}," == *,places,* ]]; then
+    code="$(http 8 -k --resolve "places.${DOMAIN}:443:${PI_LAN_IP}" -X POST -H "Authorization: Bearer ${unmade}" \
+      -H 'Content-Type: application/json' -d '{}' "https://places.${DOMAIN}/api/v1/owntracks/points")"
+    case "${code}" in
+      401) pass "a phone's upload to Dawarich passes the sign-in, and Dawarich refuses a key it never made (401)" ;;
+      302) bad "forward auth answered a phone's upload to Dawarich: dawarich-api is not loaded, so no phone reports where it is" ;;
+      418) bad "Traefik refused a phone's upload to Dawarich: dawarich-refused is ahead of dawarich-api, so no phone reports where it is" ;;
+      2??) bad "Dawarich took an upload with a key it never made (${code})" ;;
+      502 | 503 | 504) note "Dawarich answered a phone's upload ${code}: it is off or not yet healthy on the personal VM" ;;
+      *) bad "a phone's upload to Dawarich with a key it never made answered ${code}, not 401" ;;
+    esac
+  fi
+fi
+
 if [[ "$(pm inspect -f '{{.State.Running}}' gw-traefik 2>/dev/null)" == true ]]; then
   # Traefik creates acme.json empty at start and fills it on its first save, so
   # an empty file is ACME that has not yet reached Let's Encrypt (observed with
@@ -2606,6 +2635,27 @@ else
     bad "Authentik does not serve the household's brand as config/static/authentik/brand holds it: ${misserved% }. Check authentik-server's mount of it in stacks/identity.yaml"
   else
     pass "Authentik serves all ${files} files of the household's brand as config/static/authentik/brand holds them"
+  fi
+fi
+
+# Each tile's icon is a name in the style sheet Authentik serves its pages
+# with, whose version is the pin's. A name it lacks draws nothing, and its
+# tile looks broken to whoever opens the library.
+if need curl && [[ -n "${ak_ip}" ]]; then
+  ak_version="$(sed -nE 's#^[[:space:]]+image:[[:space:]]+ghcr\.io/goauthentik/server:([^@[:space:]]+).*#\1#p' "${ROOT}/stacks/identity.yaml" | head -n 1)"
+  got="$(curl -sS --max-time 8 -o "${brand_body}" -w '%{http_code}' \
+           "http://${ak_ip}:9000/static/dist/styles/interface-${ak_version}.css" 2>/dev/null)"
+  mapfile -t glyphs < <(sed -nE 's#.*meta_icon: fa://(fa-[a-z0-9-]+).*#\1#p' "${ROOT}/config/static/authentik/blueprints/access.yaml" | sort -u)
+  undrawn=""
+  for glyph in "${glyphs[@]}"; do
+    grep -qE "\.${glyph}:before[,{]" "${brand_body}" || undrawn+="${glyph} "
+  done
+  if [[ "${got}" != 200 ]]; then
+    bad "Authentik does not serve its style sheet interface-${ak_version}.css (${got}), so whether it draws each tile's icon could not be read"
+  elif [[ -n "${undrawn}" ]]; then
+    bad "Authentik's style sheet draws no ${undrawn% }, which access.yaml gives a tile of the library: that tile wears nothing"
+  else
+    pass "Authentik's style sheet draws each of the ${#glyphs[@]} icons access.yaml gives the library's tiles"
   fi
 fi
 rm -f "${brand_body}"

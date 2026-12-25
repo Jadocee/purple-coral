@@ -93,6 +93,7 @@ unmonitored:
   nametag-refused: Traefik answers it itself, 418 from noop@internal, with nothing behind it to watch
   opennutrition-refused: Traefik answers it itself, 418 from noop@internal, with nothing behind it to watch
   bills-refused: Traefik answers it itself, 418 from noop@internal, with nothing behind it to watch
+  dawarich-refused: Traefik answers it itself, 418 from noop@internal, with nothing behind it to watch
   # end block
 
 # The status page the admin dashboard's Uptime Kuma tile reads its tally from:
@@ -467,6 +468,18 @@ monitors:
     profile: bills
     url: http://${VM_PERSONAL_HOST}:8787/health
     routers: [bills]
+  dawarich:
+    name: Dawarich
+    group: personal
+    profile: places
+    url: http://${VM_PERSONAL_HOST}:8888/api/v1/ready
+    # Dawarich answers to one name, any other getting 403, and sends whoever
+    # did not come by HTTPS there. Traefik's health check says the same two
+    # (personal.yaml).
+    headers:
+      Host: places.${DOMAIN}
+      X-Forwarded-Proto: https
+    routers: [dawarich, dawarich-key, dawarich-api]
 
   # end block
   # The Renovate VM serves nothing, so its SSH is what is asked: it answers

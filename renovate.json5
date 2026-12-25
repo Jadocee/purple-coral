@@ -298,13 +298,19 @@
       prBodyNotes: ["Move the media-audiobookshelf tag in media/stacks/library.yaml with this pin. media/images/audiobookshelf/bake-base-path.mjs runs this release's own scripts/rewriteBuildBasePath.mjs, and its build fails when that script's exports or its state file change. Read the release's notes for a change to its sign-in settings, its /init, its library API or its environment, which media/scripts/audiobookshelf.sh drives and media/scripts/validate.sh holds it to."],
     },
     {
+      matchPackageNames: ["docker.io/freikin/dawarich"],
+      prBodyNotes: ["Each start migrates Dawarich's database, and never back: the VM archives it before this release first runs, and that archive with the old pin is the one way back. Read the changelog for a change to /setup, whose mark the command in personal/stacks/places.yaml makes, to the paths the phones post to, which the gateway admits by name, and to the settings personal/scripts/validate.sh holds."],
+    },
+    {
       matchPackageNames: ["docker.io/valkey/valkey"],
       matchFileNames: ["media/images/**"],
       prBodyNotes: ["Homarr's image copies this release's server and client in: build it and run it, as its Dockerfile says."],
     },
     {
+      // PostGIS's tag, 19-3.7-alpine, reads as release 19 of the flavour
+      // 3.7-alpine, so its own next version is no update of it either.
       description: "Held, as each check-tags.sh holds it: a Postgres major moves once its data is carried to a new cluster, not with a tag.",
-      matchPackageNames: ["docker.io/library/postgres", "docker.io/postgis/postgis"],
+      matchPackageNames: ["postgres", "docker.io/library/postgres", "docker.io/postgis/postgis"],
       matchUpdateTypes: ["major"],
       enabled: false,
     },

@@ -96,8 +96,9 @@ passed-through card pins it, so the VMs that can give memory back do. This
 one measured 0.9 to 1.1 GiB idle with its first nine containers
 (docs/records.md). 3 GiB leaves the household job, the backup and the
 databases' page cache their room, and the 2 GiB floor keeps them clear of
-the balloon. Inbox Zero adds about 0.6 GiB idle and openNutrition about 0.12
-GiB (docs/01-proxmox.md, section 1).
+the balloon. Inbox Zero adds about 0.6 GiB idle, openNutrition about 0.12
+GiB and Dawarich 0.3 to 0.4 GiB, or 1.1 GiB at the most it was driven to
+(docs/01-proxmox.md, section 1).
 
 The gateway's docs/08-proxmox.md, section 10, has the whole budget. 32 GB in
 the host, the cheapest change in it, gives this VM 4 GiB.
@@ -138,27 +139,27 @@ hand drifts, refusing the Pi a port published later. Exempting the account's
 sockets from the output chain lets a container reach another app at home
 round Authentik.
 
-### Eight networks, three egress classes (2026-12-08)
+### One list of networks, three egress classes (2026-12-25)
 
-The eight networks are declared once, in `PERSONAL_NETWORKS` in
-`scripts/lib.sh`. `personal_direct` reaches the internet. `personal_ingress`
-publishes ports and reaches only its exceptions. The six internal networks
-reach nothing out (AGENTS.md section 2).
+The networks are declared once, in `PERSONAL_NETWORKS` in `scripts/lib.sh`.
+`personal_direct` reaches the internet. `personal_ingress` publishes ports
+and reaches only its exceptions. The internal networks reach nothing out
+(AGENTS.md section 2).
 
 **Why.** Each container gets the least that works. Ghostfolio fetches quotes
 and exchange rates. Wallos fetches rates, logos and its newest release's
 number. linkding fetches each bookmark's page. Inbox Zero and its relay
-reach Gmail, Google's sign-in, the model and Pub/Sub. openNutrition looks
-up barcodes at Open Food Facts and supplements at NIH. So these six sit on
-`personal_direct`. Actual, Nametag and openGym's nginx need nothing from the
-internet but sign-in and mail, or nothing at all, so they sit on
-`personal_ingress`, which exists so a container can publish a port. The
-databases, the caches, the household job, openGym's server and Inbox Zero's
-bridge sit on internal networks, one per app, so no app reaches another's
-data. openGym's server is on `personal_ingress` too, at a fixed address, for
-its sign-in alone. openNutrition is on `personal_gym` too, at a fixed
-address, from which the firewall opens openGym's server's port and nothing
-else, for the partners who link the two.
+reach Gmail, Google's sign-in, the model and Pub/Sub. openNutrition looks up
+barcodes at Open Food Facts and supplements at NIH. So these six sit on
+`personal_direct`. Actual, Nametag, Dawarich and openGym's nginx need
+nothing from the internet but sign-in and mail, or nothing at all, so they
+sit on `personal_ingress`, which exists so a container can publish a port.
+The databases, the caches, the household job, openGym's server and Inbox
+Zero's bridge sit on internal networks, one per app, so no app reaches
+another's data. openGym's server is on `personal_ingress` too, at a fixed
+address, for its sign-in alone. openNutrition is on `personal_gym` too, at a
+fixed address, from which the firewall opens openGym's server's port and
+nothing else, for the partners who link the two.
 
 **What a naive change would break.** One network gives every container the
 egress of the most demanding one, and every database every app.
@@ -207,14 +208,14 @@ from the output chain hands a container started by hand every host in the
 house. Holding the account to less breaks the Authentik clients' sign-in,
 `make household`'s build or every troubleshooting container.
 
-### Fixed addresses below each network's dynamic range, each exception keyed to one (2026-12-04)
+### Fixed addresses below each network's dynamic range, each exception keyed to one (2026-12-25)
 
 Every exception in the namespace's table names a fixed source address. Each
 is set by the service's `ipv4_address`, below its network's dynamic range,
 and declared in `PERSONAL_FIXED`. Actual's `172.29.2.10`, openGym's server's
-`.17` and linkding's, Wallos's and Ghostfolio's `172.29.1.11` to `.13` reach
-the Pi's 443. Nametag's `172.29.2.16` reaches the Pi's 443, and SMTP
-submission and DNS.
+`.17`, Dawarich's `.18` and linkding's, Wallos's, Ghostfolio's and Inbox
+Zero's `172.29.1.11` to `.14` reach the Pi's 443. Nametag's `172.29.2.16`
+reaches the Pi's 443, and SMTP submission and DNS.
 
 **Why.** An exception must not fall to another container, and `--ip-range`
 keeps Podman's own assignments in the upper half. `validate.sh` ties each
@@ -1872,7 +1873,162 @@ in 2 seconds, and a second run changed nothing (docs/records.md).
 none of the bundled foods, and `make smoke` fails. On `personal_direct` the
 seed would have the internet for nothing.
 
+## Dawarich
+
+### Dawarich on this VM, under the profile `places` (2026-12-25)
+
+Dawarich runs under the profile `places`, shipped on, at `places.${DOMAIN}`,
+its pages behind forward auth bound to `personal`, with its Postgres and its
+Valkey beside it on the internal `personal_places`. Its image is upstream's,
+`docker.io/freikin/dawarich`, by tag and digest. It runs as the stack's
+account on a read-only root with no capability, its pages and its jobs in
+the one container, one job at a time.
+
+**Why.** It keeps where each partner has been, which is worth more, and
+tells more, than anything else here but the budgets, so it sits where the
+couple's own things are, and no household account opens it. Upstream runs
+two containers of the same image, one for the pages and one for the jobs, at
+306 and 331 MiB at rest. In one it holds 222 to 309 (docs/records.md,
+Dawarich). Three settings stand in for what a read-only root refuses:
+`APP_PATH` names a folder that is not there, so its entrypoint copies no
+files into its own tree, `PIDFILE` puts its pid file in `/tmp`, where the
+start after a power cut does not find the last one's, and `TMPDIR` stages
+uploads on the disk. With them in memory, an upload of 350 MB had it killed
+at its limit.
+
+**What a naive change would break.** On `personal_direct` a leaked key,
+which can add a webhook, could have every position posted to any address on
+the internet. A second job at a time takes a second job's memory.
+
+### Dawarich reaches Authentik and nothing else (2026-12-25)
+
+Its fixed address, `172.29.2.18` on `personal_ingress`, opens the Pi's 443
+alone. No lookup service, mail server, error reporter or metrics exporter is
+set, `STORE_GEODATA` is off, and `validate.sh` refuses the setting of any.
+
+**Why.** A lookup service is told the coordinates of every position, which
+is the whole history. Dawarich knows countries from the borders in its own
+database, and goes without towns and streets (docs/gaps.md, item 55). It may
+call any address a member or a member's key names, private ones included, as
+upstream means a self-hosted install to, so the firewall is the only limit.
+
+**What a naive change would break.** With a provider set, a nightly job
+looks every position up, `STORE_GEODATA` or not. Naming one here fails
+`make validate`, and each lookup would fail at the firewall.
+
+### Dawarich signs in through Authentik alone, its first-run page shut by its own command (2026-12-25)
+
+OpenID by the client `dawarich`, with PKCE, makes each account at its first
+sign-in. Password sign-in and sign-up are off in the environment, and the
+switch for sign-up that Dawarich keeps in its cache, which outranks it, is
+turned off at each start. `User.mark_setup_complete!`, upstream's own, runs
+in the container's command before the server listens.
+
+**Why.** On a database with no account, `/setup` makes whoever opens it the
+administrator, with OpenID on and passwords off as well. A hook after the
+start leaves it open from the moment the server listens. In the command it
+was never open: asked five times a second from before the start, it gave
+refused connections and then the sign-in page. A database made anew or
+restored empty is covered with no step to remember, at two seconds of
+processor a start. The gateway refuses the page as well.
+
+**What a naive change would break.** Upstream's own command brings the page
+back on the next empty database. The sign-up switch left on in the cache
+outlives any change of the environment.
+
+### One administrator of Dawarich, named in `.env`, or nobody (2026-12-25)
+
+`DAWARICH_ADMIN_EMAIL`, empty as shipped, names the one account that is
+Dawarich's administrator. `make places ADMIN=<address>` writes it, and
+`scripts/places.sh --settle`, in the `stack` step, keeps that account and no
+other so. An account that did not come from Authentik never becomes one.
+
+**Why.** No claim or group of Authentik's makes one. An administrator opens
+every member's key, and with it everywhere they have been, so which of the
+two holds it is theirs to agree on and not the first sign-in's to decide.
+Nothing they do with it day to day needs one.
+
+**What a naive change would break.** Making the first account the
+administrator, as Ghostfolio and Actual do, hands one partner's history to
+the other by the order they signed in.
+
+### Dawarich alone has a memory limit (2026-12-25)
+
+`mem_limit: 1g`, on the app and neither its database nor its cache.
+
+**Why.** Its memory follows what a member asks of it. An OwnTracks file is
+read whole, at about five times its size, and one call for the visited
+cities reads every position there is: three at once over ten years took it
+past 1.5 GiB. With no limit the kernel picks what to kill across the VM, and
+the budgets are on it. At 1 GiB it ends itself, comes back in half a minute
+and its queue goes on. The worst that its own pages, an import and an export
+together drew from it was 691 MiB, with Ruby's heap growing by a tenth at a
+time and collected every 16 MiB, against 1,020 as shipped (docs/records.md,
+Dawarich). Its peak is measured, so the limit is not a guess, which is why
+it alone has one. Its database gets none, as a limit kills a Postgres
+mid-write.
+
+**What a naive change would break.** Raising it does not help the call that
+reads everything, which took 1.5 GiB as readily. Lowering it to 768 MiB had
+the kernel end it under ordinary pages. `deploy.resources.limits` in its
+place reaches no unit, and `tools/quadlet.py` refuses it.
+
+### Dawarich's queue on disk, and in no archive (2026-12-25)
+
+Its Valkey saves as it stops, and once an hour while anything has changed
+(`--save 3600 1`), into `CONFIG_ROOT/dawarich-cache`, which the backup
+leaves out.
+
+**Why.** The queue of its jobs is in it. An import cut by a stop goes back
+into the queue, and with the cache in memory alone it was gone after the
+restart, while Dawarich called the import completed with 64,000 of 100,000
+positions and no notice. With the file it ran again by itself and ended
+whole. An append-only file did the same and wrote about 70 MB a day at rest.
+A restored database must start with an empty cache, which would otherwise
+answer for the data it was filled from.
+
+**What a naive change would break.** `--save ''`, as the other two have it,
+loses an import at any reboot in silence.
+
+### PostGIS's own image of Postgres, its functions moved with it (2026-12-25)
+
+Dawarich's database is `docker.io/postgis/postgis:19-3.7-alpine`, by digest,
+held at both numbers in `scripts/check-tags.sh` and in Renovate. After the
+image moves, `scripts/places.sh --settle` runs
+`postgis_extensions_upgrade()` where the functions in the database are older
+than the image's.
+
+**Why.** Dawarich keeps its positions in PostGIS's types, which the estate's
+other image lacks. This one is built on it, at the same major, by PostGIS's
+own project, and starts through the same `start.sh`. Building PostGIS here
+would be one more image to keep. A newer build brings a newer library and
+leaves the functions as they were made, which upstream says to update by
+that call. The dump holds the extension `postgis_topology`, which this image
+makes in each new database, so an image without it refuses the dump.
+
+**What a naive change would break.** Another image of PostGIS that lacks
+`postgis_topology` refuses this database's dump, which would show on the
+night it is needed.
+
 ## Containers, secrets and backups
+
+### An archive comes before any service in place moves to another image (2026-12-25)
+
+The `stack` step asks which containers in place the stacks now give another
+image (`../tools/stack.sh . moving`), and takes an archive before the first
+of them starts on it. While none can be made, those stay on the image they
+have and everything else starts. `NO_BACKUP=1` moves them without one.
+
+**Why.** Most apps here migrate their database at the start of a new
+release, and none goes back, so the archive from before the move is the way
+back. It was a step to remember, `make backup` before `make update`. The
+step sees what is about to move whichever command brought it, `make up`,
+`make update` or a `make reload` after a pull, and takes nothing when
+nothing moves.
+
+**What a naive change would break.** Stopping the run where the backup fails
+keeps every other service down for it. Leaving out what would move, as an
+image that is not here is, takes a stopped service's unit away.
 
 ### Each service's account, declared (2026-10-09)
 
@@ -1904,20 +2060,21 @@ not, and Wallos would show an error until its next restart while its health
 check still passed. Another capability is reach a compromised container has
 past itself.
 
-### Every service has a PID limit of 2048 (2026-11-16)
+### Every service has a PID limit of 2048 (2026-12-25)
 
 Every service has a PID limit of 2048, its processes and threads together,
 from each stack file's `x-hardening`, and `validate.sh` fails one without a
-limit from 1 to 2048. Memory limits stay unset.
+limit from 1 to 2048. No service but Dawarich has a memory limit ("Dawarich
+alone has a memory limit", above).
 
 **Why.** Podman's 2048 is a setting a host may change (`pids_limit`,
 containers.conf(5)), so without the stacks' own a fork bomb or a thread leak
 in one container could take every process the VM can start. The services sit
 far below it at rest (docs/records.md), and the most seen in the estate was
 FlareSolverr's 128 while it loaded a page. `personal-health.timer` names any
-container past `HEALTH_PIDS_PCT`, 75 per cent, of its limit. No service's
-memory peak is measured on the VM, and a limit under it would kill Postgres
-mid-write.
+container past `HEALTH_PIDS_PCT`, 75 per cent, of its limit. The others'
+memory peaks are not measured on the VM, and a limit under one would kill
+Postgres mid-write.
 
 **What a naive change would break.** Removing a limit hands one container
 the VM's whole process table. Lowering one under a service's peak fails its
@@ -1933,26 +2090,30 @@ the old value is: every archive's `env.age`.
 **Why.** `GHOSTFOLIO_DB_PASSWORD` and `GHOSTFOLIO_ACCESS_TOKEN_SALT` are
 bound to `CONFIG_ROOT/ghostfolio-db`, Inbox Zero's database password and the
 key and salt it encrypts each mailbox's Google tokens with to
-`CONFIG_ROOT/inbox-zero-db`, and `NAMETAG_DB_PASSWORD` to
-`CONFIG_ROOT/nametag-db`. Each database took the value when it was made, or
-encrypted with it, and a new one would not open it. The step asks as root
-whether each directory holds anything. Each database password is hex, as it
-sits unescaped in a `DATABASE_URL`.
+`CONFIG_ROOT/inbox-zero-db`, `NAMETAG_DB_PASSWORD` to
+`CONFIG_ROOT/nametag-db`, and `DAWARICH_DB_PASSWORD` and
+`DAWARICH_SECRET_KEY_BASE`, which Dawarich encrypts the keys of other
+services with, to `CONFIG_ROOT/dawarich-db`. Each database took the value
+when it was made, or encrypted with it, and a new one would not open it. The
+step asks as root whether each directory holds anything. Each database
+password is hex, as it sits unescaped in a `DATABASE_URL`.
 
 **What a naive change would break.** Generating over a database leaves it
 unopenable, or leaves each mailbox to be linked to Google again.
 
-### Valkey's password through the environment, not its command line (2026-10-09)
+### Valkey's password through the environment, not its command line (2026-12-25)
 
 A shell given the password in its environment passes it to `valkey-server`,
 and `REDISCLI_AUTH` lets the healthcheck authenticate with nothing on its
-command line either. Valkey keeps no persistence (`--save ''` and
-`--appendonly no`).
+command line either. No Valkey keeps an append-only file, and only
+Dawarich's saves at all ("Dawarich's queue on disk, and in no archive",
+above).
 
 **Why.** Given as `--requirepass` on the command line the stack gives it,
 the password sat in the container's PID 1's command line, tini's, which any
 account on the host reads in its process list, and Valkey hides only its own
-arguments once it starts. It holds nothing that outlives a restart.
+arguments once it starts. Ghostfolio's and Inbox Zero's hold nothing that
+outlives a restart.
 
 **What a naive change would break.** Putting the password back in `command:`
 publishes it to every local account.
@@ -1985,17 +2146,19 @@ short still has. The scratch directory is root's alone, which the account's
 Podman cannot mount, so the dump goes in on standard input. The drill takes
 the image from the stacks' `image:` lines and fails unless it is pinned
 exactly once, so a dump is read by the server that wrote it or a later one,
-never an older one that cannot.
+never an older one that cannot. The same image reads Dawarich's, though its
+server is PostGIS's: writing a dump out loads no extension, and
+`validate.sh` holds the two images to one major.
 
 **What a naive change would break.** A drill pinned apart from the stack
 lags it, and fails every week from the day the stack moves to an archive
 format its `pg_restore` does not know. `--list` in its place passes a dump
 cut short.
 
-### Postgres 19 for Ghostfolio, Inbox Zero, Nametag and openNutrition (2026-12-07)
+### Postgres 19 for every database here (2026-12-25)
 
 Each database runs `postgres:19.0-alpine`, pinned by digest, with its volume
-on `/var/lib/postgresql`.
+on `/var/lib/postgresql`, and Dawarich's the same major in PostGIS's image.
 
 **Why.** The major moved while nothing held data, the one time it costs a
 tag rather than a migration. From empty, each app ran on 19.0 as on 18.7:

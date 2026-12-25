@@ -152,7 +152,7 @@ backends=()
 # for what reaches it, must not then say it publishes nothing.
 declare -A backend_bound=()
 for row in "${PERSONAL_DATABASES[@]}" "personal-ghostfolio-cache|valkey" "personal-inbox-zero-cache|valkey" \
-           "personal-inbox-zero-kv|kv"; do
+           "personal-inbox-zero-kv|kv" "personal-dawarich-cache|valkey"; do
   IFS='|' read -r container engine _ <<<"${row}"
   case "${engine}" in
     postgres) port=5432 ;;
@@ -319,12 +319,12 @@ else
   done
 fi
 
-# Valkey's password, asked from Ghostfolio's own network: every client there
-# is Ghostfolio, and still a cache that answers anyone is a way to rewrite
-# what Ghostfolio believes.
+# Valkey's password, asked from its app's own network: every client there is
+# that app, and still a cache that answers anyone is a way to rewrite what
+# Ghostfolio believes, or to give Dawarich a job to run.
 for row in "${backends[@]}"; do
   IFS='|' read -r container port nets <<<"${row}"
-  [[ "${container}" == personal-ghostfolio-cache ]] || continue
+  [[ "${container}" == personal-ghostfolio-cache || "${container}" == personal-dawarich-cache ]] || continue
   pair="${nets%% *}"
   reply="$(probe_out "${pair%%=*}" "printf 'PING\r\n' | nc -w 3 ${pair#*=} ${port}")"
   case "${reply}" in
@@ -345,12 +345,12 @@ done
 # by the name extra_hosts pins to the Pi, with the certificate checked, as the
 # app itself does when someone signs in: the firewall's exception, Proxmox's
 # grant of the Pi's 443, Traefik and the gateway's blueprint, in one request.
-for svc in actual linkding wallos ghostfolio inbox-zero; do
+declare -A reached=()
+for svc in actual linkding wallos ghostfolio inbox-zero dawarich; do
   running "personal-${svc}" || continue
   issuer="https://auth.${DOMAIN}/application/o/${svc}/"
-  if [[ "${svc}" == actual || "${svc}" == inbox-zero ]]; then
-    # Actual's image, and Inbox Zero's, have node and nothing else to make a
-    # request with.
+  if [[ "${svc}" == actual || "${svc}" == inbox-zero || "${svc}" == dawarich ]]; then
+    # These three images have node, and no curl.
     got="$(pm exec "personal-${svc}" node -e '
       const [url, want] = process.argv.slice(1);
       fetch(url, { signal: AbortSignal.timeout(10000) })
@@ -370,28 +370,31 @@ for svc in actual linkding wallos ghostfolio inbox-zero; do
   case "${got}" in
     reached)
       pass "${svc} reaches Authentik's discovery for its own client from its fixed address"
-      [[ "${svc}" == actual ]] && actual_reached=1 ;;
+      reached["${svc}"]=1 ;;
     "") bad "${svc} ran no request, so whether it reaches Authentik is unverified" ;;
     *) bad "${svc} cannot sign anyone in: from its fixed address, ${issuer}.well-known/openid-configuration ${got}" ;;
   esac
 done
 
-# Actual's address may open the Pi's 443 and nothing else beyond its bridge.
-# Its reaching Authentik, above, is the control.
-if [[ -z "${actual_reached:-}" ]]; then
-  running personal-actual &&
-    bad "Actual's address reached nothing, so whether the internet is closed to it is unverified"
-else
-  got="$(pm exec personal-actual node -e '
+# Actual's address, and Dawarich's, may open the Pi's 443 and nothing else
+# beyond its bridge. Its reaching Authentik, above, is the control.
+for app in Actual Dawarich; do
+  svc="${app,}"
+  running "personal-${svc}" || continue
+  if [[ -z "${reached[${svc}]:-}" ]]; then
+    bad "${app}'s address reached nothing, so whether the internet is closed to it is unverified"
+    continue
+  fi
+  got="$(pm exec "personal-${svc}" node -e '
     fetch(process.argv[1], { signal: AbortSignal.timeout(8000) })
       .then(() => console.log("reached"), () => console.log("blocked"));
   ' "${TRACE}" 2>/dev/null)"
   case "${got}" in
-    blocked) pass "Actual's address reaches the Pi's 443 and not the internet" ;;
-    reached) bad "Actual reached ${TRACE} from its fixed address: its exception is wider than the Pi's 443" ;;
-    *) bad "Actual ran no request, so whether its address reaches the internet is unverified" ;;
+    blocked) pass "${app}'s address reaches the Pi's 443 and not the internet" ;;
+    reached) bad "${app} reached ${TRACE} from its fixed address: its exception is wider than the Pi's 443" ;;
+    *) bad "${app} ran no request, so whether its address reaches the internet is unverified" ;;
   esac
-fi
+done
 
 # Nametag's address may ask DNS_SERVERS and open SMTP submission on the
 # internet, beside the Pi's 443 for its sign-in, and nothing else: not the
@@ -975,6 +978,83 @@ except (ValueError, KeyError):
       bad "openNutrition's database lacks the bundled food data: sudo ./scripts/nutrition.sh --seed"
   else
     bad "personal-opennutrition is not running, so openNutrition's checks did not run"
+  fi
+fi
+
+# Dawarich, asked as Traefik asks it, by its own name and over https, since it
+# answers nothing else: its health with its database and its cache, its
+# first-run page, which would make whoever opened it its administrator, its
+# sign-in through Authentik alone, and its API without a key. Then what its
+# database holds: its migrations, PostGIS's functions as the image has them,
+# no account that Authentik did not make, and no administrator but the one
+# DAWARICH_ADMIN_EMAIL names. Counts only: the addresses are the household's.
+# Last, its memory limit as the kernel holds it.
+if profile_on places; then
+  if url="$(app_url personal-dawarich 3000)"; then
+    routed=(-s -m 15 -H "Host: places.${DOMAIN}" -H 'X-Forwarded-Proto: https')
+    code="$(curl "${routed[@]}" -o /dev/null -w '%{http_code}' "${url}/api/v1/ready")"
+    [[ "${code}" == 200 ]] && pass "Dawarich answers /api/v1/ready with its database and its cache" ||
+      bad "Dawarich's /api/v1/ready answered ${code}"
+    code="$(curl "${routed[@]}" -o /dev/null -w '%{http_code} %{redirect_url}' "${url}/setup/new")"
+    case "${code}" in
+      "30"?" https://places.${DOMAIN}/users/sign_in") pass "Dawarich's first-run page leads to its sign-in, and makes nobody its administrator" ;;
+      200*) bad "Dawarich offers its first-run page: whoever opens https://places.${DOMAIN}/setup/new first becomes its administrator. Its start did not mark the setup as done (stacks/places.yaml, command)" ;;
+      *) bad "Dawarich's first-run page answered '${code}', so whether it is shut is unverified" ;;
+    esac
+    page="$(curl "${routed[@]}" "${url}/users/sign_in")"
+    if [[ "${page}" != *'/users/auth/openid_connect'* ]]; then
+      bad "Dawarich's sign-in page offers no way through Authentik: its OIDC settings did not take"
+    elif [[ "${page}" == *'type="password"'* ]]; then
+      bad "Dawarich's sign-in page asks for a password: ALLOW_EMAIL_PASSWORD_LOGIN did not take"
+    else
+      pass "Dawarich offers sign-in through Authentik alone"
+    fi
+    wrong=()
+    for ask in "GET /users/sign_up 302" "POST /api/v1/auth/login 403" "POST /api/v1/auth/register 403" "GET /api/v1/points 401"; do
+      read -r method path want <<<"${ask}"
+      code="$(curl "${routed[@]}" -o /dev/null -w '%{http_code}' -X "${method}" "${url}${path}")"
+      [[ "${code}" == "${want}" ]] || wrong+=("${method} ${path} answered ${code}, not ${want}")
+    done
+    (( ${#wrong[@]} == 0 )) && pass "Dawarich refuses a sign-up, a password and an API call without a key" ||
+      bad "Dawarich, to somebody with no account: $(listed "${wrong[@]}")"
+    places_db() { pm exec -i personal-dawarich-db psql -X -U dawarich -d dawarich -tAq -v ON_ERROR_STOP=1 2>/dev/null; }
+    shipped="$(pm exec personal-dawarich sh -c 'cd /var/app/db && ls migrate data' 2>/dev/null | sed -n 's/^\([0-9]\{14\}\)_.*/\1/p' | sort)"
+    applied="$(places_db <<<'SELECT version FROM schema_migrations UNION SELECT version FROM data_migrations' | sort)"
+    lacks="$(comm -23 <(printf '%s\n' "${shipped}") <(printf '%s\n' "${applied}") | wc -l)"
+    if [[ -z "${shipped}" || -z "${applied}" ]]; then
+      bad "Dawarich's migrations could not be read, so whether its database has every one is unverified"
+    elif (( lacks > 0 )); then
+      bad "Dawarich's database lacks ${lacks} of the image's migrations"
+    else
+      pass "Dawarich's database has every one of the image's $(wc -l <<<"${shipped}") migrations applied"
+    fi
+    apart="$(places_db <<<"SELECT count(*) || ' ' || count(*) FILTER (WHERE extversion <> default_version)
+      FROM pg_extension JOIN pg_available_extensions ON name = extname WHERE extname LIKE 'postgis%'")"
+    case "${apart}" in
+      [1-9]*" 0") pass "PostGIS's functions in Dawarich's database are its image's" ;;
+      [1-9]*) bad "PostGIS's functions in Dawarich's database are not its image's: sudo ./scripts/places.sh --settle updates them, as make reload does" ;;
+      *) bad "PostGIS could not be read in Dawarich's database, so whether its functions are its image's is unverified" ;;
+    esac
+    read -r people strays admins others <<<"$(printf '\\set addr %s\n%s\n' "'${DAWARICH_ADMIN_EMAIL:-}'" \
+      "SELECT concat_ws(' ', count(*), count(*) FILTER (WHERE provider IS DISTINCT FROM 'openid_connect'),
+        count(*) FILTER (WHERE admin), count(*) FILTER (WHERE admin AND lower(email) <> lower(:'addr')))
+      FROM users WHERE deleted_at IS NULL;" | places_db)"
+    if [[ ! "${others:-}" =~ ^[0-9]+$ ]]; then
+      bad "Dawarich's accounts could not be read, so who administers it is unverified"
+    elif (( people == 0 )); then
+      note "nobody has signed in to Dawarich yet: a first sign-in makes that person's account (docs/02-install.md, section 10)"
+    elif (( strays > 0 )); then
+      bad "${strays} of Dawarich's ${people} accounts were not made by a sign-in through Authentik, and the key of each opens its API (docs/05-operations.md)"
+    elif (( others > 0 )); then
+      bad "Dawarich has ${others} administrator(s) that DAWARICH_ADMIN_EMAIL does not name, who can open anyone's key: sudo ./scripts/places.sh --settle takes it back"
+    else
+      pass "Dawarich's ${people} account(s) each came from Authentik, ${admins} of them its administrator"
+    fi
+    limit="$(pm exec personal-dawarich cat /sys/fs/cgroup/memory.max 2>/dev/null)"
+    [[ "${limit}" == 1073741824 ]] && pass "Dawarich is held to 1 GiB of memory, so an import too large for it ends itself alone" ||
+      bad "Dawarich's memory limit reads '${limit:-nothing}', not 1 GiB: one import could take the memory of every app beside it"
+  else
+    bad "personal-dawarich is not running, so Dawarich's checks did not run"
   fi
 fi
 

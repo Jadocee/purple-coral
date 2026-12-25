@@ -803,7 +803,16 @@ def container_unit(name, svc, model, opts, healthy, oneshot):
         args.append("--memory=%s" % svc["mem_limit"])
     if svc.get("memswap_limit"):
         args.append("--memory-swap=%s" % svc["memswap_limit"])
-    for dev in ((svc.get("deploy") or {}).get("resources") or {}).get("reservations", {}).get("devices") or []:
+    # A reserved GPU is all of deploy a unit carries. Its limits, passed over
+    # in silence, would leave a service with none while its stack names one.
+    rest = {k: v for k, v in (svc.get("deploy") or {}).items() if v}
+    resources = dict(rest.pop("resources", {}))
+    reserved = dict(resources.pop("reservations", None) or {})
+    devices = reserved.pop("devices", None) or []
+    lost = [*rest, *("resources.%s" % k for k in resources), *("resources.reservations.%s" % k for k in reserved)]
+    if lost:
+        raise ModelError("%s: no unit carries deploy's %s. A memory limit is mem_limit" % (where, ", ".join(lost)))
+    for dev in devices:
         if dev.get("driver") != "nvidia" or "gpu" not in (dev.get("capabilities") or []):
             raise ModelError("%s: a reserved device other than NVIDIA's GPUs" % where)
         ctr.append("AddDevice=nvidia.com/gpu=all")

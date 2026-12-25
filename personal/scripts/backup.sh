@@ -25,10 +25,13 @@ backup_begin "$@"
 # household/budgets is the household job's copy of the two budgets, which it
 # downloads again from Actual, whose own copy is archived. household/feeds
 # holds Up transactions waiting to be imported, which the next fetch reads
-# from Up again. The database data directories are here because they are
-# dumped instead. A bare name is left out at any depth. One with a / only
-# where it stands under CONFIG_ROOT.
-EXCLUDES=(cache Cache logs log ghostfolio-db inbox-zero-db nametag-db opennutrition-db household/budgets household/feeds)
+# from Up again. dawarich/tmp holds what Dawarich compiles and unpacks on its
+# way, and dawarich-cache its cache and its waiting jobs, which must start
+# empty beside a restored database. The database data directories are here
+# because they are dumped instead. A bare name is left out at any depth. One
+# with a / only where it stands under CONFIG_ROOT.
+EXCLUDES=(cache Cache logs log ghostfolio-db inbox-zero-db nametag-db opennutrition-db dawarich-db dawarich-cache
+  dawarich/tmp household/budgets household/feeds)
 
 # Each snapshot's owner and mode go into OWNERS, so a restore gives it back the
 # account its container writes as: linkding's 33 and Wallos's 82, as the VM

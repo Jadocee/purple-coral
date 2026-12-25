@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2016  # expanded in the containers' shells, not here
 # config/static/postgres/start.sh, the entrypoint of every Postgres here, on
-# the image the stacks pin. Each server runs as its stack runs it, from
-# tools/quadlet.py over tests/fixtures/, on no network and in a folder of its
-# own. A first start is killed at five moments, from initdb's first file to
-# the finished cluster's name, and the next must serve a whole cluster. The
+# the images the stacks pin, PostGIS's with the rest. Each server runs as its
+# stack runs it, from tools/quadlet.py over tests/fixtures/, on no network and
+# in a folder of its own. A first start is killed at six moments, from
+# initdb's first file, through PostGIS's own script, to the finished cluster's
+# name, and the next must serve a whole cluster. The
 # image alone is killed in its temporary server, where no stack's health check
 # may pass, and the cluster it leaves without a database is set aside and made
 # again, though it was served until its own statistics took numbers past 16384.
@@ -17,7 +18,7 @@
 # (the estate's AGENTS.md, section 6).
 #
 #   sudo tests/postgres.sh    needs Podman, as root, python3 with PyYAML and
-#                             the image the stacks pin, pulled where absent
+#                             the images the stacks pin, pulled where absent
 set -uo pipefail
 
 # shellcheck source=tests/lib.sh
@@ -28,14 +29,14 @@ command -v podman >/dev/null || { echo "Podman is not installed here." >&2; exit
 
 work="$(mktemp -d)"
 run="estate-postgres-$$"
-pulled=""
+pulled=()
 declare -A pids=()
 cleanup() {
   local left
   kill "${pids[@]}" 2>/dev/null
   mapfile -t left < <(podman ps -q --filter "name=^${run}-")
   (( ${#left[@]} == 0 )) || podman stop -t 2 "${left[@]}" >/dev/null 2>&1
-  [[ -z "${pulled}" ]] || podman rmi "${pulled}" >/dev/null 2>&1
+  (( ${#pulled[@]} == 0 )) || podman rmi "${pulled[@]}" >/dev/null 2>&1
   rm -rf -- "${work:?}"
 }
 trap cleanup EXIT
@@ -49,7 +50,7 @@ mkdir "${work}"/{tree,svc,log,pid,out,data,secrets}
 echo not-a-secret >"${work}/secrets/pg_pass"
 (cd "${ROOT}" && git ls-files -z --cached --others --exclude-standard -- gateway media personal tools |
   tar --null -T - -cf -) | tar -xf - -C "${work}/tree"
-image="$(python3 -I - "${ROOT}" "${work}" <<'PY'
+images="$(python3 -I - "${ROOT}" "${work}" <<'PY'
 import pathlib
 import shutil
 import sys
@@ -64,7 +65,7 @@ for d in ("gateway", "media", "personal"):
     shutil.copy(root / "tests/fixtures" / (d + ".env"), work / "tree" / d / ".env")
     model = quadlet.build_model(work / "tree" / d, profiles=["*"])
     for name, svc in model["services"].items():
-        if not str(svc.get("image")).startswith("docker.io/library/postgres:"):
+        if not str(svc.get("image")).startswith(("docker.io/library/postgres:", "docker.io/postgis/postgis:")):
             continue
         images.add(svc["image"])
         svc.update(networks=None, network_mode="none")
@@ -77,16 +78,20 @@ for d in ("gateway", "media", "personal"):
                             ("image", quadlet.run_args(name, dict(svc, entrypoint=None), model, str(env), run_name="@NAME@")),
                             ("check", test[1:] if test[0] == "CMD" else ["sh", "-c", test[1]])):
             (work / "svc" / (name + "." + kind)).write_text("\0".join(words))
-print("\n".join(images))
+print("\n".join(sorted(images)))
 PY
 )" || { echo "tools/quadlet.py could not read the stacks." >&2; exit 2; }
-[[ -n "${image}" && "$(wc -l <<<"${image}")" -eq 1 ]] ||
-  { printf 'The stacks pin more than one Postgres, or none:\n%s\n' "${image}" >&2; exit 2; }
-if ! podman image exists "${image}"; then
-  podman pull -q "${image}" >/dev/null || { echo "Cannot pull ${image}." >&2; exit 2; }
-  pulled="${image}"
-fi
-major="$(podman image inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "${image}" | sed -n 's/^PG_MAJOR=//p')"
+[[ -n "${images}" && -z "$(sed 's/:.*//' <<<"${images}" | uniq -d)" ]] ||
+  { printf 'The stacks pin one of these twice, or none:\n%s\n' "${images}" >&2; exit 2; }
+for image in ${images}; do
+  if ! podman image exists "${image}"; then
+    podman pull -q "${image}" >/dev/null || { echo "Cannot pull ${image}." >&2; exit 2; }
+    pulled+=("${image}")
+  fi
+done
+# shellcheck disable=SC2086  # one image per word
+major="$(podman image inspect --format '{{range .Config.Env}}{{println .}}{{end}}' ${images} | sed -n 's/^PG_MAJOR=//p' | sort -u)"
+[[ "${major}" =~ ^[0-9]+$ ]] || { echo "The images are not of one major:" ${major} >&2; exit 2; }
 
 # A service's server in the foreground, on the folder given: as its unit
 # starts it, or with HOW=image by the image alone.
@@ -154,11 +159,13 @@ held() { (cd "$1/${major}" 2>/dev/null && echo *); }
 listing() { find "$1" -printf '%i %u %m %s %T@ %P\n' | sort; }
 one_line() { out="$(grep -F 'was never finished' "${work}/log/$1")"; [[ "$(wc -l <<<"${out}")" -eq 1 ]] && has "${out}" "$2"; }
 
-# Whole: its health check passes, its database answers, the image's last line
-# opens it to its app and its folder holds what is named and nothing else.
+# Whole: its health check passes, its database answers, with PostGIS where it
+# is Dawarich's, the image's last line opens it to its app and its folder
+# holds what is named and nothing else.
 whole() { # SERVICE NAME DATA HELD
-  local rc=0
-  ready "$1" "$2" && [[ "$(sql "$2" "select 1")" == 1 && "$(held "$3")" == "$4" ]] &&
+  local rc=0 ask="select 1"
+  [[ "$1" != dawarich-db ]] || ask="select count(*) from pg_extension where extname = 'postgis'"
+  ready "$1" "$2" && [[ "$(sql "$2" "${ask}")" == 1 && "$(held "$3")" == "$4" ]] &&
     grep -qx "host all all all scram-sha-256" "$3/${major}/docker/pg_hba.conf" || rc=1
   out="$(held "$3")"$'\n'"$(sql "$2" "select 1")"$'\n'"$(tail -n 12 "${work}/log/$2")"
   return "${rc}"
@@ -359,6 +366,7 @@ try begun killed dispatcharr-db begun 'docker*/PG_VERSION' "as initdb begins"
 try control killed ghostfolio-db control 'docker*/global/pg_control' "as it writes the control file"
 try ended killed nametag-db ended 'docker*/base/5' "as it ends"
 try made killed inbox-zero-db made 'docker*/base/16384' "as the temporary server makes the database"
+try template killed dawarich-db template 'docker*/base/16385' "as PostGIS's script makes its template"
 try renamed killed opennutrition-db renamed 'docker/PG_VERSION' "as the cluster takes its name"
 try left left
 try version partial ghostfolio-db version "no PG_VERSION"
@@ -366,15 +374,16 @@ try pg_control partial authentik-postgres pg_control "no global/pg_control"
 try empty empty
 try pi finished authentik-postgres pi unit start.sh 70 1777
 try image finished nametag-db image image "the image alone" 2000 0755
+try postgis finished dawarich-db postgis unit start.sh 2000 0755
 try named in_postgres
 try refused refusals
 
 section "1. a first start cut short, then the next"
-show begun control ended made renamed
+show begun control ended made template renamed
 section "2. what one left before start.sh kept a cluster aside until it was finished"
 show left version pg_control empty
 section "3. a finished cluster"
-show pi image named
+show pi image postgis named
 section "4. refused, and left as they are"
 show refused
 

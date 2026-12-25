@@ -42,6 +42,7 @@ re-adoption.
 | `EMAIL_ALIAS_DOMAIN`, `EMAIL_FORWARD_TO`, `EMAIL_CATCH_ALL` | the Pi | Optional. Choose a zone of the account that takes no mail elsewhere, the mailbox the aliases forward to and what becomes of an address with none. Empty, the aliases are off. |
 | `EMAIL_SEND_FROM`, `CF_EMAIL_SEND_TOKEN` | the Pi | Optional, with the aliases on. Choose an address at `EMAIL_ALIAS_DOMAIN` for Authentik's mail, and give recovery's token. Empty, password recovery is off. |
 | `CROWDSEC_ENROL_KEY` | the Pi | Give the CrowdSec console's account a second factor, then make the key there. Once the next `make reload` has sent the enrolment, accept the Pi on the console's Security Engines page, unless its Auto-enroll is on. |
+| `DAWARICH_ADMIN_EMAIL` | the personal VM | Optional. Agree between the two of you whether Dawarich has an administrator, who can open the other's key and so everywhere they have been. `make places ADMIN=<address>` writes it, after that partner's first sign-in (personal/docs/02-install.md, section 10). Empty, as it ships, nobody is one. |
 | `RENOVATE_TOKEN` | the Renovate VM | Make the token, as renovate/docs/02-install.md gives. Nothing runs without it. |
 
 ## On GitHub

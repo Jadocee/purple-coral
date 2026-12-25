@@ -51,8 +51,8 @@ mailed through Cloudflare Email Sending, and reset it with their second factor
 
 Every Authentik login presents a second factor. Authentik itself is declared
 rather than clicked together: its blueprints say which group reaches each route
-and declare the OpenID clients of Jellyfin, Homarr, qui, Actual, Ghostfolio,
-Wallos, linkding and Nametag. Sign-up is by single-use invitation alone.
+and declare an OpenID client for each app that signs people in through it.
+Sign-up is by single-use invitation alone.
 
 To install, start with [docs/01-install.md](docs/01-install.md). Before changing
 anything, read [AGENTS.md](AGENTS.md).
@@ -230,6 +230,8 @@ matches the resolved address.
    - `chain-personal`: `chain-household` with its applications bound to the
      group `personal` alone, the couple, which is given by hand and never by
      invitation.
+   - `chain-personal-map`: `chain-personal` with a policy that lets a page draw
+     its map from two sites and ask no other, for Dawarich.
    - `chain-identity`: Authentik's own routes.
    - `chain-identity-admin`: the same, for the admin interface's page, without
      Apple's script, which only the sign-in loads.
@@ -347,7 +349,7 @@ matches the resolved address.
 │   ├── recovery-mail.sh      password recovery's mail: the members' addresses for make email, the relay's login for make smoke, make test-mail
 │   ├── wg-easy-totp.sh       TOTP on for wg-easy's admin, from a QR code, with a new password shown once
 │   ├── age-key.sh            make age-key and setup's agekey step: BACKUP_AGE_RECIPIENT asked for, or its key pair made and the private half shown once
-│   ├── personal-profile.sh   Nametag or openNutrition on this side: its profile in PERSONAL_PROFILES, then a reload
+│   ├── personal-profile.sh   Nametag, openNutrition or Dawarich on this side: its profile in PERSONAL_PROFILES, then a reload
 │   ├── uptime-kuma.sh        Uptime Kuma compared with its declared monitors, and converged on them. --look: what it finds on the VMs now
 │   ├── lib.sh                shared .env parsing and rendering helpers
 │   ├── pg-lib.sh             Authentik's Postgres helpers, for restore.sh, pg-upgrade.sh and smoke.sh
@@ -416,7 +418,7 @@ here, each from a file of its own under `config/templates/traefik/dynamic/`:
 |---|---|---|---|
 | media, `${VM_MEDIA_HOST}` | [media/](../media): Jellyfin, Seerr, Homarr, the \*arr apps and their helpers | `media.yaml.tmpl` | `../media`, or `MEDIA_REPO` |
 | apps, `${VM_APPS_HOST}` | [apps/](../apps): the household's utilities SearXNG, BentoPDF, IT-Tools and CyberChef, with PrivateBin, ConvertX and changedetection.io optional, and the Omada controller | `apps.yaml.tmpl`, on `chain-household`, the controller on `chain-admin` | `../apps`, or `APPS_REPO` |
-| personal, `${VM_PERSONAL_HOST}` | [personal/](../personal): the couple's Actual Budget, Ghostfolio, Wallos, linkding and, optionally, openGym, Inbox Zero and Nametag | `personal.yaml.tmpl`, on `chain-personal`, for the group `personal` alone, and `personal-polled.yaml.tmpl`, the bills' calendar by its secret address on `chain-internal`, which wakes nothing | `../personal`, or `PERSONAL_REPO` |
+| personal, `${VM_PERSONAL_HOST}` | [personal/](../personal): the couple's Actual Budget, Ghostfolio, Wallos, linkding and, optionally, openGym, Inbox Zero, Nametag, openNutrition and Dawarich | `personal.yaml.tmpl`, on `chain-personal`, for the group `personal` alone, and `personal-polled.yaml.tmpl`, the bills' calendar by its secret address and what a phone sends Dawarich by its key, on `chain-internal`, which wake nothing | `../personal`, or `PERSONAL_REPO` |
 
 For each of the three, `make validate` compares:
 
@@ -428,8 +430,8 @@ For each of the three, `make validate` compares:
 - the VM's `COMPOSE_PROFILES` with its copy here, `MEDIA_PROFILES`,
   `APPS_PROFILES` or `PERSONAL_PROFILES`
 - Jellyfin's, Homarr's and qui's OpenID clients with what media/ configures
-- each OpenID client that returns to a personal VM route, Nametag's included,
-  with the ID, secret, issuer, return address and scopes its app there is given
+- each OpenID client that returns to a personal VM route with the ID, secret,
+  issuer, return address and scopes its app there is given
 
 A Dozzle agent a VM runs, as the media VM does under its `logs` profile, must be
 named in `DOZZLE_REMOTE_AGENTS` exactly while it runs. It must also have a port

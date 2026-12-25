@@ -43,10 +43,12 @@ written 3-2-1-1-0:
 | The standby ([standby/](../standby/)) | none: it holds nothing the Pi does not | none | none: it is not a VM |
 | Renovate's VM ([renovate/](../renovate/)) | none: it holds nothing to keep | none | left out |
 
-Times are `TZ`'s, before each timer's random delay. The push and its
-read-back are installed only once `BACKUP_OFFBOX_REMOTE` and
-`BACKUP_AGE_RECIPIENT` are both set. The dump is the Proxmox host's job
-(gateway/docs/08-proxmox.md §12), not a VM's.
+Times are `TZ`'s, before each timer's random delay. The push and its read-back
+are installed only once `BACKUP_OFFBOX_REMOTE` and `BACKUP_AGE_RECIPIENT` are
+both set. The dump is the Proxmox host's job (gateway/docs/08-proxmox.md §12),
+not a VM's. The personal VM also makes an archive before a service in place
+first runs on another image, one of its fourteen
+(personal/docs/05-operations.md, Updating).
 
 Counted against the rule, with the push set:
 

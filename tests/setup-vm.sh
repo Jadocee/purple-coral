@@ -11,7 +11,8 @@
 # run from the Pi leaves it to read. Then, on each: a stack step that gets all
 # up but one service, or cannot get an image, costs no later step, one that
 # puts nothing in place stops the run, and an app whose first account cannot
-# be made is alone left out. Then make reinstall's restore over a setup that
+# be made is alone left out. On the personal VM's, an image in place moves only
+# behind an archive. Then make reinstall's restore over a setup that
 # went on without a step, none over one that stopped, one whose own restore
 # stopped taken again, and its refusal of an archive that the backup at setup's
 # end would delete before it is restored. Last, the end of the gateway's and of
@@ -34,6 +35,7 @@ E=/opt/selfhost
 M="${E}/media"
 RAN=/tmp/ran
 FAILS=/tmp/fails
+MOVING=/tmp/moving
 shown() { tail -n 25 <<<"${out}"; }
 
 # The media VM's late steps, each with the script it runs, in the order they
@@ -47,8 +49,12 @@ cp -R /tree/tools "${E}/"
 cat >/usr/local/bin/stand-in <<'STANDIN'
 #!/usr/bin/env bash
 ran="$(basename "$0" .sh)${*:+ $*}"
-echo "${ran}${STACK_WITHOUT:+ without ${STACK_WITHOUT}}" >>/tmp/ran
-echo "${ran} says what it did."
+echo "${ran}${STACK_WITHOUT:+ without ${STACK_WITHOUT}}${STACK_KEEP:+ keeping ${STACK_KEEP}}" >>/tmp/ran
+# stack.sh moving says the containers alone, which setup.sh reads.
+case "${ran}" in
+  *" moving") cat /tmp/moving ;;
+  *) echo "${ran} says what it did." ;;
+esac
 fault="/tmp/fails/${ran//\//_}"
 [[ -e "${fault}" ]] || exit 0
 how="$(<"${fault}")"
@@ -86,11 +92,11 @@ chown -R op "${E}"
 # STATUS plants a fault, and mend takes every one out again.
 setup() {
   rm -f "${RAN}"
-  out="$(cd "${E}/${VM:-media}" && runuser -u op -- env HOME=/home/op FROM_PI="${PI:-}" ./scripts/setup.sh "$@" 2>&1)"
+  out="$(cd "${E}/${VM:-media}" && runuser -u op -- env HOME=/home/op FROM_PI="${PI:-}" NO_BACKUP="${NO_BACKUP:-}" ./scripts/setup.sh "$@" 2>&1)"
   rc=$?
 }
 fails() { printf '%s\n' "$2" >"${FAILS}/${1//\//_}"; }
-mend() { rm -rf "${FAILS:?}"; mkdir -p "${FAILS}"; }
+mend() { rm -rf "${FAILS:?}"; mkdir -p "${FAILS}"; : >"${MOVING}"; }
 # The scripts run once the stack is up, in the order they ran.
 order() { sed -n '/^jellyfin-setup$/,$p' "${RAN}" | paste -sd ' '; }
 last() { tail -n 1 <<<"${out}"; }
@@ -238,7 +244,7 @@ section "a stack step that does not get all up"
 declare -A after=(
   [media]="autobrr-account --key ${whole}"
   [apps]="convertx-account schedule backup --first"
-  [personal]="wallos wealth nutrition --seed schedule backup"
+  [personal]="wallos wealth nutrition --seed places --settle schedule backup"
 )
 for VM in media apps personal; do
   stack="stack ${E}/${VM}"
@@ -304,7 +310,39 @@ while IFS= read -r one; do
   grep -qrx "    container_name: ${one}" /tree/media/stacks || missing+=" ${one}"
 done < <(tr ' ' '\n' <<<"${before[*]}")
 expect "... each a container of the stacks'" test -z "${missing}"
+
+section "an image in place about to move"
+P="stack ${E}/personal"
+ahead() { sed '/^stack .* up/,$d' "${RAN}"; }
+behind() { sed '1,/^stack .* up/d' "${RAN}" | paste -sd ' '; }
+VM=personal setup --from validate
+expect "personal: none moves: no archive before the units" bash -c '[[ $1 == 0 && "$(grep -cx backup <<<"$2")" == 0 ]]' _ "${rc}" "$(ahead)"
+printf 'personal-dawarich\npersonal-ghostfolio\n' >"${MOVING}"
+VM=personal setup --from validate
+expect "two move: an archive last before the units, and the run exits 0" bash -c '[[ $1 == 0 && "$2" == backup ]]' _ "${rc}" "$(ahead | tail -n 1)"
+expect "... each named" has "${out}" "An archive first, as each of these moves to another image: personal-dawarich personal-ghostfolio."
+expect "... and up told to hold nothing back" grep -qxF "${P} up" "${RAN}"
+fails backup 1
+VM=personal setup --from validate
+expect "no archive made: the run exits 3" test "${rc}" = 3
+expect "... up told to keep both as they are" grep -qxF "${P} up keeping personal-dawarich personal-ghostfolio" "${RAN}"
+expect "... every script after the stack run" test "$(behind)" = "${after[personal]}"
+expect "... and stack named at the end with what tries it again" has "${out}" "  stack       ./scripts/setup.sh --only stack"
+NO_BACKUP=1 VM=personal setup --only stack
+expect "NO_BACKUP=1: none tried, and both move" bash -c '[[ $1 == 0 && "$2" != *backup* ]]' _ "${rc}" "$(cat "${RAN}")"
+expect "... said" has "${out}" "Moving with no archive first, as NO_BACKUP=1 asks: personal-dawarich personal-ghostfolio."
 mend
+fails backup INT
+printf 'personal-dawarich\n' >"${MOVING}"
+VM=personal setup --from validate
+expect "Ctrl-C in that archive stops the run" bash -c '[[ $1 == 130 && "$2" == *"stopped at stack"* ]]' _ "${rc}" "$(bar)"
+expect "... with no unit moved" test "$(tail -n 1 "${RAN}")" = backup
+mend
+fails "${P} moving" 1
+VM=personal setup --from validate
+expect "what moves cannot be told: the run stops there with 1" bash -c '[[ $1 == 1 && "$2" == "$3" ]]' _ "${rc}" "$(tail -n 1 "${RAN}")" "${P} moving"
+mend
+
 sed -i 's/^HOUSEHOLD_MIRROR=.*/HOUSEHOLD_MIRROR=true/' "${E}/personal/.env"
 fails "household check" 1
 VM=personal setup --from validate

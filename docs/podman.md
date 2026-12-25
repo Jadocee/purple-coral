@@ -73,9 +73,13 @@ Debian 13's Podman under systemd.
   what is missing before it changes a unit. A service in place whose new image
   cannot be pulled or built goes on as it was, a new one is left out, and both
   are named at the end. An app of the media VM's whose first account could not
-  be made is held the same way. A second `make up` waits until the first has
-  queued its starts ([decisions.md](decisions.md), One service that cannot
-  start costs itself alone).
+  be made is held the same way. So is a service of the personal VM's that would
+  move to another image, while no archive can be made before it does, since most
+  of them migrate their data as they start and none goes back
+  ([personal/docs/05-operations.md](../personal/docs/05-operations.md),
+  Updating). A second `make up` waits until the first has queued its starts
+  ([decisions.md](decisions.md), One service that cannot start costs itself
+  alone).
 - **`../tools/stack.sh . up <service>` takes that service alone**, with those it
   waits for. Any other's change waits for the next `make up`.
 - **A health check that hangs would be the last.** Podman 5.4.2 reads a

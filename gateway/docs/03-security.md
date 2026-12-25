@@ -26,28 +26,34 @@ stdout, in JSON on a shared volume, with header capture reduced to `User-Agent`:
 enough for the parsers, without cookies or authorisation headers. Query strings
 are kept, because CrowdSec's scenarios read them. What Traefik answers itself is
 logged too (`addInternals`): the 418s of `homarr-refused` and
-`recovery-refused`, the dashboard and the redirects to HTTPS.
+`recovery-refused`, and the dashboard.
 
-Some traffic writes no line at all, by `observability.accessLogs: false`. One is
-the `ping` entry point, which Traefik's own health check, Homepage's status and
-Uptime Kuma's monitor ask. The others are the routers `searxng`, `actual`,
-`ghostfolio`, `inbox-zero`, `nametag`, `opennutrition`, `bills`,
-`bills-refused`, `aurral-subsonic`, `audiobookshelf-token` and `ntfy-token`. A
-search is in its URL, each sign-in to Actual or Ghostfolio ends at a URL that
-carries a session, Inbox Zero's paths name the couple's correspondents,
-Nametag's searches the people they know and openNutrition's paths what they eat
-(docs/decisions.md, Actual's, Ghostfolio's and Inbox Zero's routers write no
-access log). The bills' calendar's path is its secret address, which its
-refusal's paths hold mistyped (personal/docs/decisions.md, The bills: Actual's
-own schedules, told once and served as a calendar by address). Every call to
-Aurral's Subsonic API carries its player's password or a hash of it
-(docs/decisions.md, Aurral is at `music.${DOMAIN}` on `chain-internal`, with its
-onboarding refused), and every request `audiobookshelf-token` takes carries a
-token that signs in as its account (docs/decisions.md, Audiobookshelf's tokens
-in a query write no access log), as `ntfy-token`'s do for the account that reads
-every alert. CrowdSec loses little by that: every caller those routes admit is
-inside `lan-only`, which CrowdSec's whitelist holds, and a DMZ host refused
-there is still logged on every other route it tries.
+Some traffic writes no line at all, by `observability.accessLogs: false`. Two
+are entry points. `ping` is what Traefik's own health check, Homepage's status
+and Uptime Kuma's monitor ask. `web`, on port 80, answers every address with a
+redirect to HTTPS, where the address is asked again and logged as its own router
+says, so its line would hold what a router below keeps out (docs/decisions.md,
+Traefik logs what it answers itself). The others are the routers `searxng`,
+`actual`, `ghostfolio`, `inbox-zero`, `nametag`, `opennutrition`, `dawarich`,
+`dawarich-key`, `dawarich-api`, `dawarich-refused`, `bills`, `bills-refused`,
+`aurral-subsonic`, `audiobookshelf-token` and `ntfy-token`. A search is in its
+URL, each sign-in to Actual or Ghostfolio ends at a URL that carries a session,
+Inbox Zero's paths name the couple's correspondents, Nametag's searches the
+people they know, openNutrition's paths what they eat and Dawarich's where they
+were (docs/decisions.md, Actual's, Ghostfolio's and Inbox Zero's routers write
+no access log). A phone may send Dawarich its key in the address
+(docs/04-services.md, The one API that passes the sign-in). The bills'
+calendar's path is its secret address, which its refusal's paths hold mistyped
+(personal/docs/decisions.md, The bills: Actual's own schedules, told once and
+served as a calendar by address). Every call to Aurral's Subsonic API carries
+its player's password or a hash of it (docs/decisions.md, Aurral is at
+`music.${DOMAIN}` on `chain-internal`, with its onboarding refused), and every
+request `audiobookshelf-token` takes carries a token that signs in as its
+account (docs/decisions.md, Audiobookshelf's tokens in a query write no access
+log), as `ntfy-token`'s do for the account that reads every alert. CrowdSec
+loses little by that: every caller those routes admit is inside `lan-only`,
+which CrowdSec's whitelist holds, and a DMZ host refused there is still logged
+on every other route it tries.
 
 The bouncer is `github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin`,
 built into `gw-traefik`'s image, loaded via `experimental.localPlugins` and
@@ -68,7 +74,7 @@ protects no backend here: it yields alerts and decisions.
 ```mermaid
 flowchart TB
   REQ(["an HTTP request reaches Traefik"]) --> CH{"what chain does this router carry?"}
-  CH -->|"chain-internal,<br/>chain-internal-sameorigin,<br/>chain-recovery, chain-admin,<br/>chain-admin-sameorigin,<br/>chain-status, chain-household,<br/>chain-household-sameorigin,<br/>chain-personal,<br/>chain-proxmox-host or<br/>chain-personal-vm:<br/>no crowdsec middleware at all"| ALLOW(["lan-only, home-only or<br/>admin-only decides, then<br/>authentik on each of them<br/>but chain-internal, its<br/>variant and chain-recovery"])
+  CH -->|"chain-internal,<br/>chain-internal-sameorigin,<br/>chain-recovery, chain-admin,<br/>chain-admin-sameorigin,<br/>chain-status, chain-household,<br/>chain-household-sameorigin,<br/>chain-personal,<br/>chain-personal-map,<br/>chain-proxmox-host or<br/>chain-personal-vm:<br/>no crowdsec middleware at all"| ALLOW(["lan-only, home-only or<br/>admin-only decides, then<br/>authentik on each of them<br/>but chain-internal, its<br/>variant and chain-recovery"])
   CH -->|"chain-authenticated,<br/>chain-identity or<br/>chain-identity-admin"| TRUST
 
   TRUST{"is the source in clientTrustedIPs?<br/>${LAN_SUBNET}, ${WG_SUBNET}"}
@@ -601,10 +607,13 @@ its login completes. Every login after presents one. Recovery codes count as a
 device, and are added from each user's own settings.
 
 It reaches everything that signs in through Authentik. That is forward auth on
-`chain-admin`, `chain-authenticated`, `chain-household` and `chain-personal`,
-then the OpenID clients (Jellyfin's SSO plugin, Homarr, qui, Aurral,
-Audiobookshelf and the personal VM's apps). It also reaches the invitation flow,
-which runs the same stage before a new account's first session begins.
+`chain-admin`, `chain-authenticated`, `chain-household` and `chain-personal` and
+their variants, then the OpenID clients (Jellyfin's SSO plugin, Homarr, qui,
+Aurral, Audiobookshelf and the personal VM's apps but openNutrition). It also
+reaches the invitation flow, which runs the same stage before a new account's
+first session begins. It does not reach a phone that sends Dawarich where it is,
+whose key was shown to someone who had signed in (docs/04-services.md, The one
+API that passes the sign-in).
 
 The stage only asks where it runs, so the check reads that too: the brand
 answering for `auth.${DOMAIN}` must sign people in through
@@ -1104,15 +1113,16 @@ personal VM's OpenID clients admit `personal` alone as well, so either gate
 holds should the other be loosened.
 
 `make validate` fails a `chain-admin` router whose application admits anyone
-else, a `chain-personal` router whose application admits anything but
-`personal`, a router on another chain but `chain-admin` that forwards to
-`${VM_PERSONAL_HOST}`, a router with forward auth and no provider (which answers
-404 rather than opening, observed) and a provider with no router. It also fails
-a route on a looser chain that shares a host with a `chain-admin` route, since
-both share that host's provider and bindings. The one route exempt is
-`authentik-outpost`, which answers `/outpost.goauthentik.io/` on every host on
-`chain-identity`, so to the whole LAN. It carries no forward auth and needs no
-binding. There a forward-auth provider answers its sign-in, callback and
+else, a `chain-personal` or `chain-personal-map` router whose application admits
+anything but `personal`, a router on another chain but `chain-admin` that
+forwards to `${VM_PERSONAL_HOST}`, but the three it holds to what they are for
+(AGENTS.md invariant 14), a router with forward auth and no provider (which
+answers 404 rather than opening, observed) and a provider with no router. It
+also fails a route on a looser chain that shares a host with a `chain-admin`
+route, since both share that host's provider and bindings. The one route exempt
+is `authentik-outpost`, which answers `/outpost.goauthentik.io/` on every host
+on `chain-identity`, so to the whole LAN. It carries no forward auth and needs
+no binding. There a forward-auth provider answers its sign-in, callback and
 sign-out endpoints, leaving the forward-auth ones to the host's own router. It
 answers 404 for anything else and passes nothing on to the application
 (`src/outpost/proxy/application/mod.rs` at the pinned release). A session it
@@ -1441,18 +1451,21 @@ workable answers, in order of preference:
   which is why nothing here is published at all. The tunnel is the way in to
   the routes, and nothing more. It does not replace the login.
 - **Split the router by path**: API and streaming prefixes on one chain, the
-  web UI on another. Available, but rejected in this build: every exempted
-  prefix is a prefix trusted to the application, and the list drifts as the
-  application is updated.
+  web UI on another. Rejected in this build: every exempted prefix is a prefix
+  trusted to the application, and the list drifts as the application is updated.
+  Dawarich's phones are the one exception, by a list of exact paths and never a
+  prefix, since a tracker that cannot reach its server records nothing
+  (docs/04-services.md, The one API that passes the sign-in).
 
-The personal VM's Actual, Ghostfolio, Wallos, linkding, Nametag and openGym take
-the first answer and keep forward auth too, as Homarr does: each signs its
-partner in through an OpenID client of its own, and forward auth, bound to
-`personal` like the client, keeps what each leaves open to a first visitor out
-of the household's reach. The cost is the one above, accepted rather than carved
-out. Every one of those apps' APIs gets a sign-in page from anything but a
-browser, as do linkding's browser extension and phone apps (docs/decisions.md,
-No route is carved out of forward auth for a client that is not a browser).
+The personal VM's Actual, Ghostfolio, Wallos, linkding, Nametag, openGym, Inbox
+Zero and Dawarich take the first answer and keep forward auth too, as Homarr
+does: each signs its partner in through an OpenID client of its own, and forward
+auth, bound to `personal` like the client, keeps what each leaves open to a
+first visitor out of the household's reach. The cost is the one above, accepted
+rather than carved out but for Dawarich. Every other one of those apps' APIs
+gets a sign-in page from anything but a browser, as do linkding's browser
+extension and phone apps (docs/decisions.md, One route alone is carved out of
+forward auth for a client that is not a browser).
 openNutrition has no OpenID sign-in, so behind forward auth each partner keeps
 an account of its own there. Its pairing redeem and summary are served to
 openGym's web app on `chain-internal`, each answering openNutrition's own code

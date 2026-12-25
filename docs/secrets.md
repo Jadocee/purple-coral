@@ -80,11 +80,12 @@ only root (or the stack's account on a rootless VM) can inspect the containers.
 
 | Kind | Examples | Rotating it |
 |---|---|---|
-| A database password | `JELLYSTAT_DB_PASSWORD`, `DISPATCHARR_DB_PASSWORD`, `GHOSTFOLIO_DB_PASSWORD`, `INBOX_ZERO_DB_PASSWORD`, `NAMETAG_DB_PASSWORD`, `OPENNUTRITION_DB_PASSWORD` | [Procedure B](#b-a-database-password), then the VM's `make reload` |
+| A database password | `JELLYSTAT_DB_PASSWORD`, `DISPATCHARR_DB_PASSWORD`, `GHOSTFOLIO_DB_PASSWORD`, `INBOX_ZERO_DB_PASSWORD`, `NAMETAG_DB_PASSWORD`, `OPENNUTRITION_DB_PASSWORD`, `DAWARICH_DB_PASSWORD` | [Procedure B](#b-a-database-password), then the VM's `make reload` |
 | A signing key or salt | `JELLYSTAT_JWT_SECRET`, `CONVERTX_JWT_SECRET`, `SEARXNG_SECRET`, `GHOSTFOLIO_JWT_SECRET`, `INBOX_ZERO_AUTH_SECRET`, `NAMETAG_AUTH_SECRET` | `.env`, `make reload`: sessions signed with the old one end |
-| A secret two containers share | `INBOX_ZERO_INTERNAL_API_KEY`, `INBOX_ZERO_CRON_SECRET`, `INBOX_ZERO_PUBSUB_TOKEN`, `INBOX_ZERO_KV_TOKEN`, `INBOX_ZERO_CACHE_PASSWORD`, `DISPATCHARR_REDIS_PASSWORD` | Empty it in `.env` and `make reload`, which generates another and restarts each container that holds it |
+| A secret two containers share | `INBOX_ZERO_INTERNAL_API_KEY`, `INBOX_ZERO_CRON_SECRET`, `INBOX_ZERO_PUBSUB_TOKEN`, `INBOX_ZERO_KV_TOKEN`, `INBOX_ZERO_CACHE_PASSWORD`, `DISPATCHARR_REDIS_PASSWORD`, `DAWARICH_CACHE_PASSWORD` | Empty it in `.env` and `make reload`, which generates another and restarts each container that holds it |
 | A secret one container presents to itself | `NAMETAG_CRON_SECRET`, which the VM's timer sends to Nametag from inside its container | Empty it in `.env` and `make reload`, which generates another and restarts Nametag |
-| A key that encrypts stored data | `HOMARR_SECRET_ENCRYPTION_KEY`, `INBOX_ZERO_EMAIL_ENCRYPT_SECRET` and `_SALT` | Not rotated in place: what it encrypted (Homarr's integration secrets and each mailbox's Google tokens) is unreadable under a new one. Export, rotate and re-enter, or for Inbox Zero, link each mailbox again |
+| A key that encrypts stored data | `HOMARR_SECRET_ENCRYPTION_KEY`, `INBOX_ZERO_EMAIL_ENCRYPT_SECRET` and `_SALT`, `DAWARICH_SECRET_KEY_BASE` | Not rotated in place: what it encrypted (Homarr's integration secrets, each mailbox's Google tokens and the keys Dawarich holds for other services) is unreadable under a new one. Export, rotate and re-enter, or for Inbox Zero, link each mailbox again. Dawarich's signs its sessions too |
+| A phone's key to Dawarich, which is in its database and not in `.env` | the one under **Account, API access**, 64 hexadecimal characters | **Generate new API key** on the same page, then scan the code again with each phone ([personal/docs/02-install.md](../personal/docs/02-install.md), section 10) |
 | A salt users' tokens are checked against | `GHOSTFOLIO_ACCESS_TOKEN_SALT` | Every security token issued under it stops working: sign-in through Authentik is unaffected |
 | A password a script signs in with | `AUDIOBOOKSHELF_ADMIN_PASSWORD`, which `make audiobooks` presents at every run | Change it in Audiobookshelf's own settings first, then the same value in `.env`, or `make audiobooks` is refused |
 | An application's API key | `SONARR_API_KEY`, `RADARR_API_KEY`, `JELLYFIN_API_KEY`, `SEERR_API_KEY` | Regenerate it in the application's own settings, then the same value in `.env`, and `make reload` for the clients that read it |
@@ -144,8 +145,9 @@ sudo ./scripts/secret-files.sh
 ```
 
 On a VM, use the stack's own role, container and clients: Jellystat's,
-Dispatcharr's, Ghostfolio's, Inbox Zero's, Nametag's or openNutrition's
-Postgres. Then run `make reload`. Ghostfolio's, Nametag's and openNutrition's
-passwords travel in a URL unescaped, so `make validate` takes only 32 or more
-lowercase hex characters for them, as `openssl rand -hex 16` makes. When
-typing the SQL by hand, double any single quote in the password.
+Dispatcharr's, Ghostfolio's, Inbox Zero's, Nametag's, openNutrition's or
+Dawarich's Postgres. Then run `make reload`. Ghostfolio's, Nametag's and
+openNutrition's passwords travel in a URL unescaped, so `make validate` takes
+only 32 or more lowercase hex characters for them and for Dawarich's, as
+`openssl rand -hex 16` makes. When typing the SQL by hand, double any single
+quote in the password.

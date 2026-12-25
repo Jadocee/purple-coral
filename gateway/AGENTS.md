@@ -32,7 +32,7 @@ change that widens exposure *silently* is not.
 - Authentik declared, not clicked: every route's provider, the administrators'
   group, the couple's group, the OpenID clients of Jellyfin, Homarr, qui,
   Aurral, Audiobookshelf and the personal VM's apps but openNutrition, which has
-  none (Nametag's while its secret is set) and invitation-only sign-up.
+  none, and invitation-only sign-up.
 - Nothing public but WireGuard: every router refuses the internet by itself, and
   the private zone publishes no records.
 - CrowdSec IPS + AppSec, the hub's virtual patches with no CRS, as a ban source
@@ -160,18 +160,19 @@ judging. Each is installed by a script in `scripts/`, never by hand.
 fronts. The media VM, `${VM_MEDIA_HOST}`, runs media/. The apps VM,
 `${VM_APPS_HOST}`, runs apps/, the household's browser utilities. The personal
 VM, `${VM_PERSONAL_HOST}`, runs personal/, the couple's budget, investments,
-subscriptions, bookmarks and contacts. Each has an install order, a validator,
-backups and pins of its own, so this tree holds only what the Pi does for it:
-its routes under `config/templates/traefik/dynamic/` (`media.yaml.tmpl`,
-`apps.yaml.tmpl`, `personal.yaml.tmpl` and the personal VM's routes that wake
-nothing, `personal-polled.yaml.tmpl`), its forward-auth providers and any
-OpenID clients in `access.yaml`, its monitors, a dashboard tile under Servers
-and another under Updates, and the firewall rules and refusals that name its
-address. The two halves meet in names: the router, the monitor and the sibling's
-service share one, the VM's address and `PI_LAN_IP`, `ADMIN_SUBNET` and
-`DOMAIN` are spelled alike in both `.env` files, and its `COMPOSE_PROFILES`
-comes back here as `MEDIA_PROFILES`, `APPS_PROFILES` or `PERSONAL_PROFILES`.
-`make validate` compares each with its directory beside this one (invariant 16).
+subscriptions, bookmarks, contacts and where they have been. Each has an install
+order, a validator, backups and pins of its own, so this tree holds only what
+the Pi does for it: its routes under `config/templates/traefik/dynamic/`
+(`media.yaml.tmpl`, `apps.yaml.tmpl`, `personal.yaml.tmpl` and the personal VM's
+routes that wake nothing, `personal-polled.yaml.tmpl`), its forward-auth
+providers and any OpenID clients in `access.yaml`, its monitors, a dashboard
+tile under Servers and another under Updates, and the firewall rules and
+refusals that name its address. The two halves meet in names: the router, the
+monitor and the sibling's service share one, the VM's address and `PI_LAN_IP`,
+`ADMIN_SUBNET` and `DOMAIN` are spelled alike in both `.env` files, and its
+`COMPOSE_PROFILES` comes back here as `MEDIA_PROFILES`, `APPS_PROFILES` or
+`PERSONAL_PROFILES`. `make validate` compares each with its directory beside
+this one (invariant 16).
 **The Proxmox host and each of its guests are optional**, the DMZ's two hosts
 included: while an address is empty in `.env`, as `.env.example` ships it, this
 tree leaves out every route, monitor, tile and firewall entry that names it, and
@@ -327,27 +328,30 @@ directories.
 14. **Every `chain-personal` application admits `personal` alone, and nothing
     else reaches the personal VM.** `chain-personal` is `chain-household`'s
     composition, middleware for middleware, so the bindings are all that keep
-    the household out of the couple's finances (§4). `validate.sh` fails
-    `chain-personal` composed otherwise or missing, and a `chain-personal` route
-    whose application admits anything but the group `personal` alone, an unbound
-    one included. It fails any router that forwards to `${VM_PERSONAL_HOST}` on
-    a chain other than `chain-personal` or `chain-admin`, which invariant 12
-    already holds to `gateway-admins`, but two on `chain-internal`, each held to
-    what it is for. `opennutrition-integration` takes openNutrition's pairing
-    redeem and summary, the two calls openGym's web app makes across origins
-    with no cookie, each with openNutrition's own credential. `bills` takes the
-    calendar's one secret address. For every OpenID client that returns to a
-    `chain-personal` route or to the personal VM, or admits `personal` at all,
-    it also fails an application bound to anything but `personal` alone, a grant
-    other than `authorization_code`, a redirect URI matched by anything but
-    `strict`, or one that no `chain-personal` router takes. `personal` itself is
-    declared in `access.yaml`, is never the invitation's group and sits under no
-    group. No group sits under it either: a binding admits the members of the
-    bound group's descendants too, so either way round some group would pass the
-    other's bindings. A parent can be set in the UI, so `make smoke` names a
-    parent `personal` has there and `personal` among the ancestors of
-    `gateway-admins` or of any group a household binding or the invitation
-    names.
+    the household out of the couple's finances (§4), and `chain-personal-map` is
+    `chain-personal`'s with Dawarich's policy behind it. `validate.sh` fails
+    either composed otherwise or missing, and a route on either whose
+    application admits anything but the group `personal` alone, an unbound one
+    included. It fails any router that forwards to `${VM_PERSONAL_HOST}` on a
+    chain other than those two or `chain-admin`, which invariant 12 already
+    holds to `gateway-admins`, but three on `chain-internal`, each held to what
+    it is for. `opennutrition-integration` takes openNutrition's pairing redeem
+    and summary, the two calls openGym's web app makes across origins with no
+    cookie, each with openNutrition's own credential. `bills` takes the
+    calendar's one secret address. `dawarich-api` takes what a phone sends
+    Dawarich and reads back, by path and method, each request with that
+    account's key (docs/04-services.md, The one API that passes the sign-in).
+    For every OpenID client that returns to a route on either chain or to the
+    personal VM, or admits `personal` at all, it also fails an application bound
+    to anything but `personal` alone, a grant other than `authorization_code`, a
+    redirect URI matched by anything but `strict`, or one that no router on
+    either chain takes. `personal` itself is declared in `access.yaml`, is never
+    the invitation's group and sits under no group. No group sits under it
+    either: a binding admits the members of the bound group's descendants too,
+    so either way round some group would pass the other's bindings. A parent can
+    be set in the UI, so `make smoke` names a parent `personal` has there and
+    `personal` among the ancestors of `gateway-admins` or of any group a
+    household binding or the invitation names.
 15. **Every VM is in every list of VMs.** `validate.sh`'s `vms` array feeds
     every check that judges a VM (the address checks, the firewall walks, the
     recovery refusal, the CGNAT and `admin-only` checks), so a VM missing from
@@ -409,6 +413,7 @@ directories.
 | `chain-household` | headers, `lan-only`, compress, Authentik forward auth | the LAN and VPN, **and** a session, for the household's browser apps, each application unbound: Homarr, and the apps VM's utilities |
 | `chain-household-sameorigin` | `chain-household`'s, with `security-headers-sameorigin` for the headers | **IT-Tools only**: `chain-household`'s callers, with a page of its own allowed to frame it (see below) |
 | `chain-personal` | headers, `lan-only`, compress, Authentik forward auth | the LAN and VPN, **and** a session **in the group `personal`**: the personal VM's apps, the couple's alone (see below) |
+| `chain-personal-map` | `chain-personal`'s, and `dawarich-csp` | **Dawarich's pages only**: `chain-personal`'s callers, with a policy that lets a page ask the map's two servers and no other site (see below) |
 | `chain-proxmox-host` | headers, `lan-only`, `proxmox-only` | **one machine**, the Proxmox host's `PROXMOX_HOST`: its question before it sleeps (see below) |
 | `chain-personal-vm` | headers, `lan-only`, `personal-vm-only` | **one machine**, the personal VM's `VM_PERSONAL_HOST`: Ollama on the media VM, the model its Inbox Zero reads mail with (see below) |
 
@@ -423,14 +428,15 @@ flowchart LR
   R -->|"authentik,<br/>authentik-outpost"| CIDT
   R -->|"authentik-admin"| CIDA
   R -->|"jellyfin"| CINS
-  R -->|"dmz-web, seerr, ntfy, ntfy-token,<br/>security-txt, bills, aurral, aurral-subsonic,<br/>audiobookshelf, audiobookshelf-token,<br/>authentik-files, opennutrition-integration,<br/>every other -refused router"| CINT
+  R -->|"dmz-web, seerr, ntfy, ntfy-token,<br/>security-txt, bills, aurral, aurral-subsonic,<br/>audiobookshelf, audiobookshelf-token,<br/>authentik-files, opennutrition-integration,<br/>dawarich-api, every other -refused router"| CINT
   R -->|"dashboard, adguard, adguard-theme,<br/>adguard-install-refused, wireguard,<br/>recovery-refused"| CREC
   R -->|"pve, dozzle, homepage,<br/>qbittorrent-refused, dispatcharr-refused,<br/>every other media route"| CADM
   R -->|"omada"| CADS
   R -->|"status"| CSTAT
   R -->|"homarr, searxng, bentopdf,<br/>cyberchef, privatebin,<br/>convertx, changedetection"| CHH
   R -->|"it-tools"| CHHS
-  R -->|"actual, ghostfolio, wallos, linkding,<br/>nametag, opengym, inbox-zero,<br/>opennutrition"| CPER
+  R -->|"actual, ghostfolio, wallos, linkding,<br/>nametag, opengym, inbox-zero,<br/>opennutrition, dawarich-key"| CPER
+  R -->|"dawarich"| CPERM
   R -->|"proxmox-quiet"| CPH
   R -->|"ollama"| CPVM
 
@@ -452,6 +458,7 @@ flowchart LR
     CHH["chain-household<br/>security-headers, lan-only, compress, authentik"]
     CHHS["chain-household-sameorigin<br/>the same, its frames SAMEORIGIN"]
     CPER["chain-personal<br/>security-headers, lan-only, compress, authentik.<br/>Each application admits personal alone"]
+    CPERM["chain-personal-map<br/>chain-personal's, and dawarich-csp"]
     CPH["chain-proxmox-host<br/>security-headers, lan-only, proxmox-only"]
     CPVM["chain-personal-vm<br/>security-headers, lan-only, personal-vm-only"]
   end
@@ -464,6 +471,7 @@ flowchart LR
   CHH --> LAN
   CHHS --> LAN
   CPER --> LAN
+  CPERM --> LAN
   CPH --> LAN
   CPVM --> LAN
   CREC --> HOME(["home-only = ${LAN_SUBNET}"])
@@ -543,6 +551,13 @@ judge.
   binding would look like Homarr's, unbound by design. `personal` is given by
   hand, never by invitation (docs/decisions.md, The couple's apps are on
   `chain-personal`).
+- **`chain-personal-map`** is Dawarich's pages' alone: `chain-personal`'s
+  middlewares and `dawarich-csp`, a `Content-Security-Policy` that names the
+  two sites the browser draws the map from and no other. `validate.sh` fails any
+  other difference, any other text in the policy, any router on it but
+  `dawarich` and Dawarich's pages on any other chain, but the one that shows a
+  key, `dawarich-key` on `chain-personal` (docs/decisions.md, Dawarich, and what
+  its pages may ask of others).
 - **`chain-proxmox-host`** and **`chain-personal-vm`** each admit one machine,
   not a person: `lan-only`'s range, then an `ipAllowList` of that machine's
   address alone, `PROXMOX_HOST` or `VM_PERSONAL_HOST`. A server asking cannot
@@ -685,7 +700,8 @@ application and binding in `config/static/authentik/blueprints/access.yaml`,
 with the provider in the outpost's list there. `make validate` fails until
 both exist, and `make reload` puts the second into Authentik. The binding
 follows the chain: `gateway-admins` alone on `chain-admin`, `personal` alone
-on `chain-personal`, none on `chain-authenticated` and `chain-household`.
+on `chain-personal` and `chain-personal-map`, none on `chain-authenticated` and
+`chain-household`.
 Authentik's configuration is changed in those files, never in its UI, where
 the next reload or smoke run reports it as drift.
 

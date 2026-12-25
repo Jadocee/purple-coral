@@ -21,8 +21,8 @@ A route to a VM that exists is four edits:
 2. Its provider, application and binding in
    `config/static/authentik/blueprints/access.yaml`, with the provider added to
    the outpost's list there. Bind it as its chain requires: `gateway-admins`
-   alone on `chain-admin`, `personal` alone on `chain-personal` and none on
-   `chain-household`.
+   alone on `chain-admin`, `personal` alone on `chain-personal` and
+   `chain-personal-map` and none on `chain-household`.
 3. A monitor in `config/templates/uptime-kuma/monitors.yaml.tmpl`, keyed by the
    same name, asking the path the service's healthcheck asks, at the port the VM
    publishes.
@@ -290,22 +290,26 @@ Jellyfin's does, where every other route sends `DENY`.
 ## The personal VM
 
 The personal VM runs [personal/](../../personal): the couple's budget,
-investments, subscriptions, bookmarks, contacts, workouts and food diary. Its
-README and docs are the reference for what runs there and why. This is the
-gateway's half of the contract.
+investments, subscriptions, bookmarks, contacts, workouts, food diary and where
+they have been. Its README and docs are the reference for what runs there and
+why. This is the gateway's half of the contract.
 
-Every route but `opennutrition-integration` and `bills` is on `chain-personal`,
-which admits the same range as `chain-household` in the same way, and every
-application on it is bound to the group `personal` alone (AGENTS.md §4 and
-invariant 14). Being in the household does not open the couple's finances. An
-invitation puts an account in `jellyfin-users`, or in other groups marked for
-invitations, and never in `personal`. That group is given by hand, and holds no
-administrator unless one is added by hand like the other partner.
+Every route but `opennutrition-integration`, `bills` and `dawarich-api` is on
+`chain-personal`, which admits the same range as `chain-household` in the same
+way. Dawarich's pages are on `chain-personal-map`, the same chain with a policy
+of what the pages may load behind it (docs/decisions.md, Dawarich, and what its
+pages may ask of others). Every application on either is bound to the group
+`personal` alone (AGENTS.md §4 and invariant 14). Being in the household does
+not open the couple's finances. An invitation puts an account in
+`jellyfin-users`, or in other groups marked for invitations, and never in
+`personal`. That group is given by hand, and holds no administrator unless one
+is added by hand like the other partner.
 
-Six of the apps also sign each partner in through Authentik themselves, by an
-OpenID client of their own bound the same way, so each has an identity of their
-own inside the app. Forward auth stays in front all the same, because what each
-app leaves open to a first visitor is reached only through it:
+Each of the apps but openNutrition also signs each partner in through Authentik
+itself, by an OpenID client of its own bound the same way, so each partner has
+an identity of their own inside the app. Forward auth stays in front all the
+same, because what each app leaves open to a first visitor is reached only
+through it:
 
 - Actual's password bootstrap, when its first start could not reach Authentik
 - Wallos's registration, open until it holds an account, which the VM's setup
@@ -315,6 +319,8 @@ app leaves open to a first visitor is reached only through it:
 - Inbox Zero's sign-up through Google's own sign-in, kept for a sign-in
   through Authentik that fails, which its list of the couple's addresses alone
   holds
+- what Dawarich shares by a link, a month or a trip, which asks whoever opens
+  it for no account
 
 openNutrition has no OpenID sign-in at all. Behind forward auth each partner
 signs in to an account of their own there, the first made its admin and the
@@ -340,8 +346,12 @@ route:
   `AI_PROVIDER=none` once saved, and its sign-in by one-time code for another
   device, which serves its phone apps alone (docs/decisions.md, openNutrition's
   AI settings and device sign-in are refused).
+- `dawarich-refused`: Dawarich's first-run page, `/setup`, in every form, which
+  makes whoever opens it first the administrator, each change at the account's
+  own address in the API, where a key alone deletes the account, and every other
+  request with a key that the next section does not list.
 
-Two routes skip forward auth on purpose. `opennutrition-integration` serves
+Three routes skip forward auth on purpose. `opennutrition-integration` serves
 openNutrition's pairing redeem and summary, by their exact paths and methods,
 on `chain-internal`, so the LAN and the tunnel alone. openGym's web app calls
 both from the partner's browser, across origins and with no cookie, so forward
@@ -363,6 +373,10 @@ waker counts none of its requests: a phone's refresh overnight neither keeps
 the Proxmox host up nor wakes it (docs/decisions.md, A route devices poll
 wakes nothing).
 
+The third is `dawarich-api`, beside `bills` in the same file, where the couple's
+phones send Dawarich where they have been (below, The one API that passes the
+sign-in).
+
 | Router, monitor and service | Host | Published (host:container) | Health path | Profile | Sign-in through Authentik |
 |---|---|---|---|---|---|
 | `actual` | `budget.${DOMAIN}` | `5006:5006` | `/health` | none | client `actual`, returning to `/openid/callback` |
@@ -373,36 +387,50 @@ wakes nothing).
 | `inbox-zero` | `inbox.${DOMAIN}` | `8484:3000` | `/api/health` | `inbox` | client `inbox_zero`, application `inbox-zero`, returning to `/api/auth/sso/callback/authentik` |
 | `nametag` | `circle.${DOMAIN}` | `8585:3000` | `/api/health` | `circle` | client `nametag`, returning to `/api/auth/callback/oidc` |
 | `opennutrition` | `nutrition.${DOMAIN}` | `8686:3000` | `/api/v1/health` | `nutrition` | none: openNutrition's own accounts, behind forward auth |
+| `dawarich` | `places.${DOMAIN}` | `8888:3000` | `/api/v1/ready` | `places` | client `dawarich`, returning to `/users/auth/openid_connect/callback` |
 | `bills` | `bills.${DOMAIN}` | `8787:8080` | `/health` | `bills` | none: its secret address, on `chain-internal` |
+
+Two routers beside `dawarich` answer on its host, with its monitor. The page
+that shows a partner their phone's key is `dawarich-key`'s, on plain
+`chain-personal`, since Dawarich answers it with a policy of its own that runs
+no script, and Traefik would set the pages' over it. `dawarich-api` is the
+phones', and has a service of its own in its file, as the waker counts by
+service.
 
 Wallos's `/health.php` is the image's own healthcheck. openGym's `/api/health`
 passes through its nginx to its server, which answers 503 while it cannot write
 its data. Inbox Zero's `/api/health` answers 200 while its server
 runs, and asks its database only for a header the VM's own check sends.
-Nametag's and openNutrition's answer 200 only while their databases do. None of
-Inbox Zero's, Nametag's and openNutrition's routes writes an access log. Inbox
-Zero's paths name the couple's correspondents, and Google's sign-in returns a
-code through them. Nametag's name the people the couple knows, and
-openNutrition's carry the days of the diary and what the couple eats.
+Nametag's and openNutrition's answer 200 only while their databases do, and
+Dawarich's only while its database and its cache do. Dawarich answers by its own
+name alone and only as if by HTTPS: asked by another name it says 403, and
+without `X-Forwarded-Proto: https` it redirects, which Traefik would take for
+well. So Traefik's checks and the monitor send both, and only 200 passes.
+
+None of Inbox Zero's, Nametag's, openNutrition's and Dawarich's routes writes an
+access log. Inbox Zero's paths name the couple's correspondents, and Google's
+sign-in returns a code through them. Nametag's name the people the couple knows,
+and openNutrition's carry the days of the diary and what the couple eats.
+Dawarich's carry the days and places looked at, and a phone's may carry its key.
 
 | Concern | The gateway | personal/ |
 |---|---|---|
-| Routes | `config/templates/traefik/dynamic/personal.yaml.tmpl`: the eight above on `chain-personal`, and `opennutrition-integration` on `chain-internal`. `personal-polled.yaml.tmpl`: `bills`, the bills' calendar, on `chain-internal` for its one secret path, with no `wake`, so a phone's refresh never wakes the host. `ghostfolio-refused`, `inbox-zero-refused`, `nametag-refused` and `opennutrition-refused` are on `chain-internal`, Traefik's own 418 for the routes refused above. Each forward-auth application, named `<App> forward auth` and hidden from Authentik's library where a client stands for it, admits `personal` alone | publishes each on `${VM_PERSONAL_HOST}` and nowhere else, in short syntax |
+| Routes | `config/templates/traefik/dynamic/personal.yaml.tmpl`: each above but `bills` on `chain-personal`, `dawarich` on `chain-personal-map`, `dawarich-key` on `chain-personal`, and `opennutrition-integration` on `chain-internal`. `personal-polled.yaml.tmpl`: `bills`, the bills' calendar, for its one secret path, and `dawarich-api`, for what the phones ask with a key, both on `chain-internal` with no `wake`, so neither a refresh nor an upload wakes the host. `ghostfolio-refused`, `inbox-zero-refused`, `nametag-refused`, `opennutrition-refused` and `dawarich-refused` are on `chain-internal`, Traefik's own 418 for the routes refused above. Each forward-auth application, named `<App> forward auth` and hidden from Authentik's library where a client stands for it, admits `personal` alone | publishes each on `${VM_PERSONAL_HOST}` and nowhere else, in short syntax |
 | Who reaches a published port | Traefik, as `${PI_LAN_IP}` | its firewall admits `${PI_LAN_IP}` alone, SSH from `${ADMIN_SUBNET}` too |
 | WireGuard peers | `forward` drops `wg0` to every private address, `${VM_PERSONAL_HOST}` included | cannot tell a peer from Traefik |
 | The couple | the group `personal` in `access.yaml`, with no users, no parent and no child: membership is given by hand under Directory, Groups | nothing |
-| OpenID clients | `access.yaml` declares seven, `actual`, `ghostfolio`, `wallos`, `linkding`, `nametag`, `opengym` and `inbox_zero`: confidential, each ID its application's slug, `inbox-zero` for `inbox_zero`, `authorization_code` alone, one strict redirect URI on its route, the self-signed signing key, bound to `personal` alone, each secret `<APP>_OIDC_CLIENT_SECRET`, which the `sso` step derives from `PERSONAL_SSO_SEED` where this `.env` holds none. Each secret is required | each app's `<APP>_SSO_CLIENT_ID` is fixed to its client's ID, and `<APP>_SSO_CLIENT_SECRET` holds this `.env`'s secret, which the VM's own `make reload` derives from the same seed. Its issuer is `https://auth.${DOMAIN}/application/o/<client ID>/`, trailing slash included |
-| Scopes | upstream's `openid` and `profile`, and `Personal email`, whose `email_verified` is the account's attribute of that name, set by hand once the address is known to be the partner's. Wallos's client also maps `wallos`, whose `wallos_account` is `household` for members of `personal`, and openGym's maps `opengym`, whose `opengym_groups` lists `personal` for its members. Inbox Zero's maps `inbox_zero` in place of `Personal email`, whose `inbox_zero_email` is the account's address in lower case, given only where `email_verified` is `true` | Wallos signs in with `OIDC_USER_IDENTIFIER=wallos_account` and `OIDC_SCOPES=openid email profile wallos`, so the couple share one Wallos account. openGym asks for `opengym` too, and makes a profile only for whom `opengym_groups` places in `personal`. Inbox Zero asks for `openid profile inbox_zero`, and refuses a sign-in without `inbox_zero_email` |
+| OpenID clients | `access.yaml` declares one for each app above but openNutrition and the calendar: confidential, each ID its application's slug, `inbox-zero` for `inbox_zero`, `authorization_code` alone, one strict redirect URI on its route, the self-signed signing key, bound to `personal` alone, each secret `<APP>_OIDC_CLIENT_SECRET`, which the `sso` step derives from `PERSONAL_SSO_SEED` where this `.env` holds none. Each secret is required | each app's `<APP>_SSO_CLIENT_ID` is fixed to its client's ID, and `<APP>_SSO_CLIENT_SECRET` holds this `.env`'s secret, which the VM's own `make reload` derives from the same seed. Its issuer is `https://auth.${DOMAIN}/application/o/<client ID>/`, trailing slash included |
+| Scopes | upstream's `openid` and `profile`, and `Personal email`, whose `email_verified` is the account's attribute of that name, set by hand once the address is known to be the partner's. Wallos's client also maps `wallos`, whose `wallos_account` is `household` for members of `personal`, and openGym's maps `opengym`, whose `opengym_groups` lists `personal` for its members. Inbox Zero's maps `inbox_zero` in place of `Personal email`, whose `inbox_zero_email` is the account's address in lower case, given only where `email_verified` is `true` | Dawarich asks for `openid email profile`, and makes a new account with whatever address it is given, so the binding decides who has one. Wallos signs in with `OIDC_USER_IDENTIFIER=wallos_account` and `OIDC_SCOPES=openid email profile wallos`, so the couple share one Wallos account. openGym asks for `opengym` too, and makes a profile only for whom `opengym_groups` places in `personal`. Inbox Zero asks for `openid profile inbox_zero`, and refuses a sign-in without `inbox_zero_email` |
 | The code exchange | Authentik at `auth.${DOMAIN}`, on `chain-identity`, which admits `${VM_PERSONAL_HOST}` as a LAN address | each client exchanges its code from the server, at a fixed container address its firewall lets reach the Pi's 443, with `auth.${DOMAIN}` pinned to `${PI_LAN_IP}` |
-| Monitoring | each service at its published port, on the path its healthcheck asks. openGym is asked only while `gym` is in `PERSONAL_PROFILES`, Nametag while `circle` is and openNutrition while `nutrition` is, as all three ship. Inbox Zero is asked while `inbox` is, and the bills' calendar while `bills` is, which both ship off | `COMPOSE_PROFILES=gym,circle,nutrition`, which `PERSONAL_PROFILES` copies. The monitors are keyed by its service names |
+| Monitoring | each service at its published port, on the path its healthcheck asks. openGym is asked only while `gym` is in `PERSONAL_PROFILES`, Nametag while `circle` is, openNutrition while `nutrition` is and Dawarich while `places` is, as all four ship. Inbox Zero is asked while `inbox` is, and the bills' calendar while `bills` is, which both ship off | `COMPOSE_PROFILES=gym,circle,nutrition,places`, which `PERSONAL_PROFILES` copies. The monitors are keyed by its service names |
 | Dashboard | the Actual Budget tile under Servers: Actual runs under no profile, so its status is the VM's. Its link answers `personal` alone, so an administrator outside it is refused there by design. The Personal VM tile under Updates names its pins with a release three days old, from the checkout `make validate` compares | its `check-tags.sh`, which the Updates group runs there with `--json` and `--min-age 3` |
 | Shared values | `DOMAIN`, `VM_PERSONAL_HOST`, `PI_LAN_IP` and `ADMIN_SUBNET`, with `PERSONAL_SSO_SEED` | the same values, the seed as `SSO_SEED` and each client secret as `<APP>_SSO_CLIENT_SECRET`, all carried by this Pi's `make vm-env` into the VM's `make env-import` |
 
 Forward auth costs the couple what it costs everyone, and more of it here. Every
-app's API gets a sign-in page from anything but a browser, as do linkding's
-browser extension and phone apps and Nametag's and openNutrition's phone apps.
-No carve-out is made for any client that is not a browser (docs/decisions.md, No
-route is carved out of forward auth for a client that is not a browser).
+app's API but Dawarich's answers anything but a browser with a sign-in page, so
+linkding's browser extension and phone apps and Nametag's and openNutrition's
+phone apps get one. No carve-out is made for any of them (docs/decisions.md, One
+route alone is carved out of forward auth for a client that is not a browser).
 openNutrition's two routes for openGym's web app are a browser's. A forward-auth
 session lasts about an hour, so Actual or Ghostfolio left open across it stops
 syncing until the page is reloaded (docs/decisions.md, Forward-auth sessions
@@ -412,6 +440,79 @@ Actual's sign-in ends at `/openid-cb?token=<session token>`, and Ghostfolio's at
 `/<language>/auth/<session token>`. So neither router writes an access log, and
 neither session reaches the local log or its archive (docs/decisions.md,
 Actual's, Ghostfolio's and Inbox Zero's routers write no access log).
+
+### The one API that passes the sign-in
+
+Every other app here answers a phone's app with the sign-in page, and Dawarich's
+API answers it. A tracker posts where it is from a pocket, with nobody there to
+sign in, and one that cannot reach its server records nothing. So on
+`places.${DOMAIN}` a phone's requests pass on a key, by a list of paths
+(docs/decisions.md, A phone reaches Dawarich by its key, on a list of paths).
+Its routers take a request in this order:
+
+| Router | What it takes | Who answers |
+|---|---|---|
+| `dawarich-api` | what a phone's app sends and reads, by path and method, with a key, and `/api/v1/health` with none | Dawarich, with 401 for a key it does not know |
+| `dawarich-refused` | `/setup`, every change at `/api/v1/users/me`, and any other request with a key | Traefik, with 418 |
+| `dawarich-key` | `/settings/api_key`, which shows a partner their key | Dawarich, after the sign-in |
+| `dawarich` | everything else | Dawarich, after the sign-in |
+
+**The key.** Dawarich makes one for each account, 64 hexadecimal characters, and
+shows it under **Account, API access**. A phone sends it as
+`Authorization: Bearer <key>` or in the address, as `?api_key=<key>`. Sent in a
+request's body or as a password, it is not seen here, and the request goes to
+the sign-in. The route admits the LAN and WireGuard peers alone, so a phone
+away from home sends through the VPN.
+
+**What passes**, under `/api/v1/`:
+
+| What | Requests |
+|---|---|
+| Uploads, by `POST` | `owntracks/points`, `overland/batches`, `traccar/points`, `points`, `visits` and `visits/batch` |
+| A map and its lists, by `GET` | `points`, `tracks`, `visits`, `trips`, `places`, `areas`, `photos`, `tags/privacy_zones` and `countries/visited`, with what each says of one item |
+| The account, by `GET` | `users/me`, `settings`, `settings/mobile`, `stats`, `insights`, `digests`, `maps/statistics`, `families/mine` and `families/locations` |
+| With no key, by `GET` | `health`, which says that the server is up and its version |
+
+`HEAD` passes wherever `GET` does.
+
+**What an app here goes without.** Nothing on the list changes or deletes what
+is there. An app gets a 418 where it saves a setting, deletes a point, edits a
+visit or a place, shares with the family or asks for the cities visited. The
+pages do all of it, behind the sign-in. The trackers' addresses are the ones
+Dawarich documents for OwnTracks, Overland and Traccar Client, and an upload to
+each was sent to Dawarich itself, through Traefik, in the form that app sends
+(docs/records.md, Dawarich's routes). Of the community's app for Android, whose
+source was read, all but its cities and its deleting of points passes.
+Dawarich's own apps for iPhone and Android are closed. What they ask was not
+seen, and no phone was tested. Where one shows an error, its own log, under
+**Settings, Debug**, may name the path. Nothing here does, since the refusal is
+not logged. A path that only reads can be added to the rule in
+`personal-polled.yaml.tmpl` and to `PHONES` in `scripts/validate.sh`.
+
+**What the key opens, and for how long.** Whoever holds it reads everywhere its
+owner has been, and adds to it. It lasts until **Generate new API key**, beside
+the key's own button, replaces it. Taking someone out of `personal` ends their
+sign-in and not their phone's key: replace the key, or have Dawarich's
+administrator delete the account, as well. That administrator can open every
+member's key. Nothing counts wrong keys, which 256 random bits do not need.
+
+**Where a key could be written down.** None of the four routers writes an access
+log, nor does the redirect on port 80, and Traefik's own log held none when it
+was read for one (docs/records.md). Two mistakes would still give a key away:
+
+- An address that begins with `http://`. The phone sends its key in the clear
+  before the redirect tells it to use HTTPS, and does so each time.
+- A name under `${DOMAIN}` that no router takes, `place.` for `places.` say. It
+  is answered 404 and logged in full, the key with it. Correct the name, then
+  replace the key.
+
+**What its pages call a public link**, to a live position, a trip or a month,
+opens for members of `personal` alone, on the LAN or the VPN, as every page here
+does.
+
+The route carries no `wake`, so an upload neither holds the Proxmox host up nor
+wakes it, and gets a 503 while the host sleeps. No other app gets a route like
+this one for being convenient on a phone.
 
 ## The Renovate VM, and Renovate on the dashboard
 

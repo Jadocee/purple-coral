@@ -1,14 +1,17 @@
 # requires: VM_PERSONAL_HOST
 #
-# The personal VM's routes that the household's devices poll in the
+# The personal VM's routes that the household's devices ask in the
 # background, with nobody waiting on the answer. This is not one of the
 # guests' files (docs/08-proxmox.md §14), so none of its routes carries wake
 # and the waker counts none of their requests: a phone refreshing a calendar
-# overnight on its charger would otherwise keep the Proxmox host up through
-# the quiet hours, or wake it from them each time. While the host sleeps,
-# each answers 503 once its health check has failed, or 502 while its service
-# is off, which has none (apps.yaml.tmpl), and the device keeps what it last
-# read. validate.sh reads this file's ports with personal.yaml.tmpl's.
+# overnight on its charger, or posting where it is from a pocket, would
+# otherwise keep the Proxmox host up through the quiet hours, or wake it from
+# them each time. The waker counts by service, so each route here has a
+# service of its own in this file, never one of personal.yaml's. While the
+# host sleeps, each answers 503 once its health check has failed, or 502 while
+# its service is off, which has none (apps.yaml.tmpl), and the device keeps
+# what it last read or has yet to send. validate.sh reads this file's ports
+# with personal.yaml.tmpl's.
 #
 # bills is the bills' calendar (personal/docs/06-household.md, section 14):
 # calendar/bills.ics, which the household job writes each morning and the
@@ -21,6 +24,32 @@
 # address among them, which no router would take and Traefik would log in
 # full. Neither writes an access log, as the address would reach the log, its
 # archive and Vector's copies with it.
+#
+# dawarich-api is where a phone sends where it has been and its app reads that
+# back (docs/04-services.md, "The one API that passes the sign-in"). What
+# posts from a pocket follows no sign-in, so forward auth would end every
+# upload. The credential is the account's key, 64 hexadecimal characters
+# Dawarich makes, in Authorization: Bearer or in the address as api_key, and
+# lan-only holds it to the LAN and the VPN. The rule takes a request only with
+# a key of that form, and Dawarich then judges it by the key alone, whatever
+# session comes with it (current_api_user in app/controllers/
+# api_controller.rb at 1.26.1). /api/v1/health alone passes without one, since
+# an app asks it before it holds a key: it answers that the server is up, and
+# its version.
+#
+# It passes what it names and never the prefix: the uploads of OwnTracks,
+# Overland, Traccar Client and Dawarich's own app, and the reads an app draws
+# its map and lists from. Every other request with a key is dawarich-refused's
+# (personal.yaml), which this outranks. Among those, by choice:
+#   any change but an upload: a key alone deletes points, or the account. The
+#     pages make changes, behind the sign-in
+#   countries/visited_cities: it reads every point there is, and three calls
+#     over ten years ended Dawarich
+#   countries/borders: it writes out every border in the world, seconds in
+#     which Dawarich answers nobody else, and no app was found to ask it
+#   maps/hexagons: it answers for a shared month's address with no key at all
+# It writes no access log, as a key in the address would reach the log
+# (decided on 2026-12-25).
 http:
   routers:
     bills:
@@ -55,6 +84,32 @@ http:
             sans:
               - '*.${DOMAIN}'
 
+    dawarich-api:
+      rule: >-
+        Host(`places.${DOMAIN}`) &&
+        (((Method(`GET`) || Method(`HEAD`)) && Path(`/api/v1/health`)) ||
+        ((HeaderRegexp(`Authorization`, `^(?i:bearer) +[0-9a-f]{64}$`) || QueryRegexp(`api_key`, `^[0-9a-f]{64}$`)) &&
+        ((Method(`POST`) &&
+        PathRegexp(`^/api/v1/((owntracks|traccar)/points|overland/batches|points|visits(/batch)?)$`)) ||
+        ((Method(`GET`) || Method(`HEAD`)) &&
+        (PathRegexp(`^/api/v1/(points(/tracked_months)?|tracks(/[0-9]+(/(points|segments))?)?|visits(/[0-9]+(/possible_places)?)?|trips(/[0-9]+)?)$`) ||
+        PathRegexp(`^/api/v1/(places(/([0-9]+|nearby|search))?|areas(/[0-9]+)?|tags/privacy_zones|countries/visited|photos(/[^/]+/thumbnail(\.jpg)?)?)$`) ||
+        PathRegexp(`^/api/v1/(users/me|settings(/mobile)?|stats|insights(/details)?|digests(/[0-9]{4})?|maps/statistics|families/(mine|locations(/history)?))$`))))))
+      entryPoints:
+        - websecure
+      service: dawarich-api
+      middlewares:
+        - chain-internal
+      observability:
+        accessLogs: false
+      priority: 600
+      tls:
+        certResolver: letsencrypt
+        domains:
+          - main: '${DOMAIN}'
+            sans:
+              - '*.${DOMAIN}'
+
   services:
     bills:
       loadBalancer:
@@ -64,6 +119,22 @@ http:
         # block profile: PERSONAL_PROFILES bills
         healthCheck:
           path: /health
+          interval: 30s
+          timeout: 5s
+        # end block
+
+    dawarich-api:
+      loadBalancer:
+        passHostHeader: true
+        servers:
+          - url: 'http://${VM_PERSONAL_HOST}:8888'
+        # block profile: PERSONAL_PROFILES places
+        healthCheck:
+          path: /api/v1/ready
+          hostname: 'places.${DOMAIN}'
+          headers:
+            X-Forwarded-Proto: https
+          status: 200
           interval: 30s
           timeout: 5s
         # end block

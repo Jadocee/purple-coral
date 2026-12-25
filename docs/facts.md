@@ -65,6 +65,9 @@ so it is never stale.
 | apps | omada | `docker.io/mbentley/omada-controller` | `6.4.0.53` | `sha256:94fbc92d763a` | omada | apps/stacks/omada.yaml:14 |
 | apps | privatebin | `docker.io/privatebin/nginx-fpm-alpine` | `2.1.1` | `sha256:a5be065b001c` | paste | apps/stacks/extras.yaml:16 |
 | personal | actual | `docker.io/actualbudget/actual-server` | `26.12.0` | `sha256:8d54b6672b0f` | always | personal/stacks/budget.yaml:10 |
+| personal | dawarich | `docker.io/freikin/dawarich` | `1.26.1` | `sha256:a954e5b3a8a4` | places | personal/stacks/places.yaml:16 |
+| personal | dawarich-cache | `docker.io/valkey/valkey` | `9.2.2-alpine` | `sha256:63acba13b60a` | places | personal/stacks/places.yaml:207 |
+| personal | dawarich-db | `docker.io/postgis/postgis` | `19-3.7-alpine` | `sha256:dcf5c5c627cb` | places | personal/stacks/places.yaml:160 |
 | personal | ghostfolio | `docker.io/ghostfolio/ghostfolio` | `3.108.0` | `sha256:00693f77fe54` | always | personal/stacks/wealth.yaml:10 |
 | personal | ghostfolio-cache | `docker.io/valkey/valkey` | `9.2.2-alpine` | `sha256:63acba13b60a` | always | personal/stacks/wealth.yaml:171 |
 | personal | ghostfolio-db | `docker.io/library/postgres` | `19.0-alpine` | `sha256:6b82e2d3451f` | always | personal/stacks/wealth.yaml:123 |
@@ -176,6 +179,6 @@ from its Go module's source at that version, in `/usr/local/bin`.
 | standby | 2 | 0 |
 | media | 28 | 6 |
 | apps | 4 | 4 |
-| personal | 14 | 7 |
+| personal | 17 | 7 |
 | renovate | 2 | 0 |
-| all | 71 | 19 |
+| all | 74 | 19 |

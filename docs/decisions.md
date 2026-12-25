@@ -198,12 +198,18 @@ and its build asserts what it changes ([upstream.md](upstream.md)).
   changedetection.io and BentoPDF. Each patch is small, and its build fails
   when upstream moves what it changes, so a release cannot silently undo it.
 
+One app's pages do ask third parties, and its image is not patched for it: a map
+of the world is more than this estate can serve, so a browser fetches Dawarich's
+from two sites. They serve it pictures and lettering, and no script. The policy
+its route sends names those two and lets the page ask no other
+(gateway/docs/decisions.md, Dawarich, and what its pages may ask of others).
+
 **Do not** drop a patch's assertion to make a build pass. The patch would
 then do nothing, unnoticed.
 
 ### Every Postgres starts through one start script (2026-12-09)
 
-The seven Postgres servers, Authentik's on the Pi and six on the VMs,
+The eight Postgres servers, Authentik's on the Pi and seven on the VMs,
 start through `config/static/postgres/start.sh`, on each host a link to
 `tools/postgres-start.sh`, mounted read-only and run ahead of the image's own
 entrypoint. It does three things the image does not.
@@ -274,8 +280,9 @@ A name that only a finished cluster takes cannot be out of date. A marker
 written before initdb and removed after it can: a start by the image alone, or
 by a copy of the script from before the marker, finishes the cluster and leaves
 the marker, and the next would set aside a cluster in use.
-`tests/postgres.sh` kills a first start at five moments and tries each case
-above on the pinned image (personal/docs/records.md, Postgres's start script).
+`tests/postgres.sh` kills a first start at six moments and tries each case above
+on the pinned images, PostGIS's among them (personal/docs/records.md, Postgres's
+start script).
 
 A major moves with its data carried across: on the Pi by `pg-upgrade.sh`
 (gateway/docs/decisions.md, Postgres 19, carried between majors by
@@ -743,8 +750,11 @@ render. It looks for each new image before it changes a unit. A service in
 place whose new image cannot be pulled or built goes on as it was. A new one is
 left out, and with it each that requires it. So is each container
 `STACK_WITHOUT` names, or it goes on as it was where it runs. The media VM's
-`stack` step names there each app whose first account it could not make. `up`
-says which it left and exits 3. Those it names stay out of each later `up`, one
+`stack` step names there each app whose first account it could not make. One
+that `STACK_KEEP` names keeps the image it has. The personal VM's names there
+each service about to move to another while it could make no archive first
+(personal/docs/decisions.md, An archive comes before any service in place moves
+to another image). `up` says which it left and exits 3. Those it names stay out of each later `up`, one
 of another service included, until a run that sets it again. A service in place
 that would newly wait for one left out goes on as it was, and a new one starts
 without it. A service renamed counts as a new one, so the old one goes even

@@ -6,7 +6,7 @@ STACK := ../tools/stack.sh .
 .PHONY: help setup env-import purge reinstall packages reload validate up down restart pull build update logs ps smoke storage \
         backup backup-push backup-verify drill restore firewall firewall-check proxmox-firewall \
         check-tags household household-check settle mirror feeds rent bills bills-calendar inbox \
-        inbox-google circle nutrition
+        inbox-google circle nutrition places
 
 help:
 	@grep -E '^[a-z-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2}'
@@ -158,6 +158,13 @@ circle: ## Turn Nametag on and reload, its sign-in secret derived from SSO_SEED 
 # OFF=1 removes its containers and keeps its data.
 nutrition: ## Turn openNutrition on and reload, which loads its food data (OFF=1 turns it off)
 	@./scripts/nutrition.sh $(if $(filter 1,$(OFF)),--off)
+
+# Dawarich needs nothing from you, as Nametag does. It has no administrator
+# until ADMIN names one, by the address that person signs in with, and one can
+# open the other's key, and so all their phone has recorded. ADMIN=none takes
+# it back. OFF=1 removes its containers and keeps its data.
+places: ## Turn Dawarich on and reload, its sign-in secret derived from SSO_SEED (OFF=1 turns it off, ADMIN=address names its administrator)
+	@./scripts/places.sh $(if $(filter 1,$(OFF)),--off,$(if $(ADMIN),--admin "$(ADMIN)"))
 
 # Inbox Zero's Pub/Sub topic, subscription and the relay's service account,
 # made with gcloud in the household's Google project. Run where gcloud is

@@ -3192,20 +3192,21 @@ has no login of its own. So does giving a household group a parent under
 
 ### `personal` gates the couple's applications and clients (2026-10-09)
 
-`personal` gates every `chain-personal` application and the personal VM's five
-OpenID clients. It is given by hand, never by an invitation, and no
+`personal` gates every `chain-personal` application and each of the personal
+VM's OpenID clients. It is given by hand, never by an invitation, and no
 administrator is in it unless added by hand, as each partner is.
 
-**Why.** The couple's budget, investments, subscriptions, bookmarks and contacts
-are theirs, not the household's. An invitation lands in `jellyfin-users` unless
-it names other groups marked for invitations, so a group of their own is the
-only binding that keeps an invited member out. Unbound, or bound to
-`jellyfin-users`, every invitee passes. An invitation that granted it would open
-the finances to whoever held a leaked or forwarded link, and the couple are two
-accounts that rarely change. Each partner joins by invitation like anyone, then
-is added under Directory, Groups, `personal`. Administering the network is no
-reason to read the budget, so neither `akadmin` nor `gateway-admins` is in it,
-and an administrator who is one of the couple is added like the other partner.
+**Why.** The couple's budget, investments, subscriptions, bookmarks, contacts
+and where they have been are theirs, not the household's. An invitation lands in
+`jellyfin-users` unless it names other groups marked for invitations, so a group
+of their own is the only binding that keeps an invited member out. Unbound, or
+bound to `jellyfin-users`, every invitee passes. An invitation that granted it
+would open the finances to whoever held a leaked or forwarded link, and the
+couple are two accounts that rarely change. Each partner joins by invitation
+like anyone, then is added under Directory, Groups, `personal`. Administering
+the network is no reason to read the budget, so neither `akadmin` nor
+`gateway-admins` is in it, and an administrator who is one of the couple is
+added like the other partner.
 
 The blueprint declares the group with no users, so an apply never changes who is
 in it, and with no parents. It sits under no group and holds none, because a
@@ -3785,24 +3786,30 @@ reloaded.
 **What a naive change would break.** Lengthening it widens the replay of a
 stolen cookie for every app it is lengthened for.
 
-### No route is carved out of forward auth for a client that is not a browser (2026-11-30)
+### One route alone is carved out of forward auth for a client that is not a browser (2026-12-25)
 
-None for linkding's extension and phone apps, Wallos's iCal feed, Actual's
-desktop app, Ghostfolio's API, Nametag's and openNutrition's phone apps or
-SearXNG's OpenSearch description and suggestions. openNutrition's two routes
+A phone's, to Dawarich (A phone reaches Dawarich by its key, on a list of
+paths). None for linkding's extension and phone apps, Wallos's iCal feed,
+Actual's desktop app, Ghostfolio's API, Nametag's and openNutrition's phone apps
+or SearXNG's OpenSearch description and suggestions. openNutrition's two routes
 for openGym's web app are a browser's, and stand on their own (openNutrition's
 routes for openGym's web app skip forward auth).
 
 **Why.** A carve-out is a router on the same host for some paths on a chain
 without forward auth, so each exempted prefix is trusted to the application and
 drifts with its releases, as No path of the media APIs is exempted from forward
-auth says. What it buys is convenience on a phone or in an address bar. A
-top-level navigation still works, linkding's bookmarklet among them, SearXNG is
-added by hand as `https://search.${DOMAIN}/search?q=%s`, and the household job
-reaches Actual on the VM.
+auth says. For all but Dawarich, what it buys is convenience on a phone or in an
+address bar. A top-level navigation still works, linkding's bookmarklet among
+them, SearXNG is added by hand as `https://search.${DOMAIN}/search?q=%s`, and
+the household job reaches Actual on the VM. A tracker has no such way round: it
+posts from a pocket, and sent to a sign-in it records nothing.
 
 **What a naive change would break.** A carve-out hands its paths to whatever the
-app answers there, to the whole LAN with no session, release after release.
+app answers there, to the whole LAN with no session, release after release. A
+second app given one because Dawarich has it needs what Dawarich's rests on: no
+use at all without it, a credential of its own on every request, a list of exact
+paths that `make validate` holds and a refusal of everything else that carries
+the credential.
 
 ### `chain-admin` uses `admin-only`, narrower than `chain-internal`'s (2026-10-03)
 
@@ -3967,44 +3974,58 @@ group, they leave out every member `make invite` adds.
 ### The couple's apps are on `chain-personal` (2026-10-09)
 
 `chain-personal` is a chain of its own with `chain-household`'s composition,
-rather than `chain-household` with bindings.
+rather than `chain-household` with bindings. Dawarich's pages are on
+`chain-personal-map`, `chain-personal`'s with a policy behind it, held the same
+way (Dawarich, and what its pages may ask of others).
 
 **Why.** The two chains admit the same range in the same way, and only the
 binding to `personal` sets the couple's apps apart (§4). A distinct name is what
 lets `validate.sh` hold every route on it to that binding, and every route to
-`${VM_PERSONAL_HOST}` but two to it or `chain-admin` (invariant 14), as
-invariant 12 does for `chain-admin`. On `chain-household`, a personal app that
-had lost its binding would read exactly like Homarr's, unbound by design.
-`validate.sh` holds the two compositions equal, so a fix to one cannot leave the
-other judged under a range or a limit it was never meant to have. Each was
-planted, a rate limit added, forward auth removed, an application unbound or
-bound to another group and a router moved, and each failed it.
+`${VM_PERSONAL_HOST}` to it or `chain-admin`, but the three on `chain-internal`
+that invariant 14 names, as invariant 12 does for `chain-admin`. On
+`chain-household`, a personal app that had lost its binding would read exactly
+like Homarr's, unbound by design. `validate.sh` holds the two compositions
+equal, so a fix to one cannot leave the other judged under a range or a limit it
+was never meant to have. Each was planted, a rate limit added, forward auth
+removed, an application unbound or bound to another group and a router moved,
+and each failed it.
 
 **What a naive change would break.** On `chain-household`, the couple's routes
 stay safe only while every binding survives every edit, with nothing to fail the
 one that does not. A narrower range on `chain-personal`, `admin-only` say,
 refuses the couple from their own phones.
 
-### `security-headers` empties `CF-Connecting-IP` (2026-12-08)
+### `security-headers` empties `CF-Connecting-IP` and `Forwarded` (2026-12-25)
 
 `security-headers`, and so `security-headers-sameorigin`, sets
-`CF-Connecting-IP` to an empty value on every request, which Traefik takes as
-removing it.
+`CF-Connecting-IP` and `Forwarded` to an empty value on every request, which
+Traefik takes as removing them.
 
 **Why.** Traefik replaces `X-Forwarded-For` and `X-Real-Ip` with the address it
 was reached from, since no entry point trusts another's, but passes any other
-header as sent. openNutrition, behind `TRUST_PROXY`, reads `CF-Connecting-IP`
-before either (`clientIp` in `src/server/http.ts` at 0.3.2), so a caller naming
-a new address each time passed its throttles on sign-in, sign-up and the
-pairing code. No Cloudflare stands in front of this gateway, so no request
-carries the header honestly. Through Traefik v3.8.1, with the header emptied,
-ten wrong pairing codes answered 401 and the eleventh 429, and without it twelve
-with new values each answered 401 (docs/records.md). `make validate` fails a
-`security-headers` that keeps it, or a chain of openNutrition's without it.
+header as sent. No Cloudflare stands in front of this gateway, and nothing here
+sends `Forwarded`, RFC 7239's one header for what the `X-Forwarded-` ones say,
+so no request carries either honestly.
 
-**What a naive change would break.** Without it anyone on the LAN or the tunnel
-guesses pairing codes without limit, and whoever passes forward auth
-openNutrition's passwords.
+- openNutrition, behind `TRUST_PROXY`, reads `CF-Connecting-IP` before either of
+  Traefik's (`clientIp` in `src/server/http.ts` at 0.3.2), so a caller naming a
+  new address each time passed its throttles on sign-in, sign-up and the pairing
+  code. Through Traefik v3.8.1, with the header emptied, ten wrong pairing codes
+  answered 401 and the eleventh 429, and without it twelve with new values each
+  answered 401 (docs/records.md).
+- Rack, under Dawarich, reads `Forwarded` before Traefik's (`forwarded_priority`
+  in `lib/rack/request.rb` at 3.2.9), and takes the client's address, the host
+  and the scheme from it. Dawarich counts its limits by that address.
+
+Every chain carries one of the two middlewares, so no app here is told either
+header. `make validate` fails a `security-headers` that keeps one, or a chain
+without it.
+
+**What a naive change would break.** Without `CF-Connecting-IP` emptied, anyone
+on the LAN or the tunnel guesses openNutrition's pairing codes without limit,
+and whoever passes forward auth its passwords. Without `Forwarded` emptied, a
+caller names a new address at each try and passes Dawarich's limits on
+sign-ins, codes and the phrases that guard what a partner shared.
 
 ### IT-Tools is framed by its own origin (2026-11-30)
 
@@ -4401,14 +4422,150 @@ summary takes a token with `summary:read` alone, which reads the day's totals,
 protein meals, body weight and fasting timer and is refused on every other
 route. openNutrition answers both for openGym's origin alone
 (`INTEGRATION_ORIGINS` on the VM), and `chain-internal` keeps both to the LAN
-and the tunnel. Unlike the carve-outs No route is carved out of forward auth for
-a client that is not a browser refuses, the caller is a browser, and each path
-is a credential check of openNutrition's own that answers nothing without one.
+and the tunnel. Unlike the carve-outs that One route alone is carved out of
+forward auth for a client that is not a browser refuses, the caller is a
+browser, and each path is a credential check of openNutrition's own that answers
+nothing without one.
 
 **What a naive change would break.** A prefix in its rule hands the rest of
 `/api/v1/integration/`, the link to openGym among it, to whatever openNutrition
 answers there with no session. Moved onto `chain-personal`, the router stops
 every partner's openGym reading their meals, which `make smoke` reports.
+
+### A phone reaches Dawarich by its key, on a list of paths (2026-12-25)
+
+At `places.${DOMAIN}`, `dawarich-api`, on `chain-internal` at priority 600,
+takes a request that carries 64 lower-case hexadecimal characters, the form of
+Dawarich's keys, as `Authorization: Bearer` or in the address as `api_key`. It
+takes `POST` of the uploads its rule names, `GET` and `HEAD` of the reads, and
+`GET` and `HEAD` of `/api/v1/health` with no key. Every other request with a key
+is `dawarich-refused`'s, and every request without one passes forward auth.
+docs/04-services.md, The one API that passes the sign-in, says what this leaves
+an app on a phone without.
+
+**Why.** Dawarich is of no use unless a phone can tell it where it is, with
+nobody there to sign in. Each such request carries a credential of the account's
+own, 256 random bits that Dawarich made and its owner can replace, which
+Dawarich judges before it reads or writes anything. `chain-internal` holds the
+route to the LAN and the tunnel. Three other ways were weighed:
+
+- An app password of Authentik's, sent as Basic credentials. It passes no second
+  factor, so the outpost is never sent `Authorization` here (The outpost is
+  never sent `Authorization`), and that header is where a phone puts Dawarich's
+  key.
+- A secret of the gateway's beside the key, in the path as the bills' calendar
+  has it or in a header of its own. Each phone would hold two secrets for one
+  account, and the second would say nothing that the first does not.
+- The whole of `/api/v1/`, trusted to the key. With it a key deletes points, or
+  the account and its history for good, adds an address that is then told of
+  each place reached and left, or ends the app by a call that reads every
+  position there is. Each release may add to that.
+
+So the rule names exact paths, of which none deletes or changes what is there,
+as the pages do that behind the sign-in. It leaves out
+`countries/visited_cities`, three calls of which over ten years of positions
+ended Dawarich, `maps/hexagons`, which answers for a shared month with no key at
+all, and what no phone's app was found to ask. `/api/v1/health` passes with no
+key because an app asks it before it holds one, and says that the server is up
+and its version.
+
+The router judges the form of the key and Dawarich the key itself, so a wrong
+one of the right form is answered 401 by Dawarich. Nothing counts wrong keys,
+which 256 bits do not need. The router has a service of its own in
+`personal-polled.yaml.tmpl`, since the waker counts by service (A route devices
+poll wakes nothing). `make validate` reads the rules as Traefik does, asks every
+route Dawarich has under `/api/v1` by every method and with the key in each
+place, and fails one that reaches the wrong router. `make smoke` asks for the
+refusals from the Pi. Traefik at the pin was asked all of it too
+(docs/records.md).
+
+**What a naive change would break.** `PathPrefix` in the rule is the third way
+above. A rule without the key's form lets a request pass for saying `Bearer`,
+and forward auth then guards nothing the rule names. The router moved onto
+`chain-personal` ends every upload at a redirect to a page, and nothing on the
+phone says why its history stopped.
+
+### Dawarich's first-run page, and a key anywhere else, are refused (2026-12-25)
+
+At `places.${DOMAIN}`, `dawarich-refused`, on Traefik's `noop@internal` and
+`chain-internal` at priority 500, refuses three things. One is `/setup`, by any
+method, in any case and alone or followed by `/` or `.`. The second is every
+method but `GET` and `HEAD` at `/api/v1/users/me` and under it. The third is any
+request with `api_key` in its address or `Bearer` in its `Authorization` that
+`dawarich-api`, above it at 600, did not take.
+
+**Why.**
+
+- `/setup` makes whoever opens it first Dawarich's administrator, who can open
+  everyone's key. The VM shuts it before its server listens
+  (personal/docs/decisions.md, Dawarich signs in through Authentik alone, its
+  first-run page shut by its own command), and this holds if that ever fails.
+  Rails takes a format on any route, so `/setup.json` is the same page.
+- `DELETE /api/v1/users/me` with a key deletes the account and everything in it,
+  and asks nothing first. Rails also takes a method from a `POST`'s body, and a
+  key from it, so every method but a read is refused there, whatever comes with
+  it.
+- Forward auth answers a request without a session by a redirect to Authentik,
+  whose address holds the address asked for. With a key in that, the log of
+  Authentik's route and the archive would hold the key. Traefik's own refusal
+  holds nothing.
+
+The router writes no access log for the same reason, so a path an app asks for
+in vain shows as a 418 in the app and nowhere else. Its priority is above
+Dawarich's own routers', which is their rule's length, and below the outpost's
+1000. It is `unmonitored`, with nothing behind it.
+
+**What a naive change would break.** Without the third part, an app that asks
+for a path not on the list writes its account's key to the archive. An access
+log on this router does the same. Ranked above `dawarich-api`, it refuses every
+upload.
+
+### Dawarich, and what its pages may ask of others (2026-12-25)
+
+Dawarich's pages are on `chain-personal-map`, `chain-personal`'s middlewares and
+then `dawarich-csp`, a `Content-Security-Policy` that lets a page ask
+`https://tyles.dwri.xyz` and `https://protomaps.github.io` and no other site.
+The page that shows a key, `/settings/api_key`, is `dawarich-key`'s, on plain
+`chain-personal`.
+
+**Why.** The browser draws the map from tiles, and Dawarich ships with its
+authors' own server for them and with Protomaps' pages for the lettering and the
+signs. Elsewhere the estate serves such things itself (the estate's
+docs/decisions.md, Patched upstream images are kept). Tiles take a copy of the
+world's map, a server for it and a job that keeps it current, for two people,
+and a proxy for the authors' server would ask it for the same tiles from the
+same address of the house's. So those two learn that address and which parts of
+the map are looked at, which says much about where the couple have been, and
+nothing of the positions drawn over it (personal/docs/02-install.md, section
+10).
+
+Dawarich's own policy names whole schemes and only reports
+(`content_security_policy.rb` at 1.26.1), and its pages would ask others too:
+`cdn.jsdelivr.net` for the list of emoji a tag is given one from, and
+`my.chibichange.com` for a script of the authors' that shows their news in the
+page. This policy is enforced and names neither. The list of emoji stays empty,
+a tag keeps the one Dawarich gave it, and no script of anyone else's runs beside
+the couple's history. Script written into a page stays allowed, as Dawarich's
+own buttons are written so. The policy therefore bounds where a page that was
+tampered with could send what it reads, and not whether its script runs.
+`form-action` names Authentik, where the button to sign in is sent on to.
+
+A router may name one chain and `wake` (invariant 2), so the policy is in a
+chain of its own rather than beside `chain-personal`. Traefik sets the header
+over any the app sent. Dawarich answers the page that shows a key with a
+stricter one that runs no script at all, so that page keeps its own by a router
+without this. What a phone is answered draws no page and carries none.
+
+A partner who names another source for the tiles, in the map's settings, sees no
+map until `connect-src` in `middlewares.yaml.tmpl` names it too, and
+`MAP_POLICY` in `scripts/validate.sh` with it. `make validate` fails any other
+text, any other difference from `chain-personal` and any router on the chain but
+`dawarich`.
+
+**What a naive change would break.** `https:` in `connect-src`, to save naming a
+source, lets a tampered page send everything it can read to any site. The policy
+on `dawarich-key` as well replaces the stricter one where the key is shown. The
+pages back on `chain-personal` let the authors' script run in them.
 
 ### The API pages at `qbit.${DOMAIN}` and `iptv.${DOMAIN}` are refused (2026-12-01)
 
@@ -4629,11 +4786,11 @@ Authentik's, and every sign-in fails.
 
 ### The personal apps sign in through OpenID clients of their own (2026-12-02)
 
-The personal VM's Actual, Ghostfolio, Wallos, linkding, Nametag, openGym and
-Inbox Zero sit behind forward auth and sign in through OpenID clients of their
-own: `actual`, `ghostfolio`, `wallos`, `linkding`, `nametag`, `opengym` and
-`inbox_zero` (Inbox Zero signs in through its own OpenID client). openNutrition
-has no OpenID sign-in at 0.3.2, so its forward-auth application,
+The personal VM's Actual, Ghostfolio, Wallos, linkding, Nametag, openGym, Inbox
+Zero and Dawarich sit behind forward auth and sign in through OpenID clients of
+their own: `actual`, `ghostfolio`, `wallos`, `linkding`, `nametag`, `opengym`,
+`inbox_zero` (Inbox Zero signs in through its own OpenID client) and `dawarich`.
+openNutrition has no OpenID sign-in at 0.3.2, so its forward-auth application,
 `openNutrition`, shown in the library, is the gateway's only part in its
 sign-in, and behind it each partner keeps an account of openNutrition's own.
 
@@ -4642,10 +4799,12 @@ and each partner needs an account of their own in these apps. Forward auth stays
 in front all the same, bound to `personal` like the client, because what each
 app leaves open to a first visitor is reached only through it: Actual's password
 bootstrap when its first start could not reach Authentik, Wallos's registration
-until it holds an account, which the VM's setup makes at once, and openGym's
-passkey sign-in, which its OpenID-only setting keeps for an administrator.
-Ghostfolio's anonymous sign-up and token sign-in are refused outright
-(Ghostfolio's token sign-in and every route that makes a token are refused).
+until it holds an account, which the VM's setup makes at once, openGym's passkey
+sign-in, which its OpenID-only setting keeps for an administrator, and what
+Dawarich shares by a link, which asks for no account. Ghostfolio's anonymous
+sign-up and token sign-in are refused outright (Ghostfolio's token sign-in and
+every route that makes a token are refused), and so is Dawarich's first-run
+page.
 
 Each forward-auth application is named `<App> forward auth` and hidden from the
 library, as Homarr's is, since provider names are unique and the clients take
@@ -4657,8 +4816,9 @@ trailing slash included, as Ghostfolio and openGym compare it. It offers
 `authorization_code` alone, since each app exchanges one code per sign-in and
 keeps its own session after. It returns to one exact address
 (`/openid/callback`, `/api/auth/oidc/callback`, `/index.php`, `/oidc/callback/`,
-`/api/auth/callback/oidc`, `/api/oidc/callback`), and carries the self-signed
-signing key, since Actual and linkding check the ID token's signature.
+`/api/auth/callback/oidc`, `/api/oidc/callback`,
+`/users/auth/openid_connect/callback`), and carries the self-signed signing key,
+since Actual and linkding check the ID token's signature.
 
 The scopes are upstream's `openid` and `profile` and one e-mail mapping,
 `Personal email`, in place of upstream's, which has sent `email_verified` false
@@ -4678,28 +4838,31 @@ same way, and empty for anyone else. openGym makes a profile at a first sign-in
 only for someone that claim places in one of its `OIDC_ALLOWED_GROUPS`, and
 upstream's profile scope lists only the groups a user is in directly. Since
 linkding finds an existing account by e-mail alone, the binding is what keeps
-out a household account that typed a partner's address.
+out a household account that typed a partner's address. Dawarich finds one by
+the client and the subject, and makes a new account with whatever address it is
+given, so there too the binding decides who has one. Its phones hold a key of
+Dawarich's and not of this client's, which outlives the group (A phone reaches
+Dawarich by its key, on a list of paths).
 
 The secrets are derived from `PERSONAL_SSO_SEED` (Each VM's client secrets are
 derived from one seed). `make validate` holds each to `[A-Za-z0-9._~-]{32,}` and
-requires the four, Nametag's too while `circle` is in `PERSONAL_PROFILES` and
-openGym's while `gym` is. Only the worker is given them, and the personal VM
-derives the same values as its `<APP>_SSO_CLIENT_SECRET`. `make validate` fails
-a client also bound to `jellyfin-users`, one unbound, one offering
-`refresh_token`, one returning by `regex`, one returning to a host no router
-takes and one returning to a `chain-household` route. `make smoke` compares the
-live clients with the declaration, as it does Jellyfin's.
+requires them all. Only the worker is given them, and the personal VM derives
+the same values as its `<APP>_SSO_CLIENT_SECRET`. `make validate` fails a client
+also bound to `jellyfin-users`, one unbound, one offering `refresh_token`, one
+returning by `regex`, one returning to a host no router takes and one returning
+to a `chain-household` route. `make smoke` compares the live clients with the
+declaration, as it does Jellyfin's.
 
 With personal/ beside, `make validate` also holds each client's return path to
 the one its app names in a `*_REDIRECT_URI`, `*_REDIRECT_URL` or
-`*_CALLBACK_URL`, as openGym's does, or else to the one it builds. Actual builds
-`new URL("/openid/callback", ACTUAL_OPENID_SERVER_HOSTNAME)`. Ghostfolio builds
-`ROOT_URL` + `/api/auth/oidc/callback` unless `OIDC_CALLBACK_URL` is set.
-linkding, through mozilla-django-oidc, builds its host + `LD_CONTEXT_PATH` +
-`oidc/callback/`. Each was read in the app's code at its pinned tag. An app the
-comparison does not know is noted, not passed. A route whose front names no
-client is held to the one service it depends on that does, as openGym's web
-container passes `/api` to `opengym-api`.
+`*_CALLBACK_URL`, as openGym's and Dawarich's do, or else to the one it builds.
+Actual builds `new URL("/openid/callback", ACTUAL_OPENID_SERVER_HOSTNAME)`.
+Ghostfolio builds `ROOT_URL` + `/api/auth/oidc/callback` unless
+`OIDC_CALLBACK_URL` is set. linkding, through mozilla-django-oidc, builds its
+host + `LD_CONTEXT_PATH` + `oidc/callback/`. Each was read in the app's code at
+its pinned tag. An app the comparison does not know is noted, not passed. A
+route whose front names no client is held to the one service it depends on that
+does, as openGym's web container passes `/api` to `opengym-api`.
 
 **What a naive change would break.** Dropping forward auth leaves each app's
 first-visitor door open to the whole LAN. Upstream's e-mail scope stops Wallos
@@ -4746,12 +4909,14 @@ fails every sign-in, which `make validate` names with personal/ beside.
 
 ### Every OpenID client's secret is required (2026-12-07)
 
-Nametag's and openGym's secrets are required, as the other personal clients'
-are, and their provider, application and binding in `access.yaml` carry no
-conditions. Every install is a clean one, whose env step derives each secret
-from its VM's seed, so no gateway runs without them. `make nametag` adds
-`circle` to `PERSONAL_PROFILES` and reloads, and `make nametag OFF=1` takes it
-out again, the client staying.
+Nametag's, openGym's and Dawarich's secrets are required, as the other personal
+clients' are, and their provider, application and binding in `access.yaml` carry
+no conditions. An install's env step derives each secret from its VM's seed, and
+`make reload` derives one that an update brought before it checks anything, so
+no gateway runs without them. `make nametag` adds `circle` to
+`PERSONAL_PROFILES` and reloads, and `make nametag OFF=1` takes it out again,
+the client staying. `make places` does the same with `places`, and also reloads
+where `places` is there already and the secret is not.
 
 **What a naive change would break.** A condition on one entry, and not on
 another that names it by `!KeyOf`, fails the whole of `access.yaml`, every
@@ -4788,7 +4953,8 @@ access log off globally blinds CrowdSec, and loses the record, for every route.
 
 The routers `actual`, `ghostfolio` and `inbox-zero` set
 `observability.accessLogs: false`, as `nametag` (2026-12-02), `opennutrition`
-(2026-12-08) and `aurral-subsonic` (2026-12-08) do.
+(2026-12-08), `aurral-subsonic` (2026-12-08) and Dawarich's four, `dawarich`,
+`dawarich-key`, `dawarich-api` and `dawarich-refused` (2026-12-25), do.
 
 **Why.** Each sign-in to Actual ends at `/openid-cb?token=<session token>`, a
 token that by default never expires, and each to Ghostfolio before 3.104.0
@@ -4803,7 +4969,10 @@ Inbox Zero's paths name the couple's
 senders and threads, and Google's sign-in returns its code through them, so its
 log would be a record of their mail. Nametag's searches name the people the
 couple knows, and openNutrition's paths carry the days of the diary and the
-barcodes and searches of what they eat. CrowdSec loses what it loses at
+barcodes and searches of what they eat. Dawarich's carry the days and places
+looked at. A phone may send its key in one, a page may be left with a key in its
+address, and `/auth/ios/success` carries a token that holds one for five
+minutes. CrowdSec loses what it loses at
 `searxng` (SearXNG's router writes no access log): every caller the routes admit
 is inside `lan-only`, which its whitelist holds.
 
@@ -4814,32 +4983,43 @@ token sign-in and every route that makes a token are refused). The outpost's
 **What a naive change would break.** Removing the option puts a lasting session
 for the couple's budget, or a 180-day one for their portfolio, in the archive at
 every sign-in. Removing it from Inbox Zero's, Nametag's or openNutrition's
-router archives a record of their mail, their people or what they eat.
+router archives a record of their mail, their people or what they eat. From one
+of Dawarich's it archives where they have looked, or a key that opens all of it.
 
-### Traefik logs what it answers itself (2026-10-17)
+### Traefik logs what it answers itself (2026-12-25)
 
-`accessLog.addInternals` is true, and the `ping` entry point sets
+`accessLog.addInternals` is true, and the entry points `ping` and `web` set
 `observability.accessLogs: false`.
 
 **Why.** Traefik writes no access-log line for a router whose service is one of
 its own (`noop@internal`, `api@internal`, a redirect) unless `addInternals` is
 set (`shouldAccessLog` in `pkg/server/middleware/observability.go`). Without it,
-the 418s of `homarr-refused` and `recovery-refused`, every request to the
-dashboard and the redirects to HTTPS would reach neither CrowdSec nor the
-archive. `addInternals` alone logs `ping@internal` as well, which Traefik's own
-health check asks every two minutes, and Homepage's status and Uptime Kuma's
-monitor ask as well. An entry point's `observability` is the default of every
-router on it, `ping@internal` included (`applyModel` in
-`pkg/server/aggregator.go`), so the `ping` entry point's setting silences the
-health checks and nothing else. The lines carry every field the hub's
-`crowdsecurity/traefik-logs` parser reads except `ServiceAddr`, which it treats
-as optional.
+the 418s of `homarr-refused` and `recovery-refused` and every request to the
+dashboard would reach neither CrowdSec nor the archive. `addInternals` alone
+logs `ping@internal` as well, which Traefik's own health check asks every two
+minutes, and Homepage's status and Uptime Kuma's monitor ask as well. An entry
+point's `observability` is the default of every router on it, `ping@internal`
+included (`applyModel` in `pkg/server/aggregator.go`), so the `ping` entry
+point's setting silences the health checks and nothing else. The lines carry
+every field the hub's `crowdsecurity/traefik-logs` parser reads except
+`ServiceAddr`, which it treats as optional.
+
+`addInternals` would log the redirect from port 80 too, the whole address in the
+line, whatever the router of that host says on 443. A phone told `http://` for
+`https://` would have its key for Dawarich written to the log at every upload,
+and a search or the bills' calendar's address would go the same way. So `web`
+logs nothing. The address is asked again on 443, where its own router says
+whether it is logged. What goes unseen is a caller on the LAN, the tunnel or the
+DMZ that asks port 80 and follows no redirect, and it is told nothing but the
+address it asked for.
 
 **What a naive change would break.** Dropping `addInternals` loses the probes a
 review looks for: Homarr's MCP and discovery paths, a credential sent to Homarr
 and a VM asking for `traefik.`, `dns.` or `vpn.${DOMAIN}`. Dropping the `ping`
 entry point's setting puts every health check into what CrowdSec parses and
-Vector archives, 30 lines an hour from Traefik's own check alone.
+Vector archives, 30 lines an hour from Traefik's own check alone. Dropping
+`web`'s puts back what every router that writes no log keeps out of it, and
+`make validate` fails.
 
 ## Traefik and CrowdSec
 
@@ -8689,13 +8869,13 @@ a guest's route is asked for (docs/08-proxmox.md §14).
   backups. So the host asks the Pi and adds what it knows. Neither holds a key
   to the other: the question is a route Traefik serves to the host's address
   alone, and the answer carries the hours and one time, never a path or a name.
-- **Traefik's counts, not its access log.** Seven guests' routes keep no access
-  log, for the paths they would record (SearXNG's router writes no access log,
-  and Actual's, Ghostfolio's and Inbox Zero's routers write no access log).
-  Traefik counts every service's requests with no
-  path and no client, theirs included, so the waker sums the guests' counts and
-  reads no log at all. A sum that moved since the host last asked is a request
-  then, five minutes late at most.
+- **Traefik's counts, not its access log.** Several guests' routes keep no
+  access log, for the paths they would record (SearXNG's router writes no access
+  log, and Actual's, Ghostfolio's and Inbox Zero's routers write no access log).
+  Traefik counts every service's requests with no path and no client, theirs
+  included, so the waker sums the guests' counts and reads no log at all. A sum
+  that moved since the host last asked is a request then, five minutes late at
+  most.
 - **Every doubt keeps the host up.** No answer from the Pi, a log too short to
   rule a request out, no measure of the traffic yet and a locked guest each
   hold it up, and the next run asks again five minutes later. A host left up
@@ -8752,17 +8932,18 @@ connection to it, happens to be open. systemd's default start limit on
 wake until the next boot. A refusal left unread keeps the alarm set and, under
 suspend, the media VM shut down until the host next boots.
 
-### A route devices poll wakes nothing (2026-12-22)
+### A route devices poll wakes nothing (2026-12-25)
 
 `config/templates/traefik/dynamic/personal-polled.yaml.tmpl` holds the personal
-VM's routes that the household's devices poll in the background: the bills'
-calendar, `bills` at `bills.${DOMAIN}`, alone for now. It is not one of the
-guests' files, so `make validate` holds its routes to carrying no `wake`, and
-the waker counts none of their requests. While the host sleeps, such a route
-answers 503 once its health check has failed, or 502 while its service's profile
-is off, which leaves it no check. The calendar's rule passes its one secret path
-on `chain-internal` and writes no access log (personal/docs/decisions.md, The
-bills).
+VM's routes that the household's devices ask in the background: the bills'
+calendar, `bills` at `bills.${DOMAIN}`, and what a phone sends Dawarich,
+`dawarich-api` at `places.${DOMAIN}`. It is not one of the guests' files, so
+`make validate` holds its routes to carrying no `wake`, and each to a service of
+its own, as the waker counts by service. So it counts none of their requests.
+While the host sleeps, such a route answers 503 once its health check has
+failed, or 502 while its service's profile is off, which leaves it no check.
+Both are on `chain-internal` and write no access log (personal/docs/decisions.md,
+The bills, and here, A phone reaches Dawarich by its key, on a list of paths).
 
 **Why.**
 
@@ -8770,17 +8951,23 @@ bills).
   its charger above all. Counted, those refreshes would keep the host up
   through the quiet hours. With `wake`, each would boot a sleeping host for
   a file that changes once a morning.
+- A phone posts where it is all night, from beside a bed. Counted, its uploads
+  would keep the host up too, for positions that say nobody moved.
 - Nobody waits on a background refresh. A calendar that cannot refresh keeps
   the events it has, and the next refresh after the hours brings the
-  morning's.
+  morning's. Dawarich's own app and the trackers keep what they could not send
+  as each one does, which was not tested here (docs/04-services.md, The one API
+  that passes the sign-in).
 - A file of its own makes that structural: the waker's list of files and
   the check's guests stay one list, with no exception kept in two places.
   The comparison with personal/ reads every template named for the VM, so
   its ports are still checked.
 
-**What a naive change would break.** The route in `personal.yaml.tmpl` keeps
-the host up all night, or wakes it at each refresh. A route someone waits
-on, a page or an app's own sync, in this file never wakes the host for them.
+**What a naive change would break.** The route in `personal.yaml.tmpl`, or one
+here sent to a service there, keeps the host up all night, or wakes it at each
+refresh. A route someone waits on, a page or an app's own sync, in this file
+never wakes the host for them. A phone's app opened by hand during the quiet
+hours is one such: it shows what it holds until a page wakes the host.
 
 ### Wi-Fi and Bluetooth off on the Proxmox host (2026-12-14)
 

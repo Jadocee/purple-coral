@@ -31,14 +31,17 @@ repository does.
 | openNutrition: forward auth, then accounts of its own, by invite alone after its first. Its AI off, and its AI settings and phone sign-in refused at the gateway | an account made by anyone who passes Authentik. The couple's meals sent to an AI provider by an admin's setting. A phone app's token outliving forward auth | `validate.sh` pins `REGISTRATION_OPEN`, `LOGIN_REQUIRED` and `AI_PROVIDER`, and refuses an AI provider's key. The gateway's `validate.sh` holds the refusals. Smoke test: sign-up asks for an invite |
 | openNutrition's fixed address on `personal_gym`: openGym's server's port and nothing else, and nothing of it from openGym | openNutrition reaching openGym's web container or anything else there. openGym's server reaching openNutrition | `validate.sh`'s walk of the namespace's firewall. Smoke test: probes both ways, and that openNutrition reaches the internet and not the Pi |
 | openNutrition's two routes for openGym's web app, without forward auth: its summary, and the redeeming of a pairing code | a page on another origin reading a partner's summary. A pairing code guessed, or the guesses' limit reset by a forged address | the gateway's `validate.sh` holds the route to those two paths and methods, and the gateway empties `CF-Connecting-IP`. Smoke test: a wrong code is refused with openGym's origin allowed, and another origin is allowed nothing |
+| Dawarich: OpenID alone, no password and no sign-up on its pages or its API. Its first-run page shut by its own command before its server listens, and refused at the gateway | an account made round Authentik. The first visitor of a new or restored database made its administrator | `validate.sh` pins each setting and reads the command. Smoke test: the sign-in page links Authentik and has no password field, sign-up leads away, the API refuses a password sign-in and a sign-up, `/setup` leads to the sign-in, every account is Authentik's and nobody is administrator but the one `.env` names |
+| Dawarich's phones: a key instead of a sign-in, on a route of the gateway's for a list of paths and methods, on the LAN and the tunnel alone | a phone's key deleting an account or a point, reading what only the pages need, or reaching any log. A request with no key reaching the app past the sign-in | the gateway's `validate.sh` holds the list, and its smoke test probes the refusals. Smoke test: the API asks for a key |
+| Dawarich and its two backends: Authentik and nothing else, at a fixed address, and `personal_places`, which reaches nothing | where the couple have been sent anywhere by a leaked key, an address lookup or a taken-over app | `validate.sh` refuses the setting of any lookup service, reporter or mail server, and holds the three to their networks. Smoke test: Dawarich reaches the Pi's 443 and not the internet, and its cache answers `PING` with `NOAUTH` |
 | `personal_direct`: internet only | a compromised Wallos, linkding or Ghostfolio reaching the router, the NAS, Proxmox or the Pi | `validate.sh` reads that what it sends out of `LAN_IF` ends in a drop of every private address, with nothing accepted ahead of it but DNS to `DNS_SERVERS`, the internet and the Authentik clients' 443. Smoke test: a dynamic address reaches the internet and `DNS_SERVERS`, and not the Pi's 443, 3128 or 80 |
 | Up's feed in two containers, by what each holds | Up's fetch, which reaches the internet, reaching Actual or holding its token. The household job, which holds it, holding an Up token | `validate.sh`: up-fetch is its own image, the binary alone FROM scratch, built here and never pulled, running the image's own entrypoint, on `personal_direct` alone and mounting `household/feeds` alone. It is given no `HOUSEHOLD_TOKEN`, Actual URL or budget password. The job is given no Up token, and both run on read-only roots. Each made to fail on purpose (AGENTS.md section 8) |
 | `personal_ingress` and the internal networks: no way out | egress from what needs none | `validate.sh` reads an unconditional drop of what each sends out of `LAN_IF`, with nothing ahead of it but the fixed addresses' exceptions. Smoke test, one probe per network: no internet, no DNS, no Pi |
 | The account's own sockets, which a container run by hand as the account and a step of the household job's or Up's fetch's build leave through pasta: `DNS_SERVERS`, the Pi's 443 and the internet | a container run by hand, or a step of either build, reaching the router, the NAS or Proxmox | `validate.sh`'s walk of the output chain, by the account's UID. Root's Podman runs nothing here, and the forward chain gives its `podman0` no way out. Under Docker, `docker0` was held to `DNS_SERVERS` and the internet, run with it simulated in scratch namespaces (AGENTS.md section 8) |
-| The Pi's 443, from the six Authentik clients' fixed addresses alone | any other container reaching Traefik. The exception drifting to a container Podman addressed, or outliving the service it was for | `validate.sh` ties each fixed address to the firewall both ways, reading the rules as nft lists them, and the exception to exactly the Authentik clients. Smoke test: each client fetches its own discovery document from inside, Actual's address reaches no internet, and a dynamic address is refused the Pi's 443 |
+| The Pi's 443, from the Authentik clients' fixed addresses alone | any other container reaching Traefik. The exception drifting to a container Podman addressed, or outliving the service it was for | `validate.sh` ties each fixed address to the firewall both ways, reading the rules as nft lists them, and the exception to exactly the Authentik clients. Smoke test: each client fetches its own discovery document from inside, Actual's address reaches no internet, and a dynamic address is refused the Pi's 443 |
 | Nametag's mail, from its fixed address: public 465 and 587, and DNS | the mail exception widening to the web, or to home, or to every container on `personal_ingress` | `validate.sh` refuses another port, in `.env` or in the firewall's exception, or a mail server written as a private address, and fails any accept towards the LAN from a network but `personal_direct` that names no fixed source. Smoke test: from inside Nametag, a name resolves and the trace host does not open, and with a mail server set the mail server does |
 | Inter-container traffic dropped on `personal_direct` and `personal_ingress`, inside the account's namespace | a neighbour reaching Wallos's php-fpm on 9000, or any other app's port, across the bridge, which Podman has no option against | `validate.sh` ties the `icc` column to the namespace template's drops both ways. Smoke test: a probe on each opens none of its neighbours' ports, each of which answers the account's namespace itself |
-| Databases and cache on internal networks, publishing nothing. Valkey's password | another app, or the LAN, reaching a database | `validate.sh` refuses a database or cache on a network that is not internal, or publishing. Smoke test: each answers its own network alone, and Valkey answers `PING` with `NOAUTH` |
+| Databases and caches on internal networks, publishing nothing. Each Valkey's password | another app, or the LAN, reaching a database | `validate.sh` refuses a database or cache on a network that is not internal, or publishing. Smoke test: each answers its own network alone, and each Valkey answers `PING` with `NOAUTH` |
 | Undeclared bridges dropped | a container on a network nobody declared | `validate.sh` compares the stacks, `PERSONAL_NETWORKS` and the template, which must name every declared bridge and no other, and its walk of both tables finds that a bridge nobody declared sends and receives nothing. Smoke test probes every declared network |
 | `cap_drop: ALL`, `no-new-privileges`, an account per service, read-only roots | privilege gained after start, raw sockets on a shared bridge and a container writing as another's account | `validate.sh` holds `cap_add` to Wallos's six and linkding's five, `user:` to each service's account and every mount to its tree. Read in each running container's `/proc` (AGENTS.md section 8) |
 | Each published port the account's relay alone, and every container's resolvers `DNS_SERVERS`, with no network a name service | another listener taking a port the Pi is admitted to. A container resolving through a resolver of Podman's, past the firewall | `host-prep.sh` writes the account's Podman settings whole, and makes every network with no name service. Smoke test: every published port is held by the account's relay, and a dynamic address on `personal_ingress` resolves nothing |
@@ -63,29 +66,30 @@ the LAN, and Podman masquerades the Pi's containers. A request that reached
 source as one Traefik forwarded after Authentik approved it.
 
 So forward authentication is not the only lock, and each app keeps a sign-in
-of its own behind it: Actual, Ghostfolio, Wallos, linkding, Nametag, openGym
-and Inbox Zero through Authentik again, by their own OpenID clients, Inbox
-Zero for the addresses `INBOX_ZERO_ALLOWED_EMAILS` lists and by Google's
-sign-in where that fails, and openNutrition by accounts and passwords of its
-own. None trusts a header naming the user, which anything on the Pi could
-send: linkding's header sign-in and Actual's are off, and `validate.sh`
-holds them off. And the gateway closes the gap from its side as well, by
-dropping WireGuard peers to every address at home, `VM_PERSONAL_HOST` and
-its SSH included, so peers reach the stack through Traefik and nothing else.
+of its own behind it: Actual, Ghostfolio, Wallos, linkding, Nametag,
+openGym, Dawarich and Inbox Zero through Authentik again, by their own
+OpenID clients, Inbox Zero for the addresses `INBOX_ZERO_ALLOWED_EMAILS`
+lists and by Google's sign-in where that fails, and openNutrition by
+accounts and passwords of its own. None trusts a header naming the user,
+which anything on the Pi could send: linkding's header sign-in and Actual's
+are off, and `validate.sh` holds them off. And the gateway closes the gap
+from its side as well, by dropping WireGuard peers to every address at home,
+`VM_PERSONAL_HOST` and its SSH included, so peers reach the stack through
+Traefik and nothing else.
 
 ## Sign-in through Authentik
 
 - **The couple alone.** Every route's forward-auth application, and each of
-  the seven OpenID clients, admits the gateway's group `personal` and no
-  other. An account joins it by hand in Authentik, never through an
-  invitation, whose accounts land in `jellyfin-users` or another group
-  marked for invitations, and which refuses `personal` whatever its mark, so
-  a household member, or whoever holds a leaked invitation, reaches none of
-  this. The gateway's administrators are not in it unless they are one of
-  the couple, and then by an everyday account, never their `gateway-admins`
-  one (docs/02-install.md, section 2). The household job's `actual-bot` has
-  no Authentik account to put in it: `make household` makes it in Actual
-  alone, and the gateway keeps its name by an account no one can sign in as
+  the OpenID clients, admits the gateway's group `personal` and no other. An
+  account joins it by hand in Authentik, never through an invitation, whose
+  accounts land in `jellyfin-users` or another group marked for invitations,
+  and which refuses `personal` whatever its mark, so a household member, or
+  whoever holds a leaked invitation, reaches none of this. The gateway's
+  administrators are not in it unless they are one of the couple, and then
+  by an everyday account, never their `gateway-admins` one
+  (docs/02-install.md, section 2). The household job's `actual-bot` has no
+  Authentik account to put in it: `make household` makes it in Actual alone,
+  and the gateway keeps its name by an account no one can sign in as
   (docs/06-household.md, section 3).
 - **A second factor at every sign-in**, which the gateway's Authentik
   requires of every login. This VM relies on it and does not repeat it.
@@ -122,9 +126,10 @@ its SSH included, so peers reach the stack through Traefik and nothing else.
   each account only while it is, and its first account is its administrator.
   The gateway refuses the rest of its sign-up (below). Wallos's first
   registration is its account, which the stack step makes itself
-  (`scripts/wallos.sh`). openGym makes nobody admin by being first. Until
-  each is done, forward auth keeps every other LAN device and household
-  account from getting there first.
+  (`scripts/wallos.sh`). openGym makes nobody admin by being first, and
+  Dawarich's command shuts its first-run page before its server listens.
+  Until each is done, forward auth keeps every other LAN device and
+  household account from getting there first.
 - **No access log for the budget or the portfolio.** Actual's sign-in
   returns through `/openid-cb?token=<session token>`, and its sessions never
   expire. Ghostfolio's paths name the portfolio's holdings, and its sign-in
@@ -148,6 +153,7 @@ nc -vz -w3 192.168.0.23 8383    # openGym: must time out
 nc -vz -w3 192.168.0.23 8484    # Inbox Zero: must time out
 nc -vz -w3 192.168.0.23 8585    # Nametag: must time out
 nc -vz -w3 192.168.0.23 8686    # openNutrition: must time out
+nc -vz -w3 192.168.0.23 8888    # Dawarich: must time out
 nc -vz -w3 192.168.0.23 22      # SSH: times out unless this machine is in ADMIN_SUBNET
 ping -c2 -W2 192.168.0.23       # times out unless this machine is in ADMIN_SUBNET: Proxmox's firewall
 curl -sI https://budget.${DOMAIN} # through the Pi: 302, on the way to Authentik's sign-in
@@ -166,12 +172,12 @@ outside `personal`.
   each fetches from. A container run by hand as the account, or a step of
   the household job's or Up's fetch's build, has the same reach, and the
   Pi's 443 besides.
-- **Through the Pi's 443, the six Authentik clients are LAN clients.**
-  From their fixed addresses, Traefik admits them to every route a LAN
-  device reaches, each behind Authentik or a sign-in of its own. The
-  gateway's recovery tools are the exception: Traefik's dashboard, which has
-  no login, and AdGuard and wg-easy, which ask for no second factor, refuse
-  this VM by its address with a 418, which `make smoke` checks.
+- **Through the Pi's 443, the Authentik clients are LAN clients.** From
+  their fixed addresses, Traefik admits them to every route a LAN device
+  reaches, each behind Authentik or a sign-in of its own. The gateway's
+  recovery tools are the exception: Traefik's dashboard, which has no login,
+  and AdGuard and wg-easy, which ask for no second factor, refuse this VM by
+  its address with a 418, which `make smoke` checks.
 - **Nametag goes where a partner points it, as far as the firewall lets
   it.** A signed-in partner can give it any server, private addresses
   included, for CardDAV, a webhook, ntfy, a browser's push service or a
@@ -196,6 +202,25 @@ outside `personal`.
   policies and second factor do not reach. Its admin makes the invites and
   sees the server's settings, and the gateway refuses the AI settings among
   them.
+- **A phone's key opens one partner's whole history in Dawarich.** A phone
+  posts from the background and can follow no sign-in, so the gateway passes
+  what carries a key, 64 hexadecimal characters that Dawarich makes, from
+  the LAN and the tunnel alone, on a list of paths that add positions and
+  read them back. No path on it deletes anything. The key is on the phone,
+  in Dawarich's database in plain text and so in every archive. Taking
+  someone out of `personal` ends their sign-in and not their key: **Generate
+  new API key** in their own account ends it, and so does Dawarich's
+  administrator under **Settings, Users**. Uninstalling an app or deleting
+  it from a lost phone ends nothing.
+- **Dawarich's administrator can open the other's account.** The one account
+  `DAWARICH_ADMIN_EMAIL` names, or none as shipped, sees every member's key,
+  and with it everywhere they have been. So can whoever runs the VM, who can
+  read the database, and whoever can decrypt an archive.
+- **A position says more than a place.** It can carry the phone's battery
+  level and the name of the Wi-Fi network it was on, and Dawarich keeps
+  both. The browser that draws the map asks the authors' server for its
+  tiles, so that server learns the house's address on the internet and which
+  parts of the map are looked at (docs/02-install.md, section 10).
 - **openGym sends no notifications.** Its server reaches nothing outside the
   VM but Authentik, on the Pi's 443, so the rest timer's alerts and the
   workout-day reminders it would push to each browser's push service fail
@@ -245,7 +270,8 @@ outside `personal`.
   app's API from outside a browser meet Authentik's sign-in page, and the
   gateway refuses Nametag's native sign-in and openNutrition's device
   sign-in outright, whose tokens would outlive the session that made them.
-  No carve-out is made.
+  Dawarich's phones are the one exception, above: a tracker that could not
+  reach its server would record nothing.
 - **Every archive stays on the host** until `BACKUP_OFFBOX_REMOTE` is set,
   which `make validate` and `make smoke` say on every run.
 - **Proxmox's firewall is copied by hand.** Nothing on the VM may write to

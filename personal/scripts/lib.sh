@@ -134,6 +134,7 @@ PERSONAL_NETWORKS=(
   "personal_inbox|172.29.7.0/24|172.29.7.128/25|true|pers-inbox|true"
   "personal_circle|172.29.8.0/24|172.29.8.128/25|true|pers-circle|true"
   "personal_nutrition|172.29.9.0/24|172.29.9.128/25|true|pers-nutrition|true"
+  "personal_places|172.29.10.0/24|172.29.10.128/25|true|pers-places|true"
 )
 
 # The fixed addresses: service | network | address. Each is below its
@@ -146,6 +147,7 @@ PERSONAL_NETWORKS=(
 #   nametag                                its single sign-on, and its mail:
 #                                          SMTP submission on 465 and 587
 #                                          and the DNS to find the server
+#   dawarich                               its single sign-on
 #   opennutrition                          openGym's server on its port,
 #                                          and nothing else on personal_gym
 #   inbox-zero                             Ollama, the media VM's model,
@@ -161,6 +163,7 @@ PERSONAL_FIXED=(
   "ghostfolio|personal_direct|172.29.1.13"
   "nametag|personal_ingress|172.29.2.16"
   "opengym-api|personal_ingress|172.29.2.17"
+  "dawarich|personal_ingress|172.29.2.18"
   "opennutrition|personal_gym|172.29.6.11"
   "inbox-zero|personal_direct|172.29.1.14"
 )
@@ -182,13 +185,15 @@ PERSONAL_NAMED=(
   "inbox-zero|personal_inbox|172.29.7.13"
   "nametag-db|personal_circle|172.29.8.10"
   "opennutrition-db|personal_nutrition|172.29.9.10"
+  "dawarich-db|personal_places|172.29.10.10"
+  "dawarich-cache|personal_places|172.29.10.11"
 )
 
 # Every Compose profile a service carries. validate.sh refuses any other name
 # in COMPOSE_PROFILES, where a typo starts nothing and says nothing, and holds
 # the invariants to the model with all of these on.
 # shellcheck disable=SC2034  # read by validate.sh
-KNOWN_PROFILES="gym inbox circle nutrition bills jobs"
+KNOWN_PROFILES="gym inbox circle nutrition places bills jobs"
 
 # The profiles whose services are never started by `up`: each is a one-shot
 # that scripts/household.sh and its timer run once each time, as the
@@ -210,6 +215,7 @@ PERSONAL_DATABASES=(
   "personal-inbox-zero-db|postgres|inboxzero|inboxzero|inbox-zero|inbox"
   "personal-nametag-db|postgres|nametag|nametag|nametag|circle"
   "personal-opennutrition-db|postgres|opennutrition|opennutrition|opennutrition|nutrition"
+  "personal-dawarich-db|postgres|dawarich|dawarich|dawarich|places"
 )
 
 # The trees every container expects to find, owned by PUID:PGID. Podman
@@ -217,10 +223,11 @@ PERSONAL_DATABASES=(
 # each. Each database's data directory is here too:
 # it is dumped, never archived, so after a restore only host-prep.sh makes it
 # again, and a database running as PUID cannot initialise one root owns.
-# Prints one absolute path per line, a parent before what it holds. Inbox
-# Zero's, Nametag's and openNutrition's only while each one's profile is on:
-# an install of its own makes nothing while it is off. validate.sh asks with
-# every profile on.
+# Prints one absolute path per line, a parent before what it holds. An
+# optional app's only while its profile is on: an install of its own makes
+# nothing while it is off. Dawarich looks into imports/watched every hour for
+# files left there to import, and the job fails without the directory.
+# validate.sh asks with every profile on.
 personal_dirs() {
   local app
   for app in actual ghostfolio-db wallos opengym household household/feeds household/calendar; do
@@ -232,6 +239,11 @@ personal_dirs() {
   fi
   if profile_on nutrition; then
     printf '%s\n' "${CONFIG_ROOT}/opennutrition" "${CONFIG_ROOT}/opennutrition/uploads" "${CONFIG_ROOT}/opennutrition-db"
+  fi
+  if profile_on places; then
+    printf '%s\n' "${CONFIG_ROOT}/dawarich" "${CONFIG_ROOT}/dawarich/storage" "${CONFIG_ROOT}/dawarich/tmp" \
+      "${CONFIG_ROOT}/dawarich/tmp/imports" "${CONFIG_ROOT}/dawarich/tmp/imports/watched" \
+      "${CONFIG_ROOT}/dawarich-db" "${CONFIG_ROOT}/dawarich-cache"
   fi
 }
 
@@ -264,8 +276,8 @@ PERSONAL_IMAGE_OWNED=(
 )
 
 # COMPOSE_PROFILES with one profile added at the end (+NAME) or taken out
-# (-NAME), the rest kept in their order: what make inbox, make circle and
-# make nutrition write to .env.
+# (-NAME), the rest kept in their order: what make inbox, make circle, make
+# nutrition and make places write to .env.
 #   profiles_with +NAME|-NAME
 profiles_with() {
   python3 -I - "${1:?+NAME or -NAME}" "${COMPOSE_PROFILES:-}" <<'PROFILES'

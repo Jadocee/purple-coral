@@ -36,6 +36,9 @@
                                       seconds, run more often than every two
                                       minutes, or with nothing to end it when
                                       its server never answers
+    tools/estate.py examples          fail a variable a stack names, or an
+                                      OpenID client's ID or secret, with no
+                                      line in its directory's .env.example
     tools/estate.py diagrams          fail a mermaid block outside the six
                                       directories that GitHub cannot render
     tools/estate.py digests           fail an image pulled, or an upstream
@@ -93,6 +96,7 @@ import base64
 import datetime
 import functools
 import hashlib
+import importlib.util
 import itertools
 import json
 import lzma
@@ -909,7 +913,7 @@ def cmd_parity():
 # host. Each names its share of the host's memory, and a host's shares together
 # leave the most of it to the rest. Its health check asks over TCP, which the
 # image's temporary server never listens on.
-POSTGRES_IMAGE = "docker.io/library/postgres:"
+POSTGRES_IMAGES = ("docker.io/library/postgres:", "docker.io/postgis/postgis:")
 POSTGRES_START = "config/static/postgres/start.sh"
 POSTGRES_ENTRY = ["/bin/sh", "/estate/start.sh"]
 POSTGRES_SHARES = 50
@@ -942,7 +946,7 @@ def cmd_postgres():
             text = f.read_text(encoding="utf-8")
             model = yaml.safe_load(text) or {}
             for name, svc in (model.get("services") or {}).items():
-                if not str((svc or {}).get("image") or "").startswith(POSTGRES_IMAGE):
+                if not str((svc or {}).get("image") or "").startswith(POSTGRES_IMAGES):
                     continue
                 total += 1
                 at = re.search(r"^  %s:" % re.escape(name), text, re.M)
@@ -1042,6 +1046,39 @@ def cmd_health():
     if not found:
         print("OK    %d health checks start within 10 seconds, then run every %d seconds or less often, and each ends by "
               "itself but Dozzle's" % (total, HEALTH_EVERY))
+
+
+# A host's own .env gains nothing by a pull, so what .env.example leaves out is
+# otherwise found first by a host, whose stack or sign-in then lacks it: each
+# variable a stack names, and each client's ID and secret, which
+# tools/sso-secret.py fills in the VM's .env and in the gateway's.
+def cmd_examples():
+    spec = importlib.util.spec_from_file_location("sso_secret", ROOT / "tools" / "sso-secret.py")
+    sso = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(sso)
+    found = total = 0
+    lines = {d: example_values(d) for d in DIRS}
+    for d in DIRS:
+        for f in compose_files(d):
+            for n, line in enumerate(f.read_text(encoding="utf-8").split("\n"), 1):
+                names = [] if line.lstrip().startswith("#") else re.findall(r"(?<!\$)\$\{([A-Za-z_][A-Za-z0-9_]*)", line)
+                total += len(names)
+                for var in names:
+                    if var not in lines[d]:
+                        found += 1
+                        report("error", str(f.relative_to(ROOT)), n, "%s/.env.example has no line for %s" % (d, var))
+    for vm, client in ((vm, client) for vm, clients in sso.CLIENTS.items() for client in clients):
+        app = client.upper()
+        for d, line in ((vm, "%s_SSO_CLIENT_ID=%s" % (app, client)), (vm, app + "_SSO_CLIENT_SECRET="),
+                        ("gateway", app + "_OIDC_CLIENT_SECRET=")):
+            total += 1
+            key, _, value = line.partition("=")
+            if key not in lines[d] or value and lines[d][key] != value:
+                found += 1
+                report("error", d + "/.env.example", 1, "no line is %s, and tools/sso-secret.py names the client %s"
+                       % (line, client))
+    if not found:
+        print("OK    %d values the stacks and the OpenID clients name each have a line in .env.example" % total)
 
 
 def cmd_sync_local_tags():
@@ -1789,9 +1826,9 @@ def cmd_floors(write, as_json, cache):
 
 
 def main(argv):
-    if not argv or argv[0] not in ("facts", "citations", "links", "operator", "typography", "parity", "postgres", "health",
-                                   "diagrams", "digests", "packages", "schedules", "workflows", "sync-local-tags", "floors",
-                                   "vm-image", "check"):
+    if not argv or argv[0] not in ("facts", "citations", "links", "operator", "typography", "parity", "postgres",
+                                   "health", "examples", "diagrams", "digests", "packages", "schedules", "workflows",
+                                   "sync-local-tags", "floors", "vm-image", "check"):
         print(__doc__.strip(), file=sys.stderr)
         return 2
     cmd = argv[0]
@@ -1811,6 +1848,8 @@ def main(argv):
         cmd_postgres()
     if cmd in ("health", "check"):
         cmd_health()
+    if cmd in ("examples", "check"):
+        cmd_examples()
     if cmd in ("diagrams", "check"):
         cmd_diagrams()
     if cmd in ("digests", "check"):

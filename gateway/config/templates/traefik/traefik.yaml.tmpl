@@ -10,9 +10,10 @@ accessLog:
   format: json
   bufferingSize: 0
   # What Traefik answers itself is logged too: the 418s of homarr-refused and
-  # recovery-refused, the dashboard and the redirects to HTTPS, which without
-  # this reach neither CrowdSec nor the archive. The ping entry point below
-  # logs nothing, or every health check would be a line (AGENTS.md §5).
+  # recovery-refused and the dashboard, which without this reach neither
+  # CrowdSec nor the archive. The ping entry point below logs nothing, or every
+  # health check would be a line, and the redirect to HTTPS logs nothing
+  # either (AGENTS.md §5).
   addInternals: true
   fields:
     headers:
@@ -66,6 +67,13 @@ entryPoints:
       aliasHeadersStrategy: delete
   web:
     address: ":80"
+    # It answers every address with the same redirect, and every address is
+    # asked again by HTTPS, where its own router says whether it is logged. A
+    # line here would hold what a router that keeps none was asked: a phone
+    # told http:// sends its key to Dawarich through this one first
+    # (docs/decisions.md, Traefik logs what it answers itself).
+    observability:
+      accessLogs: false
     http:
       aliasHeadersStrategy: delete
       redirections:

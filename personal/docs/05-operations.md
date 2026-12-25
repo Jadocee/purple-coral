@@ -14,17 +14,19 @@ reading the release notes first when the leading version changes (marked
 `!`), and recording anything surprising in AGENTS.md. Then:
 
 ```bash
-make backup        # the way back, if the new release migrates
-make update        # validate, pull, recreate what changed
+make update        # validate, pull, archive the data, recreate what changed
 make smoke
 ```
 
-Two pins are held within a release line on purpose, each with its reason in
-`HELD` in `scripts/check-tags.sh`: a newer release in the line is reported as
-any other, and one beyond it is shown and not counted.
+Some pins are held within a release line on purpose, each with its reason in
+`HELD` in `scripts/check-tags.sh`: a newer release in the line is reported
+as any other, and one beyond it is shown and not counted.
 
 - **Postgres at 19**: a major is a `pg_upgrade` once there is data, not a
-  tag.
+  tag. Dawarich's, which is PostGIS's image of it, is held at that major and
+  at PostGIS 3.7 <!-- not a pin --> both. A newer build within them moves as
+  any pin does, and `scripts/places.sh --settle`, in the `stack` step, then
+  updates PostGIS's functions in the database.
 - **Node at 26**, an LTS line from 2026-10-28 and in maintenance from
   2027-10-20, which the household job is built and tested on.
 
@@ -62,15 +64,22 @@ either, `make check-tags` reports as it always has.
 ```
 
 Several apps migrate their databases forward as they start, and never back:
-Ghostfolio through Prisma, Wallos by its start script, Nametag by its
-entrypoint and openNutrition by its server, each at every start. So
-`make backup` before the move: the archive is the way back, with the
-previous pin. An older Wallos does start over a newer one's database, but
-never fills the tables the newer one added, so what it saves meanwhile is
-missing from them once the newer one is back: 5.10.1's filters by category
-and payer then miss it (run on 2026-10-22). Actual migrates each budget in
-the copy every client keeps, the household job's included, and an older
-release refuses a copy a newer one migrated: going back, the job's copies go
+Ghostfolio through Prisma, Wallos by its start script, Nametag and Dawarich
+by their entrypoints and openNutrition by its server, each at every start.
+So an archive comes before the move, as the way back, with the previous pin:
+the `stack` step, which `make up`, `make update` and `make reload` run,
+takes one before the first start of any service in place on another image.
+While none can be made, each service that would move stays on the image it
+has, the rest start, and the run names both and exits 3. Mend what the
+backup names, or run it with `NO_BACKUP=1`, which moves them with no
+archive, where a new image is what mends it. `make restart` takes no archive
+and starts each container on what the checkout pins, so after a pull run
+`make up`. An older Wallos does start over a newer one's database, but never
+fills the tables the newer one added, so what it saves meanwhile is missing
+from them once the newer one is back: 5.10.1's filters by category and payer
+then miss it (run on 2026-10-22). Actual migrates each budget in the copy
+every client keeps, the household job's included, and an older release
+refuses a copy a newer one migrated: going back, the job's copies go
 (docs/06-household.md, section 9). Wallos stays at 5.8.2 or later, the first
 release that refuses a posted password on the server.
 
@@ -78,10 +87,9 @@ A pull that adds a variable the stacks require stops every command that
 renders them, the household timer's, `make smoke`'s and a restore's
 included, until `.env` holds it: `tools/quadlet.py` reads every stack file
 whatever the profiles, as Compose did. After such a pull, run `make reload`
-first, whose `env` step generates a secret it
-can, or put in the value the message names. The household job's image and
-Up's fetch's are built again by `make household` and by the `stack` step of
-`make reload`, never by `make update`.
+first, whose `env` step generates a secret it can, or put in the value the
+message names. The household job's image and Up's fetch's are built again by
+`make household` and by the `stack` step.
 
 ## Backups
 
@@ -98,16 +106,18 @@ alone, and holds:
 | `postgres/inbox-zero.dump` | Inbox Zero's Postgres, the same way, while the profile `inbox` is on: each mailbox's encrypted tokens, the rules, the assistant's history and memories. The tokens open only with `INBOX_ZERO_EMAIL_ENCRYPT_SECRET` and `_SALT`, which `env.age` carries |
 | `postgres/nametag.dump` | Nametag's Postgres, the same way, while the profile `circle` is on: the people, how they know one another, their groups, dates, notes and reminders. Their photos are files, in `config.tar` |
 | `postgres/opennutrition.dump` | openNutrition's Postgres, the same way, while the profile `nutrition` is on: each partner's diary, targets, recipes, supplements and weigh-ins, the foods it loaded or looked up, and the openGym session of each partner who linked the two, in plain text (docs/04-security.md). Meal photos are files, in `config.tar` |
+| `postgres/dawarich.dump` | Dawarich's Postgres, the same way, while the profile `places` is on: every position, trip, visit and month of each partner, and the key of each account in plain text (docs/04-security.md). The files imported, exported and drawn are in `config.tar` |
 | `config.tar` | the rest of `CONFIG_ROOT` as files, each with its owner by number: 33 for linkding's and 82 for Wallos's, as the VM numbers them, and the stack's for the rest |
 | `env.age` | `.env`, encrypted to `BACKUP_AGE_RECIPIENT` |
 
 `config.tar` leaves out caches and logs at any depth, the databases' data
 directories, which are dumped instead, `household/budgets`, the household
-job's copy of the budgets, which it downloads again, and the live database
-files, whose snapshots are under `sqlite/`. A database file copied while it
-is written can restore to something that does not open, or opens and is
-wrong. Everything else is copied live, without stopping anything. One kind
-of file can still be caught mid-write: Actual rewrites a budget's
+job's copy of the budgets, which it downloads again, `dawarich-cache` and
+`dawarich/tmp`, Dawarich's queue and what it was staging, and the live
+database files, whose snapshots are under `sqlite/`. A database file copied
+while it is written can restore to something that does not open, or opens
+and is wrong. Everything else is copied live, without stopping anything. One
+kind of file can still be caught mid-write: Actual rewrites a budget's
 `file-*.blob` when the budget is made, reset or uploaded whole. tar says
 when a file changed as it read it, and the backup then reads the tree again
 a minute on, twice at most, keeping the first pass that saw no change, so a
@@ -121,12 +131,8 @@ A database server that is not running fails the backup: Ghostfolio's always,
 Inbox Zero's, Nametag's, openNutrition's and Dawarich's while their profiles
 are on. Its data directory is never copied as files, so the archive would
 hold nothing of it. Until a backup passes again, what changed since the
-newest archive is in none but the incomplete one. That night's run writes
-the rest as `personal-<date>-<time>.incomplete.tar.gz`, whose `LACKS` names
-what is missing. It counts as no backup, prunes no whole one, is not copied
-off the VM and is restored only by name. With its profile off, a stopped
-database that holds data is noted, and its data is in no archive from then
-on.
+newest archive is in none. With its profile off, a stopped database that
+holds data is noted, and its data is in no archive from then on.
 
 `BACKUP_AGE_RECIPIENT` is required, and `make validate` fails it empty or
 mistyped. On a night `backup.sh` cannot encrypt `.env`, it writes the
@@ -169,16 +175,16 @@ make restore ARCHIVE=/srv/backup/personal/personal-20261009-023012.tar.gz
 It drills the archive first, and a restore of one that fails does not begin.
 Then, once you type `restore`, it stops `personal-household.timer` and
 `personal-rent.timer`, each if it is enabled, and refuses if a run of the
-household job is under way. It stops
-every profile's containers, records that a restore has begun and moves
-`CONFIG_ROOT` aside rather than deleting it. It unpacks the archive in its
-place, every file with the owner and mode it was archived with. It starts
-each database server on its own and empty, then loads its dump. Postgres
-loads in one transaction, so a load that fails commits nothing. A database
-whose profile is off is loaded all the same, ready for the day it is on,
-then removed again. Then it starts the stack, removes its record, starts the
-household's timers again and names the tree it set aside. Remove that tree once
-the apps are checked.
+household job is under way. It stops every profile's containers, records
+that a restore has begun and moves `CONFIG_ROOT` aside rather than deleting
+it. It unpacks the archive in its place, every file with the owner and mode
+it was archived with. It starts each database server on its own and empty,
+then loads its dump. Postgres loads in one transaction, so a load that fails
+commits nothing. Dawarich's cache starts empty, as it would otherwise answer
+for the data it was filled from. A database whose profile is off is loaded
+all the same, ready for the day it is on, then removed again. Then it starts
+the stack, removes its record, starts the household's timers again and names
+the tree it set aside. Remove that tree once the apps are checked.
 
 A restore that stops before moving `CONFIG_ROOT` (refused for a run of the
 stack's jobs, a stop of the stack that failed, a container still running
@@ -414,6 +420,7 @@ reminder at most hourly until a run succeeds, which clears the count
 | The `env` step asks for `SSO_SEED`, or says it and a client secret are both empty | `.env` holds neither the seed nor a secret it would derive: pipe the gateway's `make vm-env VM=personal` into `make env-import` here (docs/02-install.md, section 3), or type it when the step asks, on a terminal, without echo |
 | `make validate` notes a client secret is not what `SSO_SEED` derives | It was set by hand, as before the seeds, and still signs in while the gateway's copy is the same. Empty it and `make reload` to derive it, once the gateway's is derived too |
 | `make up` or the `stack` step says a service is left out, or stays as it is, as its image is not here | The registry refused the image, holds none or did not answer: the lines above say which. Docker Hub limits anonymous pulls by address, and a pull tried again later passes. `make up` tries each again, and builds one made here (docs/registry.md at the root) |
+| `make up` or the `stack` step says a service is left on the image it has | The archive that comes before its move failed, and the lines above say why. Mend it and `make up`, or `make up NO_BACKUP=1` where the new image is what mends it (Updating, above) |
 | Every command that renders the stacks stops with `required variable ... is missing a value` | `.env` lacks it: one of the four sign-in secrets, which the `env` step derives from `SSO_SEED`, or a secret `make reload` generates |
 | `make smoke` says a mailbox's Gmail watch has lapsed | Gmail ended it, seven days after Inbox Zero last asked, and no new mail there is processed. The relay renews each every six hours: `../tools/stack.sh . logs inbox-zero-relay` names a renewal Inbox Zero refused. Signing in to Inbox Zero again renews it at once |
 | `make smoke` says the relay's last pull was not answered, or `inbox-zero-relay` is unhealthy | Its state names why: Pub/Sub refusing the pull (the service account lost Pub/Sub Subscriber on the subscription, or the subscription was deleted), Google refusing the key (deleted in the console: `make inbox-google` makes a new one) or no route to Google. Notifications wait in the subscription seven days, and Inbox Zero reads each mailbox's history from where it stopped, so none is lost in that time |
@@ -440,6 +447,13 @@ reminder at most hourly until a run succeeds, which clears the count
 | openNutrition's **Connect openGym** says the code is wrong or expired, or `make smoke` says it cannot open openGym's server | A code from openGym lasts five minutes and works once: make another. Otherwise the profile `gym` is off, or openGym's server is down or not at its fixed address, which `make validate` fails |
 | openGym's **Sister apps** cannot reach openNutrition | The browser is not on the LAN or the VPN, which the gateway's route for it requires, or the code has lapsed after ten minutes: make another in openNutrition |
 | A partner wants openNutrition's hold on their openGym session ended | Disconnect openGym in openNutrition, then **Sign out everywhere** in openGym, which ends the session openNutrition copied (docs/04-security.md) |
+| `make smoke` says Dawarich offers its first-run page | The running container predates the command that shuts it, which `make validate` holds: `make reload` recreates it. Until then the gateway refuses the page. If somebody opened it first, the check on Dawarich's accounts names theirs |
+| `make smoke` counts Dawarich accounts not made by a sign-in through Authentik | Dawarich's administrator made one under **Settings, Users**, or somebody did on its first-run page. It takes no password, and its key still opens its API: delete it there. `../tools/stack.sh . exec dawarich-db psql -U dawarich -d dawarich -c "SELECT id, email, created_at, admin FROM users WHERE provider IS DISTINCT FROM 'openid_connect'"` lists them |
+| `make smoke` says Dawarich's database lacks migrations, or Dawarich restarts at every start | Its entrypoint migrates at every start and stops at a failure: `../tools/stack.sh . logs dawarich` names it. The archive made before the move holds the database as it was |
+| `make smoke` says PostGIS's functions are not the image's | The database's image was moved by hand or `scripts/places.sh --settle` failed as it moved: `sudo ./scripts/places.sh --settle` updates them, and says why it could not |
+| A phone's positions do not arrive in Dawarich | The phone is off the LAN and its VPN is off, or its key was made anew: scan the code again (docs/02-install.md, section 10, step 4). The gateway answers 418 to a path it does not pass, and Dawarich 401 to a key it does not know. OwnTracks and Overland carry the key in the address, never as a password |
+| An import into Dawarich says completed, with too few positions or none, or hours later still says processing, or failed | The VM or Dawarich stopped while it ran. One that was let stop runs again by itself, within an hour of the next start as a rule. One cut by a power cut or by Dawarich's memory limit does not, and Dawarich calls it failed after six hours: send the same file again, and nothing is stored twice |
+| Dawarich stopped and started by itself in the middle of an import or an export | It reached its 1 GiB of memory, most often on one file read whole, such as an OwnTracks `.rec` past about 100 MB: `journalctl -k -g oom` names it. Send the file in parts, or as GPX, which is read piece by piece |
 | `make validate` says the profile `inbox` is on and `.env` lacks a value, or `make inbox` refuses with no terminal | `make inbox` asks for each one on a terminal, a secret without echo, or takes them from a file with `FROM=`, as `KEY=VALUE` lines. While Inbox Zero is not wanted, `make inbox OFF=1` takes the profile out and keeps its data (docs/02-install.md, section 7) |
 | The household mirror alerts, or `make smoke` says its last run failed | docs/06-household.md, section 8 |
 | `make smoke` says the budgets differ from the household's model | A rule, the IOU account or the `Shared` group was changed in Actual, and the mirror copies whatever the rules now split. The lines after it are `make household-check`'s, naming each. `make household` puts back what is the job's and reports the rest (docs/06-household.md, section 3, step 6) |

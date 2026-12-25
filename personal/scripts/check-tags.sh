@@ -22,12 +22,16 @@ import tagcheck
 # the pin in its stack file and in docs/decisions.md.
 HELD = {
     "docker.io/library/postgres": (r"^19\.", "a major moves once its data is carried to a new cluster, not with a tag"),
+    "docker.io/postgis/postgis": (r"^19-3\.7-", "Postgres's major as above, and PostGIS's minor changes the database's"
+                                                " own functions, which nothing takes back"),
     "docker.io/library/node": (r"^26\.", "the household job is built and tested on Node 26, an LTS line from"
                                          " 2026-10-28, in maintenance from 2027-10-20"),
 }
 
 # What else must move with a pin, said beside it when it is behind.
 WITH = {
+    "docker.io/freikin/dawarich": "each start migrates its database, and never back. Read its changelog for a change to"
+                                  " /setup, to the phones' paths and to the settings scripts/validate.sh holds",
     "docker.io/actualbudget/actual-server": "move @actual-app/api in tools/household (package.json and its lock)"
                                             " and the personal-household tag in stacks/budget.yaml with it",
     "docker.io/bellamy/wallos": "move the personal-wallos tag in stacks/subscriptions.yaml with it",

@@ -91,9 +91,10 @@ apps:
   # The apps and personal VMs' services, each while LINK_APPS or
   # LINK_PERSONAL in .env names its VM and its profile there. Homarr pings
   # none, as it reaches neither VM by name. The personal ones are on
-  # chain-personal, which admits the personal group alone, so each shows to
-  # every viewer but opens for that group alone. openGym, Inbox Zero, Nametag
-  # and openNutrition have no icon of their own at the commit images/homarr
+  # chain-personal, or on chain-personal-map which is Dawarich's own, and
+  # both admit the personal group alone, so each shows to every viewer but
+  # opens for that group alone. openGym, Inbox Zero, Nametag and
+  # openNutrition have no icon of their own at the commit images/homarr
   # fetches from, and are not linked.
   searxng:     {vm: apps, name: SearXNG, href: "https://search.${DOMAIN}", icon: "/icons/dashboard-icons/svg/searxng.svg"}
   bentopdf:    {vm: apps, name: BentoPDF, href: "https://pdf.${DOMAIN}", icon: "/icons/dashboard-icons/svg/bentopdf.svg"}
@@ -106,6 +107,7 @@ apps:
   ghostfolio:  {vm: personal, name: Ghostfolio, href: "https://wealth.${DOMAIN}", icon: "/icons/dashboard-icons/svg/ghostfolio.svg"}
   wallos:      {vm: personal, name: Wallos, href: "https://subs.${DOMAIN}", icon: "/icons/dashboard-icons/png/wallos.png"}
   linkding:    {vm: personal, name: linkding, href: "https://links.${DOMAIN}", icon: "/icons/dashboard-icons/svg/linkding.svg"}
+  dawarich:    {vm: personal, profile: places, name: Dawarich, href: "https://places.${DOMAIN}", icon: "/icons/dashboard-icons/svg/dawarich.svg"}
 
 # Each by its name on media_apps, the download side by its gluetun alias,
 # with its key from .env. Each links to its app, so a widget's links open the
@@ -182,7 +184,7 @@ boards:
       media-costs: {kind: notebook, content: costs, base: [0, 6, 8, 6], mobile: [0, 8, 3, 8]}
     # Below the costs, so a VM not yet running leaves no gap.
     link_tiles: {base: {from: [0, 12], size: [2, 2], per_row: 6}, mobile: {from: [0, 16], size: [1, 1], per_row: 3}}
-    links: [searxng, bentopdf, it-tools, cyberchef, privatebin, convertx, changedetection, actual, ghostfolio, wallos, linkding]
+    links: [searxng, bentopdf, it-tools, cyberchef, privatebin, convertx, changedetection, actual, ghostfolio, wallos, linkding, dawarich]
   admin:
     view: [gateway-admins]
     widgets:

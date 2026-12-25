@@ -50,7 +50,7 @@ rendered enumerations name the LAN's addresses:
 |---|---|
 | `gateway.nft` `trusted_admin` | sshd on 22, and wg-easy's UI on 51821, in the host namespace, unless `TRUSTED_ADMIN_NARROW=1` keys it on `${ADMIN_SUBNET}` (§2.1) |
 | `gateway.nft` `lan_nets` | every port on every DMZ host, and Traefik on 80 and 443, forwarded from `${LAN_IF}` |
-| `lan-only` (`middlewares.yaml.tmpl`) | every `chain-internal`, `chain-internal-sameorigin`, `chain-household`, `chain-household-sameorigin`, `chain-personal`, `chain-identity`, `chain-identity-admin` and `chain-authenticated` route: Jellyfin among them. Those on `chain-household`, `chain-household-sameorigin`, `chain-personal` and `chain-authenticated` ask for Authentik first. `chain-personal` admits the group `personal` alone. `chain-proxmox-host` and `chain-personal-vm` admit one address of it each |
+| `lan-only` (`middlewares.yaml.tmpl`) | every `chain-internal`, `chain-internal-sameorigin`, `chain-household`, `chain-household-sameorigin`, `chain-personal`, `chain-personal-map`, `chain-identity`, `chain-identity-admin` and `chain-authenticated` route: Jellyfin among them. Those on `chain-household`, `chain-household-sameorigin`, `chain-personal`, `chain-personal-map` and `chain-authenticated` ask for Authentik first. `chain-personal` and `chain-personal-map` admit the group `personal` alone. `chain-proxmox-host` and `chain-personal-vm` admit one address of it each |
 | `home-only` (`middlewares.yaml.tmpl`) | every `chain-recovery` route: Traefik's dashboard, AdGuard and wg-easy, which ask for no second factor. No WireGuard peer reaches them, and `recovery-refused` answers the VMs 418 |
 | `admin-only` (`middlewares.yaml.tmpl`) | nothing by itself: every `chain-admin` and `chain-status` route is keyed on `${ADMIN_SUBNET}`, and on `WG_ADMIN_SUBNET`'s peers where set |
 | CrowdSec whitelist and its allowlist `gateway` | no decision against the address. The LAPI allowlist holds the same ranges, refusing one added by hand and dropping one from the community blocklist or a console. `make ban` refuses one first |
@@ -272,15 +272,15 @@ None of them is hypothetical.
    **Do not fix this by adding the segment to `lan-only`**: that one line hands
    the TV every `chain-internal`, `chain-internal-sameorigin`,
    `chain-household`, `chain-household-sameorigin`, `chain-personal`,
-   `chain-identity`, `chain-identity-admin` and `chain-authenticated` route. The
-   recovery tools are on `home-only`, and §2.1's split keeps Dozzle, Proxmox and
-   the \*arr UIs out of it too. That narrows the blast radius without removing
-   the objection. The correct fix is a separate `ipAllowList` on
-   `chain-internal-sameorigin`, which the `jellyfin` router alone is on. Note
-   what that drags with it: `validate.sh`, which holds that chain to
-   `chain-internal`'s composition but for its frame header, README's chain list,
-   AGENTS.md §4's table and docs/02-networking.md's chain tables all change
-   together.
+   `chain-personal-map`, `chain-identity`, `chain-identity-admin` and
+   `chain-authenticated` route. The recovery tools are on `home-only`, and
+   §2.1's split keeps Dozzle, Proxmox and the \*arr UIs out of it too. That
+   narrows the blast radius without removing the objection. The correct fix is a
+   separate `ipAllowList` on `chain-internal-sameorigin`, which the `jellyfin`
+   router alone is on. Note what that drags with it: `validate.sh`, which holds
+   that chain to `chain-internal`'s composition but for its frame header,
+   README's chain list, AGENTS.md §4's table and docs/02-networking.md's chain
+   tables all change together.
 2. **The TV becomes bannable, and the ban takes its DNS with it.** The new
    subnet is outside `whitelists.yaml.tmpl` and outside `clientTrustedIPs`. A
    TV app hammering a 404 can earn a CrowdSec decision. The host bouncer drops
