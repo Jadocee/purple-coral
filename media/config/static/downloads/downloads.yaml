@@ -245,8 +245,7 @@ subtitles:
   languages: [en]
   providers:
     - embeddedsubtitles
-    - podnapisi
-    - gestdown
+    - subvault
     - tvsubtitles
     - yifysubtitles
 
