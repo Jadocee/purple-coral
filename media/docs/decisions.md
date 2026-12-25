@@ -3799,7 +3799,7 @@ back answers 429, and one that hangs outlasts the check. Adding Other to the
 \*arrs' categories for LimeTorrents' sake: every indexer's Other would reach
 them, programs and fakes among them.
 
-### qBittorrent's account seeded before its first start, PBKDF2 as 5.3.1 stores it, in its `[WebUI]` section (2026-10-08)
+### qBittorrent's account seeded before its first start, PBKDF2 as 5.3.2 stores it, in its `[WebUI]` section (2026-10-08)
 
 **Why.** Its password otherwise exists only in a log line, and every
 consumer needs it. The hash is `PBKDF2-HMAC-SHA512`, 100000 iterations,
@@ -3836,7 +3836,7 @@ for localhost would hand qBittorrent to anything that browser runs.
 The smoke test reads both bypasses from qBittorrent's live preferences. Its
 own anonymous request reaches qBittorrent from the VM's own address, which
 netavark leaves as it is (observed on Podman 5.4.2), and which the localhost
-bypass does not admit (`isAuthNeeded` in `webapplication.cpp` at 5.3.1).
+bypass does not admit (`isAuthNeeded` in `webapplication.cpp` at 5.3.2).
 
 A forwarded address is believed from the Pi only as far as the nearest hop
 it does not vouch for (`resolveForwardedClientAddress`,
@@ -3878,7 +3878,7 @@ delays the tunnels' replies too. qBittorrent's own scheduler switches its
 limits by the container's clock, which runs in `TZ`, so the cap holds with
 nothing else running.
 
-qBittorrent 5.3.1's scheduler reads the clock every 30 seconds and switches
+qBittorrent 5.3.2's scheduler reads the clock every 30 seconds and switches
 only when its answer changes (`bandwidthscheduler.cpp`), and turning it on
 while it is on does nothing (`sessionimpl.cpp`,
 `setBandwidthSchedulerEnabled`). A request that turns it on and moves its
@@ -3947,7 +3947,7 @@ through qBittorrent's API by `qbittorrent-seeding.sh`. With the queue, it is
 how qBittorrent keeps the household's rule (the sections on nothing seeding
 and on the queue).
 
-**Why.** qBittorrent 5.3.1 applies share limits as a torrent finishes and
+**Why.** qBittorrent 5.3.2 applies share limits as a torrent finishes and
 every ten seconds after, and, matched as any, its default, stops a torrent
 at the first it reaches (`sessionimpl.cpp`, `processTorrentShareLimits`).
 Every finished torrent has reached a ratio of 0. Matched as all, a torrent
@@ -3991,7 +3991,7 @@ torrent completes, and with no place for a seed pauses it, whatever its
 share limits, and drops its peers (`torrent.cpp`, `finished`,
 `session_impl.cpp`, `auto_manage_torrents`). Slow torrents are counted, or a
 seed uploading to no one would take no place and start again for the next
-peer (`torrent.cpp`, `is_inactive`). qBittorrent 5.3.1 hands libtorrent the
+peer (`torrent.cpp`, `is_inactive`). qBittorrent 5.3.2 hands libtorrent the
 three settings as they are, 0 included (`sessionimpl.cpp`,
 `loadLTSettings`). Sonarr 4.0.20 reads a queued seed, `queuedUP`, as
 complete (`QBittorrent.cs`, `GetItems`), so it imports as before, and
@@ -4016,7 +4016,7 @@ tracker's torrent seeding so, and a semi-private indexer's Seed Ratio. With
 `seeding` false, the default, it fails both (the section on nothing
 seeding).
 
-**Why.** Anyone can join a public torrent's swarm. qBittorrent 5.3.1 reports
+**Why.** Anyone can join a public torrent's swarm. qBittorrent 5.3.2 reports
 each torrent's private flag from its metadata and the ratio and time limits
 it answers to: its own, its category's or the global ones. It reports
 whether the torrent super seeds, and its own share limits mode, Default
@@ -4114,7 +4114,7 @@ on nothing seeding).
 its action's are above 0, the ratio to two decimal places
 (`internal/action/run_qbittorrent.go`, go-qbittorrent's `domain.go`), and
 never an inactive limit. A limit sent none comes from the torrent's
-category, its parents, then the global one (qBittorrent 5.3.1,
+category, its parents, then the global one (qBittorrent 5.3.2,
 `torrentimpl.cpp`, `effectiveShareLimits`, `sessionimpl.cpp`,
 `categoryShareLimits`): the 0 its form calls no limit is, here, a stop at
 completion.

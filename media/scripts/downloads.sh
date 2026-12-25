@@ -134,7 +134,7 @@ SLSKD = dict(port=5030, title="slskd")
 # Seerr's media server type for Jellyfin (server/constants/server.ts).
 SEERR_JELLYFIN = 2
 # qBittorrent's scheduler days, Scheduler::Days (src/base/preferences.h at
-# 5.3.1), and the ISO weekdays each covers.
+# 5.3.2), and the ISO weekdays each covers.
 DAYS = {"every_day": 0, "weekdays": 1, "weekends": 2, "monday": 3, "tuesday": 4, "wednesday": 5, "thursday": 6,
         "friday": 7, "saturday": 8, "sunday": 9}
 WEEKDAYS = {"every_day": set(range(1, 8)), "weekdays": set(range(1, 6)), "weekends": {6, 7}}

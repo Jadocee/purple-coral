@@ -163,7 +163,7 @@ if env.get("TDARR_ADMIN_PASSWORD") and env["TDARR_ADMIN_PASSWORD"] == env.get("T
     fail("TDARR_ADMIN_PASSWORD is TDARR_API_KEY: whoever holds the key would sign in as Tdarr's admin."
          " Empty it, and ./scripts/setup.sh --only env generates another")
 if env.get("QBITTORRENT_API_KEY") and not re.fullmatch(r"qbt_[A-Za-z0-9]{28}", env["QBITTORRENT_API_KEY"]):
-    fail("QBITTORRENT_API_KEY must be qbt_ and 28 letters or digits: qBittorrent 5.3.1 refuses any other shape")
+    fail("QBITTORRENT_API_KEY must be qbt_ and 28 letters or digits: qBittorrent 5.3.2 refuses any other shape")
 if env.get("AUTOBRR_API_KEY") and not re.fullmatch(r"[0-9a-f]{32}", env["AUTOBRR_API_KEY"]):
     fail("AUTOBRR_API_KEY is not 32 lowercase hex characters, the form autobrr makes its keys in: empty it, and"
          " make reload makes one")

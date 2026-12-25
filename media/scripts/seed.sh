@@ -75,7 +75,7 @@ if re.search(os.environ["QBT_USER_REFUSED"], user):
     sys.exit("FAIL     qBittorrent.conf would not keep QBITTORRENT_USER as written: use no comma, semicolon, "
              "equals sign, quote, backslash or control character, no leading @, and no space at either end")
 
-# qBittorrent 5.3.1, src/base/utils/password.cpp: PBKDF2-HMAC-SHA512, 100000
+# qBittorrent 5.3.2, src/base/utils/password.cpp: PBKDF2-HMAC-SHA512, 100000
 # iterations, a 16-byte salt and a 64-byte key, stored as base64(salt):base64(key).
 ITERATIONS, KEY_LEN = 100000, 64
 

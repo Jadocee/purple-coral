@@ -51,7 +51,7 @@ so it is never stale.
 | media | ollama | `docker.io/ollama/ollama` | `0.40.25` | `sha256:d77166071334` | ollama | media/stacks/llm.yaml:15 |
 | media | profilarr | `docker.io/santiagosayshey/profilarr` | `v1.1.5` | `sha256:8033e9c6d699` | profilarr | media/stacks/automation.yaml:206 |
 | media | prowlarr | `ghcr.io/linuxserver/prowlarr` | `3.2.1` | `sha256:e89b1e7cabe9` | always | media/stacks/vpn.yaml:305 |
-| media | qbittorrent | `ghcr.io/linuxserver/qbittorrent` | `5.3.1` | `sha256:af8cc154ff90` | always | media/stacks/vpn.yaml:216 |
+| media | qbittorrent | `ghcr.io/linuxserver/qbittorrent` | `5.3.2` | `sha256:9bcd82a33cb0` | always | media/stacks/vpn.yaml:216 |
 | media | qui | `ghcr.io/autobrr/qui` | `v1.40.0` | `sha256:5f84882afaa8` | qui | media/stacks/automation.yaml:258 |
 | media | radarr | `ghcr.io/linuxserver/radarr` | `7.1.2` | `sha256:70ac2568d013` | always | media/stacks/vpn.yaml:384 |
 | media | sabnzbd | `ghcr.io/linuxserver/sabnzbd` | `5.2.0` | `sha256:361b58afad0c` | usenet | media/stacks/vpn.yaml:236 |

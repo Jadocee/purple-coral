@@ -1517,11 +1517,34 @@ Radarr each holding one finished download, on a test host's Docker.
 
 Not run: against the real Starr apps.
 
-### The \*arrs and qBittorrent (2026-12-24)
+### The \*arrs and qBittorrent (2026-12-25)
 
 Each from an empty `/config`, with the stack's capabilities, account and Forms
 authentication, on a test host's Docker unless a line names Podman.
 
+- On 2026-12-25, qBittorrent 5.3.2's build ls496, read against 5.3.1 and run
+  beside it under Podman 4.9.3, taken before the three days the estate
+  waits. Three of its 2,815 regular files changed: `qbittorrent-nox`, the
+  build's version and the package manager's log. Its 71 packages are the
+  same. From an empty `/config` it was healthy in under 2 seconds, and
+  `seed.sh`, `downloads.sh` and `qbittorrent-seeding.sh` each set what is
+  qBittorrent's and passed `--check` on it.
+  Over 5.3.1's `/config`, with one torrent finished and one waiting for
+  peers, it changed none of 241 preferences and left the converge nothing to
+  do. 5.3.1 then took the same files back, both torrents as they were. On
+  each, the seeded password signed in and a wrong one was refused with 401.
+  Behind the trusted proxy, the fifth wrong password banned the client the
+  proxy named and no other. A LAN address that named a new client with each
+  password was banned by its own address. 5.3.1 did the same.
+- On 2026-12-25, what 5.3.2 changes for Decluttarr v2.2.0. In its Web API
+  `completed`, `amount_left` and `progress` now count whole pieces alone.
+  Decluttarr's slow-download job takes a torrent's speed from `completed`
+  every ten minutes and removes the torrent at its fourth cycle in a row
+  under 100 KB/s. Peers held both versions to a set speed, with cycles and
+  pieces at a sixteenth of the real ones, and the speed was worked out as
+  that job does. At 123 KB/s, with pieces standing for 16 MiB, 5.3.2 gave no
+  strike in nine cycles. At 111 KB/s it gave one in nine with 32 MiB and two
+  in ten with 64 MiB, never two in a row. 5.3.1 gave none.
 - On 2026-12-24, Radarr 7.1.2's build ls332, read at its tag, commit
   20851c9c, against 7.0.3 under Podman 4.9.3 with no network, taken before
   the three days the estate waits.
@@ -1554,10 +1577,6 @@ authentication, on a test host's Docker unless a line names Podman.
   `images/bazarr`'s rewrite, which applied. It served its page with 200 and
   refused its API without a key with 401. Its errors were its asks of GitHub,
   for want of a network, and a bind to IPv6, after which it listened on IPv4.
-- On 2026-12-22, qBittorrent 5.3.1's build ls495, under Podman 4.9.3. Of
-  3,775 regular files, 11 changed and none is qBittorrent's: apk-tools
-  3.0.13, BusyBox's r35 and SQLite's package r1. It started, and its web
-  interface answered 401 without a session.
 - On 2026-12-19, Sonarr 4.0.20's build ls10, under Podman 4.9.3 with no
   network, taken before the three days the estate waits. It changes
   apk-tools to 3.0.12, krb5's libraries to 1.22.4 and SQLite's package to
@@ -1572,9 +1591,6 @@ authentication, on a test host's Docker unless a line names Podman.
   estate waits. It changes apk-tools to 3.0.12 and SQLite's library to 3.54.1,
   and its `lsiown` now changes a link's own owner, not its target's
   (`chown -h`). It was not run.
-- On 2026-12-14, qBittorrent 5.3.1's build ls494, under Podman 4.9.3, taken
-  before the three days the estate waits. It changes apk-tools to 3.0.12
-  alone, and gave its version, v5.3.1.
 - On 2026-12-14, Bazarr 1.6.3's build ls377, built under `images/bazarr`'s
   rewrite with Podman 4.9.3, taken before the three days the estate waits.
   The rewrite applied and left no Python naming jsDelivr. From an empty
@@ -1584,13 +1600,9 @@ authentication, on a test host's Docker unless a line names Podman.
   any host and takes `X-Forwarded-Proto` from any client, as before. Read,
   not run: its sign-in by OpenID, its new translation services and its
   backup upload, none of which the estate sets.
-- On 2026-12-12, qBittorrent 5.3.1's build ls493 and Sonarr 4.0.20's ls9,
-  under Podman 4.9.3, taken before the three days the estate waits.
-  Sonarr's changes SQLite's library to 3.54.1 and xz to 5.8.5 alone, and
-  answered `/ping` with 200. qBittorrent's changes libffi to 3.8.3, Python
-  to 3.14.11 and SQLite's library to 3.54.1, and its readiness check now
-  reads `[WebUI]`'s `Address`, which the estate seeds as `*` and the check
-  takes as `localhost`, as before. Its web interface answered 200.
+- On 2026-12-12, Sonarr 4.0.20's build ls9, under Podman 4.9.3, taken before
+  the three days the estate waits. It changes SQLite's library to 3.54.1 and
+  xz to 5.8.5 alone, and answered `/ping` with 200.
 - On 2026-12-11, Prowlarr 3.1.0's build ls172 and SABnzbd 5.1.3's ls285,
   under Podman 4.9.3 with no network and the stack's capabilities, taken
   before the three days the estate waits. Each changes Alpine's packages:
@@ -1612,12 +1624,11 @@ authentication, on a test host's Docker unless a line names Podman.
   sent to `/login`, an XHR without a session was answered 401, and it logged
   no error. `PUID` owned all of `/config` but the read-only plugins
   directory, which stayed empty.
-- On 2026-12-07, Radarr 7.0.3's and qBittorrent 5.3.1's builds of
-  2026-12-06, under Podman 4.9.3 with no network, which change Alpine's
-  packages alone: OpenSSL 3.5.10, apk-tools 3.0.11, BusyBox 1.37.0-r32 and
-  xz 5.8.5. Radarr answered `/ping` in 5 seconds. Its status was 401
-  without the key and with a wrong one, and 200 with it, and `PUID` owned
-  all of `/config`. qBittorrent's web interface answered 200 in 3 seconds.
+- On 2026-12-07, Radarr 7.0.3's build of 2026-12-06, under Podman 4.9.3 with
+  no network, which changes Alpine's packages alone: OpenSSL 3.5.10,
+  apk-tools 3.0.11, BusyBox 1.37.0-r32 and xz 5.8.5. It answered `/ping` in
+  5 seconds. Its status was 401 without the key and with a wrong one, and
+  200 with it, and `PUID` owned all of `/config`.
 - Sonarr 4.0.20's build of 2026-12-05, under Podman 4.9.3 with no network,
   answered `/ping` in 4 seconds. Its status was 401 without the key and with a
   wrong one, and 200 with it, and `PUID` owned all of `/config`. It logged no
@@ -1630,7 +1641,8 @@ authentication, on a test host's Docker unless a line names Podman.
   Prowlarr, and 10 CRITICAL and 165 HIGH in Lidarr's .NET runtime
   (docs/gaps.md, item 46).
 
-Not run: against real indexers or a real library, nor through the tunnel.
+Not run: against real indexers or a real library, nor through the tunnel,
+and Decluttarr against 5.3.2.
 
 ### FlareSolverr (2026-12-22)
 
@@ -2278,7 +2290,8 @@ The same holder, with Profilarr and Bazarr.
   which score Banned Groups at -999999.
 - Bazarr 1.6.2 took the login, Sonarr and Radarr, an English profile and
   five providers from one converge.
-- qBittorrent 5.3.1 kept the 19 excluded names as set.
+- qBittorrent 5.3.1 kept the 19 excluded names as set, as 5.3.2 did on
+  2026-12-25.
 - Faults planted were each reported by `--check` and put back by the
   converge, and `--expected` refused twelve faults planted in the file and
   `.env`.
@@ -2401,45 +2414,51 @@ from their tags, with stand-ins for Prowlarr.
 
 Not run: a private tracker, or a download through the tunnel.
 
-### Working hours and the queue (2026-12-21)
+### Working hours and the queue (2026-12-25)
 
-Against qBittorrent 5.3.1 on libtorrent 2.1.3, the pinned image, under
-Podman: one container seeding a 64 MiB public torrent, one with the
-estate's settings and one more peer. Prowlarr and autobrr were stand-ins
-serving their APIs from a file. The scripts ran from a copy of this
-directory with the fixture's `.env` and `TZ` at Australia/Sydney, on a
-Monday.
+Against qBittorrent 5.3.2 on libtorrent 2.1.3, the pinned image, under
+Podman 4.9.3: one container as its unit runs it, with the estate's settings,
+and two peers on 5.3.1, one of them seeding a 64 MiB public torrent. The
+scripts ran from a copy of this directory with the fixture's `.env` and `TZ`
+at Australia/Sydney, on a Friday. Prowlarr and autobrr were stand-ins serving
+their APIs from a file, so `downloads.sh --check` is judged here by
+qBittorrent's lines alone.
 
 - `downloads.sh` set the hours and the limits, and qBittorrent took its
   alternative limits at once. `--check` passed. Switched off by hand, they
   were noted, and the converge switched them back on.
 - With the hours moved to begin a minute on, the converge set the limits
-  off, and the scheduler switched them on 13 seconds after the hours began.
-- In Europe/London at 00:24 on a Monday and in Pago Pago at 13:25 on a
-  Sunday, the converge left the limits off and `--check` passed.
+  off, and the scheduler had them on within 3 seconds of the hours'
+  beginning.
+- Started at 17:10 on that Friday in Asia/Tokyo, qBittorrent had the limits
+  on. At 21:12 on the Thursday in Pago Pago and at 19:14 on the Friday in
+  Sydney it had them off. The converge left each as it was and `--check`
+  passed.
 - An empty `QBITTORRENT_WORK_DOWN_LIMIT` was set as no limit, with the
   upload's kept.
 - `downloads.sh --expected` refused unquoted times, a `from` after its
   `to`, an unknown day, a list of days, an unknown key, a limit of 2.5 and
   one of 2097152.
 - Within the hours, the estate's container fetched the torrent at about
-  2.5 MB/s, its limit being 2,560,000 bytes a second. It showed `queuedUP`
-  1.5 seconds after it completed and `stoppedUP` 1.4 seconds later, having
-  uploaded nothing. The third peer, with the seeder stopped, stayed at 0%
-  for 30 seconds.
+  2.6 MB/s, its limit being 2,560,000 bytes a second. It showed `queuedUP`
+  as it completed and `stoppedUP` 1.5 seconds later, having uploaded
+  nothing. The third peer, with the seeder stopped, stayed at 0% for 30
+  seconds.
 - With the share limit off, the queue alone held the torrent at `queuedUP`
-  and the third peer at 0% for 30 seconds. Given three places for seeds,
-  it seeded at once, and `--check` failed the preferences. The converge
-  paused it within two seconds, and the share limit stopped it 11 seconds
-  after the converge.
-- Force-started, it seeded, and `--check` failed it.
-- Against a Prowlarr with an enabled private indexer and a Seed Ratio on a
-  public and a semi-private one, and an autobrr with a Ratio limit on one
-  action and two actions for the private tracker, `--check` failed all
-  four. With `seeding: true`, it failed the private indexer's missing Seed
-  Ratio, the public one's ratio and the private tracker's qBittorrent
-  action, and noted the semi-private one and the action outside
-  qBittorrent. The converge then gave the queue its three places back.
+  and the third peer at 0% for 30 seconds. Given three places for seeds, it
+  went to `stalledUP`, seeding with no peer asking, within about a second,
+  and `--check` failed the preferences. The converge paused it within about a
+  second, and the share limit stopped it 10 seconds after the converge.
+- Force-started, or with a ratio limit of its own, it failed `--check`.
+
+On 2026-12-21, at 5.3.1 and not repeated since: against a Prowlarr with an
+enabled private indexer and a Seed Ratio on a public and a semi-private one,
+and an autobrr with a Ratio limit on one action and two actions for the
+private tracker, `--check` failed all four. With `seeding: true`, it failed
+the private indexer's missing Seed Ratio, the public one's ratio and the
+private tracker's qBittorrent action, and noted the semi-private one and the
+action outside qBittorrent. The converge then gave the queue its three
+places back.
 
 Not run: a whole working day, Sonarr importing a queued torrent, the VM's
 own line or a private tracker.

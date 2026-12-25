@@ -269,7 +269,7 @@ def autobrr_pushes():
 # sends a ratio or a seeding time only above 0, the ratio to two places
 # (internal/action/run_qbittorrent.go, go-qbittorrent v1.20.0, domain.go). A
 # limit sent none, and the inactive one always, comes from the torrent's
-# category, then its parents, then the global one (qBittorrent 5.3.1,
+# category, then its parents, then the global one (qBittorrent 5.3.2,
 # torrentimpl.cpp, effectiveShareLimits), so the 0 autobrr's form calls no
 # limit is, under the default 0, a stop at completion. The torrent stops at
 # whichever limit it reaches first, matched as any (sessionimpl.cpp,
