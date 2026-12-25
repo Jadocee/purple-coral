@@ -116,7 +116,7 @@ services:
     restart: unless-stopped
     user: "65534:65534"
     init: true
-    command: ["sh", "-c", "echo '.css:text/css; charset=utf-8' > /tmp/httpd.conf && exec httpd -f -v -p 8080 -h /www -c /tmp/httpd.conf"]
+    command: ["sh", "-c", "echo '.css:text/css; charset=utf-8' > /tmp/httpd.conf && exec httpd -f -p 8080 -h /www -c /tmp/httpd.conf"]
     volumes:
       - type: bind
         source: /var/lib/gateway-adguard-theme

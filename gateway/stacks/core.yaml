@@ -221,7 +221,7 @@ services:
     # httpd takes no signal as a container's first process, so without an init
     # each stop waits out its ten seconds and kills it.
     init: true
-    command: ["sh", "-c", "echo '.txt:text/plain; charset=utf-8' > /tmp/httpd.conf && exec httpd -f -v -p 8080 -h /www -c /tmp/httpd.conf"]
+    command: ["sh", "-c", "echo '.txt:text/plain; charset=utf-8' > /tmp/httpd.conf && exec httpd -f -p 8080 -h /www -c /tmp/httpd.conf"]
     volumes:
       - ../config/rendered/security-txt:/www/.well-known:ro
     # Fixed, where Uptime Kuma's hosts lines find it.
