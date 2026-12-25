@@ -639,4 +639,18 @@ elif (( ! capi_off )) && online_api_on && capi_registered; then
     }
   fi
 fi
+
+# Said whether anything changed or not, so a setup step that had nothing to do
+# still reports where CrowdSec stands.
+if [[ "${MODE}" == converge ]]; then
+  if (( capi_off || capi_failed )); then
+    api="is off the Central API for now"
+  elif online_api_on && capi_registered; then
+    api="is registered with the Central API"
+  else
+    api="runs without the Central API (DISABLE_ONLINE_API)"
+  fi
+  echo "CrowdSec ${api} and sends no alert context or bans by hand. It never bans" \
+       "the $(allowlist_want "${WHITELIST}" | grep -c .) ranges and addresses in its ${LIST} allowlist."
+fi
 exit 0
