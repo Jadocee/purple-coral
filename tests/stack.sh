@@ -1,0 +1,343 @@
+#!/usr/bin/env bash
+# tools/stack.sh up over services planted to fail, in a box of the sandbox's
+# image, so under the hosts' systemd, Podman, crun and journal: as root, then
+# rootless as a service account. A command that exits at once, one crun
+# refuses to start, one that dies between two looks, one that never turns
+# healthy, with and without a service that waits for it, a one-shot that fails
+# when it runs again and one that logs its own secret are each named with the
+# lines that say why, and one that stays up at its third start passes. First,
+# by themselves, what tools/stack-why.py hides, what it leaves as it is and
+# what it takes from AppArmor's records. Each case states what it expects, and
+# the run exits 1 if any does not hold. Run it when the wait in
+# tools/podman.sh or tools/stack-why.py changes (the estate's AGENTS.md,
+# section 6).
+#
+#   sudo tests/stack.sh   needs root's Podman and the image tests/sandbox.sh
+#                         build makes, and no network
+#
+# This machine's kernel may have no AppArmor, and its log is shared by every
+# box, so AppArmor's records come from a stand-in for journalctl, which hands
+# every other question on.
+set -uo pipefail
+
+if [[ "${1:-}" != --inside ]]; then
+  ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+  IMAGE=localhost/estate-sandbox:trixie
+  BOX=estate-stack-test
+  [[ $EUID -eq 0 ]] || { echo "Run it as root: a box is a privileged container." >&2; exit 2; }
+  podman image exists "${IMAGE}" || { echo "No box image yet: tests/sandbox.sh build" >&2; exit 2; }
+  work="$(mktemp -d)"
+  trap 'podman stop -t 10 "${BOX}" >/dev/null 2>&1; rm -rf -- "${work:?}"' EXIT
+  # With it, tests/sandbox/boot.sh lifts the limits the box's Podman cannot set.
+  echo 'BOX_NETWORK=none' >"${work}/box.env"
+  podman run -d --rm --name "${BOX}" --hostname plant --privileged --systemd=always --network none \
+    -v /var/lib/containers -v /var/lib/plant -v "${work}/box.env:/etc/estate-sandbox/box.env:ro" \
+    -v "${ROOT}:/tree:ro" "${IMAGE}" >/dev/null || exit 2
+  for _ in $(seq 180); do
+    case "$(podman exec "${BOX}" systemctl is-system-running --wait 2>/dev/null)" in running | degraded) break ;; esac
+    sleep 1
+  done
+  podman exec -i "${BOX}" systemd-run --pipe --quiet --wait --collect -p KillMode=process \
+    bash /tree/tests/stack.sh --inside
+  exit $?
+fi
+
+# --- inside the box, as root --------------------------------------------------
+PLANT=/opt/plant
+SECRET='correct horse+battery/staple'
+passed=0
+failed=0
+section() { printf '\n== %s\n' "$1"; }
+expect() {
+  local what="$1"
+  shift
+  if "$@"; then
+    passed=$((passed + 1)); printf 'PASS  %s\n' "${what}"
+  else
+    failed=$((failed + 1)); printf 'FAIL  %s\n' "${what}"
+    [[ -z "${out:-}" ]] || sed 's/^/      | /' <<<"${out}"
+  fi
+}
+is() { [[ "$1" == "$2" ]]; }
+# Whether the output has a line like each pattern, and whether it has none of
+# the texts.
+like() { local one; for one in "$@"; do grep -qE -- "${one}" <<<"${out}" || return 1; done; }
+lacks() { local one; for one in "$@"; do ! grep -qF -- "${one}" <<<"${out}" || return 1; done; }
+
+section "1. what is hidden, what is left and what AppArmor's records say"
+out="$(python3 -I - 2>&1 <<'PY'
+import importlib.util, json, os, sys, tempfile
+from urllib.parse import quote, quote_plus
+
+sys.dont_write_bytecode = True
+spec = importlib.util.spec_from_file_location("why", "/tree/tools/stack-why.py")
+why = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(why)
+faults = 0
+
+
+def check(what, got, want):
+    global faults
+    if got != want:
+        faults += 1
+        print("%s\n  got   %r\n  want  %r" % (what, got, want))
+
+
+value = "a+b/c=d e'f\"g\\h&i%j$k#l~m-n_o.p,q<r>s"
+with tempfile.TemporaryDirectory() as folder:
+    env = os.path.join(folder, "planted.env")
+    with open(env, "w", encoding="utf-8") as f:
+        print("DB_PASSWORD=" + value, "SHORT_KEY=wxyz", "QUOTED_TOKEN='value in quotes'", "AUTH__METHOD=external",
+              "WG_KEY_FILE=/run/secrets/key", "DATABASE_URL=postgres://app:pl%40nted-one@db/app",
+              "ALERT_URL=https://ntfy.example/planted-topic", "VALKEY_HOST=valkey-server", sep="\n", file=f)
+    secrets = why.secrets_in([env, os.path.join(folder, "missing.env")])
+in_json = json.dumps(value)[1:-1]
+for how, spelt in (("as it is", value), ("percent-encoded", quote(value, safe="")),
+                   ("percent-encoded but its slash", quote(value)), ("in a form", quote_plus(value)), ("in JSON", in_json),
+                   ("in .NET's JSON", in_json.replace("+", "\\u002B").replace("&", "\\u0026")),
+                   ("escaped for a shell", "".join(c if c.isalnum() else "\\" + c for c in value))):
+    check("the environment's value " + how, why.hide("got %s here" % spelt, secrets), "got [hidden] here")
+for line, want in (
+        ("wxyz but not wxyzz", "[hidden] but not wxyzz"),
+        ("value in quotes", "[hidden]"),
+        ("pl@nted-one and pl%40nted-one", "[hidden] and [hidden]"),
+        ("https://ntfy.example/planted-topic and planted-topic", "[hidden] and [hidden]"),
+        ("postgres://app:other@db/app refused", "postgres://app:[hidden]@db/app refused"),
+        ("password=other for app", "password=[hidden] for app"),
+        ('{"api_key": "other", "user": "app"}', '{"api_key": "[hidden]", "user": "app"}'),
+        ('"db_password" => "other"', '"db_password" => "[hidden]"'),
+        ("Authorization: Bearer aB3dE5fG7", "Authorization: Bearer [hidden]"),
+        ("session key: aB3dE5fG7", "session key: [hidden]"),
+        ("A temporary password for this session: aB3dE5fG7.", "A temporary password for this session: [hidden]"),
+        ("peer 9afwSPyv002uPNRBqSiW3MZfmzrqE+u8K+gq7J+UqjA= added", "peer [hidden] added"),
+        ("ping 3f2504e0-4f89-11d3-9a0c-0305e82c3301", "ping [hidden]")):
+    check("hidden", why.hide(line, secrets), want)
+for line in ('FATAL:  password authentication failed for user "app"', "Error: connect ECONNREFUSED 127.0.0.1:5432",
+             "secret: not found", "Error: token expired", "external at valkey-server, key at /run/secrets/key",
+             "could not read secret: /run/secrets/pg_pass: permission denied",
+             'crun: {"msg":"error executing hook `/usr/bin/nvidia-cdi-hook` (exit code: 1)","level":"error"}',
+             "docker.io/library/postgres@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8 not found",
+             "Cannot find module '/app/node_modules/better-sqlite3/build/Release/better_sqlite3.node'",
+             "no such table: ServerSettings_ConfigurationProviderDefaults"):
+    check("left as it is", why.hide(line, secrets), line)
+
+long = why.tail(["starts " + "ab " * 200 + "ends"], secrets)[0]
+check("a long line keeps its two ends, in 200 characters", (long[:6], long[-4:], len(long)), ("starts", "ends", 200))
+check("escapes, blank lines, rules and frames go, and a repeat is counted",
+      why.tail(["\x1b[31m12:00:01 up\x1b[0m", "", "-----", "12:00:09 up\r\n", "Error: x\n    at y (z.js:1)"], secrets),
+      ["12:00:09 up (2 times)", "Error: x"])
+check("ten lines at most", why.tail(["line " + c * 2 for c in "abcdefghijkl"], secrets), ["line " + c * 2 for c in "cdefghijkl"])
+
+record = ('audit: type=1400 audit(1798181633.552:161): apparmor="DENIED" operation="%s" class="%s" profile="p" pid=%d comm=%s '
+          'requested_mask="%s" denied_mask="%s" %s')
+why.journal = lambda *_: [
+    record % ("signal", "signal", 10, '"db"', "send", "send", 'signal=urg peer="p//&crun"'),
+    record % ("signal", "signal", 99, '"db"', "send", "send", 'signal=usr1 peer="p//&crun"'),
+    record % ("open", "file", 10, "64622031", "r", "r", 'name="/etc/x"'),
+    record % ("signal", "signal", 11, '"db"', "send", "send", 'signal=int peer="p//&crun"'),
+    record % ("signal", "signal", 98, '"web"', "send", "send", 'signal=int peer="p//&crun"')]
+seen = [["a", "10", "db"], ["a", "10", "db 1"], ["b", "11", "db"]]
+check("a unit's own refusals, by pid or, where no look saw that, by name", why.denials("a", seen, 0),
+      "The kernel's log holds 3 AppArmor denials for it: db was refused signal urg, usr1 (send) with peer p//&crun and "
+      "db 1 was refused open /etc/x (r).")
+check("nothing for a unit it holds none of", why.denials("c", seen, 0), "")
+sys.exit(faults > 0)
+PY
+)"
+expect "every line comes out as written here" is "$?" 0
+out=""
+
+# --- the stacks: pl under root's Podman and rl under the account's -------------
+mkdir -p "${PLANT}/bin" "${PLANT}/state"
+ln -s /tree/tools "${PLANT}/tools"
+cat >"${PLANT}/plant.sh" <<'SH'
+case "$1" in
+  exits) echo "config: /etc/app.conf is missing" >&2; echo "giving up"; exit 3 ;;
+  dies) echo "listening on 8080"; sleep 3; echo "Error: lost the queue" >&2; exit 1 ;;
+  never) echo "waiting for the database"; exec sleep 3600 ;;
+  renders) [ ! -e /state/rendered ] || { echo "template: VM_HOST is not set" >&2; exit 1; }; echo >/state/rendered ;;
+  settles)
+    n="$(cat /state/starts 2>/dev/null || echo 0)"
+    echo $((n + 1)) >/state/starts
+    [ "$n" -ge 2 ] || exit 1
+    exec sleep 3600 ;;
+  tells)
+    # conmon logs a line this long in pieces of 8192, and one ends in the
+    # middle of the secret.
+    printf '%040950d%s ends a long line\n' 0 "$DB_PASSWORD"
+    echo "connecting with $DB_PASSWORD"
+    echo "postgres://app:correct%20horse%2Bbattery%2Fstaple@db/app refused"
+    echo "session key: aB3dE5fG7hI9"
+    exit 1 ;;
+esac
+SH
+for p in pl rl; do
+  mkdir -p "${PLANT}/${p}/scripts"
+  cat >"${PLANT}/${p}/scripts/lib.sh" <<LIB
+STACK_PROJECT=${p} STACK_ROOTLESS=$([[ ${p} == pl ]] && echo 0 || echo 1) STACK_ENV_DIR=/etc/selfhost-${p}/env
+STACK_ACCOUNT=plant STACK_UID=2345
+source ${PLANT}/tools/podman.sh
+STACK_STALL="\${PLANT_STALL:-\${STACK_STALL}}"
+LIB
+  printf 'PLANT_PASSWORD=%s\n' "${SECRET}" >"${PLANT}/${p}/.env"
+  cat >"${PLANT}/${p}/compose.yaml" <<YAML
+name: ${p}
+x-planted: &planted
+  image: sb.test/plant
+  network_mode: none
+  restart: unless-stopped
+  environment:
+    DB_PASSWORD: \${PLANT_PASSWORD}
+  volumes:
+    - ${PLANT}/plant.sh:/plant.sh:ro
+    - ${PLANT}/state:/state
+x-unwell: &unwell
+  <<: *planted
+  healthcheck:
+    test: ["CMD", "/bin/sh", "-c", "echo 'no answer on 5432' >&2; exit 1"]
+    interval: 1s
+    timeout: 3s
+    retries: 2
+    start_period: 1s
+services:
+YAML
+  # A service: its name, what it is like, its command and any more lines.
+  service() {
+    printf '  %s:\n    <<: *%s\n    container_name: %s\n    command: [%s]\n' "$1" "$2" "${p}-$1" "$3"
+    shift 3
+    (( $# == 0 )) || printf '    %s\n' "$@"
+  } >>"${PLANT}/${p}/compose.yaml"
+  service refused planted '"/bin/nosuch"'
+  for one in exits dies settles tells; do service "${one}" planted '"/bin/sh", "/plant.sh", "'"${one}"'"'; done
+  service renders planted '"/bin/sh", "/plant.sh", "renders"' 'restart: "no"'
+  service uses planted '"/bin/sleep", "3600"' 'depends_on: {renders: {condition: service_completed_successfully}}'
+  # A unit's start waits for health only where another service does.
+  service sick unwell '"/bin/sh", "/plant.sh", "never"'
+  service never unwell '"/bin/sh", "/plant.sh", "never"'
+  service waits planted '"/bin/sleep", "3600"' 'depends_on: {never: {condition: service_healthy}}'
+  # Twenty seconds to turn healthy, where a service of the estate has 300.
+  d="/etc/systemd/$([[ ${p} == pl ]] && echo system || echo user)/${p}-never.service.d"
+  mkdir -p "${d}"
+  printf '[Service]\nTimeoutStartSec=20\n' >"${d}/planted.conf"
+done
+
+# An image of a shell, sleep and cat, made from the box's own.
+image="$(mktemp -d)"
+chmod 755 "${image}"
+mkdir "${image}/bin"
+for one in dash sleep cat; do
+  cp "$(command -v "${one}")" "${image}/bin/"
+  while read -r lib; do install -D "${lib}" "${image}${lib}"; done < <(ldd "$(command -v "${one}")" | grep -o '/[^ ]*')
+done
+mv "${image}/bin/dash" "${image}/bin/sh"
+prepare() (
+  set -e
+  ROOT="${PLANT}/$1"
+  # shellcheck source=/dev/null
+  source "${ROOT}/scripts/lib.sh"
+  [[ "$1" == pl ]] || DNS_SERVERS=192.0.2.53 stack_account_prepare plant /var/lib/plant 2345 2345
+  tar -C "${image}" -cf - . | pm import -q - sb.test/plant
+  "${PLANT}/tools/stack.sh" "${ROOT}" install
+)
+for p in pl rl; do
+  out="$(prepare "${p}" 2>&1)" || { printf '%s\n' "The box could not be planted:" "${out}"; exit 2; }
+done
+out=""
+
+# AppArmor's records, for the reader of pl-never's alone: four of its first
+# container's process, one of a process of that name no look saw and one of
+# another's.
+cat >"${PLANT}/bin/journalctl" <<SH
+#!/bin/bash
+[[ " \$* " != *" _TRANSPORT=kernel "* ]] || exec cat ${PLANT}/kernel.json
+exec /usr/bin/journalctl "\$@"
+SH
+chmod 755 "${PLANT}/bin/journalctl"
+: >"${PLANT}/kernel.json"
+denied() {
+  printf '{"_TRANSPORT":"kernel","MESSAGE":"audit: type=1400 audit(1798181633.552:161): apparmor=\\"DENIED\\" operation=\\"signal\\" class=\\"signal\\" profile=\\"containers-default-0.62.2\\" pid=%s comm=\\"%s\\" requested_mask=\\"send\\" denied_mask=\\"send\\" signal=%s peer=\\"containers-default-0.62.2//&crun\\""}\n' "$@"
+}
+(
+  for _ in $(seq 300); do
+    pid="$(podman container inspect -f '{{.State.Pid}}' pl-never 2>/dev/null)"
+    [[ "${pid:-0}" == 0 ]] || break
+    sleep 0.2
+  done
+  { for one in urg usr1 urg urg; do denied "${pid}" sleep "${one}"; done
+    denied 4194303 sleep urg; denied 4194302 postgres int; } >"${PLANT}/kernel.json"
+) &
+
+# Each service of its own up, all at once, so that none's failure ends the
+# wait for another. For the one that never turns healthy, up is given only the
+# one that waits for it.
+up() {
+  local p="${1%-*}" service="${1#*-}"
+  case "$1" in
+    pl-never) PATH="${PLANT}/bin:${PATH}" ;;
+    pl-sick) export PLANT_STALL=60 ;;
+  esac
+  [[ "${service}" != never ]] || service=waits
+  timeout 400 "${PLANT}/tools/stack.sh" "${PLANT}/${p}" up "${service}" >"${PLANT}/$1.log" 2>&1
+  echo "$?" >>"${PLANT}/$1.rc"
+}
+for one in pl-exits pl-refused pl-never pl-sick pl-dies pl-settles pl-tells rl-exits rl-refused rl-never; do up "${one}" & done
+{ up pl-uses; up pl-uses; } &
+wait
+told() { out="$(cat "${PLANT}/$1.log")"; rc="$(cat "${PLANT}/$1.rc")"; }
+often='\([0-9]+ times\)$'
+
+cases() {
+  local p="$1" journal="$2" name
+  for name in "${p}-exits" "${p}-refused" "${p}-never"; do
+    told "${name}"
+    expect "${name}: up fails" is "${rc}" 1
+    expect "... and names it, with the commands that show its logs" like \
+      "^${name} (keeps failing to start|failed, and systemd has stopped).*: sudo journalctl CONTAINER_NAME=${name} -n 100 shows its log, and ${journal//NAME/${name}} its unit.s\.$"
+  done
+  told "${p}-exits"
+  expect "${p}-exits: what it logged, each line once with how often" like \
+    "^    config: /etc/app\.conf is missing ${often}" "^    giving up ${often}"
+  expect "... and how its unit's starts ended" like \
+    "^    ${p}-exits\.service: Main process exited, code=exited, status=3/.* ${often}"
+  told "${p}-refused"
+  expect "${p}-refused: what crun said, from its unit's journal" like '^    Error: crun: executable file .*/bin/nosuch.* not found'
+  expect "... and no log, as it never ran" lacks "Its log ends"
+  told "${p}-never"
+  expect "${p}-never: found, though up was given only the one that waits for it" like \
+    "^Not up and healthy after .*: ${p}-never \([a-z ]+, restarted 2 times\)"
+  expect "... its log, and that its start ran out of time" like \
+    "^    waiting for the database" "^    ${p}-never\.service: start-post operation timed out"
+  expect "... and what its health check said" like '^  Its last failed health check exited 1:$' '^    no answer on 5432$'
+}
+
+section "2. under root's Podman"
+cases pl 'sudo journalctl -u NAME\.service'
+expect "... and what AppArmor refused it, another process's refusal left out" like \
+  '^  The kernel.s log holds 5 AppArmor denials for it: sleep was refused signal urg, usr1 \(send\) with peer containers-default-0\.62\.2//&crun\.$'
+told pl-sick
+expect "pl-sick: up fails once nothing has come up for long enough" is "${rc}" 1
+expect "... and names it, with what its health check said" like '^Not up and healthy after .*: pl-sick \(unhealthy\)$' \
+  '^pl-sick is not up yet: sudo journalctl' '^    no answer on 5432$'
+told pl-uses
+expect "pl-uses: up passes, then fails with the one-shot it runs again" is "${rc}" $'0\n1'
+expect "... and names the one-shot, with its last words" like '^pl-renders failed when it ran again: sudo journalctl' \
+  '^    template: VM_HOST is not set$'
+expect "... once, though its unit's journal has them too" is "$(grep -c 'VM_HOST is not set' <<<"${out}")" 1
+told pl-dies
+expect "pl-dies: up fails, though its unit is active between two failures" is "${rc}" 1
+expect "... and names it, with its last words" like '^pl-dies keeps failing to start' "^    Error: lost the queue ${often}"
+told pl-settles
+expect "pl-settles: up passes once its third start has lasted" is "${rc}" 0
+expect "... and says nothing of it" lacks journalctl
+told pl-tells
+expect "pl-tells: its secret hidden where it logs it, across the pieces of a long line too" like \
+  "^    connecting with \[hidden\] ${often}" "^    0+ \.\.\. 0+\[hidden\] ends a long line ${often}"
+expect "... in an address, and one the host never gave it" like \
+  "^    postgres://app:\[hidden\]@db/app refused ${often}" "^    session key: \[hidden\] ${often}"
+expect "... and no part of either anywhere" lacks horse battery staple aB3dE5
+
+section "3. rootless, as a service account"
+cases rl 'sudo journalctl _SYSTEMD_USER_UNIT=NAME\.service \+ USER_UNIT=NAME\.service'
+
+printf '\n%d passed, %d failed\n' "${passed}" "${failed}"
+(( failed == 0 ))
