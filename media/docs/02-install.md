@@ -304,7 +304,10 @@ Authentik session first and then for the app's own login.
    `downloads.yaml` names under `requests:`, 1080p Balanced as shipped, which
    Profilarr syncs. It then turns Seerr's local sign-in off, so the household
    signs in with Jellyfin by Quick Connect and every account still comes from
-   Authentik. A Seerr set up by hand keeps its owner and settings.
+   Authentik. A Seerr set up by hand at this VM's Jellyfin keeps its owner and
+   settings. One that names another Jellyfin fails the step, which sends it no
+   password, as whoever set that would be sent each one typed at Seerr
+   (docs/05-operations.md).
 7. **Homarr** (`homarr`): add `homarr` to `COMPOSE_PROFILES`, then run
    `make reload`. The `env` step derives `HOMARR_SSO_CLIENT_SECRET` from
    `SSO_SEED` and makes `HOMARR_SECRET_ENCRYPTION_KEY`. The `firewall` step

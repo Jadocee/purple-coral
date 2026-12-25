@@ -2736,7 +2736,8 @@ library Jellyfin holds. It makes Jellystat's account, `JELLYSTAT_USER` with
 Jellystat. It adds Tdarr's libraries Movies and Shows while Tdarr holds none,
 and makes Dispatcharr's first administrator, `DISPATCHARR_USER` with
 `DISPATCHARR_PASSWORD`. An app whose setup is complete keeps its account and
-settings, and `make smoke` fails a setup still open.
+settings, and one that cannot be set up fails alone. `make smoke` fails a
+setup still open, and a Seerr that signs people in at another Jellyfin.
 
 **Why.** Seerr's setup answers anyone until it is complete, and makes the
 first Jellyfin administrator to sign in its owner (`server/routes/auth.ts` at
@@ -2762,18 +2763,32 @@ every attempt counted (its `login` rate in `settings.py` at v0.35.0), so a
 call it refuses with 429 waits once for the time Dispatcharr names, at most 65
 seconds.
 
-A setup begun by hand is finished as `.env` says. Seerr's, once it has named
-Jellyfin, takes the administrator's sign-in without the hostname, and
-Jellystat's, with an account and no Jellyfin, takes `JELLYSTAT_USER` in that
-account's place.
+Seerr sends each Jellyfin password typed at it to the one address its settings
+hold, and takes that address from whoever signs in first. A stranger there
+first can name a server of their own, which Seerr then signs everyone in at.
+So the step sends the administrator's password only in a sign-in that names
+this VM's Jellyfin. Seerr refuses to be told an address once it holds one, so
+the password reaches this Jellyfin or none, even where a stranger comes
+between the step's read of the settings and its sign-in. Where they hold
+another address, or a setup begun with Plex, the step sends nothing, fails and
+says how to start Seerr again from nothing (docs/05-operations.md). It looks
+where the setup is complete too, since a stranger could have completed it.
+
+A setup begun by hand is finished. Seerr's, at this VM's Jellyfin, is
+finished by Seerr's own key, which acts as whoever began it, and keeps them as
+its owner. Jellystat's, with an account and no Jellyfin, takes
+`JELLYSTAT_USER` in that account's place.
 
 **What a naive change would break.** Leaving the setups to a person: each app
-goes to whoever opens it first. Hashing Jellystat's password with Python's
-SHA3: the page's sign-in, which sends CryptoJS's, never matches. Adding
-Tdarr's libraries on every run: one removed on purpose comes back. Scanning
-them as they are added: Tdarr's default plugins would queue the whole library
-before anyone chose how. Failing on Dispatcharr's 429: a rerun within a minute
-of three sign-ins fails for nothing.
+goes to whoever opens it first. Signing in to Seerr without an address, as it
+asks once it holds one: the administrator's password goes to the server a
+stranger named. Stopping at the first app that is not running: every other
+setup stays open for as long as that one is down. Hashing Jellystat's password
+with Python's SHA3: the page's sign-in, which sends CryptoJS's, never matches.
+Adding Tdarr's libraries on every run: one removed on purpose comes back.
+Scanning them as they are added: Tdarr's default plugins would queue the whole
+library before anyone chose how. Failing on Dispatcharr's 429: a rerun within
+a minute of three sign-ins fails for nothing.
 
 ### Seerr's and Bazarr's keys adopted, and Jellystat's made, by the `firstrun` step, and a refused one replaced (2026-12-05)
 

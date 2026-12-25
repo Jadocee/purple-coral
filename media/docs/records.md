@@ -871,15 +871,13 @@ and empty stand-ins for Sonarr and Radarr.
   was noted and the app's own adopted, exit 0. A refused `JELLYSTAT_API_KEY`
   was replaced, the older key `estate` removed and Janitorr restarted, its
   render changed. With that key empty and `JELLYSTAT_PASSWORD` wrong, it
-  failed, and Janitorr waited. With `JELLYSTAT_PASSWORD` missing, it failed
-  before any app. Bazarr stopped failed at once.
+  failed, and Janitorr waited.
 - A changed Dispatcharr password met its limit of three sign-ins a minute: the
   step waited the 27 seconds Dispatcharr named, then noted that `.env`'s no
   longer signed in, exit 0.
 - A fresh Seerr with the administrator's password wrong failed and was left
   uninitialised. With it right, Seerr was set up, its old key noted and its
-  own adopted, and Janitorr restarted. A Seerr setup begun by hand, Jellyfin
-  named and not completed, was finished as `.env` says, with one user.
+  own adopted, and Janitorr restarted.
 - A Jellystat whose account another had made, with no Jellyfin, took
   `JELLYSTAT_USER` in its place, and the other account's sign-in was then
   refused. Jellystat started before its fresh database answered exited, as the
@@ -892,6 +890,40 @@ and empty stand-ins for Sonarr and Radarr.
 
 Not run: these under the stack's units, Janitorr deleting anything, or this
 VM.
+
+### Seerr's setup with a stranger there first, and an app not running (2026-12-25)
+
+`firstrun.sh` against Seerr v3.5.2 and Jellyfin 12.4.0 on their pinned images,
+in one network namespace with no way out, Podman stood in for. A server that
+says yes to every sign-in stood for a stranger's Jellyfin, and logged what it
+was sent.
+
+- Before this, with the stranger's sign-in first and the setup left open, the
+  step had Seerr send that server `JELLYFIN_ADMIN_USER` with its password. It
+  said the setup was owned by that account, adopted Seerr's key and exited 0.
+  With the setup completed by the stranger it said all was well, and so did
+  the smoke test.
+- Now each exits 1 and names the address, and the stranger's server was sent
+  nothing by the step. The same with the stranger's sign-in made between the
+  step's read of Seerr's settings and its own, which Seerr then refused, and
+  with a setup its settings marked as begun with Plex. The smoke test fails a
+  Seerr complete at that address, and one whose key `.env` does not hold.
+- With nobody there first the setup was done, its owner `admin` and Movies
+  enabled, and the smoke test passed it. A second run changed nothing. A
+  refused `SEERR_API_KEY` was replaced by Seerr's own, and a password Jellyfin
+  refused left the setup open.
+- A setup begun by hand by Jellyfin's second administrator, at
+  `jellyfin:8096`, was finished by Seerr's own key with that owner, and one at
+  the VM's own address the same way. Neither run sent a password.
+- A stranger who then gave Seerr the address `jellyfin:8096` was refused, as
+  Seerr first asks the new address with the key it holds.
+- `tests/media-firstrun.sh`, the same against stand-ins, passed 24 of 24, and
+  16 of them failed on the scripts as they were. Among them is Jellystat not
+  running, or its hash of the password failing: it is named and the run exits
+  1, with Seerr set up and Bazarr's key adopted all the same. Before, the step
+  ended there and left Seerr's setup open.
+
+Not run: this VM, or Jellystat down under its unit.
 
 ### Jellyfin's sign-in through Authentik (2026-12-05)
 

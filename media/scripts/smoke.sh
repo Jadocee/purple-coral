@@ -476,6 +476,21 @@ fi
 field() {
   curl -s -m 10 "$1" | python3 -c 'import json, sys; print(json.dumps(json.load(sys.stdin).get(sys.argv[1])))' "$2" 2>/dev/null
 }
+# Seerr sends each Jellyfin password typed at it to the address its settings
+# hold, which whoever reached its setup first gave it.
+seerr_jellyfin() {
+  local at
+  at="$(curl -s -m 10 -H @- "http://${VM_MEDIA_HOST}:5055/api/v1/settings/jellyfin" <<<"X-Api-Key: ${SEERR_API_KEY:-}" | python3 -c '
+import json, sys
+j = json.load(sys.stdin)
+at = "http%s://%s:%s%s" % ("s" if j["useSsl"] else "", j["ip"], j["port"], j["urlBase"])
+print("ours" if at in sys.argv[1:] else ascii(at)[:200])' "http://jellyfin:8096" "http://${VM_MEDIA_HOST}:8096" 2>/dev/null)"
+  case "${at}" in
+    ours) pass "Seerr signs people in at this VM's Jellyfin" ;;
+    "") bad "Seerr did not show SEERR_API_KEY which Jellyfin it signs people in at: make firstrun" ;;
+    *) bad "Seerr sends each Jellyfin password typed at it to ${at}, not this VM's Jellyfin: make firstrun says how to start it again" ;;
+  esac
+}
 for app in requests stats iptv; do
   profile_on "${app}" || continue
   case "${app}" in
@@ -486,6 +501,7 @@ for app in requests stats iptv; do
   got="$(field "${url}" "${key}")"
   if [[ "${got}" == "${want}" ]]; then
     pass "${name}'s setup is done, and open to no one"
+    [[ "${app}" != requests ]] || seerr_jellyfin
   elif [[ -z "${got}" ]]; then
     bad "${name} did not answer its setup's state at ${url}"
   else
