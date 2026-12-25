@@ -279,10 +279,11 @@ The file is the media VM's, with this VM's values, so the gateway's view of
 every VM is the same. A compromised SearXNG that escaped its container and
 took root here would then reach about what a DMZ host reaches: the internet,
 and the Pi's DNS, HTTPS and Squid. `validate.sh` walks the file over some
-2,000 flows. The rules end in a drop each way, both policies drop as well,
-and the internet is listed rather than granted as "everything but home", so
-a line Proxmox could not parse, rule or option, would take reach away, never
-grant it.
+5,500 flows, from and to every address a rule names, each in its own family.
+The rules end in a drop each way, both policies drop as well, and the
+internet is listed rather than granted as "everything but home", so a line
+Proxmox could not parse, rule or option, would take reach away, never grant
+it.
 
 1. **The datacenter firewall is on**: the gateway's docs/08-proxmox.md,
    section 8. Without it the VM's rules do nothing, which step 5 catches.

@@ -68,7 +68,7 @@ itself was not reached.
 
 ### 12. Proxmox's firewall was walked, not loaded
 
-`validate.sh` walks the file over 3,869 flows with the example values, and
+`validate.sh` walks the file over 4,203 flows with the example values, and
 `proxmox_firewall` prints byte for byte what the media VM's does, whose
 output Proxmox's own compiler parsed and compiled (media/docs/records.md).
 No Proxmox host was in reach.

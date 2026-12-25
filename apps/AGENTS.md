@@ -200,10 +200,11 @@ VM's forward chain.
     from `.env` by `proxmox_firewall` in `scripts/lib.sh`, which adds this
     VM's own rules to `tools/vmfirewall.py`'s, and nowhere else.
     `validate.sh` walks it, at the ports and protocols its rules name as
-    well as a fixed set that includes every published port, a second time
-    with both policies read as ACCEPT, and holds its internet to the
-    complement of table inet apps' private set. `smoke.sh` fails while the
-    host does not enforce it (section 5).
+    well as a fixed set that includes every published port, from and to
+    every address a rule names and a fixed few, IPv6 included. It walks it a
+    second time with both policies read as ACCEPT, and holds its internet to
+    the complement of table inet apps' private set. `smoke.sh` fails while
+    the host does not enforce it (section 5).
 14. **The VM's kernel keeps IPv6, and nothing passes over it.** BentoPDF's,
     IT-Tools' and PrivateBin's nginx listen on `[::]:8080` and stop at start
     without it. Proxmox's firewall for the VM accepts no IPv6 either way.
@@ -341,8 +342,8 @@ same commit.
 - **Exceptions** are made in `validate.sh`'s tables alone, with a section
   in section 5.
 - **Scripts**: `setup.sh` is the install order and the only place it exists.
-  A script is either a step, a scheduled unit or listed in `validate.sh`'s
-  `outside` array.
+  A script is a step, a unit `schedule.sh` installs or a make target, which
+  `validate.sh` checks of every one but `lib.sh` and `render.sh`.
 
 ### Workflow for any change
 

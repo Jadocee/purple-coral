@@ -49,7 +49,7 @@ decide every flow the rules above leave, so a lost policy changes nothing.
 Nothing here writes the file to the host: a VM that could write the host's
 configuration could unwrite it.
 
-`validate.sh` walks the printed file over some 3,400 flows. It visits every
+`validate.sh` walks the printed file over some 3,500 flows. It visits every
 address an IN rule names, at its edges, as a sender and as where it sends.
 It visits every IPv6 block a rule names too, each in its own family. An
 accept keyed on one LAN host, one host inside `ADMIN_SUBNET`, the LAN's

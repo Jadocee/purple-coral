@@ -70,6 +70,7 @@ holds for all of them.
 | `tools/offbox-push.sh` | encrypts each new backup, copies it off the host and fails if the key could delete it | each `scripts/backup-push.sh` |
 | `tools/tagcheck.py` | asks each registry which pinned images have moved on | each `scripts/check-tags.sh` |
 | `tools/smoke-lib.sh` | how a smoke check reports, and the checks of a VM itself | each `scripts/smoke.sh` |
+| `tools/validate-lib.sh`, `tools/envcheck.py`, `tools/pvewalk.py` | how a VM's checks report, and those every VM's `.env`, templates, Proxmox firewall, stacks and scripts must pass | each VM's `scripts/validate.sh` |
 | `tests/lib.sh` | how a test counts and shows its cases, its Debian container and its loop disks | `tests/validate.sh`, `tests/sandbox.sh` and each test that starts a container |
 | `tools/host-packages.sh` | installs the host's packages at the versions `tools/host-packages.txt` gives, with Debian's backports as a source pinned to what the list takes from it, and builds its Go commands, age and on the Pi age-keygen, at their pins with `tools/go/Containerfile`. `--check` reports them, `--sources` writes the sources alone | each `setup.sh`'s first step and every `make reload`. Each `smoke.sh` reads it. `tests/ssh.sh` and the sandbox's image run `--sources` |
 | `tools/age_recipient.py` | holds `BACKUP_AGE_RECIPIENT`, read on its standard input, to age's post-quantum recipient, checked to its checksum, and says why another is refused | each `validate.sh` that backs up, and the gateway's `agekey` step |

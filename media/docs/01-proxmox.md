@@ -649,7 +649,7 @@ runs reaches. `make proxmox-firewall` prints it from `.env`:
 
 A compromised Jellyfin that escaped its container and took root here would
 then reach about what a DMZ host reaches: the internet and the Pi's DNS,
-HTTPS and Squid. `validate.sh` walks the file over some 3,400 flows, from
+HTTPS and Squid. `validate.sh` walks the file over some 3,500 flows, from
 and to every address a rule names, each in its own family. The rules end in
 a drop each way and both policies drop as well. The internet is listed
 rather than granted as "everything but home", so a line Proxmox could not

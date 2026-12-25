@@ -17,130 +17,23 @@ set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "${ROOT}" || exit 1
-fail=0
-
-# make setup and make reload pass --install, and a check that passes is
-# then not printed.
-INSTALL=0
-[[ "${1:-}" == --install ]] && INSTALL=1
-
-pass() { ((INSTALL)) || printf 'OK    %s\n' "$1"; }
-bad()  { printf 'FAIL  %s\n' "$1"; fail=1; }
-note() { printf 'note  %s\n' "$1"; }
-
-# What a Python check printed, each line to its kind. A line of no kind, or
-# nothing at all, is a check that did not finish, and fails.
-report() {
-  local what="$1" output="$2" line
-  [[ -n "${output}" ]] || { bad "${what} printed nothing, so it was NOT checked"; return; }
-  while IFS= read -r line; do
-    case "${line}" in
-      "OK "*) pass "${line#OK }" ;;
-      "FAIL "*) bad "${line#FAIL }" ;;
-      "NOTE "*) note "${line#NOTE }" ;;
-      ?*) bad "${what}: ${line}" ;;
-    esac
-  done <<<"${output}"
-}
-nl=$'\n'
-
 # shellcheck source=scripts/lib.sh
 source "${ROOT}/scripts/lib.sh"
-[[ -f .env ]] || { bad ".env is missing: cp .env.example .env, then fill it in"; exit 1; }
-load_env "${ROOT}/.env"
-command -v python3 >/dev/null || { bad "python3 is required for the checks below"; exit 1; }
-
-# --- .env as the stacks and the scripts both read it --------------------------
-# The stacks read .env as Compose did (tools/quadlet.py), more than KEY=value,
-# and load_env reads nothing else. A quoted value, whitespace around it or
-# around '=', a ' #' comment, a carriage return or an 'export' is one value in
-# every container and another, or none, in every script: the gateway's
-# validate.sh makes the same check for the same reason. '$' is refused
-# outright: the stacks interpolate it and load_env does not.
-envsyntax="$(python3 -I - .env <<'ENVPY'
-import re, sys
-out = []
-for n, raw in enumerate(open(sys.argv[1], newline=""), 1):
-    line = raw.rstrip("\n")
-    if line.endswith("\r"):
-        out.append("line %d ends in a carriage return (CRLF): the stacks drop it, the scripts keep it" % n)
-        line = line[:-1]
-    if re.match(r"\s*(#|$)", line):
-        continue
-    m = re.match(r"(\s*)(export\s+)?([A-Za-z_][A-Za-z0-9_]*)(\s*)=(.*)$", line)
-    if not m:
-        out.append("line %d is not KEY=value, so the scripts skip it" % n)
-        continue
-    lead, export, key, gap, value = m.groups()
-    skipped = [why for wrong, why in ((lead, "is indented"), (export, "starts with 'export'"),
-                                      (gap, "has a space before '='")) if wrong]
-    if skipped:
-        out.append("%s (line %d) %s: the stacks read it, the scripts skip the line" % (key, n, " and ".join(skipped)))
-    elif value[:1] in ('"', "'"):
-        out.append("%s (line %d) is quoted: the stacks strip the quotes, the scripts keep them" % (key, n))
-    elif value != value.strip():
-        out.append("%s (line %d) has whitespace around its value: the stacks trim it, the scripts keep it" % (key, n))
-    elif " #" in value:
-        out.append("%s (line %d) has ' #' in it: the stacks read the rest as a comment, the scripts as the value" % (key, n))
-    elif "$" in value:
-        out.append("%s (line %d) contains '$': the stacks interpolate it, the scripts do not" % (key, n))
-print("\n".join(out) if out else "CLEAN")
-ENVPY
-)" || envsyntax=STOPPED
-if [[ "${envsyntax}" == CLEAN ]]; then
-  pass ".env is plain KEY=value throughout, so the stacks and the scripts read the same values"
-elif [[ "${envsyntax}" == STOPPED ]]; then
-  bad "the check of .env's lines stopped on the error above, so they were NOT checked"
-else
-  bad ".env has lines the stacks and the scripts read differently: write each as KEY=value, unquoted:"
-  printf '%s\n' "${envsyntax}" | sed 's/^/      /'
-fi
-
-# It holds the token, which pushes to the branch every host deploys.
-mode="$(stat -c %a .env 2>/dev/null)"
-if [[ "${mode}" == 600 || "${mode}" == 400 ]]; then
-  pass ".env is the operator's alone (${mode})"
-else
-  bad ".env is mode ${mode:-unknown}, and holds RENOVATE_TOKEN: chmod 600 .env"
-fi
+# shellcheck source=../tools/validate-lib.sh
+source "${STACK_TOOLS}/validate-lib.sh"
+env_checks
 
 # --- the values themselves ------------------------------------------------------
-fw_values="$(firewall_values)" ||
-  fw_values="firewall_values in scripts/lib.sh did not run: LAN_IF, PI_LAN_IP, ADMIN_SUBNET and DNS_SERVERS were NOT checked"
-values="$(FIREWALL_VALUES="${fw_values}" RENOVATE_TOKEN_FORM="${RENOVATE_TOKEN_FORM}" \
-          python3 -I - .env .env.example <<'VALUES'
-import ipaddress, os, re, sys
-
-env = {}
-for raw in open(sys.argv[1]):
-    m = re.match(r"([A-Za-z_][A-Za-z0-9_]*)=(.*)$", raw.rstrip("\n"))
-    if m:
-        env[m.group(1)] = m.group(2)
-out = ["FAIL " + line for line in os.environ["FIREWALL_VALUES"].splitlines()]
-def fail(msg): out.append("FAIL " + msg)
-def note(msg): out.append("NOTE " + msg)
-
-required = "TZ LAN_IF VM_RENOVATE_HOST PI_LAN_IP ADMIN_SUBNET DNS_SERVERS RENOVATE_REPOSITORY RENOVATE_TOKEN".split()
-for k in required:
-    if not env.get(k):
-        fail(f"{k} is empty or missing")
-
-try:
-    vm = ipaddress.IPv4Address(env.get("VM_RENOVATE_HOST", ""))
-except ValueError:
-    fail(f"VM_RENOVATE_HOST={env.get('VM_RENOVATE_HOST', '')!r} is not an IPv4 address")
-else:
-    if not vm.is_private or vm.is_unspecified or vm.is_loopback or vm.is_link_local or vm.is_reserved:
-        fail(f"VM_RENOVATE_HOST {vm} is not a LAN host's private address")
-    if str(vm) == env.get("PI_LAN_IP"):
-        fail("VM_RENOVATE_HOST is the Pi's address")
-    if str(vm) in [s.strip() for s in env.get("DNS_SERVERS", "").split(",")]:
-        fail("VM_RENOVATE_HOST is one of DNS_SERVERS")
-    try:
-        if vm in ipaddress.IPv4Network(env.get("ADMIN_SUBNET", ""), strict=True):
-            fail("VM_RENOVATE_HOST lies inside ADMIN_SUBNET, which every host lets in for SSH")
-    except ValueError:
-        pass
+RENOVATE_TOKEN_FORM="${RENOVATE_TOKEN_FORM}" values_check <<'VALUES'
+import os, re, sys
+sys.path.insert(0, os.environ["STACK_TOOLS"])
+from envcheck import Values
+v = Values(".env")
+env, fail, note = v.env, v.fail, v.note
+v.required("""TZ LAN_IF VM_RENOVATE_HOST PI_LAN_IP ADMIN_SUBNET DNS_SERVERS RENOVATE_REPOSITORY
+RENOVATE_TOKEN""".split())
+v.placeholders()
+v.vm("VM_RENOVATE_HOST")
 
 repo = env.get("RENOVATE_REPOSITORY", "")
 if repo and not re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9._-]{1,100}", repo):
@@ -157,12 +50,8 @@ level = env.get("RENOVATE_LOG_LEVEL", "")
 if level and level not in ("trace", "debug", "info", "warn", "error", "fatal"):
     fail(f"RENOVATE_LOG_LEVEL={level!r} is none of trace, debug, info, warn, error and fatal")
 
-alert = env.get("ALERT_URL", "")
-if alert and not re.fullmatch(r"https?://[^\s\"\\]+", alert):
-    fail("ALERT_URL is not an http or https URL free of quotes, backslashes and whitespace, which alert.sh needs")
-elif alert.startswith("http://"):
-    note("ALERT_URL is plain http: its topic, which is the credential, crosses the internet readable on the way")
-elif not alert:
+v.alert()
+if not v.get("ALERT_URL"):
     note("ALERT_URL is empty, so a failed run tells nobody until make smoke is read")
 
 # The gateway's key, as an authorized_keys line takes one after its options:
@@ -178,84 +67,21 @@ elif not status_key:
     note("GATEWAY_STATUS_KEY is empty, so the gateway's dashboard shows nothing of this VM's runs")
 
 for k in ("HEALTH_DISK_PCT", "HEALTH_MEM_PCT", "HEALTH_PIDS_PCT"):
-    v = env.get(k, "")
-    if v and not re.fullmatch(r"[0-9]{1,3}( /[^ =]+=[0-9]{1,3})*", v):
-        fail(f"{k}={v!r} is not a whole per cent")
+    if v.get(k) and not re.fullmatch(r"[0-9]{1,3}( /[^ =]+=[0-9]{1,3})*", v.get(k)):
+        fail(f"{k}={v.get(k)!r} is not a whole per cent")
 
-# A key .env.example lacks is read by nothing: a typo, or a setting retired.
-try:
-    shipped = {m.group(1) for m in (re.match(r"([A-Za-z_][A-Za-z0-9_]*)=", raw) for raw in open(sys.argv[2])) if m}
-except OSError as e:
-    note(f".env.example could not be read ({e.strerror}), so .env's keys were NOT compared with it")
-else:
-    for k in sorted(set(env) - shipped):
-        note(f"{k} is in .env and not in .env.example, so nothing reads it: a typo, or a setting since retired")
-
-ok = [] if any(o.startswith("FAIL ") for o in out) else ["OK addresses, the repository, the token's form and the alert are consistent"]
-print("\n".join(ok + out))
+v.strangers()
+v.finish("addresses, the repository, the token's form and the alert are consistent")
 VALUES
-)" || values+="${nl}FAIL the values check stopped on the error above, so nothing after it was checked"
-report "the values check" "${values}"
 
 # --- rendering --------------------------------------------------------------
-work="$(mktemp -d)"
-trap 'rm -rf "${work}"' EXIT
-if render_out="$(render_trees "${ROOT}" "${work}/real" nftables 2>&1)"; then
-  pass "the firewall renders with this .env"
-else
-  bad "the firewall does not render with this .env:"
-  printf '%s\n' "${render_out}" | grep ERROR | sed 's/^/      /'
-fi
-# A template may only use what render.sh substitutes.
-known="$(sed -n "/^VARS='/,/'/p" scripts/render.sh | tr -d "'" | sed 's/^VARS=//' | tr ' ' '\n' | sed '/^$/d' | sort -u)"
-used="$(grep -rhoE '\$\{[A-Za-z_][A-Za-z0-9_]*\}' config/templates | tr -d '${}' | sort -u)"
-unknown="$(comm -13 <(printf '%s\n' "${known}") <(printf '%s\n' "${used}"))"
-if [[ -z "${unknown}" ]]; then
-  pass "every variable the templates use is one render.sh substitutes"
-else
-  bad "the templates use variables render.sh does not substitute: ${unknown//$'\n'/ }"
-fi
+render_checks nftables
 
 # --- the firewall -----------------------------------------------------------
-# nft -c needs a netlink socket even to parse: an unprivileged user namespace
-# on Debian 13, else root, or passwordless sudo, each in an empty network
-# namespace, as the apps VM's validate.sh checks its own.
 nft_file="${work}/real/nftables/renovate.nft"
 : > "${work}/nft.json"
-if [[ ! -f "${nft_file}" ]]; then
-  bad "the firewall did not render: its syntax was NOT checked"
-elif ! command -v nft >/dev/null; then
-  note "nft is not installed here: the firewall's syntax was NOT checked"
-else
-  if [[ $EUID -eq 0 ]]; then
-    scratch=(unshare --net)
-  elif unshare -rn true 2>/dev/null; then
-    scratch=(unshare -rn)
-  elif sudo -n true 2>/dev/null; then
-    scratch=(sudo -n unshare --net)
-  else
-    scratch=()
-  fi
-  nft_rc=200
-  if (( ${#scratch[@]} )); then
-    nft_out="$("${scratch[@]}" nft -c -f "${nft_file}" 2>&1)"; nft_rc=$?
-  fi
-  case "${nft_rc}" in
-    0) pass "the firewall parses (nft -c)" ;;
-    200) note "the firewall's syntax was NOT checked: nft -c needs root, a user namespace or sudo" ;;
-    *) bad "the firewall does not parse:"; printf '%s\n' "${nft_out}" | sed 's/^/      /' ;;
-  esac
-  # The table as nft reads it, for the walk below, loaded in a scratch
-  # namespace beside a stand-in for a table another tool keeps on the VM, and
-  # the whole ruleset listed before the file and after it: the walk holds the
-  # file to its own table.
-  if [[ "${nft_rc}" -eq 0 ]]; then
-    printf 'table inet other {\n  chain output {\n    type filter hook output priority filter; policy accept;\n    counter\n  }\n}\n' \
-      > "${work}/other.nft"
-    "${scratch[@]}" sh -c 'nft -f "$2" && nft -j list ruleset > "$3" && nft -f "$1" &&
-      nft -j list ruleset > "$4" && nft -j list table inet renovate' sh "${nft_file}" "${work}/other.nft" \
-      "${work}/before.json" "${work}/after.json" > "${work}/nft.json" 2>/dev/null || : > "${work}/nft.json"
-  fi
+if nft_parses "${nft_file}"; then
+  nft_listing renovate "${nft_file}" nft
 fi
 
 # --- the firewall, walked ---------------------------------------------------
@@ -274,11 +100,10 @@ fi
 # passing unread. And the file is held to its own table: firewall.sh loads
 # it whole, so another table in it would take effect unwalked.
 if [[ -s "${work}/nft.json" ]]; then
-  fwwalk="$(STACK_UID="${STACK_UID}" STACK_TOOLS="${STACK_TOOLS}" python3 -I - "${work}/nft.json" \
-            "${work}/before.json" "${work}/after.json" "${nft_file}" <<'FWWALK'
+  STACK_UID="${STACK_UID}" python_check "the walk of the firewall" "${work}" "${nft_file}" <<'FWWALK'
 import os, sys
 sys.path.insert(0, os.environ["STACK_TOOLS"])
-from nftwalk import named_tables, DHCP, HOME, LISTED, Table, Walk, alone, edges, flows_for, home, ip, net
+from nftwalk import DHCP, HOME, LISTED, Table, Walk, edges, flows_for, held_alone, home, ip, net
 env, out = os.environ, []
 def fail(msg): out.append("FAIL " + msg)
 lan_if = env["LAN_IF"]
@@ -287,7 +112,7 @@ admin = net(env["ADMIN_SUBNET"], strict=False)
 resolvers = {ip(s.strip()) for s in env["DNS_SERVERS"].split(",") if s.strip()}
 account = int(env["STACK_UID"])
 
-host = Table(sys.argv[1], "table inet renovate", fail)
+host = Table(sys.argv[1] + "/nft.json", "table inet renovate", fail)
 for hook in sorted(set(host.hooks) - {"input", "forward", "output"}):
     fail(f"table inet renovate has a chain on the {hook} hook, which the walk does not model")
 for hook in ("input", "forward", "output"):
@@ -333,7 +158,7 @@ if not out:
     # by its UID, to DNS_SERVERS' 53, then HTTPS on the internet, and never
     # home.
     for uid in (0, 1000, account):
-        for dst in targets + [ip("2606:4700:4700::1111")]:
+        for dst in targets + list(dict.fromkeys(v6)):
             for proto, sport, dport in flows + others[dst.version]:
                 if uid != account:
                     want, label = "pass", "every other account's traffic passes"
@@ -351,6 +176,9 @@ if not out:
                 w.expect(host, want, "output", label, None, vm if dst.version == 4 else ip("fe80::2"), lan_if, dst,
                          proto, sport, dport, uid=uid)
 
+    # What smoke.sh's ping of ff02::1 needs to hear an answer, and no more.
+    w.pinged(host, lan_if, vm, (pi, admin.network_address), list(dict.fromkeys(v6)), flows, others)
+
     if w.wrong():
         fail(f"the table decides {w.wrong()} of {w.total} walked flows against its model:")
         out.extend(w.report())
@@ -360,69 +188,23 @@ if not out:
                    f" {account} reaches DNS_SERVERS and HTTPS on the internet, never home, and every other"
                    " account passes")
 
-# The file holds its own table and nothing else, in its text as well: a
-# table made and deleted within it leaves the namespace above as it found
-# it, and on the VM would delete a table of that name.
-own = "inet renovate"
-beside, touched = alone(own, sys.argv[2], sys.argv[3])
-named, flushes = named_tables(sys.argv[4])
-others = sorted(named - {own})
-if flushes:
-    fail(f"table {own}'s file flushes the whole ruleset: on the VM that empties every other table")
-if others:
-    fail(f"table {own}'s file names table {', '.join(others)} beside its own: one made and deleted there"
-         " leaves this check's namespace as it found it, and on the VM deletes that table")
-if beside:
-    fail(f"table {own}'s file defines table {', '.join(beside)} beside it: firewall.sh would load it, and"
-         " nothing here walks it")
-if touched:
-    fail(f"table {own}'s file flushes, deletes or adds to table {', '.join(touched)}, standing here for"
-         " another tool's: firewall.sh would do the same to it")
-if not beside and not touched and not others and not flushes:
-    out.append(f"OK table {own}'s file holds that table alone, names no other, and leaves the tables beside it as"
-               " it found them")
+out += held_alone("inet renovate", sys.argv[2], sys.argv[1] + "/nft")
 print("\n".join(out))
 FWWALK
-)" || fwwalk+="${nl}FAIL the walk of the firewall stopped on the error above, so it was NOT held to its model"
-  report "the walk of the firewall" "${fwwalk}"
 else
-  note "the firewall was NOT walked against its model: nft did not list it in a scratch namespace"
+  note "the firewall was NOT walked against its model: nft did not list it from a scratch namespace"
 fi
 
 # --- Proxmox's firewall around the VM ---------------------------------------
-pve="$(proxmox_firewall 2>&1)" || pve="CANNOT: ${pve}"
-if [[ "${pve}" == CANNOT:* ]]; then
-  bad "Proxmox's firewall for this VM does not render: ${pve#CANNOT: }"
-else
-  pvecheck="$(PVE="${pve}" python3 -I - <<'PVE'
-import ipaddress, os, re
-text = os.environ["PVE"].splitlines()
-out = []
-opts = dict(l.split(": ", 1) for l in text if re.match(r"^[a-z_]+: ", l))
-for k, v in (("enable", "1"), ("policy_in", "DROP"), ("policy_out", "DROP"), ("dhcp", "0"), ("ipfilter", "1")):
-    if opts.get(k) != v:
-        out.append(f"FAIL Proxmox's file sets {k} to {opts.get(k)!r}, not {v}")
-rules = [l for l in text if re.match(r"^(IN|OUT) ", l)]
-if not rules or rules[-2:] != ["IN DROP # everything else, whatever policy_in says",
-                               "OUT DROP -log info # everything else, whatever policy_out says"]:
-    out.append("FAIL Proxmox's file does not end in a drop each way")
-home = [ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10")]
-for l in rules:
-    m = re.match(r"^IN ACCEPT -source (\S+)", l)
-    if m and "-dport 22" not in l and "-p icmp" not in l:
-        out.append("FAIL Proxmox's file lets something in other than SSH and ping: " + l)
-    m = re.match(r"^OUT ACCEPT -dest (\S+)(.*)$", l)
-    if m and "the internet" in l:
-        for n in m.group(1).split(","):
-            net = ipaddress.ip_network(n)
-            if any(net.overlaps(h) for h in home):
-                out.append(f"FAIL Proxmox's file grants {net}, which is home, as the internet")
-print("\n".join(out) if out else "OK Proxmox's file for this VM drops by default each way, lets in SSH and ping "
-      "alone, and grants the internet as public ranges only")
-PVE
-)" || pvecheck="FAIL the check of Proxmox's file stopped on the error above"
-  report "the check of Proxmox's file" "${pvecheck}"
-fi
+# What make proxmox-firewall prints, held to docs/01-proxmox.md section 5
+# (../tools/pvewalk.py). This VM publishes nothing, and the Pi opens its SSH
+# alone.
+proxmox_check <<'PVEWALK'
+import os, sys
+sys.path.insert(0, os.environ["STACK_TOOLS"])
+from pvewalk import walk
+print("\n".join(walk("VM_RENOVATE_HOST", "config/templates/nftables/renovate.nft.tmpl", from_pi=(("tcp", 22),))))
+PVEWALK
 
 # --- compose.yaml -------------------------------------------------------------
 # The service as the run resolves it (../tools/quadlet.py, which reads
@@ -725,52 +507,8 @@ if [[ -n "${RENOVATE_TOKEN:-}" && ${#RENOVATE_TOKEN} -ge 16 ]]; then
   fi
 fi
 
-# --- the scripts ------------------------------------------------------------
-for f in scripts/*.sh; do
-  if [[ "$(head -c 2 "${f}")" == '#!' ]] || [[ "${f}" == scripts/lib.sh ]]; then
-    bash -n "${f}" || bad "${f} does not parse"
-  fi
-done
-for f in scripts/*.py; do
-  [[ -e "${f}" ]] || continue
-  python3 -I -c 'import sys; compile(open(sys.argv[1], encoding="utf-8").read(), sys.argv[1], "exec")' "${f}" ||
-    bad "${f} does not parse"
-done
-if command -v shellcheck >/dev/null; then
-  # One process a script, as many at once as there are processors: run as one,
-  # ShellCheck was this check's slowest part, and so takes half the time or less.
-  if sc="$(printf '%s\0' scripts/*.sh | xargs -0 -P "$(nproc)" -n 1 shellcheck -x -S warning 2>&1)"; then
-    pass "shellcheck finds nothing at warning level"
-  else
-    bad "shellcheck:"; printf '%s\n' "${sc}" | sed 's/^/      /'
-  fi
-else
-  note "shellcheck is not installed: the scripts were only parsed"
-fi
-# Every timer schedule.sh writes names TZ's zone, and systemd refuses one
-# whose zone it cannot read, so systemd's own parser judges TZ.
-if [[ -n "${TZ:-}" ]]; then
-  if ! command -v systemd-analyze >/dev/null; then
-    note "TZ NOT checked as a zone: systemd-analyze is not installed here"
-  elif systemd-analyze calendar "daily ${TZ}" >/dev/null 2>&1; then
-    pass "TZ=${TZ} is a zone systemd reads, which every timer here names"
-  else
-    bad "TZ=${TZ} is not a zone systemd reads, and every timer schedule.sh writes names it: pick one from timedatectl list-timezones"
-  fi
-fi
-# A script nobody runs is worse than none: each is a setup.sh step, a unit
-# schedule.sh installs, or a tool listed here as run by hand.
-outside=(lib.sh render.sh validate.sh proxmox-firewall.sh)
-for f in scripts/*.sh; do
-  base="$(basename "${f}")"
-  [[ " ${outside[*]} " == *" ${base} "* ]] && continue
-  grep -qF "${base}" scripts/setup.sh scripts/schedule.sh ||
-    bad "${base} is neither a setup.sh step, a scheduled unit nor listed as run by hand"
-done
-
-if [[ ${fail} -eq 0 ]]; then
-  echo "All checks passed."
-else
-  echo "Validation failed."
-fi
-exit "${fail}"
+# --- scripts ----------------------------------------------------------------
+scripts_check
+timezone_check
+run_by_something
+validate_end

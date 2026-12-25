@@ -343,8 +343,8 @@ same commit.
 - **Secrets** come from `.env` only, never a stack file or template.
 - **Optional services** are Compose profiles, never commented out.
 - **Scripts**: `setup.sh` is the install order and the only place it exists.
-  A script is either a step, a scheduled unit or listed in `validate.sh`'s
-  `outside` array.
+  A script is a step, a unit `schedule.sh` installs or a make target, which
+  `validate.sh` checks of every one but `lib.sh` and `render.sh`.
 - **A name is matched against a list** in the shell or against a
   here-string, never by `printf` piped into `grep -q` under `pipefail`.
   Bash's `printf` writes a line at a time, and `grep -q` leaving at its

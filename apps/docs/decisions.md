@@ -45,8 +45,8 @@ packages through.
 
 The media VM's docs/decisions.md records why the internet is listed rather
 than granted as "everything but home", and why each direction closes with a
-drop. `validate.sh` walks the printed file over about 2,000 flows. No
-Proxmox code has run on it here (section 7, item 17).
+drop. `validate.sh` walks the printed file over about 5,500 flows, as it
+does there. No Proxmox code has run on it here (section 7, item 17).
 
 **What a naive change would break.** A drop of the private ranges ahead of
 an accept-all hands the LAN back the moment Proxmox skips the drop.

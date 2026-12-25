@@ -1119,10 +1119,10 @@ and the VMs accept both above it.
 
 ### A VM's own firewall lets its IPv6 check fail (2026-12-25)
 
-The media, apps and personal VMs' `smoke.sh` pings `ff02::1`, every host on the
-LAN, and fails if one answers, which proves that Proxmox's firewall passes no
-IPv6. It can only fail where the VM's own table lets an answer through. So each
-table passes three things, on `LAN_IF` alone:
+Every VM's `smoke.sh` pings `ff02::1`, every host on the LAN, and fails if one
+answers, which proves that Proxmox's firewall passes no IPv6. It can only fail
+where the VM's own table lets an answer through. So each table passes three
+things, on `LAN_IF` alone:
 
 - in, an ICMPv6 echo reply, ahead of the drop of what conntrack calls invalid
 - out, the kernel's neighbour advertisement
@@ -1135,7 +1135,7 @@ no rule. Each `validate.sh` fails a table that lacks one of them or widens it.
 Little else opened, and that only while Proxmox's firewall is off. A LAN host
 can ping the VM over IPv6, and root on the VM can open a connection to a host
 that has just asked for its address, as root can over IPv4 at any time. The
-account that runs the apps or personal VM's stack still sends no IPv6, and no VM
+account that runs any other VM's containers still sends no IPv6, and no VM
 takes an address or a route from a router (`accept-ra: false`,
 `gateway/scripts/proxmox-vm.sh`).
 

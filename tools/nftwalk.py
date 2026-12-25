@@ -25,13 +25,13 @@ ICMP = {4: ("icmp", "echo-reply destination-unreachable source-quench redirect e
             " nd-router-advert nd-neighbor-solicit nd-neighbor-advert nd-redirect router-renumbering"
             " ind-neighbor-solicit ind-neighbor-advert mld2-listener-report")}
 # What a VM's input chain takes from anywhere beyond SSH, DHCP and the Pi's
-# published ports: the ICMP types the templates list, and the ICMPv6 echo
-# replies a smoke test's ping of ff02::1 hears. Fixed here, not read from a
-# table, so a type added there fails until it is added here too.
+# published ports: the ICMP types the templates list, and the two Walk.pinged
+# holds to LAN_IF. Fixed here, not read from a table, so a type added there
+# fails until it is added here too.
 LISTED = {("icmp", t) for t in "echo-request destination-unreachable time-exceeded".split()}
 LISTED |= {("icmpv6", t) for t in ("destination-unreachable packet-too-big time-exceeded parameter-problem"
                                      " echo-request nd-router-advert nd-neighbor-solicit nd-neighbor-advert"
-                                     " echo-reply").split()}
+                                     " echo-reply mld-listener-query").split()}
 DHCP = ("udp", 67, 68)
 
 
@@ -278,6 +278,41 @@ class Walk:
             g[1] = g[1] or (f"{kind} from {at(src, sport)}{' on ' + iif if iif else ''}{who} to {at(dst, dport)}"
                             f"{' on ' + oif if oif else ''} {'passes' if got == 'pass' else 'is dropped'}")
 
+    def pinged(self, table, lan_if, vm, near, far, flows, others):
+        """What a VM's own table passes for smoke.sh's ping of ff02::1 to hear
+        an answer, on LAN_IF alone, and that nothing passes with it. Without
+        any of it the check that Proxmox passes no IPv6 could never fail (the
+        estate's docs/decisions.md, A VM's own firewall lets its IPv6 check
+        fail). NEAR are IPv4 senders and FAR the IPv6 addresses walked."""
+        here = ip("fe80::2")
+
+        def held(passes, hook, label, src, dst, flow, ct="new"):
+            for on in (lan_if, "wg0") if passes else (lan_if,):
+                iif, oif = (on, None) if hook == "input" else (None, on)
+                self.expect(table, "pass" if passes and on == lan_if else "drop", hook, label, iif, src, oif, dst, *flow,
+                            ct=ct)
+
+        for src in far:
+            held(True, "input", "the LAN's multicast querier, or no host may find this VM", src, here,
+                 ("icmpv6", None, "mld-listener-query"))
+        # conntrack keeps no connection for a ping sent to a group, so it calls
+        # each answer invalid.
+        for src in (*near, *far):
+            for flow in flows + others[src.version]:
+                answer = flow == ("icmpv6", None, "echo-reply")
+                held(answer, "input", "an answer to smoke.sh's ping of ff02::1" if answer else
+                     "nothing else that conntrack calls invalid reaches this VM", src, vm if src.version == 4 else here, flow,
+                     ct="invalid")
+        # What no account sent has no UID: the kernel's own. Of its IPv6 pass
+        # its answers to who holds this VM's address and to which multicast
+        # groups it hears. A host that hears the ping needs the first to answer
+        # it, and a bridge that snoops the second.
+        for dst in (ip("ff02::1"), *far):
+            for flow in flows + others[6]:
+                answer = flow in [("icmpv6", None, t) for t in ("nd-neighbor-advert", "mld-listener-report", "mld2-listener-report")]
+                held(answer, "output", "the kernel's answers to its neighbours" if answer else
+                     "nothing else of the kernel's own IPv6 leaves", here, dst, flow)
+
     def wrong(self):
         return sum(n for n, _ in self.groups.values())
 
@@ -344,3 +379,33 @@ def alone(own, before_path, after_path):
     defined and the ones it changed."""
     before, after = tables_of(before_path), tables_of(after_path)
     return sorted(set(after) - set(before) - {own}), sorted(t for t in before if after.get(t) != before[t])
+
+
+def held_alone(own, path, listing):
+    """The lines a check prints of whether the file at PATH holds table OWN
+    and nothing else. firewall.sh loads a file whole, so another table in it,
+    a prerouting chain giving what arrives on LAN_IF the Pi's address, say,
+    would take effect unwalked, and a flush or a delete in it, such as the
+    `flush ruleset` heading Debian's own nftables.conf, would empty another's
+    table. LISTING is validate-lib.sh's nft_listing prefix: the ruleset before
+    the file and after it, beside a stand-in for another's table. The file's
+    own text is held to its table too, since a table made and deleted within
+    it leaves that namespace as it found it, and on the VM would delete a
+    table of that name, such as fail2ban's."""
+    beside, touched = alone(own, listing + "-before.json", listing + "-after.json")
+    named, flushes = named_tables(path)
+    others, file = sorted(named - {own}), f"FAIL table {own}'s file"
+    out = []
+    if flushes:
+        out.append(f"{file} flushes the whole ruleset: on the VM that empties every other table")
+    if others:
+        out.append(f"{file} names table {', '.join(others)} beside its own: one made and deleted there leaves this"
+                   " check's namespace as it found it, and on the VM deletes that table")
+    if beside:
+        out.append(f"{file} defines table {', '.join(beside)} beside it: firewall.sh would load it, and nothing here"
+                   " walks it")
+    if touched:
+        out.append(f"{file} flushes, deletes or adds to table {', '.join(touched)}, standing here for another's:"
+                   " firewall.sh would do the same to it")
+    return out or [f"OK table {own}'s file holds that table alone, names no other, and leaves the tables beside it as"
+                   " it found them"]
