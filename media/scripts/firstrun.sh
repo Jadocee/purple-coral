@@ -159,8 +159,21 @@ class App:
 
     def call(self, method, path, body=None, headers=None, wait=0):
         # The stack step waits for each healthcheck, and Jellystat has none,
-        # so the first call to each waits a while for the app to answer.
-        deadline = time.monotonic() + wait
+        # so the first call to each waits a while for the app to answer, and
+        # says so once that takes longer than an app's start.
+        began, told = time.monotonic(), False
+
+        def again():
+            nonlocal told
+            waited = time.monotonic() - began
+            if waited >= wait:
+                return False
+            if waited >= 20 and not told:
+                told = True
+                say("note", "%s does not answer yet: waiting for it, up to %d minutes" % (self.name, wait // 60))
+            time.sleep(3)
+            return True
+
         sent = {"Content-Type": "application/json", "Accept": "application/json", **self.headers, **(headers or {})}
         throttled = False
         while True:
@@ -174,8 +187,7 @@ class App:
                     except ValueError:
                         return raw.decode(errors="replace")
             except urllib.error.HTTPError as exc:
-                if exc.code in (502, 503, 504) and time.monotonic() < deadline:
-                    time.sleep(3)
+                if exc.code in (502, 503, 504) and again():
                     continue
                 if exc.code == 429 and not throttled:
                     # Dispatcharr takes three sign-ins a minute from one
@@ -186,8 +198,7 @@ class App:
                     continue
                 raise
             except (urllib.error.URLError, ConnectionError, TimeoutError):
-                if time.monotonic() < deadline:
-                    time.sleep(3)
+                if again():
                     continue
                 raise
 
