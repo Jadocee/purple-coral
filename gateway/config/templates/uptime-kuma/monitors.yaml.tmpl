@@ -193,7 +193,7 @@ monitors:
     name: ntfy
     group: gateway
     url: http://ntfy:8080/v1/health
-    routers: [ntfy]
+    routers: [ntfy, ntfy-token]
   # The page a guest's route shows while the guest does not answer, which
   # also asks the Pi to wake the Proxmox host (docs/08-proxmox.md §14), at the
   # address Traefik's waker service dials. Its one route is the host's

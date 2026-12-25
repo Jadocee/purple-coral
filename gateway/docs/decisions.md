@@ -6711,7 +6711,9 @@ passwords it is handed as files (`config/static/ntfy/start.sh`), and every
 other account and topic is refused. Uptime Kuma posts to it on `gw_edge` with
 a Basic header. Proxmox keeps the user part as a secret and sends the same
 header. iPhones are woken through `NTFY_UPSTREAM`, which is told a message's
-ID and a hash of its topic's URL alone.
+ID and a hash of its topic's URL alone. The router `ntfy-token` takes each
+request with `auth` or `authorization` in its query, for the same service and
+chain as `ntfy`, and writes no access log.
 
 **Why.** Every alert went to ntfy.sh, a third party, and the household's rent
 notices left their amounts out for that reason. A failure's text names units,
@@ -6721,11 +6723,16 @@ stays in the house, and the rent book can say what it knows
 already speak, and it needs no database server. Its own accounts work with apps
 that cannot pass Authentik's forward auth. The password rides in the URL's user
 part because every sender already takes a URL: curl and Proxmox turn it into a
-header, and only Kuma needs it moved into one.
+header, and only Kuma needs it moved into one. ntfy's web app signs in for a
+token, good for 72 hours from its last use, and puts it in the query of the
+WebSocket it opens for each topic, which a browser gives no header
+(`web/src/app/Connection.js` at v2.39.0). In the log, its archive and the
+off-box copy it would read every alert.
 
-**What a naive change would break.** A token in `?auth=`, which ntfy's
-documentation offers, lands in Traefik's access log, which keeps the query
-whole and which Vector ships. A route on `chain-admin` locks the phones out,
+**What a naive change would break.** Folding `ntfy-token` into `ntfy`, or
+giving it an access log: the web app's token lands in the log, which keeps a
+query whole and which Vector ships. `make validate` sends both routers requests
+with and without a credential. A route on `chain-admin` locks the phones out,
 as their apps cannot pass Authentik. Hashes written into `.env` or the
 rendered `server.yml` make a password change a two-step edit that drifts, and
 put a credential in a file the config renderer and its readers share. Kuma

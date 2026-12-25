@@ -90,6 +90,28 @@ http:
             sans:
               - '*.${DOMAIN}'
 
+    # The same service for a request with a credential in its query, as ntfy's
+    # web app sends for each topic it follows, since a browser's WebSocket
+    # takes no header, writing no access log: whoever holds that token reads
+    # every alert for 72 hours from its last use (docs/decisions.md, Alerts go
+    # to the Pi's own ntfy). ntfy reads both names, in this case alone
+    # (readAuthHeader, server/server_auth.go at v2.39.0).
+    ntfy-token:
+      rule: 'Host(`ntfy.${DOMAIN}`) && (QueryRegexp(`auth`, `.*`) || QueryRegexp(`authorization`, `.*`))'
+      entryPoints:
+        - websecure
+      service: ntfy
+      middlewares:
+        - chain-internal
+      observability:
+        accessLogs: false
+      tls:
+        certResolver: letsencrypt
+        domains:
+          - main: '${DOMAIN}'
+            sans:
+              - '*.${DOMAIN}'
+
     homepage:
       rule: 'Host(`admin.${DOMAIN}`)'
       entryPoints:

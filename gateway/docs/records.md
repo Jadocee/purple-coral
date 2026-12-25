@@ -1360,6 +1360,15 @@ a read (403), `reader` read both and was refused a publish (403), and an
 anonymous publish was refused (403) and a wrong password (401). No line of the
 last start's log held a password or a hash.
 
+On 2026-12-25, ntfy v2.39.0 behind Traefik v3.8.3 on the rendered routes. A
+token made as `reader`, sent as its web app sends it in `?auth=`, opened a
+WebSocket on `/alerts/ws` through `ntfy-token`, which carried a message `estate`
+then published, and neither Traefik's access log nor ntfy's own held the token.
+`?authorization=` and a percent-encoded key wrote no line either, and `?Auth=`,
+which ntfy does not read, was logged as on any route. `validate.sh` failed by
+name the router with its access log on, its rule on `auth` alone and its monitor
+without it. Not run: a browser's web app itself.
+
 ### The email aliases' routing and sending (2026-12-23)
 
 `tools/email-aliases.py` against a stand-in for Cloudflare's API on a loopback

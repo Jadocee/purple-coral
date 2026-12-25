@@ -32,22 +32,22 @@ Some traffic writes no line at all, by `observability.accessLogs: false`. One is
 the `ping` entry point, which Traefik's own health check, Homepage's status and
 Uptime Kuma's monitor ask. The others are the routers `searxng`, `actual`,
 `ghostfolio`, `inbox-zero`, `nametag`, `opennutrition`, `bills`,
-`bills-refused`, `aurral-subsonic` and `audiobookshelf-token`. A search is in
-its URL, each sign-in to Actual or Ghostfolio ends at a URL that carries a
-session, Inbox Zero's paths name the couple's correspondents, Nametag's
-searches the people they know and openNutrition's paths what they eat
+`bills-refused`, `aurral-subsonic`, `audiobookshelf-token` and `ntfy-token`. A
+search is in its URL, each sign-in to Actual or Ghostfolio ends at a URL that
+carries a session, Inbox Zero's paths name the couple's correspondents,
+Nametag's searches the people they know and openNutrition's paths what they eat
 (docs/decisions.md, Actual's, Ghostfolio's and Inbox Zero's routers write no
 access log). The bills' calendar's path is its secret address, which its
 refusal's paths hold mistyped (personal/docs/decisions.md, The bills: Actual's
 own schedules, told once and served as a calendar by address). Every call to
 Aurral's Subsonic API carries its player's password or a hash of it
-(docs/decisions.md, Aurral is at `music.${DOMAIN}` on `chain-internal`, with
-its onboarding refused), and every request `audiobookshelf-token` takes carries
-a token that signs in as its account (docs/decisions.md, Audiobookshelf's
-tokens in a query write no access log). CrowdSec loses little by that:
-every caller those routes admit is inside `lan-only`, which CrowdSec's whitelist
-holds, and a DMZ host refused there is still logged on every other route it
-tries.
+(docs/decisions.md, Aurral is at `music.${DOMAIN}` on `chain-internal`, with its
+onboarding refused), and every request `audiobookshelf-token` takes carries a
+token that signs in as its account (docs/decisions.md, Audiobookshelf's tokens
+in a query write no access log), as `ntfy-token`'s do for the account that reads
+every alert. CrowdSec loses little by that: every caller those routes admit is
+inside `lan-only`, which CrowdSec's whitelist holds, and a DMZ host refused
+there is still logged on every other route it tries.
 
 The bouncer is `github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin`,
 built into `gw-traefik`'s image, loaded via `experimental.localPlugins` and
@@ -1921,11 +1921,15 @@ rendered config, the container's environment or its log, and a changed one
 replaces the old at the next start.
 
 **Where the password travels.** In the URL's user part, which curl and
-Proxmox send as a Basic `Authorization` header. Never in `?auth=`, which
-ntfy's documentation offers: Traefik's access log keeps a request's query
-whole, and Vector ships it. Uptime Kuma posts to ntfy's address on `gw_edge`
-with the same header, since its containers resolve no name under `DOMAIN`.
-Proxmox keeps the password as a secret only root reads.
+Proxmox send as a Basic `Authorization` header. No sender puts it in `?auth=`,
+which ntfy's documentation offers: Traefik's access log keeps a request's query
+whole, and Vector ships it. ntfy's own web app has to, as a browser's WebSocket
+takes no header: it sends the token of its sign-in, good for 72 hours from its
+last use, there for each topic it follows. The router `ntfy-token` takes any
+request with a credential in its query and writes no access log. Uptime Kuma
+posts to ntfy's address on `gw_edge` with the same header as the senders, since
+its containers resolve no name under `DOMAIN`. Proxmox keeps the password as a
+secret only root reads.
 
 **Access and hardening.** UID 2586, its own, with a group of its own for the
 secret files. A read-only root, every capability dropped, `no-new-privileges`

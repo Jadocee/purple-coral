@@ -422,7 +422,7 @@ flowchart LR
   R -->|"authentik,<br/>authentik-outpost"| CIDT
   R -->|"authentik-admin"| CIDA
   R -->|"jellyfin"| CINS
-  R -->|"dmz-web, seerr, ntfy, security-txt, bills,<br/>aurral, aurral-subsonic,<br/>audiobookshelf, audiobookshelf-token,<br/>authentik-files, opennutrition-integration,<br/>every other -refused router"| CINT
+  R -->|"dmz-web, seerr, ntfy, ntfy-token,<br/>security-txt, bills, aurral, aurral-subsonic,<br/>audiobookshelf, audiobookshelf-token,<br/>authentik-files, opennutrition-integration,<br/>every other -refused router"| CINT
   R -->|"dashboard, adguard, adguard-theme,<br/>adguard-install-refused, wireguard,<br/>recovery-refused"| CREC
   R -->|"pve, dozzle, homepage,<br/>qbittorrent-refused, dispatcharr-refused,<br/>every other media route"| CADM
   R -->|"omada"| CADS

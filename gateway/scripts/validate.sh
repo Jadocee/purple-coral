@@ -7008,6 +7008,23 @@ if os.environ.get("VM_MEDIA_HOST") and abs_host not in waiting and next(
                     "Audiobookshelf's covers, files and streams carries reaches the log, its archive and Vector's "
                     "copies: observability.accessLogs false")
 
+# ntfy's web app follows each topic with its token in the query, and ntfy reads
+# either name (web/src/app/Connection.js and server/server_auth.go at v2.39.0).
+# ntfy-token takes those requests and no other, and writes no access log.
+for path, query in (("/alerts/ws", {"since": ["1"], "auth": ["t"]}), ("/alerts/json", {"authorization": ["t"]}),
+                    ("/", {}), ("/alerts/json", {"poll": ["1"]}), ("/alerts/ws", {"authx": ["t"]})):
+    what = "GET %s?%s on ntfy.%s" % (path, "&".join("%s=%s" % (k, vs[0]) for k, vs in query.items()), domain)
+    winner, why = taken({"host": "ntfy.%s" % domain, "path": path, "method": "GET", "headers": {}, "query": query})
+    want = "ntfy-token" if {"auth", "authorization"} & set(query) else "ntfy"
+    if winner is None or winner[0] != want:
+        problems.append("%s reaches %s, not router %s: ntfy-token, which writes no access log, takes each request with "
+                        "a credential in its query, and only those" % (
+                            what, "router " + winner[0] if winner else "a router that cannot be read: " + why, want))
+if next(((r.get("observability") or {}).get("accesslogs") for k, r in http["routers"].items()
+         if k.rsplit("@", 1)[0] == "ntfy-token"), None) is not False:
+    problems.append("router ntfy-token writes an access log, or is missing, and the token ntfy's web app sends for "
+                    "each topic reaches the log, its archive and Vector's copies: observability.accessLogs false")
+
 # Authentik's API for what runs code inside it, or names a script for its pages,
 # as its security hardening guide lists it, with the permission checks and
 # redirect stages the guide leaves out: a write to any of it must be taken on
