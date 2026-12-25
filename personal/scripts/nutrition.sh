@@ -86,10 +86,10 @@ if [[ "${mode}" == off ]]; then
   env_put .env COMPOSE_PROFILES "$(profiles_with -nutrition)"
   echo "Turned the profile nutrition off in .env. Its database in ${CONFIG_ROOT}/opennutrition-db and its"
   echo "values in .env stay, so make nutrition turns it on again as it was. Removing its containers now."
-  ./scripts/setup.sh --reload
+  setup_reload
   echo
   echo "Then on the Pi: make nutrition OFF=1, so Uptime Kuma stops watching it."
-  exit 0
+  exit "${reloaded}"
 fi
 
 if ! profile_on nutrition; then
@@ -98,8 +98,9 @@ if ! profile_on nutrition; then
 fi
 echo "Installing: its database's password is generated, its trees made, its containers started and its"
 echo "food data loaded."
-./scripts/setup.sh --reload
+setup_reload
 echo
 echo "Then on the Pi, if not done already: make nutrition, so Uptime Kuma watches it. The first of you to"
 echo "make an account at https://nutrition.${DOMAIN} is its admin, and invites the other from Settings,"
 echo "Account, Invites (docs/02-install.md, section 9)."
+exit "${reloaded}"

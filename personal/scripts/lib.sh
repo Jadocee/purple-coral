@@ -452,3 +452,12 @@ have = [p for p in have if p != name] + ([name] if want.startswith("+") else [])
 print(",".join(have))
 PROFILES
 }
+
+# setup.sh's reload, for a script that has more to say once it is through. A 3
+# is a reload that went on without what it has named, so the rest is still said,
+# and the caller ends with that status.
+reloaded=0
+setup_reload() {
+  "${ROOT}/scripts/setup.sh" --reload || reloaded=$?
+  (( reloaded == 0 || reloaded == 3 )) || exit "${reloaded}"
+}
