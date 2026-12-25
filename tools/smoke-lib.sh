@@ -4,7 +4,8 @@
 # the same on every VM. Sourced by smoke.sh, never executed, by the VMs' once
 # they have read .env. The stack's own checks stay in the directory, and so
 # does the pin of the image it probes with, PROBE, which check-tags.sh and
-# Renovate read there. The two Pis use the first two, ask and host_checks.
+# Renovate read there. The two Pis use the first two, ask, clock_kept and
+# host_checks.
 #
 #   pass, bad, note LINE      a verdict. bad makes the run fail (fail=1)
 #   relay NAME MEANS CMD...   runs a check that prints OK, FAIL and note
@@ -32,6 +33,8 @@
 #   copy_newer_than HOURS WHERE
 #                             the newest archive copied off the VM. WHERE says
 #                             where every archive is while none is copied
+#   clock_kept                NTP keeps the clock that a Pi's Unbound validates
+#                             DNSSEC against
 #   host_checks SCRIPT...     tools/SCRIPT --check, each
 #
 # Nothing here but Ctrl-C stops the caller: a check that could not run is bad,
@@ -296,6 +299,17 @@ copy_newer_than() {
   else
     bad "the newest archive copied off the VM, ${marker%.pushed}, is ${hours}h old: the last push did not run, or failed. systemctl status ${unit}.timer ${unit}.service"
   fi
+}
+
+# keepalived's clock probe asks only whether NTP has set the clock since the
+# boot, so a clock that NTP no longer keeps shows here alone.
+clock_kept() {
+  if [[ "$(timedatectl show -p NTPSynchronized --value 2>/dev/null)" == yes ]]; then
+    pass "the clock is NTP-synchronised, so DNSSEC validates"
+    return
+  fi
+  bad "the clock is not NTP-synchronised: NTP has not set it since the boot, or has not answered"
+  printf '      for nine hours. DNSSEC fails against a stale clock (timedatectl timesync-status)\n'
 }
 
 host_checks() {

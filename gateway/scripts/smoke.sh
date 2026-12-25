@@ -320,16 +320,7 @@ else
   skip "DNS checks: dig is not installed (apt install dnsutils)"
 fi
 
-# keepalived's clock probe asks only whether NTP has set the clock since the
-# boot, so a clock that NTP no longer keeps shows here alone.
-if ! need timedatectl; then
-  skip "the clock: timedatectl is not available"
-elif [[ "$(timedatectl show -p NTPSynchronized --value 2>/dev/null)" == yes ]]; then
-  pass "the clock is NTP-synchronised, so DNSSEC validates"
-else
-  bad "the clock is not NTP-synchronised: NTP has not set it since the boot, or has not answered"
-  printf '      for nine hours. DNSSEC fails against a stale clock (timedatectl timesync-status)\n'
-fi
+clock_kept
 
 # ---------------------------------------------------------------------------
 # DNS_VIP and the standby, when failover is on. DHCP then advertises DNS_VIP
