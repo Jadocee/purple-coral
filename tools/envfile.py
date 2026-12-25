@@ -1,6 +1,7 @@
 """A host's .env, read into its keys and written back in one atomic step with
 its owner and mode kept, for tools/healthchecks.py, tools/sso-secret.py,
-tools/vm-env.py and media/scripts/gpu.sh. Standard library only.
+tools/vm-env.py, media/scripts/gpu.sh and gateway/scripts/wg-record.py.
+Standard library only.
 """
 import os
 import re

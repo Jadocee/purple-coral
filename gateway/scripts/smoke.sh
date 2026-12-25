@@ -2881,7 +2881,8 @@ fi
 # proxied one. With the updater on, the record must also hold what the updater
 # last set, read from its own log, and its last cycle must have finished: it
 # keeps a record's proxy status as it finds it (AGENTS.md §5), so a record
-# proxied by hand stays proxied, and only this says so.
+# proxied by hand stays proxied until setup's vpn step, at make reload, sets it
+# DNS-only with the updater's token, and only this says so in between.
 # ---------------------------------------------------------------------------
 # Why WG_HOST answers an address it should not. A Cloudflare address means the
 # record is proxied, which WireGuard cannot cross. Anything else, the second
@@ -2908,7 +2909,7 @@ raise SystemExit(1)
     printf '      work through it, CrowdSec will ban the edge, and HTTP/3 is inert.\n'
     printf '      Set the record to DNS-only (grey cloud).\n'
     [[ -n "${CF_DDNS_API_TOKEN:-}" ]] &&
-      printf '      The DDNS updater keeps the proxy status it finds, so it will not.\n'
+      printf '      The DDNS updater keeps the proxy status it finds, but make reload sets it\n      with the updater'"'"'s token.\n'
   else
     printf '      %s\n' "$2"
   fi

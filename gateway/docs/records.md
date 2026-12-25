@@ -905,6 +905,27 @@ On a Debian 13 test host behind a provider's NAT, with no `.env`:
 - Not run: on the Pi, behind a real carrier-grade or double NAT, or with a real
   `ping` meeting a router's time-exceeded reply.
 
+### `${WG_HOST}`'s record held DNS-only (2026-12-25)
+
+`tests/wg-record.sh` against a stand-in for Cloudflare's API on a loopback
+port: 18 of 18. The stand-in held two zones, one inside the other, and refused
+any token but the one it knew.
+
+- A proxied record and its duplicate, one named in capitals, were set
+  DNS-only in the zone nearest the name, each write `proxied` false and
+  nothing more. The AAAA record of the name, 150 other records and the outer
+  zone's record of the name were left as they were. The records were read
+  across two pages.
+- A second run said both were DNS-only and wrote nothing. A record DNS-only
+  already was said to be, and a name with no record yet left to the updater.
+- With no token nothing was sent. The token travelled in the header alone and
+  was never printed.
+- A token refused, a name in no zone the token reads and an empty `WG_HOST`
+  each exited 1. Answers of 429 and 500 exited 2 with nothing written. A
+  redirect was not followed. An API in clear off the host was refused before
+  anything was sent, and an API out of reach exited 2.
+- Not run: against Cloudflare itself, or in the vpn step on the Pi.
+
 ### Post-quantum WireGuard and TLS (2026-12-01)
 
 - wg-easy 15.5.0, read: each new peer's preshared key comes from `wg genpsk` and

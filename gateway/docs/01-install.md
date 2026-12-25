@@ -1945,9 +1945,11 @@ make pg-upgrade DROP_OLD=1
      `CF_DNS_API_TOKEN`, either line without the other and any proxied setting.
    - It creates the record DNS-only when there is none, and corrects only its
      address after that: a record proxied by hand **stays proxied**, and the
-     updater only logs that it differs. Leave it grey. `make smoke` fails a
-     proxied `${WG_HOST}`, a record that is not what the updater last set and an
-     updater whose last cycle failed, a revoked token among them.
+     updater only logs that it differs. The vpn step of `make setup` and
+     `make reload` sets it DNS-only again with the updater's token
+     (`scripts/wg-record.py`). `make smoke` fails a proxied `${WG_HOST}`, a
+     record that is not what the updater last set and an updater whose last
+     cycle failed, a revoked token among them.
 
    Two tokens keep the blast radius apart only while `${DOMAIN}` and
    `${WG_HOST}` are two Cloudflare zones, as `.env.example` lays them out: a

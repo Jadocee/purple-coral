@@ -54,7 +54,7 @@ STEPS=(
   "adguard|yes|Complete AdGuard's setup wizard from this host, and hold its upstream, rate limit, cache, rewrite and look (scripts/adguard-setup.sh)"
   "authentik|yes|Converge Authentik on its blueprints: every route's access, Jellyfin's client, invitations (scripts/authentik-blueprints.sh)"
   "monitors|yes|Converge Uptime Kuma on its declared monitors, status page and alert channel (scripts/uptime-kuma.sh)"
-  "vpn|yes|Keep wg-easy's host, port, DNS, masquerade device and keepalive to .env, and its routing table off (scripts/wg-easy-config.sh)"
+  "vpn|yes|Keep wg-easy's host, port, DNS, masquerade device and keepalive to .env, its routing table off and WG_HOST's A record DNS-only while the DDNS updater keeps it (scripts/wg-easy-config.sh and scripts/wg-record.py)"
   "firewall|yes|VLAN and default-drop policy, auto-reverting (scripts/dmz-setup.sh)"
   "bouncer|yes|CrowdSec decisions enforced in nftables (scripts/bouncer-setup.sh)"
   "crowdsec|yes|CrowdSec registered with the Central API, sending no alert context or bans by hand, and never banning the allowlist's ranges (scripts/crowdsec-setup.sh)"
@@ -759,12 +759,25 @@ step_heartbeat() {
 step_authentik() { run as_root ./scripts/authentik-blueprints.sh; }
 step_monitors()  { run as_root ./scripts/uptime-kuma.sh; }
 
+# WG_HOST's record is held DNS-only with the DDNS updater's own token, since
+# the updater keeps a record's proxy status as it finds it (docs/decisions.md,
+# The one public record, ${WG_HOST}, is never proxied).
 step_vpn() {
   if [[ ${RENUMBER} -eq 1 ]]; then
-    run as_root ./scripts/wg-easy-config.sh --renumber
+    run as_root ./scripts/wg-easy-config.sh --renumber || return
   else
-    run as_root ./scripts/wg-easy-config.sh
+    run as_root ./scripts/wg-easy-config.sh || return
   fi
+  if [[ ${DRY_RUN} -eq 1 ]]; then
+    printf '    would set WG_HOST'"'"'s A record DNS-only while CF_DDNS_API_TOKEN is set\n'
+    return 0
+  fi
+  python3 -I scripts/wg-record.py .env
+  case $? in
+    0) return 0 ;;
+    2) echo "    The next make reload asks again." >&2; return 0 ;;
+    *) return 1 ;;
+  esac
 }
 
 # config-render rewrites every file on each up, but an up restarts only the

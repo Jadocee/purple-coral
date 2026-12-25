@@ -203,7 +203,7 @@ else
   elif [[ -n "${said[${a}]:-}" ]]; then
     ok "${WG_HOST} resolves to ${a} at 1.1.1.1, this connection's WAN address"
   elif cloudflare "${a}"; then
-    bad "${WG_HOST} resolves to ${a}, a Cloudflare address: the record is proxied, and WireGuard cannot pass the proxy. Set it to DNS only"
+    bad "${WG_HOST} resolves to ${a}, a Cloudflare address: the record is proxied, and WireGuard cannot pass the proxy. Set it to DNS only, which make reload does while CF_DDNS_API_TOKEN is set"
   else
     bad "${WG_HOST} resolves to ${a} at 1.1.1.1, not this connection's WAN address, ${wan}: the record is stale, or 1.1.1.1 still holds the old answer"
   fi
