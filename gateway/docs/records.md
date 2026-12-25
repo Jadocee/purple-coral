@@ -344,7 +344,7 @@ set.
 
 On 2026-12-25 `tests/age-key.sh` ran `make age-key` and the setup's `agekey`
 step as an account of the Pi's on tmux's terminal, in a Debian 13 container,
-with the age and age-keygen 1.4.0 `tests/age.sh` had built: 72 of 72.
+with the age and age-keygen 1.4.0 `tests/age.sh` had built: 81 of 81.
 
 - Before the step was added, `tests/validate.sh` with `BACKUP_AGE_RECIPIENT`
   emptied failed the personal VM's run, naming it, while the gateway's passed
@@ -361,6 +361,12 @@ with the age and age-keygen 1.4.0 `tests/age.sh` had built: 72 of 72.
   off the screen it was in no file, in no process's arguments or environment and
   nowhere in the scrollback, at 40 columns on a terminal with no alternate
   screen as well.
+- Given back, a part of it was refused: the second of the two lines it takes in
+  60 columns, and the key without its beginning, which a double click copies
+  where a terminal ends a word at a hyphen. The check before took either.
+- With the script's own names exported by the shell, no command it ran was handed
+  the private half. Before it unset them, the `stty`, `cat` and Python it ran
+  were.
 - Ctrl-C, Ctrl-\, Enter, a closed terminal and an `.env` that could not be
   written, each with the pair made and not yet given back, left `.env` as it
   was. Seven characters of the key, or twelve that were not its end, did not

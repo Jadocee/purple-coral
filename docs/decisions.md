@@ -1436,9 +1436,12 @@ without it.
   `.env` only once the operator has given the private half back, so nothing is
   ever encrypted to a key nobody stored.
 
-Two things it cannot rule out. While the key shows, a Pi short of memory may
-swap the script's out to its disk. A session that is recorded or shared keeps
-what it shows, which the script says before it shows the key.
+Three things it cannot rule out. Until the key is given back, a Pi short of
+memory may swap the script's out to its disk. A session that is recorded or
+shared keeps what it shows, which the script says before it shows the key. And
+tmux keeps what is copied with its own copy mode, which the script says on
+tmux's terminal. It does not empty that buffer itself, as the operator may give
+the key back from there.
 
 **Weighed and set aside:**
 

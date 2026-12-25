@@ -1219,8 +1219,9 @@ offers three answers:
   `age`. The private half is shown once, on a screen of its own that the
   terminal's scrollback leaves out. Store it, then press Enter, which
   overwrites it and takes it off the screen. Then give it back from where you
-  stored it, the whole key or its last 8 characters, neither of which shows.
-  Only then does the public half go in `.env`.
+  stored it, the whole key or its last 8 characters, neither of which shows. A
+  part of the key is refused, as one line of it copied from a narrow terminal
+  is. Only then does the public half go in `.env`.
 - **The public half of a pair you have**, `age1pq1` and 1952 more, which
   `age-keygen` prints after `public key:`. Make it on a machine of your own
   with age 1.4 or later, whose `age-keygen` makes a post-quantum pair by
@@ -1235,11 +1236,14 @@ again, so losing it shuts every archive encrypted to it for good. Keep an older
 one for as long as you keep anything encrypted to it.
 
 On the Pi the private half is in the script's memory alone, which it reaches
-through a pipe: no file, argument, environment or log holds it. A run stopped
-before the key is given back, by Enter, by Ctrl-C or by a closed terminal,
+through a pipe. No argument, environment or log holds it, and no file, unless a
+Pi short of memory swaps the script's out to its disk before the key is given
+back. A run stopped before that, by Enter, by Ctrl-C or by a closed terminal,
 leaves `.env` as it was, and the pair is gone. The script cannot tell whether a
 session is recorded or shared, which would keep what it shows, so run it in one
-that is neither.
+that is neither. tmux keeps in its memory on the Pi what you copy with its own
+mouse or copy mode, so if you copy the key that way, run `tmux delete-buffer`
+once it is stored.
 
 `make validate` refuses an X25519 recipient, `age1` and 58 more, as an older
 `age-keygen` prints ([../../docs/decisions.md](../../docs/decisions.md#backups-encrypted-to-post-quantum-age-alone-2026-12-07)).

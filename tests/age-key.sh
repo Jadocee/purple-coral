@@ -259,6 +259,12 @@ expect "Ctrl-Z not heard, Enter takes it off" sees 'The key, or its end:'
 expect "... the screen and the scrollback" off_screen
 enter "${key:60:12}"
 expect "12 characters that are not its end: refused" sees 'That is neither the key nor its last 8 characters.'
+expect "... as a part of the key, by its length" sees "It is 12 of the key's 77 characters"
+enter "${key:60}"
+expect "the second of the two lines it takes in 60 columns: refused" sees "It is 17 of the key's 77 characters"
+enter "${key#AGE-SECRET-KEY-PQ-}"
+expect "the key without its beginning: refused" sees "It is 59 of the key's 77 characters"
+expect "... .env as it was" same
 enter "${key: -7}"
 sleep 1
 expect "its last 7: refused" same
@@ -286,6 +292,7 @@ enter './scripts/age-key.sh'
 sees 'Which? [0]' && enter 1 && sees 'Show it now?' && enter y && sees 'off the screen.'
 key="$(shown_key)"
 expect "40 columns and no alternate screen: shown whole" test "${#key}" = 77
+expect "... with the lines it takes there" sees 'It takes 2 lines on this screen. Store them all, as one.'
 enter ''
 sees 'The key, or its end:'
 expect "... the screen kept in the scrollback" has "$(scrollback)" "That is the private key"
@@ -293,6 +300,25 @@ expect "... without the private half" off_screen
 enter "${key: -8}"
 expect "... and taken" ended 0 "make proxmox-vm installs it"
 expect "... with no private half in the scrollback" off_screen
+# Each command the script runs is found on op's PATH, where stand-ins for the
+# three it runs while it holds the key say which of them was handed it.
+mkdir /spy
+for c in stty cat fmt python3; do
+  printf '#!/bin/bash\n! grep -qa AGE-SECRET-KEY-PQ-1 "/proc/$$/environ" || echo %s >>/tmp/handed\nexec /usr/bin/%s "$@"\n' "${c}" "${c}" >"/spy/${c}"
+done
+chmod 0755 /spy /spy/*
+fresh
+terminal 80 24
+enter 'export key=x line=x more=x REPLY=x; PATH=/spy:$PATH K=AGE-SECRET-KEY-PQ-1 stty -g; PATH=/spy:$PATH TMUX= ./scripts/age-key.sh'
+expect "with no tmux around it, nothing said of tmux" sees 'Which? [0]'
+enter 1 && sees 'Show it now?'
+expect "..." lacks "${out}" "tmux"
+enter y && sees 'off the screen.' && key="$(shown_key)"
+enter ''
+sees 'The key, or its end:' && enter "${key}"
+expect "a shell that exports the script's own names: the pair taken" ended 0 "Each backup made from now on carries .env"
+out="$(cat /tmp/handed 2>&1)"
+expect "... and the private half handed to no command, which the stand-ins would tell" test "${out}" = stty
 
 section "4. a run that stops"
 fresh

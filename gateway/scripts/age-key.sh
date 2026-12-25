@@ -13,11 +13,12 @@
 # Enter alone leaves .env as it was.
 #
 # The private half of a pair made here reaches this script through a pipe and
-# stays in its memory: no file, argument, environment or log holds it. It is
-# shown once, on the terminal's alternate screen, which the scrollback leaves
-# out, and overwritten there before the operator gives it back from where it
-# was stored. Only then does the public half go in .env, so a run stopped
-# sooner leaves .env as it was, and nothing encrypted to the pair it made.
+# stays in its memory: no argument, environment or log holds it, and no file,
+# unless a Pi short of memory swaps this script's out to its disk. It is shown
+# once, on the terminal's alternate screen, which the scrollback leaves out, and
+# overwritten there before the operator gives it back from where it was stored.
+# Only then does the public half go in .env, so a run stopped sooner leaves .env
+# as it was, and nothing encrypted to the pair it made.
 #
 # --check asks nothing and changes nothing. It exits 0 while .env holds such a
 # recipient, and 1, saying why, while it does not. setup.sh's agekey step and
@@ -65,6 +66,9 @@ if [[ ! -t 0 || ! -t 1 ]]; then
 fi
 
 # --- the terminal, put back as it was however this ends ------------------------
+# A name the caller's shell exports stays exported here, and would hand its
+# value, the private half in turn, to every command this runs.
+unset key line more REPLY
 modes="$(stty -g)" key="" shown=0 recipient=""
 # The key stands first on its screen, so its cells are overwritten in place at
 # any width before the clear: a terminal with no alternate screen, or one that
@@ -131,7 +135,7 @@ give() {
 
 # --- a pair made here -------------------------------------------------------------
 make_pair() {
-  local line
+  local line cols=0
   if [[ ! -x "${KEYGEN}" ]]; then
     say "There is no ${KEYGEN} yet, so nothing was changed. make packages builds it beside age, in a few minutes. Then run make age-key again." >&2
     exit 1
@@ -152,6 +156,8 @@ It is shown once, on the next screen, and taken off it before you are asked to
 give it back. Whatever records or shares this session would keep it too, so go
 on only if nothing does.
 KEEP
+  [[ -z "${TMUX:-}" ]] ||
+    say "This terminal is tmux's, which keeps what you copy with its own mouse or copy mode here on the Pi. If you copy the key that way, run tmux delete-buffer once it is stored."
   read -r -p "Show it now? [y/N] " line || line=n
   [[ "${line,,}" == y* ]] || unchanged
 
@@ -178,6 +184,9 @@ KEEP
 That is the private key that opens the backups, shown this once. Store the
 whole line now, then press Enter to take it off the screen.
 SHOWN
+  cols="$(stty size)" && cols="${cols#* }"
+  (( ! cols || cols >= ${#key} )) ||
+    echo "It takes $(( (${#key} + cols - 1) / cols )) lines on this screen. Store them all, as one."
   IFS= read -r _ || forget 1
   wipe
   cat <<'BACK'
@@ -188,8 +197,14 @@ BACK
   while :; do
     unseen "The key, or its end: "
     [[ -n "${REPLY}" ]] || forget 0
-    if (( ${#REPLY} >= 8 )) && [[ "${key}" == *"${REPLY^^}" ]]; then break; fi
+    # A longer end is a copy short of its beginning, as one line of a key the
+    # screen wrapped is, so only the two asked for pass.
+    REPLY="${REPLY^^}"
+    [[ "${REPLY}" != "${key}" && "${REPLY}" != "${key: -8}" ]] || break
     echo "That is neither the key nor its last 8 characters."
+    if (( ${#REPLY} > 8 )) && [[ "${key}" == *"${REPLY}"* ]]; then
+      say "It is ${#REPLY} of the key's ${#key} characters, so what you stored may be a part of it. Give back the whole, or press Enter alone to give this pair up: make age-key makes another."
+    fi
   done
   leave
 }
