@@ -175,12 +175,22 @@ make setup
 | `plugins` | root | Intro Skipper, Jellyfin's other pinned plugin: installed from its release only if it matches its pinned SHA-256, with Jellyfin restarted once, then read back from Jellyfin's API once `JELLYFIN_API_KEY` exists. `JELLYFIN_INTRO_SKIPPER=false` removes it. It fails anything in Jellyfin's plugins directory that is neither a pinned plugin nor Jellyfin's own, and removes none of it. It runs after `sso`, which installs the SSO plugin and replaces its previous version once its pin moves |
 | `dashboard` | root | Homarr's groups, boards, permissions and integrations from `config/static/homarr/dashboard.yaml` (step 7 below). It says it is skipping with the `homarr` profile off. It waits up to `SSO_WAIT`, as `sso` does, for Authentik to answer Homarr |
 | `transcode` | root | with `compose.gpu-nvidia.yaml`, proves every codec `JELLYFIN_HW_DECODE` and `JELLYFIN_HW_ENCODE` name on the card, inside Jellyfin's container, then sets Jellyfin to transcode on it once `JELLYFIN_API_KEY` exists (step 4 below). Without the NVIDIA file it says so and does nothing |
+| `ollama` | root | with the `ollama` profile on, pulls the pinned model for the personal VM's Inbox Zero, makes `inbox-zero` of it and proves it answers on the card. With the profile off it says so and does nothing |
 | `schedule` | root | the heal, backup, drill, smoke and health timers, once configured the off-box push and its check, and with Jellyfin's sign-in through Authentik on, `media-sso.timer` (step 5 below) |
+| `backup` | root | the first archive, which `make smoke` and its daily timer look for. The timer's first is that night |
 
 At the `firewall` step, open a second SSH session before typing `keep`: if the
 new session cannot connect, let the 120 seconds run out and the previous table
-comes back. A step that fails names the command that resumes from it, which is
-the Pi's `make proxmox-vm` where that ran it.
+comes back.
+
+A step that fails stops the run, which exits 1 and names the command that
+resumes from it, or the Pi's `make proxmox-vm` where that ran it. The steps
+from `firstrun` to `ollama` are the exception. The stack serves without each of
+them, and most rest on something outside the VM, such as Authentik, GitHub or
+an indexer. So one that fails says why, and the run goes on without it to the
+timers and the first archive. Such a run exits 3, its bar short of full, and
+its last lines name each step it went on without and what tries it again, such
+as `make sso`. `make smoke` fails until that step passes.
 
 ## 4. First run, app by app
 
@@ -428,12 +438,12 @@ nc -vz -w3 192.168.0.22 8989     # must time out: only the Pi reaches the stack
 
 ## 5. Changing things later
 
-Edit `.env`, then run `make reload`. It runs every step but `preflight`, in
-the install's order. It applies the firewall only when what it
-would load differs from what is loaded or from what the next boot would load,
-and restarts each unit the change touched. A change to Podman's settings,
-which a new `DNS_SERVERS` makes, restarts every unit: a container keeps the
-DNS servers it started with.
+Edit `.env`, then run `make reload`. It runs every step but `preflight` and
+`backup`, in the install's order, and ends as the install does. It applies the
+firewall only when what it would load differs from what is loaded or from what
+the next boot would load, and restarts each unit the change touched. A change
+to Podman's settings, which a new `DNS_SERVERS` makes, restarts every unit: a
+container keeps the DNS servers it started with.
 
 After a `git pull` that raises a floor in `../tools/host-packages.txt`,
 `make reload` upgrades the package in its first step. Podman runs no daemon,

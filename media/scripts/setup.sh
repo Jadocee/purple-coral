@@ -9,6 +9,10 @@
 #   ./scripts/setup.sh --only STEP     run one step
 #   ./scripts/setup.sh --dry-run       print what would run
 #   ./scripts/setup.sh --reload        apply a changed .env to the running stack
+#
+# Exits 0 with every step done, 1 where a step stopped the run, 2 for an
+# option or a step it does not know, and 3 where it went on past one of the
+# late steps below, which its last lines name with what tries each again.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -22,7 +26,7 @@ source "${ROOT}/../tools/progress.sh" ||
 # sso comes before plugins: the plugins step fails anything in Jellyfin's
 # plugins directory but the pins, and the sso step is what replaces the SSO
 # plugin's previous version once its pin moves.
-STEPS=(packages preflight env vpn validate storage gpu host firewall seed stack jellyfin firstrun downloads seeding aurral audiobooks sso plugins dashboard transcode ollama schedule)
+STEPS=(packages preflight env vpn validate storage gpu host firewall seed stack jellyfin firstrun downloads seeding aurral audiobooks sso plugins dashboard transcode ollama schedule backup)
 declare -A WHAT=(
   [packages]="Podman and Debian's other packages at their floors (root)"
   [preflight]="the tools, and that .env describes this host"
@@ -47,8 +51,16 @@ declare -A WHAT=(
   [transcode]="prove the NVIDIA card inside Jellyfin, then set Jellyfin to transcode on it (root)"
   [ollama]="with the ollama profile on, pull the pinned model for Inbox Zero, make inbox-zero of it and prove it answers on the card (root)"
   [schedule]="the heal, backup, drill and smoke timers, and the off-box push once configured (root)"
+  [backup]="the first archive, which make smoke and its daily timer look for (root)"
 )
 RELOAD_STEPS=(packages env vpn validate storage gpu host firewall seed stack jellyfin firstrun downloads seeding aurral audiobooks sso plugins dashboard transcode ollama schedule)
+# The late steps. The stack serves without each of them, and most rest on
+# something outside the VM: Authentik, GitHub, an indexer, a registry. So one
+# that fails is named and passed over, and never costs the VM its timers or
+# its first archive. jellyfin is not one: it completes the wizard that would
+# hand Jellyfin to whoever opened it first, and makes the key most of these
+# read.
+LATE=(firstrun downloads seeding aurral audiobooks sso plugins dashboard transcode ollama)
 
 mode=all from="" only="" dry=false
 while (( $# )); do
@@ -501,6 +513,10 @@ step_dashboard() { as_root ./scripts/homarr.sh; }
 step_transcode() { as_root ./scripts/jellyfin-transcode.sh; }
 step_ollama() { as_root ./scripts/ollama.sh; }
 step_schedule() { as_root ./scripts/schedule.sh; }
+# smoke.sh fails while BACKUP_DEST holds no archive from the last 27 hours,
+# and the timer's first is tonight's. Not a reload step: a running stack has
+# one.
+step_backup() { as_root ./scripts/backup.sh; }
 
 # --- run --------------------------------------------------------------------
 if [[ "${mode}" == reload ]]; then
@@ -520,24 +536,75 @@ elif [[ -n "${from}" ]]; then
   while [[ "${run[0]}" != "${from}" ]]; do run=("${run[@]:1}"); done
 fi
 
+# What tries a late step again. While firstrun's keys are missing, downloads
+# and dashboard pass without what reads them.
+tries_again() {
+  case "$1" in
+    firstrun) echo "make firstrun, then make downloads and make dashboard, which read the keys it makes" ;;
+    *) echo "make $1" ;;
+  esac
+}
+is_late() { [[ " ${LATE[*]} " == *" $1 "* ]]; }
+# The status of a command Ctrl-C or the session's end stopped. Under sudo
+# only the command gets the signal, so the shell that ran it sees this alone.
+interrupted() { [[ "$1" =~ ^(129|130|131|143)$ ]]; }
+
+# The late steps this run went on without, a line for each with what tries it
+# again.
+missed=()
+print_missed() {
+  local m
+  for m in "${missed[@]}"; do printf '  %-10s  %s\n' "${m}" "$(tries_again "${m}")"; done
+}
 # With FROM_PI=1 the Pi's make proxmox-vm runs this. It is what to run again
-# after a failure, and it runs the smoke test next itself.
+# after a failure, it runs the smoke test next itself, and it reads those
+# lines from this file, for its own end.
+LEFT=.setup-left
+# The step's own status is not the run's, where 3 is a run that went on.
 step_failed() {
-  local again="./scripts/setup.sh --from ${s}"
+  local rc=$? again="./scripts/setup.sh --from ${s}"
   [[ "${mode}" != reload ]] || again+=" --reload"
   [[ "${FROM_PI:-}" != 1 ]] || again="make proxmox-vm VM=media, on the Pi"
   progress_fail "stopped at ${s}"
   echo "Step '${s}' failed. Fix it, then: ${again}" >&2
+  if (( ${#missed[@]} )); then
+    echo "Before it, the run went on without these, and this tries each again:" >&2
+    print_missed >&2
+  fi
+  interrupted "${rc}" || exit 1
 }
+${dry} || rm -f "${LEFT}"
 progress_start "${#run[@]}"
 for s in "${run[@]}"; do
   progress_step "${s}" "${WHAT[${s}]}"
   ${dry} && continue
-  # Called bare: as a condition, set -e would be off for the whole step, and
-  # a command failing part-way through it would pass unnoticed.
   trap step_failed EXIT
-  "step_${s}"
+  # Called bare: as a condition, set -e would be off for the whole step, and
+  # a command failing part-way through it would pass unnoticed. A late step
+  # is called bare as well, in a shell of its own, which is all it ends.
+  if [[ -n "${only}" ]] || ! is_late "${s}"; then
+    "step_${s}"
+  else
+    set +e
+    (set -e; "step_${s}")
+    rc=$?
+    set -e
+    ! interrupted "${rc}" || exit "${rc}"
+    if (( rc )); then
+      missed+=("${s}")
+      progress_miss
+      echo "Step '${s}' failed, as it says above, and the run goes on without it." >&2
+    fi
+  fi
   trap - EXIT
 done
+if (( ${#missed[@]} )); then
+  [[ "${FROM_PI:-}" != 1 ]] || print_missed >"${LEFT}"
+  progress_end "done, but for ${#missed[@]} of its steps"
+  echo "The rest is in place, the timers too. Each step that failed says why above, and" >&2
+  echo "sudo make smoke fails until it passes. What tries it again:" >&2
+  print_missed >&2
+  exit 3
+fi
 progress_end "done"
 [[ -n "${only}" || "${FROM_PI:-}" == 1 ]] || ${dry} || echo "Next: sudo make smoke proves the result, and its daily timer runs it from now on."

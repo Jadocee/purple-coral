@@ -21,7 +21,6 @@ source "${ROOT}/../tools/progress.sh" ||
 
 # The media VM's order without its VPN and media steps: nothing here is
 # seeded before it starts, and no app is configured through its API after.
-# A first backup ends it, which media's does not ask for.
 STEPS=(packages preflight env validate storage host firewall stack schedule backup)
 declare -A WHAT=(
   [packages]="Podman and Debian's other packages at their floors (root)"

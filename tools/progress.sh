@@ -4,9 +4,9 @@
 # alone. Each step's heading carries the run's progress, the step's number
 # among those the run selected, a bar of the steps already done, the time
 # since the run began and the step's name, with what it does on the line
-# below. The run's last line is the bar again, full when every step passed,
-# or where the run stopped. The bar line fits 80 columns, so the bars of a
-# run line up one above the other.
+# below. The run ends with the bar again, full when every step passed, short
+# by each step the run went on without, or where it stopped. The bar line
+# fits 80 columns, so the bars of a run line up one above the other.
 #
 # It prints whole lines and nothing else. No cursor moves and no scrolling
 # region is set, so each step's own output, its prompts and the terminal's
@@ -20,11 +20,13 @@
 #
 #   progress_start TOTAL        before the first step
 #   progress_step NAME [TEXT]   as each step begins
+#   progress_miss               the step failed, and the run goes on without it
 #   progress_end TEXT           the run ends with this step done
 #   progress_fail TEXT          the run ends with this step not done
 
 PROGRESS_TOTAL=0
 PROGRESS_STEP=0
+PROGRESS_MISSED=0
 PROGRESS_SINCE=0
 PROGRESS_BOLD=""
 PROGRESS_PLAIN=""
@@ -46,7 +48,7 @@ progress_keep_sudo() {
 
 progress_start() {
   progress_keep_sudo
-  PROGRESS_TOTAL="$1" PROGRESS_STEP=0 PROGRESS_SINCE="${SECONDS}"
+  PROGRESS_TOTAL="$1" PROGRESS_STEP=0 PROGRESS_MISSED=0 PROGRESS_SINCE="${SECONDS}"
   PROGRESS_BOLD="" PROGRESS_PLAIN="" PROGRESS_FULL="#" PROGRESS_EMPTY="."
   [[ -t 1 && "${TERM:-dumb}" != dumb ]] || return 0
   if [[ -z "${NO_COLOR:-}" ]]; then
@@ -58,10 +60,11 @@ progress_start() {
   return 0
 }
 
-# One heading, with FINISHED of the run's steps behind it:
+# One heading, with $1 of the run's steps behind it, less those it went on
+# without:
 #   ==> [ 3/14] ███░░░░░░░░░░░░░░░░░  14%  0:41  validate
 progress_line() {
-  local finished="$1" text="$2" width=20 filled=0 pct=0 bar="" i t
+  local finished=$(( $1 - PROGRESS_MISSED )) text="$2" width=20 filled=0 pct=0 bar="" i t
   if (( PROGRESS_TOTAL > 0 )); then
     filled=$(( finished * width / PROGRESS_TOTAL ))
     pct=$(( finished * 100 / PROGRESS_TOTAL ))
@@ -80,6 +83,8 @@ progress_step() {
   progress_line $(( PROGRESS_STEP - 1 )) "$1"
   [[ -z "${2:-}" ]] || printf '    %s\n' "$2"
 }
+
+progress_miss() { PROGRESS_MISSED=$(( PROGRESS_MISSED + 1 )); }
 
 progress_end() { progress_line "${PROGRESS_STEP}" "$1"; }
 

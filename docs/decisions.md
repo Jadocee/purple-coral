@@ -1754,8 +1754,8 @@ minute.
 ### The installers' progress bar prints whole lines (2026-11-19)
 
 `tools/progress.sh` gives each step's heading its number among the run's, a
-bar of the steps done and the time taken. The run ends with the bar full, or
-where it stopped.
+bar of the steps done and the time taken. The run ends with the bar full, short
+by each step it went on without, or where it stopped.
 
 **Why.** A footer pinned to the screen's last line, as apt draws one, needs a
 scrolling region. A run killed part way leaves the region set, a pager resets

@@ -271,8 +271,8 @@ the gateway's own does for the Pi (`../tools/reinstall.sh`).
    failure counters and `CONFIG_ROOT`, every app's data with it. AppArmor's
    profile for crun, which the host step turned off, comes back on.
 3. It runs `setup.sh` from the start, so every app starts empty, as on a first
-   install. With `RESTORE=1` it then restores the archive over the new
-   install.
+   install, and the install's last step archives that. With `RESTORE=1` it then
+   restores step 1's archive over the new install.
 
 It keeps `.env`, the backups, the media library in `DATA_ROOT`, the keys in
 `/etc/selfhost-media` beside the stack's environment (the VPN's and Dozzle's

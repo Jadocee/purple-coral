@@ -584,9 +584,10 @@ below restores it, for the nights since the dump. Without a dump:
    empty Jellyfin, autobrr and Homarr refuse the keys it holds, so the
    install writes new ones into the copy. If it stops at a step that needs
    what the restore brings back, go on to step 4 from there.
-4. Put the saved `.env` back over the copy, then restore the newest archive:
-   `make restore ARCHIVE=/srv/backup/media/media-<newest>.tar.gz`. The
-   restored apps know every key the saved `.env` holds.
+4. Put the saved `.env` back over the copy, then restore the newest archive
+   from before the rebuild, since the install's last step made one of the
+   empty apps: `make restore ARCHIVE=/srv/backup/media/media-<stamp>.tar.gz`.
+   The restored apps know every key the saved `.env` holds.
 5. Finish the install against the restored apps:
    `./scripts/setup.sh --from stack`. It runs every step from the stack on,
    among them `schedule`, which installs the heal, backup, drill and smoke

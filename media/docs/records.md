@@ -143,6 +143,21 @@ fixture's `.env` and the run's own Ed25519 key set over it as
   passed again.
 - Not run: the stack and the steps after it, which the next entry ran.
 
+### Setup past a step that fails (2026-12-25)
+
+`../tests/media-setup.sh` ran `setup.sh` in a Debian 13 container, with a
+stand-in for each script its steps run.
+
+- Before the change, a failing `sso` ended the run there, before the timers.
+- Each of the ten late steps, failing alone and all at once, left every step
+  after it run, the timers and the archive among them. The run exited 3, and
+  its last lines named each with what tries it again. A step before them that
+  exits 3 stopped the run, which exited 1.
+- Under Debian's sudo on a terminal, Ctrl-C stopped the run in `sso`, which
+  sudo runs, and in `downloads`, which the operator's account runs.
+
+Not run: the steps themselves, which the other entries hold.
+
 ### The whole install in a box (2026-12-14)
 
 In the sandbox's media box, `--isolated --images`, on Ubuntu 24.04.5 with
