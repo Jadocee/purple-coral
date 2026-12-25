@@ -32,7 +32,7 @@ sudo for root when the caller is not.
 
 | Command | What it does |
 |---|---|
-| `make up` | brings the units up to date and starts the target. A unit that changed, or that started before a setting, a secret file it binds or a render it reads changed, restarts. Each is waited for until healthy, or until 30 seconds after its start where it has no health check, with a line every 30 seconds naming those still starting or not yet healthy, so that a first start's minutes of health checks never look like a hang. The wait fails, naming them with the last lines each has logged, once a unit has restarted twice or none has come up for 10 minutes ([Running and restarting](#running-and-restarting)) |
+| `make up` | brings the units up to date and starts the target. A unit that changed, or that started before a setting, a secret file it binds or a render it reads changed, restarts. Each is waited for until healthy, or until 30 seconds after its start where it has no health check, with a line every 30 seconds naming those still starting or not yet healthy, so that a first start's minutes of health checks never look like a hang. One that does not come up, or whose image cannot be had, is named and costs itself alone ([Running and restarting](#running-and-restarting)) |
 | `make down`, `make restart` | stops the target, or restarts every unit |
 | `make ps` | shows each unit's state and its container's, health included |
 | `make logs` | follows every container's log in the journal |
@@ -61,12 +61,18 @@ Debian 13's Podman under systemd.
 - **`make up` queues its starts, and waits itself.** A unit whose start never
   turns healthy is retried for good, and each retry queues again the starts of
   the units ordered after it, so a `systemctl start` of the target would never
-  return. `make up` queues the starts with `--no-block`, says every 30 seconds
-  what it still waits for and fails, naming what is not up, once systemd has
-  restarted a unit twice or no unit has come up for 10 minutes. It prints the
-  last lines of what each has logged, its secrets hidden
-  ([decisions.md](decisions.md), A stack's start is queued, and its wait has
-  limits).
+  return. `make up` queues the starts with `--no-block` and says every 30
+  seconds what it still waits for. A unit systemd has restarted twice, or five
+  times where it has no health check, is given up with those that wait for it,
+  and the rest are waited for until none has come up for 10 minutes. It then
+  names what is not up, with the last lines of what each has logged, its
+  secrets hidden, and fails ([decisions.md](decisions.md), A stack's start is
+  queued, and its wait has limits).
+- **An image that cannot be had keeps its service as it is.** `make up` pulls
+  what is missing before it changes a unit. A service in place whose new image
+  cannot be pulled or built goes on as it was, a new one is left out, and both
+  are named at the end ([decisions.md](decisions.md), One service that cannot
+  start costs itself alone).
 - **Dependencies.** A dependency the stacks mark `restart: true` restarts its
   dependents with it. Any other is wanted, not required, so one service's
   restart takes no other down. gluetun's members follow it, and

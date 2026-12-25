@@ -179,9 +179,24 @@ else
   pm logout "${registry%%/*}" >/dev/null 2>&1 || true
 fi
 
+# A build is tried again after 10 seconds, then after 30. Some take up to 41
+# files from npm and GitHub, one by one, and Podman asks again after a lost
+# connection, never after a 429 or a 503 (observed, buildah 1.39.4).
+build_again() {
+  local wait
+  for wait in 10 30; do
+    build_image "$@" && return 0
+    echo "The build failed, as above. It is tried again in ${wait} seconds." >&2
+    sleep "${wait}"
+  done
+  build_image "$@"
+}
+
 # Podman's words for the refusal: manifest unknown where the package has no
 # such tag, and a 401 or 403 for its token where the package is one this
-# login, or no login, may not read (observed).
+# login, or no login, may not read (observed). An image that cannot be built
+# keeps none of the others from being made.
+status=0
 while IFS=$'\t' read -r name local ref context dockerfile args; do
   if pm image exists "${ref}"; then
     pm tag "${ref}" "${local}"
@@ -198,7 +213,12 @@ while IFS=$'\t' read -r name local ref context dockerfile args; do
       *) why="the registry did not answer (${why##*: })" ;;
     esac
     echo "${name}: building ${local} here, ${why}"
-    build_image "${local}" "${context}" "${dockerfile}" "${args}"
-    pm tag "localhost/${local}" "${ref}"
+    if build_again "${local}" "${context}" "${dockerfile}" "${args}"; then
+      pm tag "localhost/${local}" "${ref}"
+    else
+      echo "${name}: ${local} could not be built. make build tries it again" >&2
+      status=1
+    fi
   fi
 done <<<"${plan}"
+exit "${status}"

@@ -601,11 +601,12 @@ run, queues the target's start and each restart with `systemctl --no-block`,
 then waits itself (`stack_wait`, tools/podman.sh). Every 5 seconds it reads
 each unit's state, its queued job and its restarts in one `systemctl show`, and
 its container's health from Podman. Every 30 seconds it says what it still
-waits for. It fails, naming what is not up, once systemd has restarted a unit
-twice or no unit has come up for 10 minutes, and an hour bounds the whole. A
-unit without a health check is up 30 seconds after its last start, and fails
-the wait at its fifth restart where each look finds it running. A service named
-to `up` is waited for with those it depends on.
+waits for. A unit systemd has restarted twice is given up, and with it each
+that has not started and waits for it. The rest are waited for until each is
+up, no unit has come up for 10 minutes or an hour has passed. A unit without a
+health check is up 30 seconds after its last start, and is given up at its
+fifth restart. A service named to `up` is waited for with those it depends on.
+Whatever is not up at the end is named, and `up` exits 3 (the next section).
 
 Each unit that keeps failing, has failed, is unhealthy or has been starting for
 a minute is then named with the commands that show its logs, and with why, as
@@ -650,7 +651,12 @@ has the shape of a secret.
 - A service without a health check that dies seconds after each start is
   running at most looks, so the wait took it for up. It has five restarts
   rather than two, as one that dies until its database answers is on its way
-  up.
+  up. They are counted whatever a look finds. Counted only where it found the
+  unit running, a unit that would have lasted from its third start was given up
+  when a look fell between two starts.
+- The wait once ended at the first unit it gave up. What was still starting
+  then went unwaited for and unnamed, and each setup stopped there, with no
+  timer and no archive, on a VM whose other services were all up.
 - A service named to `up` stays queued for one it depends on that keeps
   failing, or starts without it after a failed start. Waited for alone, it
   ended the wait after 10 minutes in the first case, with nothing on the
@@ -686,6 +692,40 @@ has the shape of a secret.
   hides the secrets in it.
 - Set the stall limit below the longest one unit's start budget, which that
   unit's own start would then trip.
+
+### One service that cannot start costs itself alone (2026-12-25)
+
+`tools/stack.sh up` exits 0 with every service up, 3 where all are but those it
+names and 1 where it could put nothing in place, as when the stacks do not
+render. It looks for each new image before it changes a unit. A service in
+place whose new image cannot be pulled or built goes on as it was. A new one is
+left out, and with it each that requires it. So is each container
+`STACK_WITHOUT` names, or it goes on as it was where it runs. `up` says which
+it left and exits 3.
+
+**Why.**
+
+- The VMs' services are separate tools for separate people. A media VM's
+  install was seen to stop at its stack step with 21 of its 24 units healthy.
+  It had no archive, no alert and no timer for its backup, its healer or its
+  smoke test, all for three services nobody had used yet.
+- Podman pulls a missing image as its unit starts, for no longer than the
+  unit's start budget, and systemd tries again for good. Left to that, one
+  image a registry refuses holds the wait to its limit, and a service moved to
+  an image it cannot have is stopped for nothing.
+- A registry that refuses one image for its limit on pulls refuses the next as
+  well, each after two minutes of Podman's own tries. So it is asked for no
+  other in the same run.
+- An image made here can take 41 files from npm and GitHub, one by one. Podman
+  asks again after a lost connection, and never after a 429 or a 503 (observed,
+  buildah 1.39.4). So a build is tried three times, 10 and 30 seconds apart,
+  and one that fails keeps none of the others from being made.
+
+**Do not:**
+
+- Read a 3 as success where the caller goes on to use one of the services.
+  `make` turns any of these into its own 2, so what needs the status calls the
+  script.
 
 ### sudo is sudo-rs on every host (2026-11-23)
 

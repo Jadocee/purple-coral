@@ -6,12 +6,16 @@
 # healthy, with and without a service that waits for it, a one-shot that fails
 # when it runs again and one that logs its own secret are each named with the
 # lines that say why. One that stays up at its third start passes, and one
-# changed while it was still starting is restarted. First, by themselves, what
-# tools/stack-why.py hides, what it leaves as it is and what it takes from
-# AppArmor's records. Each case states what it expects, and the run exits 1 if
-# any does not hold. Run it when tools/stack.sh's up, the wait in
-# tools/podman.sh or tools/stack-why.py changes (the estate's AGENTS.md,
-# section 6).
+# changed while it was still starting is restarted. One whose image is not
+# here, or that up is told to leave out, is left out or as it was, with each
+# that needs it, and one that never starts is given up, while all else is
+# waited for until it is up. First, by themselves, what tools/stack-why.py
+# hides, what it leaves as it is and what it takes from AppArmor's records.
+# Last, tools/images.sh past a download that fails once and one that fails each
+# time. Each case states what it expects, and the run exits 1 if any does not
+# hold. Run it when tools/stack.sh's up, the units' install or the wait in
+# tools/podman.sh, tools/stack-why.py or tools/images.sh changes (the estate's
+# AGENTS.md, section 6).
 #
 #   sudo tests/stack.sh   needs root's Podman and the image tests/sandbox.sh
 #                         build makes, and no network
@@ -32,7 +36,7 @@ if [[ "${1:-}" != --inside ]]; then
   # With it, tests/sandbox/boot.sh lifts the limits the box's Podman cannot set.
   echo 'BOX_NETWORK=none' >"${work}/box.env"
   podman run -d --rm --name "${BOX}" --hostname plant --privileged --systemd=always --network none \
-    -v /var/lib/containers -v /var/lib/plant -v "${work}/box.env:/etc/estate-sandbox/box.env:ro" \
+    -v /var/lib/containers -v /var/lib/plant -v /var/lib/plant2 -v "${work}/box.env:/etc/estate-sandbox/box.env:ro" \
     -v "${ROOT}:/tree:ro" "${IMAGE}" >/dev/null || exit 2
   for _ in $(seq 180); do
     case "$(podman exec "${BOX}" systemctl is-system-running --wait 2>/dev/null)" in running | degraded) break ;; esac
@@ -224,6 +228,10 @@ YAML
   mkdir -p "${d}"
   printf '[Service]\nTimeoutStartSec=20\n' >"${d}/planted.conf"
 done
+# Each start eight seconds long, so that a look finds it between its second
+# failure and its third start.
+mkdir -p /etc/systemd/system/pl-settles.service.d
+printf '[Service]\nExecStartPre=/bin/sleep 8\n' >/etc/systemd/system/pl-settles.service.d/planted.conf
 
 # An image of a shell, sleep and cat, made from the box's own.
 image="$(mktemp -d)"
@@ -239,11 +247,54 @@ prepare() (
   ROOT="${PLANT}/$1"
   # shellcheck source=/dev/null
   source "${ROOT}/scripts/lib.sh"
-  [[ "$1" == pl ]] || DNS_SERVERS=192.0.2.53 stack_account_prepare plant /var/lib/plant 2345 2345
+  [[ "$1" == pl ]] ||
+    DNS_SERVERS=192.0.2.53 stack_account_prepare "${STACK_ACCOUNT}" "/var/lib/${STACK_ACCOUNT}" "${STACK_UID}" "${STACK_UID}"
   tar -C "${image}" -cf - . | pm import -q - sb.test/plant
-  "${PLANT}/tools/stack.sh" "${ROOT}" install
+  [[ "$1" == rh ]] || "${PLANT}/tools/stack.sh" "${ROOT}" install
 )
-for p in pl rl; do
+# One stack each way with images that are not here: one made here, one pulled,
+# and one that a service in place moves to. Its profile broken adds one that
+# never starts, one that requires it and one that takes 25 seconds to turn
+# healthy.
+for p in ph rh; do
+  mkdir -p "${PLANT}/${p}/scripts" "${PLANT}/${p}/built"
+  cat >"${PLANT}/${p}/scripts/lib.sh" <<LIB
+STACK_PROJECT=${p} STACK_ROOTLESS=$([[ ${p} == ph ]] && echo 0 || echo 1) STACK_ENV_DIR=/etc/selfhost-${p}/env
+STACK_ACCOUNT=plant2 STACK_UID=2346
+source ${PLANT}/tools/podman.sh
+LIB
+  echo 'MOVES=sb.test/plant' >"${PLANT}/${p}/.env"
+  echo 'FROM scratch' >"${PLANT}/${p}/built/Dockerfile"
+  cat >"${PLANT}/${p}/compose.yaml" <<YAML
+name: ${p}
+x-planted: &planted
+  image: sb.test/plant
+  network_mode: none
+  restart: unless-stopped
+  command: ["/bin/sleep", "3600"]
+services:
+  steady: {<<: *planted, container_name: ${p}-steady}
+  moves: {<<: *planted, container_name: ${p}-moves, image: "\${MOVES}"}
+  made: {<<: *planted, container_name: ${p}-made, image: "plant-made:1", build: {context: ./built}}
+  pulled: {<<: *planted, container_name: ${p}-pulled, image: "sb.test/${p}:1"}
+  requires: {<<: *planted, container_name: ${p}-requires, depends_on: {made: {condition: service_started, restart: true}}}
+  wants: {<<: *planted, container_name: ${p}-wants, depends_on: {made: {condition: service_started}}}
+  breaks:
+    <<: *planted
+    container_name: ${p}-breaks
+    profiles: [broken]
+    command: ["/bin/sh", "-c", "echo 'no key is set' >&2; exit 3"]
+    healthcheck: {test: ["CMD", "/bin/sh", "-c", "exit 0"], interval: 1s, timeout: 3s}
+  beyond: {<<: *planted, container_name: ${p}-beyond, profiles: [broken], depends_on: {breaks: {condition: service_healthy, restart: true}}}
+  late:
+    <<: *planted
+    container_name: ${p}-late
+    profiles: [broken]
+    command: ["/bin/sh", "-c", "sleep 25; echo >/ready; exec sleep 3600"]
+    healthcheck: {test: ["CMD", "/bin/sh", "-c", "[ -e /ready ]"], interval: 1s, timeout: 3s, start_period: 2m}
+YAML
+done
+for p in pl rl rh; do
   out="$(prepare "${p}" 2>&1)" || { printf '%s\n' "The box could not be planted:" "${out}"; exit 2; }
 done
 out=""
@@ -286,6 +337,74 @@ up() {
 }
 for one in pl-exits pl-refused pl-never pl-sick pl-dies pl-settles pl-tells rl-exits rl-refused rl-never; do up "${one}" & done
 { up pl-uses; up pl-uses; } &
+
+# Up with three images missing, with a service then in place moved to another
+# that is not here and one made to need a new one whose image is not, with all
+# of them here, with three it is told to leave out and with one that never
+# starts.
+missing() {
+  local p="$1" lib="source ${PLANT}/$1/scripts/lib.sh"
+  whole() {
+    timeout 400 "${PLANT}/tools/stack.sh" "${PLANT}/${p}" up >"${PLANT}/${p}-$1.log" 2>&1
+    echo "$?" >"${PLANT}/${p}-$1.rc"
+  }
+  id() { ROOT="${PLANT}/${p}" bash -c "${lib}; pm ps --format '{{.Names}} {{.ID}}' --filter name=^${p}-" | sort; }
+  whole new
+  id >"${PLANT}/${p}-new.ids"
+  echo "MOVES=sb.test/${p}:2" >"${PLANT}/${p}/.env"
+  sed -i "s|^  steady: .*|  steady: {<<: *planted, container_name: ${p}-steady, depends_on: {joins: {condition: service_started, restart: true}}}\n  joins: {<<: *planted, container_name: ${p}-joins, image: \"sb.test/${p}:3\"}|" "${PLANT}/${p}/compose.yaml"
+  whole moved
+  id >"${PLANT}/${p}-moved.ids"
+  ROOT="${PLANT}/${p}" bash -c "${lib}; for i in localhost/plant-made:1 sb.test/${p}:{1,2,3}; do pm tag sb.test/plant \$i; done"
+  whole here
+  id >"${PLANT}/${p}-here.ids"
+  # What comes before the start of three failed: one that runs, whose unit has
+  # changed, and two that do not, a third requiring one of them.
+  "${PLANT}/tools/stack.sh" "${PLANT}/${p}" down made wants
+  sed -i "s|container_name: ${p}-steady,|& command: [\"/bin/sleep\", \"3601\"],|" "${PLANT}/${p}/compose.yaml"
+  STACK_WITHOUT="${p}-made ${p}-steady ${p}-wants" whole barred
+  id >"${PLANT}/${p}-barred.ids"
+  echo 'COMPOSE_PROFILES=broken' >>"${PLANT}/${p}/.env"
+  whole broken
+  id >"${PLANT}/${p}-broken.ids"
+}
+for p in ph rh; do missing "${p}" & done
+
+# Images made here from a server that answers 503 once, or each time.
+mkdir -p "${PLANT}/pi/scripts" "${PLANT}"/pi/{never,once,plain}
+sed 's/STACK_PROJECT=pl/STACK_PROJECT=pi/; s/selfhost-pl/selfhost-pi/' "${PLANT}/pl/scripts/lib.sh" >"${PLANT}/pi/scripts/lib.sh"
+echo 'IMAGE_REGISTRY=127.0.0.1:9/none' >"${PLANT}/pi/.env"
+printf 'name: pi\nservices:\n' >"${PLANT}/pi/compose.yaml"
+for one in never once plain; do
+  printf '  %s: {image: "plant-%s:1", build: {context: ./%s}}\n' "${one}" "${one}" "${one}" >>"${PLANT}/pi/compose.yaml"
+  printf 'FROM scratch\nADD http://127.0.0.1:8998/%s /file\n' "${one}" >"${PLANT}/pi/${one}/Dockerfile"
+done
+cat >"${PLANT}/server.py" <<'PY'
+import http.server
+asked = []
+
+
+class Server(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        asked.append(self.path)
+        ok = self.path == "/plain" or self.path == "/once" and asked.count("/once") > 1
+        self.send_response(200 if ok else 503)
+        self.end_headers()
+        self.wfile.write(b"a file\n" if ok else b"")
+
+    def log_message(self, *_):
+        print(self.path, flush=True)
+
+
+http.server.ThreadingHTTPServer(("127.0.0.1", 8998), Server).serve_forever()
+PY
+python3 -I "${PLANT}/server.py" >"${PLANT}/server.log" 2>&1 &
+server=$!
+{
+  timeout 400 "${PLANT}/tools/images.sh" "${PLANT}/pi" >"${PLANT}/pi.log" 2>&1
+  echo "$?" >"${PLANT}/pi.rc"
+  kill "${server}"
+} &
 wait
 told() { out="$(cat "${PLANT}/$1.log")"; rc="$(cat "${PLANT}/$1.rc")"; }
 often='\([0-9]+ times\)$'
@@ -294,7 +413,7 @@ cases() {
   local p="$1" journal="$2" name
   for name in "${p}-exits" "${p}-refused" "${p}-never"; do
     told "${name}"
-    expect "${name}: up fails" is "${rc}" 1
+    expect "${name}: up exits 3" is "${rc}" 3
     expect "... and names it, with the commands that show its logs" like \
       "^${name} (keeps failing to start|failed, and systemd has stopped).*: sudo journalctl CONTAINER_NAME=${name} -n 100 shows its log, and ${journal//NAME/${name}} its unit.s\.$"
   done
@@ -319,7 +438,7 @@ cases pl 'sudo journalctl -u NAME\.service'
 expect "... and what AppArmor refused it, another process's refusal left out" like \
   '^  The kernel.s log holds 5 AppArmor denials for it: sleep was refused signal urg, usr1 \(send\) with peer containers-default-0\.62\.2//&crun\.$'
 told pl-sick
-expect "pl-sick: up fails once nothing has come up for long enough" is "${rc}" 1
+expect "pl-sick: up exits 3 once nothing has come up for long enough" is "${rc}" 3
 expect "... and names it, with what its health check said" like '^Not up and healthy after .*: pl-sick \(unhealthy\)$' \
   '^pl-sick is not up yet: sudo journalctl' '^    no answer on 5432$'
 told pl-uses
@@ -328,7 +447,7 @@ expect "... and names the one-shot, with its last words" like '^pl-renders faile
   '^    template: VM_HOST is not set$'
 expect "... once, though its unit's journal has them too" is "$(grep -c 'VM_HOST is not set' <<<"${out}")" 1
 told pl-dies
-expect "pl-dies: up fails, though its unit is active between two failures" is "${rc}" 1
+expect "pl-dies: up exits 3, though its unit is active between two failures" is "${rc}" 3
 expect "... and names it, with its last words" like '^pl-dies keeps failing to start' "^    Error: lost the queue ${often}"
 told pl-settles
 expect "pl-settles: up passes once its third start has lasted" is "${rc}" 0
@@ -355,6 +474,64 @@ wait
 
 section "3. rootless, as a service account"
 cases rl 'sudo journalctl _SYSTEMD_USER_UNIT=NAME\.service \+ USER_UNIT=NAME\.service'
+
+section "4. an image that is not here"
+for p in ph rh; do
+  told "${p}-new"
+  expect "${p}: a first up starts all it can and exits 3" is "${rc}" 3
+  expect "... naming each service left out, with its image" like \
+    "^${p}-made is left out, as its image is not here: localhost/plant-made:1$" \
+    "^could not pull sb\.test/${p}:1: " "^${p}-pulled is left out, as its image is not here: sb\.test/${p}:1$" \
+    "^${p}-requires is left out with ${p}-made, which it needs$" \
+    "^Not started, or left as it was, for want of its image: ${p}-made ${p}-pulled ${p}-requires\."
+  expect "... and the rest run, the one that only waits for it too" is \
+    "$(cut -d ' ' -f 1 "${PLANT}/${p}-new.ids" | xargs)" "${p}-moves ${p}-steady ${p}-wants"
+  told "${p}-moved"
+  expect "${p}: moved to an image that is not here, a service in place exits 3 too" is "${rc}" 3
+  expect "... and is said to stay, as does one that is to need a new one with no image" like \
+    "^${p}-moves stays as it is, as its new image is not here: sb\.test/${p}:2$" \
+    "^${p}-joins is left out, as its image is not here: sb\.test/${p}:3$" \
+    "^${p}-steady stays as it is, as its new unit needs ${p}-joins, which is left out$"
+  expect "... every container the same" is "$(cat "${PLANT}/${p}-moved.ids")" "$(cat "${PLANT}/${p}-new.ids")"
+  told "${p}-here"
+  expect "${p}: with every image here, up passes" is "${rc}" 0
+  expect "... and restarts the one that moves" like "^Restarting what changed: .*${p}-moves"
+  expect "... and runs all seven" is "$(cut -d ' ' -f 1 "${PLANT}/${p}-here.ids" | xargs)" \
+    "${p}-joins ${p}-made ${p}-moves ${p}-pulled ${p}-requires ${p}-steady ${p}-wants"
+  told "${p}-barred"
+  expect "${p}: told to leave three out, up exits 3" is "${rc}" 3
+  expect "... the one that runs said to stay, and the others out, with one that needs one of them" like \
+    "^${p}-steady stays as it is, as what comes before its start failed$" \
+    "^${p}-made is left out, as what comes before its start failed$" "^${p}-wants is left out, as what comes before its start failed$" \
+    "^${p}-requires is left out with ${p}-made, which it needs$" \
+    "^Not started, or left as it was, as what comes before its start failed above: ${p}-made ${p}-steady ${p}-wants ${p}-requires\. make up tries that again\.$"
+  expect "... no image said to be missing" lacks "for want of its image"
+  expect "... and the containers of the rest, and of the one that stays, the same" is "$(cat "${PLANT}/${p}-barred.ids")" \
+    "$(grep -v -e -made -e -requires -e -wants "${PLANT}/${p}-here.ids")"
+done
+
+section "5. one service that never starts, among others"
+for p in ph rh; do
+  told "${p}-broken"
+  expect "${p}: up exits 3" is "${rc}" 3
+  expect "... having waited for the slow one, and named the broken one and the one that requires it alone" like \
+    "^Not up and healthy after 0:[2-9][0-9]: ${p}-b(reaks|eyond) \([^)]*\), ${p}-b(reaks|eyond) \([^)]*\)$|^Not up and healthy after 0:[2-9][0-9]: ${p}-beyond \([^)]*\)$"
+  expect "... with why" like "^${p}-breaks (keeps failing to start|failed, and systemd has stopped)" "^    no key is set ${often}" \
+    "^All else is up\."
+  expect "... and the slow one runs beside the seven, those left out before among them" is \
+    "$(cut -d ' ' -f 1 "${PLANT}/${p}-broken.ids" | grep -v -e -breaks | xargs)" \
+    "${p}-joins ${p}-late ${p}-made ${p}-moves ${p}-pulled ${p}-requires ${p}-steady ${p}-wants"
+done
+
+section "6. an image made here"
+told pi
+expect "a build whose download fails each time fails the run" is "${rc}" 1
+expect "... and is named, after three tries" like '^never: plant-never:1 could not be built' \
+  '^The build failed, as above\. It is tried again in 10 seconds\.$' '^The build failed, as above\. It is tried again in 30 seconds\.$'
+out="$(sort "${PLANT}/server.log" | uniq -c | xargs)"
+expect "... the server asked three times, twice for the one that failed once and once for the rest" is "${out}" "3 /never 2 /once 1 /plain"
+out="$(podman images --format '{{.Repository}}:{{.Tag}}' | grep '^localhost/plant-' | sort | xargs)"
+expect "... and the other two are here" is "${out}" "localhost/plant-made:1 localhost/plant-once:1 localhost/plant-plain:1"
 
 printf '\n%d passed, %d failed\n' "${passed}" "${failed}"
 (( failed == 0 ))

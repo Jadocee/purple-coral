@@ -40,8 +40,11 @@ it.
 ../tools/images.sh . --list   # each one's name and the reference its inputs give
 ```
 
-`make build`, `make update` and setup's stack step call it. Where `tools/` is
-not checked out, they build as before.
+`make build`, `make update` and setup's stack step call it. A build that fails
+is tried again after 10 seconds, then after 30. An image that still cannot be
+made is named, and the rest are made all the same ([decisions.md](decisions.md),
+One service that cannot start costs itself alone). Where `tools/` is not checked
+out, they build as before.
 
 ## What each side needs
 

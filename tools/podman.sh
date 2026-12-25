@@ -146,10 +146,12 @@ stack_check_units() {
 
 # The rendered units in place, those of services no longer enabled stopped
 # and removed, the environment files the account's or root's alone, then a
-# reload. Prints the name of each unit whose file or environment changed,
-# for a caller to restart. Root.
+# reload. STACK_CHANGED holds each unit whose file or environment changed, for
+# a caller to restart, and STACK_HELD each stack_hold left out or as it was.
+# Root.
 stack_install() {
   local rendered units env_dir target owner
+  STACK_CHANGED=()
   rendered="$(mktemp -d)"
   stack_render "${rendered}" "$@" >/dev/null || { rm -rf "${rendered:?}"; return 1; }
   units="$(stack_unit_dir)"
@@ -161,29 +163,31 @@ stack_install() {
   fi
   install -d -m 0755 "${units}" "${target}"
   install -d -m 0700 -o "${owner}" "${env_dir}"
-  local f name changed=()
+  stack_hold "${rendered}" "${units}"
+  local f name
   for f in "${units}"/*.container; do
     [[ -e "${f}" ]] || continue
     name="$(basename "${f}" .container)"
-    [[ -e "${rendered}/${name}.container" ]] && continue
+    [[ -e "${rendered}/${name}.container" || " ${STACK_HELD[*]} " == *" ${name} "* ]] && continue
     pm_ctl stop "${name}.service" >/dev/null 2>&1 || true
     rm -f -- "${f}" "${env_dir:?}/${name}.env"
     echo "Removed ${name}, which the stacks no longer run." >&2
   done
   for f in "${rendered}"/*.container; do
+    [[ -e "${f}" ]] || continue
     name="$(basename "${f}" .container)"
     if ! cmp -s "${f}" "${units}/${name}.container"; then
       install -m 0644 "${f}" "${units}/${name}.container"
-      changed+=("${name}")
+      STACK_CHANGED+=("${name}")
     fi
     if [[ -e "${rendered}/env/${name}.env" ]]; then
       if ! cmp -s "${rendered}/env/${name}.env" "${env_dir}/${name}.env"; then
         install -m 0600 -o "${owner}" "${rendered}/env/${name}.env" "${env_dir}/${name}.env"
-        [[ " ${changed[*]} " == *" ${name} "* ]] || changed+=("${name}")
+        [[ " ${STACK_CHANGED[*]} " == *" ${name} "* ]] || STACK_CHANGED+=("${name}")
       fi
     elif [[ -e "${env_dir}/${name}.env" ]]; then
       rm -f -- "${env_dir:?}/${name}.env"
-      [[ " ${changed[*]} " == *" ${name} "* ]] || changed+=("${name}")
+      [[ " ${STACK_CHANGED[*]} " == *" ${name} "* ]] || STACK_CHANGED+=("${name}")
     fi
   done
   install -m 0644 -o "${owner}" "${rendered}/${STACK_PROJECT}.target" "${target}/${STACK_PROJECT}.target"
@@ -194,8 +198,79 @@ stack_install() {
   fi
   pm_ctl daemon-reload
   pm_ctl enable "${STACK_PROJECT}.target" >/dev/null 2>&1
-  (( ${#changed[@]} )) && printf '%s\n' "${changed[@]}"
   return 0
+}
+
+# The unit $2 out of those in $1, so that neither the target nor the next boot
+# starts it.
+stack_out() {
+  pm_ctl stop "$2.service" >/dev/null 2>&1 || true
+  rm -f -- "${1:?}/$2.container" "${STACK_ENV_DIR:?}/$2.env"
+}
+
+# Takes out of the render in $1 each unit that is not to take the place of the
+# one in $2, and says so. First, each that differs from it and names an image
+# that is not here and cannot be pulled: a service in place keeps the unit it
+# has, and so runs on, and a new one is left out, as its start could only
+# fail. Next, each container STACK_WITHOUT names, as its caller could not do
+# what comes before that one's start, such as making the account its first
+# visitor could claim: one that runs stays as it is, and one that does not is
+# left out. Last, each that requires one left out, as those in gluetun's
+# network namespace require gluetun: left out with it, or as it was where the
+# unit it has does not. STACK_HELD names them all, and STACK_BARRED those that
+# STACK_WITHOUT kept out.
+stack_hold() {
+  local rendered="$1" units="$2" f name image needs more=1
+  STACK_HELD=() STACK_BARRED=()
+  for f in "${rendered}"/*.container; do
+    [[ -e "${f}" ]] || continue
+    name="$(basename "${f}" .container)"
+    if [[ " ${STACK_WITHOUT:-} " == *" ${name} "* ]]; then
+      STACK_HELD+=("${name}")
+      STACK_BARRED+=("${name}")
+      if [[ "$(pm_ctl is-active "${name}.service" 2>/dev/null)" == @(active|activating) ]]; then
+        echo "${name} stays as it is, as what comes before its start failed" >&2
+      else
+        stack_out "${units}" "${name}"
+        echo "${name} is left out, as what comes before its start failed" >&2
+      fi
+      continue
+    fi
+    cmp -s "${f}" "${units}/${name}.container" && continue
+    image="$(sed -n 's/^Image=//p' "${f}")"
+    if grep -qx 'Pull=never' "${f}"; then
+      pm image exists "${image}" && continue
+    else
+      stack_fetch "${image}" && continue
+    fi
+    STACK_HELD+=("${name}")
+    if [[ -e "${units}/${name}.container" ]]; then
+      echo "${name} stays as it is, as its new image is not here: ${image}" >&2
+    else
+      echo "${name} is left out, as its image is not here: ${image}" >&2
+    fi
+  done
+  while (( more )); do
+    more=0
+    for f in "${rendered}"/*.container; do
+      name="$(basename "${f}" .container)"
+      [[ -e "${f}" && " ${STACK_HELD[*]} " != *" ${name} "* ]] || continue
+      while IFS= read -r needs; do
+        [[ " ${STACK_HELD[*]} " == *" ${needs} "* && ! -e "${units}/${needs}.container" ]] || continue
+        STACK_HELD+=("${name}")
+        [[ " ${STACK_BARRED[*]} " != *" ${needs} "* ]] || STACK_BARRED+=("${name}")
+        more=1
+        if [[ -e "${units}/${name}.container" ]] && ! grep -qxF "Requires=${needs}.service" "${units}/${name}.container"; then
+          echo "${name} stays as it is, as its new unit needs ${needs}, which is left out" >&2
+        else
+          stack_out "${units}" "${name}"
+          echo "${name} is left out with ${needs}, which it needs" >&2
+        fi
+        break
+      done < <(sed -n 's/^Requires=\(.*\)\.service$/\1/p' "${f}")
+    done
+  done
+  for name in "${STACK_HELD[@]}"; do rm -f -- "${rendered:?}/${name}.container" "${rendered:?}/env/${name}.env"; done
 }
 
 # The units in place, each named for its container (tools/quadlet.py).
@@ -407,19 +482,20 @@ stack_tell() {
 # has restarted first. A unit with a job still queued is not up, whatever its
 # state: a restart queued finds it active until the job runs. Nor is one
 # without a health check until STACK_SETTLE seconds after its last start, as it
-# is active between any two failures. STACK_LOOPING holds each restarted twice,
-# or five times where it is active between them, as often as systemd allows
-# in ten seconds. STACK_FAILED holds each systemd has given up restarting, and
-# STACK_TRIED each other that was restarted, is unhealthy or has been starting
-# for a minute. A oneshot's unit stays active, as exited, once its container
-# has finished and gone.
+# is active between any two failures. STACK_IDLE holds the name of each left
+# that has not started. STACK_LOOPING holds each restarted twice, or five times
+# where it has no health check, as often as systemd allows in ten seconds.
+# STACK_FAILED holds each systemd has given up restarting, and STACK_TRIED each
+# other that was restarted, is unhealthy or has been starting for a minute. A
+# oneshot's unit stays active, as exited, once its container has finished and
+# gone.
 STACK_SETTLE=30
-declare -gA STACK_BASE=()
+declare -gA STACK_BASE=() STACK_NEEDS=() STACK_CHECKED=()
 stack_poll() {
   local s line id="" a="" r="" j="" g="" t="" n age state
   local -A active=() restarts=() job=() group=() begun=()
   local -a restarted=() rest=() running=()
-  STACK_LOOPING=() STACK_FAILED=() STACK_TRIED=()
+  STACK_LOOPING=() STACK_FAILED=() STACK_TRIED=() STACK_IDLE=()
   # One block a unit, a service's properties ahead of a unit's, so each is
   # read whole. Job is there only while one is queued.
   while IFS= read -r line; do
@@ -472,7 +548,8 @@ stack_poll() {
       stack_note "${s}" "${group[${s}]}"
       running+=("${s}")
     fi
-    if (( n >= 5 )) || { (( n >= 2 )) && [[ "${state}" != "just started" ]]; }; then
+    [[ "${a}" != queued && "${a}" != inactive ]] || STACK_IDLE+=("${s}")
+    if (( n >= 5 || (n >= 2 && ${STACK_CHECKED[${s}]:-0}) )); then
       STACK_LOOPING+=("${s}")
     elif [[ "${state}" == unhealthy ]] || { [[ "${a}" != queued && "${a}" != inactive ]] && (( n > 0 || age >= 60 )); }; then
       STACK_TRIED+=("${s}")
@@ -511,32 +588,68 @@ stack_progress() {
   STACK_SAID=1
 }
 
+# What each installed unit waits for, in STACK_NEEDS, and whether it has a
+# health check, in STACK_CHECKED, as its file says.
+stack_read_units() {
+  local s need
+  STACK_NEEDS=() STACK_CHECKED=()
+  while read -r s need; do
+    if [[ -n "${need}" ]]; then STACK_NEEDS[${s}]+=" ${need}"; else STACK_CHECKED[${s}]=1; fi
+  done < <(awk -F= '
+    FNR == 1 { unit = FILENAME; sub(/.*\//, "", unit); sub(/\.container$/, "", unit) }
+    $1 == "HealthCmd" { print unit }
+    ($1 == "Wants" || $1 == "Requires") && sub(/\.service$/, "", $2) { print unit, $2 }
+  ' "$(stack_unit_dir)"/*.container 2>/dev/null)
+}
+
+# Whether any unit left may still come up: each but those that keep failing,
+# those systemd has given up, and those not started that wait for one of them.
+stack_may_come() {
+  local s need lost=" ${STACK_LOOPING[*]} ${STACK_FAILED[*]} " more=1
+  while (( more )); do
+    more=0
+    for s in "${STACK_IDLE[@]}"; do
+      [[ "${lost}" != *" ${s} "* ]] || continue
+      for need in ${STACK_NEEDS[${s}]:-}; do
+        [[ "${lost}" == *" ${need} "* ]] || continue
+        lost+="${s} "
+        more=1
+        break
+      done
+    done
+  done
+  for s in "${STACK_LEFT[@]}"; do [[ "${lost}" == *" ${s%% *} "* ]] || return 0; done
+  return 1
+}
+
 # Every unit up and every container with a healthcheck healthy, as docker
 # compose up --wait waited, the units given and those they depend on, or every
 # one, then those that are not are named. What it still waits for is said as
-# stack_progress says it, and once anything has been, that every one is up. It
-# ends sooner once systemd has restarted a unit twice, naming it: a start that
-# never turns healthy is retried for good, and each retry queues again the
-# starts of the units that wait for it, so that a systemctl start of them all
-# would never return (observed, systemd 257). It also ends once no unit has
+# stack_progress says it, and once anything has been, that every one is up. A
+# unit that systemd has restarted twice is given up, with those that wait for
+# it: a start that never turns healthy is retried for good, and each retry
+# queues again the starts of the units that wait for it, so that a systemctl
+# start of them all would never return (observed, systemd 257). So is one
+# systemd has given up restarting. The rest are waited for all the same, so
+# one broken service costs only itself. The wait also ends once no unit has
 # come up for STACK_STALL seconds, which is longer than any one unit's start
-# may take. $1 seconds, 3600 unless given, bound the whole. A failed unit is
-# one systemd has given up restarting, so the wait ends once the rest are up.
-# Each of those, and each other that has had time to come up, is then named
-# with the lines that say why (stack_tell).
+# may take. $1 seconds, 3600 unless given, bound the whole. Each unit given
+# up, and each other that has had time to come up, is then named with the
+# lines that say why (stack_tell).
 STACK_STALL=600
 stack_wait() {
   local limit="${1:-3600}" deadline moved fewest s i
   local -a units
   shift || true
+  stack_read_units
   if (( $# )); then
     # One given stays queued for one it depends on that keeps failing, or
     # starts without it, and says neither in its own log.
     units=("$@")
     for (( i = 0; i < ${#units[@]}; i++ )); do
-      while IFS= read -r s; do
-        [[ " ${units[*]} " == *" ${s} "* ]] || units+=("${s}")
-      done < <(sed -nE 's/^(Wants|Requires)=(.*)\.service$/\2/p' "$(stack_unit_dir)/${units[i]}.container")
+      for s in ${STACK_NEEDS[${units[i]}]:-}; do
+        [[ " ${units[*]} " == *" ${s} "* || ! -e "$(stack_unit_dir)/${s}.container" ]] || units+=("${s}")
+      done
     done
   else
     mapfile -t units < <(stack_services)
@@ -551,7 +664,8 @@ stack_wait() {
       fewest=${#STACK_LEFT[@]}
       moved=${SECONDS}
     fi
-    (( ${#STACK_LEFT[@]} && ${#STACK_LOOPING[@]} == 0 && SECONDS < deadline && SECONDS - moved < STACK_STALL )) || break
+    (( ${#STACK_LEFT[@]} && SECONDS < deadline && SECONDS - moved < STACK_STALL )) || break
+    stack_may_come || break
     stack_progress "${#units[@]}"
     sleep 5
   done
@@ -566,25 +680,47 @@ stack_wait() {
   for s in "${STACK_FAILED[@]}"; do stack_tell "${s}" "failed, and systemd has stopped restarting it"; done
   for s in "${STACK_TRIED[@]}"; do stack_tell "${s}" "is not up yet"; done
   if (( ${#STACK_LEFT[@]} + ${#STACK_FAILED[@]} )); then
-    (( ${#STACK_LEFT[@]} == 0 )) || echo "systemd goes on starting them: make ps shows where each one stands." >&2
+    s=""
+    (( ${#STACK_LEFT[@]} == 0 )) || s=" systemd goes on starting what is not: make ps shows where each stands."
+    echo "All else is up.${s}" >&2
     return 1
   fi
   [[ "${STACK_SAID:-0}" != 1 ]] || echo "$(stack_clock)  all ${#units[@]} up and healthy"
   return 0
 }
 
+# An image pulled where it is not here. Each pin names its digest, so an image
+# already here is the one wanted, and a reload during an internet outage still
+# runs (Podman 5.4.2's pull has no --policy). A registry that refuses one for
+# its limit on pulls is asked for no other in the same run: it would refuse
+# those too, each after two minutes of Podman's own tries.
+STACK_REFUSED=()
+stack_fetch() {
+  local image="$1" registry="${1%%/*}" why
+  pm image exists "${image}" && return 0
+  if [[ " ${STACK_REFUSED[*]} " == *" ${registry} "* ]]; then
+    echo "could not pull ${image}: ${registry}'s limit on pulls, as above" >&2
+    return 1
+  fi
+  why="$(pm pull -q "${image}" 2>&1 >/dev/null </dev/null)" && return 0
+  why="${why##*$'\n'}"
+  echo "could not pull ${image}: ${why#Error: }" >&2
+  [[ "${why}" != *toomanyrequests* ]] || STACK_REFUSED+=("${registry}")
+  return 1
+}
+
 # Every image the enabled services pull, at its pin: those COMPOSE_PROFILES
 # enables, or those of the profiles named, which replace it, as Compose's
-# --profile did. Each pin names its digest, so an image already here is the
-# one wanted, and only a missing one is pulled: a reload during an internet
-# outage still runs (Podman 5.4.2's pull has no --policy).
+# --profile did. One that cannot be pulled is named, and the rest are pulled
+# all the same.
 stack_pull() {
-  local image p profiles=()
+  local images image p failed=0 profiles=()
   for p in "$@"; do profiles+=(--profile "${p}"); done
+  images="$(python3 "${STACK_TOOLS}/quadlet.py" config "${ROOT}" "${profiles[@]}" --images --pulled)" || return 1
   while IFS= read -r image; do
-    pm image exists "${image}" && continue
-    pm pull -q "${image}" >/dev/null || { echo "could not pull ${image}" >&2; return 1; }
-  done < <(python3 "${STACK_TOOLS}/quadlet.py" config "${ROOT}" "${profiles[@]}" --images --pulled)
+    [[ -z "${image}" ]] || stack_fetch "${image}" || failed=1
+  done <<<"${images}"
+  return "${failed}"
 }
 
 # The address a service fixes on a network, by the network's own name, as

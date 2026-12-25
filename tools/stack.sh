@@ -15,11 +15,20 @@
 #                                           docker compose up -d --wait did,
 #                                           with those it depends on, what it
 #                                           still waits for said every
-#                                           30 seconds. The wait fails once a
-#                                           unit restarts twice, nothing comes
-#                                           up for 10 minutes or an hour passes,
-#                                           with the last lines of what each
-#                                           unit that is not up has logged
+#                                           30 seconds. A unit that restarts
+#                                           twice is given up, with those that
+#                                           wait for it, and the rest waited
+#                                           for until nothing comes up for
+#                                           10 minutes or an hour passes. Each
+#                                           that is not up is then named, with
+#                                           the last lines of what it has
+#                                           logged. A service whose new image
+#                                           is not here and cannot be pulled
+#                                           stays as it is, or out where it is
+#                                           new, and so does each container
+#                                           STACK_WITHOUT names. It exits 3
+#                                           where any is not up or not moved,
+#                                           and all else is
 #   tools/stack.sh <dir> down [service...]  stop the target, or the services named
 #   tools/stack.sh <dir> restart [service...]
 #   tools/stack.sh <dir> ps                 each unit's state and its container's
@@ -59,11 +68,11 @@ cd "${ROOT}"
 
 case "${cmd}" in
   install)
-    stack_install >/dev/null
+    stack_install || exit 1
     echo "${STACK_PROJECT}'s units are in $(stack_unit_dir)."
     ;;
   up)
-    changed="$(stack_install)"
+    stack_install || exit 1
     want=()
     for s in "$@"; do want+=("$(stack_container "${s}")"); done
     # A one-shot that has run, config-render, runs again first, as each up of
@@ -97,7 +106,7 @@ case "${cmd}" in
       # A start queued for a unit that is still starting joins that start,
       # and would leave the container of its old definition running.
       case "$(pm_ctl is-active "${u}.service" 2>/dev/null)" in active | activating) restart+=("${u}") ;; esac
-    done < <(printf '%s\n' "${changed}"; stack_stale)
+    done < <(printf '%s\n' "${STACK_CHANGED[@]}"; stack_stale)
     # The starts and restarts are queued, and stack_wait waits for them,
     # saying what it waits for: systemctl's own wait never ends while a unit
     # that never turns healthy is restarted, and on a first start it takes
@@ -109,7 +118,22 @@ case "${cmd}" in
       echo "Restarting what changed: ${restart[*]}"
       stack_queue restart "${restart[@]}"
     fi
-    stack_wait 3600 "${want[@]}"
+    rc=0
+    stack_wait 3600 "${want[@]}" || rc=3
+    held=() barred=()
+    for u in "${STACK_HELD[@]}"; do
+      (( $# == 0 )) || [[ " ${want[*]} " == *" ${u} "* ]] || continue
+      if [[ " ${STACK_BARRED[*]} " == *" ${u} "* ]]; then barred+=("${u}"); else held+=("${u}"); fi
+    done
+    if (( ${#barred[@]} )); then
+      echo "Not started, or left as it was, as what comes before its start failed above: ${barred[*]}. make up tries that again." >&2
+      rc=3
+    fi
+    if (( ${#held[@]} )); then
+      echo "Not started, or left as it was, for want of its image: ${held[*]}. The next up tries each pull again, and make build builds one made here." >&2
+      rc=3
+    fi
+    exit "${rc}"
     ;;
   down) stack_down "$@" ;;
   restart) stack_restart "$@" ;;
