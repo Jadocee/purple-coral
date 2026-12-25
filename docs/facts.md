@@ -11,7 +11,7 @@ so it is never stale.
 |---|---|---|---|---|---|---|
 | gateway | adguard-theme | `docker.io/library/busybox` | `1.38.0-musl` | `sha256:d08c8fa1bd2f` | always | gateway/stacks/dns.yaml:114 |
 | gateway | adguardhome | `docker.io/adguard/adguardhome` | `v1.0.3` | `sha256:3b4649c9b148` | always | gateway/stacks/dns.yaml:45 |
-| gateway | adguardhome-sync | `ghcr.io/bakito/adguardhome-sync` | `v0.10.4` | `sha256:9d75a47a977f` | standby-sync | gateway/stacks/dns.yaml:175 |
+| gateway | adguardhome-sync | `ghcr.io/bakito/adguardhome-sync` | `v0.10.4` | `sha256:9d75a47a977f` | standby-sync | gateway/stacks/dns.yaml:166 |
 | gateway | authentik-postgres | `docker.io/library/postgres` | `19.0-alpine` | `sha256:6b82e2d3451f` | always | gateway/stacks/identity.yaml:8 |
 | gateway | authentik-server | `ghcr.io/goauthentik/server` | `2026.11.1` | `sha256:14657b22a2a4` | always | gateway/stacks/identity.yaml:77 |
 | gateway | authentik-worker | `ghcr.io/goauthentik/server` | `2026.11.1` | `sha256:14657b22a2a4` | always | gateway/stacks/identity.yaml:184 |
@@ -21,14 +21,14 @@ so it is never stale.
 | gateway | dashboard-socket-proxy | `ghcr.io/tecnativa/docker-socket-proxy` | `v0.5.0` | `sha256:1f5038b54f06` | always | gateway/stacks/observability.yaml:398 |
 | gateway | docker-socket-proxy | `ghcr.io/tecnativa/docker-socket-proxy` | `v0.5.0` | `sha256:1f5038b54f06` | always | gateway/stacks/core.yaml:80 |
 | gateway | dozzle | `docker.io/amir20/dozzle` | `v11.6.6` | `sha256:c3760318c983` | always | gateway/stacks/observability.yaml:3 |
-| gateway | dozzle-socket-proxy | `ghcr.io/tecnativa/docker-socket-proxy` | `v0.5.0` | `sha256:1f5038b54f06` | always | gateway/stacks/observability.yaml:460 |
-| gateway | homepage | `docker.io/gethomepage/homepage` | `v2.11.0` | `sha256:4a82cc6e2cd6` | always | gateway/stacks/observability.yaml:333 |
-| gateway | ntfy | `docker.io/binwiederhier/ntfy` | `v2.39.0` | `sha256:0d9454429e6a` | always | gateway/stacks/observability.yaml:262 |
-| gateway | security-txt | `docker.io/library/busybox` | `1.38.0-musl` | `sha256:d08c8fa1bd2f` | always | gateway/stacks/core.yaml:222 |
+| gateway | dozzle-socket-proxy | `ghcr.io/tecnativa/docker-socket-proxy` | `v0.5.0` | `sha256:1f5038b54f06` | always | gateway/stacks/observability.yaml:421 |
+| gateway | homepage | `docker.io/gethomepage/homepage` | `v2.11.0` | `sha256:4a82cc6e2cd6` | always | gateway/stacks/observability.yaml:304 |
+| gateway | ntfy | `docker.io/binwiederhier/ntfy` | `v2.39.0` | `sha256:0d9454429e6a` | always | gateway/stacks/observability.yaml:243 |
+| gateway | security-txt | `docker.io/library/busybox` | `1.38.0-musl` | `sha256:d08c8fa1bd2f` | always | gateway/stacks/core.yaml:214 |
 | gateway | squid | `docker.io/ubuntu/squid` | `7.2-26.04_edge` | `sha256:70dc38bde170` | always | gateway/stacks/access.yaml:73 |
 | gateway | unbound | `docker.io/klutchell/unbound` | `1.26.3` | `sha256:327a63933b64` | always | gateway/stacks/dns.yaml:6 |
 | gateway | vector | `docker.io/timberio/vector` | `0.64.0-alpine` | `sha256:27d3b143120b` | always | gateway/stacks/observability.yaml:127 |
-| gateway | waker | `docker.io/library/busybox` | `1.38.0-musl` | `sha256:d08c8fa1bd2f` | always | gateway/stacks/core.yaml:253 |
+| gateway | waker | `docker.io/library/busybox` | `1.38.0-musl` | `sha256:d08c8fa1bd2f` | always | gateway/stacks/core.yaml:257 |
 | gateway | wg-easy | `ghcr.io/wg-easy/wg-easy` | `15.5.0` | `sha256:071f79a639e9` | always | gateway/stacks/access.yaml:13 |
 | standby | adguardhome | `docker.io/adguard/adguardhome` | `v1.0.3` | `sha256:3b4649c9b148` | always | standby/compose.yaml:51 |
 | standby | unbound | `docker.io/klutchell/unbound` | `1.26.3` | `sha256:327a63933b64` | always | standby/compose.yaml:11 |

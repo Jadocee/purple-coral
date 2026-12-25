@@ -5009,17 +5009,13 @@ The provider also gave Traefik, which reads every client's request, the
 engine's API: each container's environment and logs.
 
 The provider left a container out of its route while it was starting or
-unhealthy, and its name answered 404. It listed the containers again only when
-one started, died or sent a health event, which Podman here never does (the
-estate's docs/decisions.md, Health checks write nothing to the journal), so a
-service that turned healthy last had no route until some container next started.
-The file passes what the service itself answers, or a 502 while nothing does, so
-AdGuard's page can be opened while AdGuard is unhealthy.
+unhealthy, and its name answered 404. The file passes what the service itself
+answers, or a 502 while nothing does, so AdGuard's page can be opened while
+AdGuard is unhealthy.
 
 **What a naive change would break.** A `providers.docker` put back takes routes
 that no check here reads, so `make validate` fails any provider but the files,
-any service but Vector on `gw_socket` and any `traefik.` label, which would do
-nothing.
+and any service but Vector on `gw_socket`. A `traefik.` label does nothing.
 
 ### Traefik waits for CrowdSec to start, not to be healthy (2026-10-03)
 

@@ -7810,7 +7810,7 @@ routers, services, asked = {}, {}, {}
 for key, svc in http["services"].items():
     balancer = (svc or {}).get("loadbalancer") or {}
     servers = balancer.get("servers") or []
-    services[key] = [str(x.get("url")) for x in servers] if key.endswith("@file") else svc.get("urls") or []
+    services[key] = [str(x.get("url")) for x in servers]
     if balancer.get("healthcheck"):
         for x in servers:
             asked.setdefault(origin(str(x.get("url"))), set()).add(

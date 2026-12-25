@@ -3040,9 +3040,6 @@ hashed to the sum the `ADD` pins. Its own checks in the build passed.
   in each service's address, strategy and forwarded host. By label, `ntfy.`
   answered 404 while its container was starting or unhealthy, though it served.
   From the file it answered 200 throughout.
-- The same day, by label, in a box with every service at work: eleven minutes
-  after a restore, `traefik.`, `admin.`, `status.` and `logs.` still answered
-  404, each container healthy since 8 to 38 seconds after Traefik's start.
 
 ### The CrowdSec plugin built into Traefik's image (2026-12-09)
 

@@ -97,7 +97,7 @@ flowchart TB
   KA <-->|"VRRP, unicast: whichever outbids the other<br/>holds ${DNS_VIP}"| SBY
   AG -->|"upstream 172.28.1.53:53"| UB --> ROOT
   AG -.->|"its rewrites, rules and clients, copied within<br/>15 minutes by gateway-standby-sync.timer"| SBY
-  TFK --> BACK(["local containers via the docker provider,<br/>Proxmox VMs and DMZ hosts via the file provider"])
+  TFK --> BACK(["local containers, Proxmox VMs and DMZ hosts,<br/>each route from a file"])
 ```
 
 Order is what the diagram's boxes cannot show: it decides what each table sees,
@@ -141,7 +141,7 @@ rules for one. Nothing covers DNS while the Pi's AdGuard is down.
 | `gw_edge` | Traefik to any routed service | no |
 | `gw_dns` | AdGuard to Unbound (at `172.28.1.53`), and the standby sync's run container. `gateway.nft` lets it reach public addresses, and the sync the standby | no |
 | `gw_identity` | Authentik to Postgres | yes |
-| `gw_socket` | Traefik and Vector to docker-socket-proxy | yes |
+| `gw_socket` | Vector to docker-socket-proxy | yes |
 | `gw_security` | Traefik to CrowdSec's LAPI and AppSec. `gateway.nft` lets it reach public addresses alone | no |
 | `gw_ddns` | the DDNS updater alone. `gateway.nft` lets it reach public addresses on 443 and 53 and nothing else | no |
 | `gw_logs` | Traefik and Uptime Kuma to Dozzle, which asks no one to sign in, so nothing else is on it | yes |
