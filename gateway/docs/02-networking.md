@@ -608,6 +608,7 @@ entire point:
 | DMZ → Pi (ICMP) | echo-request, dest-unreachable, time-exceeded | diagnostics. These terminate on the Pi rather than crossing it |
 | DMZ, from outside `${DMZ_SUBNET}` | **drop**, first in `input` and `forward` | forged: a DMZ host posing as a LAN device |
 | `wg0`, from outside `${WG_SUBNET}` | **drop**, first in `input` and `forward` | forged: a peer given a site-to-site range, posing as `${ADMIN_SUBNET}` |
+| DMZ and `wg0`, over IPv6 | **drop**, beside those two | every rule below judges IPv4 alone |
 | any → established | allow | replies to permitted flows |
 
 The table is a set of permissions. The ruleset is an ordered list, and the

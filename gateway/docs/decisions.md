@@ -405,9 +405,9 @@ Through Traefik each chain still judges a peer by its own `10.8.0.x` address.
 `validate.sh` walks both chains: a peer must reach AdGuard, Traefik and the
 public internet over TCP and UDP, and nothing else by TCP, UDP or ICMP. Nothing
 may open a connection into `wg0`, nor send on it from outside `${WG_SUBNET}`.
-The walk sends IPv4 alone, so it reads the IPv6 drop as written, in both chains
-and above every accept and jump. The rendered ruleset has also run in network
-namespaces (docs/records.md, under What a WireGuard peer reaches).
+IPv6 from `wg0`, in any conntrack state, must reach no accept in either chain.
+The rendered ruleset has also run in network namespaces (docs/records.md, under
+What a WireGuard peer reaches).
 
 **What a naive change would break.** An accept for `wg0` above the private drop,
 or `iifname "wg0" accept` back in `input`, hands every key the house, since the
@@ -1055,7 +1055,6 @@ of.
 **What a naive change would break.** Removing it leaves the router's web UI, and
 whatever its next advisory fixes, to any container on the Pi.
 
-### The VMs are dropped from the Pi's sshd and wg-easy's API (2026-10-06)
 ### AdGuard, Unbound and CrowdSec reach no private address (2026-12-25)
 
 `forward` drops what `gw-dns` and `gw-security` send out `${LAN_IF}` or
@@ -1093,6 +1092,7 @@ of the three on another network, leaves the drop behind, and `make validate`
 fails the first of these. A default route for Traefik by `gw_security` costs it
 every VM and DMZ host.
 
+### The VMs are dropped from the Pi's sshd and wg-easy's API (2026-10-06)
 
 `input` drops every VM `.env` names, `VM_HOSTS` in the templates, at TCP 22 and
 51821, to every address of the Pi's, above the `trusted_admin` accepts.
@@ -1289,17 +1289,18 @@ standby, and clearing the switch then hands it sshd and wg-easy's API.
 
 ### IPv6 is off end to end (2026-10-03)
 
-No IPv6 ruleset is written but a drop of all IPv6 from `wg0`. The router offers
-the LAN none, and the Pi routes none.
+No IPv6 ruleset is written but a drop of all IPv6 from `wg0` and the DMZ. The
+router offers the LAN none, and the Pi routes none.
 
 **Why.** Nothing here filters or resolves IPv6. AdGuard publishes 53 on IPv4
 addresses, Unbound is `do-ip6: no` and the host bouncer's `ipv6` block is
 disabled. `gateway.nft`'s `inet` table sees IPv6 only through rules written for
 IPv4, among them the DMZ's `iifname "${DMZ_IF}" oifname "${LAN_IF}" accept` and
 the peers' `iifname "wg0" oifname "${LAN_IF}" accept`, which name no family.
-`input` and `forward` drop IPv6 from `wg0` ahead of every grant, since a peer's
-allowed IPs can be widened by hand to an IPv6 range that no rule here would
-judge. Turning it on means all of that at once.
+`input` and `forward` drop IPv6 from both ahead of every grant, since either can
+bring it by hand where no rule here would judge it: a peer's allowed IPs widened
+to an IPv6 range, or an address a DMZ host gives itself, once a tool or an
+operator turns the Pi's forwarding on. Turning it on means all of that at once.
 
 Keeping it off is a router setting that no file here renders (docs/05-router.md
 §1), and the Pi cannot see it (docs/gaps.md, item 2). `12-lan.network` sets
@@ -1327,18 +1328,17 @@ forward.
 
 **What a naive change would break.** IPv6 on at the router, or an ISP prefix
 reaching the LAN, gives every device a resolver AdGuard never sees and a path no
-rule here was written for, while everything at home keeps working. A Pi
-forwarding IPv6 would pass a DMZ host's IPv6 to the LAN through that family-less
-accept once it had somewhere to send it. Today it has no IPv6 route or neighbour
-on the LAN, since it ignores the advertisements and its input chain drops them
-and neighbour discovery besides. Removing `IPv6AcceptRA=no` and writing the
-first ICMPv6 accept would give it both.
+rule here was written for, while everything at home keeps working. Without the
+drop, a Pi that forwards IPv6 passes a DMZ host's to the LAN through that
+family-less accept, once `IPv6AcceptRA=no` is gone or an ICMPv6 accept gives it
+a route or a neighbour there. `make validate` sends IPv6 from both segments
+through both chains and fails any that may be admitted.
 
 Enabling IPv6 is a project of its own: IPv6 rules in `gateway.nft` and the drop
-of IPv6 from `wg0` out of it, ICMPv6 in its input chain, `IPv6AcceptRA=no` out
-of `12-lan.network`, the bouncer's `ipv6` block, `geo_input`'s drop of WireGuard
-over IPv6 while `GEO_ALLOW` is set and AdGuard and Unbound on IPv6. This section
-would be rewritten with them.
+of IPv6 from `wg0` and the DMZ out of it, ICMPv6 in its input chain,
+`IPv6AcceptRA=no` out of `12-lan.network`, the bouncer's `ipv6` block,
+`geo_input`'s drop of WireGuard over IPv6 while `GEO_ALLOW` is set and AdGuard
+and Unbound on IPv6. This section would be rewritten with them.
 
 ### Every service drops every capability and adds back what its start needs (2026-12-19)
 

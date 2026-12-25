@@ -3923,9 +3923,8 @@ def field(sel, values, pkt):
         # the packet may or may not have been.
         return pkt["dnat"] if values == ["dnat"] else None
     if sel == ("meta", "nfproto"):
-        # Every packet asked about here is IPv4. A family given by number is
-        # not read.
-        return "ipv4" in values if set(values) <= {"ipv4", "ipv6"} else None
+        # A family given by number is not read.
+        return pkt["family"] in values if set(values) <= {"ipv4", "ipv6"} else None
     return None
 
 
@@ -4004,6 +4003,9 @@ def judge(rule, pkt):
                 got = False
             elif sel == ("th", "dport") and pkt["proto"] not in (6, 17):
                 got = None
+            # So with a family: `ip saddr != X` still means IPv4.
+            if pkt["family"] == "ipv6" and (sel[0] == "ip" or sel == ORIGINAL):
+                got = False
             i = j + 1
         if got is False and unread:
             got = None
@@ -4060,15 +4062,15 @@ for row in (block.group(1).splitlines() if block else []):
     row = row.strip().strip('"').split("|")
     if len(row) == 5:
         bridges.append((row[4], [ipaddress.ip_network(row[1], strict=False)]))
+        pools[row[4]] = ipaddress.ip_network(row[2], strict=False)
 if not bridges:
     out.append("FAIL could not read the container bridges from host-prep.sh's NETWORKS")
-        pools[row[4]] = ipaddress.ip_network(row[2], strict=False)
-host = lambda a: [ipaddress.ip_network(a + "/32")]
-# With failover off the standby has no address yet. Any LAN host stands in, so
-# a jump that would sit below what it must precede fails now, not on the day.
 # And podman0, where an ad hoc `podman run` lands, whose subnet nothing here
 # sets.
 lanes = bridges + [("podman0", [ipaddress.ip_network("0.0.0.0/0")])]
+host = lambda a: [ipaddress.ip_network(a + "/32")]
+# With failover off the standby has no address yet. Any LAN host stands in, so
+# a jump that would sit below what it must precede fails now, not on the day.
 sb = host(standby) if standby else [lan]
 outside = list(ipaddress.ip_network("0.0.0.0/0").address_exclude(lan))
 
@@ -4076,7 +4078,7 @@ outside = list(ipaddress.ip_network("0.0.0.0/0").address_exclude(lan))
 def packets(senders, daddr, proto, dport, oif=None, ct=("new",), ttl=("0-255",), dnat=None, orig=None):
     # `orig`, where a DNAT'd flow was first addressed. What was not DNAT'd was
     # addressed where it is going.
-    return [dict(iif=iif, saddr=src, daddr=daddr, proto=PROTOS[proto], dport=spans(dport),
+    return [dict(family="ipv4", iif=iif, saddr=src, daddr=daddr, proto=PROTOS[proto], dport=spans(dport),
                  oif=oif or env["LAN_IF"], ct=set(ct), ttl=spans(ttl), dnat=dnat,
                  orig=daddr if dnat is False else orig)
             for iif, src in senders]
@@ -4604,26 +4606,6 @@ must_drop(direct, "forward", fwd,
           packets(forged_wg, docker, "udp", [53], "gw-dns", dnat=True, orig=published_on) +
           by_any(forged_wg, [lan], env["LAN_IF"]) + by_any(forged_wg, public, env["LAN_IF"]),
           lambda p: "wg0 sending from outside WG_SUBNET, to %s" % to(p))
-# The walks above send IPv4 alone, so the drop of IPv6 on wg0 is read as
-# written: its two matches, in either order, and the verdict, in input and
-# forward alike and above every accept and jump. wg-easy gives no peer an IPv6
-# address, so one there came by a range given in Server Allowed IPs or by hand.
-# Below an accept it meets rules written for IPv4: the forward chain's accept
-# to the internet names no family, and the private ranges it is denied are
-# IPv4's, so wherever the Pi routes IPv6 a peer reaches the LAN by it.
-WG6 = re.compile(r'(?:(?:meta )?iifname "?wg0"? meta nfproto ipv6|meta nfproto ipv6 (?:meta )?iifname "?wg0"?) drop')
-WHY6 = {"input": "WireGuard's own port among them, whose accept names no family",
-        "forward": "and wherever the Pi routes IPv6, the accept to the internet, which names no family, "
-                   "takes it to the LAN"}
-for name, rules in (("input", body("input")), ("forward", body("forward"))):
-    plain = [re.sub(r" ?\bcounter\b", "", r).strip() for r in rules]
-    at = next((i for i, t in enumerate(plain) if WG6.fullmatch(t)), None)
-    first = next((i for i, r in enumerate(rules) if re.search(r"\b(?:accept|jump|goto)\b", r)), None)
-    if at is None:
-        direct.append("%s does not hold 'iifname \"wg0\" meta nfproto ipv6 drop', so IPv6 a peer sends meets rules "
-                      "written for IPv4, %s" % (name, WHY6[name]))
-    elif first is not None and first < at:
-        direct.append("%s drops IPv6 from wg0 only below '%s', which may admit it first" % (name, rules[first]))
 print("\n".join("DIRECT " + m for m in direct))
 
 # The DMZ's DNS and Traefik are containers with published ports, DNAT'd before
@@ -4671,6 +4653,20 @@ def every(daddr, oif=None, tcp=("1-65535",), udp=("1-65535",), senders=None):
         [dict(p, proto=n) for n in range(256) if n not in (6, 17) for p in packets(senders, daddr, "icmp", [], oif)]
 
 
+# IPv6 from the DMZ and from wg0 stops whole, in input and forward alike and
+# in any conntrack state. Nothing gives a DMZ host an IPv6 address, nor
+# wg-easy a peer, so one there came by hand or by a range given in Server
+# Allowed IPs. Past the drop it meets rules written for IPv4: each segment's
+# accept to the internet names no family, and the private ranges it is denied
+# are IPv4's, so wherever the Pi routes IPv6 it reaches the LAN.
+six = []
+for name, rules in (("input", inp), ("forward", fwd)):
+    for sender in peers + dmz:
+        must_drop(six, name, rules, [dict(p, family="ipv6", ct=CT_STATES, oif=None)
+                                     for p in every([anyone], senders=[sender])],
+                  lambda p: "IPv6 from %s, where the rules are written for IPv4" % p["iif"])
+print("\n".join("DIRECT " + m for m in six))
+
 for pkts in [every([lan], env["LAN_IF"]), every(dmz_net, env["DMZ_IF"]), every([wg], "wg0"),
              every(private, env["LAN_IF"]), every(private, "podman0"),
              [p for b, _ in bridges for p in every(docker, b)]]:
@@ -4682,6 +4678,10 @@ for pkt in packets(updater, routable, "tcp", [443], dnat=False) + \
     verdict, at = walk(fwd, pkt, grant=True)
     if verdict != "accept":
         egress.append("forward %s the DDNS updater's %s to public addresses%s" % (
+            {"drop": "drops", "maybe": "may not grant", "policy": "never grants"}[verdict],
+            to(pkt).split(" ", 1)[1], " at '%s', above any grant" % fwd[at] if at is not None else ""))
+print("\n".join("DDNS " + e for e in egress))
+
 # Unbound, AdGuard and CrowdSec read what the internet sends them, so their
 # bridges reach public addresses and no private one, where the bridge accept
 # would have them arrive as PI_LAN_IP, which Proxmox and every VM admit. One
@@ -4721,10 +4721,6 @@ else:
                 {"drop": "drops", "maybe": "may not grant", "policy": "never grants"}[verdict], pkt["iif"],
                 to(pkt).split(" ", 1)[1], where, " at '%s', above any grant" % fwd[at] if at is not None else ""))
 print("\n".join("INWARD " + m for m in inward))
-
-            {"drop": "drops", "maybe": "may not grant", "policy": "never grants"}[verdict],
-            to(pkt).split(" ", 1)[1], " at '%s', above any grant" % fwd[at] if at is not None else ""))
-print("\n".join("DDNS " + e for e in egress))
 
 # gw-dozzle holds Dozzle alone, which asks no one to sign in: its agents and
 # remote hosts on the VMs, on 7007 and 2375, and nothing else, read as the
@@ -4771,6 +4767,10 @@ print("\n".join("DOZZLE " + e for e in dozzled))
 closed = []
 for name, net in bridges:
     must_drop(closed, "forward", fwd, packets(dmz, net, "tcp", ["1-52", "54-79", "81-442", "444-65535"], name) +
+              packets(dmz, net, "udp", ["1-52", "54-442", "444-65535"], name),
+              lambda p: "the DMZ to the containers' %s on %s" % (to(p).split(" ", 1)[1], p["oif"]))
+    if closed:
+        break
 # The LAN administers the DMZ, but no VM does, nor the standby, though each is
 # a LAN address: they run what answers the internet, or could.
 household = [lan]
@@ -4784,10 +4784,6 @@ for pkt in packets([(env["LAN_IF"], household)], dmz_net, "tcp", ["1-65535"], en
         closed.append("forward %s the LAN's %s to a DMZ host, which it administers%s" % (
             {"drop": "drops", "maybe": "may not grant", "policy": "never grants"}[verdict],
             to(pkt).split(" ", 1)[1], " at '%s'" % fwd[at] if at is not None else ""))
-              packets(dmz, net, "udp", ["1-52", "54-442", "444-65535"], name),
-              lambda p: "the DMZ to the containers' %s on %s" % (to(p).split(" ", 1)[1], p["oif"]))
-    if closed:
-        break
 print("\n".join("DMZ " + m for m in closed))
 
 # The IoT network, routed by the router and arriving on LAN_IF with its own
@@ -4883,23 +4879,23 @@ ORDERPY
     order+=$'\nDIRECT who reaches a container at its own address or through loopback, and where peers reach, is unverified'
     order+=$'\nORDER the VRRP, standby and router-drop rule order is unverified'
     order+=$'\nDDNS the DDNS updater\'s egress is unverified'
+    order+=$'\nINWARD what gw-dns and gw-security reach is unverified'
     order+=$'\nDOZZLE Dozzle\'s egress is unverified'
     [[ -n "${IOT_SUBNET:-}" ]] && order+=$'\nIOT what the IoT network reaches on this Pi is unverified'
     [[ -n "${GEO_ALLOW:-}" ]] && order+=$'\nGEO which countries reach WireGuard\'s port is unverified'
   fi
   dmz="$(sed -n 's/^DMZ //p' <<<"${order}")"
   ddns="$(sed -n 's/^DDNS //p' <<<"${order}")"
+  inward="$(sed -n 's/^INWARD //p' <<<"${order}")"
   dozzle_egress="$(sed -n 's/^DOZZLE //p' <<<"${order}")"
   media="$(sed -n 's/^MEDIA //p' <<<"${order}")"
   public="$(sed -n 's/^PUBLIC //p' <<<"${order}")"
-    order+=$'\nINWARD what gw-dns and gw-security reach is unverified'
   services="$(sed -n 's/^HOST //p' <<<"${order}")"
   direct="$(sed -n 's/^DIRECT //p' <<<"${order}")"
   admins="$(sed -n 's/^ADMIN //p' <<<"${order}")"
   adminok="$(sed -n 's/^ADMINOK //p' <<<"${order}")"
   iots="$(sed -n 's/^IOT //p' <<<"${order}")"
   iotok="$(sed -n 's/^IOTOK //p' <<<"${order}")"
-  inward="$(sed -n 's/^INWARD //p' <<<"${order}")"
   geos="$(sed -n 's/^GEO //p' <<<"${order}")"
   geook="$(sed -n 's/^GEOOK //p' <<<"${order}")"
   order="$(sed -n 's/^ORDER //p' <<<"${order}")"
@@ -5033,15 +5029,6 @@ ORDERPY
     pass "gw-ddns reaches public addresses on HTTPS and DNS alone, and no private address by any protocol"
   fi
 
-  # Dozzle asks no one to sign in, so its own bridge reaches its agents and
-  # remote hosts on the VMs, on 7007 and 2375, and nothing else: not the
-  # internet, where it would link Dozzle Cloud for whoever reached it, nor
-  # another LAN host, port or container. Nor does this host's own traffic,
-  # wg-easy's among it, reach Dozzle's port.
-  if [[ -n "${dozzle_egress}" ]]; then
-    while IFS= read -r line; do
-      [[ -n "${line}" ]] && bad "${line}"
-    done <<<"${dozzle_egress}"
   # Unbound, AdGuard and CrowdSec read what the internet sends them, and
   # nothing they do needs a private address but the sync's push. What one of
   # them opened at home would arrive as PI_LAN_IP, which Proxmox's firewall
@@ -5054,6 +5041,15 @@ ORDERPY
     pass "gw-dns and gw-security reach public addresses alone$( ((FAILOVER)) && printf ', and the sync the standby on 3443'), and AdGuard no private address by gw-edge either"
   fi
 
+  # Dozzle asks no one to sign in, so its own bridge reaches its agents and
+  # remote hosts on the VMs, on 7007 and 2375, and nothing else: not the
+  # internet, where it would link Dozzle Cloud for whoever reached it, nor
+  # another LAN host, port or container. Nor does this host's own traffic,
+  # wg-easy's among it, reach Dozzle's port.
+  if [[ -n "${dozzle_egress}" ]]; then
+    while IFS= read -r line; do
+      [[ -n "${line}" ]] && bad "${line}"
+    done <<<"${dozzle_egress}"
   else
     pass "forward passes gw-dozzle to the VMs on 7007 and 2375 alone, and nothing else by any protocol, and this host opens Dozzle's port on neither of its bridges"
   fi

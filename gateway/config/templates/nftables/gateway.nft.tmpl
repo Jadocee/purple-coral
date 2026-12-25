@@ -85,14 +85,14 @@ table inet gateway {
     # posing as a household device to AdGuard's per-client rate limit, or as
     # ADMIN_SUBNET to sshd and chain-admin, or riding a LAN client's connection
     # as "established". On wg0 it is a peer given more than its own address,
-    # a site-to-site range in wg-easy, which is not supported. IPv6 on wg0 is
-    # dropped whole: wg-easy runs with DISABLE_IPV6 and gives no peer an IPv6
-    # address, so one there came by a range given in Server Allowed IPs or by
-    # hand, and the rules below hold sources to account for IPv4 alone. First,
-    # ahead of every grant.
+    # a site-to-site range in wg-easy, which is not supported. IPv6 from either
+    # is dropped whole, since the rules below hold sources to account for IPv4
+    # alone: nothing gives a DMZ host an IPv6 address, and wg-easy runs with
+    # DISABLE_IPV6 and gives no peer one, so what arrives came by a range given
+    # in Server Allowed IPs or by hand. First, ahead of every grant.
     iifname "${DMZ_IF}" ip saddr != ${DMZ_SUBNET} drop comment "nothing from the DMZ but the DMZ's own addresses"
     iifname "wg0" ip saddr != ${WG_SUBNET} drop comment "nothing from wg0 but WG_SUBNET's own addresses"
-    iifname "wg0" meta nfproto ipv6 drop comment "and no IPv6 from wg0 at all"
+    iifname { "${DMZ_IF}", "wg0" } meta nfproto ipv6 drop comment "and no IPv6 from either"
 
     # VRRP is judged per packet, ahead of conntrack: the standby's adverts would
     # otherwise ride this Pi's own outbound adverts back in as "established" and
@@ -158,12 +158,13 @@ table inet gateway {
     # As in input: first, so a forged source is not judged by any grant below,
     # nor admitted as part of a LAN client's established connection. The Pi
     # routes no IPv6 (net.ipv6.conf.all.forwarding=0, scripts/host-prep.sh),
-    # and the IPv6 drop keeps peers from it even where something turns that on,
-    # as netavark does for a network with IPv6: the accept to the internet
-    # below names no family, and the private ranges it is denied are IPv4's.
+    # and the IPv6 drop keeps the DMZ and the peers from it even where
+    # something turns that on, as netavark does for a network with IPv6: the
+    # accept to the internet each has below names no family, and the private
+    # ranges it is denied are IPv4's.
     iifname "${DMZ_IF}" ip saddr != ${DMZ_SUBNET} drop comment "nothing from the DMZ but the DMZ's own addresses"
     iifname "wg0" ip saddr != ${WG_SUBNET} drop comment "nothing from wg0 but WG_SUBNET's own addresses"
-    iifname "wg0" meta nfproto ipv6 drop comment "and no IPv6 from wg0 at all"
+    iifname { "${DMZ_IF}", "wg0" } meta nfproto ipv6 drop comment "and no IPv6 from either"
     ct state invalid drop
     ct state established,related accept
 
