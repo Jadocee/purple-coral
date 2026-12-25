@@ -3559,12 +3559,13 @@ and in one python3 since:
 - It asks AdGuard as much as it did, 171 requests on a run with nothing to
   change where it made 176. A fresh AdGuard is spared five of its six
   `set_rules`, each of which loads every list again.
-- Over one AdGuard in 26 states, the two said the same line for line in every
-  mode, but for one name of the work network's, which is now singular. Among
-  the states were a block without its END mark, an exception that lifted a
-  topic, a schedule that paused the services, a list disabled, the client
-  edited, its range held by another, a filterless client over the vacuum's
-  address, a word nobody knows, everything emptied and a wrong password.
+- Over one AdGuard in 26 states, with three names to each file, the two said the
+  same line for line in every mode, but for one name of the work network's,
+  which is now singular. Among the states were a block without its END mark, an
+  exception that lifted a topic, a schedule that paused the services, a list
+  disabled, the client edited, its range held by another, a filterless client
+  over the vacuum's address, a word nobody knows, everything emptied and a wrong
+  password.
 - Over 40 values of `.env` and names files, most of them faulty, `--print-rules`
   and `--print-topics` printed the same and exited alike.
 - Not run: on the Pi.

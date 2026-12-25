@@ -159,7 +159,8 @@ PY
 python3 -I "${work}/standin.py" >"${work}/port" 2>"${work}/standin.log" &
 standin=$!
 for _ in {1..100}; do [[ -s "${work}/port" ]] && break; sleep 0.1; done
-export ADGUARD_URL="http://127.0.0.1:$(<"${work}/port")"
+ADGUARD_URL="http://127.0.0.1:$(<"${work}/port")"
+export ADGUARD_URL
 # A change that never takes is given up on in seconds, not minutes.
 sed -i 's/^    PATIENCE = 120$/    PATIENCE = 6/' "${G}/scripts/adguard-filters.py"
 
