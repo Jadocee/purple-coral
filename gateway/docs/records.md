@@ -1873,10 +1873,11 @@ there.
   first run on the host made each VM, the media VM with its card (the record of
   `make proxmox-vm` below).
 
-### The LAN VMs made and installed from the Pi (2026-12-24)
+### The LAN VMs made and installed from the Pi (2026-12-25)
 
 `tests/vm-install.sh` ran `make proxmox-vm` and the gateway setup's `vms` step
-as an account of the Pi's in a Debian 13 container: 102 of 102. Earlier the same
+as an account of the Pi's in a Debian 13 container: 103 of 103. On 2026-12-24,
+without the sentence naming the operator's values, 102 of 102. Earlier that
 day, before the checkouts' fast-forward, the restart that did not come back and
 the missing token, 92 of 92, before and after setup gained its `accounts` step.
 Before the bridge, the disks' contents and the first boot's diagnosis, 68 of 68,
@@ -1910,11 +1911,12 @@ personal VM.
   the Pi's `make smoke`.
 - The apps, Renovate and personal VMs in one run: each build took its own
   options, `--convert --omada` for the apps VM. The apps VM's `.env` took
-  SearXNG's contact and the Omada devices, and its firewall admitted the
-  devices to the controller's ports alone. The Renovate VM's `.env` took the
-  token, shown nowhere, and the Pi's key for it, which `renovate-key.sh` made.
-  A fresh login refused, its setup's `keep` went unanswered and the change
-  reverted, so it stopped there with no firewall written.
+  SearXNG's contact and the Omada devices, which a sentence after the Pi's
+  values named. Its firewall admitted the devices to the controller's ports
+  alone. The Renovate VM's `.env` took the token, shown nowhere, and the Pi's
+  key for it, which `renovate-key.sh` made. A fresh login refused, its setup's
+  `keep` went unanswered and the change reverted, so it stopped there with no
+  firewall written.
 - sudo-rs wrapped the prompt as `[sudo: <prompt>] Password: `, which was
   answered. Given a wrong password from the build, sudo-rs said
   `Authentication failed`, and the run left the password to the operator,
@@ -1986,6 +1988,14 @@ personal VM.
   `/usr/sbin` on its `PATH`. Fixed, each directory's `scripts/lib.sh` puts
   `/usr/sbin` on the operator's `PATH`, and the build waits for sshd after its
   restart.
+- The same run showed two cosmetic faults. Each VM's packages printed
+  systemctl's two lines on netavark's unit under firewalld, which no host
+  runs. The apps VM's `set SEARXNG_CONTACT_URL` followed the summary of the
+  Pi's values, as a stray. Fixed, `tools/host-packages.sh` drops those two
+  lines from apt's output, and the operator's values are named in a sentence
+  after the Pi's. In a Debian 13 container with systemd, the script's own
+  install of netavark printed neither line and kept the rest. An install of a
+  missing package there still exited 1 with apt's error.
 - Not run: a VM installed whole on the host (docs/gaps.md, item 56), or
   Mullvad's own account.
 

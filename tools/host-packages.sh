@@ -804,8 +804,13 @@ fi
 (( ${#debian_want[@]} + ${#vendor_want[@]} )) && { wait_for_apt || exit 1; }
 if (( ${#debian_want[@]} )); then
   echo "From the Debian archive and its backports: ${debian_want[*]}"
-  "${APT[@]}" install --no-install-recommends "${debian_want[@]}" ||
-    { echo "apt-get could not install ${debian_want[*]}. Its output above says why." >&2; exit 1; }
+  # netavark's package enables a unit under firewalld, which no host runs, and
+  # systemctl says so in two lines at each install or upgrade of it. apt hands
+  # on dpkg's output in its own, so those two lines are dropped from it there.
+  "${APT[@]}" install --no-install-recommends "${debian_want[@]}" |
+    grep --line-buffered -vE "^(Created symlink '?/etc/systemd/system/firewalld\.service\.wants/netavark-firewalld-reload\.service|Unit [^ ]+/netavark-firewalld-reload\.service is added as a dependency to a non-existent unit firewalld\.service\.)"
+  rc=${PIPESTATUS[0]}
+  (( rc == 0 )) || { echo "apt-get could not install ${debian_want[*]}. Its output above says why." >&2; exit 1; }
 fi
 
 if (( ${#vendor_want[@]} )); then
