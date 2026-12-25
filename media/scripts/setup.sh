@@ -418,21 +418,10 @@ print(m.group(1) if m else "")' "${app}")" || return 1
   (( changed )) || echo "Every secret is already set."
 }
 
-# The keys Janitorr's configuration needs and .env does not hold yet, one a
-# line: the jellyfin and firstrun steps make them, after the stack step.
-janitorr_waits() {
-  local k
-  profile_on janitorr || return 0
-  for k in JELLYFIN_API_KEY SEERR_API_KEY JELLYSTAT_API_KEY; do
-    [[ "${k}" != SEERR_API_KEY ]] || profile_on requests || continue
-    [[ "${k}" != JELLYSTAT_API_KEY ]] || profile_on stats || continue
-    [[ -n "${!k:-}" ]] || echo "${k}"
-  done
-}
 # mullvad.sh writes .env, and the steps after read this process's
 # environment over it, as validate.sh does.
 step_vpn() { ./scripts/mullvad.sh; load_env .env; }
-# Those keys may still be empty here: the steps after this make them.
+# Janitorr's keys may still be empty here: the steps after this make them.
 step_validate() { FIRSTRUN_AHEAD=1 ./scripts/validate.sh --install; }
 step_storage() { as_root ./scripts/storage.sh; }
 step_gpu() { as_root ./scripts/gpu.sh; }

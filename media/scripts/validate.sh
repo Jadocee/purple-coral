@@ -708,21 +708,33 @@ else
 fi
 
 # --- rendering --------------------------------------------------------------
-# Every tree renders with the real values, and once more with every profile on
-# and stand-in tokens, so a template error on a path that is off today cannot
-# wait until the day it is switched on.
+# Every tree renders with the real values, and once more with every profile on,
+# so a template error on a path that is off today cannot wait until the day it
+# is switched on. A value only a profile that is off needs is rightly empty,
+# so in the second render each empty variable the templates name is a
+# stand-in. The first has failed any that a profile that is on needs. In
+# setup's run, Janitorr waits for keys that later steps make, and the first
+# leaves its configuration out, as the stack step does.
 work="$(mktemp -d)"
 trap 'rm -rf "${work}"' EXIT
-if render_out="$(render_trees "${ROOT}" "${work}/real" nftables decluttarr unpackerr janitorr slskd soularr 2>&1)"; then
+profiles="${COMPOSE_PROFILES:-}"
+if [[ "${FIRSTRUN_AHEAD:-}" == 1 && -n "$(janitorr_waits)" ]]; then profiles="${profiles//janitorr/}"; fi
+if render_out="$(COMPOSE_PROFILES="${profiles}" render_trees "${ROOT}" "${work}/real" nftables decluttarr unpackerr janitorr slskd soularr 2>&1)"; then
   pass "every template renders with this .env"
 else
   bad "a template does not render with this .env:"
   printf '%s\n' "${render_out}" | grep ERROR | sed 's/^/      /'
 fi
 all_profiles="$(tr ' ' ',' <<<"${KNOWN_PROFILES}")"
-if render_all="$(COMPOSE_PROFILES="${all_profiles}" JELLYFIN_API_KEY=stand-in SEERR_API_KEY=stand-in \
-      JELLYSTAT_API_KEY=stand-in JANITORR_JELLYFIN_USER=stand-in JANITORR_JELLYFIN_PASSWORD=stand-in \
-      render_trees "${ROOT}" "${work}/all" decluttarr unpackerr janitorr slskd soularr 2>&1)"; then
+render_all_profiles() {
+  local v
+  export COMPOSE_PROFILES="${all_profiles}"
+  for v in $(grep -rhoE '\$\{[A-Za-z_][A-Za-z0-9_]*\}' config/templates | tr -d '${}' | sort -u); do
+    [[ -n "${!v:-}" ]] || export "${v}=stand-in"
+  done
+  render_trees "${ROOT}" "${work}/all" decluttarr unpackerr janitorr slskd soularr
+}
+if render_all="$(render_all_profiles 2>&1)"; then
   pass "every template renders with every profile on"
 else
   bad "a template fails with every profile on:"

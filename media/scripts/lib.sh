@@ -294,6 +294,18 @@ profile_on() {
   [[ ",${enabled// /}," == *",${1:?},"* ]]
 }
 
+# The keys Janitorr's configuration needs and .env does not hold yet, one a
+# line: the jellyfin and firstrun steps make them, after the stack step.
+janitorr_waits() {
+  local k
+  profile_on janitorr || return 0
+  for k in JELLYFIN_API_KEY SEERR_API_KEY JELLYSTAT_API_KEY; do
+    [[ "${k}" != SEERR_API_KEY ]] || profile_on requests || continue
+    [[ "${k}" != JELLYSTAT_API_KEY ]] || profile_on stats || continue
+    [[ -n "${!k:-}" ]] || echo "${k}"
+  done
+}
+
 # Jellyfin back from a restart: its healthcheck passing, within five minutes.
 jellyfin_wait_healthy() {
   local _

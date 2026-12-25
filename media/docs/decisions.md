@@ -3201,10 +3201,10 @@ change at the next `up`.
 Janitorr reads `JELLYFIN_API_KEY`, and `SEERR_API_KEY` and `JELLYSTAT_API_KEY`
 with `requests` and `stats` on, from its rendered configuration. While one is
 empty, the `stack` step leaves `janitorr` out of the profiles it brings up and
-says so, `make validate` in setup's run notes it rather than failing, and the
-`firstrun` step brings Janitorr up once each is in `.env`. Where Janitorr runs
-already, that `up` restarts it if its render changed after it started (the
-section on renders).
+says so, `make validate` in setup's run notes it and renders the rest rather
+than failing, and the `firstrun` step brings Janitorr up once each is in
+`.env`. Where Janitorr runs already, that `up` restarts it if its render
+changed after it started (the section on renders).
 
 **Why.** Its configuration cannot be rendered without each key, and
 `config-render` fails on an empty one, which would fail the `stack` step of a
