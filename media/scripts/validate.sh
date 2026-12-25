@@ -2806,8 +2806,13 @@ fi
 # jellyfin-transcode.sh proves the card through what this grants Jellyfin:
 # video for NVDEC and NVENC, compute for the CUDA filters, utility for
 # nvidia-smi, and a device request, which tools/quadlet.py renders as the
-# toolkit's device nvidia.com/gpu=all, from the spec host-prep.sh has
-# nvidia-ctk write.
+# toolkit's device nvidia.com/gpu=all, from the spec its nvidia-cdi-refresh
+# writes. That spec's hooks write into the root of each container given the
+# card, after Debian 13's crun has made a read-only root read-only, so such a
+# service starts only with a tmpfs at each folder they write in. Root alone
+# may write in each, and the one with the card's nodes must admit devices
+# (docs/decisions.md, Ollama's read-only root with the card).
+# ../tests/media-vm.sh runs the hooks.
 if [[ -s "${work}/nvidia.json" ]]; then
   nvidia="$(python3 - "${work}/nvidia.json" <<'NVIDIA'
 import json, sys
@@ -2826,8 +2831,31 @@ NVIDIA
   else
     bad "compose.gpu-nvidia.yaml, for jellyfin: ${nvidia}"
   fi
+  hooks="$(python3 - "${work}/nvidia.json" <<'HOOKS'
+import json, sys
+NODES = "/dev/dri"
+WRITTEN = ("/usr/lib/x86_64-linux-gnu/nvidia/current", "/etc", "/run", NODES)
+for name, s in json.load(open(sys.argv[1]))["services"].items():
+    devices = (((s.get("deploy") or {}).get("resources") or {}).get("reservations") or {}).get("devices")
+    if not devices or not s.get("read_only"):
+        continue
+    tmpfs = {path: opts.split(",") for path, _, opts in (t.partition(":") for t in s.get("tmpfs") or [])}
+    for path in WRITTEN:
+        if path not in tmpfs:
+            print(f"{name} has the card and a read-only root with no tmpfs at {path}, so it cannot start")
+        elif "mode=0755" not in tmpfs[path]:
+            print(f"{name}'s tmpfs at {path} is not mode=0755, so its own account can write there")
+    if "dev" not in tmpfs.get(NODES, ["dev"]):
+        print(f"{name}'s tmpfs at {NODES} lacks dev, so nothing can open the card's nodes there")
+HOOKS
+)" || hooks="${hooks:-the check stopped on the error above, so nothing in it was checked}"
+  if [[ -z "${hooks}" ]]; then
+    pass "every read-only root given the card has a tmpfs wherever NVIDIA's hooks write"
+  else
+    bad "compose.gpu-nvidia.yaml, where NVIDIA's hooks write:"; printf '%s\n' "${hooks}" | sed 's/^/      /'
+  fi
 else
-  bad "compose.gpu-nvidia.yaml did not resolve: Jellyfin's access to the card was NOT checked"
+  bad "compose.gpu-nvidia.yaml did not resolve: access to the card was NOT checked"
 fi
 
 # --- Jellyfin's plugins ---------------------------------------------------------

@@ -224,8 +224,13 @@ host's restart.
   the daemon's source). The step now starts it once `nvidia-smi` names the
   card, and `--check` fails while it is stopped. The test started it once
   over two runs, and refused a start that failed.
-- Not run: the card's driver in the VM and `make transcode`, which the
-  install takes next (docs/gaps.md, item 5).
+- A run later that day passed the `gpu` step on the card and brought
+  Jellyfin up from the spec. `media-ollama` failed five times within three
+  seconds, each with crun's ``error executing hook
+  `/usr/bin/nvidia-cdi-hook` `` and status 126, and systemd stopped
+  restarting it. Ollama's unit on the card's spec, below, finds the cause.
+- Not run: `make transcode` and `make ollama` on the card, which the install
+  takes next (docs/gaps.md, item 5).
 
 ### sudo-rs in sudo's place (2026-11-23)
 
@@ -975,6 +980,40 @@ with no card, run as `PUID` on a read-only root with no capability and
 
 Not run: the card, so neither Vulkan nor the answer's speed was seen, the
 gateway's route, and Inbox Zero against it (docs/gaps.md, items 5 and 59).
+
+### Ollama's unit on the card's spec (2026-12-25)
+
+The real unit ran in the sandbox's media box (`../docs/sandbox.md`), on
+Podman 5.4.2 and crun 1.21. The toolkit, at 1.20.3, wrote the spec from
+Debian's packages of the driver, 550.163.01-2. NVML's answers, the card's
+nodes, the module's file under `/proc/driver` and the socket of
+`nvidia-persistenced` were stood in for.
+
+- With its read-only root and no tmpfs but `/tmp`, the unit failed as the
+  operator's had, to the same lines of the journal.
+- Each of the spec's six hooks was run alone on a read-only root. Three
+  failed with "read-only file system": `create-symlinks`, `update-ldcache`
+  and `disable-device-node-modification`. On a writable root all six ended
+  well, the last of those three only with the module's file there.
+- crun's source at 1.21 makes the root read-only at the end of
+  `libcrun_set_mounts` and runs the createContainer hooks next. On the same
+  options, crun 1.31 and runc 1.1.15 made the container.
+- With the four tmpfs, `../tools/stack.sh . up ollama` took the unit from
+  failed to healthy in 13 seconds. Its root was read-only, `PUID` could
+  write files in `/tmp` and `/ollama` alone, and it held no capability. With
+  the VM's firewall loaded, its port answered the Pi's address and dropped
+  another on the LAN.
+- `scripts/ollama.sh`, with a model of 270 MB pinned in `.env`, passed the
+  model, made the alias and failed the answer, as it must with no card.
+- Without `compose.gpu-nvidia.yaml`, or with Intel's file, every unit
+  rendered as before. Without either, Ollama's was healthy, had no node of
+  the card's and answered on the CPU.
+- `make validate` failed each fault planted: the four tmpfs taken out, one
+  of them, its mode or `dev`, and `read_only` set on Jellyfin.
+
+Not run: the card, so neither Vulkan finding it nor the model in its memory
+was seen (docs/gaps.md, item 5). The box's kernel has no AppArmor, which the
+VM's has.
 
 ### Jellyfin moved across a release (2026-10-08)
 

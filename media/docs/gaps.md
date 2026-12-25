@@ -25,14 +25,17 @@ through. What ran in its place (docs/records.md):
   decodes were made by the real FFmpeg for all twelve names, and the
   tone-mapping filter's options were checked against it.
 - `scripts/ollama.sh` against Ollama's pinned image on the CPU, and Debian's
-  Vulkan ICD installed by the `gpu` step, its ICD in a stand-in spec.
+  Vulkan ICD installed by the `gpu` step.
+- `media-ollama`'s unit on the spec the toolkit writes for Debian's real
+  driver packages, with NVML's answers and the card's nodes stood in for. The
+  toolkit's hooks ran for real on its read-only root, and it turned healthy.
 
-The operator's first install, on 2026-12-24, held the card on `vfio-pci`
-after the host's restart and started the VM with it (docs/records.md). Not
-seen: NVIDIA's module loaded on it, the spec `nvidia-cdi-refresh` writes
-from the real driver, the card's own answers to `make transcode`, and
+The operator's installs, on 2026-12-24 and the day after, held the card on
+`vfio-pci` after the host's restart, started the VM with it, loaded NVIDIA's
+module there and wrote its spec, from which Jellyfin started
+(docs/records.md). Not seen: the card's own answers to `make transcode`, and
 Ollama's Vulkan runner finding the card and answering on it. Each is first
-seen in the VM, by `make gpu`, `make transcode` and `make ollama`.
+seen in the VM, by `make transcode` and `make ollama`.
 
 ### 7. Intro Skipper's detection has not run on real episodes
 

@@ -16,4 +16,14 @@ services:
   jellyfin: *nvidia
   tdarr: *nvidia
   dispatcharr: *nvidia
-  ollama: *nvidia
+  ollama:
+    <<: *nvidia
+    # NVIDIA's hooks write in each of these as the container is made, once
+    # Debian 13's crun has made the root read-only: without one of them the
+    # unit cannot start, and without dev nothing could open the card's nodes
+    # in /dev/dri (docs/decisions.md, Ollama's read-only root with the card).
+    tmpfs:
+      - /usr/lib/x86_64-linux-gnu/nvidia/current:mode=0755
+      - /etc:mode=0755
+      - /run:mode=0755
+      - /dev/dri:mode=0755,dev

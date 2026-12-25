@@ -205,7 +205,7 @@
       matchDatasources: ["github-releases"],
       matchPackageNames: ["nvidia-container-toolkit-base"],
       labels: ["pins", "read-the-notes"],
-      prBodyNotes: ["The media VM's gpu step installs this pin at its next make reload with GPU=nvidia, from nvidia.github.io/libnvidia-container/stable/deb/amd64/, whose Packages must list it first: a release on GitHub can come before the package. Its nvidia-cdi-refresh service writes the card's spec for Podman, so read the release's notes for CDI before merging."],
+      prBodyNotes: ["The media VM's gpu step installs this pin at its next make reload with GPU=nvidia, from nvidia.github.io/libnvidia-container/stable/deb/amd64/, whose Packages must list it first: a release on GitHub can come before the package. Its nvidia-cdi-refresh service writes the card's spec for Podman, so read the release's notes for CDI before merging, and run tests/media-vm.sh on the branch: a hook that writes in a new folder stops media-ollama, whose root is read-only."],
     },
     {
       matchDatasources: ["go"],

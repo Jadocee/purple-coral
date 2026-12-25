@@ -6,9 +6,12 @@
 # gpu.sh reads a PCI bus made of files and installs, for real, trixie's GPU
 # firmware, NVIDIA's driver built by DKMS against trixie's kernel headers,
 # and NVIDIA's container toolkit at its pin. What needs the card itself,
-# modprobe, nvidia-smi, mokutil and systemd, is stubbed. Each case states
-# what it expects, and the run exits 1 if any does not hold. Run it when
-# either script changes, or the toolkit's pin moves.
+# modprobe, nvidia-smi, mokutil and systemd, is stubbed. The toolkit writes
+# its own spec, with NVML's answers and the card's nodes stood in for, and
+# Debian's Podman makes a container on it with the root of each unit given the
+# card, so NVIDIA's hooks run for real. Each case states what it expects, and
+# the run exits 1 if any does not hold. Run it when either script or
+# compose.gpu-nvidia.yaml changes, or the toolkit's pin moves.
 #
 #   tests/media-vm.sh [--ca FILE]    needs Podman, or Docker, that can run a
 #                                    privileged container with loop devices,
@@ -334,17 +337,51 @@ case "${cmd}" in
       exit 0
     fi
     [[ -e /stub/cdi-fails ]] && exit 1
-    mkdir -p /var/run/cdi
-    printf 'cdiVersion: 0.5.0\nkind: nvidia.com/gpu\ndevices:\n- name: all\n  containerEdits:\n    deviceNodes:\n    - path: /dev/nvidia0\n' >/var/run/cdi/nvidia.yaml
-    # As the toolkit's spec does, the Vulkan ICD while a package holds it.
-    icd=/usr/share/vulkan/icd.d/nvidia_icd.json
-    [[ -e "${icd}" ]] &&
-      printf 'containerEdits:\n  mounts:\n  - hostPath: %s\n    containerPath: /etc/vulkan/icd.d/nvidia_icd.json\n' "${icd}" \
-        >>/var/run/cdi/nvidia.yaml
-    exit 0 ;;
+    # As the service writes it, but for NVML's answers and the card's nodes
+    # in sysfs, which no driver gives here.
+    exec unshare -m bash -c '
+      mount --make-rprivate /
+      mount -t tmpfs none /sys/bus/pci/devices
+      mkdir -p /sys/bus/pci/devices/0000:01:00.0/drm/{card1,renderD128}
+      export LD_PRELOAD=/stub/nvml.so NVIDIA_CTK_CDI_OUTPUT_FILE_PATH=/var/run/cdi/nvidia.yaml
+      exec /usr/bin/nvidia-ctk cdi generate' ;;
 esac
 STUB
 chmod 0755 /stub/bin/*
+# The card as NVML describes it, in the calls nvidia-ctk makes. Preloaded, it
+# leaves Debian's libnvidia-ml.so.1 the library that is found and named in
+# the spec.
+cat >/stub/nvml.c <<'STUB'
+#include <string.h>
+#define UUID "GPU-00000000-0000-4000-8000-000000000001"
+#define NOT_FOUND 6
+#define NOT_SUPPORTED 3
+typedef struct { char legacy[16]; unsigned domain, bus, device, id, subsystem; char bus_id[32]; } pci_t;
+static int card;
+int nvmlInit_v2(void) { return 0; }
+int nvmlInitWithFlags(unsigned flags) { return 0; }
+int nvmlShutdown(void) { return 0; }
+const char *nvmlErrorString(int r) { return r ? "refused by the stand-in" : "success"; }
+int nvmlSystemGetDriverVersion(char *v, unsigned n) { strncpy(v, "550.163.01", n); return 0; }
+int nvmlDeviceGetCount_v2(unsigned *n) { *n = 1; return 0; }
+int nvmlDeviceGetHandleByIndex_v2(unsigned i, void **d) { *d = &card; return i ? NOT_FOUND : 0; }
+int nvmlDeviceGetHandleByUUID(const char *u, void **d) { *d = &card; return strcmp(u, UUID) ? NOT_FOUND : 0; }
+int nvmlDeviceGetUUID(void *d, char *u, unsigned n) { strncpy(u, UUID, n); return 0; }
+int nvmlDeviceGetIndex(void *d, unsigned *i) { *i = 0; return 0; }
+int nvmlDeviceGetMinorNumber(void *d, unsigned *m) { *m = 0; return 0; }
+int nvmlDeviceGetName(void *d, char *s, unsigned n) { strncpy(s, "NVIDIA GeForce GTX 1070 Ti", n); return 0; }
+int nvmlDeviceIsMigDeviceHandle(void *d, unsigned *m) { *m = 0; return 0; }
+int nvmlDeviceGetMigMode(void *d, unsigned *now, unsigned *next) { return NOT_SUPPORTED; }
+int nvmlDeviceGetAddressingMode(void *d, void *m) { return NOT_SUPPORTED; }
+int nvmlDeviceGetPciInfo_v3(void *d, pci_t *p) {
+  memset(p, 0, sizeof *p);
+  p->bus = 1;
+  p->id = 0x1b8210de;
+  strcpy(p->legacy, "0000:01:00.0");
+  strcpy(p->bus_id, "00000000:01:00.0");
+  return 0;
+}
+STUB
 export PATH="/stub/bin:${PATH}"
 
 section "gpu: no card, or the wrong one"
@@ -409,6 +446,20 @@ bus
 fresh_env
 pci 0000:01:00.0 0x030000 0x10de
 pci 0000:01:00.1 0x040300 0x10de
+# The nodes the driver makes, and udev's links to two by path, for the toolkit
+# to find.
+mkdir -p /dev/dri/by-path
+while read -r node major minor; do mknod -m 0666 "/dev/${node}" c "${major}" "${minor}"; done <<'NODES'
+nvidia0 195 0
+nvidiactl 195 255
+nvidia-modeset 195 254
+nvidia-uvm 511 0
+nvidia-uvm-tools 511 1
+dri/card1 226 1
+dri/renderD128 226 128
+NODES
+ln -s ../card1 /dev/dri/by-path/pci-0000:01:00.0-card
+ln -s ../renderD128 /dev/dri/by-path/pci-0000:01:00.0-render
 mkdir -p "${SB%/*}"
 printf '\x06\x00\x00\x00\x01' >"${SB}"
 run "${G}"
@@ -419,6 +470,9 @@ expect "the driver's packages are installed" \
   nvidia-persistenced
 expect "Debian's Vulkan driver puts its ICD where the toolkit finds it" eval '[[ -s /usr/share/vulkan/icd.d/nvidia_icd.json ]]'
 expect "DKMS built NVIDIA's module for trixie's kernel" eval 'dkms status 2>/dev/null | grep -Eq "^nvidia-current/.*: installed"'
+# After DKMS, which must find its compiler among the driver's own packages.
+apt-get install -y -qq --no-install-recommends gcc libc6-dev >/dev/null 2>&1 &&
+  gcc -shared -fPIC -o /stub/nvml.so /stub/nvml.c || { echo "NVML's stand-in could not be built"; exit 2; }
 expect "with Secure Boot on, DKMS's key is queued, and it stops" refused "Enroll MOK"
 expect "with a one-time password given twice, and printed" \
   eval '[[ -s /var/lib/dkms/mok.pub ]] && (( $(sort -u /stub/mok-pw | wc -l) == 1 )) && has "${out}" "$(head -n 1 /stub/mok-pw)"'
@@ -479,6 +533,68 @@ touch /stub/persistenced-fails
 run "${G}"
 expect "a daemon that cannot start is refused" refused "nvidia-persistenced could not start"
 rm -f /stub/persistenced-fails
+
+section "gpu: a container on the toolkit's spec, its root as each unit's"
+apt-get install -y -qq --no-install-recommends podman crun busybox-static python3-yaml >/dev/null 2>&1 ||
+  { echo "apt-get could not install Podman"; exit 2; }
+systemctl restart nvidia-cdi-refresh.service >/dev/null 2>&1
+# The module's own file, for the hook that keeps the driver in a container
+# from making nodes.
+mkdir -p /stub/driver/nvidia
+echo 'ModifyDeviceFiles: 1' >/stub/driver/nvidia/params
+mount --bind /stub/driver /proc/driver
+# In the container: each hook's work, or what lacks it.
+cat >/stub/hooked <<'STUB'
+status=0
+lacks() { echo "lacks $1"; status=1; }
+[ -s "/usr/lib/x86_64-linux-gnu/nvidia/current/$1" ] || lacks "the links to the driver"
+grep -q "$1" /etc/ld.so.cache || lacks "the driver in the linker's cache"
+grep -qx 'ModifyDeviceFiles: 0' /proc/driver/nvidia/params || lacks "the module's file, changed"
+[ -c /dev/dri/by-path/pci-0000:01:00.0-render ] || lacks "the links to the card"
+if (: </dev/dri/renderD128) 2>&1 | grep -q 'ermission denied'; then lacks "a card it can open"; fi
+exit "${status}"
+STUB
+# A container on a root of BusyBox alone, with the card and the root and
+# tmpfs options of $1's unit, as the sed script $2 leaves them. A hook says
+# which folder it could not write in, which crun shows by its annotation alone.
+made() {
+  local key value root status=0 flags=(--rm --network none --cgroups disabled -v /stub/driver:/proc/driver:ro)
+  flags+=(--annotation run.oci.hooks.stderr=/stub/hooks.log)
+  : >/stub/hooks.log
+  root="$(mktemp -d)"
+  mkdir -p "${root}"/{bin,dev,etc,proc,run,sys,tmp,usr/lib/x86_64-linux-gnu}
+  cp /bin/busybox "${root}/bin/sh"
+  cp /bin/busybox "${root}/bin/grep"
+  cp /stub/hooked "${root}/bin/hooked"
+  while IFS='=' read -r key value; do
+    case "${key}" in
+      ReadOnly) flags+=("--read-only=${value}") ;;
+      ReadOnlyTmpfs) flags+=("--read-only-tmpfs=${value}") ;;
+      Tmpfs) flags+=(--tmpfs "${value}") ;;
+      AddDevice) flags+=(--device "${value}") ;;
+    esac
+  done < <(sed "${2:-}" "/units/media-$1.container")
+  podman --storage-driver vfs run "${flags[@]}" --rootfs "${root}" /bin/sh /bin/hooked libcuda.so.1 || status=$?
+  cat /stub/hooks.log
+  return "${status}"
+}
+python3 -I /work/tools/quadlet.py units "${W}" /units --profile '*' >/dev/null 2>&1
+mapfile -t units < <(grep -l '^AddDevice=nvidia' /units/media-*.container | sed 's|.*/media-||; s|\.container$||')
+expect "the units render, media-ollama's among those with the card" eval '[[ " ${units[*]} " == *" ollama "* ]]'
+for unit in "${units[@]}"; do
+  run made "${unit}"
+  expect "media-${unit}'s root takes what each of NVIDIA's hooks writes" eval '(( rc == 0 ))'
+done
+mapfile -t folders < <(sed -n 's/^Tmpfs=\([^:]*\):.*/\1/p' /units/media-ollama.container | grep -vx /tmp)
+for path in "${folders[@]}"; do
+  run made ollama "\\|^Tmpfs=${path}:|d"
+  expect "without its tmpfs at ${path}, media-ollama's is refused by a hook" \
+    eval '(( rc != 0 )) && has "${out}" "error executing hook" && has "${out}" "read-only file system"'
+done
+run made ollama 's|^\(Tmpfs=/dev/dri:.*\),dev|\1|'
+expect "without dev at /dev/dri, it is made and could not open the card" \
+  eval '(( rc != 0 )) && has "${out}" "lacks a card it can open"'
+umount /proc/driver
 
 printf '\n%s passed, %s failed, %s skipped\n' "${passed}" "${failed}" "${skipped}"
 (( failed == 0 ))

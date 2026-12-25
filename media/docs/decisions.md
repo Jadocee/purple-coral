@@ -4833,6 +4833,39 @@ CPU, and the container's 2 GiB stops it there. The pin's digest dropped: a
 tag republished upstream changes the model that reads the mail with no
 change here.
 
+### Ollama's read-only root with the card (2026-12-25)
+
+With the card, `compose.gpu-nvidia.yaml` mounts a tmpfs on four folders of
+`media-ollama`, and its root stays read-only:
+`/usr/lib/x86_64-linux-gnu/nvidia/current`, `/etc`, `/run` and `/dev/dri`.
+Each is root's at 0755, and `/dev/dri` admits devices. `make validate` holds
+any service given the card on a read-only root to the same four.
+
+**Why.** The card's spec has crun run hooks of NVIDIA's toolkit as it makes
+a container. They write into its root the links to the driver's libraries,
+the linker's configuration and cache, a file under `/run` and the links to
+the card's nodes by path. Before 1.26, crun makes a read-only root read-only
+first and runs them after (`libcrun_set_mounts` in `src/libcrun/linux.c`),
+and trixie carries 1.21. A hook then fails, and the unit with it, before
+Ollama starts. Each tmpfs is mounted ahead of both and stays writable to
+root alone, so the hooks can write and Ollama's account cannot. One hides
+the image's `/etc`, and the server needs nothing from it: it opens no
+connection out, and a pull runs in a second container without the card.
+
+crun has no setting for the order, nor the toolkit one for where its hooks
+write. runc runs them first, and would be a second runtime kept for this
+unit alone. A writable root starts as well, and no longer holds the rest of
+the image as it was pulled.
+
+**What a naive change would break.** One of the four dropped, or `read_only`
+set on Jellyfin, Tdarr or Dispatcharr, which have the card on a writable
+root: a hook fails and the unit never starts. `dev` dropped from
+`/dev/dri`'s: nothing can open the card's nodes there. The toolkit's pin
+moved without `../tests/media-vm.sh`, which runs its hooks on each of these
+roots: a hook that writes in a fifth folder stops the unit. The four can go
+once Debian carries crun 1.31. It runs the hooks first, and has the fix of
+CVE-2026-115521, by which an image could leave its read-only root writable.
+
 ### Ollama answers the personal VM alone, and reaches nothing (2026-12-15)
 
 `media-ollama` is on `media_ingress` alone, with `OLLAMA_NO_CLOUD` set. A

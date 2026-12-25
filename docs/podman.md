@@ -151,7 +151,10 @@ Debian 13's Podman under systemd.
 - **NVIDIA's card** reaches Jellyfin through CDI. The toolkit's
   `nvidia-cdi-refresh` writes `/var/run/cdi/nvidia.yaml` at each boot and
   after each driver upgrade, and the unit, started after it, names the
-  device from it.
+  device from it. The spec's hooks write into each container's root, which
+  Debian 13's crun has made read-only by then where the service asks for it,
+  so such a service has a tmpfs wherever they write
+  (media/docs/decisions.md, Ollama's read-only root with the card).
 - **Podman's packages are Debian's**, at floors like the rest
   (`tools/host-packages.txt`). As root, `tools/host-packages.sh --check`,
   which `make smoke` runs, asks `podman info` whether the runtime, conmon,

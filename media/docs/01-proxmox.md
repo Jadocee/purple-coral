@@ -496,6 +496,7 @@ GPU workers. A Dispatcharr stream profile whose FFmpeg arguments use
 | `qm start`: `failed to reset PCI device`, then the VM runs | harmless: the kernel has no reset for the card alone, and Proxmox starts no VM whose card does not answer. `make transcode` proves the card |
 | `nvidia-smi` in the VM: `couldn't communicate with the NVIDIA driver` | the module is not loaded: `make gpu` says why, from Secure Boot's key to a module built for another kernel |
 | Jellyfin's unit fails: `setting up CDI devices: unresolvable CDI devices nvidia.com/gpu=all` | `/var/run/cdi/nvidia.yaml` is missing: `make gpu` runs `nvidia-cdi-refresh` again, and `journalctl -u nvidia-cdi-refresh` says why it failed |
+| Ollama's unit fails at once: ``error executing hook `/usr/bin/nvidia-cdi-hook` `` | one of the toolkit's hooks writes in a folder of the container's read-only root that has no tmpfs. `make validate` names one taken out of `compose.gpu-nvidia.yaml`, and `../tests/media-vm.sh` finds one a new release of the toolkit needs (docs/decisions.md, Ollama's read-only root with the card) |
 | `make transcode`: `nvidia-smi is not in the container` | Jellyfin's unit was rendered without the card: `make up` renders it from `COMPOSE_FILE` again and restarts it |
 | `make transcode`: `Cannot load libnvidia-encode.so.1`, or `libnvcuvid.so.1` | the VM lacks that library: `make gpu` installs it |
 | `make transcode`: `the card refused it` | the card cannot decode that codec: take it out of `JELLYFIN_HW_DECODE` |
