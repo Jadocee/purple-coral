@@ -75,8 +75,8 @@ once as Up has it, the local day, a hold settling at another amount, a row
 typed by hand matched, split lines stamped before an import, a deleted row
 kept deleted, the balance check, a dry run and the feed before the mirror.
 Last come a fed account renamed, which is refused, one fed later, whose
-transfers join the sides already there, and a statement imported by hand up
-to the cut-over.
+transfers join the sides already there, a statement imported by hand up to
+the cut-over and a feed silent for months.
 
 `test/setup.test.mjs` runs a server whose `/data` is a directory of the
 harness's, as `CONFIG_ROOT/actual` is on the VM, and runs the identity step
@@ -120,7 +120,7 @@ Podman. `up.test.mjs` and `setup.test.mjs` also need the up-fetch build that
 when done, or when Ctrl-C or SIGTERM ends the run. Run rootless, each
 container is given the caller's own IDs (`--userns keep-id`), so what the
 job writes to the work directory is the caller's.
-`HOUSEHOLD_TEST_ENGINE=docker` runs them on Docker instead. All 148 passed
+`HOUSEHOLD_TEST_ENGINE=docker` runs them on Docker instead. All 149 passed
 under root's Podman 4.9.3 on 2026-12-25, and fewer on Docker and under
 rootless Podman 5.4.2 before (docs/records.md). `.npmrc` keeps `npm ci` from
 running node-gyp over better-sqlite3, whose prebuilt binary needs no build,

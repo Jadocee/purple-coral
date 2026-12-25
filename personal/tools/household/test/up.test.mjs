@@ -874,3 +874,38 @@ test("a statement's rows from before the cut-over take none of Up's purchases af
   }
   assert.equal(await b.balance('Up Holiday'), settled('a-trip'));
 });
+
+test('a feed silent for months brings in what was bought around its last read and since, each once', async () => {
+  await headroom(200);
+  up.accounts['a-garden'] = { name: 'Garden', opening: 30000, seen: ['A'] };
+  // The last run, 120 days ago, brought in the first and left the second, a
+  // hold still. No run since has read any.
+  for (const [id, n, amount] of [['a-g1', 130, -1100], ['a-g2', 121, -2750], ['a-g3', 100, -3900], ['a-g4', 2, -800]]) {
+    add(id, 'a-garden', { day: n, amount, description: 'Nursery', rawText: 'NURSERY' });
+  }
+  await open(A);
+  const account = await api.createAccount({ name: 'Up Garden', offbudget: false }, 0);
+  await api.importTransactions(account, [['csv-garden', 181, 30000], ['up:a-g1', 130, -1100]]
+    .map(([importedId, n, amount]) => ({ date: day(n), amount, payee_name: 'Nursery', imported_id: importedId })));
+  await api.sync();
+  const before = (await snapshot(A, ['Up Garden']))['Up Garden'];
+  assert.equal(before.length, 2);
+  const last = new Date();
+  last.setDate(last.getDate() - 120);
+  last.setHours(12, 0, 0, 0);
+  fs.writeFileSync(statePath('A'), JSON.stringify({ lastOk: last.toISOString(), lastLong: last.toISOString() }));
+
+  const fed = { HOUSEHOLD_A_UP_ACCOUNTS: 'Garden=Up Garden', HOUSEHOLD_A_UP_SINCE: day(180) };
+  let r = await fetchUp(fed);
+  assert.equal(r.code, 0, r.out);
+  const read = r.out;
+  r = await job(['feeds'], fed);
+  assert.equal(r.code, 0, r.out);
+  const after = (await snapshot(A, ['Up Garden']))['Up Garden'];
+  assert.deepEqual(after.map((t) => [t.imported_id, t.date, t.amount]).sort(), [
+    ['csv-garden', day(181), 30000], ['up:a-g1', day(130), -1100], ['up:a-g2', day(121), -2750], ['up:a-g3', day(100), -3900], ['up:a-g4', day(2), -800],
+  ]);
+  assert.deepEqual(after.filter((t) => before.some((was) => was.id === t.id)), before);
+  assert.match(r.out, /^OK {4}Alice's fed accounts hold Up's balances/m);
+  assert.match(read, new RegExp(`^OK {4}Alice's Up: 1 account read, 4 settled transactions from ${day(150)} `, 'm'));
+});
