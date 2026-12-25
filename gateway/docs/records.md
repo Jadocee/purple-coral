@@ -1044,17 +1044,32 @@ on the fixtures' rendered `gateway.nft`:
   and a chain's policy turned to accept. Eight of them failed it.
 - Not run: on the Pi.
 
-### The rendered firewall, walked in namespaces (2026-12-03)
+### The rendered firewall, walked in namespaces (2026-12-25)
 
-`gateway.nft`, rendered from the fixtures, was loaded into network namespaces
-standing for the Pi, a LAN device, a VM, an internet address arriving on the LAN
-interface, a DMZ host, a WireGuard peer and the containers, with stand-in rules
-for netavark's forwarding and masquerade.
+`gateway.nft` with failover on, rendered from the fixtures, was loaded into
+network namespaces standing for the Pi, the LAN and what the router routes, a
+DMZ host, a WireGuard peer and each container on its bridge, with stand-in rules
+for netavark's translation and masquerade. From 29 sources, each VM, the standby
+and a container on each bridge among them, 816 connections were opened before
+the last change to the rules and after it.
 
-- Of 57 connections, 56 went as wanted before the change and all 57 after it.
-  The internet's had reached Squid on 3128, which `forward` now drops.
-- `validate.sh` on the tree without that drop failed once, at the walk for 3128.
-- Not run: on the Pi, with the router, a real DMZ host or a household peer.
+- The four VMs and the standby lost a DMZ host's 22 and 8080. LAN devices, the
+  admin range and Proxmox kept them.
+- AdGuard, Unbound and CrowdSec lost Proxmox, the media VM, a television, an
+  appliance on the IoT network, a work laptop, the standby's 53 and the DMZ
+  host. AdGuard and Unbound lost the standby's 3443, which the sync kept. A
+  socket AdGuard bound to its `gw_edge` interface had reached all of them but
+  3443, and was refused them as well.
+- A container on `podman0` lost the router, at its LAN address and its shared
+  one.
+- Nothing else changed: the internet, the published ports, Traefik by `gw_edge`,
+  Dozzle, the DDNS updater, the IoT, work and guest networks and the peer.
+- Of 29 faults planted in the rules, among them a drop removed, moved below the
+  accept, narrowed to a protocol, a range, an interface or one of AdGuard's
+  addresses, and the sync's grant widened to its bridge, each failed the walk in
+  `validate.sh`.
+- Not run: IPv6 from the DMZ, on the Pi, with the router, a real DMZ host or a
+  household peer.
 
 ### Broadcast and multicast unlogged on every host (2026-12-25)
 

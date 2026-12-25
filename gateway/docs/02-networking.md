@@ -407,10 +407,10 @@ and eight rendered enumerations treat that as a credential:
 
 | Where | What membership grants |
 |---|---|
-| `gateway.nft` `trusted_admin` | sshd on 22, wg-easy's UI on 51821: `${ADMIN_SUBNET}` alone of the LAN with `TRUSTED_ADMIN_NARROW=1`, and never `${VM_MEDIA_HOST}`, `${VM_APPS_HOST}` or `${VM_PERSONAL_HOST}`, which `input` drops above it |
-| `gateway.nft` `lan_nets` | every port on every DMZ host, and Traefik on 80 and 443, forwarded |
+| `gateway.nft` `trusted_admin` | sshd on 22, wg-easy's UI on 51821: `${ADMIN_SUBNET}` alone of the LAN with `TRUSTED_ADMIN_NARROW=1`, and never a VM `.env` names or the standby, which `input` drops above it |
+| `gateway.nft` `lan_nets` | every port on every DMZ host, and Traefik on 80 and 443, forwarded: no DMZ host to a VM `.env` names, and neither to the standby |
 | `lan-only` | every `chain-internal`, `chain-internal-sameorigin`, `chain-household`, `chain-household-sameorigin`, `chain-personal`, `chain-identity`, `chain-identity-admin` and `chain-authenticated` route: Jellyfin among them, and to WireGuard peers as well. On `chain-personal` only with an account in `personal` too. `chain-proxmox-host` and `chain-personal-vm` admit one address of it each |
-| `home-only` | the recovery tools on `chain-recovery`, which ask for no second factor: to the LAN alone, though `recovery-refused` answers `${VM_MEDIA_HOST}`, `${VM_APPS_HOST}` and `${VM_PERSONAL_HOST}` there with Traefik's own 418 |
+| `home-only` | the recovery tools on `chain-recovery`, which ask for no second factor: to the LAN alone, though `recovery-refused` answers every VM `.env` names there with Traefik's own 418 |
 | `admin-only` | every `chain-admin` and `chain-status` route: keyed on `${ADMIN_SUBNET}` and `WG_ADMIN_SUBNET`, so LAN membership alone does not buy it |
 | CrowdSec whitelist and its allowlist `gateway` | its detections never produce a decision against the address, and the LAPI allowlist holding the same ranges refuses one added by hand and drops one pulled from the community blocklist or sent by a console, so the host bouncer has none to enforce (`make ban` refuses one first) |
 | `clientTrustedIPs` | the CrowdSec plugin skips the source entirely: the IP bouncer **and** the AppSec WAF |
@@ -598,6 +598,7 @@ entire point:
 | Direction | Policy | Rationale |
 |---|---|---|
 | LAN → DMZ | allow, from `${LAN_SUBNET}` only | administration. A forward put back on the router brings nothing in |
+| VMs and the standby → DMZ | **drop** | LAN addresses that administer nothing |
 | VPN → DMZ | **drop** | a key alone administers nothing. From away, a DMZ host is reached through its route |
 | DMZ → LAN | **drop** | the rule the whole design exists for |
 | DMZ → VPN | **drop** | as above |

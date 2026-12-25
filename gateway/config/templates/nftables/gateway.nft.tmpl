@@ -298,7 +298,10 @@ table inet gateway {
     # The LAN's own addresses only. The router reaches the DMZ through its
     # static route via this Pi and keeps the source, so a port forward or a
     # "DMZ host" setting on it would otherwise publish a DMZ host to the
-    # internet past everything Traefik applies. Peers arrive on wg0 above.
+    # internet past everything Traefik applies. Peers arrive on wg0 above. The
+    # VMs are LAN addresses that administer nothing, as in input, and
+    # standby_forward has stopped the standby.
+    iifname "${LAN_IF}" oifname "${DMZ_IF}" ip saddr @vm_hosts drop comment "the VMs administer no DMZ host"
     iifname "${LAN_IF}" oifname "${DMZ_IF}" ip saddr @lan_nets accept comment "LAN administers the DMZ"
 
     # Named, not `podman*`. A wildcard would also match any bridge Podman makes:

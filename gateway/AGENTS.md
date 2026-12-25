@@ -347,26 +347,25 @@ directories.
     the UI, so `make smoke` names a parent `personal` has there and `personal`
     among the ancestors of `gateway-admins` or of any group a household binding
     or the invitation names.
-15. **Every VM is in every list of VMs.** `validate.sh`'s `vms` array
-    (`VM_MEDIA_HOST`, `VM_APPS_HOST`, `VM_PERSONAL_HOST`) feeds every check that
-    judges a VM (the address checks, the firewall walks, the recovery refusal,
-    the CGNAT and `admin-only` checks), so a VM missing from it is one whose
-    drops and refusals nothing proves while every check passes. `validate.sh`
-    fails unless that array is exactly the `VM_*_HOST` variables `.env.example`
-    defines and the VMs `dmz-setup.sh` insists are dotted quads before it loads
-    the drops that name them, and the VMs `render.sh` derives `VM_HOSTS` and
-    `VM_CLIENT_IPS` from. The other places a VM is named are proved by the
-    checks that read them: `render.sh`'s `VARS` and `config-render`'s
-    environment by the render, which fails a template variable missing from
-    either (invariant 4), and, from the array, `gateway.nft`'s drop of
-    `vm_hosts` from sshd and wg-easy's API by the walk of `input`, its accept of
-    Dozzle's bridge to their 7007 and 2375 by the walk of `forward`, and
-    `recovery-refused`'s `ClientIP` list by the access check's probe. A VM's
-    address may be empty, and is then in none of them (docs/08-proxmox.md §13).
-    Each VM whose address is set must also be a host on `LAN_SUBNET` at an
-    address of its own, since `gateway.nft`, `recovery-refused` and `lan-only`
-    meet it there alone, and the parity below finds a VM's monitors by its
-    address.
+15. **Every VM is in every list of VMs.** `validate.sh`'s `vms` array feeds
+    every check that judges a VM (the address checks, the firewall walks, the
+    recovery refusal, the CGNAT and `admin-only` checks), so a VM missing from
+    it is one whose drops and refusals nothing proves while every check passes.
+    `validate.sh` fails unless that array is exactly the `VM_*_HOST` variables
+    `.env.example` defines and the VMs `dmz-setup.sh` insists are dotted quads
+    before it loads the drops that name them, and the VMs `render.sh` derives
+    `VM_HOSTS` and `VM_CLIENT_IPS` from. The other places a VM is named are
+    proved by the checks that read them: `render.sh`'s `VARS` and
+    `config-render`'s environment by the render, which fails a template variable
+    missing from either (invariant 4), and, from the array, `gateway.nft`'s drop
+    of `vm_hosts` from sshd and wg-easy's API by the walk of `input`, its drop
+    of them into the DMZ and its accept of Dozzle's bridge to their 7007 and
+    2375 by the walk of `forward`, and `recovery-refused`'s `ClientIP` list by
+    the access check's probe. A VM's address may be empty, and is then in none
+    of them (docs/08-proxmox.md §13). Each VM whose address is set must also be
+    a host on `LAN_SUBNET` at an address of its own, since `gateway.nft`,
+    `recovery-refused` and `lan-only` meet it there alone, and the parity below
+    finds a VM's monitors by its address.
 16. **Each VM's routes, monitors, shared values and sign-ins agree with its own
     directory.** The sibling's side of the contract: every port it publishes is
     a short-syntax list item, `${VM_X_HOST}` or `${VM_X_HOST:?msg}` then

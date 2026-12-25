@@ -4771,6 +4771,19 @@ print("\n".join("DOZZLE " + e for e in dozzled))
 closed = []
 for name, net in bridges:
     must_drop(closed, "forward", fwd, packets(dmz, net, "tcp", ["1-52", "54-79", "81-442", "444-65535"], name) +
+# The LAN administers the DMZ, but no VM does, nor the standby, though each is
+# a LAN address: they run what answers the internet, or could.
+household = [lan]
+for guest in vm_hosts + (host(standby) if standby else []):
+    must_drop(closed, "forward", fwd, by_any([(env["LAN_IF"], [guest])], dmz_net, env["DMZ_IF"]),
+              lambda p: "%s, a VM or the standby, to a DMZ host, %s" % (p["saddr"][0].network_address, to(p)))
+    household = [piece for h in household for piece in addr_cut(h, guest)]
+for pkt in packets([(env["LAN_IF"], household)], dmz_net, "tcp", ["1-65535"], env["DMZ_IF"], dnat=False):
+    verdict, at = walk(fwd, pkt, grant=True)
+    if verdict != "accept":
+        closed.append("forward %s the LAN's %s to a DMZ host, which it administers%s" % (
+            {"drop": "drops", "maybe": "may not grant", "policy": "never grants"}[verdict],
+            to(pkt).split(" ", 1)[1], " at '%s'" % fwd[at] if at is not None else ""))
               packets(dmz, net, "udp", ["1-52", "54-442", "444-65535"], name),
               lambda p: "the DMZ to the containers' %s on %s" % (to(p).split(" ", 1)[1], p["oif"]))
     if closed:
@@ -4896,7 +4909,7 @@ ORDERPY
   # and enforces nothing, which is exactly how the DMZ lost its DNS and Traefik
   # access while appearing to have it, and so does a grant below a drop.
   if [[ -z "${dmz}" ]]; then
-    pass "the DMZ's container services are granted in the forward chain, above every drop that would take them, and no other container port is"
+    pass "the DMZ's container services are granted in the forward chain, above every drop that would take them, and no other container port is, and the LAN administers the DMZ, less the VMs and the standby"
   else
     while IFS= read -r line; do
       [[ -n "${line}" ]] && bad "${line}"

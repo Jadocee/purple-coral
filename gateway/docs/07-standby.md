@@ -463,13 +463,13 @@ Traefik publishes, TCP 80 and 443 and UDP 443. Without the second, it would
 reach wg-easy's login through `https://vpn.${DOMAIN}`, which `chain-recovery`
 admits from the LAN, and that login is root on the Pi's host network namespace
 (docs/decisions.md, wg-easy's admin account has its TOTP on). So no `${DOMAIN}`
-route answers the standby: `dns.`, `auth.` and `vpn.` alike. Its DNS at
-`${PI_LAN_IP}:53`, Squid on :3128 and every DMZ host, which `lan_nets` admits it
-to, are unaffected. One consequence: the standby's `ALERT_URL` must not be a
-service published through this Pi's Traefik. Use ntfy.sh or another outside
-service. Its containers' egress is internet-only, plus the router's :53, so a
-compromised AdGuard or Unbound on the Zero cannot reach the Pi or any LAN host
-from an address the Pi trusts.
+route answers the standby: `dns.`, `auth.` and `vpn.` alike. The same chain
+drops it to every DMZ host, which `lan_nets` would admit it to. Its DNS at
+`${PI_LAN_IP}:53` and Squid on :3128 are unaffected. One consequence: the
+standby's `ALERT_URL` must not be a service published through this Pi's Traefik.
+Use ntfy.sh or another outside service. Its containers' egress is internet-only,
+plus the router's :53, so a compromised AdGuard or Unbound on the Zero cannot
+reach the Pi or any LAN host from an address the Pi trusts.
 
 **The admin API is HTTPS, and the sync trusts the standby's own certificate
 alone.** The sync authenticates with HTTP Basic on every request, so the

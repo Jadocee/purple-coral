@@ -982,8 +982,9 @@ sync out with bad logins nor reach the wizard during a standby rebuild.
 The reverse holds too. The Pi's `input` chain drops the standby's address to 22
 and 51821 above `trusted_admin`, and its `forward` chain drops it to everything
 Traefik publishes, TCP 80 and 443 and UDP 443, because `lan-only` would
-otherwise hand it wg-easy's login through `vpn.${DOMAIN}`. The standby's
-containers reach the internet alone.
+otherwise hand it wg-easy's login through `vpn.${DOMAIN}`. It drops it to every
+DMZ host as well (The VMs are dropped from the Pi's sshd and wg-easy's API). The
+standby's containers reach the internet alone.
 
 **What a naive change would break.** Moving those drops below the bridge accepts
 reads the same and admits every container masqueraded to the Pi. Dropping the
@@ -1093,23 +1094,27 @@ fails the first of these. A default route for Traefik by `gw_security` costs it
 every VM and DMZ host.
 
 
-`input` drops `${VM_MEDIA_HOST}`, `${VM_APPS_HOST}` and `${VM_PERSONAL_HOST}` at
-TCP 22 and 51821, to every address of the Pi's, above the `trusted_admin`
-accepts.
+`input` drops every VM `.env` names, `VM_HOSTS` in the templates, at TCP 22 and
+51821, to every address of the Pi's, above the `trusted_admin` accepts.
+`forward` drops them on the way to the DMZ, above the accept by which the LAN
+administers it, and the standby with them, in `standby_forward`.
 
-**Why.** Each VM sits inside `trusted_admin` while it is the whole LAN, as
-the standby does, and runs what answers the internet. None administers
-anything. Each VM's Proxmox firewall, which its own repository prints,
-already keeps it from both ports, since it grants the VM nothing of the Pi's
-but DNS, 443 and 3128. That firewall is loaded by hand on another host,
-though, and a drop on the Pi holds the VM whether or not it was.
+**Why.** Each VM sits inside `trusted_admin` while it is the whole LAN, and
+inside `lan_nets` always, as the standby does, and runs what answers the
+internet. None administers anything, and no DMZ host serves one. Each VM's
+Proxmox firewall, which its own repository prints, already keeps it from the
+Pi's two ports and the DMZ, since it grants the VM nothing at home but the Pi's
+DNS, 443 and 3128. That firewall is loaded by hand on another host, though, and
+a drop on the Pi holds the VM whether or not it was.
 
 `make validate` walks `input` for each VM at each port to any address, with the
 whole LAN in the set as the switch cleared would load it. It fails a VM address
 that is not a dotted quad, since nft loads `192.168.0.022` as `192.168.0.18` and
 resolves a name. `dmz-setup.sh`, which runs no validate, refuses anything but a
 dotted quad. The check was planted with eight breakages, among them the drop
-below the accepts, 51821 left out and a VM left out, and each failed it.
+below the accepts, 51821 left out and a VM left out, and each failed it. It
+walks `forward` for each VM and the standby at every port of the DMZ, and fails
+the rest of the LAN refused there.
 
 **What a naive change would break.** Removing the drop, or moving it below the
 accepts, hands every VM sshd and wg-easy's login, which is root on this Pi's
