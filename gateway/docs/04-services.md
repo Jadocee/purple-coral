@@ -9,9 +9,10 @@ and `personal.yaml.tmpl`. After editing one, re-run
 `../tools/stack.sh . restart config-render traefik` or `make reload`. Each
 backend is a router plus a service, with an active health check on every route
 but the media VM's, where only Jellyfin's and qui's have one, and none for a
-service whose profile is off (below). `serversTransport: insecure` is applied
-only to Proxmox itself and to Omada's controller, which serve HTTPS on 8006 and
-8043 under certificates they make for themselves.
+service whose profile is off (below). Two backends serve HTTPS, under
+certificates they make for themselves. Proxmox's, on 8006, is held to the host's
+own CA once `make proxmox-host` has stored it ([08-proxmox.md](08-proxmox.md)
+§6). Omada's, on 8043, is taken unchecked, through `serversTransport: insecure`.
 
 A route to a VM that exists is four edits:
 

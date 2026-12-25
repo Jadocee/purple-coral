@@ -220,8 +220,8 @@ monitors:
     name: Proxmox VE
     group: proxmox
     url: https://${PROXMOX_HOST}:8006/
-    # Proxmox serves its own self-signed certificate, as Traefik's insecure
-    # transport to it already accepts.
+    # The host signs its certificate itself. Traefik holds it to the host's CA,
+    # and this, which sends no credential, takes any.
     ignore_tls: true
     routers: [pve]
 

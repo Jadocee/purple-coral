@@ -48,6 +48,7 @@ services:
       # Each optional, and empty with no Proxmox host: what names one renders
       # only while it is set (docs/08-proxmox.md §13).
       PROXMOX_HOST: ${PROXMOX_HOST:-}
+      PROXMOX_CA: ${PROXMOX_CA:-}
       VM_APPS_HOST: ${VM_APPS_HOST:-}
       VM_MEDIA_HOST: ${VM_MEDIA_HOST:-}
       VM_PERSONAL_HOST: ${VM_PERSONAL_HOST:-}

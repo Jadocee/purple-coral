@@ -1410,6 +1410,13 @@ Two conditions make that true rather than merely intended:
    `validate.sh` fails an entry point without it (docs/decisions.md, Traefik is
    pinned exactly, with alias headers deleted).
 
+What passes between Traefik and a VM is plain HTTP on the LAN, but for Omada's
+controller, whose certificate is taken unchecked. A device on the LAN that
+answers for a VM's address therefore reads it, session cookies included.
+`make smoke` fails an address that two devices hold. Root's password passes to
+the Proxmox host's own web UI, so Traefik holds that certificate to the host's
+CA (docs/decisions.md, Traefik holds the Proxmox host to its own CA).
+
 ### Where forward auth does not fit
 
 Forward auth intercepts at the proxy, so it works for anything a browser drives

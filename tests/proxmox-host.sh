@@ -19,8 +19,9 @@
 # The key is fetched here and checked against the checksum Proxmox's
 # Package_Repositories page gives, then handed to the container read only.
 # The container runs on the host's network so that a proxy the caller's
-# environment names is reachable, and its sshd listens on 127.0.0.1:22423. It
-# may make device nodes, which stand for the host's disks, but not open them.
+# environment names is reachable, and its sshd listens on 127.0.0.1:22423, with
+# a web UI's stand-in on 127.0.0.1:8006. It may make device nodes, which stand
+# for the host's disks, but not open them.
 set -uo pipefail
 
 KEY_URL="https://enterprise.proxmox.com/debian/proxmox-archive-keyring-trixie.gpg"
@@ -58,7 +59,7 @@ login() {
 sums() { sha256sum "${D}"/* /etc/apt/preferences.d/selfhost-backports /etc/apt/apt.conf.d/52selfhost-unattended-upgrades "${DROPIN}" 2>/dev/null; }
 
 apt_ready
-apt_get "trixie's OpenSSH, make, Python and Perl" openssh-server openssh-client make python3 perl
+apt_get "trixie's OpenSSH, make, OpenSSL, Python and Perl" openssh-server openssh-client make openssl python3 perl
 # ssh.service as systemd would run it, for the script's reload, and a restart
 # as the Pi sees one: sshd gone, then back on a new boot ID, which
 # /run/fake-boot-id stands for. With /run/no-return, it stays gone.
@@ -472,6 +473,44 @@ before="$(op_sums)"
 out="$(pi)"; rc=$?
 expect "again: exit 0, a fresh login passing" bash -c '[[ $1 -eq 0 && "$2" == *"and a fresh login on it passed."* ]]' _ "${rc}" "${out}"
 expect "... nothing of op's changed" test "${before}" = "$(op_sums)"
+
+# The host's own CA, made as Proxmox makes one, and its web UI, which shows a
+# certificate of the CA and for the address given.
+authority() {
+  openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj "/CN=Proxmox Virtual Environment/OU=$1/O=PVE Cluster Manager CA" \
+    -addext keyUsage=critical,keyCertSign,cRLSign -keyout "/tmp/$1.key" -out "/tmp/$1.pem" 2>/dev/null
+}
+web=""
+web_ui() {
+  [[ -z "${web}" ]] || { kill "${web}"; wait "${web}" 2>/dev/null; }
+  openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj /CN=pve.home.arpa -addext basicConstraints=critical,CA:FALSE \
+    -addext "subjectAltName=IP:$2" -CA "/tmp/$1.pem" -CAkey "/tmp/$1.key" -keyout /tmp/web.key -out /tmp/web.pem 2>/dev/null
+  openssl s_server -accept 127.0.0.1:8006 -cert /tmp/web.pem -key /tmp/web.key -www >/dev/null 2>&1 &
+  web=$!
+  timeout 20 bash -c 'until (exec 3<>/dev/tcp/127.0.0.1/8006) 2>/dev/null; do sleep 0.2; done'
+}
+kept="so PROXMOX_CA in .env stays as it was"
+expect "with nothing on 8006, no CA kept, saying so" bash -c '[[ "$1" == *"(nothing answered, or the host keeps no CA)"*"$2"* ]] &&
+  ! grep -q "^PROXMOX_CA=" "$3"' _ "${out}" "${kept}" "${G}/.env"
+authority host
+authority other
+cp /tmp/host.pem /etc/pve/pve-root-ca.pem
+web_ui host 192.0.2.10
+out="$(pi)"; rc=$?
+expect "a web UI whose certificate names another address: exit 0, no CA kept" bash -c '[[ $1 -eq 0 && "$2" == *"(IP address mismatch)"*"$3"* ]]' _ "${rc}" "${out}" "${kept}"
+web_ui other 127.0.0.1
+out="$(pi)"
+expect "one of another CA: none kept" bash -c '[[ "$1" == *"(unable to get local issuer certificate)"*"$2"* ]]' _ "${out}" "${kept}"
+web_ui host 127.0.0.1
+chmod 0600 "${G}/.env"
+out="$(pi)"; rc=$?
+expect "the host's own, for its address: exit 0, its CA in .env, to be read by make reload" bash -c '[[ $1 -eq 0 &&
+  "$2" == *"The host'"'"'s own CA is in .env as PROXMOX_CA: from the next make reload"* && "$(stat -c "%a %U" "$3")" == "600 op" ]] &&
+  cmp -s <(sed -n "s/^PROXMOX_CA=//p" "$3" | base64 -d) <(openssl x509 -in /tmp/host.pem -outform DER)' _ "${rc}" "${out}" "${G}/.env"
+out="$(pi)"
+expect "again: no word of it" lacks "${out}" "PROXMOX_CA"
+kill "${web}"
+
 out="$(pi CHECK=1)"; rc=$?
 expect "CHECK=1: exit 0" test "${rc}" -eq 0
 expect "... the host compared to .env's ALERT_URL" has "${out}" "OK    every notification goes to ALERT_URL"

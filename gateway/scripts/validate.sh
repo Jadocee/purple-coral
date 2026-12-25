@@ -161,6 +161,17 @@ else
   note "${absent_list%, } empty, so nothing here routes to, watches or names each until it is set (docs/08-proxmox.md §13)"
 fi
 
+# The host's own CA, as make proxmox-host stores it. Traefik trusts nobody
+# through a transport whose CA it cannot read, so pve. would answer an error.
+if [[ -n "${PROXMOX_CA:-}" ]]; then
+  if ! command -v openssl >/dev/null; then
+    note "openssl absent: whether PROXMOX_CA is a CA's certificate was not checked"
+  elif ! grep -q 'CA:TRUE' < <(printf -- '-----BEGIN CERTIFICATE-----\n%s\n-----END CERTIFICATE-----\n' "${PROXMOX_CA}" |
+         openssl x509 -noout -ext basicConstraints 2>/dev/null); then
+    bad "PROXMOX_CA is not a CA's certificate, the Proxmox host's /etc/pve/pve-root-ca.pem without its BEGIN and END lines, on one line: make proxmox-host writes it again"
+  fi
+fi
+
 # Renovate's tiles read its VM over SSH (docs/04-services.md, "Renovate on the
 # dashboard"): with VM_RENOVATE_HOST set, the VM's host key, the one ssh
 # trusts there, and this Pi's own key, which renovate-key.sh reads without
@@ -5370,13 +5381,13 @@ else
   fi
 fi
 if command -v python3 >/dev/null && python3 -c 'import yaml' 2>/dev/null; then
-  if ! traefik_model="$(python3 - "${RENDERED}/traefik/dynamic" "${RENDERED}/traefik/traefik.yaml" \
+  if ! traefik_model="$(PROXMOX_CA="${PROXMOX_CA:-}" python3 - "${RENDERED}/traefik/dynamic" "${RENDERED}/traefik/traefik.yaml" \
                          "${TRAEFIK_MODEL}" 2>&1 <<'TRAEFIKPY'
 import json, os, re, sys, yaml
 
 dynamic, static, out_path = sys.argv[1:4]
 problems = []
-KINDS = {"http": ("routers", "middlewares", "services"), "tcp": ("routers", "middlewares", "services"),
+KINDS = {"http": ("routers", "middlewares", "services", "serverstransports"), "tcp": ("routers", "middlewares", "services"),
          "udp": ("routers", "services")}
 model = {proto: {kind: {} for kind in kinds} for proto, kinds in KINDS.items()}
 
@@ -5466,6 +5477,19 @@ for path in files(dynamic):
                 origin[proto, kind, key] = rel
                 model[proto][kind][key] = dict(fold(body or {}, "%s %s %s" % (rel, kind[:-1], name)),
                                                source=rel)
+
+# A transport with insecureSkipVerify hands what a request carries, a password
+# or a session, to whatever answers at the address. Omada's controller has no
+# CA to hold it to, and the Proxmox host has once PROXMOX_CA is stored.
+unverified = {"omada"} | (set() if os.environ.get("PROXMOX_CA") else {"pve"})
+for key, s in model["http"]["services"].items():
+    name, transport = key.rsplit("@", 1)[0], str(section(s, "loadbalancer").get("serverstransport") or "")
+    settings = model["http"]["serverstransports"].get(transport.split("@")[0] + "@file")
+    if transport and settings is None:
+        problems.append("service %s names the transport %s, which no file defines, so Traefik answers 500 for it"
+                        % (name, transport))
+    elif transport and settings.get("insecureskipverify") and name not in unverified:
+        problems.append("service %s takes any certificate as its backend's, by the transport %s" % (name, transport))
 
 # A label of any container, or of the image it runs, is a route to the Docker
 # provider, which this would not read.

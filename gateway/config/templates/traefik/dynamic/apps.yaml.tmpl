@@ -245,8 +245,8 @@ http:
           timeout: 5s
         # end block
 
-    # HTTPS alone, over the certificate the controller makes for itself, as
-    # Proxmox's interface is reached.
+    # HTTPS alone, over the certificate the controller makes for itself, so
+    # any is taken.
     omada:
       loadBalancer:
         serversTransport: insecure

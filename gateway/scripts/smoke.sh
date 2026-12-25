@@ -643,6 +643,30 @@ elif [[ -n "${vm_addrs}" ]]; then
   done <<<"${vm_addrs}"
 fi
 
+# Root's password is typed at whatever answers as the Proxmox host. Once make
+# proxmox-host has stored the host's own CA and Traefik has read it, Traefik
+# takes no certificate there but one it signed for that address, asked for here
+# as Traefik does.
+if [[ -n "${PROXMOX_HOST:-}" && -z "${PROXMOX_CA:-}" ]]; then
+  note "PROXMOX_CA is empty, so Traefik takes any certificate as the Proxmox host's: make proxmox-host stores the host's CA, then make reload"
+elif [[ -n "${PROXMOX_HOST:-}" ]]; then
+  if [[ "$(pm exec gw-traefik grep -c 'serversTransport: proxmox' /etc/traefik/dynamic/proxmox.yaml 2>/dev/null)" == 0 ]]; then
+    bad "Traefik has not read PROXMOX_CA, so it takes any certificate as the Proxmox host's: make reload"
+  elif ! need openssl; then
+    skip "the Proxmox host's certificate: openssl is not installed"
+  elif ! timeout 5 bash -c 'exec 3<>"/dev/tcp/$1/8006"' _ "${PROXMOX_HOST}" 2>/dev/null; then
+    note "nothing answers on ${PROXMOX_HOST}:8006, so the Proxmox host's certificate was not checked: it is off or asleep"
+  elif pve_tls="$(timeout 10 openssl s_client -connect "${PROXMOX_HOST}:8006" -verify_ip "${PROXMOX_HOST}" -verify_return_error \
+                    -CAfile <(printf -- '-----BEGIN CERTIFICATE-----\n%s\n-----END CERTIFICATE-----\n' "${PROXMOX_CA}") \
+                    </dev/null 2>&1)"; then
+    pass "the Proxmox host shows a certificate PROXMOX_CA signed for ${PROXMOX_HOST}, and Traefik takes no other there"
+  else
+    pve_tls="$(sed -n 's/^verify error:num=[0-9]*://p' <<<"${pve_tls}" | head -n 1)"
+    bad "${PROXMOX_HOST}:8006 shows no certificate PROXMOX_CA signed for it${pve_tls:+ (${pve_tls})}, so Traefik refuses it:"
+    printf '      it was reinstalled or has a new address, or another device answers in its place (docs/failure-modes.md)\n'
+  fi
+fi
+
 # ---------------------------------------------------------------------------
 # The standby sync. The tool it runs exits 0 whatever happened, so the unit's
 # result means something only because standby-sync.sh judges the run itself.

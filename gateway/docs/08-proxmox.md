@@ -409,6 +409,14 @@ passes, your account's ssh takes the host's post-quantum host key and no other
 - A fresh login on that key alone must pass, or the file is put back as it
   was.
 
+The run then copies the host's own CA, the public half, from
+`/etc/pve/pve-root-ca.pem` into `.env` as `PROXMOX_CA`. It does so only while
+the web UI shows a certificate that CA signed for `${PROXMOX_HOST}`. From the
+next `make reload`, Traefik takes no other's certificate as the host's
+([decisions.md](decisions.md#traefik-holds-the-proxmox-host-to-its-own-ca-2026-12-25)).
+A certificate of your own on the web UI is not that CA's. With one, leave
+`PROXMOX_CA` empty, and Traefik takes any.
+
 `make proxmox-host CHECK=1` compares alone, exiting 1 on any difference, and
 notes whether your account is held. `ARGS` passes the script's options, as in
 `make proxmox-host ARGS='--gpu auto'`. A run that needs the host restarted, as

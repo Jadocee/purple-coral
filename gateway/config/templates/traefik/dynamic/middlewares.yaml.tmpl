@@ -314,6 +314,8 @@ http:
           - authentik
 
   serversTransports:
+    # Any certificate, for Omada's controller, and for the Proxmox host until
+    # its own CA is stored (proxmox.yaml.tmpl). make validate fails another.
     insecure:
       insecureSkipVerify: true
       maxIdleConnsPerHost: 42

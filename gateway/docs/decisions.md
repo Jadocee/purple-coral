@@ -4960,9 +4960,9 @@ and `make smoke` asks the live Traefik for the hybrid alone.
 
 From v3.8.2 Traefik warns at each load of any TLS options or servers transport
 that can still agree a classical exchange. Here those are the `default` options,
-Traefik's own `default@internal` transport and the `insecure` one through which
-Proxmox and Omada are reached. The three warnings are expected, and are the cost
-of this decision.
+Traefik's own `default@internal` transport, the `insecure` one through which
+Omada is reached and the `proxmox` one, rendered once the host's CA is stored.
+The warnings are expected, and are the cost of this decision.
 
 **Why.** A session recorded today, a WireGuard configuration with its preshared
 key among what it carries, could be read once X25519 falls. An explicit list is
@@ -8277,6 +8277,34 @@ key comes from the run, over a session the key already known vouched for. A
 hold that no login proves could lock the account out unseen. A reinstalled
 host offers no post-quantum key until its script runs again, so the held
 account is refused, as an impostor is (docs/failure-modes.md).
+
+### Traefik holds the Proxmox host to its own CA (2026-12-25)
+
+Traefik takes a certificate as the Proxmox host's only where the host's own CA
+signed it for `${PROXMOX_HOST}`. `make proxmox-host` copies that CA, the public
+half, into `.env` as `PROXMOX_CA` after its run on the host. `proxmox.yaml.tmpl`
+then gives `pve` a transport that trusts it alone. While none is stored, any
+certificate is taken, and `make smoke` says so.
+
+**Why.**
+
+- **Root's password crosses this hop.** With `insecureSkipVerify`, Traefik hands
+  it, or the ticket of an open session, to whatever answers at the address. A
+  device on the LAN can answer for another's by ARP, and the browser shows the
+  gateway's own certificate throughout.
+- **The host has a CA already.** Proxmox makes one as it is installed, and signs
+  the web UI's certificate, which names the host's address, with it. It renews
+  that certificate within two years, and a CA it renews keeps its key, so the
+  copy here vouches for both.
+- **The copy comes over SSH.** The account already takes the host by that
+  session's key. The CA is stored only when the web UI shows a certificate it
+  signed, so one of the operator's own is never refused by surprise.
+
+**What a naive change would break.** Reading the CA or the certificate from port
+8006 itself trusts whoever answers there that day. Pinning the certificate in
+place of the CA ends the route at its next renewal. Omada's controller has no CA
+to hold it to, so it stays on `insecure`, and `make validate` fails any other
+service there, `pve` included once a CA is stored.
 
 ### The Pi restarts the Proxmox host on a new boot ID, and asks first (2026-12-24)
 

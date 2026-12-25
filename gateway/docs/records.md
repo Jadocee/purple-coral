@@ -3332,6 +3332,28 @@ gone.
 Not run: a Jellyfin without its configuration behind it, or `make smoke` on the
 Pi itself.
 
+### The Proxmox host held to its own CA (2026-12-25)
+
+Traefik v3.8.3 on the tree rendered for the tests, and a stand-in for the host,
+whose certificates came from the commands Proxmox runs
+(`src/PVE/Cluster/Setup.pm` in pve-cluster). A request carried a session's
+cookie:
+
+- On `insecure`, a device in the host's place, under another CA's certificate,
+  was handed the request with its cookie.
+- On `proxmox`, the host's own certificate got a 200. Another CA's, and one the
+  host's CA signed for another address, got no request. The route answered 500,
+  then 503 from the first health check on.
+- A CA renewed as Proxmox renews one, under the same key and name, changed
+  nothing: the copy from before vouched for the certificate the new one signed.
+- `make smoke`'s check passed for the host and for the renewed CA, and named the
+  other two by what OpenSSL said of them.
+
+`tests/proxmox-host.sh` has `make proxmox-host` store the CA, and leave `.env`
+alone for each of the other two and with nothing on 8006.
+
+Not run: against a Proxmox host.
+
 ### Audiobookshelf's routes and client (2026-12-22)
 
 Traefik v3.8.3 on `media.yaml.tmpl` as rendered, without `wake`, in front of
