@@ -493,7 +493,8 @@ stack_stale() {
   if [[ "${STACK_STATIC:-0}" == 1 ]]; then
     static="$(cd "${ROOT}/config/static" 2>/dev/null && pwd -P)/" || static=""
   fi
-  if [[ -r "${STACK_APPARMOR}" ]] && command -v apparmor_parser >/dev/null && ! grep -q '^crun ' "${STACK_APPARMOR}"; then
+  if [[ -r "${STACK_APPARMOR}" && -z "$(stack_apparmor_key)" ]] && command -v apparmor_parser >/dev/null &&
+    ! grep -q '^crun ' "${STACK_APPARMOR}"; then
     mislabelled="$(stack_apparmor_wrong | cut -f1)" || mislabelled=""
   fi
   while IFS= read -r s; do
@@ -1247,6 +1248,10 @@ stack_apparmor_prepare() {
   local why
   [[ -r "${STACK_APPARMOR}" && -f "${STACK_CRUN_PROFILE}" ]] && command -v apparmor_parser >/dev/null || return 0
   if ! grep -Eq '^[[:space:]]*profile[[:space:]]+crun[[:space:]].*flags=\(([^)]*[ ,])?unconfined[ ,)]' "${STACK_CRUN_PROFILE}"; then
+    if [[ -e "${STACK_CRUN_OFF}" ]] && ! grep -q '^crun ' "${STACK_APPARMOR}"; then
+      echo "note: ${STACK_CRUN_PROFILE} confines crun now, and ${STACK_CRUN_OFF} keeps it off."
+      return 0
+    fi
     echo "note: ${STACK_CRUN_PROFILE} confines crun, so it is left as it is. While it is loaded, containers run"
     echo "      under it as well as Podman's own profile, and make smoke fails (the estate's docs/decisions.md)."
     return 0
@@ -1276,29 +1281,44 @@ stack_apparmor_undo() {
   echo "AppArmor's profile for crun is back, as Debian ships it"
 }
 
+# The containers.conf whose apparmor_profile, empty or "unconfined", keeps
+# Podman from giving root's containers a profile, where the last one read that
+# has the key says so.
+stack_apparmor_key() {
+  local last
+  last="$(grep -HsE '^[[:space:]]*apparmor_profile[[:space:]]*=' /etc/containers/containers.conf \
+    /etc/containers/containers.conf.d/*.conf | tail -n 1)" || true
+  [[ ! "${last}" =~ =[[:space:]]*[\"\'](unconfined)?[\"\'] ]] || printf '%s\n' "${last%%:*}"
+}
+
 # Each running container of root's with a process whose AppArmor label is not
 # the profile Podman gave the container and that alone, as the container's name
 # and the label, where AppArmor is on. Every process in its cgroup is read, as
 # a program can take another label as it starts. One that crun has yet to start
 # still has crun's label, so a process counts only if it keeps its label for a
-# second. A container run without a profile on purpose is passed over. It fails
-# where Podman does not answer. Root.
+# second. A container run without a profile on purpose is passed over, which
+# none of the stack's is (tools/quadlet.py). It fails where Podman does not
+# answer. Root.
 stack_apparmor_wrong() {
-  local name profile cgroup pid label now entry
+  local name profile cgroup pid label now entry services
   local -a ids pids wrong=()
   local -A told=()
   [[ "${STACK_ROOTLESS:-0}" != 1 && -r "${STACK_APPARMOR}" ]] || return 0
   entry="$(podman ps -q 2>/dev/null)" || return 1
   [[ -n "${entry}" ]] || return 0
   mapfile -t ids <<<"${entry}"
+  entry="$(podman inspect --format '{{.Name}}{{"\t"}}{{if .HostConfig.Privileged}}unconfined{{else}}{{or .AppArmorProfile "unconfined"}}{{end}}{{"\t"}}{{.State.CgroupPath}}' "${ids[@]}" 2>/dev/null)" ||
+    [[ -n "${entry}" ]] || return 1
+  services="$(stack_services)"
   while IFS=$'\t' read -r name profile cgroup; do
     [[ -n "${cgroup}" ]] || continue
+    [[ "${profile}" != unconfined ]] || grep -qxF -- "${name}" <<<"${services}" || continue
     mapfile -t pids < <(find "/sys/fs/cgroup${cgroup}" -name cgroup.procs -exec cat {} + 2>/dev/null)
     for pid in "${pids[@]}"; do
       { read -r label <"/proc/${pid}/attr/apparmor/current"; } 2>/dev/null || continue
       [[ "${label}" == "${profile} (enforce)" ]] || wrong+=("${pid}"$'\t'"${name}"$'\t'"${label}")
     done
-  done < <(podman inspect --format '{{if not (or .HostConfig.Privileged (eq .AppArmorProfile "unconfined"))}}{{.Name}}{{"\t"}}{{or .AppArmorProfile "none"}}{{"\t"}}{{.State.CgroupPath}}{{end}}' "${ids[@]}" 2>/dev/null)
+  done <<<"${entry}"
   (( ${#wrong[@]} )) || return 0
   sleep 1
   for entry in "${wrong[@]}"; do

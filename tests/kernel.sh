@@ -15,6 +15,9 @@
 #     container then under two profiles, as on a host set up before, is named
 #     by the health check and made again by the setup's own steps, though its
 #     unit is still starting, and no other is.
+#   - Under a containers.conf that keeps Podman from giving a container any
+#     profile, the health check names that file, and up restarts nothing for
+#     it. Of a container run by hand it names the command that mends it.
 #   - Every setting of tools/kernel-hardening.conf is in force, after a boot
 #     over what Raspberry Pi OS ships for one to apply, and a PID and a memory
 #     limit reach a container's cgroup.
@@ -382,14 +385,43 @@ expect "... has it made again too" line "Restarting what changed: media-dozzle-s
 out="$(guest "${health}" 2>&1 </dev/null)"
 expect "the health check passes both" has "${out}" "OK    2 containers' processes each under Podman's AppArmor profile alone"
 
-section "5. Debian's apparmor installed again"
+section "5. a containers.conf that keeps Podman's profile off, and a container run by hand"
+out="$(guest sudo bash -s -- "${CHECKOUT}" "${images[1]}" 2>&1 <<'EOF'
+key=/etc/containers/containers.conf.d/planted.conf
+mkdir -p "${key%/*}"
+for none in '""' '"unconfined"'; do
+  printf '[containers]\napparmor_profile = %s\n' "${none}" >"${key}"
+  systemctl restart media-dozzle-socket-proxy
+  "$1/tools/host-health.sh" "$1/media" --check | grep 'AppArmor label'
+  timeout 600 "$1/tools/stack.sh" "$1/media" up jellystat-db dozzle-socket-proxy
+done
+rm "${key}"
+source "$1/tools/podman.sh"
+stack_apparmor_undo
+podman run -d --name byhand --network none --security-opt no-new-privileges --entrypoint sleep "$2" 3600 >/dev/null
+stack_apparmor_prepare
+timeout 600 "$1/tools/stack.sh" "$1/media" up jellystat-db dozzle-socket-proxy
+"$1/tools/host-health.sh" "$1/media" --check | grep 'AppArmor label'
+podman restart -t 0 byhand >/dev/null
+"$1/tools/host-health.sh" "$1/media" --check | grep 'AppArmor profile'
+podman rm -f -t 0 byhand >/dev/null
+EOF
+)"
+expect "the health check names that file, for either value that does so" test 2 -eq "$(grep -cF \
+  "media-dozzle-socket-proxy (unconfined). /etc/containers/containers.conf.d/planted.conf sets apparmor_profile" <<<"${out}")"
+expect "up restarts nothing for it until the file is gone" test 1 -eq "$(grep -cx "Restarting what changed: media-dozzle-socket-proxy" <<<"${out}")"
+expect "the container run by hand is named with what mends it" has "${out}" \
+  "make setup puts this right. No unit of the stack runs byhand, so sudo podman restart it after that"
+expect "... which does" line "OK    3 containers' processes each under Podman's AppArmor profile alone"
+
+section "6. Debian's apparmor installed again"
 out="$(guest 'sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --reinstall /var/cache/estate/apparmor_*.deb' 2>&1 </dev/null)"; rc=$?
 expect "it installs, and loads its profiles again" test "${rc}" -eq 0
 holds
 
 # The boot starts every unit installed, so those whose images the guest does
 # not have go first.
-section "6. after a reboot"
+section "7. after a reboot"
 guest "sudo find /etc/containers/systemd/media -name '*.container' ! -name media-jellystat-db.container ! -name media-dozzle-socket-proxy.container -delete" </dev/null
 podman exec "${NAME}" ssh -O exit guest 2>/dev/null
 guest 'sudo systemctl reboot' </dev/null 2>/dev/null
@@ -399,7 +431,7 @@ expect "the socket proxy too, as the boot started it" line "media-dozzle-socket-
 out="$(guest 'sudo journalctl -q -b -1 -t estate -o cat' 2>&1 </dev/null)"
 expect "journalctl -b -1 reads what the boot before wrote" line "written before the reboot"
 
-section "7. files that would undo a kernel setting at the next boot"
+section "8. files that would undo a kernel setting at the next boot"
 out="$(guest "${baseline}" 2>&1 </dev/null)"
 expect "the baseline's check says a boot keeps every setting" has "${out}" "of the estate's settings, and a boot keeps them: "
 out="$(guest sudo bash -s 2>&1 <<'EOF'

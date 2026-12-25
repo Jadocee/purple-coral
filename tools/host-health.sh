@@ -162,6 +162,10 @@ if (( stacks )) && command -v podman >/dev/null; then
         remedy="make setup puts this right"
         command -v apparmor_parser >/dev/null ||
           remedy="Podman gives a container no profile without apparmor_parser, which is missing: sudo apt-get install apparmor, then make setup"
+        key="$(stack_apparmor_key)"
+        [[ -z "${key}" ]] || remedy="${key} sets apparmor_profile so that Podman gives none its profile: take that key out, then make setup"
+        byhand="$(cut -f 1 <<<"${mislabelled}" | grep -vxF -f <(stack_services) | listed)"
+        [[ -z "${byhand}" ]] || remedy+=". No unit of the stack runs ${byhand}, so sudo podman restart it after that"
         bad "${what} under another AppArmor label than Podman's profile alone: $(sed -E 's/^([^\t]*)\t(.*)$/\1 (\2)/; s/ \([a-z]+\)\)$/)/' <<<"${mislabelled}" | listed). ${remedy}"
       elif (( ${#ids[@]} )); then
         ok "${#ids[@]} containers' processes each under Podman's AppArmor profile alone"
