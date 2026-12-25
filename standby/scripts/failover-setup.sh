@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Installs keepalived, which takes DNS_VIP from the gateway whenever the
+# Sets keepalived up, which takes DNS_VIP from the gateway whenever the
 # gateway stops advertising for it or its probes cost it more priority than this
 # host's, and gives it back when the gateway recovers. The gateway's
 # docs/07-standby.md has the mechanism, the weights and the acceptance drills.
@@ -58,8 +58,11 @@ if [[ "${1:-}" == --check ]]; then
   exit "${rc}"
 fi
 
-command -v nft >/dev/null ||
-  { echo "Install nftables first: apt install nftables" >&2; exit 1; }
+# arping is iputils', whose -D the watch's test for a second holder of DNS_VIP
+# relies on.
+for tool in nft keepalived dig arping; do
+  command -v "${tool}" >/dev/null || { echo "${tool} is missing: make packages installs it." >&2; exit 1; }
+done
 
 # Without standby.nft's VRRP accept the gateway's adverts get in only as replies
 # to this host's own, so each node would take the other for dead and both would
@@ -87,30 +90,6 @@ Apply the current standby.nft first, then re-run this script:
   make firewall
 ERR
   exit 1
-fi
-
-# A broken third-party source, one added by hand, makes apt-get update fail
-# for every source. That is no reason to stop while
-# the Debian archive can still supply these two.
-missing=()
-# iputils-arping, not another arping: standby-watch.sh's duplicate-VIP test
-# relies on its -D, which other implementations read differently.
-for pkg in keepalived bind9-dnsutils iputils-arping; do
-  grep -q 'install ok installed' < <(dpkg-query -W -f='${Status}' "${pkg}" 2>/dev/null) ||
-    missing+=("${pkg}")
-done
-if [[ ${#missing[@]} -gt 0 ]]; then
-  if ! apt-get update; then
-    echo "WARNING: apt-get update reported errors. Continuing if ${missing[*]} can still be installed." >&2
-  fi
-  for pkg in "${missing[@]}"; do
-    candidate="$(apt-cache policy "${pkg}" 2>/dev/null | sed -n 's/^[[:space:]]*Candidate:[[:space:]]*//p')"
-    if [[ -z "${candidate}" || "${candidate}" == "(none)" ]]; then
-      echo "${pkg} has no installable candidate. Repair the apt sources, then re-run." >&2
-      exit 1
-    fi
-  done
-  DEBIAN_FRONTEND=noninteractive apt-get install -y "${missing[@]}"
 fi
 
 # The probes run as this user. The package does not create it, and under

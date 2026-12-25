@@ -33,7 +33,7 @@ load_env "${ROOT}/.env"
 for var in LAN_IF STANDBY_LAN_IP ROUTER_IP PI_LAN_IP LAN_SUBNET ADMIN_SUBNET; do
   [[ -n "${!var:-}" ]] || { echo "${var} is unset in .env." >&2; exit 1; }
 done
-command -v nft >/dev/null || { echo "Install nftables: apt install nftables" >&2; exit 1; }
+command -v nft >/dev/null || { echo "nft is missing: make packages installs it." >&2; exit 1; }
 command -v networkctl >/dev/null ||
   { echo "networkctl is missing. systemd-networkd is needed for the static address." >&2; exit 1; }
 ip link show dev "${LAN_IF}" >/dev/null 2>&1 ||

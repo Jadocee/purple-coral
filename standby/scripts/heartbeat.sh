@@ -56,7 +56,7 @@ HEALTH=/etc/keepalived/dns-health.sh
 reasons=()
 
 if ! command -v dig >/dev/null 2>&1; then
-  reasons+=("dig is not installed, so this AdGuard could not be asked (make failover installs bind9-dnsutils)")
+  reasons+=("dig is not installed, so this AdGuard could not be asked (make packages installs it)")
 elif ! timeout 10 sh "${HEALTH}" adguard "${STANDBY_LAN_IP}" "vrrp-probe.${DOMAIN}" "${PI_LAN_IP}"; then
   reasons+=("this AdGuard does not answer the *.DOMAIN rewrite on STANDBY_LAN_IP:53")
 elif ! timeout 10 sh "${HEALTH}" unbound "${STANDBY_LAN_IP}"; then

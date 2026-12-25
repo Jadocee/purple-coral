@@ -749,7 +749,7 @@ minutes after it starts, then hourly while it lasts.
 
 ### Split-brain is confirmed by iputils' `arping` alone (2026-11-30)
 
-`failover-setup.sh` installs it. Only a second ARP reply for `DNS_VIP` proves
+The packages step installs it. Only a second ARP reply for `DNS_VIP` proves
 two holders. Without it, the watch says split-brain is not confirmed.
 `make failover-status` on the Pi or `ip addr` on both then tells them apart.
 

@@ -1059,7 +1059,7 @@ if [[ ! -s "${KA_CONF}" ]]; then
 elif [[ ${ON_TARGET} -ne 1 ]]; then
   note "keepalived.conf NOT tested with keepalived -t: that runs only on the standby itself"
 elif ! command -v keepalived >/dev/null; then
-  note "keepalived.conf NOT tested: keepalived is not installed yet (make failover installs it)"
+  note "keepalived.conf NOT tested: keepalived is not installed yet (make packages installs it)"
 elif [[ ! -f /etc/keepalived/dns-health.sh ]]; then
   note "keepalived.conf NOT tested: keepalived -t needs /etc/keepalived/dns-health.sh (make failover installs it)"
 else

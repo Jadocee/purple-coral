@@ -39,7 +39,7 @@ source "${ROOT}/../tools/progress.sh" ||
 STEPS=(
   "packages|yes|Podman and Debian's other packages at their floors (../tools/host-packages.sh)"
   "env|no|Create .env from the example and generate the AdGuard password"
-  "preflight|no|Check for podman, python3, curl and openssl, and warn if nft or dig is missing"
+  "preflight|no|Check for podman, keepalived and each other command the later steps run"
   "validate|no|Check .env and what it makes, printing only what fails (scripts/validate.sh --install)"
   "host|yes|Podman's settings, sysctls, memory cgroup, radios, resolver, sb_dns, the OS baseline (scripts/host-prep.sh)"
   "firewall|yes|Static address and default-drop policy, auto-reverting (scripts/firewall-setup.sh)"
@@ -185,15 +185,9 @@ NEXT
 
 step_preflight() {
   local missing=0 tool
-  for tool in podman python3 curl openssl; do
+  for tool in podman python3 curl openssl nft keepalived dig arping; do
     command -v "${tool}" >/dev/null || { echo "    missing: ${tool}"; missing=1; }
   done
-  # Needed by later steps rather than this one, so they are reported now
-  # instead of failing halfway through a firewall change.
-  command -v nft >/dev/null ||
-    echo "    WARNING: nft absent. The firewall step needs it: sudo apt install nftables"
-  command -v dig >/dev/null ||
-    echo "    WARNING: dig absent. keepalived's probes need it (the failover step installs bind9-dnsutils)"
   if [[ ${missing} -ne 0 ]]; then
     echo "    Install the missing tools and re-run: ./scripts/setup.sh --only packages installs them." >&2
     return 1

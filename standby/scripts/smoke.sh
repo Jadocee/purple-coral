@@ -189,7 +189,7 @@ if need dig; then
     printf '      the same fault would fail the Pi 4 too, but LAN clients get no public answers from here\n'
   fi
 else
-  skip "DNS through ${STANDBY_LAN_IP}: dig is not installed (apt install bind9-dnsutils)"
+  skip "DNS through ${STANDBY_LAN_IP}: dig is not installed (make packages installs it)"
 fi
 
 # ---------------------------------------------------------------------------
@@ -643,7 +643,7 @@ fi
 if ! need systemctl; then
   skip "keepalived: systemctl is not available"
 elif ! systemctl cat keepalived.service >/dev/null 2>&1; then
-  bad "failover not installed: make failover. keepalived is absent, so this standby never takes DNS_VIP"
+  bad "keepalived is not installed, so this standby never takes DNS_VIP: make packages, then make failover"
 elif ! systemctl is-active --quiet keepalived; then
   bad "keepalived is installed but not active: this standby cannot take DNS_VIP. make failover"
 else
