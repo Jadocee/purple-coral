@@ -20,6 +20,8 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 # shellcheck source=scripts/lib.sh
 source "${ROOT}/scripts/lib.sh"
+# shellcheck source=../tools/keepalived-log.sh
+source "${STACK_TOOLS}/keepalived-log.sh"
 
 require_root
 load_env "${ROOT}/.env"
@@ -82,15 +84,6 @@ for var in DNS_VIP STANDBY_LAN_IP LAN_IF PI_LAN_IP DOMAIN; do
 done
 
 PROBE_NAMES="vrrp-probe.${DOMAIN} alive.gw-health"
-# The complaints keepalived logs when it discards a script, or runs one it
-# should not, and keeps going. Any of them means an instance tracking less than
-# its configuration says.
-DANGER='Disabling track script|track script .* not found|SECURITY VIOLATION|Unsafe permissions|Unable to set default user|not executable for uid'
-# What the parent logs when a reload would change one of seven settings only a
-# restart can. It then signals no child, and the VRRP process runs on with the
-# configuration it had (keepalived 2.3.3 keepalived/core/main.c:784-827 and
-# :937-938).
-REFUSED='Cannot change .* at a reload'
 
 command -v nft >/dev/null ||
   { echo "Install nftables first: apt install nftables" >&2; exit 1; }
@@ -192,7 +185,7 @@ install -m 0644 -o root -g root "${STAGE}/keepalived/keepalived.conf" "${CANDIDA
 ka_version="$(keepalived -v 2>&1 | head -n 1)" || true
 test_rc=0
 test_out="$(keepalived -t -f "${CANDIDATE}" 2>&1)" || test_rc=$?
-if [[ ${test_rc} -ne 0 ]] || grep -qE "${DANGER}" <<<"${test_out}"; then
+if [[ ${test_rc} -ne 0 ]] || grep -qE "${KA_DROPPED}" <<<"${test_out}"; then
   echo "${ka_version:-keepalived} rejected the rendered configuration (exit ${test_rc}), so ${CONF} is unchanged:" >&2
   printf '%s\n' "${test_out:-(no output)}" | sed 's/^/  /' >&2
   exit 1
@@ -254,14 +247,14 @@ if [[ -z "${journal//[[:space:]]/}" || "${journal}" == "-- No entries --" ]]; th
   echo "its track scripts cannot be confirmed. Check 'journalctl -u keepalived -b' by hand." >&2
   exit 1
 fi
-if refusal="$(grep -E "${REFUSED}" <<<"${journal}")"; then
+if refusal="$(grep -E "${KA_REFUSED}" <<<"${journal}")"; then
   echo "keepalived refused the reload, and runs on with the configuration it had before:" >&2
   printf '%s\n' "${refusal}" | sed 's/^/  /' >&2
   echo "That change takes a restart, which releases DNS_VIP for a few seconds: run" >&2
   echo "'systemctl restart keepalived', then re-run this script." >&2
   exit 1
 fi
-if complaints="$(grep -E "${DANGER}" <<<"${journal}")"; then
+if complaints="$(grep -E "${KA_DROPPED}" <<<"${journal}")"; then
   echo "keepalived is running without some of its health checks:" >&2
   printf '%s\n' "${complaints}" | sed 's/^/  /' >&2
   echo "Fix the cause, then re-run this script. DNS_VIP is not safe to rely on until then." >&2

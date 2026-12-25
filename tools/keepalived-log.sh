@@ -1,8 +1,8 @@
 # shellcheck shell=bash disable=SC2034  # read by the scripts that source this
 # What keepalived's own log says of the configuration it runs. Sourced, never
-# executed, by the standby's failover-setup.sh, smoke.sh and standby-watch.sh.
-# keepalived carries on without what it cannot use, active and healthy to
-# anything that asks no more, so only its log tells.
+# executed, by each Pi's failover-setup.sh and smoke.sh and the standby's
+# standby-watch.sh. keepalived carries on without what it cannot use, active and
+# healthy to anything that asks no more, so only its log tells.
 #
 #   KA_DROPPED       matches a line written when it drops a script, a file or an
 #                    address, or runs a script it should not. Any of them means

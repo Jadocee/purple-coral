@@ -59,6 +59,8 @@ source "${ROOT}/scripts/lib.sh"
 source "${STACK_TOOLS}/smoke-lib.sh"
 # shellcheck source=scripts/pg-lib.sh
 source "${ROOT}/scripts/pg-lib.sh"
+# shellcheck source=../tools/keepalived-log.sh
+source "${STACK_TOOLS}/keepalived-log.sh"
 require_root
 load_env "${ROOT}/.env"
 # timeout runs a program, never a shell function, so under it this names
@@ -419,17 +421,6 @@ if [[ ${FAILOVER} -eq 1 ]]; then
   fi
 fi
 
-# Lines keepalived writes when it drops part of its configuration and carries on.
-KA_DROPPED='Disabling track script|track script .* not found|SECURITY VIOLATION|Unsafe permissions'
-KA_DROPPED+='|Unable to set default user|Unable to set uid|not executable for uid|Cannot find script'
-KA_DROPPED+='|Permissions failure for script|Unable to access script|[Tt]rack file directory .* does not exist'
-KA_DROPPED+='| - removing'
-# The line keepalived's parent writes when a reload would change one of seven
-# settings only a restart can. It then signals no child, so the VRRP process
-# runs on with what it read before, whatever the file now says (keepalived
-# 2.3.3 keepalived/core/main.c:784-827 and :937-938, 2.2.7 :792-835 and
-# :945-946, observed with 2.3.3 built from its tag).
-KA_REFUSED='Cannot change .* at a reload'
 if [[ ${FAILOVER} -eq 0 ]]; then
   if [[ -n "${DNS_VIP:-}${STANDBY_LAN_IP:-}" ]]; then
     bad "only one of DNS_VIP and STANDBY_LAN_IP is set: failover needs both, or neither (make validate)"
@@ -446,30 +437,7 @@ elif ! systemctl cat keepalived.service >/dev/null 2>&1; then
 elif ! systemctl is-active --quiet keepalived; then
   bad "keepalived is installed but not active: this Pi cannot hold DNS_VIP. make failover"
 else
-  # Only the running process counts: a line from before the last restart
-  # describes a configuration that is no longer loaded.
-  inv="$(systemctl show -p InvocationID --value keepalived 2>/dev/null)"
-  ka_log=""
-  [[ -n "${inv}" ]] &&
-    ka_log="$(journalctl -q -o cat --no-pager "_SYSTEMD_INVOCATION_ID=${inv}" 2>/dev/null)"
-  # Nor does a line from before the last reload, which keeps the invocation:
-  # `make failover` reloads, so a complaint it has since fixed would otherwise
-  # fail every run until a restart. The VRRP child logs a bare "Reloading" and
-  # then reads the whole configuration again (keepalived 2.3.3
-  # keepalived/vrrp/vrrp_daemon.c:824, 2.2.7 :785). The parent's own
-  # "Reloading ..." is no boundary: when it refuses a change it signals no
-  # child, and they run on as before (KA_REFUSED, above), which fails below.
-  # The template starts no checker or BFD child, whose reloads log the same
-  # word. The state is kept across a reload, so it is read from the whole run.
-  # The lines are kept by index: appending each to one string is quadratic
-  # under mawk, Debian's awk. Over 100,000 lines that took about two minutes
-  # on an x86 host, where this takes under a fifth of a second. The Pi was not
-  # timed.
-  ka_loaded="${ka_log}"; ka_reloaded=0
-  if grep -qx 'Reloading' <<<"${ka_log}"; then
-    ka_reloaded=1
-    ka_loaded="$(awk '$0 == "Reloading" { n = 0 } { kept[++n] = $0 } END { for (i = 1; i <= n; i++) print kept[i] }' <<<"${ka_log}")"
-  fi
+  keepalived_log
   # PID 1's lines are readable only with the whole system journal. On a long
   # run the journal's size cap rotates away keepalived's start-up lines, and
   # the checks on them could not run. That is not an unreadable journal.
