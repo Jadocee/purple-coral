@@ -1141,13 +1141,14 @@ monitors
 expect "... and none where the host does not answer, the step going on" bash -c '[[ "$1" == 0 && "$2" == "monitors uid=0 []" ]]' _ "${rc}" "${asked}"
 sed -i 's/^PROXMOX_HOST=.*/PROXMOX_HOST=192.0.2.9/' /tmp/real/gateway/.env
 # The installer takes a VM's own exit status from the script make setup and
-# make reload call, and what is left from the file the media VM's writes.
+# make reload call, and what is left from the file the VMs' driver writes.
 for vm in "${VMS[@]}"; do
   expect "the ${vm} VM's make setup and make reload are the calls the installer makes" bash -c '
     [[ "$(make -s -n -C "$1" setup)" == ./scripts/setup.sh && "$(make -s -n -C "$1" reload)" == "./scripts/setup.sh --reload" ]]' _ "/tmp/real/${vm}"
 done
-expect "... and the media VM's setup writes what it went on without where the installer reads it" bash -c '
-  grep -qx "LEFT=.setup-left" "$1/media/scripts/setup.sh" && grep -qF "/.setup-left\"" "$1/gateway/scripts/vm-install.sh"' _ /tmp/real
+expect "... and each writes what it went on without where the installer reads it" bash -c '
+  grep -qx "SETUP_LEFT=.setup-left" "$1/tools/setup-vm.sh" && grep -qF "/.setup-left\"" "$1/gateway/scripts/vm-install.sh" &&
+    (( $(grep -lxF "setup_run \"\$@\"" "$1"/{media,apps,personal,renovate}/scripts/setup.sh | wc -l) == 4 ))' _ /tmp/real
 # No Podman here, so each VM's own setup stops at its preflight step.
 for vm in "${VMS[@]}"; do
   out="$(cd "/tmp/real/${vm}" && as_op ./scripts/setup.sh --only preflight 2>&1)"
