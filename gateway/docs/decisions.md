@@ -4826,19 +4826,20 @@ its own (`noop@internal`, `api@internal`, a redirect) unless `addInternals` is
 set (`shouldAccessLog` in `pkg/server/middleware/observability.go`). Without it,
 the 418s of `homarr-refused` and `recovery-refused`, every request to the
 dashboard and the redirects to HTTPS would reach neither CrowdSec nor the
-archive. `addInternals` alone logs `ping@internal` as well, which Traefik's
-health check asks every 30 seconds, as do Homepage's status and Uptime Kuma's
-monitor. An entry point's `observability` is the default of every router on it,
-`ping@internal` included (`applyModel` in `pkg/server/aggregator.go`), so the
-`ping` entry point's setting silences the health checks and nothing else. The
-lines carry every field the hub's `crowdsecurity/traefik-logs` parser reads
-except `ServiceAddr`, which it treats as optional.
+archive. `addInternals` alone logs `ping@internal` as well, which Traefik's own
+health check asks every two minutes, and Homepage's status and Uptime Kuma's
+monitor ask as well. An entry point's `observability` is the default of every
+router on it, `ping@internal` included (`applyModel` in
+`pkg/server/aggregator.go`), so the `ping` entry point's setting silences the
+health checks and nothing else. The lines carry every field the hub's
+`crowdsecurity/traefik-logs` parser reads except `ServiceAddr`, which it treats
+as optional.
 
 **What a naive change would break.** Dropping `addInternals` loses the probes a
 review looks for: Homarr's MCP and discovery paths, a credential sent to Homarr
 and a VM asking for `traefik.`, `dns.` or `vpn.${DOMAIN}`. Dropping the `ping`
 entry point's setting puts every health check into what CrowdSec parses and
-Vector archives, 120 lines an hour from Traefik's own check alone.
+Vector archives, 30 lines an hour from Traefik's own check alone.
 
 ## Traefik and CrowdSec
 

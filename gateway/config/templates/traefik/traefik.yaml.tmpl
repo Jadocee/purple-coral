@@ -58,9 +58,8 @@ metrics:
 entryPoints:
   ping:
     address: ":8081"
-    # Asked by Traefik's own health check every 30 seconds, and by Homepage's
-    # status and Uptime Kuma's monitor besides. addInternals above would log
-    # each of them.
+    # Asked by Traefik's own health check, Homepage's status and Uptime Kuma's
+    # monitor. addInternals above would log each request of theirs.
     observability:
       accessLogs: false
     http:

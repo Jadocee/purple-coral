@@ -10,7 +10,8 @@ and `personal.yaml.tmpl`. After editing one, re-run
 backend is a router plus a service, with an active health check on every route
 but the media VM's, where only Jellyfin's and qui's have one, and none for a
 service whose profile is off (below). `serversTransport: insecure` is applied
-only to Proxmox itself, which serves a self-signed certificate on 8006.
+only to Proxmox itself and to Omada's controller, which serve HTTPS on 8006 and
+8043 under certificates they make for themselves.
 
 A route to a VM that exists is four edits:
 
