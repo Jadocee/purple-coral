@@ -151,8 +151,11 @@ arrs:
 #                     quality and each book's author from what the archive
 #                     lists for its item
 #
-# YTS is left out: every curated profile below refuses its releases. Each
-# setting is the definition's own, a list's choice given by its place.
+# One whose site does not answer stays in place, and Prowlarr asks it again
+# by itself. YTS is left out: every curated profile below refuses its
+# releases.
+#
+# Each setting is the definition's own, a list's choice given by its place.
 # must_not_contain lists words each *arr refuses in a release from that
 # indexer alone, as a release profile it is given for it: the archive holds
 # trailers beside the films they trail, named as the films are.

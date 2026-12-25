@@ -112,12 +112,20 @@ account page.
 `make downloads` converges what `config/static/downloads/downloads.yaml`
 declares, and `make downloads CHECK=1` compares it, as `make smoke` does
 daily. To add an indexer, declare it under `indexers:` with any account in
-`.env`, then `make downloads`: Prowlarr tests it as it saves it, and hands
-it to every \*arr that can search it. A private tracker is refused while
-`seeding` is false (docs/03-services.md, seeding). One that fails, a site
-down or an account refused, is named and changes nothing. After a failure
-Prowlarr holds an indexer back for a while, and each \*arr its copy, longer
-after each failure, so a search can come back empty until then.
+`.env`, then `make downloads`: Prowlarr tests it against its site, and every
+\*arr that can search it gets a copy. A private tracker is refused while
+`seeding` is false (docs/03-services.md, seeding). One whose site refuses its
+account fails, and stays switched off until `.env` is right. One whose site
+does not answer is kept, switched on, since Prowlarr asks it again by itself.
+A Usenet one alone waits switched off, for the next `make downloads`. After a
+failure Prowlarr holds an indexer back for a while, and each \*arr its copy,
+longer after each failure, so a search can come back empty until then.
+
+What went by is named again at the end of `make downloads`, under up to
+three headings: what a fault on this VM keeps from being in place, what
+waits for something outside that did not answer, and what is in place while
+its site or server does not answer. The first two fail it, and it tries
+again when it is next run. The third fails nothing and needs nothing run.
 
 A change to a definition in `config/static/prowlarr` reaches Prowlarr at its
 next definition update, which `make downloads` asks for, or which Prowlarr
@@ -349,9 +357,11 @@ their start.
 | `make downloads` notes that SABnzbd's news server waits for its host | `.env` names no news provider. Set `SABNZBD_SERVER_HOST`, `SABNZBD_SERVER_USERNAME`, `SABNZBD_SERVER_PASSWORD` and the port and connections the plan allows, then `make reload` |
 | SABnzbd's news server fails its test, naming an untrusted certificate or a hostname mismatch | The provider's certificate names another host than `SABNZBD_SERVER_HOST`, or no public authority signed it. Use the host name the provider's own guide gives for TLS, which its certificate names. Lowering the check is not the fix: the account's password crosses that connection |
 | SABnzbd's news server fails its test with an authentication error | The provider refused `.env`'s account: `make reload` sends `.env`'s password again once it is right. One changed in SABnzbd's UI is replaced by `.env`'s at the next converge |
+| `make downloads` or `make smoke` notes that SABnzbd's news server does not serve it | The provider did not answer, or has no connection to spare, as the note says. SABnzbd asks it again by itself. Where it lasts, hold `SABNZBD_SERVER_HOST`, its port and its connections in `.env` against the provider's own guide |
 | `make reload` stops at its seed step naming SABnzbd's port or API key | `sabnzbd.ini` was changed by hand. Stop it, `sudo ../tools/stack.sh . down sabnzbd`, then `sudo ./scripts/seed.sh --converge` puts back the port and `.env`'s key |
 | `make reload` notes that SABnzbd believes `X-Forwarded-For` from more than the Pi, or SABnzbd's page through the gateway answers "Access denied" and its log names a peer not in `xff_trusted_hosts` | Its `sabnzbd.ini` was written before SABnzbd 5.2.0 took the list, or `PI_LAN_IP` changed since. Stop it, `sudo ../tools/stack.sh . down sabnzbd`, then `sudo ./scripts/seed.sh --converge` writes `.env`'s `PI_LAN_IP` there |
-| `make smoke` fails because slskd is not signed in to Soulseek | Its log says why: `sudo ../tools/stack.sh . logs slskd`. A refused login means another account holds `SLSKD_SOULSEEK_USERNAME`: empty both it and `SLSKD_SOULSEEK_PASSWORD`, and `make reload` makes a new account. A refused connection means the tunnel's provider blocks Soulseek's server |
+| `make smoke` fails because slskd is not signed in to Soulseek and has stopped asking | Its log says why: `sudo ../tools/stack.sh . logs slskd`. A refused login means another account holds `SLSKD_SOULSEEK_USERNAME`: empty both it and `SLSKD_SOULSEEK_PASSWORD`, and `make reload` makes a new account. A login elsewhere with the same account ends slskd's: `sudo ../tools/stack.sh . restart slskd` signs it in again |
+| `make smoke` notes that Soulseek's server gives slskd no answer | It is down, or the tunnel's provider blocks it. slskd asks it again by itself for as long as that lasts |
 | soularr fetches an album Lidarr then refuses | Lidarr's profile for music does not take that format: soularr's `allowed_filetypes` must follow it (docs/03-services.md, soularr). The album waits in `/data/soulseek/downloads/failed_imports`, and soularr skips it next time |
 | `media-heal` fails with "no unit runs them to restart" | A container no unit of the stacks runs, one started by hand into gluetun's namespace, was stranded when gluetun restarted. The members have rejoined. `sudo podman rm -f` the container it names |
 | `backup.sh` refuses, or `make smoke` says, a restore has not finished | A restore stopped part-way. Run it again, or, with `CONFIG_ROOT` known good, remove `/var/lib/selfhost-media/restore-unfinished` |
@@ -383,7 +393,8 @@ their start.
 | `make smoke` says `media-dozzle-socket-proxy` started from another policy than `config/static/socket-proxy/dozzle-agent.cfg` | The policy changed in the checkout since the proxy started, a pull among the ways, and a comment counts: nothing restarts a container when a file of the checkout it binds changes, and the proxy reads its policy only as it starts. `sudo ../tools/stack.sh . restart dozzle-socket-proxy`, as the message says |
 | Imports take as long as the download, and the disk fills twice | `torrents/` and `media/` are on different filesystems, or an \*arr sees them through two mounts. `host-prep.sh` refuses the first and `validate.sh` the second |
 | `make smoke` says Bazarr hands its API key to anyone who opens it | Bazarr has no login, and with none its page carries the key to whoever loads it. The `firstrun` step of `make reload` adopts the key into `BAZARR_API_KEY`, and the `downloads` step then gives Bazarr the login `ARR_USER` |
-| `make downloads` says an \*arr holds every declared indexer but one, which it refuses on its test | The \*arr tests an indexer by its latest releases in the \*arr's categories, and refuses one that gives none. Prowlarr offers it again at each sync, so it arrives once its feed holds one. LimeTorrents' never will for Radarr, Lidarr or Bookshelf: Prowlarr's definition files each of its latest releases but a series' under Other |
+| `make downloads` or `make smoke` notes that an indexer gave Prowlarr nothing | Its site is down, refuses the tunnel's address or shows Cloudflare's page, and `make downloads` says which. The indexer is in place, and Prowlarr asks it again by itself, so there is nothing to run. Where none of the sites answers, look at the tunnel first: `sudo ../tools/stack.sh . logs gluetun`. One that never answers can go from `indexers:` in `downloads.yaml`, then `make downloads` removes it everywhere |
+| `make downloads` ends with "Not in place, for want of an answer from outside this VM" | Each line under it names what did not answer: the site Prowlarr fetches its definitions from, without which it cannot make an indexer, a Usenet indexer's site, or GitHub, where Profilarr's database is and whose profiles Seerr's servers wait for. Everything else is in place. `make downloads` tries again, and `make smoke` fails until it is done |
 | Radarr finds releases for a film and grabs none | Its quality profile is one Profilarr syncs, which asks a score only a release from a ranked group reaches, and refuses YTS's and a release naming no group. Radarr's Interactive Search shows each release's score. Give the film Radarr's own Any to take what it finds |
 | An \*arr's UI asks for a login after Authentik | Intended: Authentik authenticates the route, the app authenticates its user, because everything on the Pi reaches the VM as the Pi does |
 | "Sign in with Authentik" returns to Jellyfin with an error | The provider's redirect URI is not exactly `https://media.${DOMAIN}/sso/OID/redirect/authentik`, or its slug is not `jellyfin`. `sudo ./scripts/jellyfin-sso.sh --check` says which half fails |

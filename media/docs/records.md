@@ -2232,15 +2232,11 @@ internet through the test host's proxy.
 - With Forms required and no account, each app sent a browser to its login
   and refused a sign-in with any name. Each took a login through
   `config/host` with its API key.
-- From empty, the converge set every login, the four categories, each root
-  folder and client, Prowlarr's four applications and the indexer, each
-  tested as it saved. `--check` then passed 35 checks.
 - Faults planted through each app's API as a hand in its UI would make them
   were each reported and put back. A login changed in Lidarr and an indexer
   made in Prowlarr's UI were noted and left alone.
 - An indexer dropped from the file was removed from Prowlarr and every
-  \*arr. The converge follows Prowlarr's sync to its end, which took 2
-  minutes 45 seconds for three indexers and four \*arrs.
+  \*arr.
 - Radarr searched Night of the Living Dead, 1968, through the Internet
   Archive and grabbed a 1080p release, which qBittorrent held in `movies`.
 - `downloads.sh --expected` refused twelve faults planted in the file, each
@@ -2280,7 +2276,7 @@ The same holder, with Profilarr and Bazarr.
   Downloads and Uindex were refused.
 - An \*arr refused a declared indexer whose feed gave nothing in its
   categories, "Query successful, but no results in the configured
-  categories". The check reports such a refusal in its OK line.
+  categories".
 - Profilarr v1.1.5 cloned Dictionarry's database and checked out `stable`.
   In 8 seconds it gave Radarr 152 custom formats and the three profiles,
   which score Banned Groups at -999999.
@@ -2297,6 +2293,70 @@ Not run: the indexers through Mullvad's addresses, Decluttarr acting on a
 download, a torrent whose excluded file qBittorrent skipped, a subtitle
 Bazarr fetched and Profilarr's daily sync firing on its own (docs/gaps.md,
 item 49).
+
+### With what lies outside not answering (2026-12-25)
+
+`downloads.sh` against Prowlarr 3.2.1, Sonarr, Radarr, Lidarr, Bookshelf,
+qBittorrent, SABnzbd, FlareSolverr, Profilarr, Bazarr, qui, slskd and Seerr
+at their pins, and Jellyfin in one run, in one network namespace with no way
+out. What lies outside was stood in for over TLS under a test authority: the
+five indexers' sites, Prowlarr's definitions, the page its FlareSolverr proxy
+is tested by, Dictionarry's database, a Newznab site, a news server and
+Soulseek's server, each answering or failing as told.
+
+- The script as it was before exited 1 with two sites on Cloudflare's page,
+  the first time and the next, as did `--check`, and lacked both indexers.
+  With one indexer's feed on 429 it exited 1 and said nothing of what any
+  \*arr holds. With a site that hung, `--check` took 93 seconds and said that
+  Prowlarr did not answer. With Prowlarr's definitions on a 503 it exited 0
+  and said nothing.
+- From nothing, with all of it answering, the converge took 2 minutes 24
+  seconds and exited 0, with every indexer in every \*arr. The next set
+  nothing, and `--check` passed 80 checks in 5.5 seconds, then 83 with
+  Jellyfin and its key.
+- From nothing, with none of it answering, the converge exited 3. It named
+  Prowlarr's definitions of Nyaa, The Pirate Bay and LimeTorrents,
+  Profilarr's database and Seerr's two servers, which wait for its profiles.
+  Knaben and the Internet Archive, whose definitions Prowlarr holds without
+  fetching any, were in place and switched on, as was all that asks nothing
+  outside. `--check` failed for those six alone.
+- With all of it answering after that, the next converge exited 0, the one
+  after it set nothing and `--check` passed the same 80 checks.
+- With sites that hung, that showed Cloudflare's page or its challenge and
+  that answered 503, 429, nothing or garbage, in several mixes, the converge
+  exited 0 with every indexer switched on in Prowlarr and every \*arr. It
+  named each it asked and why, and `--check` exited 0 in 2 to 3 seconds. With
+  every site on 503 from the start it took 38 seconds and pointed at the
+  tunnel.
+- Four sites held back were brought back and nothing was run. Prowlarr's hold
+  ended within a minute, and by their own RSS syncs Bookshelf and Lidarr had
+  asked all four after 8 minutes, Sonarr after 9 and Radarr after 23.
+- An early version of the script made three indexers together. Radarr's copy
+  of The Pirate Bay then held LimeTorrents' address and categories, and
+  Prowlarr's log named nothing. Copies mixed up, deleted by hand or never
+  taken failed `--check`, and the converge put each right past the \*arr's
+  own test.
+- A search through Prowlarr's feed of LimeTorrents, in Radarr's categories
+  and in Lidarr's, gave the stand-in's film and album, which its latest list
+  files under Other.
+- Prowlarr's definitions on a 503, or their site dropping every packet: with
+  each definition held, a note and an exit of 0, after 4 and 65 seconds. With
+  none held and the packets dropped, 3 after 6 minutes 33 seconds.
+- A Newznab site on 503 left its indexer switched off and exited 3, and one
+  that refused the key exited 1. With the right key it exited 0.
+- SABnzbd's news server full, closed, dropping packets, mute or answering
+  garbage was a note. A refused login, an untrusted certificate, another
+  host's certificate and no TLS each exited 1.
+- Soulseek's server silent or out of reach was a note, and slskd went on
+  asking it. An account it refused or signed in elsewhere failed, and slskd
+  had stopped asking.
+
+`../tests/media-downloads.sh` repeats most of these against stand-ins that
+answer as the real programs did. The script as it was before fails all but
+six of its cases.
+
+Not run: on the VM, through gluetun's tunnel or against any real site from
+Mullvad's addresses.
 
 ### Profilarr's worker (2026-12-25)
 

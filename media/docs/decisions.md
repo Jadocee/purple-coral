@@ -3393,27 +3393,36 @@ converges it, from setup's `downloads` step and `make downloads`, and
 each a chance to miss one: a category left at the \*arr's own default,
 `tv-sonarr`, which files nothing under `/data/torrents/tv`, or a client
 signed in by a password. Each app tests what it is given as it saves it, the
-client against qBittorrent, an application against its \*arr and an indexer
-against its site. So the converge sets nothing that does not work, and a
-save that fails is named and changes nothing.
+client against qBittorrent and an application against its \*arr. So the
+converge sets neither where it does not work, and a save that fails is named
+and changes nothing. What is tested against something outside is kept
+whatever that answers: an indexer, by its site (the section on what a site
+answers), and the FlareSolverr proxy, by a page of Prowlarr's own site, as
+long as FlareSolverr itself answers.
+
+The converge ends 0 with all of it in place, 1 where something on this VM is
+wrong and 3 where all that is missing waits for something outside that did
+not answer, so setup goes on past either, and its last lines name each again.
+Prowlarr's definitions come through the tunnel from Prowlarr's own site, and
+Profilarr's database from GitHub. `--check` ends 0 or 1, and asks nothing
+outside but the household's news server, through SABnzbd's own test.
 
 The API key is what `.env` already holds and every other consumer uses, so
 no \*arr stores the WebUI password. What the file does not name is left
 alone: a category autobrr makes, another client or an indexer made in
 Prowlarr's UI.
 
-Prowlarr's sync to an \*arr can outlast its own wait for that \*arr's test
-of the indexer. The \*arr then holds a copy Prowlarr did not record, which
-Prowlarr's removal misses. So the converge removes each copy synced from an
-indexer Prowlarr no longer has, asks for a sync where one is owed and
-follows that command to its end, since one sync of three indexers to four
-\*arrs took two minutes and 45 seconds.
+Prowlarr can give up waiting for an \*arr as it hands it an indexer. The
+\*arr then holds a copy Prowlarr did not record, which Prowlarr's removal
+misses. So the converge removes each copy synced from an indexer Prowlarr no
+longer has.
 
 **What a naive change would break.** Wiring an \*arr in its UI alone: the
 next `make downloads` puts the file's back, and `make smoke` reports it
 until then. Giving an \*arr qBittorrent's password: it would hold one more
-copy of it. Saving with `forceSave`: a client, an application or an indexer
-that does not work would pass.
+copy of it. Saving a client or an application with `forceSave`: one that does
+not work would pass. Ending 1 for what lies outside: the operator would look
+for a fault on this VM that is not there.
 
 ### Where downloads come from is the household's to declare (2026-12-01)
 
@@ -3726,32 +3735,57 @@ it completes.
 \*arr would list a download it never asked for, and could import or remove
 it.
 
-### An \*arr that refuses a declared indexer for an empty feed is reported in an OK line, not failed (2026-12-01)
+### An indexer is in place whatever its site answers, in Prowlarr and in every \*arr that can search it (2026-12-25)
 
-`downloads.sh` reads the indexer's Torznab feed from Prowlarr in the
-categories the \*arr would be given, as the \*arr's test does, and fails
-only an indexer the \*arr lacks while that feed holds releases.
+`downloads.sh` makes a declared indexer in Prowlarr switched off, waits until
+each \*arr has its copy, tests it against its site and switches it on with
+`forceSave`, one indexer at a time. It then compares each \*arr's copy with
+what Prowlarr hands it, and puts one that is missing or differs right in the
+\*arr itself, past the \*arr's own test. A site that does not answer is
+named last and leaves the status 0. `--check` asks no site. It notes each
+indexer Prowlarr holds back, since when and until when, and fails one that is
+missing, or not as declared, in Prowlarr or in an \*arr.
 
-**Why.** An \*arr tests each indexer it is handed by the indexer's latest
-releases in its own categories, and refuses one with none, "Query
-successful, but no results in the configured categories". Prowlarr records
-no failure for it and offers the indexer again at each sync. On the pinned
-images Bookshelf refused Nyaa, The Pirate Bay and LimeTorrents, and Radarr
-and Lidarr refused LimeTorrents: the feeds gave 0 releases in their
-categories, against 2 to 148 for those that synced (section 8).
+An account or a setting the site refuses fails the converge. So does a
+definition Prowlarr does not have, with the status 3 where Prowlarr could not
+fetch its definitions. A Usenet indexer whose site does not answer is 3 as
+well: Prowlarr asks such a site what it carries as it switches the indexer
+on, whatever it is told, and leaves it switched off.
 
-LimeTorrents' definition files every keywordless release but a series' under
-Other, 116 of its latest 150, plainly films, and says so, so those three
-\*arrs refuse it for good. Two remedies were weighed and set aside. Other in
-the \*arrs' sync categories, as that definition suggests, would hand every
-indexer's Other releases to each \*arr, programs and fakes among them. A
-copy of the definition reading each category's own page would be one more
-definition to keep in step.
+**Why.** Nobody here can mend a public site that is down or that Cloudflare
+keeps Prowlarr from, and each is asked from Mullvad's addresses, which a site
+may refuse one day and serve the next. An indexer refused as it is saved
+would be missing until someone ran the converge at a better hour. Prowlarr
+has a back-off of its own for one it holds: a minute after the first failure
+and a day at most after many, ended by the first answer, with the site asked
+at an \*arr's next search or RSS sync. Four sites that failed, then answered,
+were each asked by every \*arr within 23 minutes, with nothing run (section
+8). So the converge has nothing left to do, which is why it ends 0.
 
-**What a naive change would break.** Failing `make smoke` on every refusal:
-a feed's latest releases would fail the check one day and pass it the next.
-Adding Other to an \*arr's categories for LimeTorrents' sake: every
-indexer's Other then reaches it.
+Prowlarr tests an indexer made switched on even with `forceSave`, and tests
+neither one made switched off nor one changed with `forceSave`
+(`ProviderControllerBase.cs`). An \*arr does the same with its copy, whose
+test also refuses an indexer with no release of the \*arr's own categories
+among its latest, "Query successful, but no results in the configured
+categories". LimeTorrents' definition files every latest release but a
+series' under Other, so Radarr, Lidarr and Bookshelf refused it for good,
+though a search of it finds films and albums by category. Held past that
+test, it serves their searches.
+
+One indexer at a time, as Prowlarr fills in two copies for one \*arr at once
+from the same fields. Three made together left Radarr's copy of The Pirate
+Bay with LimeTorrents' address and categories, and nothing in Prowlarr said
+so (section 8).
+
+**What a naive change would break.** Making an indexer switched on: one whose
+site is down is refused and missing. Switching it on before each \*arr has
+its copy: Prowlarr offers that \*arr another, which it refuses, and the first
+stays switched off. Making several at once: an \*arr's copy of one searches
+another. Failing `make smoke` over a site: it would fail each day for what
+nobody here can mend. Reading a site's feed in `--check`: one Prowlarr holds
+back answers 429, and one that hangs outlasts the check. Adding Other to the
+\*arrs' categories for LimeTorrents' sake: every indexer's Other would reach
+them, programs and fakes among them.
 
 ### qBittorrent's account seeded before its first start, PBKDF2 as 5.3.1 stores it, in its `[WebUI]` section (2026-10-08)
 

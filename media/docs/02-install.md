@@ -168,7 +168,7 @@ make setup
 | `stack` | root | pulls the pinned images, and pulls or builds those made here. Before autobrr, Homarr or qui first serves anyone, it makes their accounts and Homarr's key, and it completes Aurral's onboarding before Aurral serves and makes Audiobookshelf's account before Audiobookshelf serves (steps 7, 10, 11, 13 and 14 below). Then it brings the units up, Janitorr's only once every key it reads is in `.env` (step 12 below), waits for every container and makes `AUTOBRR_API_KEY` as autobrr's account (step 11 below). The wait says every 30 seconds what it still waits for. A service that does not come up, or whose image cannot be had, is named, with the last lines it has logged, and costs itself alone ([docs/podman.md](../../docs/podman.md#running-and-restarting)) |
 | `jellyfin` | root | Jellyfin's first run (step 4 below): on a Jellyfin whose wizard is not complete, the administrator, the metadata's country and language and the libraries Movies, Shows and Music. Then `JELLYFIN_API_KEY`, made as the administrator where `.env` holds none, Jellyfin refuses it or the step has just completed the wizard, and with `janitorr` on, Janitorr's own Jellyfin account (step 12 below) |
 | `firstrun` | root | Seerr's setup and Jellystat's and Dispatcharr's first accounts, which would otherwise go to whoever opened each app first, and Tdarr's libraries (steps 6, 9 and 11 below). Then `SEERR_API_KEY`, `BAZARR_API_KEY` and `JELLYSTAT_API_KEY`, each adopted or made where `.env` holds none or the app refuses it, and Janitorr, started once every key it reads is in `.env` (step 12 below) |
-| `downloads` | you | the download side from `config/static/downloads/downloads.yaml` (step 1 below): the login of Prowlarr and each \*arr that has none, qBittorrent's categories and working hours, each \*arr's root folder, client and release profiles, then Prowlarr's applications, FlareSolverr proxy and indexers, each tested as it is saved. Each \*arr's Jellyfin connection follows once `JELLYFIN_API_KEY` exists (step 3 below). With their profiles on, it wires Profilarr, Seerr once its setup is done (step 6 below), Bazarr (step 8 below), qui (step 10 below), SABnzbd and slskd as well |
+| `downloads` | you | the download side from `config/static/downloads/downloads.yaml` (step 1 below): the login of Prowlarr and each \*arr that has none, qBittorrent's categories and working hours, each \*arr's root folder, client and release profiles, then Prowlarr's applications and FlareSolverr proxy, each tested as it is saved, and its indexers, each in place whatever its site answers. Each \*arr's Jellyfin connection follows once `JELLYFIN_API_KEY` exists (step 3 below). With their profiles on, it wires Profilarr, Seerr once its setup is done (step 6 below), Bazarr (step 8 below), qui (step 10 below), SABnzbd and slskd as well |
 | `seeding` | you | sets qBittorrent's share limit through its API from `QBITTORRENT_SEED_RATIO`, by default 0, so each torrent stops as it completes, and while `seeding` is false, a queue that holds no completed torrent. It then fails what would break that, in qBittorrent's torrents, Prowlarr's indexers and, with `autobrr` on once `AUTOBRR_API_KEY` exists (step 11 below), autobrr's actions (docs/03-services.md, seeding) |
 | `aurral` | root | with the `aurral` profile on, Aurral's sources through its API by `AURRAL_API_KEY`: qBittorrent and SABnzbd in the category `aurral`, Prowlarr, slskd and its Lidarr plugin, as their profiles allow, each tested through Aurral. Then yt-dlp's source, aurral.org's accounts and the local network bypass off (step 13 below) |
 | `audiobooks` | root | with the `audiobooks` profile on, the library Books on Bookshelf's `/data/media/books`, scanned once as it is made, Audiobookshelf's sign-in through Authentik once `AUDIOBOOKSHELF_SSO_CLIENT_SECRET` is in `.env` and each book's cover and details kept in Audiobookshelf's own folder rather than beside the book (step 14 below) |
@@ -230,17 +230,19 @@ Authentik session first and then for the app's own login.
    is the Internet Archive, a library of films, television, music and books
    mostly in the public domain, which Prowlarr searches through the estate's
    own copy of its definition (docs/03-services.md, the Internet Archive's
-   releases). Add another under `indexers:` by its Prowlarr definition's name,
-   with any account in `.env` as `${NAME}`, then run `make downloads`. Nothing
-   here seeds, by the household's rule (`seeding: false`), so `make validate`
-   refuses a private tracker, where every download would be a hit-and-run.
-   Joining one takes `seeding: true`, `private: true` and a `seed_ratio` or
-   `seed_time` for it. Usenet, with the `usenet` profile on, needs the
-   household's news provider in `.env` (`SABNZBD_SERVER_HOST` and its account)
-   and an indexer with an account, declared with `usenet: true` as the file's
-   own example shows. Soulseek, with the `soulseek` profile on, needs nothing:
-   the `env` step makes slskd's account, and soularr searches for each album
-   Lidarr wants once an artist is added there.
+   releases). One whose site does not answer is in place all the same, and
+   Prowlarr asks it again by itself. Add another under `indexers:` by its
+   Prowlarr definition's name, with any account in `.env` as `${NAME}`, then
+   run `make downloads`. Nothing here seeds, by the household's rule
+   (`seeding: false`), so `make validate` refuses a private tracker, where
+   every download would be a hit-and-run. Joining one takes `seeding: true`,
+   `private: true` and a `seed_ratio` or `seed_time` for it. Usenet, with the
+   `usenet` profile on, needs the household's news provider in `.env`
+   (`SABNZBD_SERVER_HOST` and its account) and an indexer with an account,
+   declared with `usenet: true` as the file's own example shows. Soulseek,
+   with the `soulseek` profile on, needs nothing: the `env` step makes slskd's
+   account, and soularr searches for each album Lidarr wants once an artist is
+   added there.
 3. **Jellyfin in each \*arr** needs nothing by hand: the `jellyfin` step
    puts `JELLYFIN_API_KEY` in `.env` before the `downloads` step, which
    connects Jellyfin to Sonarr, Radarr and Lidarr, each tested against it, so
