@@ -1355,8 +1355,11 @@ every other capability gone, showed it needs:
 | `config-render` | `DAC_OVERRIDE` | writing into `config/rendered`, which the operator's checkout owns |
 | wg-easy | `NET_ADMIN` | `wg0`'s link, addresses and routes, in the host's namespace |
 
-The rest add none. `docker-socket-proxy` runs read-only with `/tmp` and `/run`
-on tmpfs.
+The rest add none.
+
+Every service also has a read-only root, with a tmpfs where it writes, but
+AdGuard Home, Unbound, CrowdSec, Squid, wg-easy and Authentik's server, worker
+and Postgres, which have not been run on one.
 
 **Why.** A root process with the engine's set reads and writes any file in its
 mounts whatever its mode, takes any file's ownership and becomes any user.
@@ -1384,6 +1387,12 @@ opens any file on a filesystem that one of the container's mounts comes from,
 outside that mount. That was 2014's Shocker escape, from a Docker whose default
 set held it.
 
+Traefik, Vector and `config-render` run as root, which owns every file of their
+images, so on a writable root whatever got into one could replace its program,
+its plugin or its script where it lay. Each writes only to its volumes, but for
+`config-render`'s script, which works in `/tmp` (docs/records.md, under
+Capabilities at each root start).
+
 Nothing on the gateway opens a raw socket: wg-easy's hooks run no iptables
 (wg-easy drops every capability but `NET_ADMIN`), Squid's pinger is off
 (`pinger_enable off`), AdGuard serves no DHCP and no health check pings.
@@ -1391,8 +1400,8 @@ Nothing on the gateway opens a raw socket: wg-easy's hooks run no iptables
 `validate.sh` holds each service to its row, in its table `HELD`. It fails a
 service that does not drop `ALL`, that adds a capability its row does not name
 or that lacks one its row names, and any service without `no-new-privileges` or
-that is privileged. The standby's holds its two services the same, at the
-gateway's sets.
+that is privileged. It fails a writable root on any service but the eight. The
+standby's holds its two services the same, at the gateway's sets.
 
 The Postgres servers that `pg-upgrade.sh` and the restore drill start beside
 the stack hold the same set. `pg_caps` in `scripts/pg-lib.sh` reads it from
@@ -1400,12 +1409,13 @@ the service's `cap_add`, as `pg_image` reads its image, so neither copy can
 hold more than the other.
 
 **What a naive change would break.** Re-adding a capability to quiet an error
-widens a container for good. A new release that needs one more fails at the
-step that needs it, with "Operation not permitted" or "Permission denied" in
-its log, which names it. Find it with a run of the new image with every other
-capability dropped, and add that alone, to the stack and to `HELD`. Swapping
-`DAC_OVERRIDE` for `DAC_READ_SEARCH`, which reads as the narrower, hands a
-container that way out.
+widens a container for good. A new release that needs one more fails at the step
+that needs it, with "Operation not permitted" or "Permission denied" in its log,
+which names it. Find it with a run of the new image with every other capability
+dropped, and add that alone, to the stack and to `HELD`. `config-render` without
+its tmpfs at `/tmp` renders nothing, so nothing that waits for it starts.
+Swapping `DAC_OVERRIDE` for `DAC_READ_SEARCH`, which reads as the narrower,
+hands a container that way out.
 
 ### Every service has a PID limit of 2048 (2026-11-16)
 

@@ -19,6 +19,10 @@ services:
       - ALL
     cap_add:
       - DAC_OVERRIDE
+    read_only: true
+    tmpfs:
+      # Where the script works: without it nothing is rendered.
+      - /tmp
     environment:
       # Only what the container-side trees consume. The nftables, network and
       # bouncer templates are rendered on the host, by the scripts that own
@@ -200,6 +204,9 @@ services:
       - ALL
     cap_add:
       - NET_BIND_SERVICE
+    read_only: true
+    tmpfs:
+      - /tmp
 
   # RFC 9116's security.txt. Its router takes /.well-known/security.txt on
   # ${DOMAIN} and www.${DOMAIN}, where a reader asks, though only www has an

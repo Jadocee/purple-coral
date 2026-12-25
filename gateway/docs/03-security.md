@@ -1333,6 +1333,10 @@ run unprivileged. `make validate` holds each service to its set
 (docs/decisions.md, Every service drops every capability). The runs are in
 docs/records.md, under Capabilities at each root start.
 
+Every service has a read-only root too, with a tmpfs where it writes, but
+AdGuard Home, Unbound, CrowdSec, Squid, wg-easy and Authentik's three, which
+have not been run on one. `make validate` fails any other with a writable root.
+
 Raspberry Pi builds its kernels with AppArmor off, so no container here has an
 AppArmor profile. On a kernel started with it on, each would run under Podman's
 own, and the host step would turn off Debian's profile for crun, as on the

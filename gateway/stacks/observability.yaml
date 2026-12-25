@@ -164,6 +164,9 @@ services:
     # runtime's set (docs/records.md, under capabilities).
     cap_drop:
       - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
 
   uptime-kuma:
     # Upstream's image with the flag font its page adds served by Kuma

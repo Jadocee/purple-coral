@@ -3180,6 +3180,14 @@ now adds, beside a run with the engine's set:
   `NET_BIND_SERVICE` answered its 25 probes as with Docker's default set, and
   the socket proxy v0.5.0 answered alike with none, on a read-only root once
   `/tmp` and `/run` were tmpfs.
+- On 2026-12-25, with the same sets, Traefik v3.8.3, Vector 0.64.0 and
+  `config-render` on a writable root and then a read-only one. On the writable
+  one `podman diff` showed no change but the mount points in either of the first
+  two. On the read-only one Traefik loaded the CrowdSec plugin, passed its
+  health check and gave the same answers, a 3 MB body among them, Vector
+  archived 60 lines and answered its health check, and `config-render` rendered
+  the same 32 files byte for byte. Without a tmpfs at `/tmp` it stopped at
+  `mktemp` and rendered none.
 - `validate.sh` failed a model with a capability taken from Unbound,
   `SYS_ADMIN` added to Vector, CrowdSec back on the engine's set and
   `SYS_MODULE` added to wg-easy, each by name.

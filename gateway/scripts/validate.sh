@@ -2871,7 +2871,8 @@ fi
 # needs one. wg-easy's NET_ADMIN holds without NET_RAW because its hooks are
 # empty: the seeded ones run legacy iptables, which opens a raw socket. Every
 # service has a PID limit, at most 2048, so a fork bomb or a thread leak in one
-# stops there rather than at the Pi's own (docs/decisions.md, its row).
+# stops there rather than at the Pi's own (docs/decisions.md, its row). And
+# every service's root is read-only, but for those WRITABLE names.
 if command -v python3 >/dev/null; then
   capabilities="$(python3 - "${RENDERED}/.compose.json" 2>&1 <<'CAPSPY'
 import json, sys
@@ -2889,6 +2890,9 @@ HELD = {
     "unbound": {"NET_BIND_SERVICE", "SETGID", "SETUID"},
     "wg-easy": {"NET_ADMIN"},
 }
+# Not yet run on a read-only root.
+WRITABLE = {"adguardhome", "authentik-postgres", "authentik-server", "authentik-worker", "crowdsec", "squid", "unbound",
+            "wg-easy"}
 problems = []
 for name, svc in sorted(services.items()):
     caps = {key: {str(c).upper().removeprefix("CAP_") for c in svc.get(key) or []} for key in ("cap_drop", "cap_add")}
@@ -2907,15 +2911,18 @@ for name, svc in sorted(services.items()):
     if not isinstance(limit, int) or isinstance(limit, bool) or not 0 < limit <= 2048:
         problems.append("%s has no PID limit from 1 to 2048, so a fork bomb or a thread leak in it could take every"
                         " process the Pi can start" % name)
+    if svc.get("read_only") is not True and name not in WRITABLE:
+        problems.append("%s has a writable root, where whatever gets into it can replace its program: read_only, with"
+                        " a tmpfs where it writes" % name)
 print("\n".join(problems) if problems else "CLEAN")
 CAPSPY
 )"
   if [[ "${capabilities}" == CLEAN ]]; then
-    pass "every service drops ALL and adds back only what its start needs, wg-easy NET_ADMIN alone, and each has no-new-privileges and a PID limit of at most 2048"
+    pass "every service drops ALL and adds back only what its start needs, wg-easy NET_ADMIN alone, each has no-new-privileges and a PID limit of at most 2048, and all but those not yet run on one have a read-only root"
   elif [[ "${capabilities}" == UNREADABLE ]]; then
     bad "could not read the services from the stacks' model: their capabilities are unverified"
   else
-    bad "a service keeps or adds a capability it should not:"
+    bad "a service holds more than its start needs:"
     printf '%s\n' "${capabilities}" | sed 's/^/      /'
   fi
 fi
