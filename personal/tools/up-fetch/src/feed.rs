@@ -650,10 +650,10 @@ mod tests {
         assert_eq!(iso(1_797_823_512_345), "2026-12-21T03:25:12.345Z");
     }
 
-    fn state(last_long: Option<&str>) -> State {
+    fn state(last_ok: &str, last_long: &str) -> State {
         State {
-            last_ok: last_long.map(|t| Value::String(t.into())),
-            last_long: last_long.map(|t| Value::String(t.into())),
+            last_ok: Some(last_ok.into()),
+            last_long: Some(last_long.into()),
             ..State::default()
         }
     }
@@ -666,7 +666,7 @@ mod tests {
             .unwrap()
             .as_millisecond();
 
-        let w = window(&state(None), "2026-01-01", now, &tz);
+        let w = window(&State::default(), "2026-01-01", now, &tz);
         assert!(w.long);
         assert_eq!(w.from, "2026-09-22");
         assert_eq!(
@@ -674,8 +674,9 @@ mod tests {
             "midnight in Sydney, before daylight saving"
         );
 
+        let last_ok = "2026-12-21T02:45:00.000Z";
         let w = window(
-            &state(Some("2026-12-20T05:00:00.000Z")),
+            &state(last_ok, "2026-12-20T05:00:00.000Z"),
             "2026-01-01",
             now,
             &tz,
@@ -688,7 +689,7 @@ mod tests {
         );
 
         let w = window(
-            &state(Some("2026-12-20T02:59:59.999Z")),
+            &state(last_ok, "2026-12-20T02:59:59.999Z"),
             "2026-12-01",
             now,
             &tz,
@@ -696,10 +697,10 @@ mod tests {
         assert!(w.long, "a long read more than a day old comes round again");
         assert_eq!(w.from, "2026-12-01", "never before the cut-over");
 
-        let w = window(&state(Some("not a time")), "2026-12-01", now, &tz);
+        let w = window(&state(last_ok, "not a time"), "2026-12-01", now, &tz);
         assert!(w.long);
 
-        let silent = state(Some("2026-08-23T03:00:00.000Z"));
+        let silent = state("2026-08-23T03:00:00.000Z", "2026-08-23T03:00:00.000Z");
         let w = window(&silent, "2026-01-01", now, &tz);
         assert!(w.long);
         assert_eq!(
