@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { generateKeyPairSync, verify } from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 import { assertion, call, JOBS, parseKey, PUBSUB, pullOnce, pushBody, reason, SCOPE, TOKEN_URI, Tokens } from "../relay.mjs";
 
 const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
@@ -92,6 +94,48 @@ test("a refused pull is an error", async () => {
   const { fetchImpl } = google({ pull: 403 });
   const tokens = new Tokens(parseKey(keyFile()), fetchImpl);
   await assert.rejects(pullOnce({ tokens, subscription: SUB, webhook: "http://inbox-zero:3000/api/google/webhook?token=v", fetchImpl }), /PERMISSION_DENIED/);
+});
+
+test("told to stop, it ends the delivery it waits on, posts no more and acknowledges what the webhook took", async () => {
+  const msg = (id) => ({ ackId: `ack-${id}`, message: { data: "", messageId: id } });
+  const { seen, fetchImpl } = google({ messages: [msg("1"), msg("2"), msg("3")] });
+  const stop = new AbortController();
+  const slow = (url, init) => {
+    if (!url.startsWith("http://inbox-zero:3000") || JSON.parse(init.body).message.messageId !== "2") return fetchImpl(url, init);
+    stop.abort();
+    return Promise.reject(init.signal.reason);
+  };
+  const tokens = new Tokens(parseKey(keyFile()), slow);
+  const r = await pullOnce({ tokens, subscription: SUB, webhook: "http://inbox-zero:3000/api/google/webhook?token=v", fetchImpl: slow, stop: stop.signal });
+  assert.deepEqual(r, { delivered: 1, refused: 0, answered: true });
+  assert.deepEqual(seen.acked, ["ack-1"]);
+  assert.equal(seen.posted.length, 1);
+});
+
+test("the relay ends when it is told to, in the middle of a pull or with no answer from Google", async () => {
+  for (const held of [":pull", "/token"]) {
+    // Google answers all but the held request, which waits for its signal.
+    const google = `globalThis.fetch = (url, init) => {
+      if (!String(url).endsWith(${JSON.stringify(held)})) return Promise.resolve(Response.json({ access_token: "at", expires_in: 3600 }));
+      process.stdout.write("held\\n");
+      return new Promise((resolve, reject) => init.signal.addEventListener("abort", () => reject(init.signal.reason)));
+    };`;
+    const child = spawn(process.execPath, ["--import", `data:text/javascript,${encodeURIComponent(google)}`, fileURLToPath(new URL("../relay.mjs", import.meta.url))],
+      { env: { ...process.env, PUBSUB_SUBSCRIPTION: SUB, PUBSUB_KEY: keyFile(), PUBSUB_TOKEN: "v", CRON_SECRET: "s", STATUS: "/dev/null", PULLED: "/dev/null" } });
+    let out = "";
+    child.stderr.on("data", (d) => { out += d; });
+    await new Promise((resolve) => {
+      child.stdout.on("data", (d) => { out += d; if (out.includes("held\n")) resolve(); });
+      child.on("exit", resolve);
+    });
+    const kill = setTimeout(() => child.kill("SIGKILL"), 10_000);
+    child.kill("SIGTERM");
+    const [code] = child.exitCode === null ? await once(child, "close") : [child.exitCode];
+    clearTimeout(kill);
+    assert.equal(code, 0, `${held}: ${out}`);
+    assert.match(out, /^\[relay\] stopped$/m);
+    assert.doesNotMatch(out, /abort/i, "a stop is no failure to log");
+  }
 });
 
 test("a refused assertion is an error", async () => {
