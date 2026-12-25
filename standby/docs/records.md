@@ -86,27 +86,38 @@ refused `version.bind`.
 
 Not run: recursion, for want of upstream DNS on the test host. On the Zero.
 
-### The stack's wait, said every 30 seconds (2026-12-25)
+### The stack's wait and its limits (2026-12-25)
 
-On 2026-12-25, `tools/stack.sh up`'s wait ran against stand-ins for
-`systemctl` and `podman` in a scratch shell, with a line every 2 seconds in
-place of 30. Then the standby ran it for real, in a sandbox box made fresh
-with `--images` (`../docs/sandbox.md`).
+On 2026-12-25, `tools/stack.sh up`'s queued start and its wait ran against
+systemd 257.13 in a box of `localhost/estate-sandbox:trixie`, with plain
+services standing in for containers and a line every 2 seconds in place of 30.
+Then the standby ran it for real, in a sandbox box made fresh with `--images`
+(`../docs/sandbox.md`).
 
-- Eight stand-in units, coming up one a second, one healthy only after 6
-  seconds: a line every 2 seconds named those not yet up and healthy, with
-  each one's state, then `all 8 up and healthy` at 0:13, and the wait
-  returned 0.
-- A unit systemd had stopped restarting was named with the `journalctl`
-  command that says why, and the wait returned 1 at 0:03. One still unhealthy
-  at the deadline was named with its state, and it returned 1. Units up at
-  once printed nothing, and a start that failed returned its status, 4.
+- Before the change: a unit whose start never turned healthy, restarted
+  always, and two units ordered after it. `systemctl start` of their target
+  was still waiting at 90 seconds, its job queued, while systemd restarted the
+  first unit 20 times.
+- The same three under the wait: at 0:05 it named the first as restarted
+  once, and at 0:10 it returned 1, naming it as restarted twice with the
+  commands for its log and its unit's journal. One unit after it still had its
+  job queued, and the other was up.
+- A restart queued while both units of another target were up and healthy:
+  the wait returned 0 only once the unit had started again, 5 seconds later,
+  under a new invocation.
+- A start that neither ended nor restarted, with the stall limit at 8
+  seconds: the wait returned 1 at 0:10, naming it. A unit that failed with no
+  restart was named as failed, and the wait returned 1. A chain of three, each
+  healthy 2 seconds after its start, returned 0 with `all 3 up and healthy`.
 - In the box, setup's preflight, validate, host and firewall steps passed.
-  The stack step said at 0:33 that it waited on 1 of 2, `sb-unbound`
-  starting, then again at 1:04, 1:30 and 2:01, as Unbound cannot pass its
-  health check with no internet. The run was stopped there.
-- Not run: the media VM's stack, whose chains of health checks the lines are
-  for, or the whole 600 seconds on real units.
+  The stack step said every 30 seconds that it waited on 1 of 2,
+  `sb-unbound`, starting until 6:33 and unhealthy from 8:00, as Unbound
+  cannot pass its health check with no internet. At 10:12 it said no unit had
+  come up in the last 10 minutes, named `sb-unbound` and returned 1, and setup
+  stopped there, naming `--from stack` to resume. The packages check then
+  failed `sudo` under its floor, as the run left out the packages step.
+- Not run: the media VM's stack. No real unit ran out gluetun's 300-second
+  start budget twice.
 
 ### Unbound's restart after a pull (2026-12-23)
 

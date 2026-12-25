@@ -12,7 +12,9 @@
 #                                           waited for until it is healthy, as
 #                                           docker compose up -d --wait did,
 #                                           what it still waits for said every
-#                                           30 seconds
+#                                           30 seconds. The wait fails once a
+#                                           unit restarts twice, nothing comes
+#                                           up for 10 minutes or an hour passes
 #   tools/stack.sh <dir> down [service...]  stop the target, or the services named
 #   tools/stack.sh <dir> restart [service...]
 #   tools/stack.sh <dir> ps                 each unit's state and its container's
@@ -84,21 +86,18 @@ case "${cmd}" in
       [[ " ${restart[*]} ${again[*]} " == *" ${u} "* ]] && continue
       [[ "$(pm_ctl is-active "${u}.service" 2>/dev/null)" == active ]] && restart+=("${u}")
     done < <(printf '%s\n' "${changed}"; stack_stale)
-    # systemd returns from a start once each unit's has ended, its health
-    # wait among them, which on a first start takes minutes. So each runs in
-    # the background, watched, and the waits say what they wait for.
-    watched=("${want[@]}")
-    (( ${#watched[@]} )) || mapfile -t watched < <(stack_services)
+    # The starts and restarts are queued, and stack_wait waits for them,
+    # saying what it waits for: systemctl's own wait never ends while a unit
+    # that never turns healthy is restarted, and on a first start it takes
+    # minutes of health checks.
     # shellcheck disable=SC2034  # read by tools/podman.sh's waits
     STACK_SINCE=${SECONDS}
-    stack_up "$@" &
-    stack_watch $! "${watched[@]}"
+    stack_queue start "$@"
     if (( ${#restart[@]} )); then
       echo "Restarting what changed: ${restart[*]}"
-      stack_restart "${restart[@]}" &
-      stack_watch $! "${restart[@]}"
+      stack_queue restart "${restart[@]}"
     fi
-    stack_wait 600 "${want[@]}"
+    stack_wait 3600 "${want[@]}"
     ;;
   down) stack_down "$@" ;;
   restart) stack_restart "$@" ;;

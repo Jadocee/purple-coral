@@ -554,6 +554,59 @@ container is a systemd unit that Quadlet makes from the directory's
   `containers.conf` at one. Podman looks there for netavark and aardvark-dns
   first, and `make smoke` fails the host.
 
+### A stack's start is queued, and its wait has limits (2026-12-25)
+
+`tools/stack.sh up`, which `make up`, `make update` and each setup's stack step
+run, queues the target's start and each restart with `systemctl --no-block`,
+then waits itself (`stack_wait`, tools/podman.sh). Every 5 seconds it reads
+each unit's state, its queued job and its restarts in one `systemctl show`, and
+its container's health from Podman. Every 30 seconds it says what it still
+waits for. It fails, naming what is not up, once systemd has restarted a unit
+twice or no unit has come up for 10 minutes, and an hour bounds the whole. A
+unit restarted twice is named with the commands that show its container's log
+and its unit's journal.
+
+**Why.**
+
+- A unit whose start never turns healthy times out, and `Restart=always`
+  starts it again for good. Each retry queues again the starts of the units
+  ordered after it, so the target's start job never ends, and a blocking
+  `systemctl start` of it never returns. Under systemd 257, a stand-in for
+  gluetun that never turned healthy, with two units after it, held
+  `systemctl start` past 90 seconds while systemd restarted it 20 times
+  (standby/docs/records.md, The stack's wait and its limits). A media VM's
+  stack step was seen waiting there with nothing more printed.
+- A restart queued finds its unit active until the job runs, so a unit with a
+  job queued counts as not up. Otherwise the wait could end before a changed
+  unit restarted.
+- Every unit's start budget is 300 seconds but one on the personal VM, at 420.
+  The longest chain of starts, each ordered after the one before, is also the
+  personal VM's, at 1,320 seconds. Ten minutes with no unit coming up is longer
+  than any one start systemd allows, and a slow chain that keeps coming up is
+  never cut short.
+- Twice rather than once, so that a single failed start is retried before the
+  step gives up. gluetun's second restart comes about 10 minutes after the step
+  starts it.
+
+**Weighed and set aside:**
+
+- One deadline for the whole wait, as the 600 seconds after the start were.
+  One short enough to matter cuts a slow chain, and one long enough holds a
+  broken start for as long.
+- `JobTimeoutSec=` on the target. systemd would cancel the job, but nothing
+  would say which unit held it.
+- Stopping the unit that keeps failing. A tunnel that comes back on its own
+  would then stay down. systemd goes on retrying, and the step names it.
+
+**Do not:**
+
+- Start a target, or a unit ordered after another, with a blocking
+  `systemctl start`. Its job waits for every start ordered before it, which
+  one unit that never turns healthy holds for good.
+- Count a unit with a job queued as up, whatever its state.
+- Set the stall limit below the longest one unit's start budget, which that
+  unit's own start would then trip.
+
 ### sudo is sudo-rs on every host (2026-11-23)
 
 `tools/sudo-rs.sh` puts Debian 13's sudo-rs in the original's place. The

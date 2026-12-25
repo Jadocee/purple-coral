@@ -245,6 +245,19 @@ stack_restart() {
   if (( $# )); then stack_units restart "$@"; else pm_ctl restart "${STACK_PROJECT}.target"; fi
 }
 
+# A start or restart, $1, of the target or of the services named, queued and
+# not waited for, as stack.sh up waits itself (stack_wait).
+stack_queue() {
+  local verb="$1" s c units=()
+  shift
+  (( $# )) || { pm_ctl "${verb}" --no-block "${STACK_PROJECT}.target"; return; }
+  for s in "$@"; do
+    c="$(stack_container "${s}")" || return 1
+    units+=("${c}.service")
+  done
+  pm_ctl "${verb}" --no-block "${units[@]}"
+}
+
 # Each service's unit state and its container's, one line each.
 stack_ps() {
   local s
@@ -327,24 +340,70 @@ stack_unit_journal() {
   fi
 }
 
-# Each of the units given not yet up and healthy, one a line, as its name
-# and, in brackets, its unit's state while that is not active, or its
-# container's health while that is not healthy. A oneshot's unit stays active
-# once its container has finished and gone.
-stack_pending() {
-  local s unit state
+# What says why a unit is not up: its container's log, where the service
+# says why it is not healthy, and its unit's journal, where Podman says why
+# its container did not start.
+stack_why() {
+  printf "sudo journalctl CONTAINER_NAME=%s -n 100 shows its log, and %s its unit's" "$1" "$(stack_unit_journal "$1")"
+}
+
+# One look at the units given. STACK_LEFT holds each not yet up and healthy
+# as its name and, in brackets, its unit's state while that is not active,
+# else its container's health while that is not healthy, with how often
+# systemd has restarted it since the wait began, those it has restarted
+# first. A unit with a job still queued is not up, whatever its state: a
+# restart queued finds it active until the job runs. STACK_LOOPING holds
+# each restarted twice, and STACK_FAILED each systemd has given up
+# restarting. A oneshot's unit stays active once its container has finished
+# and gone.
+declare -gA STACK_BASE=()
+stack_poll() {
+  local s line id="" a="" r="" j="" n state
+  local -A active=() restarts=() job=()
+  local -a restarted=() rest=()
+  STACK_LOOPING=() STACK_FAILED=()
+  # One block a unit, a service's properties ahead of a unit's, so each is
+  # read whole. Job is there only while one is queued.
+  while IFS= read -r line; do
+    case "${line}" in
+      Id=*) id="${line#Id=}" ;;
+      ActiveState=*) a="${line#*=}" ;;
+      NRestarts=*) r="${line#*=}" ;;
+      Job=*) j="${line#*=}" ;;
+      "")
+        if [[ -n "${id}" ]]; then
+          active[${id%.service}]="${a}"
+          restarts[${id%.service}]="${r}"
+          job[${id%.service}]="${j}"
+        fi
+        id="" a="" r="" j="" ;;
+    esac
+  done < <(pm_ctl show -p Id -p ActiveState -p NRestarts -p Job "${@/%/.service}" 2>/dev/null; echo)
   for s in "$@"; do
-    # is-active fails for every state but active, which under set -e, as
-    # stack.sh runs, would end the wait at the first unit still starting.
-    unit="$(pm_ctl is-active "${s}.service" 2>/dev/null)" || true
-    if [[ "${unit}" != active ]]; then
-      printf '%s (%s)\n' "${s}" "${unit:-unknown}"
+    r="${restarts[${s}]:-0}"
+    [[ "${r}" =~ ^[0-9]+$ ]] || r=0
+    # NRestarts counts systemd's own restarts of the unit, and goes back to
+    # 0 at a start asked for, which then counts from there.
+    if [[ -z "${STACK_BASE[${s}]:-}" ]] || (( r < STACK_BASE[${s}] )); then STACK_BASE[${s}]="${r}"; fi
+    n=$(( r - STACK_BASE[${s}] ))
+    a="${active[${s}]:-unknown}"
+    [[ -z "${job[${s}]:-}" || "${a}" == activating || "${a}" == deactivating ]] || a=queued
+    case "${a}" in
+      active)
+        state="$(pm inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "${s}" 2>/dev/null)" || state=none
+        [[ "${state}" == healthy || "${state}" == none ]] && continue ;;
+      failed) STACK_FAILED+=("${s}"); continue ;;
+      *) state="${a}" ;;
+    esac
+    if (( n == 0 )); then
+      rest+=("${s} (${state})")
       continue
     fi
-    state="$(pm inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "${s}" 2>/dev/null)" || state=none
-    [[ "${state}" == healthy || "${state}" == none ]] || printf '%s (%s)\n' "${s}" "${state}"
+    if (( n == 1 )); then state+=", restarted once"; else state+=", restarted ${n} times"; fi
+    restarted+=("${s} (${state})")
+    (( n < 2 )) || STACK_LOOPING+=("${s}")
   done
-  return 0
+  STACK_LEFT=("${restarted[@]}" "${rest[@]}")
 }
 
 # Minutes and seconds since STACK_SINCE, the start of stack.sh up.
@@ -353,69 +412,71 @@ stack_clock() {
   printf '%d:%02d' $(( t / 60 )) $(( t % 60 ))
 }
 
-# Every STACK_EVERY seconds of a wait, one line of what it still waits for:
-# the first six, then how many more, so that a first start's minutes of
-# health checks never look like a hang. $1 is how many units it waits for.
+# Every STACK_EVERY seconds of a wait, one line of what stack_poll last
+# found it still waits for: the first six, then how many more, so that a
+# first start's minutes of health checks never look like a hang. $1 is how
+# many units it waits for.
 STACK_EVERY=30
 stack_progress() {
-  local total="$1" pending shown
-  local -a lines
+  local total="$1" shown
   (( SECONDS - ${STACK_SINCE:-0} >= ${STACK_NEXT:-${STACK_EVERY}} )) || return 0
   STACK_NEXT=$(( (SECONDS - ${STACK_SINCE:-0}) / STACK_EVERY * STACK_EVERY + STACK_EVERY ))
-  shift
-  pending="$(stack_pending "$@")"
-  [[ -n "${pending}" ]] || return 0
-  mapfile -t lines <<<"${pending}"
-  shown="$(printf '%s, ' "${lines[@]:0:6}")"
+  (( ${#STACK_LEFT[@]} )) || return 0
+  shown="$(printf '%s, ' "${STACK_LEFT[@]:0:6}")"
   shown="${shown%, }"
-  (( ${#lines[@]} <= 6 )) || shown+=" and $(( ${#lines[@]} - 6 )) more"
-  echo "$(stack_clock)  waiting on ${#lines[@]} of ${total}: ${shown}"
+  (( ${#STACK_LEFT[@]} <= 6 )) || shown+=" and $(( ${#STACK_LEFT[@]} - 6 )) more"
+  echo "$(stack_clock)  waiting on ${#STACK_LEFT[@]} of ${total}: ${shown}"
   STACK_SAID=1
 }
 
-# Process $1, a start or a restart of units in the background, waited for,
-# with what it still waits for said as stack_progress says it: systemd
-# returns from a start once every unit's start has ended, health waits and
-# all. The units it starts follow $1. Its status is the process's own.
-stack_watch() {
-  local pid="$1"
-  shift
-  while kill -0 "${pid}" 2>/dev/null; do
-    stack_progress "$#" "$@"
-    sleep 1
-  done
-  wait "${pid}"
-}
-
 # Every unit up and every container with a healthcheck healthy, as docker
-# compose up --wait waited: up to $1 seconds, 600 unless given, then those
-# that are not are named. The units given after it, or every one. What it
-# still waits for is said as stack_progress says it, and once anything has
-# been, that every one is up. A failed unit is one systemd has given up
-# restarting, so the wait ends once the rest are up, rather than at the
-# limit, naming it and its journal.
+# compose up --wait waited, the units given or every one, then those that
+# are not are named. What it still waits for is said as stack_progress says
+# it, and once anything has been, that every one is up. It ends sooner once
+# systemd has restarted a unit twice, naming it: a start that never turns
+# healthy is retried for good, and each retry queues again the starts of the
+# units that wait for it, so that a systemctl start of them all would never
+# return (observed, systemd 257). It also ends once no unit has come up for
+# STACK_STALL seconds, which is longer than any one unit's start may take.
+# $1 seconds, 3600 unless given, bound the whole. A failed unit is one
+# systemd has given up restarting, so the wait ends once the rest are up.
+STACK_STALL=600
 stack_wait() {
-  local limit="${1:-600}" deadline s pending left failed
+  local limit="${1:-3600}" deadline moved fewest s
   local -a units
   shift || true
   if (( $# )); then units=("$@"); else mapfile -t units < <(stack_services); fi
   deadline=$(( SECONDS + limit ))
+  moved=${SECONDS}
+  fewest=$(( ${#units[@]} + 1 ))
+  STACK_BASE=()
   while :; do
-    pending="$(stack_pending "${units[@]}")"
-    left="$(grep -v ' (failed)$' <<<"${pending}")" || true
-    failed="$(sed -n 's/ (failed)$//p' <<<"${pending}")"
-    if [[ -z "${left}" ]] || (( SECONDS >= deadline )); then
-      [[ -z "${left}" ]] || echo "Not up and healthy after ${limit} seconds: ${left//$'\n'/ }" >&2
-      while IFS= read -r s; do
-        [[ -z "${s}" ]] || echo "${s} failed, and systemd has stopped restarting it: $(stack_unit_journal "${s}") says why." >&2
-      done <<<"${failed}"
-      [[ -z "${pending}" ]] || return 1
-      [[ "${STACK_SAID:-0}" != 1 ]] || echo "$(stack_clock)  all ${#units[@]} up and healthy"
-      return 0
+    stack_poll "${units[@]}"
+    if (( ${#STACK_LEFT[@]} < fewest )); then
+      fewest=${#STACK_LEFT[@]}
+      moved=${SECONDS}
     fi
-    stack_progress "${#units[@]}" "${units[@]}"
+    (( ${#STACK_LEFT[@]} && ${#STACK_LOOPING[@]} == 0 && SECONDS < deadline && SECONDS - moved < STACK_STALL )) || break
+    stack_progress "${#units[@]}"
     sleep 5
   done
+  if (( ${#STACK_LEFT[@]} )); then
+    (( SECONDS - moved < STACK_STALL )) || echo "No unit has come up in the last $(( STACK_STALL / 60 )) minutes." >&2
+    s="$(printf '%s, ' "${STACK_LEFT[@]}")"
+    echo "Not up and healthy after $(stack_clock): ${s%, }" >&2
+  fi
+  for s in "${STACK_LOOPING[@]}"; do
+    echo "${s} keeps failing to start, and each unit that waits for it waits with it: $(stack_why "${s}")." >&2
+  done
+  for s in "${STACK_FAILED[@]}"; do
+    echo "${s} failed, and systemd has stopped restarting it: $(stack_why "${s}")." >&2
+  done
+  if (( ${#STACK_LEFT[@]} + ${#STACK_FAILED[@]} )); then
+    (( ${#STACK_LEFT[@]} == 0 )) || echo "systemd goes on starting them: make ps shows where each one stands." >&2
+    return 1
+  fi
+  [[ "${STACK_SAID:-0}" != 1 ]] || echo "$(stack_clock)  all ${#units[@]} up and healthy"
+  return 0
 }
 
 # Every image the enabled services pull, at its pin: those COMPOSE_PROFILES
