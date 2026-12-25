@@ -36,8 +36,7 @@ cd "${ROOT}" || exit 1
 # shellcheck source=scripts/lib.sh
 source "${ROOT}/scripts/lib.sh"
 # shellcheck source=../tools/progress.sh
-source "${ROOT}/../tools/progress.sh" ||
-  { echo "tools/ is not checked out beside this directory: git -C ${ROOT}/.. sparse-checkout add tools" >&2; exit 1; }
+source "${STACK_TOOLS}/progress.sh"
 
 # name|needs root|description
 STEPS=(
@@ -148,15 +147,7 @@ run() {
 # First: the env step asks Podman for an earlier install's volumes, and every
 # step after it runs something this installs. A changed pin moves at the next
 # make reload (../tools/host-packages.txt).
-step_packages() {
-  local tool
-  tool="$(cd "${ROOT}/.." && pwd)/tools/host-packages.sh"
-  if [[ ! -x "${tool}" ]]; then
-    echo "    tools/ is not checked out beside this directory: git -C ${ROOT}/.. sparse-checkout add tools" >&2
-    return 1
-  fi
-  run as_root "${tool}" "${ROOT}"
-}
+step_packages() { run as_root "${STACK_TOOLS}/host-packages.sh" "${ROOT}"; }
 
 # The values only the operator knows. The env step asks for each on a
 # terminal and checks it as validate.sh would, so a typo is asked again here
