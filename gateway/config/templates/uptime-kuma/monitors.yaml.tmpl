@@ -27,8 +27,13 @@
 # group, monitors and refusals sit in blocks render.sh keeps only while the
 # address they ask is set, so a Pi with no VM watches none, and a VM set later
 # is watched from the next make reload.
+#
+# Each check is a row in Kuma's database on the card, so a service and its
+# group are asked every two minutes, and a service that fails twice more, a
+# minute apart: one that stops is reported in some four minutes at most. The
+# DNS the house resolves by, and AdGuard with it, is asked each minute.
 defaults:
-  interval: 60
+  interval: 120
   retryInterval: 60
   maxretries: 2
   timeout: 30
@@ -133,6 +138,7 @@ monitors:
     name: AdGuard Home
     group: gateway
     url: http://adguardhome:3000/login.html
+    interval: 60
     routers: [adguard]
   dns-rewrite:
     name: DNS, the private zone
@@ -141,6 +147,7 @@ monitors:
     hostname: auth.${DOMAIN}
     server: ${PI_LAN_IP}
     expect: ${PI_LAN_IP}
+    interval: 60
   # A public name through AdGuard and Unbound, which Unbound's cache answers
   # for up to an hour after recursion stops: AdGuard's upstream, not the WAN.
   dns-recursion:
@@ -149,6 +156,7 @@ monitors:
     type: dns
     hostname: example.com
     server: ${PI_LAN_IP}
+    interval: 60
   # Recursion now, by a name no cache holds, asked of Unbound every five
   # minutes by gateway-recursion.timer (scripts/recursion.sh), whose success
   # alone reports here. Three runs silent, past a blip, is down. In this

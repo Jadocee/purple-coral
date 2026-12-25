@@ -1823,7 +1823,8 @@ esac
 # as unreachable, which crowdsecAppsecUnreachableBlock "false" lets through. A
 # load error in either ends the agent instead, which the restart check catches.
 # Traefik's log is read from its end at each start, so a CrowdSec that started
-# minutes ago may not have seen a line yet. Uptime Kuma writes one a minute.
+# minutes ago may not have seen a line yet. Uptime Kuma's certificate monitor
+# writes one every two minutes.
 if ! need python3; then
   skip "whether CrowdSec parses Traefik's log and AppSec answers: python3 is not installed"
 else

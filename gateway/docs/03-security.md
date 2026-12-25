@@ -59,7 +59,7 @@ touched. Nothing is published, so every household caller sits in
 from outside the trusted ranges. There are two kinds: a DMZ host, which
 `gateway.nft` lets reach Traefik, and the Pi's own containers, whose
 connections arrive from a `${DOCKER_SUBNET}` bridge address (Uptime Kuma's
-certificate monitor asks `auth.${DOMAIN}` every minute, and the engine's
+certificate monitor asks `auth.${DOMAIN}` every two minutes, and the engine's
 whitelist spares it). A caller from the internet through a forward put back
 on the router is dropped by `gateway.nft` before it reaches Traefik. CrowdSec
 can ban a DMZ host, and `lan-only` refuses both kinds in any case, so AppSec
@@ -586,7 +586,7 @@ LAN address, and no other path on `www`. It also checks that `config-render`
 renders the tree, read-only, into the directory the server mounts. `make smoke`
 asks the server itself and fails a file that differs from the render, one that
 no longer carries `.env`'s values, the wrong media type and an expiry inside 14
-days. Uptime Kuma's "security.txt" monitor asks it every minute.
+days. Uptime Kuma's "security.txt" monitor asks it every two minutes.
 
 ## A second factor for every login
 

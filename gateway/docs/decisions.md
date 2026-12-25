@@ -269,9 +269,9 @@ that forwards to another mailbox, or to a Worker, as it is, until
 
 `make smoke` asks `1.1.1.1` for the domain's MX records, which must all be
 Cloudflare's, and reads the routing through the tool, whose lines name no alias
-and no mailbox, since the daily smoke test's output stays in the journal.
-Uptime Kuma asks `1.1.1.1` for them each minute, and passes while any one ends
-in `.mx.cloudflare.net`, as Kuma judges an MX monitor by any record
+and no mailbox, since the daily smoke test's output stays in the journal. Uptime
+Kuma asks `1.1.1.1` for them every two minutes, and passes while any one ends in
+`.mx.cloudflare.net`, as Kuma judges an MX monitor by any record
 (server/monitor-types/dns.js at 2.5.13). A stray record beside Cloudflare's is
 the smoke test's alone to find.
 
@@ -6625,6 +6625,26 @@ smoke keeps the password in `.env`, and its `--check` puts drift in
 rebuild, and every check that ties them to the routes. AutoKuma puts the admin
 password where every socket-proxy reader sees it.
 
+### Uptime Kuma asks a service every two minutes (2026-12-25)
+
+A monitor's `interval` is 120 seconds, its group's too, and its `retryInterval`
+60 with two retries. AdGuard and the two checks of the DNS it answers keep an
+interval of 60.
+
+**Why.** Each check stores a row in Kuma's database, with its indexes and
+running totals: some 47 kB written to the SD card. The 45 monitors of the
+shipped profiles that Kuma asks itself, and their 8 groups, were measured at 3.6
+GB a day asked every minute and 2.0 GB as declared. A monitor reports a service
+down at its third failure, each a minute after the last, so one that stops is
+reported within four minutes, where it was three. DNS is what the whole house
+notices first, so its checks stay as they were.
+
+**What a naive change would break.** The interval back at a minute writes the
+card nearly twice as much for a minute's notice. A shorter `retryInterval`
+reports a container that restarts. The DNS checks past five minutes make the
+heartbeat say Kuma has stopped, as it reads the newest row's age. A group's
+interval changed in the UI is set back at the next `make reload`.
+
 ### A route's monitor asks its backend (2026-10-03)
 
 A route's monitor asks its backend, where Traefik forwards, and the certificate
@@ -8452,9 +8472,9 @@ again (docs/08-proxmox.md §10).
   account that runs the setup asks, as its key opens root there. Root on the Pi
   holds no such key, so `make monitors` and `make smoke` still name each
   monitor.
-- **The run ends with the real state.** Kuma asks each monitor once a minute,
-  so its last answer may be from before a VM came up. The look has Kuma ask
-  each that is not up at once, as **Resume** in its UI does, and waits.
+- **The run ends with the real state.** Kuma asks each monitor every two
+  minutes, so its last answer may be from before a VM came up. The look has Kuma
+  ask each that is not up at once, as **Resume** in its UI does, and waits.
 
 **What a naive change would break.** Moving the monitors step after the VMs'
 leaves the Pi without monitors when that step is skipped or stops. Counting a

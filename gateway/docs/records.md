@@ -3987,6 +3987,14 @@ rendered unit carries the check at upstream's timings.
   found all 17 up in 5 seconds, where Kuma itself asks each once a minute. With
   every service up it counted all 29, and `--check` found nothing changed.
   Before the admin account was made it said so and exited 1.
+- On 2026-12-25, two minutes between checks, under Podman 4.9.3 with the shipped
+  profiles, the 45 monitors Kuma asks itself and their 8 groups, a stand-in
+  answering each. Over the same ten minutes the monitors as they were stored 530
+  rows and wrote 24.8 MB, and as declared now 290 rows and 13.7 MB: 3.6 GB and
+  2.0 GB a day. On the database converged before, `--check` named the interval
+  of 42 monitors and the 8 groups and exited 1, the converge set them, and
+  `--check` then found nothing changed. AdGuard's monitor and the two of DNS
+  were not among them.
 - Not run: on the Pi, in Safari or against real targets.
 
 ### Homepage v2.11.0 (2026-12-23)

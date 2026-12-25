@@ -177,6 +177,7 @@ PROFILES = {"media": "MEDIA_PROFILES", "apps": "APPS_PROFILES", "personal": "PER
 profiles = {group: {p.strip() for p in env.get(var, "").split(",") if p.strip()} for group, var in PROFILES.items()}
 password = env.get("UPTIME_KUMA_PASSWORD", "")
 out = {"groups": groups, "unmonitored": unmonitored, "monitors": {}, "skipped": {}, "status_page": page,
+       "interval": int(defaults.get("interval", 60)),
        "order": {"groups": list(groups), "monitors": list(monitors)}, "maintenance": []}
 
 # A window is HH:MM-HH:MM in the server's zone, which the settings below make
@@ -213,7 +214,7 @@ for key, m in monitors.items():
     kind = m.get("type", "http")
     d = {"name": m["name"], "type": kind, "group": m.get("group"), "routers": m.get("routers") or [],
          "profile": m.get("profile"),
-         "interval": int(m.get("interval", defaults.get("interval", 60))),
+         "interval": int(m.get("interval", out["interval"])),
          "maxretries": 0 if kind == "push" else int(m.get("maxretries", defaults.get("maxretries", 2))),
          "timeout": int(m.get("timeout", defaults.get("timeout", 30)))}
     d["retryInterval"] = d["interval"] if kind == "push" else int(m.get("retryInterval", defaults.get("retryInterval", 60)))
@@ -358,8 +359,8 @@ function differences(have, want) {
 const down = (d, beat) => say("DOWN", [d.name, String(beat.msg || "down").replace(/\s+/g, " "), d.job || "-",
     input.groups[d.group] || d.group || "-", d.group || "-"].join("\t"));
 
-// What each VM's monitors find now. Kuma asks each once a minute, so what one
-// last found may be from before its VM came up: one that is not up is asked
+// What each VM's monitors find now. Kuma asks each every two minutes, so what
+// one last found may be from before its VM came up: one that is not up is asked
 // again at once, as the UI's Resume does, and its answer waited for. A check
 // already under way as this begins does not count.
 async function look(managed) {
@@ -486,13 +487,14 @@ async function main() {
     const parents = {};
     for (const [key, name] of Object.entries(input.groups)) {
         const m = managed["group:" + key];
-        const p = payload({ name, type: "group", interval: 60, retryInterval: 60, maxretries: 0, timeout: 48 }, null, notificationID);
+        const p = payload({ name, type: "group", interval: input.interval, retryInterval: 60, maxretries: 0, timeout: 48 },
+            null, notificationID);
         if (!m) {
             parents[key] = await change("group " + name + " is missing", "added group " + name, () => add("group:" + key, p));
             continue;
         }
         parents[key] = m.id;
-        const diff = differences(m, { name, parent: null });
+        const diff = differences(m, { name, parent: null, interval: p.interval });
         if (diff.length) {
             await change("group " + name + " differs: " + diff.join(", "), "updated group " + name + ": " + diff.join(", "),
                 () => update(m, p));
