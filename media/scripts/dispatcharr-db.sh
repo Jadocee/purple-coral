@@ -207,7 +207,7 @@ carry_exit() {
     if pm_ctl start "${WEB}.service"; then
       echo "Dispatcharr runs on it again. Fix the cause above, then run make up again." >&2
     else
-      echo "Dispatcharr could not be started again: sudo ../tools/stack.sh . up" >&2
+      echo "Dispatcharr could not be started again: make up" >&2
     fi
   fi
   exit "${rc}"

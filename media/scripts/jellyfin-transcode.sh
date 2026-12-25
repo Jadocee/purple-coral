@@ -45,7 +45,7 @@ for var in JELLYFIN_HW_DECODE JELLYFIN_HW_ENCODE; do
   [[ -v "${var}" ]] || { say FAIL "${var} is missing from .env: .env.example has a GTX 1070 Ti's list" >&2; exit 1; }
 done
 if [[ "$(pm inspect -f '{{.State.Running}}' media-jellyfin 2>/dev/null)" != true ]]; then
-  say FAIL "media-jellyfin is not running: sudo ../tools/stack.sh . up jellyfin" >&2
+  say FAIL "media-jellyfin is not running: make up" >&2
   exit 1
 fi
 

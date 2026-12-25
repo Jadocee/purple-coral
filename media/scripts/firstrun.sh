@@ -93,7 +93,7 @@ for p in requests stats tdarr iptv subtitles; do
   c="$(case "${p}" in requests) echo media-seerr ;; stats) echo media-jellystat ;;
        tdarr) echo media-tdarr ;; iptv) echo media-dispatcharr ;; subtitles) echo media-bazarr ;; esac)"
   if ! running "${c}"; then
-    echo "FAIL  ${c} is not running, so it is not set up: sudo ../tools/stack.sh . up" >&2
+    echo "FAIL  ${c} is not running, so it is not set up: make up" >&2
     failed=1
   elif [[ "${p}" == stats ]] && ! jellystat_hash; then
     failed=1

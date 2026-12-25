@@ -1914,7 +1914,7 @@ if [[ ! "${SSO_WAIT}" =~ ^(0|[1-9][0-9]{0,8})$ ]]; then
 fi
 
 if [[ "$(pm inspect -f '{{.State.Running}}' media-homarr 2>/dev/null)" != true ]]; then
-  echo "FAIL  media-homarr is not running: sudo ../tools/stack.sh . up homarr" >&2
+  echo "FAIL  media-homarr is not running: make up" >&2
   exit 1
 fi
 

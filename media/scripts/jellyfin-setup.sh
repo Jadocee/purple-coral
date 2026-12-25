@@ -57,7 +57,7 @@ require_root
 load_env "${ROOT}/.env"
 
 if [[ "$(pm inspect -f '{{.State.Running}}' media-jellyfin 2>/dev/null)" != true ]]; then
-  echo "FAIL  media-jellyfin is not running: sudo ../tools/stack.sh . up jellyfin" >&2
+  echo "FAIL  media-jellyfin is not running: make up" >&2
   exit 1
 fi
 jellyfin_wait_healthy

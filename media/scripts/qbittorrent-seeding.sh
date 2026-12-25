@@ -56,7 +56,7 @@ if [[ -n "${ratio}" && ! "${ratio}" =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
   exit 2
 fi
 if [[ "$(pm_ctl is-active media-qbittorrent.service 2>/dev/null)" != active ]]; then
-  echo "FAIL  media-qbittorrent is not running: sudo ../tools/stack.sh . up qbittorrent" >&2
+  echo "FAIL  media-qbittorrent is not running: make up" >&2
   exit 1
 fi
 autobrr=""
