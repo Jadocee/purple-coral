@@ -437,6 +437,14 @@ elif ! systemctl cat keepalived.service >/dev/null 2>&1; then
 elif ! systemctl is-active --quiet keepalived; then
   bad "keepalived is installed but not active: this Pi cannot hold DNS_VIP. make failover"
 else
+  # A git pull, or a value changed in .env, reaches keepalived only through the
+  # step that installs it.
+  if installed="$("${ROOT}/scripts/failover-setup.sh" --check 2>&1)"; then
+    pass "${installed}"
+  else
+    bad "what keepalived runs is not as .env and this checkout give it. make failover applies it:"
+    sed 's/^/      /' <<<"${installed}"
+  fi
   keepalived_log
   # PID 1's lines are readable only with the whole system journal. On a long
   # run the journal's size cap rotates away keepalived's start-up lines, and

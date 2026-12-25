@@ -15,11 +15,17 @@
 # stop it.
 #
 # Idempotent: safe to re-run after changing .env or the template.
+#
+#   ./scripts/failover-setup.sh --check   changes nothing, and says how what is
+#                                         installed differs from what .env and
+#                                         this checkout give, exiting 1
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 # shellcheck source=scripts/lib.sh
 source "${ROOT}/scripts/lib.sh"
+# shellcheck source=../tools/in-force.sh
+source "${STACK_TOOLS}/in-force.sh"
 # shellcheck source=../tools/keepalived-log.sh
 source "${STACK_TOOLS}/keepalived-log.sh"
 
@@ -36,6 +42,7 @@ DROPIN="${DROPIN_DIR}/60-gateway.conf"
 MARKER='^# Rendered by scripts/failover-setup.sh'
 
 if [[ -z "${DNS_VIP:-}" && -z "${STANDBY_LAN_IP:-}" ]]; then
+  [[ "${1:-}" != --check ]] || { echo "failover is off"; exit 0; }
   # A configuration this script did not write is someone else's to remove.
   if [[ -f "${CONF}" ]] && ! grep -qE "${MARKER}" "${CONF}"; then
     echo "Failover is off, but ${CONF} was not written by this script: keepalived left as it is."
@@ -84,6 +91,33 @@ for var in DNS_VIP STANDBY_LAN_IP LAN_IF PI_LAN_IP DOMAIN; do
 done
 
 PROBE_NAMES="vrrp-probe.${DOMAIN} alive.gw-health"
+
+# What it installs, made before anything changes.
+STAGE="$(mktemp -d)"
+trap 'rm -rf "${STAGE}"' EXIT
+render_trees "${ROOT}" "${STAGE}" keepalived >/dev/null
+[[ -s "${STAGE}/keepalived/keepalived.conf" ]] ||
+  { echo "The keepalived template rendered nothing." >&2; exit 1; }
+cat >"${STAGE}/60-gateway.conf" <<'DROPIN'
+# Written by scripts/failover-setup.sh. A filter rebuild or a runaway container
+# must cost the kernel a container, never the process holding DNS_VIP. Should it
+# end all the same, it is started again, or DNS_VIP would stay with the standby
+# until somebody ran make failover. At 10 s a try, systemd's limit of 5 starts in
+# 10 s never ends that.
+[Service]
+OOMScoreAdjust=-900
+Restart=on-failure
+RestartSec=10
+DROPIN
+
+if [[ "${1:-}" == --check ]]; then
+  rc=0
+  same_file "${STAGE}/keepalived/keepalived.conf" "${CONF}" || rc=1
+  same_file "${ROOT}/config/static/keepalived/dns-health.sh" "${HEALTH}" || rc=1
+  same_file "${STAGE}/60-gateway.conf" "${DROPIN}" || rc=1
+  ((rc)) || echo "keepalived's configuration, its probes and its unit are as .env and this checkout give them"
+  exit "${rc}"
+fi
 
 command -v nft >/dev/null ||
   { echo "Install nftables first: apt install nftables" >&2; exit 1; }
@@ -160,12 +194,6 @@ if ! id -u keepalived_script >/dev/null 2>&1; then
     --shell /usr/sbin/nologin keepalived_script
 fi
 
-STAGE="$(mktemp -d)"
-trap 'rm -rf "${STAGE}"; rm -f "${CANDIDATE}"' EXIT
-render_trees "${ROOT}" "${STAGE}" keepalived >/dev/null
-[[ -s "${STAGE}/keepalived/keepalived.conf" ]] ||
-  { echo "The keepalived template rendered nothing." >&2; exit 1; }
-
 # Copies, root-owned all the way down, never symlinks into the checkout: the
 # script runs as keepalived_script, and a path it could write would let it
 # rewrite the probe that decides who answers the LAN's DNS. keepalived 2.3.3
@@ -181,6 +209,7 @@ install -m 0755 -o root -g root "${ROOT}/config/static/keepalived/dns-health.sh"
 # Tested where it will live, beside the scripts and user it names, and moved
 # into place only once it passes, so a bad render never replaces a good file.
 # The test needs both: it resolves the interface and runs the script checks.
+trap 'rm -rf "${STAGE}"; rm -f "${CANDIDATE}"' EXIT
 install -m 0644 -o root -g root "${STAGE}/keepalived/keepalived.conf" "${CANDIDATE}"
 ka_version="$(keepalived -v 2>&1 | head -n 1)" || true
 test_rc=0
@@ -199,17 +228,6 @@ else
 fi
 
 mkdir -p "${DROPIN_DIR}"
-cat >"${STAGE}/60-gateway.conf" <<'DROPIN'
-# Written by scripts/failover-setup.sh. A filter rebuild or a runaway container
-# must cost the kernel a container, never the process holding DNS_VIP. Should it
-# end all the same, it is started again, or DNS_VIP would stay with the standby
-# until somebody ran make failover. At 10 s a try, systemd's limit of 5 starts in
-# 10 s never ends that.
-[Service]
-OOMScoreAdjust=-900
-Restart=on-failure
-RestartSec=10
-DROPIN
 unit_changed=0
 if ! cmp -s "${STAGE}/60-gateway.conf" "${DROPIN}" 2>/dev/null; then
   install -m 0644 -o root -g root "${STAGE}/60-gateway.conf" "${DROPIN}"
