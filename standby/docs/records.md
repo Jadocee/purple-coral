@@ -86,6 +86,28 @@ refused `version.bind`.
 
 Not run: recursion, for want of upstream DNS on the test host. On the Zero.
 
+### The stack's wait, said every 30 seconds (2026-12-25)
+
+On 2026-12-25, `tools/stack.sh up`'s wait ran against stand-ins for
+`systemctl` and `podman` in a scratch shell, with a line every 2 seconds in
+place of 30. Then the standby ran it for real, in a sandbox box made fresh
+with `--images` (`../docs/sandbox.md`).
+
+- Eight stand-in units, coming up one a second, one healthy only after 6
+  seconds: a line every 2 seconds named those not yet up and healthy, with
+  each one's state, then `all 8 up and healthy` at 0:13, and the wait
+  returned 0.
+- A unit systemd had stopped restarting was named with the `journalctl`
+  command that says why, and the wait returned 1 at 0:03. One still unhealthy
+  at the deadline was named with its state, and it returned 1. Units up at
+  once printed nothing, and a start that failed returned its status, 4.
+- In the box, setup's preflight, validate, host and firewall steps passed.
+  The stack step said at 0:33 that it waited on 1 of 2, `sb-unbound`
+  starting, then again at 1:04, 1:30 and 2:01, as Unbound cannot pass its
+  health check with no internet. The run was stopped there.
+- Not run: the media VM's stack, whose chains of health checks the lines are
+  for, or the whole 600 seconds on real units.
+
 ### Unbound's restart after a pull (2026-12-23)
 
 In a sandbox box made fresh with `--images` (`../docs/sandbox.md`), on Debian
