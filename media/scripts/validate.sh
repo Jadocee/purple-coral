@@ -1209,8 +1209,9 @@ fi
 #   input       policy drop, and nothing accepted but replies, loopback,
 #               the listed ICMP, DHCP's answer, SSH on LAN_IF from
 #               @ssh_from, which holds the Pi and ADMIN_SUBNET alone, and
-#               ICMPv6 echo replies on LAN_IF ahead of the first drop, without
-#               which smoke.sh's IPv6 check could never fail
+#               on LAN_IF ICMPv6 echo replies ahead of the first drop and a
+#               multicast querier's question, without either of which
+#               smoke.sh's IPv6 check could never fail
 #   the LAN     the Pi's DNAT'd connections accepted, then all else from
 #               LAN_IF dropped, and nothing else that takes a LAN packet
 #               accepted ahead of that drop
@@ -1438,13 +1439,15 @@ def icmp(m, kind, types, protos, iface=None):
 V4, V6 = {"icmp", "ipv4"}, {"icmpv6", "ipv6-icmp", "ipv6"}
 def echo_reply(m):
     return "meta iifname" in m and icmp(m, "icmpv6", {"echo-reply"}, V6, lan)
+def querier(m):
+    return "meta iifname" in m and icmp(m, "icmpv6", {"mld-listener-query"}, V6, lan)
 def host_service(m):
     keys = set(m)
     if keys == {"ct state"}:
         return replies(m)
     if keys in ({"meta iif"}, {"meta iifname"}):
         return among(m, keys.pop(), {"lo"})
-    if icmp(m, "icmp", ICMP, V4) or icmp(m, "icmpv6", ICMPV6, V6) or echo_reply(m):
+    if icmp(m, "icmp", ICMP, V4) or icmp(m, "icmpv6", ICMPV6, V6) or echo_reply(m) or querier(m):
         return True
     if keys == {"udp sport", "udp dport"}:
         return among(m, "udp sport", {"67"}) and among(m, "udp dport", {"68"})
@@ -1458,8 +1461,8 @@ if head.get("hook") != "input" or head.get("policy") != "drop":
 inputs = [(r, *parse(r)) for r in rules.get("input", [])]
 more = [show(r) for r, verdict, m, extra in inputs if verdict == "accept" and (extra or not host_service(m))]
 if more:
-    fail(f"the firewall's input chain accepts more than replies, loopback, the listed ICMP, ICMPv6 echo replies on {lan},"
-         f" DHCP's answer and SSH on {lan} from @ssh_from: " + "; ".join(more))
+    fail(f"the firewall's input chain accepts more than replies, loopback, the listed ICMP, ICMPv6 echo replies and"
+         f" multicast queries on {lan}, DHCP's answer and SSH on {lan} from @ssh_from: " + "; ".join(more))
 # smoke.sh pings ff02::1 to prove that Proxmox passes no IPv6. Each answer
 # matches no connection conntrack keeps, so it is invalid, and dropped by
 # the first drop it meets: the check could then never fail.
@@ -1469,6 +1472,10 @@ if echo_at is None or drop_at is not None and drop_at < echo_at:
     fail(f"the firewall's input chain does not accept ICMPv6 echo replies on {lan} ahead of its first drop, as"
          f" iifname {lan} icmpv6 type echo-reply accept: each answer to smoke.sh's ping of ff02::1 is one conntrack"
          " calls invalid, so its check that Proxmox passes no IPv6 could never fail")
+if not any(v == "accept" and not x and querier(m) for _, v, m, x in inputs):
+    fail(f"the firewall's input chain does not accept multicast queries on {lan}, as iifname {lan} icmpv6 type"
+         " mld-listener-query accept: on a LAN with a querier, a bridge that snoops then passes this VM no host's"
+         " question for its address, and smoke.sh's check that Proxmox passes no IPv6 could never fail")
 
 # The forward chain, in order: each drop the house relies on, and every
 # accept ahead of it that could take what it drops.
@@ -1626,9 +1633,9 @@ for i in sorted(defeats):
     fail(f"the firewall's forward chain accepts, ahead of the drop of {'. Of '.join(what)}: {show(r)}")
 if not out:
     out.append(f"OK the firewall holds its shape: the VM answers SSH from the Pi and ADMIN_SUBNET alone, and hears"
-               f" IPv6 echo replies on {lan}. {lan} reaches a container from the Pi alone, and no container reaches"
-               " a published port. media_vpn sends the tunnel alone. media_direct and podman0 reach DNS_SERVERS"
-               " and the internet and no other host at home, podman0 no container. No network reaches another, and"
+               f" IPv6 echo replies and multicast queries on {lan}. {lan} reaches a container from the Pi alone, and no"
+               " container reaches a published port. media_vpn sends the tunnel alone. media_direct and podman0 reach"
+               " DNS_SERVERS and the internet and no other host at home, podman0 no container. No network reaches another, and"
                " media_apps and media_db reach within. The Pi's 443 is reached from fixed addresses alone, an"
                " undeclared bridge reaches nothing, and the file makes no other table")
 print("\n".join(out))

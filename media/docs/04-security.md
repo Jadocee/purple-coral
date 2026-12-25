@@ -19,7 +19,7 @@ directory declares it.
 | Forward chain: DNAT'd connections from `@pi` only | every LAN host but the Pi, at every published port, including ports added later | `validate.sh` reads the forward chain's shape: the Pi's accept, `@pi` being `PI_LAN_IP` alone, then the LAN's drop. So do the smoke test and the check below, from a LAN client |
 | Forward chain: `iifname LAN_IF drop` | a LAN host routing to container addresses directly | `validate.sh` fails the drop missing or narrowed, and any accept ahead of it that could take a LAN packet. Nothing else from the LAN is forwarded |
 | Forward chain: every other DNAT'd connection dropped, after the LAN's rules and before anything else accepts | a container on the VM opening a port at `VM_MEDIA_HOST`, which netavark forwards from its bridge to the app's, round the gateway's forward authentication. Proxmox never sees it, as it never leaves the VM | `firewall.sh` refuses to keep a ruleset without the drop below the Pi's accept. `validate.sh` fails it missing, narrowed to an interface or a connection state, ahead of the Pi's accept, or behind any accept but one of replies and the LAN's. Smoke test: a probe on each network with a way out, and on `podman0`, opens none of the published ports at the VM's own address. Every service reaches another by name (docs/03-services.md), never by a published port |
-| Input chain: policy drop, SSH on `LAN_IF` from `@ssh_from` alone, ICMPv6 echo replies on `LAN_IF` ahead of the invalid drop | every LAN host but the Pi and `ADMIN_SUBNET` reaching what listens on the VM itself, SSH among it. The smoke test's IPv6 check passing whatever Proxmox does, as each answer to its ping of `ff02::1` is one conntrack calls invalid | `validate.sh` reads the input chain: policy drop, nothing accepted but replies, loopback, the listed ICMP, the echo replies ahead of the first drop, DHCP's answer and that SSH rule, `@ssh_from` within the Pi and `ADMIN_SUBNET`. So does the check below, and Proxmox's firewall holds it as well |
+| Input chain: policy drop, SSH on `LAN_IF` from `@ssh_from` alone, ICMPv6 echo replies on `LAN_IF` ahead of the invalid drop, and a multicast querier's question there | every LAN host but the Pi and `ADMIN_SUBNET` reaching what listens on the VM itself, SSH among it. The smoke test's IPv6 check passing whatever Proxmox does (the estate's docs/decisions.md, A VM's own firewall lets its IPv6 check fail) | `validate.sh` reads the input chain: policy drop, nothing accepted but replies, loopback, the listed ICMP, the echo replies ahead of the first drop, the querier's question, DHCP's answer and that SSH rule, `@ssh_from` within the Pi and `ADMIN_SUBNET`. So does the check below, and Proxmox's firewall holds it as well |
 | gluetun's namespace | the download side having any interface but gluetun's, a service moved out of it included | `validate.sh`: the members are the services `MEDIA_TUNNELLED` names. Smoke test: each running one shares gluetun's namespace |
 | gluetun's firewall | traffic leaving the namespace outside the tunnel | smoke test: INPUT, OUTPUT, FORWARD policies DROP |
 | Forward chain: `media-vpn` sends the tunnel's UDP only | a leak even with gluetun's firewall flushed | smoke test, with a probe beside gluetun on `media_vpn` |
@@ -78,13 +78,11 @@ directory declares it.
 | `.env` readable by its owner alone, mode 600 | every local account reading every secret in it, once a restore decrypted with a redirect, or a copy, has left it at the umask | `validate.sh` fails any other mode. The env step, which `make reload` runs before it, sets 600 again |
 
 Every "smoke test" row was also run against a stand-in LAN and provider, and
-each negative one was made to fail on purpose, but two. The probe of the
+each negative one was made to fail on purpose, but one: the probe of the
 published ports from inside ran in a namespace standing for the VM, with
-Docker's default bridge in `podman0`'s place, and the ping of `ff02::1` has
-not run with table inet media loaded: the test kernel had no IPv6, and its
-IPv4 analogue stood in (docs/gaps.md, item 31). Each reading of the
-firewall's shape by `validate.sh` above was made to fail by templates
-crafted against it. docs/records.md holds what was run and what it showed.
+Docker's default bridge in `podman0`'s place. Each reading of the firewall's
+shape by `validate.sh` above was made to fail by templates crafted against
+it. docs/records.md holds what was run and what it showed.
 
 ## Why the apps keep their own logins
 

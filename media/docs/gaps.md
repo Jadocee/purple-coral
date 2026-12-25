@@ -76,15 +76,6 @@ Not run: the compiled rules loaded around a running VM, which `make smoke`
 on the VM proves, and Proxmox's nftables backend, `proxmox-firewall`, which
 a host may run instead and which reads the same file through its own parser.
 
-### 31. `smoke.sh`'s ping of `ff02::1` has not run with table inet media loaded
-
-Its runs on a kernel with IPv6 had no table inet media in the VM's
-namespace. The line that accepts ICMPv6 echo replies on `LAN_IF` ahead of
-the input chain's drop of invalid packets (docs/decisions.md) was proven by
-its IPv4 analogue alone, since the test kernel has no IPv6
-(docs/records.md). Until a run on the VM, or on a kernel with IPv6 and this
-table loaded, its pass is read, not run.
-
 ### 38. The media VM's 6 GiB is reckoned, not measured
 
 No run here has held the whole stack's memory. The core and the default

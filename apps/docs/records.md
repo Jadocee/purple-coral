@@ -256,18 +256,40 @@ A copy of the template given `table inet f2b-table`, then
 `delete table inet f2b-table`, which leaves the scratch namespace as it
 found it, failed `validate.sh` by the name, and the template passed.
 
-### The input chain's echo-reply line (2026-10-09)
+### The IPv6 check through the VM's own firewall (2026-12-25)
 
-The template rendered by `render_trees` with a veth as `LAN_IF` passed
-`nft -c`, and the table loaded whole in `unshare --net --mount` listed the
-line between `ct state established,related accept` and
-`ct state invalid drop`. With no IPv6 on the test host, its IPv4 analogue
-stood in: a raw-socket broadcast echo sent to a second namespace with a
-fresh identifier each time. The real table heard no broadcast reply and
-answered a unicast ping. The analogue inserted at the line's place heard the
-replies, and placed after the invalid drop, none.
+Real packets on Debian 13's kernel, 6.12.122, under QEMU, with nft 1.1.3 and
+three network namespaces. One was the VM under its rendered table. One was
+Proxmox: `vmbr0` with IPv6 of its own and the VM's own bridge before it, whose
+nft table stood for the file `make proxmox-firewall` prints. One was a LAN
+host that answers IPv6. The VM ran `smoke.sh`'s own lines.
 
-Not run: with IPv6 (docs/gaps.md, item 25).
+- With no table on the VM, the check failed without Proxmox's firewall, naming
+  `vmbr0` and the LAN host, and passed with it. Under the table as it was
+  before 2026-12-25 it passed both ways. Under the table as it is, it fails
+  and passes as with none.
+- On a LAN with a multicast querier, with Proxmox's firewall off, the table as
+  it was passed the check again, and so did one that let out the kernel's
+  advertisement alone or its solicitations beside it. Under the table as it is
+  the check fails there too.
+- Nothing else opened, with Proxmox's firewall off and each side told the
+  other's MAC. A router's advertisement left the VM no address but its
+  link-local one, and no default route. The LAN host opened none of the VM's
+  21 ports over TCP and none of its datagrams arrived. The account that runs
+  the stack opened none of the LAN host's, no datagram of its arrived, and
+  with `CAP_NET_RAW` lent to it none of its ICMPv6 left.
+- What the VM sent as its link came up and the check ran was its kernel's MLD
+  reports and one advertisement, beside root's echo requests.
+- A LAN host can now ping the VM over IPv6 while Proxmox's firewall is off.
+  Just after one asked for the VM's MAC, root on the VM, whom no rule here
+  binds, could open that host's ports over IPv6 as well: 4 of 4, and none
+  under the table as it was. With the kernel's solicitations let out too, root
+  could at any time.
+- `validate.sh` failed the table as it was, and each of 17 faults planted in
+  its template: each accept missing, narrowed, widened or moved, and each drop
+  beside them gone.
+
+Not run: on the VM, or behind Proxmox's own firewall.
 
 ## The services
 

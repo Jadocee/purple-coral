@@ -706,14 +706,28 @@ In scratch network namespaces with `/etc` overlaid, and nft 1.0.9.
   one timed out. The default bridge reached the internet's 80 and 443 and
   the Pi's 53, and nothing else. `firewall.sh` refused the drop removed,
   moved above the Pi's accept, narrowed or made an accept.
-- The input chain's echo-reply line, by its IPv4 analogue, the test kernel
-  having no IPv6: placed before `ct state invalid drop`, it let the router,
-  the Pi and the television answer a broadcast echo. After it, none answered
-  (docs/gaps.md, item 31).
 - The same readings with nft 1.1.3, Debian 13's, passed the tree and failed
   each crafted change, naming it.
 
 Not run: on the VM, or under Podman, whose default bridge is `podman0`.
+
+### The IPv6 check through the VM's own firewall (2026-12-25)
+
+This VM's table and `smoke.sh`'s lines, in the guest and beside the stand-ins
+that the apps VM's docs/records.md describes under the same title.
+
+- With Proxmox's firewall off, the check failed under the table as it was
+  before 2026-12-25, naming `vmbr0` and the LAN host, and passed with it on.
+  Under the table as it is it does the same.
+- On a LAN with a multicast querier, with Proxmox's firewall off, it passed
+  under the table as it was, which left the querier unheard. Under the table
+  as it is it fails there too, and passes with that firewall on.
+- `validate.sh` failed the table as it was, and six of seven faults planted
+  in its input chain: the echo reply's or the querier's line missing, widened
+  or moved. It passed the seventh, `ct state invalid drop` gone, which the
+  chain's policy makes good.
+
+Not run: on the VM, or behind Proxmox's own firewall.
 
 ### Proxmox's firewall around the VM (2026-10-08)
 

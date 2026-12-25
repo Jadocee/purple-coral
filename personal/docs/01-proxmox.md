@@ -314,6 +314,14 @@ option, would take reach away, never grant it.
    neighbour answers. From a LAN machine outside `ADMIN_SUBNET`, the VM no
    longer answers ping (docs/04-security.md).
 
+   See both lines fail once, as they must without this layer. Set the VM's
+   **Firewall > Options > Firewall** to No, which lifts it at once while
+   table inet personal stays in force, and run `sudo make smoke`: it must
+   name the Pi's 80 and each LAN host that answered `ff02::1`. Set it back
+   to Yes and run it again. Linux answers a multicast ping by default. On a
+   LAN where no host does, none is named, and the IPv6 line proves nothing
+   there.
+
 Proxmox does not read `.env`. When `VM_PERSONAL_HOST`, `PI_LAN_IP`,
 `ADMIN_SUBNET` or `DNS_SERVERS` changes, print and write the file again. What
 the VM sends and Proxmox drops is logged in the VM's **Firewall > Log**: a

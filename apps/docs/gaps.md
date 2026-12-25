@@ -50,13 +50,6 @@ passed and each copy decrypted to its archive. A key that could delete
 failed the unit (docs/records.md). Not tried: B2 itself, and AWS, whose IAM
 SeaweedFS stands in for.
 
-### 25. `smoke.sh`'s IPv6 check has not run on a host with IPv6
-
-The test kernels had no IPv6, so only the branch for an interface with no
-IPv6 address ran. The script's side of the ping of `ff02::1`, and both its
-failures, ran against stand-ins for `ip` and `ping`. docs/01-proxmox.md,
-section 6, step 5, has an install see it fail once.
-
 ### 30. The stack has not run whole under Podman
 
 On 2026-11-28 the whole install ran in a Debian 13 test host on Podman,

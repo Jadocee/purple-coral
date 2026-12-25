@@ -50,6 +50,12 @@ table inet media {
     ip protocol icmp icmp type { echo-request, destination-unreachable, time-exceeded } accept
     icmpv6 type { destination-unreachable, packet-too-big, time-exceeded, parameter-problem,
                   echo-request, nd-router-advert, nd-neighbor-solicit, nd-neighbor-advert } accept
+    # On a LAN with a multicast querier, a bridge that snoops, as Proxmox's
+    # does, passes on only the groups each host answers for, and the question
+    # who holds this VM's address comes to one of them. With the querier
+    # unheard, no host could find this VM to answer smoke.sh's ping of
+    # ff02::1, and that check could never fail.
+    iifname "${LAN_IF}" icmpv6 type mld-listener-query accept comment "the LAN's querier asks which multicast groups this VM hears"
     udp sport 67 udp dport 68 accept comment "DHCP, while the address is a lease"
 
     # Host services only. A published container port never arrives here:

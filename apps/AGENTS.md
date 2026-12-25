@@ -207,10 +207,11 @@ VM's forward chain.
     IT-Tools' and PrivateBin's nginx listen on `[::]:8080` and stop at start
     without it. Proxmox's firewall for the VM accepts no IPv6 either way.
     `host-prep.sh` refuses a kernel without `/proc/sys/net/ipv6`, and
-    `smoke.sh` fails when a LAN host answers the VM on `ff02::1`, which
-    `ping` hears only because the input chain accepts ICMPv6 echo replies on
-    `LAN_IF` ahead of its drop of what conntrack calls invalid (section 5).
-    That check has not yet run on a host with IPv6 (section 7, item 25).
+    `smoke.sh` fails when a LAN host answers the VM on `ff02::1`. One can
+    answer only because table inet apps passes ICMPv6 echo replies ahead of
+    its drop of what conntrack calls invalid, the kernel's neighbour
+    advertisements and its side of MLD, each on `LAN_IF` alone (the estate's
+    docs/decisions.md, A VM's own firewall lets its IPv6 check fail).
 15. **The input chain drops by default, and admits SSH from `@ssh_from`
     alone, on `LAN_IF`**: the Pi and `ADMIN_SUBNET`. Beyond SSH it accepts
     established connections, loopback, the ICMP types it lists and DHCP's

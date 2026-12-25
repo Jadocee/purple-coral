@@ -775,16 +775,29 @@ if not out:
             ssh = proto == "tcp" and dport == 22 and src.version == 4 and (src == pi or src in admin)
             port = proto == "tcp" and dport in published and src == pi
             device = src in devices and dport in (omada_tcp if proto == "tcp" else omada_udp if proto == "udp" else ())
+            asked = (proto, dport) == ("icmpv6", "mld-listener-query")
             label = ("SSH from the Pi and ADMIN_SUBNET" if ssh else "the Pi, to a published port" if port else
                      "an Omada device, to the controller's ports" if device else
+                     "the LAN's multicast querier, or no host may find this VM" if asked else
                      "nothing else from the LAN reaches this VM")
-            w.expect(host, "pass" if ssh or port or device else "drop", "input", label, lan_if, src, None,
-                     vm if src.version == 4 else ip("fe80::2"), proto, sport, dport)
+            for on in (lan_if, "wg0") if asked else (lan_if,):
+                w.expect(host, "pass" if (ssh or port or device or asked) and on == lan_if else "drop", "input", label,
+                         on, src, None, vm if src.version == 4 else ip("fe80::2"), proto, sport, dport)
     for proto, sport, dport in [(p, 40000, d) for p in ("tcp", "udp") for d in published | omada_tcp | omada_udp]:
         for src in (pi, *sorted(devices)):
             for to in (vm + 1, lan.network_address + 1):
                 w.expect(host, "drop", "input", "each accept is for VM_APPS_HOST alone", lan_if, src, None, to,
                          proto, sport, dport)
+    # Of what conntrack calls invalid, the answers to smoke.sh's ping of
+    # ff02::1 pass, on LAN_IF alone, or its check could never fail.
+    for src in [pi, admin.network_address, *dict.fromkeys(v6)]:
+        for proto, sport, dport in flows + others[src.version]:
+            answer = (proto, dport) == ("icmpv6", "echo-reply")
+            label = ("an answer to smoke.sh's ping of ff02::1" if answer else
+                     "nothing else that conntrack calls invalid reaches this VM")
+            for on in (lan_if, "wg0") if answer else (lan_if,):
+                w.expect(host, "pass" if answer and on == lan_if else "drop", "input", label, on, src, None,
+                         vm if src.version == 4 else ip("fe80::2"), proto, sport, dport, ct="invalid")
 
     # The VM routes nothing.
     for src in sources:
@@ -797,7 +810,7 @@ if not out:
     # stack's, by its UID, to DNS_SERVERS' 53, then the web on the internet,
     # and never home.
     for uid in (0, 1000, account):
-        for dst in targets + [ip("2606:4700:4700::1111")]:
+        for dst in targets + list(dict.fromkeys(v6)):
             for proto, sport, dport in flows + others[dst.version]:
                 if uid != account:
                     want, label = "pass", "every other account's traffic passes"
@@ -814,6 +827,18 @@ if not out:
                     label = "the stack's account to the web" if want == "pass" else "the stack's account to nothing past the web"
                 w.expect(host, want, "output", label, None, vm if dst.version == 4 else ip("fe80::2"), lan_if, dst,
                          proto, sport, dport, uid=uid)
+    # What no account sent has no UID: the kernel's own. Of its IPv6, its
+    # answers to who holds this VM's address and to which multicast groups it
+    # hears pass, on LAN_IF alone. A host that hears that ping needs the
+    # first to answer it, and a bridge that snoops the second.
+    for dst in [ip("ff02::1"), *dict.fromkeys(v6)]:
+        for proto, sport, dport in flows + others[6]:
+            answer = proto == "icmpv6" and dport in ("nd-neighbor-advert", "mld-listener-report", "mld2-listener-report")
+            label = ("the kernel's answers to its neighbours" if answer else
+                     "nothing else of the kernel's own IPv6 leaves")
+            for on in (lan_if, "wg0") if answer else (lan_if,):
+                w.expect(host, "pass" if answer and on == lan_if else "drop", "output", label, None, ip("fe80::2"), on,
+                         dst, proto, sport, dport)
 
     # The namespace's forward: from a container to its class beyond the
     # namespace, and to no other container, on its own bridge or another.

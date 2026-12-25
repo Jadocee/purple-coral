@@ -126,10 +126,8 @@ Pi (PI_LAN_IP) ──► VM_MEDIA_HOST:<port> ──► table inet media, forwar
    fails any table nft makes of the file beside this one, since a flush, or
    a delete of another table, leaves nothing nft lists.
 10. **A check must be able to fail.** Every check in `validate.sh` and
-    `smoke.sh` was made to fail on purpose (section 8), but the ping of
-    `ff02::1` with table inet media loaded, which section 7, item 31,
-    records as read and not run. A check that cannot run says so and does
-    not count as a pass.
+    `smoke.sh` was made to fail on purpose (section 8). A check that cannot
+    run says so and does not count as a pass.
 11. **Proxmox's firewall around the VM drops by default both ways, ends each
     way in a drop of its own, and lists the internet it grants**, rendered
     from `.env` by `proxmox_firewall` in `scripts/lib.sh` alone.
@@ -147,11 +145,13 @@ Pi (PI_LAN_IP) ──► VM_MEDIA_HOST:<port> ──► table inet media, forwar
     an edit that let the LAN or SSH in would pass every other check here and
     meet Proxmox's firewall alone. The shape:
     - The input chain drops by policy. It accepts nothing but replies,
-      loopback, the listed ICMP, DHCP's answer, ICMPv6 echo replies on
-      `LAN_IF` and SSH on `LAN_IF` from `@ssh_from`, which holds the Pi and
-      `ADMIN_SUBNET` alone. The echo replies come ahead of its first drop,
-      without which `smoke.sh`'s IPv6 check could never fail. What is left is
-      logged as it is dropped, but for broadcast and multicast.
+      loopback, the listed ICMP, DHCP's answer, ICMPv6 echo replies and a
+      multicast querier's question on `LAN_IF`, and SSH on `LAN_IF` from
+      `@ssh_from`, which holds the Pi and `ADMIN_SUBNET` alone. The echo
+      replies come ahead of its first drop. Without them or the question,
+      `smoke.sh`'s IPv6 check could never fail (the estate's
+      docs/decisions.md, A VM's own firewall lets its IPv6 check fail). What
+      is left is logged as it is dropped, but for broadcast and multicast.
     - The forward chain accepts the Pi's DNAT'd connections, `@pi` being
       `PI_LAN_IP` alone, then drops everything else from `LAN_IF`, then
       every other DNAT'd connection (invariant 2). No accept ahead of either

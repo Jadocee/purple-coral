@@ -273,22 +273,6 @@ without IPv6.
 three of the seven at start. A copied nginx configuration falls behind its
 image.
 
-### The input chain accepts ICMPv6 echo replies on `LAN_IF` ahead of `ct state invalid drop` (2026-10-09)
-
-**Why.** `smoke.sh` proves that Proxmox passes no IPv6 by pinging `ff02::1`.
-Each host answers from its own address, which matches no connection
-conntrack keeps for a ping sent to a group, and conntrack starts none for an
-echo reply (`nf_conntrack_proto_icmpv6.c`), so every answer reads as
-invalid. Dropped there, before any accept, the check could never fail. The
-kernel discards an echo reply no ping asked for, so the line opens nothing.
-Its IPv4 analogue, run in a scratch namespace, showed the same: before the
-invalid drop, broadcast echo replies reached the socket, and after it none
-did. The media VM's input chain has the same line.
-
-**What a naive change would break.** Folding it into the chain's ICMPv6 set,
-which comes after the invalid drop, or deleting it as an unsolicited accept,
-leaves the IPv6 check passing whatever Proxmox does.
-
 ### `validate.sh` walks both tables as the kernel evaluates them (2026-10-09)
 
 It walks table inet apps and table inet apps_netns over tens of thousands of

@@ -665,27 +665,6 @@ until `podman network reload --all` wrote it again (observed on Podman
 **What a naive change would break.** Removing the drop-in turns a routine
 restart into an outage.
 
-### The input chain accepts ICMPv6 echo replies on `LAN_IF` ahead of `ct state invalid drop` (2026-10-10)
-
-**Why.** `smoke.sh` proves that Proxmox passes no IPv6 by pinging `ff02::1`.
-Each host answers from its own address, which matches no connection
-conntrack keeps for a ping sent to a group, and conntrack starts none for an
-echo reply (`nf_conntrack_icmpv6_packet`,
-`net/netfilter/nf_conntrack_proto_icmpv6.c`), so every answer is invalid.
-Dropped there, before any accept, the check could never fail on a VM with
-table inet media loaded.
-
-The kernel discards an echo reply no ping asked for, so the line opens
-nothing. Its IPv4 analogue, at this line's place, let the router, the Pi and
-a television answer a broadcast echo, and after the invalid drop none did
-(section 8). The line itself has not met IPv6 with this table loaded
-(section 7, item 31). `validate.sh` fails the line missing, after the first
-drop, folded into the chain's ICMPv6 set or widened past `LAN_IF`.
-
-**What a naive change would break.** Folding it into the ICMPv6 set, which
-comes after the invalid drop, or deleting it as an unsolicited accept,
-leaves the IPv6 check passing whatever Proxmox does.
-
 ## Containers and the stack
 
 ### `PUID` 2000, a service account, by default (2026-10-08)

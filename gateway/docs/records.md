@@ -1074,8 +1074,10 @@ a connection to a port nothing serves.
   the Pi's templates: the drop missing, an accept between the last three rules
   or after them, and eight with some of the ending inside a render guard. It
   passed seven of those eight before it read the guards.
-- Not run: IPv6, which the build machine's kernel lacks, so neighbour discovery
-  above the drop is read, not run. No table was loaded on a host.
+- Not run: IPv6 at the Pi's, the standby's and the runner's tables, which the
+  build machine's kernel lacks, so neighbour discovery above the drop is read
+  there. The other three VMs' met it in a guest (`apps/docs/records.md`, The
+  IPv6 check through the VM's own firewall). No table was loaded on a host.
 
 ### AdGuard's 53 from outside the private ranges (2026-12-02)
 

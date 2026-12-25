@@ -1078,6 +1078,56 @@ A host needs none of them but those a rule above accepts.
 DHCP's answer and IPv6's neighbour discovery arrive by broadcast and multicast,
 and the VMs accept both above it.
 
+### A VM's own firewall lets its IPv6 check fail (2026-12-25)
+
+The media, apps and personal VMs' `smoke.sh` pings `ff02::1`, every host on the
+LAN, and fails if one answers, which proves that Proxmox's firewall passes no
+IPv6. It can only fail where the VM's own table lets an answer through. So each
+table passes three things, on `LAN_IF` alone:
+
+- in, an ICMPv6 echo reply, ahead of the drop of what conntrack calls invalid
+- out, the kernel's neighbour advertisement
+- in, a multicast querier's question, and out, the kernel's reports of the
+  groups it hears (MLD)
+
+The media VM's table drops nothing the VM sends, so there the two outward need
+no rule. Each `validate.sh` fails a table that lacks one of them or widens it.
+
+Little else opened, and that only while Proxmox's firewall is off. A LAN host
+can ping the VM over IPv6, and root on the VM can open a connection to a host
+that has just asked for its address, as root can over IPv4 at any time. The
+account that runs the apps or personal VM's stack still sends no IPv6, and no VM
+takes an address or a route from a router (`accept-ra: false`,
+`gateway/scripts/proxmox-vm.sh`).
+
+**Why.** Without any one of the three, the check passes whatever Proxmox does.
+
+- Each host answers the ping from its own address. conntrack keeps no
+  connection for a ping sent to a group, and starts none for an echo reply
+  (`nf_conntrack_icmpv6_packet`, `nf_conntrack_proto_icmpv6.c`), so every
+  answer is invalid. The kernel discards one that no ping asked for, so the
+  rule opens nothing.
+- A host that hears the ping asks for the VM's MAC address before it can answer,
+  and the VM's kernel tells it. No socket sends that, so it has no UID, and no
+  rule on a UID matches it, `meta skuid !=` included. Until 2026-12-25 the apps
+  and personal VMs' tables accepted other accounts by such a rule and dropped
+  all IPv6 below it. That took the kernel's answer, and the check could not
+  fail on either.
+- The host asks in a multicast group of the VM's. A bridge that snoops, as
+  Proxmox's does, sends a group to every port until the LAN has a querier, and
+  from then on only to a port that has answered it for the group.
+
+**Weighed and set aside:** letting the kernel's neighbour solicitations out as
+well. The VM needs none to be answered, and with them root on it could open a
+connection over IPv6 to a LAN host that never asked for it
+(apps/docs/records.md, The IPv6 check through the VM's own firewall).
+
+**Do not:**
+
+- Fold the echo reply into the chain's set of ICMPv6 types, which comes after
+  the drop of what is invalid, or delete it as an accept nothing asked for.
+- Ask for a UID in a rule for what the kernel sends itself. It has none.
+
 ### What was not taken from How To Secure A Linux Server (2026-12-12)
 
 The baseline was read against How To Secure A Linux Server

@@ -213,6 +213,25 @@ Not run: the VM's own boot (docs/gaps.md, item 41).
 The check is the apps VM's, whose docs/records.md has the copy that failed
 it by the table's name. Here the fixture's files passed.
 
+### The IPv6 check through the VM's own firewall (2026-12-25)
+
+This VM's table and `smoke.sh`'s lines, in the guest and beside the stand-ins
+that the apps VM's docs/records.md describes under the same title.
+
+- Under the table as it was before 2026-12-25 the check passed with Proxmox's
+  firewall off as with it on. Under the table as it is, it fails without it,
+  naming `vmbr0` and the LAN host, and passes with it. On a LAN with a
+  multicast querier it does the same.
+- Nothing else opened, with Proxmox's firewall off and each side told the
+  other's MAC. A router's advertisement left the VM no address but its
+  link-local one, and no default route. The LAN host opened none of the VM's
+  13 ports over TCP and none of its datagrams arrived. The account that runs
+  the stack opened none of the LAN host's, and nothing of its arrived.
+- `validate.sh` failed the table as it was, and each of 17 faults planted in
+  its template.
+
+Not run: on the VM, or behind Proxmox's own firewall.
+
 ### Proxmox's firewall for this VM (2026-10-09)
 
 `proxmox_firewall` printed byte for byte what the media VM's prints for the

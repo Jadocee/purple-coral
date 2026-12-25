@@ -138,9 +138,11 @@ class Table:
         if kind == "meta" and key in ("iifname", "oifname", "iif", "oif"):
             side, names = key[0] + "if", self.strings(right)
             return lambda f: any(f[side] == n or (n.endswith("*") and f[side].startswith(n[:-1])) for n in names) == want
+        # What no socket sent, the kernel's own neighbour discovery among it,
+        # has no UID, and no rule that asks for one matches it, != included.
         if kind == "meta" and key == "skuid":
             uids = {int(u) for u in (right["set"] if isinstance(right, dict) and "set" in right else [right])}
-            return lambda f: (f.get("uid") in uids) == want
+            return lambda f: f.get("uid") is not None and (f["uid"] in uids) == want
         if kind == "meta" and key == "l4proto":
             names = self.protocols(right)
             return lambda f: (f["proto"] in names) == want
@@ -151,10 +153,11 @@ class Table:
         if kind == "meta" and key == "pkttype":
             one = bool({"host", "unicast"} & set(self.strings(right)))
             return lambda f: one == want
-        # Every flow walked is a new connection, DNAT'd or not.
+        # Every flow walked is a new connection, DNAT'd or not, but where the
+        # walk says conntrack calls it otherwise.
         if kind == "ct" and key == "state":
-            new = "new" in self.strings(right)
-            return lambda f: new == want
+            states = self.strings(right)
+            return lambda f: (f.get("ct", "new") in states) == want
         if kind == "ct" and key == "status":
             dnat = "dnat" in self.strings(right)
             return lambda f: (f["dnat"] and dnat) == want
@@ -262,15 +265,15 @@ class Walk:
     def __init__(self):
         self.groups, self.total = {}, 0
 
-    def expect(self, table, want, hook, label, iif, src, oif, dst, proto, sport, dport, dnat=False, uid=None):
+    def expect(self, table, want, hook, label, iif, src, oif, dst, proto, sport, dport, dnat=False, uid=None, ct="new"):
         self.total += 1
         got = table.decide(hook, {"iif": iif or "", "oif": oif or "", "src": src, "dst": dst, "proto": proto,
-                                  "sport": sport, "dport": dport, "dnat": dnat, "uid": uid})
+                                  "sport": sport, "dport": dport, "dnat": dnat, "uid": uid, "ct": ct})
         if got != want:
             g = self.groups.setdefault(f"{table.label}: {label}", [0, ""])
             g[0] += 1
             at = lambda a, p: (f"[{a}]" if a.version == 6 else f"{a}") + (f":{p}" if isinstance(p, int) else "")
-            kind = f"{proto} {dport}" if isinstance(dport, str) else proto
+            kind = ("" if ct == "new" else f"{ct} ") + (f"{proto} {dport}" if isinstance(dport, str) else proto)
             who = f" as UID {uid}" if uid is not None else ""
             g[1] = g[1] or (f"{kind} from {at(src, sport)}{' on ' + iif if iif else ''}{who} to {at(dst, dport)}"
                             f"{' on ' + oif if oif else ''} {'passes' if got == 'pass' else 'is dropped'}")

@@ -223,7 +223,10 @@ the bills' calendar's 8787:8080.
     and `ADMIN_SUBNET` alone. What is left is logged as it is dropped, but
     for broadcast and multicast. Nothing is routed. The output chain holds the
     account's UID to the Pi's 443, the internet and DNS through `@resolvers`
-    (`DNS_SERVERS`), and nothing else at home. In table inet personal_netns,
+    (`DNS_SERVERS`), and nothing else at home. The table also passes, on
+    `LAN_IF`, the few ICMPv6 types a LAN host needs to answer `smoke.sh`'s
+    ping of `ff02::1` (the estate's docs/decisions.md, A VM's own firewall
+    lets its IPv6 check fail). In table inet personal_netns,
     `personal_direct` reaches `DNS_SERVERS` and the internet, and the Pi's
     443 from the Authentik clients' addresses alone. `personal_ingress`
     reaches its three exceptions alone, and the internal networks reach
