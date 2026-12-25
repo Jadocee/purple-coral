@@ -1204,7 +1204,7 @@ On a Debian 13 test host behind a provider's NAT, with no `.env`:
 ### `${WG_HOST}`'s record held DNS-only (2026-12-25)
 
 `tests/wg-record.sh` against a stand-in for Cloudflare's API on a loopback
-port: 18 of 18. The stand-in held two zones, one inside the other, and refused
+port: 19 of 19. The stand-in held two zones, one inside the other, and refused
 any token but the one it knew.
 
 - A proxied record and its duplicate, one named in capitals, were set
@@ -1216,9 +1216,10 @@ any token but the one it knew.
   already was said to be, and a name with no record yet left to the updater.
 - With no token nothing was sent. The token travelled in the header alone and
   was never printed.
-- A token refused, a name in no zone the token reads and an empty `WG_HOST`
-  each exited 1. Answers of 429 and 500 exited 2 with nothing written. A
-  redirect was not followed. An API in clear off the host was refused before
+- A CNAME holding the name exited 1 with its target named, where the updater can
+  make no A record. So did a token refused, a name in no zone the token reads
+  and an empty `WG_HOST`. Answers of 429 and 500 exited 2 with nothing written.
+  A redirect was not followed. An API in clear off the host was refused before
   anything was sent, and an API out of reach exited 2.
 - Not run: against Cloudflare itself, or in the vpn step on the Pi.
 

@@ -9,8 +9,9 @@ setup's vpn step runs it, so make reload does too:
 
 Exits 0 when every such record is DNS-only or there is none yet, which the
 updater makes DNS-only. Exits 0 too when CF_DDNS_API_TOKEN is empty, which
-leaves the record to the operator. Exits 1 when .env, the token or Cloudflare's answer
-will not do, and 2 when Cloudflare could not be reached or could not answer.
+leaves the record to the operator. Exits 1 when .env, the token or Cloudflare's
+answer will not do, or a CNAME holds the name, beside which no A record can be
+made, and 2 when Cloudflare could not be reached or could not answer.
 The token travels in a header alone, never in an argument or the output, and
 no redirect is followed. Standard library only.
 """
@@ -95,10 +96,10 @@ def ask(base, token, method, path, what, body=None, query=None):
     return reply.get("result"), reply.get("result_info") if isinstance(reply.get("result_info"), dict) else {}
 
 
-def every(base, token, path, what, query=None):
+def every(base, token, path, what):
     found, page = [], 1
     while True:
-        result, info = ask(base, token, "GET", path, what, query=dict(query or {}, page=page, per_page=PAGE))
+        result, info = ask(base, token, "GET", path, what, query={"page": page, "per_page": PAGE})
         if not isinstance(result, list):
             stop(1, "Cloudflare answered %s with no list, so nothing was changed." % what)
         found.extend(r for r in result if isinstance(r, dict))
@@ -131,8 +132,14 @@ def main(argv):
         stop(1, "CF_DDNS_API_TOKEN reads no zone that holds %s. The token needs %s." % (host, NEEDS))
     zone = max(held, key=lambda z: len(z["name"]))
     path = "/zones/%s/dns_records" % urllib.parse.quote(zone["id"], safe="")
-    records = [r for r in every(base, token, path, "%s's A records" % zone["name"], query={"type": "A"})
-               if str(r.get("name") or "").lower().rstrip(".") == host and isinstance(r.get("id"), str)]
+    named = [r for r in every(base, token, path, "%s's records" % zone["name"])
+             if str(r.get("name") or "").lower().rstrip(".") == host and isinstance(r.get("id"), str)]
+    alias = next((r for r in named if r.get("type") == "CNAME"), None)
+    if alias:
+        stop(1, "%s is a CNAME to %s in Cloudflare, which makes no A record beside one, so the DDNS updater "
+                "fails at every cycle. Delete the CNAME there, and the updater makes the A record, DNS-only, at "
+                "its next cycle." % (host, alias.get("content")))
+    records = [r for r in named if r.get("type") == "A"]
     if not records:
         say("%s has no A record yet. The DDNS updater makes it, DNS-only, at its next cycle." % host)
         return 0
