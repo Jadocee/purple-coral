@@ -84,7 +84,9 @@ case "${cmd}" in
       [[ -n "${u}" ]] || continue
       (( $# == 0 )) || [[ " ${want[*]} " == *" ${u} "* ]] || continue
       [[ " ${restart[*]} ${again[*]} " == *" ${u} "* ]] && continue
-      [[ "$(pm_ctl is-active "${u}.service" 2>/dev/null)" == active ]] && restart+=("${u}")
+      # A start queued for a unit that is still starting joins that start,
+      # and would leave the container of its old definition running.
+      case "$(pm_ctl is-active "${u}.service" 2>/dev/null)" in active | activating) restart+=("${u}") ;; esac
     done < <(printf '%s\n' "${changed}"; stack_stale)
     # The starts and restarts are queued, and stack_wait waits for them,
     # saying what it waits for: systemctl's own wait never ends while a unit

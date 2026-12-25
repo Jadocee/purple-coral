@@ -619,7 +619,9 @@ arguments.
   4MB`. Postgres reported each, with `wal_compression` lz4,
   `checkpoint_timeout` 15 minutes, `random_page_cost` 1.1 and `jit` off.
 - Its measurements under load ran on the gateway's copy, the same file
-  (gateway/docs/records.md, PostgreSQL 19 on the Pi).
+  (gateway/docs/records.md, PostgreSQL 19 on the Pi), and a stack step's
+  repair of an unfinished cluster on the media VM's (media/docs/records.md,
+  Jellystat's Postgres, left unfinished).
 
 Not run: on the VM, under a memory limit or through a power cut, for which a
 kill and the trace stand in.

@@ -619,6 +619,10 @@ and its unit's journal.
 - A restart queued finds its unit active until the job runs, so a unit with a
   job queued counts as not up. Otherwise the wait could end before a changed
   unit restarted.
+- A changed unit that is still starting is restarted too. systemd joins a
+  start queued for it to the one under way, so the container of its old
+  definition would run on, and the next `up` would find nothing changed. One
+  that is stopping starts again from the new definition without that.
 - Every unit's start budget is 300 seconds but one on the personal VM, at 420.
   The longest chain of starts, each ordered after the one before, is also the
   personal VM's, at 1,320 seconds. Ten minutes with no unit coming up is longer

@@ -240,6 +240,43 @@ host's restart.
 - Not run: `make transcode` and `make ollama` on the card, which the install
   takes next (docs/gaps.md, item 5).
 
+### Jellystat's Postgres, left unfinished (2026-12-25)
+
+`tools/stack.sh`'s `up` over the stats stack, with Jellystat 1.1.12 and
+Postgres 19.0 at their pins, in boxes of the sandbox's image
+(`../docs/sandbox.md`) on Podman 5.4.2, with no internet. The database's
+first start had been killed in the image's temporary server, which left
+`base/1`, `base/4` and `base/5` alone. Its unit then ran from the stacks as
+they were before `start.sh` knew such a cluster, its server stopped by
+SIGSTOP in place of AppArmor's refusals, and `up` ran from this tree.
+
+- The unit went round as it had on the VM, 300 seconds starting and 90
+  stopping, and Jellystat's started as the first round failed. Jellystat
+  crashed where the database refused its connection, and waited where the
+  database took the connection and never answered.
+- `up` then returned 0 after 102 and 103 seconds, 90 of them the old
+  container's stop. The cluster was set aside as `docker.unfinished`, the new
+  container's health check asked over TCP, `jfstat` held Jellystat's 19
+  tables and Jellystat answered 200 on 3000.
+- The same held after 103 and 104 seconds where `up` ran 20 seconds into the
+  unit's first start. A second `up` restarted nothing.
+- It held too where `up` met the unit as it stopped, in its first round and
+  in its second, with its start budget cut to 40 seconds until then. systemd's
+  own restart took the new definition, `up` returned 0 after 79 and 90
+  seconds, and Jellystat answered 3 and 8 seconds later.
+- With `tools/stack.sh` as it was before, an `up` 20 seconds into the first
+  start joined that start. Where the old server went on 25 seconds later,
+  `up` returned 0 after 37 seconds with the old container still up: its
+  health check passed over the socket, `jfstat` did not exist and Jellystat
+  answered nothing. A second `up` changed nothing. Where the server never
+  went on, `up` took 380 seconds.
+- systemd started Jellystat again behind the database's start. On Podman
+  4.9.3 its container was gone half a second after a crash where DNS
+  answered, and 9 seconds after one where it did not, held by npm's lookup of
+  its own newest release.
+
+Not run: on the VM, under AppArmor or beside the other stacks.
+
 ### sudo-rs in sudo's place (2026-11-23)
 
 The host step's OS baseline puts sudo-rs in sudo's place once it reads this
