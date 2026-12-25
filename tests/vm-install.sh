@@ -7,7 +7,8 @@
 # in a mount namespace of its own, where /opt/selfhost is that VM's alone and
 # the stand-in guest agent runs. proxmox-vm.sh, proxmox-ssh.sh, the Pi's
 # setup, smoke and monitors and each VM's setup, smoke and transcode are
-# stand-ins that log what reached them. The rest is the estate's own:
+# stand-ins that log what reached them, and wait where a case has the operator
+# press Ctrl-C or lose the session. The rest is the estate's own:
 # ssh-hold.sh, vm-drive.py, vm-env.py, envfile.py, renovate-key.sh, sudo and
 # sudo-rs, and each VM's make env-import and make proxmox-firewall. A program
 # answers the run's questions as the operator would, wrong answers first:
@@ -30,7 +31,7 @@
 #
 #   4. vm-drive.py alone, sudo's prompt cut at every byte, quoted in other
 #      text, refused and left to the operator, or taken where the command
-#      then quotes a refusal of its own
+#      then quotes a refusal of its own, and Ctrl-C typed
 #   5. setup.sh's vms step, with what it makes of how the installer ends, its
 #      monitors step, which names the VMs not installed yet, and what each
 #      VM's own setup says once it stops
@@ -60,6 +61,10 @@
 #   17. the media VM with no card, so nothing to prove before Start at boot
 #   18. its card failing make transcode with Start at boot on already
 #   19. the media VM's own reload, for the apps VM, going on without a step
+#   20. Ctrl-C in the first VM's setup, in the clone, once a build has shown
+#      its passwords, while a firewall is on trial, at the Pi's smoke test and
+#      at a hidden question, and a session lost with a firewall on trial: the
+#      run ends there, says how far each VM came and leaves nothing half done
 #
 # Each case states what it expects, and the run exits 1 if any does not
 # hold. Run it when vm-install.sh, vm-drive.py, ssh-hold.sh or setup.sh's
@@ -139,6 +144,22 @@ VMS=(media apps personal renovate)
 OH=/home/op
 PC=/tmp/pc
 L=/tmp/log
+
+# hold STAGE: a stand-in says it is at a stage and waits there while
+# /tmp/log/hold-STAGE exists, as the real one is at work for minutes. The
+# wait's own length tells it from any other.
+cat >/usr/local/lib/hold.sh <<'HOLD'
+hold() { if [ -e "/tmp/log/hold-$1" ]; then echo "At $1."; sleep 20.5; fi; }
+HOLD
+# Whether none of them waits any more, within 10 seconds.
+let_go() {
+  local _
+  for _ in $(seq 20); do
+    grep -qsxzE '20[.]5' /proc/[0-9]*/cmdline || return 0
+    sleep 0.5
+  done
+  return 1
+}
 
 # --- the host and its VMs ------------------------------------------------------
 useradd -m -s /bin/bash -G sudo op
@@ -356,6 +377,7 @@ echo
 echo "Keep these in the password manager. They are shown once more, as this run ends:"
 echo "  ${user}'s password, for sudo:          ${pw}"
 echo "  root's password, for the console alone: root-${vm}-pw"
+. /usr/local/lib/hold.sh; hold "build-${vm}"
 if [[ -e "/var/lib/fakeqm/restart-${vm}" ]]; then
   echo "VM ${id} started again, but its guest agent did not answer within 5 minutes. Debian is made all the same." >&2
   echo "Its Console in the web UI shows how far its boot got, and root's password above opens it." >&2
@@ -389,7 +411,8 @@ case " $* " in
 esac
 FAKE
 printf '#!/usr/bin/env bash\necho "setup $* VM_INSTALL=${VM_INSTALL:-}" >>/tmp/log/pi\n[[ ! -e /tmp/log/pi-reload-fails ]] || exit 1\nrm -f .reload-due\n' >/tmp/src/gateway/scripts/setup.sh
-printf '#!/usr/bin/env bash\necho "smoke uid=$(id -u)" >>/tmp/log/pi\n[[ ! -e /tmp/log/smoke-fails ]]\n' >/tmp/src/gateway/scripts/smoke.sh
+printf '#!/usr/bin/env bash\n. /usr/local/lib/hold.sh; hold smoke\necho "smoke uid=$(id -u)" >>/tmp/log/pi\n[[ ! -e /tmp/log/smoke-fails ]]\n' \
+  >/tmp/src/gateway/scripts/smoke.sh
 cat >/tmp/src/gateway/scripts/uptime-kuma.sh <<'FAKE'
 #!/usr/bin/env bash
 echo "monitors uid=$(id -u)$(printf ' [%s]' "$@")" >>/tmp/log/pi
@@ -421,6 +444,7 @@ setup_fake() {
 #!/usr/bin/env bash
 L=/tmp/log/vm-${vm}
 rm -f .setup-left
+. /usr/local/lib/hold.sh; hold setup-${vm}
 ended() { [[ ! -e /tmp/log/late-${vm} ]] || { cp /tmp/log/late-${vm} .setup-left; exit 3; }; exit 0; }
 if [[ "\${1:-}" == --reload ]]; then echo reload >>"\${L}"; [[ ! -e /tmp/log/reload-fails ]] || exit 1; ended; fi
 [[ ! -e /tmp/log/stops-3-${vm} ]] || exit 3
@@ -455,6 +479,10 @@ as_op "${G[@]}" -C /tmp/src add -A
 as_op "${G[@]}" -C /tmp/src commit -q -m tree
 as_op git -C /tmp/src config uploadpack.allowFilter true
 as_op git -C /tmp/src config uploadpack.allowAnySHA1InWant true
+# git's own server side of the VMs' clones, which waits before it sends.
+printf '#!/bin/sh\n. /usr/local/lib/hold.sh\nhold clone >&2\nexec "$@"\n' >/usr/local/libexec/pack
+chmod 0755 /usr/local/libexec/pack
+git config --system uploadpack.packObjectsHook /usr/local/libexec/pack
 as_op git clone -q file:///tmp/src "${PC}" || { echo "The Pi's clone failed"; exit 2; }
 sed -i 's/^FIREWALL_WAIT=20$/FIREWALL_WAIT=1/' "${PC}/gateway/scripts/vm-install.sh"
 
@@ -496,9 +524,11 @@ chown -R op "${OH}/.ssh"
 
 # The operator at the terminal: the command on a terminal of its own as op,
 # each step's answer typed once its pattern has shown and the output has
-# paused. Its status is the command's, or 124 when a pattern never shows.
+# paused. ^C is Ctrl-C, and ^HUP closes the terminal with the shell on it, as
+# a session that drops does. Its status is the command's, or 124 when a pattern
+# never shows, and it says so where the command left the terminal changed.
 cat >/usr/local/lib/answer.py <<'ANSWER'
-import os, pty, pwd, re, select, signal, sys, time
+import os, pty, pwd, re, select, signal, sys, termios, time
 
 steps_file, log_file, user, cmd = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4:]
 text = open(steps_file, encoding="utf-8").read()
@@ -515,6 +545,7 @@ if pid == 0:
            "TERM": "dumb", "LANG": "C.UTF-8"}
     os.execvpe(cmd[0], cmd, env)
 log = open(log_file, "wb")
+modes = termios.tcgetattr(fd)
 seen, step, deadline, code = "", 0, time.monotonic() + 240, None
 while True:
     ready, _, _ = select.select([fd], [], [], 0.3)
@@ -524,14 +555,21 @@ while True:
         except OSError:
             data = b""
         if not data:
+            if termios.tcgetattr(fd) != modes:
+                log.write(b"\n[answer.py] the terminal is not as it was\n")
             break
         log.write(data)
         log.flush()
         seen += data.decode(errors="replace")
         continue
     if step < len(steps) and steps[step][0].search(seen):
-        os.write(fd, (steps[step][1] + "\r").encode())
+        typed = steps[step][1]
         step, seen, deadline = step + 1, "", time.monotonic() + (240 if step + 1 < len(steps) else 900)
+        if typed == "^HUP":
+            os.close(fd)
+            os.killpg(pid, signal.SIGHUP)
+            break
+        os.write(fd, b"\x03" if typed == "^C" else (typed + "\r").encode())
     elif time.monotonic() > deadline:
         what = steps[step][0].pattern if step < len(steps) else "the end"
         log.write(("\n[answer.py] waited in vain for: %s\n" % what).encode())
@@ -693,12 +731,13 @@ n
 STEPS
 expect "... the VM named with it going on without it" bash -c '[[ "$1" == 0 && "$2" == *"The apps VM at 192.0.2.21"* &&
   "$2" != *"The personal VM at 192.0.2.23"* ]]' _ "${rc}" "${out}"
-pi_run "VM=personal apps" <<STEPS
+pi_run "VM=personal apps" <<'STEPS'
 Which\? \[0\] $
-$(printf '\003')
+^C
 STEPS
 expect "Ctrl-C at that question ends the run, not the personal VM's part in it" bash -c '[[ "$1" != 0 &&
-  "$2" != *"is left out"* && "$2" != *"account on the VMs"* ]]' _ "${rc}" "${out}"
+  "$2" == *"No VM was changed, as the run ended before the go-ahead."*"proxmox-vm] Error 130" && "$2" != *"is left out"* && "$2" != *"account on the VMs"* ]]' \
+  _ "${rc}" "${out}"
 expect "... .env as it was" test "$(sha256sum <"${PC}/gateway/.env")" = "${before}"
 sed -i 's/^BACKUP_AGE_RECIPIENT=.*/BACKUP_AGE_RECIPIENT=age1ej70ugnd64m254rfzmexnlz52epe4smf2n65fn0h6j2ltg05f49qfk9g0d/' "${PC}/gateway/.env"
 pi_run "VM=apps" <<'STEPS'
@@ -907,7 +946,7 @@ section "4. vm-drive.py alone, against a VM that prints what the test chooses"
 # the case holds None. The case passes when the terminal shows exactly what it
 # is to show, every byte.
 cat >/usr/local/lib/relay.py <<'RELAY'
-import os, pty, select, sys, termios, time, tty
+import os, pty, select, signal, sys, termios, time, tty
 
 GAP = 0.2  # Longer than the driver waits before it takes a prompt for one.
 ORDINARY = b"[sudo] password for op on the media VM: "
@@ -947,6 +986,8 @@ def case(name, marker):
         return [asks, None, said, asks, None], ANSWERED + b"got pw\r\n" + said.replace(b"\n", b"\r\n") + ANSWERED + b"got pw\r\n"
     if kind == "other":
         return ["raw"] + [x for text in ODD for x in (text, GAP)] + [b"end"], b"".join(ODD) + b"end"
+    if kind == "ctrl-c":
+        return ["interrupted", b"put right\n"], b"at work\r\n^Cput right\r\n"
     return [b"wait [", 2.0, b"==>]\n"], b"wait [==>]\r\n"
 
 
@@ -961,6 +1002,10 @@ def vm(name):
             tty.setraw(0)
         elif step == "still":
             put(b" ANSWERED\n" if select.select([0], [], [], 0.5)[0] else b" ok\n")
+        elif step == "interrupted":
+            signal.signal(signal.SIGINT, lambda *_: None)
+            put(b"at work\n")
+            signal.pause()
         elif step is None:
             echo = termios.tcgetattr(0)
             quiet = echo[:3] + [echo[3] & ~termios.ECHO] + echo[4:]
@@ -993,10 +1038,12 @@ def operator(name):
         elif name.startswith(("typed", "refused")) and seen.endswith(ORDINARY):
             typed += 1
             os.write(fd, b"typed %d\r" % typed)
+        elif name == "ctrl-c" and seen.endswith(b"at work\r\n"):
+            os.write(fd, b"\x03")
     os.close(fd)
     status = os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1])
     want = case(name, b"[estate-0123456789abcdef] password: ")[1]
-    if status or seen != want:
+    if status != (130 if name == "ctrl-c" else 0) or seen != want:
         at = next((i for i, (a, b) in enumerate(zip(seen, want)) if a != b), min(len(seen), len(want)))
         sys.exit("%s: exit %d, then at byte %d %r, not %r" % (name, status, at, seen[max(0, at - 30):at + 60], want[max(0, at - 30):at + 60]))
     if name == "lone" and came[seen.index(b"[") + 1] - came[seen.index(b"[")] < 1:
@@ -1012,7 +1059,7 @@ install -d -m 0755 /usr/local/lib/relay
 printf '#!/bin/sh\nfor last; do :; done\nexec sh -c "$last"\n' >/usr/local/lib/relay/ssh
 chmod 0755 /usr/local/lib/relay/ssh
 declare -A relay=()
-for case in cut:sudo cut:sudo-rs bytes:sudo bytes:sudo-rs quoted:sudo quoted:sudo-rs typed:sudo typed:sudo-rs refused:sudo refused:sudo-rs report:sudo report:sudo-rs other lone; do
+for case in cut:sudo cut:sudo-rs bytes:sudo bytes:sudo-rs quoted:sudo quoted:sudo-rs typed:sudo typed:sudo-rs refused:sudo refused:sudo-rs report:sudo report:sudo-rs other lone ctrl-c; do
   as_op python3 -I /usr/local/lib/relay.py "${case}" >"/tmp/relay-${case}" 2>&1 &
   relay["${case}"]=$!
 done
@@ -1030,6 +1077,7 @@ expect "the one given refused: said, then the same, each time sudo asks" relayed
 expect "... but not by a command that quotes a database's refusal just after it" relayed report:sudo report:sudo-rs
 expect "every other byte passed on as it came" relayed other
 expect "... a bracket at the end of the output too, within a second" relayed lone
+expect "Ctrl-C passed on to the VM, and 130 its end, though the command there ends with 0" relayed ctrl-c
 out="$(as_op python3 -I "${PC}/gateway/scripts/vm-drive.py" op@192.0.2.98 /opt/selfhost/media true 2>&1)"; rc=$?
 expect "ssh's own error shown, and its 255" bash -c '[[ "$1" == 255 && "$2" == *"Connection refused"* ]]' _ "${rc}" "${out}"
 
@@ -1388,8 +1436,9 @@ expect "... the VM's .env read through the guest agent" grep -qxF 'guest exec 11
 # --- 11b. a reload that failed ------------------------------------------------------
 section "11b. the Pi's reload failing, then repeated by the next run"
 as_op sed -i 's/^RENOVATE_HOST_KEY=.*$/RENOVATE_HOST_KEY=/' "${PC}/gateway/.env"
+# With more steps after the go-ahead as arguments.
 renovate_again() {
-  pi_run "VM=renovate" <<'STEPS'
+  pi_run "VM=renovate" < <(cat <<'STEPS'
 account on the VMs \[op\]: $
 
 The Renovate VM's address \[192\.0\.2\.24\]: $
@@ -1401,6 +1450,7 @@ op-sudo-pw
 Go ahead\?.*\[Y/n\] $
 y
 STEPS
+    (( ! $# )) || printf '%s\n' "$@")
 }
 reloads() { log pi | grep -c '^setup --reload'; }
 before="$(reloads)" setups="$(grep -c '^prompt=' "${L}/vm-renovate")"
@@ -1501,7 +1551,7 @@ make: *** [Makefile:$(grep -n 'vm-install.sh' "${PC}/gateway/Makefile" | cut -d:
 # --- 15. what a VM serves without -----------------------------------------------------
 section "15. the media VM's setup going on without two steps, make transcode and both VMs' smoke tests failing"
 media_apps_again() {
-  pi_run "VM=media apps" <<'STEPS'
+  pi_run "VM=media apps" < <(cat <<'STEPS'
 account on the VMs \[op\]: $
 
 The media VM's address \[192\.0\.2\.22\]: $
@@ -1521,6 +1571,7 @@ op-sudo-pw
 Go ahead\?.*\[Y/n\] $
 y
 STEPS
+    (( ! $# )) || printf '%s\n' "$@")
 }
 # How the run's make ends, its recipe's own status the last word.
 errs() { printf 'make: *** [Makefile:%s: proxmox-vm] Error %s' "$(grep -n 'vm-install.sh' "${PC}/gateway/Makefile" | cut -d: -f1)" "$1"; }
@@ -1638,7 +1689,102 @@ ${not_all}
 ${on_media}
 $(errs 3)"
 
+# --- 20. Ctrl-C and a lost session --------------------------------------------------------------
+section "20. Ctrl-C and a session that drops: the run ends there, and says how far each VM came"
+setups="$(grep -c '^prompt=' "${L}/vm-apps")" smokes="$(pi_smokes)"
+touch "${L}/hold-setup-media"
+media_apps_again 'At setup-media\.\s*$' ^C
+rm -f "${L}/hold-setup-media"
+expect "in the first VM's make setup, the last words say where each VM stands" test "$(ending)" = \
+"== the VMs, and what is next for each
+The media VM was not finished, as the run ended in this step of it: make setup, its questions answered from here. make proxmox-vm VM=media on this Pi takes its steps again.
+The apps VM was not finished, as the run ended before it. make proxmox-vm VM=apps on this Pi takes its steps again.
+$(errs 130)"
+expect "... the setup on that VM ended with it" let_go
+expect "... the next VM's setup and the Pi's smoke test not run" test "$(grep -c '^prompt=' "${L}/vm-apps") $(pi_smokes)" = "${setups} ${smokes}"
+
+renovate_afresh() {
+  pi_run "VM=renovate" < <(cat <<'STEPS'
+account on the VMs \[op\]: $
+
+The Renovate VM's address \[192\.0\.2\.24\]: $
+
+the rest: $
+github_pat_TESTTOKEN123
+op's password on the Renovate VM, which its build showed, or Enter to type it at each sudo: $
+op-sudo-pw
+Go ahead\?.*\[Y/n\] $
+y
+STEPS
+    (( ! $# )) || printf '%s\n' "$@")
+}
+find /vm/renovate -mindepth 1 -delete
+chown root: /vm/renovate
+touch "${L}/hold-clone"
+renovate_afresh 'At clone\.\s*$' ^C
+rm -f "${L}/hold-clone"
+expect "in a VM's clone, none is left half made" bash -c '[[ "$1" == *"in this step of it: its checkout of the repository, /opt/selfhost."*"Error 130" ]] &&
+  test ! -e /vm/renovate/.git' _ "${out}"
+renovate_afresh
+expect "... so a run at once after it makes the whole and installs the VM" bash -c '[[ "$1" == 0 && "$2" == *"The Renovate VM, VM 111, is installed at 192.0.2.24."* ]] &&
+  test -f /vm/renovate/renovate/Makefile' _ "${rc}" "${out}"
+
+touch "${L}/hold-build-personal"
+pi_run "VM=personal" <<'STEPS'
+account on the VMs \[op\]: $
+
+The personal VM's address \[192\.0\.2\.23\]: $
+
+Go ahead\?.*\[Y/n\] $
+y
+At build-personal\.\s*$
+^C
+STEPS
+rm -f "${L}/hold-build-personal"
+expect "once a build has shown its VM's passwords, the last words show them too" test "$(ending)" = \
+"== the VMs, and what is next for each
+The personal VM was not finished, as the run ended in this step of it: made on the host by proxmox-vm.sh. make proxmox-vm VM=personal on this Pi takes its steps again.
+
+Each VM's passwords, as its build showed them. Keep them in the password manager:
+  the personal VM, VM 110: op's, for sudo: not-the-password
+    root's, for its Console alone: root-personal-pw
+$(errs 130)"
+
+# A trial long enough to end the run in it.
+as_op sed -i 's/^FIREWALL_WAIT=1$/FIREWALL_WAIT=20/' "${PC}/gateway/scripts/vm-install.sh"
+rm -f /etc/pve/firewall/111.fw
+renovate_again 'A fresh login checks it in 20 seconds\.\s*$' ^C
+expect "with a firewall on trial where there was none, it is taken away, and the run says so" bash -c '[[
+  "$1" == *"/etc/pve/firewall/111.fw is as it was, as the run ended before a fresh login had passed through the new one."*"Error 130" ]] &&
+  test ! -e /etc/pve/firewall/111.fw' _ "${out}"
+printf '[OPTIONS]\nenable: 1\n' >/etc/pve/firewall/111.fw
+renovate_again 'A fresh login checks it in 20 seconds\.\s*$' ^HUP
+expect "... and where a session drops then, the one before is put back" test "$(cat /etc/pve/firewall/111.fw)" = $'[OPTIONS]\nenable: 1'
+as_op sed -i 's/^FIREWALL_WAIT=20$/FIREWALL_WAIT=1/' "${PC}/gateway/scripts/vm-install.sh"
+
+touch "${L}/hold-smoke"
+renovate_again 'At smoke\.\s*$' ^C
+rm -f "${L}/hold-smoke"
+expect "in the Pi's smoke test, the end names what takes it again, and calls it no failure" bash -c '[[
+  "$1" == *"The Renovate VM, VM 111, is installed at 192.0.2.24."*"$2"*"Error 130" && "$1" != *"make smoke failed"* ]]' _ "$(ending)" \
+  "The run ended in this step for the Pi: make smoke, which now checks the VMs as well. sudo make smoke here takes it again."
+
+pi_run "VM=renovate" <<'STEPS'
+account on the VMs \[op\]: $
+
+The Renovate VM's address \[192\.0\.2\.24\]: $
+
+Has it changed\? \[y/N\] $
+
+op's password on the Renovate VM, which its build showed, or Enter to type it at each sudo: $
+^C
+STEPS
+expect "at a hidden question, no VM is changed" bash -c '[[ "$1" == *"No VM was changed, as the run ended before the go-ahead."*"Error 130" ]]' _ "${out}"
 out=""
+expect "none of these runs left its terminal changed" bash -c '! grep -q "the terminal is not as it was" /tmp/transcripts'
+expect "... nor its work folder" bash -c '[[ -z "$(find /tmp -maxdepth 1 -name "tmp.*" -user op)" ]]'
+expect "... nor a command at work on the host, a VM or this Pi" let_go
+
 expect "in none of these runs did the terminal show the marker of sudo's prompt" bash -c '[[ -s "$1" ]] && ! grep -q "\[estate-" "$1"' _ /tmp/transcripts
 
 printf '\n%d passed, %d failed\n' "${passed}" "${failed}"

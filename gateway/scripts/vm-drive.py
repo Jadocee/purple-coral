@@ -19,8 +19,10 @@ VM_NAME for the VM, where the operator is to type. Everything else the VM
 prints reaches the terminal as it comes, and what the operator types reaches
 the VM, so a prompt it leaves is answered by hand. What ssh says before the
 command starts is shown when the command never does. The nonce reaches the
-VM's shell on the session's own input, never in argv. Exits as ssh does: the
-command's own status, or 255. Standard library only.
+VM's shell on the session's own input, never in argv. Exits as ssh does, with
+the command's own status or 255, but with 130 once the operator has typed
+Ctrl-C or the key for quit: the terminal is raw meanwhile, so either reaches the
+VM alone, and this is how the caller hears of it. Standard library only.
 """
 import fcntl
 import os
@@ -43,6 +45,7 @@ MULLVAD = b"Mullvad account number: "
 # sudo's words for a wrong password, and sudo-rs's. Each begins with its name
 # but the first, as what follows an answer may quote a database's refusal.
 WRONG = re.compile(rb"Sorry, try again|sudo: .*(?:incorrect password|[Aa]uthentication failed)")
+STOP = re.compile(rb"[\x03\x1c]")
 QUIET = 0.15
 TAIL = 4096
 WINDOW = 400
@@ -163,7 +166,7 @@ def main():
     # so the line follows the answer, or after ECHO_WAIT with no echo.
     note, note_by = None, 0.0
     sudo_on, mullvad_on, window = bool(password), bool(account), None
-    status = 255
+    status, stopped = 255, False
     try:
         while True:
             watch = [fd] + ([sys.stdin.fileno()] if interactive else [])
@@ -223,7 +226,7 @@ def main():
                     if terminal.asked():
                         terminal.prompt(ordinary)
                     os.write(fd, typed)
-                    pending = None
+                    pending, stopped = None, stopped or bool(STOP.search(typed))
             if note and time.monotonic() >= note_by:
                 terminal.say(note)
                 note = None
@@ -267,7 +270,7 @@ def main():
             pass
     if status < 0:
         status = 128 - status
-    sys.exit(status)
+    sys.exit(130 if stopped else status)
 
 
 if __name__ == "__main__":

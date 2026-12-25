@@ -2107,7 +2107,7 @@ there.
 ### The LAN VMs made and installed from the Pi (2026-12-25)
 
 `tests/vm-install.sh` ran `make proxmox-vm` and the gateway setup's `vms` and
-`monitors` steps as an account of the Pi's in a Debian 13 container: 183 of 183.
+`monitors` steps as an account of the Pi's in a Debian 13 container: 197 of 197.
 A stand-in Proxmox host answered root's SSH with stand-ins for `qm`, `pvesm` and
 `pve-firewall`. Four stand-in VMs answered the operator's, each an sshd in a
 mount namespace of its own offering ML-DSA-44 and Ed25519 host keys. The host's
@@ -2217,8 +2217,9 @@ mount namespace of its own offering ML-DSA-44 and Ed25519 host keys. The host's
   the prompt named the account and the VM and took what the operator typed. A
   database's refused password, quoted by the command just after sudo took its
   own, was not read as sudo's. Every other byte passed on as it came, a bracket
-  at the end of the output within a second. Against a closed port it showed
-  ssh's own error and its 255.
+  at the end of the output within a second. Ctrl-C reached the command, and the
+  driver exited 130 though the command then ended with 0. Against a closed port
+  it showed ssh's own error and its 255.
 - The `vms` step: a dry run said what it would offer, off a terminal and with no
   host it left the VMs, and a host taking no key of the account's was left
   alone. With one that did, it ran the installer, and the real survey found each
@@ -2261,6 +2262,24 @@ mount namespace of its own offering ML-DSA-44 and Ed25519 host keys. The host's
 - The scripts as they were before this failed 13 of the same cases: a VM that
   served and failed its smoke test, or whose setup had gone on past a step, was
   said to have stopped, and the media VM was left with Start at boot off.
+- Ctrl-C ended the run in the media VM's setup, in the Renovate VM's clone, once
+  the personal VM's build had shown its passwords, with a firewall on trial, at
+  the Pi's smoke test and at a hidden question. Its last words said where each
+  VM stood, or that none was changed. No VM after it was touched, nor the Pi's
+  smoke test run. The setup in the VM ended too, and the clone left nothing, so
+  a run at once after it installed the VM. The build's passwords were shown
+  again. The firewall on trial was taken away where there had been none. Where a
+  session dropped instead, the one before was put back. No terminal was left
+  changed, no work folder and no command at work.
+- Before that, Ctrl-C in a VM's `make env-import`, clone, setup or smoke test
+  ended that step alone, and the next VM's began. A clone went on in the VM, and
+  a run at once after it stopped there. A firewall on trial that shut the Pi out
+  stayed on the host, as it did after a lost session. The next run for that VM
+  could not log in, and one with no VM named said it was installed.
+- 25 sessions dropped at a hidden question left no work folder. Where the end
+  was left to the trap on `EXIT` alone, 6 of 25 had.
+- Ctrl-C in the `vms` step of the gateway's own `setup.sh` ended with the same
+  words, then with this Pi's own steps done and `make proxmox-vm` to go on.
 - The host lost once the go-ahead was given: the run ended with a line for the
   VM it had not finished, and the command that goes on.
 - The first runs found five faults, each fixed. `tee /dev/stderr` could not open
@@ -2306,7 +2325,8 @@ mount namespace of its own offering ML-DSA-44 and Ed25519 host keys. The host's
   `monitors` step, run before them, counted three of the media VM's as down.
   Each is fixed, and `tests/install-env.sh` makes each VM's `.env` as an install
   from the Pi leaves it and holds it to that VM's own checks.
-- Not run: a VM installed whole on the host (docs/gaps.md, item 56).
+- Not run: a VM installed whole on the host (docs/gaps.md, item 56), and a run
+  ended there by Ctrl-C or a lost session.
 
 ### The Proxmox pages (2026-11-07)
 

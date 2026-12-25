@@ -865,7 +865,8 @@ The gateway's setup offers the first as its `vms` step, after the host's own
 9. Writes Proxmox's firewall around it to `/etc/pve/firewall/<vmid>.fw`,
    printed on the Pi by the VM directory's own `proxmox-firewall.sh`, never by
    the VM (decisions.md). It keeps the file once a fresh login passes through
-   it, and puts back what was there otherwise. With that, the VM is installed.
+   it, and puts back what was there otherwise, a run that ends before that login
+   among them. With that, the VM is installed.
 10. For the media VM with its card, runs `make transcode`, and sets **Start at
     boot** once it passes. One with no card has nothing to prove, so **Start at
     boot** is set at once. Then, for each VM, runs its `make smoke`.
@@ -895,6 +896,12 @@ that failed stops each, and the next run repeats it. `make proxmox-vm VM=<vm>`
 takes each step again, every one safe to repeat, and asks for the operator's
 password on a VM made before. `tests/vm-install.sh` runs it against a stand-in
 host and four stand-in VMs (records.md).
+
+Ctrl-C ends the whole run, whatever it is at, and so does a session that drops,
+such as the SSH login `make proxmox-vm` was typed in. The same lines then say
+where each VM stands, the passwords of each build after them. A clone cut off
+leaves nothing on the VM. Inside a VM's own setup it reaches that setup as well,
+which its `make proxmox-vm VM=<vm>` takes again from the start.
 
 **Making a LAN VM.** `scripts/proxmox-vm.sh` makes each of the four LAN VMs
 from nothing, and `make proxmox-vm` runs it for each VM it makes. Like

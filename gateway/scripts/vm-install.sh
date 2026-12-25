@@ -62,6 +62,12 @@
 # something is left all the same, for a VM or this Pi's own smoke test, which
 # fails until what only the operator can settle is.
 #
+# Ctrl-C ends the whole run, wherever the command it reaches is running, and so
+# does a session that drops. The same last lines then say how far each VM got.
+# A firewall no fresh login has passed through yet is put back as it was first,
+# and a build cut off before it had shown its VM's passwords is one that did
+# not finish.
+#
 # A step that fails stops its VM alone, but for three. vmbr0 that is still not
 # VLAN-aware stops every build, and storage hdd chosen but not made stops the
 # apps and personal VMs, which would lack their data disks. A first boot that
@@ -94,7 +100,13 @@ WRITER="scripts/vm-install.sh, make proxmox-vm"
 FIREWALL_WAIT=20
 
 die() { printf '%s\n' "$*" >&2; exit 1; }
-step() { printf '\n== %s: %s\n' "${WHAT[$1]:-$1}" "$2"; }
+# step WHO WHAT [AGAIN]: a step's heading, kept for the last words of a run
+# that ends in it, with what takes it again where no VM's own line says so.
+at="" doing="" again=""
+step() {
+  at="$1" doing="$2" again="${3:-}"
+  printf '\n== %s: %s\n' "${WHAT[$1]:-$1}" "$2"
+}
 env_value() { sed -n "s/^${1}=//p" .env | tail -n 1; }
 host_ssh() { ssh -n -o ConnectTimeout=10 -o BatchMode=yes root@"${host}" "$@"; }
 host_run() { ssh -o ConnectTimeout=10 -o BatchMode=yes root@"${host}" "$@"; }
@@ -109,7 +121,7 @@ agent_run() {
 try:
     sys.exit(0 if json.load(sys.stdin).get("exitcode") == 0 else 1)
 except (ValueError, AttributeError):
-    sys.exit(2)'
+    sys.exit(2)' 2>/dev/null
 }
 # Whether a VM's own setup has finished: its schedule step enables its daily
 # smoke test, after every step that makes it serve. As agent_run, 2 when its
@@ -121,13 +133,13 @@ installed() {
   host_ssh test -f "/etc/pve/firewall/${on_host[$1]}.fw" || return 1
   set_up "$1"
 }
-# vm_ssh VM [-n] COMMAND: ssh joins COMMAND's words into one line for the
-# VM's shell, so a caller quotes what that shell must not split.
+# vm_ssh VM [-OPTION]... COMMAND: ssh joins COMMAND's words into one line for
+# the VM's shell, so a caller quotes what that shell must not split.
 vm_ssh() {
-  local vm="$1" quiet=()
+  local vm="$1" opts=()
   shift
-  [[ "$1" != -n ]] || { quiet=(-n); shift; }
-  ssh "${quiet[@]}" -o ConnectTimeout=10 -o BatchMode=yes "${account}@${addr[${vm}]}" "$@"
+  while [[ "$1" == -* ]]; do opts+=("$1"); shift; done
+  ssh "${opts[@]}" -o ConnectTimeout=10 -o BatchMode=yes "${account}@${addr[${vm}]}" "$@"
 }
 in_list() { [[ ",$2," == *",$1,"* ]]; }
 
@@ -175,7 +187,12 @@ fi
 work="$(mktemp -d)"
 declare -A addr=() vmid=() mac=() pass=() rootpw=() hostkey=() result=() todo=()
 chosen=() built=() after=() inside=()
-begun=0
+begun=0 cut=0 ended=0
+# What the last words need of a run that ends part-way: the VM whose build is
+# under way with what that has printed, what is still to come for a VM whose
+# setup and firewall are in place, and a firewall on trial, as its file on the
+# host and what that held before.
+building="" out="" rest="" trial="" trial_old=""
 on_it() { echo "ssh ${account}@${addr[$1]}, then cd ${CHECKOUT}/$1"; }
 # leave VM WHAT HOW: what failed without stopping the VM, and what tries it
 # again, on a line as the VM's own setup writes its own.
@@ -185,11 +202,40 @@ print_todo() {
   printf '%s' "${todo[$1]}"
   echo "  On the VM: $(on_it "$1"). Or make proxmox-vm VM=$1 on this Pi, which takes every step again."
 }
+# What a build has printed, read for its VM's ID, host key and passwords.
+read_build() {
+  local vm="${building}"
+  building=""
+  vmid["${vm}"]="$(sed -n "/^Creating VM \([0-9][0-9]*\), ${vm}: .*/{s//\1/p;q;}" <<<"${out}")"
+  hostkey["${vm}"]="$(awk -v a="${addr[${vm}]}" -v k="${PQ_ALG}" '$1 == a && $2 == k { print $2, $3; exit }' <<<"${out}")"
+  pass["${vm}"]="$(sed -n "/^  ${account}'s password, for sudo: */{s///p;q;}" <<<"${out}")"
+  rootpw["${vm}"]="$(sed -n "/^  root's password, for the console alone: */{s///p;q;}" <<<"${out}")"
+  [[ -z "${pass[${vm}]}" ]] || built+=("${vm}")
+}
+# The firewall on trial put back as it was, within 30 seconds, as no signal
+# ends that once a run is ending.
+firewall_back() {
+  local file="${trial}" put="rm -f ${trial}"
+  [[ -z "${trial_old}" ]] || put="cat >${trial}"
+  trial=""
+  timeout -s KILL 30 ssh -o ConnectTimeout=10 -o BatchMode=yes root@"${host}" "${put}" <<<"${trial_old}" && return 0
+  echo "The host did not take ${file} back as it was, so it may still hold the new one. If this Pi cannot reach the VM, remove it: ssh root@${host} rm ${file}" >&2
+  return 1
+}
 # The run's last words, however it ends: a line for each VM taken, with what
 # is next for it, whatever else is left, and each build's passwords.
 finish() {
   local vm first
+  (( ! ended )) || return 0
+  ended=1
+  trap '' HUP INT QUIT TERM
   rm -rf "${work:?}"
+  # Before a word is said, as the terminal may be gone.
+  if [[ -n "${trial}" ]]; then
+    first="${trial}"
+    ! firewall_back || echo "${first} is as it was, as the run ended before a fresh login had passed through the new one." >&2
+  fi
+  [[ -z "${building}" ]] || read_build
   if (( begun )); then
     printf '\n== the VMs, and what is next for each\n'
     for vm in "${chosen[@]}"; do
@@ -198,15 +244,25 @@ finish() {
           first="section 4"
           [[ "${vm}" != personal ]] || first="sections 2 and 4. The first account to sign in to Actual, Ghostfolio or openNutrition administers it"
           echo "${WHAT[${vm}]^}, VM ${vmid[${vm}]}, is installed at ${addr[${vm}]}. Reserve that address for ${mac[${vm}]:-its MAC} on the router (docs/05-router.md §1). Then its first run: ../${vm}/docs/02-install.md, ${first}."
-          [[ -z "${todo[${vm}]:-}" ]] || print_todo "${vm}" ;;
-        "") echo "${WHAT[${vm}]^} was not finished, as the run ended before it. make proxmox-vm VM=${vm} on this Pi takes its steps again." ;;
+          [[ -z "${todo[${vm}]:-}" ]] || print_todo "${vm}"
+          [[ "${vm}" != "${at}" || -z "${rest}" ]] ||
+            echo "  Still to come as the run ended: ${rest}. make proxmox-vm VM=${vm} on this Pi takes every step again." ;;
+        "")
+          first="before it"
+          [[ "${vm}" != "${at}" ]] || first="in this step of it: ${doing}"
+          echo "${WHAT[${vm}]^} was not finished, as the run ended ${first}. make proxmox-vm VM=${vm} on this Pi takes its steps again." ;;
         *) echo "${WHAT[${vm}]^} stopped at ${result[${vm}]}. Once that is put right, make proxmox-vm VM=${vm} on this Pi takes its steps again."
           # A command its own scripts named above is one of the VM's.
           if [[ -n "${todo[${vm}]:-}" ]]; then print_todo "${vm}"
           elif [[ " ${inside[*]} " == *" ${vm} "* ]]; then echo "  To run a command it names there: $(on_it "${vm}")."; fi ;;
       esac
     done
+    if (( cut )) && [[ -n "${again}" ]]; then
+      echo "The run ended in this step for ${WHAT[${at}]:-${at}}: ${doing}. ${again}"
+    fi
     (( ! ${#after[@]} )) || printf '%s\n' "${after[@]}"
+  elif (( cut )); then
+    printf '\nNo VM was changed, as the run ended before the go-ahead.\n'
   fi
   (( ${#built[@]} )) || return 0
   echo
@@ -265,6 +321,30 @@ if [[ "${1:-}" == --not-installed ]]; then
   not_installed
   exit 0
 fi
+
+# Ctrl-C ends the run and not one step of it, as a lost session does. Without
+# these bash goes on from a child that takes the signal and exits of itself, as
+# ssh does. A lost session's signal comes more than once, and may come as the
+# run ends of itself.
+stop() {
+  (( ! ended )) || return 0
+  cut=1
+  finish
+  exit "$1"
+}
+trap 'stop 129' HUP
+trap 'stop 130' INT
+trap 'stop 131' QUIT
+trap 'stop 143' TERM
+# A command that Ctrl-C or Ctrl-\ reaches without this script: one on a VM, or
+# on the terminal of its own that sudo gives it. Its status says so.
+stoppable() {
+  local rc=0
+  "$@" || rc=$?
+  (( rc != 130 && rc != 131 )) || stop "${rc}"
+  return "${rc}"
+}
+
 survey
 [[ "${kvm}" == yes ]] ||
   die "The host can start no VM, so nothing is asked or made: ${kvm_why}. make proxmox-host CHECK=1 passes once it can."
@@ -625,9 +705,10 @@ for vm in "${remove[@]}"; do
     fail "${vm}" "the removal of VM ${left[${vm}]}, which proxmox-vm.sh explains above"
 done
 
+HOST_AGAIN="The next make proxmox-vm finds how far that came."
 # A disk is wiped by proxmox-vm.sh, which refuses one the host or a VM holds.
 host_wipe() {
-  step "the host" "$1 wiped, for $2"
+  step "the host" "$1 wiped, for $2" "${HOST_AGAIN}"
   host_run bash -s -- --wipe "$1" <scripts/proxmox-vm.sh
 }
 if (( library_wipe )) && pending media; then
@@ -644,7 +725,7 @@ if [[ "${bridge}" != yes || -n "${pool}" ]]; then
   what=() opts=()
   [[ "${bridge}" == yes ]] || what+=("vmbr0 made VLAN-aware")
   [[ -z "${pool}" ]] || { what+=("storage hdd made on ${pool}, for ${pool_whose} data"); opts+=(--hdd "${pool}"); }
-  if (( ${#what[@]} == 2 )); then step "the host" "${what[0]} and ${what[1]}"; else step "the host" "${what[0]}"; fi
+  step "the host" "${what[0]}${what[1]:+ and ${what[1]}}" "${HOST_AGAIN}"
   PROXMOX_RESTART=no ./scripts/proxmox-ssh.sh "${opts[@]}" || true
   survey
   if [[ "${bridge}" != yes ]]; then
@@ -691,16 +772,12 @@ for vm in "${chosen[@]}"; do
       ! in_list omada "${apps_profiles}" || opts+=(--omada) ;;
   esac
   step "${vm}" "made on the host by proxmox-vm.sh"
-  rc=0
+  rc=0 out="" building="${vm}"
   # The build's output shown as it comes, through a copy of this shell's own
   # descriptor: a terminal another account owns cannot be opened again by name.
   out="$({ echo FROM_PI=1; cat scripts/proxmox-vm.sh; } | host_run "bash -s -- $(printf '%q ' "${opts[@]}")" 2>&1 |
     tee >(cat >&2))" || rc=$?
-  vmid["${vm}"]="$(sed -n "/^Creating VM \([0-9][0-9]*\), ${vm}: .*/{s//\1/p;q;}" <<<"${out}")"
-  hostkey["${vm}"]="$(awk -v a="${addr[${vm}]}" -v k="${PQ_ALG}" '$1 == a && $2 == k { print $2, $3; exit }' <<<"${out}")"
-  pass["${vm}"]="$(sed -n "/^  ${account}'s password, for sudo: */{s///p;q;}" <<<"${out}")"
-  rootpw["${vm}"]="$(sed -n "/^  root's password, for the console alone: */{s///p;q;}" <<<"${out}")"
-  [[ -z "${pass[${vm}]}" ]] || built+=("${vm}")
+  read_build
   if (( rc )) || [[ -z "${vmid[${vm}]}" || -z "${hostkey[${vm}]}" || -z "${pass[${vm}]}" ]]; then
     fail "${vm}" "its build, which proxmox-vm.sh explains above"
   fi
@@ -730,7 +807,7 @@ except ValueError:
 words = d.get("out-data", "").split()
 if d.get("exitcode") != 0 or len(words) < 2 or words[0] != sys.argv[1]:
     sys.exit(1)
-print(words[0], words[1])' "${PQ_ALG}"
+print(words[0], words[1])' "${PQ_ALG}" 2>/dev/null
 }
 
 for vm in "${chosen[@]}"; do
@@ -768,7 +845,8 @@ for vm in "${chosen[@]}"; do
   fi
 done
 if [[ -e "${RELOAD_DUE}" ]]; then
-  printf '\n== the Pi: make reload, so it routes and answers the VMs before they install\n'
+  step "the Pi" "make reload, so it routes and answers the VMs before they install" \
+    "The next make proxmox-vm takes it again, as make reload does here."
   if ! VM_INSTALL=1 ./scripts/setup.sh --reload; then
     for vm in "${chosen[@]}"; do pending "${vm}" && result["${vm}"]="the Pi's make reload, which says above what failed and how to finish it"; done
   fi
@@ -820,7 +898,7 @@ drive() {
   shift
   VM_NAME="${WHAT[${vm}]}" VM_SUDO_PASSWORD="${pass[${vm}]:-}" \
     VM_MULLVAD_ACCOUNT="$([[ "${vm}" != media ]] || printf '%s' "${mullvad}")" \
-    python3 -I scripts/vm-drive.py "${account}@${addr[${vm}]}" "${CHECKOUT}/${vm}" env FROM_PI=1 "$@" || rc=$?
+    stoppable python3 -I scripts/vm-drive.py "${account}@${addr[${vm}]}" "${CHECKOUT}/${vm}" env FROM_PI=1 "$@" || rc=$?
   (( ! rc )) || inside+=("${vm}")
   return "${rc}"
 }
@@ -860,7 +938,7 @@ FILL
 # The firewall written on the host, kept once a fresh login passes through
 # it, and put back as it was otherwise.
 firewall() {
-  local vm="$1" fw old had=0 said file="/etc/pve/firewall/${vmid[$1]}.fw"
+  local vm="$1" fw old said file="/etc/pve/firewall/${vmid[$1]}.fw"
   fw="$(render_firewall "${vm}")" || return 1
   if [[ "${fw}" != "[OPTIONS]"$'\n'* || "${fw}" != *$'\n'"enable: 1"$'\n'* || "${fw}" != *$'\n'"policy_in: DROP"$'\n'* ||
     "${fw}" != *$'\n'"[IPSET ipfilter-net0]"$'\n'"${addr[${vm}]}"$'\n'* ]]; then
@@ -871,21 +949,30 @@ firewall() {
     echo "The host's firewall is off, so this file takes effect once it is on (docs/08-proxmox.md §8)."
   grep -q '^net0: .*firewall=1' < <(host_ssh qm config "${vmid[${vm}]}" 2>/dev/null) ||
     echo "VM ${vmid[${vm}]}'s network device has Firewall unticked, so this file takes effect once it is ticked: Hardware, Network Device (net0)."
-  if old="$(host_ssh cat "${file}" 2>/dev/null)"; then had=1; fi
-  if (( had )) && [[ "${old}" == "${fw}" ]]; then
+  # An empty file is no firewall, as none is.
+  if ! old="$(host_ssh "[ ! -e ${file} ] || cat ${file}")"; then
+    echo "${file} could not be read on the host, as ssh says above, so it is as it was." >&2
+    return 1
+  fi
+  if [[ "${old}" == "${fw}" ]]; then
     echo "${file} holds it already."
     return 0
   fi
-  printf '%s\n' "${fw}" | host_run "cat >${file}" || return 1
+  trial_old="${old}" trial="${file}"
+  if ! printf '%s\n' "${fw}" | host_run "cat >${file}"; then
+    ! firewall_back || echo "${file} could not be written on the host, as ssh says above, so it is as it was." >&2
+    return 1
+  fi
   echo "Wrote ${file}. A fresh login checks it in ${FIREWALL_WAIT} seconds."
   sleep "${FIREWALL_WAIT}"
   if said="$(fresh_login "${account}@${addr[${vm}]}" 2>&1)"; then
+    trial=""
     echo "A fresh login passed through it, so it stays."
     return 0
   fi
   printf '%s\n' "${said}" | sed 's/^/  /' >&2
-  if (( had )); then printf '%s\n' "${old}" | host_run "cat >${file}"; else host_ssh rm -f "${file}"; fi
-  echo "A fresh login failed through ${file}, as ssh says above, so it is as it was. Its rules are in ${vm}/docs/01-proxmox.md, Proxmox's firewall around the VM." >&2
+  ! firewall_back ||
+    echo "A fresh login failed through ${file}, as ssh says above, so it is as it was. Its rules are in ${vm}/docs/01-proxmox.md, Proxmox's firewall around the VM." >&2
   return 1
 }
 
@@ -911,6 +998,7 @@ vm_setup() {
 # prove.
 start_at_boot() {
   local conf lines boot="ssh root@${host} qm set ${vmid[media]} --onboot 1, on this Pi"
+  rest="make transcode, Start at boot and make smoke"
   if ! conf="$(host_ssh qm config "${vmid[media]}")"; then
     leave media "at boot" "${boot}, once make transcode passes"
     return 0
@@ -928,6 +1016,7 @@ start_at_boot() {
   else
     step media "Start at boot"
   fi
+  rest="Start at boot and make smoke"
   if host_ssh qm set "${vmid[media]}" --onboot 1 >/dev/null; then
     echo "VM ${vmid[media]} starts at boot from now on."
   else
@@ -935,17 +1024,24 @@ start_at_boot() {
   fi
 }
 
+# The clone runs on a terminal in the VM, whose end git takes as a signal, so
+# one cut off here removes what it has made. Without one it would go on there,
+# under the next run. ssh reads /dev/null, as it would make this terminal raw
+# otherwise, Ctrl-C included. A clone its VM stopped in is a repository with no
+# commit, which is made again.
 install() {
-  local vm="$1" dir="${CHECKOUT}/$1" now moved b=""
+  local vm="$1" dir="${CHECKOUT}/$1" now moved b="" none="git -C ${CHECKOUT} rev-parse -q --verify HEAD >/dev/null 2>&1; [ \$? = 1 ]"
   step "${vm}" "its checkout of the repository, ${CHECKOUT}"
-  if ! vm_ssh "${vm}" -n test -d "${CHECKOUT}/.git"; then
+  if ! vm_ssh "${vm}" -n "[ -d ${CHECKOUT}/.git ] && ! { ${none}; }"; then
     agent_run "${vmid[${vm}]}" sh -c 'install -d -m 0755 "$1" && chown "$2": "$1"' sh "${CHECKOUT}" "${account}" ||
       { echo "The guest agent of VM ${vmid[${vm}]} could not make ${CHECKOUT} ${account}'s." >&2; fail "${vm}" "its checkout"; return 1; }
     [[ -z "${branch}" ]] || b="--branch $(printf '%q' "${branch}")"
-    vm_ssh "${vm}" -n "git clone -q --filter=blob:none --sparse ${b} $(printf '%q' "${url}") ${CHECKOUT}" ||
+    vm_ssh "${vm}" -tt -oLogLevel=ERROR "{ ${none}; } && rm -rf ${CHECKOUT}/.git
+GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND='ssh -oBatchMode=yes' git clone -q --filter=blob:none --no-checkout ${b} $(printf '%q' "${url}") ${CHECKOUT}" </dev/null ||
       { fail "${vm}" "its checkout, which git explains above"; return 1; }
   fi
-  vm_ssh "${vm}" -n "git -C ${CHECKOUT} sparse-checkout set ${vm} tools" || { fail "${vm}" "its checkout's directories"; return 1; }
+  vm_ssh "${vm}" -n "cd ${CHECKOUT} && git sparse-checkout set ${vm} tools && { [ -e .git/index ] || git checkout -q; }" ||
+    { fail "${vm}" "its checkout's directories"; return 1; }
   now="$(vm_ssh "${vm}" -n git -C "${CHECKOUT}" rev-parse HEAD 2>/dev/null)" || now=""
   # Its checkout follows the Pi's to its revision, where git can fast-forward
   # it there, so that a fix pulled on the Pi reaches the VM. git's hint to
@@ -979,11 +1075,15 @@ install() {
   step "${vm}" "Proxmox's firewall around it, /etc/pve/firewall/${vmid[${vm}]}.fw"
   firewall "${vm}" || { fail "${vm}" "Proxmox's firewall around it"; return 1; }
 
+  # Installed, though the run may end before the rest of its steps.
+  result["${vm}"]=ok
+  rest="make smoke"
+  mac["${vm}"]="$(host_ssh qm config "${vmid[${vm}]}" 2>/dev/null | sed -n 's/^net0: [a-z0-9]*=\([0-9A-Fa-f:]*\),.*/\1/p')" || true
   [[ "${vm}" != media ]] || start_at_boot
+  rest="make smoke"
   step "${vm}" "make smoke"
   drive "${vm}" make smoke || leave "${vm}" smoke "make smoke, once what it names above is put right"
-  mac["${vm}"]="$(host_ssh qm config "${vmid[${vm}]}" 2>/dev/null | sed -n 's/^net0: [a-z0-9]*=\([0-9A-Fa-f:]*\),.*/\1/p')" || true
-  result["${vm}"]=ok
+  rest=""
 }
 
 for vm in "${chosen[@]}"; do
@@ -997,7 +1097,7 @@ status=0
 if [[ " ${chosen[*]} " != *" media "* && -n "$(env_value VM_MEDIA_HOST)" ]] &&
   [[ "${result[apps]:-}" == ok || "${result[personal]:-}" == ok ]]; then
   addr[media]="$(env_value VM_MEDIA_HOST)"
-  printf '\n== the media VM: its dashboard given the VMs it links\n'
+  step media "its dashboard given the VMs it links" "make proxmox-vm VM=media on this Pi takes its steps again."
   if ! python3 -I ../tools/vm-env.py export media | vm_ssh media "cd ${CHECKOUT}/media && make -s env-import" ||
     ! vm_setup media --reload; then
     status=3
@@ -1023,19 +1123,20 @@ else
   # the dashboard will show: restarted, since a start joins a run already
   # under way, which may have asked the VM too soon.
   if [[ "${result[renovate]:-}" == ok ]]; then
-    printf '\n== the Pi: the dashboard'"'"'s summary of the pins, which now reads the Renovate VM, in a few minutes\n'
-    sudo systemctl restart gateway-updates-summary.service ||
+    step "the Pi" "the dashboard's summary of the pins, which now reads the Renovate VM, in a few minutes" \
+      "sudo make smoke here was still to come."
+    stoppable sudo systemctl restart gateway-updates-summary.service ||
       echo "gateway-updates-summary.service failed: journalctl -u gateway-updates-summary.service says why." >&2
   fi
-  printf '\n== the Pi: make smoke, which now checks the VMs as well\n'
-  if ! sudo ./scripts/smoke.sh; then
+  step "the Pi" "make smoke, which now checks the VMs as well" "sudo make smoke here takes it again."
+  if ! stoppable sudo ./scripts/smoke.sh; then
     status=3
     after+=("This Pi's make smoke failed, as it says above. What only you can settle, the router's DNS and WG_HOST's record among it, fails it until it is done (docs/01-install.md, Post-install). Then sudo make smoke here.")
   fi
 fi
 
 # What the VMs' monitors find was last said before the VMs were up.
-printf '\n== the Pi: what Uptime Kuma finds on the VMs now, within a minute\n'
+step "the Pi" "what Uptime Kuma finds on the VMs now, within a minute"
 waiting="$(not_installed)" || waiting=""
 sudo ./scripts/uptime-kuma.sh --look --not-installed "${waiting//$'\n'/ }" || true
 exit "${status}"

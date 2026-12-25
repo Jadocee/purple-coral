@@ -8084,6 +8084,37 @@ boot**, and stopping at it, leaves a media VM that serves off after the host's
 next restart. Reading `make setup`'s own status takes a setup that went on for
 one that stopped. Ending with 0 hides what is left from the setup's `vms` step.
 
+### Ctrl-C ends the whole run over the LAN VMs, and so does a lost session (2026-12-25)
+
+`make proxmox-vm` stops at what it is at once Ctrl-C is typed or its session
+drops. It puts back a firewall no fresh login has passed through, then ends as
+any other run does, with a line for each VM and the passwords each build showed
+(docs/08-proxmox.md §10).
+
+**Why.**
+
+- **Ctrl-C ended one step, and the run went on.** Bash goes on from a command
+  that takes the signal and then exits of itself, as ssh does. So the operator
+  who stopped a run of hours stopped one step of one VM, and saw the next VM's
+  begin. A trap for each signal that ends a run now ends this one.
+- **A command on another terminal says so by its status.** While a VM's command
+  runs, the Pi's terminal is raw and Ctrl-C reaches the VM alone, so
+  `scripts/vm-drive.py` exits 130 once it was typed, whatever the command there
+  makes of it. sudo gives its command a terminal of its own too, and returns
+  130.
+- **Nothing half done is left behind.** A firewall on trial may shut the Pi out
+  of its VM, and the next run would have found the file in place. The clone runs
+  on a terminal in the VM, whose end git takes as a signal and removes what it
+  has made. Without one it went on there, under the next run.
+- **What must be done comes before a word is said.** A session that drops takes
+  its terminal first, so a line printed then fails, and its signal comes more
+  than once. The firewall is put back first, and the end runs once, with the
+  signals no longer heard.
+
+**What a naive change would break.** Leaving the end to a trap on `EXIT` alone
+lets a second signal cut it short. Taking the VM's own status for a step stopped
+by Ctrl-C reads a command that ends well after it as done, and the run goes on.
+
 ### A VM not installed yet is told apart from one that is down (2026-12-25)
 
 The monitors step gives a VM not installed yet one line in place of its
