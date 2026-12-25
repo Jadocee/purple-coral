@@ -806,8 +806,12 @@ The gateway's setup offers the first as its `vms` step, after the host's own
    test's timer is not yet enabled. So is one installed whose last run from here
    left something or was cut short, with a line for each thing left: the run
    marks each VM it takes, `.vm-left-<vm>` beside `.env`, until all of it is in
-   place. One whose agent does not answer is named and left to
-   `make proxmox-vm`. With the personal VM chosen, and no
+   place. With its firewall file there, one that is off, or whose agent does not
+   answer, is offered for that mark alone, and is otherwise named and left to
+   `make proxmox-vm VM=<vm>`. Each VM taken that is off is then started, as the
+   media VM is after each restart of its host until step 10 has proved its card.
+   One that does not start, or whose agent does not answer within five minutes,
+   is left out, and the others go on. With the personal VM chosen, and no
    `BACKUP_AGE_RECIPIENT` in this `.env` or that VM's, `make age-key`'s question
    comes first ([01-install.md](01-install.md#the-backups-key-pair)), after the
    `packages` step on a Pi with no `age-keygen` yet, and without an answer that
@@ -880,12 +884,13 @@ The gateway's setup offers the first as its `vms` step, after the host's own
 
 A media VM made before and not taken in the run is given the apps and personal
 VMs just installed, for its dashboard to link, and reloaded. One whose own setup
-has not finished is left to that, which gives it the same. Once every VM taken
-is installed, the Pi's `make smoke` runs. With the Renovate VM installed, the
-dashboard's summary of the pins runs first, a few minutes, since its last run
-asked the VM before it held the Pi's key. Then, whether or not a VM stopped,
-Uptime Kuma asks again each of the VMs' monitors that is not up, within a
-minute, and the run says how many are up and which are not.
+has not finished is left to that, which gives it the same, and so is one that is
+off, with a line at the end. Once every VM taken is installed, the Pi's
+`make smoke` runs. With the Renovate VM installed, the dashboard's summary of
+the pins runs first, a few minutes, since its last run asked the VM before it
+held the Pi's key. Then, whether or not a VM stopped, Uptime Kuma asks again
+each of the VMs' monitors that is not up, within a minute, and the run says how
+many are up and which are not.
 
 However the run went, it ends with a line for each VM taken. One installed has
 its address and MAC, for the router's reservation, the one step of its install
@@ -896,11 +901,11 @@ that failed without stopping the VM, a line each with what tries it again: a
 late step of its setup, `make transcode` and **Start at boot**, or its smoke
 test. The passwords each build showed come after. The run exits 1 where a VM
 taken is not installed. It exits 3 where each one is, and something is left for
-one of them, the personal VM was left out for want of a recipient, or the Pi's
-own `make smoke` failed, as it does until what 01-install.md's Post-install
-leaves to you is done. The setup's `vms` step then passes, and the setup ends
-pointing back at those lines. A later `make proxmox-vm` runs the Pi's smoke test
-again only after a VM it takes, so once what failed it is put right,
+one of them, a VM was left out, as the personal VM is for want of a recipient,
+or the Pi's own `make smoke` failed, as it does until what 01-install.md's
+Post-install leaves to you is done. The setup's `vms` step then passes, and the
+setup ends pointing back at those lines. A later `make proxmox-vm` runs the Pi's
+smoke test again only after a VM it takes, so once what failed it is put right,
 `sudo make smoke` on the Pi is what proves it. A step that fails stops its VM
 alone, but for those step 3 and step 4 name. A reload of this Pi's that failed
 stops each, and the next run repeats it. `make proxmox-vm VM=<vm>` takes each

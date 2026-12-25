@@ -14,7 +14,9 @@
 # run from here left something or was cut short: a VM taken has a mark here,
 # .vm-left-<vm>, until all of it is in place. It surveys the host first,
 # proxmox-vm.sh --survey, and stops there if the host can start no VM or has no
-# vmbr0. Then it asks at once all it needs, so the long work runs unattended:
+# vmbr0. A VM taken that is off is started, and one whose guest agent then
+# never answers is left out. Then it asks at once all it needs, so the long work
+# runs unattended:
 # the recipient the backups are encrypted to, where the personal VM needs one
 # and .env holds none (scripts/age-key.sh, after the packages step where this
 # Pi has no age-keygen yet), the account, each VM's address, the media VM's
@@ -64,8 +66,8 @@
 #
 # It exits 1 where a VM taken is not installed, and 3 where each one is and
 # something is left all the same: for a VM, for this Pi's own smoke test, which
-# fails until what only the operator can settle is, or the personal VM left out
-# for want of a recipient.
+# fails until what only the operator can settle is, or a VM left out, as the
+# personal VM is for want of a recipient.
 #
 # Ctrl-C ends the whole run, wherever the command it reaches is running, and so
 # does a session that drops. The same last lines then say how far each VM got.
@@ -103,6 +105,8 @@ REPOSITORY=https://github.com/Jadocee/purple-coral.git
 WRITER="scripts/vm-install.sh, make proxmox-vm"
 # pve-firewall applies a changed file within 10 seconds.
 FIREWALL_WAIT=20
+# How long a VM that starts is given until its guest agent answers.
+AGENT_WAIT=300
 
 die() { printf '%s\n' "$*" >&2; exit 1; }
 # step WHO WHAT [AGAIN]: a step's heading, kept for the last words of a run
@@ -291,16 +295,16 @@ finish() {
 }
 trap finish EXIT
 
-# The VMs on the host by name, and of them the builds that did not finish,
-# with each one's state. Then each whole disk by its by-id name, with its
-# kernel's name, size and model, use, and what it holds, as a class and in
-# words.
-declare -A on_host=() left=() left_state=() disk_kernel=() disk_about=() disk_use=() disk_class=() disk_holds=()
+# The VMs on the host by name, those of them that are off, and the builds that
+# did not finish, with each one's state. Then each whole disk by its by-id
+# name, with its kernel's name, size and model, use, and what it holds, as a
+# class and in words.
+declare -A on_host=() off=() left=() left_state=() disk_kernel=() disk_about=() disk_use=() disk_class=() disk_holds=()
 cards=() disks=() hdd=no kvm=yes kvm_why="" bridge=yes bridge_why=""
 survey() {
   local kind a b c d e f facts
   facts="$(host_run bash -s -- --survey <scripts/proxmox-vm.sh)" || die "proxmox-vm.sh --survey failed on root@${host}, as it says above."
-  on_host=() left=() left_state=() cards=() disks=() disk_kernel=() disk_about=() disk_use=() disk_class=() disk_holds=()
+  on_host=() off=() left=() left_state=() cards=() disks=() disk_kernel=() disk_about=() disk_use=() disk_class=() disk_holds=()
   hdd=no kvm=yes kvm_why="" bridge=yes bridge_why=""
   while IFS=$'\t' read -r kind a b c d e f; do
     case "${kind}" in
@@ -308,6 +312,7 @@ survey() {
       bridge) bridge="${a}" bridge_why="${b}" ;;
       vm)
         on_host["${b}"]="${a}"
+        [[ "${c}" != stopped ]] || off["${b}"]=1
         [[ "${e}" != unfinished ]] || { left["${b}"]="${a}"; left_state["${b}"]="${c}"; } ;;
       card) [[ "${b}" == other ]] || cards+=("${a%.0}|${b}|${c}|${d}") ;;
       disk)
@@ -453,25 +458,30 @@ if (( ! ${#chosen[@]} )); then
     if [[ -n "${on_host[${vm}]:-}" && -n "$(env_value "VM_${vm^^}_HOST")" ]]; then
       rc=0
       installed "${vm}" || rc=$?
+      about="${WHAT[${vm}]^} is on the host, as VM ${on_host[${vm}]}"
       case "${rc}" in
-        0)
-          if [[ ! -e "${VM_LEFT}-${vm}" ]]; then
-            echo "${WHAT[${vm}]^} is on the host, as VM ${on_host[${vm}]}, and installed: make proxmox-vm VM=${vm} takes its steps again."
-            continue
-          fi
-          if [[ -s "${VM_LEFT}-${vm}" ]]; then
-            echo "${WHAT[${vm}]^} is on the host, as VM ${on_host[${vm}]}, and installed, but its last run from here left this:"
-            awk '!seen[$0]++' "${VM_LEFT}-${vm}"
-          else
-            echo "${WHAT[${vm}]^} is on the host, as VM ${on_host[${vm}]}, and installed, but its last run from here did not get to its end."
-          fi
-          read -r -p "Take its steps again? [Y/n] " answer || answer=n
-          [[ "${answer,,}" == n* ]] || chosen+=("${vm}") ;;
-        2) echo "${WHAT[${vm}]^} is on the host, as VM ${on_host[${vm}]}, and its guest agent did not answer, so whether it was installed is not known: make proxmox-vm VM=${vm} takes its steps again." ;;
+        0) about+=", and installed" but=", but" ;;
+        2)
+          if [[ -n "${off[${vm}]:-}" ]]; then about+=", and off"; else about+=", and its guest agent did not answer"; fi
+          but=", and" ;;
         *)
-          read -r -p "${WHAT[${vm}]^} is on the host, as VM ${on_host[${vm}]}, and its install did not finish. Take its steps again? [Y/n] " answer || answer=n
-          [[ "${answer,,}" == n* ]] || chosen+=("${vm}") ;;
+          read -r -p "${about}, and its install did not finish. Take its steps again? [Y/n] " answer || answer=n
+          [[ "${answer,,}" == n* ]] || chosen+=("${vm}")
+          continue ;;
       esac
+      if [[ ! -e "${VM_LEFT}-${vm}" ]]; then
+        (( rc == 0 )) || about+=", so whether it was installed is not known"
+        echo "${about}: make proxmox-vm VM=${vm} takes its steps again."
+        continue
+      fi
+      if [[ -s "${VM_LEFT}-${vm}" ]]; then
+        echo "${about}${but} its last run from here left this:"
+        awk '!seen[$0]++' "${VM_LEFT}-${vm}"
+      else
+        echo "${about}${but} its last run from here did not get to its end."
+      fi
+      read -r -p "Take its steps again? [Y/n] " answer || answer=n
+      [[ "${answer,,}" == n* ]] || chosen+=("${vm}")
       continue
     fi
     read -r -p "Make and install ${WHAT[${vm}]}? [Y/n] " answer || answer=n
@@ -479,6 +489,53 @@ if (( ! ${#chosen[@]} )); then
   done
 fi
 (( ${#chosen[@]} )) || { echo "No VM chosen, so nothing was done."; exit 0; }
+
+# leave_out VM LINE: a VM this run cannot take, with why and what takes it, said
+# now and again at the end. The others go on.
+leave_out() {
+  after+=("$2")
+  echo "$2"
+  mapfile -t chosen < <(printf '%s\n' "${chosen[@]}" | grep -vx -- "$1")
+  mapfile -t remove < <(printf '%s\n' "${remove[@]}" | grep -vxE -- "$1|")
+  (( ${#chosen[@]} )) || { echo "No VM is left to make, so nothing was done."; exit 3; }
+}
+# Waits for the guest agent of a VM that has just started, by this run or with
+# its host.
+await_agent() {
+  local start=${SECONDS} said=0 rc
+  while :; do
+    rc=0
+    agent_run "${on_host[$1]}" true || rc=$?
+    (( rc == 2 )) || return 0
+    (( SECONDS - start < AGENT_WAIT )) || return 1
+    (( said )) || echo "Waiting for the guest agent of ${WHAT[$1]}, for up to $(( AGENT_WAIT / 60 )) minutes."
+    said=1
+    sleep 5
+  done
+}
+
+# --- the VMs made before, each up -------------------------------------------------
+# What is asked below, and all that follows, reads a VM made before through its
+# guest agent. The media VM is off after each restart of its host until its card
+# has been proved, which turns its Start at boot on.
+for vm in "${chosen[@]}"; do
+  [[ -n "${on_host[${vm}]:-}" ]] || continue
+  if [[ -n "${off[${vm}]:-}" ]]; then
+    echo "${WHAT[${vm}]^}, VM ${on_host[${vm}]}, is off, so it is started first."
+    rc=0
+    said="$(host_ssh qm start "${on_host[${vm}]}" 2>&1)" || rc=$?
+    [[ -z "${said}" ]] || printf '%s\n' "${said}" | sed 's/^/  /' >&2
+    if (( rc )); then
+      leave_out "${vm}" "${WHAT[${vm}]^} is left out, as VM ${on_host[${vm}]} did not start: ssh root@${host} qm start ${on_host[${vm}]} says why. Once it runs, make proxmox-vm VM=${vm} takes its steps again."
+      continue
+    fi
+    ! grep -q "failed to reset PCI device" <<<"${said}" ||
+      echo "  That warning is harmless: the kernel has no reset for that function of the card alone." >&2
+    unset "off[${vm}]"
+  fi
+  await_agent "${vm}" ||
+    leave_out "${vm}" "${WHAT[${vm}]^} is left out, as the guest agent of VM ${on_host[${vm}]} does not answer. Its Console in the web UI shows how far it came. Once it is up, make proxmox-vm VM=${vm} takes its steps again."
+done
 
 # --- what the backups are encrypted to --------------------------------------------
 # Each VM takes this Pi's BACKUP_AGE_RECIPIENT, and its validate step refuses
@@ -505,11 +562,7 @@ if ! ./scripts/age-key.sh --check >/dev/null &&
       die "make validate refuses that BACKUP_AGE_RECIPIENT here and on each VM, so nothing was done."
     first=""
     [[ -x "${keygen}" ]] || first="make packages, "
-    after+=("The personal VM is left out, as its validate step requires BACKUP_AGE_RECIPIENT: ${first}make age-key, then make proxmox-vm VM=personal.")
-    echo "${after[0]}"
-    mapfile -t chosen < <(printf '%s\n' "${chosen[@]}" | grep -vx personal)
-    mapfile -t remove < <(printf '%s\n' "${remove[@]}" | grep -vxE 'personal|')
-    (( ${#chosen[@]} )) || { echo "No VM is left to make, so nothing was done."; exit 3; }
+    leave_out personal "The personal VM is left out, as its validate step requires BACKUP_AGE_RECIPIENT: ${first}make age-key, then make proxmox-vm VM=personal."
   fi
 fi
 
@@ -697,13 +750,17 @@ for vm in "${chosen[@]}"; do
 done
 # A media VM installed before, and not taken, is reloaded once the apps or
 # personal VM is in, so that its dashboard links it. One whose own install did
-# not finish is left to that, which gives it the same values.
+# not finish is left to that, which gives it the same values, and so is one that
+# is off.
 links=0
 if [[ " ${chosen[*]} " != *" media "* && " ${chosen[*]} " =~ " "(apps|personal)" " ]] &&
   [[ -n "$(env_value VM_MEDIA_HOST)" && -n "${on_host[media]:-}" && -z "${left[media]:-}" ]]; then
   rc=0
   set_up media || rc=$?
-  if (( rc != 1 )); then
+  if [[ -n "${off[media]:-}" ]]; then
+    after+=("The media VM is off, so its dashboard does not link the new VMs yet: make proxmox-vm VM=media starts it and takes its steps again.")
+    echo "The media VM is off, so its dashboard is not given the VMs it links in this run."
+  elif (( rc != 1 )); then
     links=1
     read -r -s -p "${account}'s password on the media VM, reloaded at the end for its dashboard's links, or Enter to type it at each sudo: " p || p=""
     echo
@@ -874,7 +931,8 @@ print(words[0], words[1])' "${PQ_ALG}" 2>/dev/null
 for vm in "${chosen[@]}"; do
   pending "${vm}" || continue
   step "${vm}" "this account's ssh held to its post-quantum host key"
-  if [[ -z "${hostkey[${vm}]:-}" ]] && ! hostkey["${vm}"]="$(agent_key "${vmid[${vm}]}")"; then
+  # The host may have restarted since, for a card, and its guests with it.
+  if [[ -z "${hostkey[${vm}]:-}" ]] && { ! await_agent "${vm}" || ! hostkey["${vm}"]="$(agent_key "${vmid[${vm}]}")"; }; then
     echo "The guest agent of VM ${vmid[${vm}]} gave no post-quantum host key: is the VM running?" >&2
     fail "${vm}" "its host key"
     continue

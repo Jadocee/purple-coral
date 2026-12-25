@@ -8089,6 +8089,13 @@ again, and the run exits 3 (docs/08-proxmox.md §10).
   was, and the end gives the command that sets it.
 - **A media VM with no card starts at boot at once.** The card is all there is
   to prove.
+- **A VM that is off is started before anything is asked of it.** Until its card
+  is proved, the media VM stays off whenever its host restarts, which is when
+  its run is most often taken again. The run once asked every question first,
+  then stopped it at its host key, with the command that had just failed as what
+  goes on. It also read a VM it could not ask as one with no Mullvad key, and
+  asked for the account again. Now it waits for each VM's guest agent, and
+  leaves out alone a VM that does not start or never answers.
 - **A media VM made without an NVIDIA card has no `ollama` profile.** Ollama
   serves on that card alone, so its step would be left at the end of every run.
   The run takes it out of `MEDIA_PROFILES`, which the VM is given, and says so

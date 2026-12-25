@@ -66,6 +66,10 @@
 #   19. the media VM's own reload, for the apps VM, going on without a step
 #   20. no VM named: what the last runs left on the media VM offered again,
 #      with each line of it, and nothing asked once all of it is in place
+#   20b. the media VM off, as a restart of its host leaves it: offered for what
+#      its last run left, and started before any question is asked of it. One
+#      that does not start, or whose guest agent never answers, is left out,
+#      and no password is asked for the links of one not taken
 #   21. Ctrl-C in the first VM's setup, in the clone and the checkout after
 #      it, in the Pi's reload, once a build has shown its passwords, while a
 #      firewall is on trial, at the Pi's smoke test and at a hidden question,
@@ -235,10 +239,12 @@ for port in "${PORT[@]}"; do
   echo "No sshd answers on ${port}"; exit 2
 done
 
-# qm as the host answers it, from the VMs' files: list, config, set --onboot
-# and guest exec, which runs in the VM's mount namespace as its agent would.
-# While agent-slow exists no command there ends in its time, for which qm
-# prints the process alone.
+# qm as the host answers it, from the VMs' files: list, config, start, set
+# --onboot and guest exec, which runs in the VM's mount namespace as its agent
+# would. While agent-slow exists no command there ends in its time, for which qm
+# prints the process alone. A VM is off while off-<vm> exists, does not start
+# while no-start-<vm> does, and leaves as many commands unanswered as
+# agent-late-<vm> says.
 cat >/usr/local/sbin/qm <<'QM'
 #!/usr/bin/python3 -I
 import json, os, re, subprocess, sys
@@ -255,6 +261,10 @@ def name(vmid):
     return re.search(r"^name: (\S+)$", conf(vmid), re.M).group(1)
 
 
+def state(what, vmid):
+    return "/var/lib/fakeqm/%s-%s" % (what, name(vmid))
+
+
 args = sys.argv[1:]
 with open("/tmp/log/qm", "a") as f:
     f.write(" ".join(args) + "\n")
@@ -262,9 +272,17 @@ if args[:1] == ["list"]:
     print("      VMID NAME                 STATUS     MEM(MB)    BOOTDISK(GB) PID")
     for c in sorted(c for c in os.listdir(CONF) if c.endswith(".conf")):
         vmid = c[:-5]
-        print("%10s %-20s %-10s %-10s %-12s %s" % (vmid, name(vmid), "running", 2048, "32.00", 1000 + int(vmid)))
+        off = os.path.exists(state("off", vmid))
+        print("%10s %-20s %-10s %-10s %-12s %s" % (vmid, name(vmid), "stopped" if off else "running", 2048, "32.00",
+                                                   0 if off else 1000 + int(vmid)))
 elif args[:1] == ["config"]:
     sys.stdout.write(conf(args[1]))
+elif args[:1] == ["start"]:
+    if os.path.exists(state("no-start", args[1])):
+        sys.exit("start failed: the test's stand-in keeps VM %s off" % args[1])
+    if "hostpci0: " in conf(args[1]):
+        print("failed to reset PCI device '0000:01:00.1', but trying to continue as not all devices need a reset", file=sys.stderr)
+    os.remove(state("off", args[1]))
 elif args[:1] == ["set"] and args[2:] == ["--onboot", "1"]:
     was = conf(args[1])
     with open(os.path.join(CONF, args[1] + ".conf"), "w") as f:
@@ -278,6 +296,17 @@ elif args[:2] == ["guest", "exec"]:
     if os.path.exists("/var/lib/fakeqm/agent-slow"):
         print(json.dumps({"pid": 4242}, indent=4))
         sys.exit()
+    if os.path.exists(state("off", vmid)):
+        sys.exit("VM %s is not running" % vmid)
+    if os.path.exists(state("agent-late", vmid)):
+        with open(state("agent-late", vmid)) as f:
+            more = int(f.read()) - 1
+        if more:
+            with open(state("agent-late", vmid), "w") as f:
+                f.write(str(more))
+        else:
+            os.remove(state("agent-late", vmid))
+        sys.exit("QEMU guest agent is not running")
     with open("/run/vm-%s.ns" % name(vmid)) as f:
         pid = f.read().strip()
     run = subprocess.run(["nsenter", "-t", pid, "-m", "--"] + rest, stdin=subprocess.DEVNULL,
@@ -331,6 +360,7 @@ if [[ "${1:-}" == --survey ]]; then
   for c in /etc/pve/qemu-server/*.conf; do
     [[ -e "${c}" ]] || continue
     id="${c##*/}" state=running left=-
+    [[ ! -e "/var/lib/fakeqm/off-$(sed -n 's/^name: //p' "${c}")" ]] || state=stopped
     if grep -q '^cicustom: ' "${c}"; then state=stopped left=unfinished; fi
     printf 'vm\t%s\t%s\t%s\t%s\t%s\n' "${id%.conf}" "$(sed -n 's/^name: //p' "${c}")" "${state}" \
       "$(sed -n 's/^net0: [a-z0-9]*=\([0-9A-F:]*\),.*/\1/p' "${c}")" "${left}"
@@ -1830,6 +1860,100 @@ n
 STEPS
 expect "... nor is the media VM by the next run, as nothing is left" bash -c '[[ "$1" == 0 && "$2" == *"$3"*"No VM chosen, so nothing was done."* ]]' \
   _ "${rc}" "${out}" "The media VM is on the host, as VM 108, and installed: make proxmox-vm VM=media takes its steps again."
+
+# --- 20b. a VM that is off ----------------------------------------------------------------------
+section "20b. the media VM off, as a restart of its host leaves it before its card is proved"
+starts() { grep -c '^start 108$' "${L}/qm"; }
+touch /var/lib/fakeqm/off-media
+none_named() {
+  pi_run <<'STEPS'
+Make and install the personal VM\? \[Y/n\] $
+n
+STEPS
+}
+none_named
+expect "with no VM named and nothing left by its last run, it is named and left alone" bash -c '[[ "$1" == 0 && "$2" == *"$3"* && "$4" == 0 ]]' \
+  _ "${rc}" "${out}" "The media VM is on the host, as VM 108, and off, so whether it was installed is not known: make proxmox-vm VM=media takes its steps again." "$(starts)"
+as_op touch "${PC}/gateway/.vm-left-media"
+echo 1 >/var/lib/fakeqm/agent-late-media
+pi_run <<'STEPS'
+The media VM is on the host, as VM 108, and off, and its last run from here did not get to its end\..*Take its steps again\? \[Y/n\] $
+y
+Make and install the personal VM\? \[Y/n\] $
+n
+The media VM, VM 108, is off, so it is started first\..*account on the VMs \[op\]: $
+
+The media VM's address \[192\.0\.2\.22\]: $
+
+The media VM holds the WireGuard key Mullvad registered for it\. Has the Mullvad account changed\? \[y/N\] $
+
+op's password on the media VM, which its build showed, or Enter to type it at each sudo: $
+op-sudo-pw
+Go ahead\?.*\[Y/n\] $
+y
+STEPS
+expect "with its last run cut short, it is offered, started once taken and asked about once its guest agent answers" bash -c '[[
+  "$1" == 0 && "$2" == 1 && "$3" == "$4" ]]' _ "${rc}" "$(starts)" "$(ending)" "== the VMs, and what is next for each"$'\n'"${installed_media}"
+expect "... the wait said once, after what qm said of the card" bash -c '[[ "$(grep -c "^Waiting for" <<<"$1")" == 1 && "$1" == *"$2"* ]]' _ "${out}" \
+"The media VM, VM 108, is off, so it is started first.
+  failed to reset PCI device '0000:01:00.1', but trying to continue as not all devices need a reset
+  That warning is harmless: the kernel has no reset for that function of the card alone.
+Waiting for the guest agent of the media VM, for up to 5 minutes."
+touch /var/lib/fakeqm/off-media /var/lib/fakeqm/no-start-media
+pi_run "VM=media" </dev/null
+rm -f /var/lib/fakeqm/no-start-media
+expect "one that does not start is left out before any question, with the reason and what goes on" bash -c '[[ "$1" == 2 && "$2" == "$3" ]]' _ "${rc}" "${out}" \
+"The media VM, VM 108, is off, so it is started first.
+  start failed: the test's stand-in keeps VM 108 off
+The media VM is left out, as VM 108 did not start: ssh root@192.0.2.9 qm start 108 says why. Once it runs, make proxmox-vm VM=media takes its steps again.
+No VM is left to make, so nothing was done.
+$(errs 3)"
+before="$(starts)"
+pi_run "VM=apps" <<'STEPS'
+account on the VMs \[op\]: $
+
+The apps VM's address \[192\.0\.2\.21\]: $
+
+SearXNG's contact for Wikimedia, mailto:<address> or an https:// address: $
+
+The Omada devices' addresses, comma-separated \[192\.0\.2\.4, 192\.0\.2\.5\]: $
+
+op's password on the apps VM, which its build showed, or Enter to type it at each sudo: $
+op-sudo-pw
+Go ahead\?.*\[Y/n\] $
+y
+STEPS
+media_off="The media VM is off, so its dashboard does not link the new VMs yet: make proxmox-vm VM=media starts it and takes its steps again."
+expect "one off and not taken is neither started nor asked about for its dashboard's links, and the end says so" bash -c '[[
+  "$1" == 2 && "$2" == "$3" && "$4" == "$5" ]]' _ "${rc}" "$(ending)" "== the VMs, and what is next for each
+${installed_apps}
+${media_off}
+$(errs 3)" "$(starts)" "${before}"
+echo 99 >/var/lib/fakeqm/agent-late-media
+as_op sed -i 's/^AGENT_WAIT=300$/AGENT_WAIT=1/' "${PC}/gateway/scripts/vm-install.sh"
+pi_run "VM=media apps" <<'STEPS'
+account on the VMs \[op\]: $
+
+The apps VM's address \[192\.0\.2\.21\]: $
+
+SearXNG's contact for Wikimedia, mailto:<address> or an https:// address: $
+
+The Omada devices' addresses, comma-separated \[192\.0\.2\.4, 192\.0\.2\.5\]: $
+
+op's password on the apps VM, which its build showed, or Enter to type it at each sudo: $
+op-sudo-pw
+op's password on the media VM, reloaded at the end for its dashboard's links, or Enter to type it at each sudo: $
+op-sudo-pw
+Go ahead\?.*\[Y/n\] $
+y
+STEPS
+rm -f /var/lib/fakeqm/agent-late-media
+as_op sed -i 's/^AGENT_WAIT=1$/AGENT_WAIT=300/' "${PC}/gateway/scripts/vm-install.sh"
+expect "one started whose guest agent never answers is left out as well, the others going on" bash -c '[[ "$1" == 2 && "$2" == "$3" ]]' _ "${rc}" "$(ending)" \
+"== the VMs, and what is next for each
+${installed_apps}
+The media VM is left out, as the guest agent of VM 108 does not answer. Its Console in the web UI shows how far it came. Once it is up, make proxmox-vm VM=media takes its steps again.
+$(errs 3)"
 
 # --- 21. Ctrl-C and a lost session --------------------------------------------------------------
 section "21. Ctrl-C and a session that drops: the run ends there, and says how far each VM came"
