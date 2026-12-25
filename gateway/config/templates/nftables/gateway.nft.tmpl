@@ -42,8 +42,7 @@ table inet gateway {
 
   # The VMs whose addresses .env sets, each optional (docs/08-proxmox.md §13):
   # empty with none, when the rules below that name it match nothing.
-  # VM_HOSTS is render.sh's, from VM_MEDIA_HOST, VM_APPS_HOST and
-  # VM_PERSONAL_HOST.
+  # VM_HOSTS is render.sh's, from every VM_*_HOST.
   set vm_hosts {
     type ipv4_addr
     # block requires: VM_HOSTS
@@ -170,9 +169,9 @@ table inet gateway {
 
     tcp flags syn tcp option maxseg size set rt mtu comment "clamp MSS, prevents VPN stalls on PPPoE links"
 
-    # netavark DNATs a port published on 127.0.0.1, the LAPI's 8080, for a
+    # netavark DNATs a port published on 127.0.0.1, the LAPI's 808, for a
     # packet addressed to it from any interface, before the routing decision. A
-    # host that sends 127.0.0.1:8080 to this Pi therefore arrives here DNAT'd to
+    # host that sends 127.0.0.1:808 to this Pi therefore arrives here DNAT'd to
     # the LAPI, past every `ct status dnat` below, and this rule is what stands
     # in its way: Docker kept a raw drop of its own for it, and netavark keeps
     # none (AGENTS.md §5). The host's own connections to it never pass this
