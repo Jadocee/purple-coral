@@ -122,6 +122,9 @@ expect "the step then runs again" applies $'y\nkeep'
 expect "and puts both back" agrees
 
 if [[ "${HOST}" == standby ]]; then
+  expect "setup.sh says how it is used from any directory" \
+    eval 'out="$(cd / && opt/selfhost/standby/scripts/setup.sh --help 2>&1)" && has "${out}" "--from adguard"'
+
   section "standby: keepalived, asked after"
   CHECK=(./scripts/failover-setup.sh --check)
   expect "before it is installed, what is missing is named" \

@@ -53,7 +53,8 @@ DRY_RUN=0
 ONLY=""
 FROM=""
 
-usage() { sed -n '2,22p' "$0" | sed 's/^# \?//'; }
+# The header above. By its full path, as $0 may have been given from elsewhere.
+usage() { sed -n '2,/^[^#]/p' "${ROOT}/scripts/setup.sh" | sed '$d' | sed 's/^# \?//'; }
 
 list_steps() {
   printf '%-10s %-5s %s\n' STEP ROOT DESCRIPTION
