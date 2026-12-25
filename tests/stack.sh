@@ -12,8 +12,8 @@
 # that needs it, and one that never starts is given up, while all else is
 # waited for until it is up. First, by themselves, what tools/stack-why.py
 # hides, what it leaves as it is and what it takes from AppArmor's records.
-# Then tools/images.sh past a download that fails once and one that fails each
-# time. Last, a second up waits for the first, one cut short leaves no secret
+# Then tools/images.sh past a download that fails once, one that fails each
+# time and a registry that says nothing. Last, a second up waits for the first, one cut short leaves no secret
 # behind, and what it had not restarted yet the next one does. An up of one
 # service leaves another's change alone. A registry that refuses for its
 # limit, or answers nothing, is asked for no other image, and none is asked
@@ -480,7 +480,7 @@ class Server(http.server.BaseHTTPRequestHandler):
             return self.registry(self.path.split("/")[2])
         if self.path == "/stalls":
             time.sleep(300)
-        ok = self.path == "/plain" or self.path == "/once" and asked.count("/once") > 1
+        ok = self.path in ("/plain", "/quiet1", "/quiet2") or self.path == "/once" and asked.count("/once") > 1
         self.send_response(200 if ok else 503)
         self.end_headers()
         self.wfile.write(b"a file\n" if ok else b"")
@@ -515,6 +515,18 @@ cp "${PLANT}/pi/.env" "${PLANT}/pj/"
 cp "${PLANT}/pi/scripts/lib.sh" "${PLANT}/pj/scripts/"
 printf 'name: pj\nservices:\n  stalls: {image: "plant-stalls:1", build: {context: ./stalls}}\n' >"${PLANT}/pj/compose.yaml"
 printf 'FROM scratch\nADD http://127.0.0.1:8998/stalls /file\n' >"${PLANT}/pj/stalls/Dockerfile"
+# Three whose registry takes the request and says no more, as does the one the
+# last's base image comes from.
+mkdir -p "${PLANT}/pq/scripts" "${PLANT}"/pq/{quiet1,quiet2,silent}
+cp "${PLANT}/pi/scripts/lib.sh" "${PLANT}/pq/scripts/"
+echo 'STACK_PULL_LIMIT=10' >>"${PLANT}/pq/scripts/lib.sh"
+echo 'IMAGE_REGISTRY=holds.test:8998/stalls' >"${PLANT}/pq/.env"
+printf 'name: pq\nservices:\n' >"${PLANT}/pq/compose.yaml"
+for one in quiet1 quiet2 silent; do
+  printf '  %s: {image: "plant-%s:1", build: {context: ./%s}}\n' "${one}" "${one}" "${one}" >>"${PLANT}/pq/compose.yaml"
+  printf 'FROM scratch\nADD http://127.0.0.1:8998/%s /file\n' "${one}" >"${PLANT}/pq/${one}/Dockerfile"
+done
+echo 'FROM holds.test:8998/stalls/base:1' >"${PLANT}/pq/silent/Dockerfile"
 cat >"${PLANT}/stop.py" <<'PY'
 import os, signal, subprocess, sys, time
 log, awaited = sys.argv[1:3]
@@ -560,6 +572,10 @@ disown "${server}"
   echo "$?" >"${PLANT}/pi.rc"
   python3 -I "${PLANT}/stop.py" "${PLANT}/server.log" /stalls "${PLANT}/tools/images.sh" "${PLANT}/pj" >"${PLANT}/pj.log" 2>&1
   echo "$?" >"${PLANT}/pj.rc"
+} &
+{
+  timeout 1500 "${PLANT}/tools/images.sh" "${PLANT}/pq" >"${PLANT}/pq.log" 2>&1
+  echo "$?" >"${PLANT}/pq.rc"
 } &
 
 # A stack whose images come from that registry, by two of its names, so that
@@ -797,14 +813,23 @@ expect "a build whose download fails each time fails the run" is "${rc}" 1
 expect "... and is named, after three tries" like '^never: plant-never:1 could not be built' \
   '^The build failed, as above\. It is tried again in 10 seconds\.$' '^The build failed, as above\. It is tried again in 30 seconds\.$'
 out="$(grep -v '^/v2/' "${PLANT}/server.log" | sort | uniq -c | xargs)"
-expect "... the server asked three times, twice for the one that failed once and once for the rest" is "${out}" "3 /never 2 /once 1 /plain 1 /stalls"
+expect "... the server asked three times, twice for the one that failed once and once for the rest" is "${out}" \
+  "3 /never 2 /once 1 /plain 1 /quiet1 1 /quiet2 1 /stalls"
 told pi
 expect "one whose base image a registry refuses for its limit is named" like '^limited: plant-limited:1 could not be built'
 expect "... and not tried again, unlike the one that failed" is "$(grep -c 'It is tried again in 10 seconds' <<<"${out}")" 2
 told pj
 expect "Ctrl-C at a build ends the run with 130, and it is not tried again" is "${rc} $(grep -c 'tried again' <<<"${out}")" "130 0"
+told pq
+expect "a registry that takes the request and says no more holds up no build" like \
+  '^quiet1: building plant-quiet1:1 here, the registry did not answer \(nothing came of it in 0 minutes\)' \
+  '^quiet2: building plant-quiet2:1 here, the registry did not answer \(nothing came of it in 0 minutes\)'
+expect "... and it is asked for the first alone" is "$(grep -oE '/v2/stalls/plant-[a-z0-9]+/' "${PLANT}/server.log" | sort -u)" /v2/stalls/plant-quiet1/
+expect "... while one whose base image it holds is named, and not tried again" is \
+  "${rc} $(grep -c '^silent: plant-silent:1 could not be built' <<<"${out}") $(grep -c 'tried again in' <<<"${out}")" "1 1 0"
 out="$(podman images --format '{{.Repository}}:{{.Tag}}' | grep '^localhost/plant-' | sort | xargs)"
-expect "... and the other two are here" is "${out}" "localhost/plant-made:1 localhost/plant-once:1 localhost/plant-plain:1"
+expect "... and the others are here" is "${out}" \
+  "localhost/plant-made:1 localhost/plant-once:1 localhost/plant-plain:1 localhost/plant-quiet1:1 localhost/plant-quiet2:1"
 
 section "7. two at once, one cut short and a registry that refuses"
 told pt-second

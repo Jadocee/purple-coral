@@ -849,7 +849,15 @@ stack_fetch() {
   why="${why##*$'\n'}"
   echo "could not pull ${image}: ${why#Error: }" >&2
   # An address that drops each packet costs as long, and says i/o timeout.
-  case "${why,,}" in *toomanyrequests* | *"too many requests"* | *"i/o timeout"* | "nothing came"*) STACK_REFUSED+=("${registry}") ;; esac
+  ! stack_unanswered "${why}" || STACK_REFUSED+=("${registry}")
+  return 1
+}
+
+# Whether what Podman said of a pull means that its registry would answer the
+# next no better: its limit on pulls, an address that drops each packet, or
+# nothing at all until the pull's time was up.
+stack_unanswered() {
+  case "${1,,}" in *toomanyrequests* | *"too many requests"* | *"i/o timeout"* | *"nothing came of it"*) return 0 ;; esac
   return 1
 }
 

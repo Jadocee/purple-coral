@@ -710,7 +710,8 @@ left out, and with it each that requires it. So is each container
 says which it left and exits 3. Those it names stay out of each later `up`, one
 of another service included, until a run that sets it again. A service in place
 that would newly wait for one left out goes on as it was, and a new one starts
-without it.
+without it. A service renamed counts as a new one, so the old one goes even
+where the new one is left out.
 
 An `up` of named services takes those and what they wait for. It leaves any
 other's change alone, for the next whole `up` to take and restart.
@@ -742,7 +743,8 @@ exits 1. `tools/reinstall.sh` goes on from a 3 to the restore, and exits 3 too.
   well, each after two minutes of Podman's own tries. So it is asked for no
   other in the same run, nor is one that does not answer, and no image twice.
 - A pull never ends where the registry takes the request and then says nothing
-  (observed, Podman 5.4.2). `up` ends each at two hours.
+  (observed, Podman 5.4.2), nor does a build whose base image comes from it.
+  Each is ended at two hours.
 - An `up` of one service once put every changed unit in place and restarted
   that one alone. The rest ran on under their old definitions, with nothing left
   to tell the next `up`.
