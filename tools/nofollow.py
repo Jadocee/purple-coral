@@ -6,8 +6,8 @@ keeps a connection only once SQLite, which takes a path and follows a link in
 it, holds the very file checked. unix() connects to the socket file itself.
 For the scripts that open a container's files as root: the gateway's
 heartbeat.sh, backup.sh, wg-easy-config.sh, wg-easy-totp.sh and smoke.sh, the
-media VM's setup.sh and firstrun.sh, the apps VM's setup.sh and the personal
-VM's smoke.sh and notices.py. Standard library only.
+media VM's setup.sh and firstrun.sh, the apps VM's setup.sh, the personal VM's
+smoke.sh and notices.py and tools/reinstall.sh. Standard library only.
 """
 import errno
 import os

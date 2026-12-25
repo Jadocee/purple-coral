@@ -195,6 +195,14 @@ if [[ "${HOST}" == standby ]]; then
   expect "the stack starts" adguard_up
   sed -i '/tif\.mini\|doh-vpn/d' config/static/adguard/filters.tsv
   expect "a blocklist nobody can fetch stops no step after it, and is named last" went_on
+  conf="$(podman volume inspect --format '{{.Mountpoint}}' sb_adguard_conf)/AdGuardHome.yaml"
+  linked() {
+    mv "${conf}" "${conf}.own" && ln -s "${conf}.own" "${conf}"
+    out="$(../tools/reinstall.sh . --root key 2>&1)"
+    mv -f "${conf}.own" "${conf}"
+    has "${out}" "root follows no link" && ! has "${out}" "PRIVATE KEY"
+  }
+  expect "a link put at AdGuard's file gives root no key" linked
   was="$(certificate)"
   out="$(runuser -u pi -- make purge YES=1 FORCE=1 2>&1 </dev/null)"
   expect "FORCE=1 purges, holding DNS_VIP or not" has "${out}" "2 volumes and 1 network removed"

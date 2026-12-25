@@ -121,12 +121,25 @@ root_stop() {
   note "$(count "${#ids[@]}" container) stopped and removed"
 }
 
-# The key of the standby's certificate, which AdGuard alone holds.
+# The key of the standby's certificate, which AdGuard alone holds, read as
+# nofollow.py reads a container's file.
 root_key() {
   local conf
-  conf="$(pm volume inspect "${VPREFIX}adguard_conf" --format '{{.Mountpoint}}' 2>/dev/null)/AdGuardHome.yaml" || return 0
-  [[ ! -f "${conf}" ]] ||
-    python3 -I -c 'import sys, yaml; print((yaml.safe_load(open(sys.argv[1])).get("tls") or {}).get("private_key") or "")' "${conf}"
+  conf="$(volume_path "${VPREFIX}adguard_conf" 2>/dev/null)" || return 0
+  python3 -I -B - "${TOOLS}" "${conf}" <<'KEY'
+import sys
+import yaml
+sys.path.insert(0, sys.argv[1])
+import nofollow
+try:
+    conf = yaml.safe_load(nofollow.read(sys.argv[2], "AdGuardHome.yaml"))
+except FileNotFoundError:
+    sys.exit()
+except OSError as exc:
+    sys.exit("    AdGuardHome.yaml could not be read: %s.\n"
+             "    The certificate's key goes with it, so the next install makes another pair." % exc.strerror)
+print((conf.get("tls") or {}).get("private_key") or "")
+KEY
 }
 
 root_remove() {
