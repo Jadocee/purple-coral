@@ -619,43 +619,22 @@ does not match the password, `convert` on without `CONVERTX_EMAIL`, and
 
 Not run: on this VM, and ConvertX's account through the gateway's route.
 
-### The Omada controller (2026-12-24)
+### The Omada controller (2026-12-25)
 
-On 2026-12-24, the tag's build of 2026-12-23 against the pin's of 2026-12-22,
-under Podman 4.9.3 and taken before the three days the estate waits. Its 146
-packages are at the same versions, and no file in it differs from the pin's
-in name or size: the same contents built again. It was not run.
-
-On 2026-12-23, the tag's build of 2026-12-22 against the pin's, whose image
-for amd64 was made on 2026-12-19, under Podman 4.9.3 and taken before the
-three days the estate waits. Of its 4,501 regular files under `/bin`,
-`/etc`, `/lib`, `/opt`, `/sbin`, `/usr` and `/var`, 22 changed: Kerberos's
-libraries from 1.20.1-6ubuntu2.12 to 1.20.1-6ubuntu2.13, Java's trusted
-certificates and the package manager's records. Run as below, with its two
-tmpfs mounts at mode 1777, from an empty data and logs directory with no
-network, it was up in 44 seconds, `configured` false and 6.4.0.53. `/`
-answered 200 with `SAMEORIGIN` and HSTS at `max-age=0`. `CapEff` was 0, and
-Java and MongoDB ran as 1000. It stopped in 9 seconds, exit 143.
-
-On 2026-12-22, the tag's build of that day against the pin's of 2026-12-19,
-under Podman 4.9.3. Of its 5,257 regular files, 24 changed: Perl's base from
-5.38.2-3.2ubuntu0.8 to 5.38.2-3.2ubuntu0.9, and Java's trusted certificates.
-Run as below, but with its two tmpfs mounts at mode 1777, as this Podman
-takes no owner for one, from an empty data and logs directory with no
-network, it was up in 47 seconds, `configured` false and 6.4.0.53. `/`
-answered 200 with `SAMEORIGIN` and HSTS at `max-age=0`. `CapEff` was 0, and
-Java and MongoDB ran as 1000. It stopped in 9 seconds, exit 143.
-
-On 2026-12-19, the tag's build of that day against the pin's of
-2026-12-18, under Podman 4.9.3 and taken before the three days the estate
-waits. It removes `unzip`, which nothing here runs, and compresses the web
-root's archive again, its files the same. Java's trusted certificates are
-the same 112, and `entrypoint.sh`, `healthcheck.sh`, Java 25.0.5.1 and the
-controller's libraries are as they were. Run as below, from an empty data
-and logs directory with no network, it was up in 39 seconds, `configured`
-false and 6.4.0.53. `/` answered 200 with the same three headers, `CapEff`
-was 0, and Java and MongoDB ran as 1000. It stopped in 7 seconds, exit
-143, MongoDB's shutdown logged. Trivy was not run on it.
+On 2026-12-25, the tag's build of 2026-12-24 against the pin's of
+2026-12-23, under Podman 4.9.3 and taken before the three days the estate
+waits. Of its 4,547 regular files 306 changed and none was added or removed.
+They are Ubuntu's security updates to glibc, 2.39-0ubuntu8.14, and Expat,
+2.6.1-2ubuntu0.10, and what a build writes again. `/opt/tplink`,
+`entrypoint.sh`, `healthcheck.sh`, Java 25.0.5.1, MongoDB 8.0.40 and the 112
+certificates Java trusts are as they were. Run as below, but as 2000:2000,
+from an empty data and logs directory with no network and at a low priority
+on a busy host, its health check passed after 127 seconds and `/api/info`
+gave `configured` false and 6.4.0.53 after 177. In between the web server
+answers it with 200 and no body, and a stop then cuts the first start short.
+`/` answered 200 with `SAMEORIGIN` and HSTS at `max-age=0`. `CapEff` was 0,
+Java and MongoDB ran as 2000, and it held 1.77 GB and 168 PIDs. It stopped
+in 8 seconds, MongoDB's shutdown logged. Trivy was not run on it.
 
 On 2026-12-18, 6.4.0.53 over 6.3.0.112's data, under Podman 4.9.3 and
 taken before the three days the estate waits, each as the stack runs it
