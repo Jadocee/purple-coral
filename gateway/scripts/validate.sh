@@ -2601,6 +2601,8 @@ CASES = [
      "/if/flow/sign-in/?client_id=web\\u0026next=REDACTED"),
     ("/callback?code=abc\\u0026state=xyz", "/callback?code=REDACTED\\u0026state=REDACTED"),
     ("/openid-cb?token=s3ss10n", "/openid-cb?token=REDACTED"),
+    ("/alerts/ws?since=1\\u0026auth=QmFzaWMgWDpZ", "/alerts/ws?since=1\\u0026auth=REDACTED"),
+    ("/alerts/json?authorization=Bearer%20tk_abc", "/alerts/json?authorization=REDACTED"),
     ("/logout?id_token_hint=eyJx.eyJy.z", "/logout?id_token_hint=REDACTED"),
     ("/outpost.goauthentik.io/start?rd=https://search.example.org/search?q=private",
      "/outpost.goauthentik.io/start?rd=REDACTED"),
@@ -2608,6 +2610,7 @@ CASES = [
     ("/search?q=hello\\u0026p=2\\u0026t=week", "/search?q=hello\\u0026p=2\\u0026t=week"),
     ("/web/index.html?p=3\\u0026theme=dark", "/web/index.html?p=3\\u0026theme=dark"),
     ("/search?q=tokenomics\\u0026ard=1", "/search?q=tokenomics\\u0026ard=1"),
+    ("/search?q=a\\u0026author=knuth", "/search?q=a\\u0026author=knuth"),
     ("/api/graph?query=itoken%3Dhow", "/api/graph?query=itoken%3Dhow"),
     ("/api/v1/auth/anonymous", "/api/v1/auth/anonymous"),
 ]
