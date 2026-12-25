@@ -18,7 +18,9 @@
                                       semicolon or a spaced dash in a
                                       comment, a docstring or a message
     tools/estate.py parity            fail a file kept in several directories
-                                      whose copies no longer match
+                                      whose copies no longer match, or a
+                                      host's input chain that does not end as
+                                      every other's
     tools/estate.py postgres          fail a Postgres that does not start
                                       through start.sh with its share of the
                                       host's memory, or whose health is not
@@ -758,6 +760,13 @@ KERNEL_COPY = "gateway/scripts/proxmox-host.sh"
 # The functions the scripts that travel to the Proxmox host alone each carry,
 # the same in every one of them: a change to one copy is a change to all.
 FUNCTIONS = [("no_kvm", ("gateway/scripts/proxmox-host.sh", "gateway/scripts/proxmox-vm.sh"))]
+# Every host's input chain ends in these three rules. What the LAN sends to
+# every host at once is dropped without a line, below each accept that may
+# take it and above the log it would fill.
+INPUT_END = [re.compile(p) for p in (
+    r'meta pkttype \{ broadcast, multicast \} counter drop comment "[^"]+"',
+    r'limit rate 5/minute log prefix "[a-z]+-input-drop " level info',
+    r'counter comment "dropped-input"')]
 
 
 def cmd_parity():
@@ -803,11 +812,24 @@ def cmd_parity():
             found += 1
             report("error", apart[0], copies[apart[0]][1], "%s() differs from %s's, and the copies are one "
                    "function: make the same change in each" % (name, files[0]))
+    for d in DIRS:
+        rel = "%s/config/templates/nftables/%s.nft.tmpl" % (d, d)
+        text = (ROOT / rel).read_text(encoding="utf-8")
+        m = re.search(r"^  chain input \{\n(.*?)^  \}$", text, re.M | re.S)
+        rules = [r.strip() for r in m.group(1).splitlines() if r.strip()[:1] not in ("", "#")] if m else []
+        end = rules[-len(INPUT_END):]
+        if len(end) < len(INPUT_END) or not all(p.fullmatch(r) for p, r in zip(INPUT_END, end)) or \
+                any("pkttype" in r for r in rules[:-len(INPUT_END)]):
+            found += 1
+            report("error", rel, text.count("\n", 0, m.start()) + 1 if m else 1,
+                   "its input chain does not end as every host's does: broadcast and multicast dropped with no line "
+                   "in the log, a line for the rest at 5 a minute, and the counter")
     if not found:
-        print("OK    %d files kept in several directories, every copy alike, %s's copy of %s, and %s alike in "
-              "each script that carries %s" % (len(PARITY), KERNEL_COPY, KERNEL_FILE,
-                                               "1 function" if len(FUNCTIONS) == 1 else "%d functions" % len(FUNCTIONS),
-                                               "it" if len(FUNCTIONS) == 1 else "them"))
+        print("OK    %d files kept in several directories, every copy alike, %s's copy of %s, %s alike in "
+              "each script that carries %s, and the %d hosts' input chains ending alike"
+              % (len(PARITY), KERNEL_COPY, KERNEL_FILE,
+                 "1 function" if len(FUNCTIONS) == 1 else "%d functions" % len(FUNCTIONS),
+                 "it" if len(FUNCTIONS) == 1 else "them", len(DIRS)))
 
 # Every Postgres starts through its directory's copy of start.sh, which
 # refuses an empty cluster beside an older major's, serves one only once it is

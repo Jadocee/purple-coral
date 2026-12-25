@@ -215,7 +215,8 @@ VM's forward chain.
     alone, on `LAN_IF`**: the Pi and `ADMIN_SUBNET`. Beyond SSH it accepts
     established connections, loopback, the ICMP types it lists and DHCP's
     answer. Nothing else from the LAN, and nothing from a container, reaches
-    a service on the VM itself. `smoke.sh` cannot see this chain from the
+    a service on the VM itself. What is left is logged as it is dropped,
+    but for broadcast and multicast. `smoke.sh` cannot see this chain from the
     VM, and `firewall.sh` checks only the Pi's accept, so `validate.sh`
     walks it. It fails a chain policy other than drop. It also fails any
     flow from `LAN_IF` (over IPv4 or IPv6) or from a bridge that reaches the

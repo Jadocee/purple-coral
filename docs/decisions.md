@@ -946,6 +946,22 @@ and the tests' containers neither write nor read the settings.
 - Change the file without the Proxmox host's copy in `kernel_text`, or the
   copy without the file. `tools/estate.py check` fails until both agree.
 
+### Broadcast and multicast are dropped unlogged on every host (2026-12-25)
+
+Each host's input chain ends by dropping the broadcast and multicast that no
+rule above it accepted, without a line in the log. Only then does it log what
+is left, at 5 lines a minute. `tools/estate.py check` fails a template whose
+chain ends otherwise.
+
+**Why.** The limit counts lines, whatever they say. A LAN's televisions,
+phones and network devices announce themselves to every host at once, and those
+packets took every line, so a connection refused at a port was not in the log.
+A host needs none of them but those a rule above accepts.
+
+**Do not** move the rule above an accept, or match a packet's type in one.
+DHCP's answer and IPv6's neighbour discovery arrive by broadcast and multicast,
+and the VMs accept both above it.
+
 ### What was not taken from How To Secure A Linux Server (2026-12-12)
 
 The baseline was read against How To Secure A Linux Server

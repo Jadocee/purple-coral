@@ -84,11 +84,12 @@ and the parity check in its `validate.sh`.
 
 1. **Never serves DHCP.** The router does, and two DHCP servers on one subnet
    race to answer. `standby.nft`'s `input` admits only VRRP, SSH, a few ICMP
-   types and replies, so no host daemon hears a DISCOVER. Its `forward`
-   admits nothing from the LAN but ports 53 and 3443 to `sb-dns`.
-   `sb-adguardhome` sits on a bridge, where LAN broadcasts never reach it.
-   The gateway's sync sets `FEATURES_DHCP_SERVER_CONFIG` and
-   `FEATURES_DHCP_STATIC_LEASES` to `false`, which its `validate.sh` asserts.
+   types and replies, and drops a DISCOVER with every other broadcast,
+   unlogged, so no host daemon hears one. Its `forward` admits nothing from the
+   LAN but ports 53 and 3443 to `sb-dns`. `sb-adguardhome` sits on a bridge,
+   where LAN broadcasts never reach it. The gateway's sync sets
+   `FEATURES_DHCP_SERVER_CONFIG` and `FEATURES_DHCP_STATIC_LEASES` to `false`,
+   which its `validate.sh` asserts.
 2. **Never forwards to the Pi's AdGuard.** It answers clients itself, so each
    keeps its own address in the query log, its own `/32` rate limit and its
    own client settings, and the standby does not fail with the Pi.

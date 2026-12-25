@@ -46,6 +46,11 @@ table inet renovate {
     # and no container publishes a port.
     iifname "${LAN_IF}" ip saddr @ssh_from tcp dport 22 accept comment "SSH, from the Pi and the admin range"
 
+    # Broadcast and multicast that no rule above admits, mostly the LAN's
+    # discovery, is dropped without a line: it would take every line the
+    # limit below allows. DHCP's answer and IPv6's neighbours arrive this way
+    # too, so this stays below every accept.
+    meta pkttype { broadcast, multicast } counter drop comment "broadcast and multicast, unlogged"
     limit rate 5/minute log prefix "renovate-input-drop " level info
     counter comment "dropped-input"
   }

@@ -144,6 +144,10 @@ table inet gateway {
     ip saddr @trusted_admin tcp dport 22 accept comment "SSH, a host service"
     ip saddr @trusted_admin tcp dport 51821 accept comment "wg-easy UI, host namespace"
 
+    # Broadcast and multicast, mostly the LAN's discovery, is dropped without
+    # a line: it would take every line the limit below allows. No accept above
+    # needs any of it, as the two Pis' VRRP is unicast.
+    meta pkttype { broadcast, multicast } counter drop comment "broadcast and multicast, unlogged"
     limit rate 5/minute log prefix "nft-input-drop " level info
     counter comment "dropped-input"
   }

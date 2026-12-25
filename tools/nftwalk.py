@@ -147,6 +147,10 @@ class Table:
         if kind == "meta" and key in ("nfproto", "protocol"):
             names = set(self.strings(right))
             return lambda f: bool(names & ({"ipv4", "ip"} if f["src"].version == 4 else {"ipv6", "ip6"})) == want
+        # Every flow walked is sent to one host, never broadcast or multicast.
+        if kind == "meta" and key == "pkttype":
+            one = bool({"host", "unicast"} & set(self.strings(right)))
+            return lambda f: one == want
         # Every flow walked is a new connection, DNAT'd or not.
         if kind == "ct" and key == "state":
             new = "new" in self.strings(right)
@@ -182,7 +186,7 @@ class Table:
             ("meta", "l4proto"), ("ip", "protocol"), ("ip6", "nexthdr")) and self.protocols(m["right"]) <= {"tcp", "udp"}
 
     def readable(self, rule):
-        tests, verdict, limited, th, kept = [], None, False, False, False
+        tests, verdict, limited, th, kept, cast = [], None, False, False, False, False
         for e in rule.get("expr", []):
             if not isinstance(e, dict) or len(e) != 1 or verdict:
                 raise Unreadable("is not matches and statements ending in one verdict")
@@ -191,6 +195,7 @@ class Table:
                 tests.append(self.test(v))
                 th = th or (v["left"].get("payload") or {}).get("protocol") == "th"
                 kept = kept or self.keeps_to_ports(v)
+                cast = cast or (v["left"].get("meta") or {}).get("key") == "pkttype"
             elif k == "limit":
                 limited = True
             elif k in ("accept", "drop", "reject", "return"):
@@ -201,6 +206,8 @@ class Table:
                 raise Unreadable(f"has a {k} statement")
         if limited and verdict:
             raise Unreadable("decides by a rate limit")
+        if cast and verdict and verdict[0] != "drop":
+            raise Unreadable("matches a packet's type and does not drop, while every flow walked is sent to one host")
         if th and not kept:
             raise Unreadable("matches a th port and does not keep to TCP and UDP, the protocols that have one")
         return tests, verdict

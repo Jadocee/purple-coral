@@ -752,7 +752,8 @@ published ports. Everything the Pi forwards leaves as `${PI_LAN_IP}`, so the
 standby could not tell a VPN peer from the Pi, were a peer not already dropped
 to every private address (docs/decisions.md, `${PI_LAN_IP}` as a source stands
 for all the Pi masquerades). Anything not listed is dropped and rate-limit
-logged.
+logged, broadcast and multicast to the Pi itself aside: `input` drops those
+unlogged ([../../docs/decisions.md](../../docs/decisions.md#broadcast-and-multicast-are-dropped-unlogged-on-every-host-2026-12-25)).
 
 Two bridges are narrower than the rest, each by drops of its own above the VPN
 and bridge accepts. `gw-ddns`, which holds the optional DDNS updater and its

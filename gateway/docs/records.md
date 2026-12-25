@@ -943,6 +943,22 @@ for netavark's forwarding and masquerade.
 - `validate.sh` on the tree without that drop failed once, at the walk for 3128.
 - Not run: on the Pi, with the router, a real DMZ host or a household peer.
 
+### Broadcast and multicast unlogged on every host (2026-12-25)
+
+Each of the six hosts' tables, rendered from its fixture, was loaded with nft
+1.1.3 into a network namespace of its own, with a second one standing for the
+LAN. That sent each 13 packets as discovery does, to 255.255.255.255, the
+subnet's broadcast address and 224.0.0.1, an IGMP query among them, then opened
+a connection to a port nothing serves.
+
+- As the chains were, the 13 took all five lines the log's limit lets through
+  at once, and the connection was dropped with none.
+- As they are, the 13 were dropped with no line and the connection was logged,
+  on all six.
+- A DHCP answer sent by broadcast reached port 68 on the four VMs both times.
+- Not run: IPv6, which the build machine's kernel lacks, so neighbour discovery
+  above the drop is read, not run. No table was loaded on a host.
+
 ### AdGuard's 53 from outside the private ranges (2026-12-02)
 
 In scratch namespaces, with the fixture's rendered `gateway.nft` and 53 on

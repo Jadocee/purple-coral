@@ -65,6 +65,11 @@ table inet personal {
     # own sign-in behind it (AGENTS.md section 5).
     iifname "${LAN_IF}" ip saddr @pi ip daddr ${VM_PERSONAL_HOST} tcp dport { ${PERSONAL_PORTS} } accept comment "Traefik on the Pi"
 
+    # Broadcast and multicast that no rule above admits, mostly the LAN's
+    # discovery, is dropped without a line: it would take every line the
+    # limit below allows. DHCP's answer and IPv6's neighbours arrive this way
+    # too, so this stays below every accept.
+    meta pkttype { broadcast, multicast } counter drop comment "broadcast and multicast, unlogged"
     limit rate 5/minute log prefix "personal-input-drop " level info
     counter comment "dropped-input"
   }

@@ -151,7 +151,8 @@ Pi (PI_LAN_IP) ──► VM_MEDIA_HOST:<port> ──► table inet media, forwar
       loopback, the listed ICMP, DHCP's answer, ICMPv6 echo replies on
       `LAN_IF` and SSH on `LAN_IF` from `@ssh_from`, which holds the Pi and
       `ADMIN_SUBNET` alone. The echo replies come ahead of its first drop,
-      without which `smoke.sh`'s IPv6 check could never fail.
+      without which `smoke.sh`'s IPv6 check could never fail. What is left is
+      logged as it is dropped, but for broadcast and multicast.
     - The forward chain accepts the Pi's DNAT'd connections, `@pi` being
       `PI_LAN_IP` alone, then drops everything else from `LAN_IF`, then
       every other DNAT'd connection (invariant 2). No accept ahead of either

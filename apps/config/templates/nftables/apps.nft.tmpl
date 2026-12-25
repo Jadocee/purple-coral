@@ -87,6 +87,11 @@ table inet apps {
     iifname "${LAN_IF}" ip saddr @omada ip daddr ${VM_APPS_HOST} udp dport { ${OMADA_UDP_PORTS} } accept comment "the Omada devices' discovery"
 #% end
 
+    # Broadcast and multicast that no rule above admits, mostly the LAN's
+    # discovery, is dropped without a line: it would take every line the
+    # limit below allows. DHCP's answer and IPv6's neighbours arrive this way
+    # too, so this stays below every accept.
+    meta pkttype { broadcast, multicast } counter drop comment "broadcast and multicast, unlogged"
     limit rate 5/minute log prefix "apps-input-drop " level info
     counter comment "dropped-input"
   }

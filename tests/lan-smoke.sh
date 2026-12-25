@@ -4,7 +4,7 @@
 # reads, and who holds each VM's address, which arping reads. In a
 # privileged Debian 13 container, network namespaces stand in for the Pi,
 # the LAN's switch, two DHCP servers, each dnsmasq, two VMs and a device,
-# and the Pi's input chain drops at its policy, as gateway.nft's does.
+# and the Pi's input chain drops each offer, as gateway.nft's does.
 # Nothing is made in the container's own network namespace, which is the
 # machine's. The tool runs alone, then the smoke's two checks, cut from
 # gateway/scripts/smoke.sh. Each case states what it expects, and the run

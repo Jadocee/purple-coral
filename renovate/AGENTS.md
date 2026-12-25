@@ -84,7 +84,8 @@ memory measured on one, and a scan on the VM (section 7, items 1 to 3).
      IPv6 and every private address, this VM's loopback among them, then
      allows HTTPS.
    - Nothing is forwarded. The input chain accepts SSH from the Pi and
-     `ADMIN_SUBNET` and nothing else.
+     `ADMIN_SUBNET` and nothing else. What is left is logged as it is
+     dropped, but for broadcast and multicast.
    - `validate.sh` walks the rendered table. `smoke.sh` proves it from a
      container of the account's: HTTPS on the internet, the control, passes,
      while another port there, the Pi and a resolver's 443 are refused.

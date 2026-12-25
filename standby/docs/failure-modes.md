@@ -52,7 +52,7 @@ covers what the two hosts share, such as packages and SSH.
 | Symptom | Cause | Fix |
 |---|---|---|
 | This host holds `DNS_VIP` while its own AdGuard is dead | keepalived dropped a track script: `keepalived_script` is missing, or `dns-health.sh` is missing or not executable by it. Its journal says `Disabling track script` | Fix the cause, then `make failover`, which installs the probe root-owned at 0755 and reloads keepalived |
-| `make smoke` notes keepalived's start-up lines have rotated out of the journal | Expected after days as BACKUP: the journal rotated them away | `make failover` logs the script checks again, and `make smoke` then reads them |
+| `make smoke` notes keepalived's start-up lines have rotated out of the journal | Expected on a long run as BACKUP: the journal rotated them away | `make failover` logs the script checks again, and `make smoke` then reads them |
 | `failover-setup.sh` refuses: the firewall "does not admit VRRP from the gateway" | `table inet standby` is not loaded or predates the VRRP rule, or a rule above it drops VRRP | `make firewall`. `make validate` names a rule in the way |
 | The watch reports "split-brain CONFIRMED" | VRRP is not arriving one way: a firewall lacks the other's accept, the TTL is not 255, or a switch or the router's ARP defence drops it | `tcpdump -ni <LAN_IF> vrrp` on both |
 | The watch says the Pi's AdGuard answers but its Unbound does not | A correct takeover: the Pi's Unbound failed and it yielded | Repair Unbound on the Pi, which then takes `DNS_VIP` back |

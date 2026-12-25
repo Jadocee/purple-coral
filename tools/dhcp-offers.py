@@ -14,7 +14,7 @@ empty when it hands none. No REQUEST follows, so no server makes a lease.
 Both directions go through a packet socket, so it needs root, or
 CAP_NET_RAW. It takes no UDP port, which a DHCP client on IFACE may hold,
 and it sees an offer before the host's firewall does, which on the Pi drops
-one at the input chain's policy. Exits 0 once the DISCOVER is sent, whatever
+one with every other broadcast. Exits 0 once the DISCOVER is sent, whatever
 answers, and 2 when it cannot be or the arguments are wrong.
 """
 

@@ -628,13 +628,13 @@ else
   ka_log=""
   [[ -n "${inv}" ]] &&
     ka_log="$(journalctl -q -o cat --no-pager "_SYSTEMD_INVOCATION_ID=${inv}" 2>/dev/null)"
-  # A BACKUP keepalived logs almost nothing once started, and the 32M journal,
-  # which the firewall's drop logging fills, rotates its start-up lines away
-  # within days. That is noted rather than passed or skipped as unreadable: it
-  # is established only when the system journal is readable and reaches nowhere
-  # before keepalived started. -r, because with -n alone journalctl prints the
-  # first entry after --until when nothing precedes it. A reload since (make
-  # failover) logs the script checks again, but not the state it keeps.
+  # A BACKUP keepalived logs almost nothing once started, and the 32M journal
+  # rotates its start-up lines away on a long run. That is noted rather than
+  # passed or skipped as unreadable: it is established only when the system
+  # journal is readable and reaches nowhere before keepalived started. -r,
+  # because with -n alone journalctl prints the first entry after --until when
+  # nothing precedes it. A reload since (make failover) logs the script checks
+  # again, but not the state it keeps.
   rotated=0
   ka_start="$(systemctl show -p ActiveEnterTimestamp --value --timestamp=unix keepalived 2>/dev/null | tr -d '@')"
   if [[ "${ka_start}" =~ ^[0-9]+$ ]] &&

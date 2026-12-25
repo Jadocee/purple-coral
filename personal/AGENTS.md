@@ -223,7 +223,8 @@ the bills' calendar's 8787:8080.
     inet personal, the input chain drops by policy. It accepts nothing but
     replies, loopback, the listed ICMP, DHCP's answer, the Pi to the
     published ports and SSH on `LAN_IF` from `@ssh_from`, which holds the Pi
-    and `ADMIN_SUBNET` alone. Nothing is routed. The output chain holds the
+    and `ADMIN_SUBNET` alone. What is left is logged as it is dropped, but
+    for broadcast and multicast. Nothing is routed. The output chain holds the
     account's UID to the Pi's 443, the internet and DNS through `@resolvers`
     (`DNS_SERVERS`), and nothing else at home. In table inet personal_netns,
     `personal_direct` reaches `DNS_SERVERS` and the internet, and the Pi's

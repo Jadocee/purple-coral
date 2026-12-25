@@ -52,6 +52,10 @@ table inet standby {
     iifname "${LAN_IF}" ip saddr @admin_nets tcp dport 22 accept comment "SSH from the admin range"
     iifname "${LAN_IF}" ip saddr ${PI_LAN_IP} ip daddr ${STANDBY_LAN_IP} tcp dport 22 accept comment "SSH jumped through the gateway"
 
+    # Broadcast and multicast, mostly the LAN's discovery, is dropped without
+    # a line: it would take every line the limit below allows. No accept above
+    # needs any of it, as the two Pis' VRRP is unicast.
+    meta pkttype { broadcast, multicast } counter drop comment "broadcast and multicast, unlogged"
     limit rate 5/minute log prefix "nft-input-drop " level info
     counter comment "dropped-input"
   }
