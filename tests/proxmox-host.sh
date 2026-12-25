@@ -291,6 +291,15 @@ out="$(apply)"; rc=$?
 expect "... a second run leaves it, with no reload" bash -c '[[ $1 -eq 0 && ! -e /tmp/ifreload.calls ]]' _ "${rc}" "${out}"
 out="$(apply -- --check)"; rc=$?
 expect "... and the check passes" bash -c '[[ $1 -eq 0 && "$2" == *"OK    vmbr0 is VLAN-aware, so each LAN VM'"'"'s VLAN tag 1 keeps it on the LAN"* ]]' _ "${rc}" "${out}"
+mkdir -p /etc/pve/qemu-server /etc/pve/lxc
+printf 'net0: virtio=BC:24:11:00:00:01,bridge=vmbr0,tag=1\n' >/etc/pve/qemu-server/100.conf
+printf 'net0: virtio=BC:24:11:00:00:02,bridge=vmbr0,tag=1\nnet1: virtio=BC:24:11:00:00:03,bridge=vmbr0\n[old]\nnet0: virtio=BC:24:11:00:00:02,bridge=vmbr0\n' >/etc/pve/qemu-server/101.conf
+printf 'net0: name=eth0,bridge=vmbr0,ip=dhcp\n' >/etc/pve/lxc/102.conf
+out="$(apply -- --check)"; rc=$?
+expect "a VM's second port and a container without a VLAN tag: exit 1, each named with its command" bash -c '[[ $1 -eq 1 &&
+  "$2" == *"FAIL  guest 101'"'"'s net1 on vmbr0 has no VLAN tag"*"qm set 101 --net1"* && "$2" == *"FAIL  guest 102'"'"'s net0"*"pct set 102 --net0"* ]]' _ "${rc}" "${out}"
+expect "... and no tagged port, nor a snapshot's" bash -c '[[ "$1" != *"guest 100"* && "$1" != *"101'"'"'s net0"* ]]' _ "${out}"
+rm -f /etc/pve/qemu-server/100.conf /etc/pve/qemu-server/101.conf /etc/pve/lxc/102.conf
 sed -i 's/bridge-vlan-aware yes/bridge-vlan-aware no/' /etc/network/interfaces
 out="$(apply -- --check)"; rc=$?
 expect "VLAN-aware until the next boot alone: exit 1, naming the file" bash -c '[[ $1 -eq 1 &&
@@ -855,6 +864,16 @@ out="$(apply -- --check)"; rc=$?
 expect "local_network the LAN: exit 1" has "${out}" "local_network is 192.168.0.0/24, not this host alone"
 out="$(from_admin -- --firewall 192.168.0.224/28,192.168.0.2)"; rc=$?
 expect "the script puts it back" test "$(body '[ALIASES]' | sed 's/ #[^|]*//g')" = "nas 192.168.0.30|local_network 192.168.0.10/32"
+sed -i 's/^policy_in: DROP$/policy_in: ACCEPT/' "${FW}"
+out="$(apply -- --check)"; rc=$?
+expect "an input policy of ACCEPT: exit 1, saying who gets in" bash -c '[[ $1 -eq 1 && "$2" == *"lets in what no rule takes (policy_in: ACCEPT)"* && "$2" != *"OK    the firewall is on"* ]]' _ "${rc}" "${out}"
+out="$(from_admin -- --firewall 192.168.0.224/28,192.168.0.2)"
+expect "... the script makes it DROP, and says so" bash -c '[[ "$1" == *"Its input policy was ACCEPT"* ]] && grep -qx "policy_in: DROP" "$2"' _ "${out}" "${FW}"
+mkdir -p /etc/pve/local
+printf '[OPTIONS]\n\nenable: 0\n' >/etc/pve/local/host.fw
+out="$(apply -- --check)"; rc=$?
+rm -f /etc/pve/local/host.fw
+expect "the firewall off on the node alone: exit 1" bash -c '[[ $1 -eq 1 && "$2" == *"the firewall is off on this node alone (/etc/pve/local/host.fw)"* ]]' _ "${rc}" "${out}"
 out="$(FW_STATUS=disabled/running bash -s -- --check <"${S}" 2>&1)"; rc=$?
 expect "pve-firewall not enforcing it: exit 1" has "${out}" "pve-firewall status does not say enabled/running"
 
@@ -1062,6 +1081,15 @@ expect "... the initramfs and GRUB written again" test "$(calls | paste -sd '|')
 expect "... saying to reboot" has "${out}" "goes to vfio-pci from the host's next boot: reboot the host"
 expect "... and that the screen goes dark" has "${out}" "its screen goes dark as its kernel starts"
 : >/tmp/boot-calls
+rm -f "${GRUBD}"
+printf '#!/bin/sh\necho "no space left on /boot"\nexit 1\n' >/usr/local/sbin/update-grub
+out="$(gpu_apply --gpu 0000:01:00)"; rc=$?
+expect "update-grub failing: exit 1, with what it said" bash -c '[[ $1 -eq 1 && "$2" == *"update-grub failed"*"no space left on /boot"* && "$2" != *"Restart due"* ]]' _ "${rc}" "${out}"
+printf '#!/bin/sh\necho "update-grub $*" >>/tmp/boot-calls\n' >/usr/local/sbin/update-grub
+: >/tmp/boot-calls
+out="$(gpu_apply --gpu 0000:01:00)"; rc=$?
+expect "... the next run finishes it, its files already right" test "${rc}|$(calls | paste -sd '|')" = "0|update-initramfs -u -k all|update-grub "
+: >/tmp/boot-calls
 out="$(gpu_apply --gpu 0000:01:00)"; rc=$?
 expect "again: nothing to change" has "${out}" "Nothing to change"
 expect "... nothing run again" test -z "$(calls)"
@@ -1266,6 +1294,9 @@ expect "the web UI and SSH from the LAN, straight to the host: stays up, naming 
 printf '0 0 [::ffff:192.168.0.10]:8006 [::ffff:192.168.0.2]:51234\n0 0 127.0.0.1:8006 127.0.0.1:40000\n0 0 [::1]:3128 [::1]:40001\n' >/tmp/ss
 out="$("${QBIN}" --dry-run)"
 expect "... the Pi's connections and the host's own: no hold" lacks "${out}" "connected to its"
+printf '0 0 192.168.0.10:22 192.168.0.2:40022\n' >/tmp/ss
+out="$("${QBIN}" --dry-run)"
+expect "... but the Pi's SSH session, a build or an install at work" has "${out}" "192.168.0.2 connected to its SSH"
 rm -f /tmp/ss
 printf '4100\ttask UPID:pve:0\ttask UPID:pve:00001004:0000A1B2:6759A0B0:vzdump:100:root@pam:\n4101\ttask UPID:pve:0\ttask UPID:pve:00001005:0000A1B3:6759A0B1:aptupdate::root@pam:\n' >/tmp/procs
 out="$("${QBIN}" --dry-run)"
@@ -1334,6 +1365,15 @@ expect "... Wake-on-LAN armed, with the port's address" has "${out}" "OK    Wake
 echo d >/tmp/wol
 out="$(gpu_apply --check)"
 expect "--check with Wake-on-LAN off: names it" has "${out}" "FAIL  Wake-on-LAN is not armed on enp5s0 (Wake-on: d)"
+last="$(tail -n 1 <<<"${out}")"
+cp -p /usr/local/sbin/ethtool /tmp/ethtool.ok
+printf '#!/bin/sh\nexit 75\n' >/usr/local/sbin/ethtool
+out="$(gpu_apply --check)"
+expect "--check with the port gone: names it, and goes on to its last line" bash -c '[[ "$1" == *"FAIL  Wake-on-LAN is not armed on enp5s0 (Wake-on: unknown)"* && "$(tail -n 1 <<<"$1")" == "$2" ]]' _ "${out}" "${last}"
+cp -p /tmp/ethtool.ok /usr/local/sbin/ethtool
+: >/tmp/calls
+out="$(gpu_apply --quiet-hours home.example.net)"; rc=$?
+expect "a timer an earlier run could not enable: enabled, its files already right" bash -c '[[ $1 -eq 0 ]] && grep -qx "systemctl enable --now selfhost-quiet.timer" /tmp/calls' _ "${rc}"
 
 out="$(gpu_apply --quiet-hours off)"; rc=$?
 expect "--quiet-hours off: exit 0, saying so" bash -c '[[ $1 -eq 0 && "$2" == *"The quiet hours are off"* ]]' _ "${rc}" "${out}"

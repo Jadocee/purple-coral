@@ -346,6 +346,7 @@ if [[ "${1:-}" == --survey ]]; then
   printf 'disk\t/dev/disk/by-id/ata-LIBRARY\t/dev/sdb\t4T LIBRARY\t%s\t%s\n' "${use}" "${h}"
   printf 'disk\t/dev/disk/by-id/ata-SPARE\t/dev/sdc\t-\tfree\t%s\n' "$(holds SPARE)"
   if [[ -e /var/lib/fakeqm/hdd ]]; then printf 'hdd\tyes\n'; else printf 'hdd\tno\n'; fi
+  cat /var/lib/fakeqm/volumes 2>/dev/null
   exit 0
 fi
 if [[ "${1:-}" == --wipe ]]; then
@@ -441,6 +442,7 @@ fi
 [[ ! -e /tmp/log/pi-reload-fails ]] || exit 1
 [[ ! -e /tmp/log/pi-reload-stopped ]] || exit 130
 rm -f .reload-due
+[[ ! -e /run/selfhost-quiet.hold ]] || touch /tmp/log/quiet-held
 FAKE
 ln -s /tmp/log/age-keygen /usr/local/bin/age-keygen
 printf '#!/usr/bin/env bash\n. /usr/local/lib/hold.sh; hold smoke\necho "smoke uid=$(id -u)" >>/tmp/log/pi\n[[ ! -e /tmp/log/smoke-fails ]]\n' \
@@ -693,7 +695,7 @@ Mullvad's account number, 16 digits, kept nowhere, or Enter to type it when the 
 123
 That is not 16 digits\..*account number.*: $
 1234 5678 9012 3456
-Go ahead\? Each VM takes 20 minutes to an hour, and nothing more is asked\. \[Y/n\] $
+Go ahead\? Each VM takes 20 minutes to an hour, and only that is asked\. \[Y/n\] $
 y
 STEPS
 expect "the run passes" test "${rc}" = 0
@@ -814,6 +816,7 @@ expect "... and nothing made in any of the three" test "$(log builds)" = "${buil
 
 # --- 2. three VMs named -------------------------------------------------------------
 section "2. make proxmox-vm VM='apps renovate personal', the recipient given, two failing"
+printf 'volume\t101\tpersonal\t64G\nvolume\t102\t-\t64G\n' >/var/lib/fakeqm/volumes
 pi_run "VM=apps renovate personal" <<STEPS
 Which\? \[0\] $
 2
@@ -833,6 +836,10 @@ is in ADMIN_SUBNET, 192\.0\.2\.224/28,.*address \[192\.0\.2\.24\]: $
 
 The personal VM's address \[192\.0\.2\.23\]: $
 
+64G data disk of a VM 102 now gone, which does not say whose it was\. Give it to the apps VM, with the archives on it\? \[y/N\] $
+
+64G data disk of a VM 101 now gone, the personal VM's\. Give it to the personal VM, with the archives on it\? \[y/N\] $
+y
 SearXNG's contact for Wikimedia, mailto:<address> or an https:// address: $
 mailto:
 as apps/\.env\.example says\..*SearXNG's contact.*: $
@@ -851,7 +858,7 @@ That is no GitHub token: github_pat_.*for a classic one\..*the rest: $
 github_pat_TESTTOKEN123
 op's password on the media VM, reloaded at the end for its dashboard's links, or Enter to type it at each sudo: $
 op-sudo-pw
-Go ahead\? Each VM takes 20 minutes to an hour, and nothing more is asked\. \[Y/n\] $
+Go ahead\? Each VM takes 20 minutes to an hour, and only that is asked\. \[Y/n\] $
 y
 sudo refused the password given, so it is yours to type\.\s+\[sudo\] password for op on the personal VM: $
 op-sudo-pw
@@ -859,7 +866,11 @@ STEPS
 # make exits 2 when its recipe fails, whatever the recipe's own status.
 expect "the run fails, two VMs stopped" test "${rc}" = 2
 expect "... each VM made with its own options" bash -c '[[ "$1" == *"FROM_PI=1 apps 192.0.2.21/24 op --dns 192.0.2.53 --convert --omada"* &&
-  "$1" == *"FROM_PI=1 renovate 192.0.2.24/24 op --dns 192.0.2.53"* && "$1" == *"FROM_PI=1 personal 192.0.2.23/24 op --dns 192.0.2.53"* ]]' _ "$(log builds)"
+  "$1" == *"FROM_PI=1 renovate 192.0.2.24/24 op --dns 192.0.2.53"* && "$1" == *"FROM_PI=1 personal 192.0.2.23/24 op --dns 192.0.2.53 --vmid 101 --hdd keep"* ]]' _ "$(log builds)"
+rm -f /var/lib/fakeqm/volumes
+expect "... a data disk that says whose it was put to that VM alone" test "$(grep -c 'VM 101 now gone' <<<"${out}")" = 1
+expect "... the Pi's firewall said to ask once the builds are done" has "${out}" "asks here for y, then for keep within two minutes."
+expect "... the host's quiet hours held off as the VMs install, and no longer" bash -c '[[ -e "$1" && ! -e /run/selfhost-quiet.hold ]]' _ "${L}/quiet-held"
 expect "... each address in the Pi's .env" bash -c 'grep -qx VM_APPS_HOST=192.0.2.21 "$1" && grep -qx VM_RENOVATE_HOST=192.0.2.24 "$1" &&
   grep -qx VM_PERSONAL_HOST=192.0.2.23 "$1"' _ "${PC}/gateway/.env"
 expect "... the Renovate VM's host key, and the Pi's key for it made" bash -c 'grep -qxF "RENOVATE_HOST_KEY=$2" "$1" &&

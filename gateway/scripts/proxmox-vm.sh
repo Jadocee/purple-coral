@@ -238,11 +238,40 @@ vm_list() {
   qm list || die "qm list fails on this host, so which VMs it holds, and which disks are theirs, is not known. Run this again once qm list answers."
 }
 
+# Each disk of the host's that a guest's settings name, as the guest's ID, a
+# tab and the whole disk, by whichever of its names and whether the guest has
+# the disk or a partition of it. A disk gone from the host resolves to nothing.
+guest_disks() {
+  local vms id dev real parent
+  vms="$(vm_list)" || return 1
+  {
+    while read -r id _; do
+      [[ "${id}" =~ ^[0-9]+$ ]] || continue
+      qm config "${id}" 2>/dev/null | sed "s/^/${id} /" || true
+    done <<<"${vms}"
+    for dev in /etc/pve/lxc/*.conf; do
+      [[ -e "${dev}" ]] || continue
+      id="${dev##*/}"
+      sed -e '/^\[/,$d' -e "s/^/${id%.conf} /" "${dev}"
+    done
+  } | sed -nE 's#^([0-9]+) [a-z]+[0-9]+: ([a-z]+=)?(/dev/[^,[:space:]]+).*#\1 \3#p' | while read -r id dev; do
+    real="$(readlink -f "${dev}" 2>/dev/null)" && [[ -n "${real}" ]] || continue
+    parent="$(lsblk -ndro PKNAME "${real}" 2>/dev/null)" || parent=""
+    printf '%s\t%s\n' "${id}" "${parent:+/dev/}${parent:-${real}}"
+  done
+}
+# The guest that has the whole disk at $1, if one does.
+guest_of() {
+  local all
+  all="$(guest_disks)" || exit 1
+  awk -F '\t' -v d="$1" '$2 == d { print $1; exit }' <<<"${all}"
+}
+
 # A whole disk neither the host nor any VM holds, wiped of every signature,
 # its partitions' first and then its own, so that storage hdd or the media
 # VM's setup takes it as blank. Refused, with nothing changed, for any other.
 wipe_disk() {
-  local name="$1" real l r about use="" vms id dev d h i held="" class holds parts=()
+  local name="$1" real l r about use="" id d h i held="" class holds parts=()
   [[ "${name}" == /dev/disk/by-id/* && "${name#/dev/disk/by-id/}" =~ ^[A-Za-z0-9._:-]+$ && "${name}" != *-part[0-9]* ]] ||
     die "'${name}' is not a whole disk by its name under /dev/disk/by-id."
   real="$(readlink -f "${name}")"
@@ -252,13 +281,8 @@ wipe_disk() {
   done < <(host_disks)
   [[ -n "${use}" ]] || die "${name} is no whole disk here."
   [[ "${use}" == free ]] || die "${name} is the host's own, mounted or in use by it, so it is not wiped."
-  vms="$(vm_list)" || exit 1
-  while read -r id _; do
-    [[ "${id}" =~ ^[0-9]+$ ]] || continue
-    while read -r dev; do
-      [[ "$(readlink -f "${dev}" 2>/dev/null)" != "${real}" ]] || die "${name} is VM ${id}'s, so it is not wiped."
-    done < <(qm config "${id}" 2>/dev/null | sed -nE 's#^(scsi|sata|virtio|ide)[0-9]+: (/dev/[^,]+).*#\2#p')
-  done <<<"${vms}"
+  id="$(guest_of "${real}")" || exit 1
+  [[ -z "${id}" ]] || die "${name} is VM ${id}'s, so it is not wiped."
   mapfile -t parts < <(lsblk -nrpo NAME "${real}" 2>/dev/null)
   for d in "${parts[@]}"; do
     for h in "${SYS}/class/block/${d##*/}/holders"/*; do [[ ! -e "${h}" ]] || held+=" ${h##*/}"; done
@@ -284,8 +308,10 @@ wipe_disk() {
 #         <blank, table, media or other> <what it holds, in words>, the last
 #         two a lone hyphen each for a disk that is not free
 #   hdd   <yes or no>
+#   volume <vmid> <the VM's name, or a dash for one made before that was kept>
+#         <size>, for each data disk on storage hdd whose VM is gone
 survey() {
-  local vms id name status conf mac left dev d drv maker l real about use why holds
+  local vms id name status conf mac left d drv maker l real about use why holds taken vol size
   local -A attached=()
   vms="$(vm_list)" || exit 1
   why="$(no_kvm)"
@@ -298,12 +324,11 @@ survey() {
     left=-
     ! unfinished "${conf}" || left=unfinished
     printf 'vm\t%s\t%s\t%s\t%s\t%s\n' "${id}" "${name}" "${status}" "${mac:--}" "${left}"
-    # A disk gone from the host resolves to nothing, and names no disk here.
-    while read -r dev; do
-      real="$(readlink -f "${dev}" 2>/dev/null)" || real=""
-      [[ -z "${real}" ]] || attached["${real}"]="${id}"
-    done < <(sed -nE 's#^(scsi|sata|virtio|ide)[0-9]+: (/dev/[^,]+).*#\2#p' <<<"${conf}")
   done <<<"${vms}"
+  taken="$(guest_disks)" || exit 1
+  while IFS=$'\t' read -r id real; do
+    [[ -z "${real}" ]] || attached["${real}"]="${id}"
+  done <<<"${taken}"
   for d in "${SYS}"/bus/pci/devices/*.0; do
     [[ "$(cat "${d}/class" 2>/dev/null)" == 0x03* ]] || continue
     case "$(cat "${d}/vendor" 2>/dev/null)" in
@@ -322,6 +347,12 @@ survey() {
     printf 'disk\t%s\t%s\t%s\t%s\t%s\n' "${l}" "${real}" "${about}" "${use}" "${holds}"
   done < <(host_disks)
   if pvesm status --storage hdd >/dev/null 2>&1; then printf 'hdd\tyes\n'; else printf 'hdd\tno\n'; fi
+  while read -r vol size id; do
+    [[ ! -e "/etc/pve/qemu-server/${id}.conf" && ! -e "/etc/pve/lxc/${id}.conf" ]] && ! qm status "${id}" >/dev/null 2>&1 || continue
+    name="$(lvs --noheadings -o lv_tags "hdd/${vol#hdd:}" 2>/dev/null | grep -oE 'estate-[a-z]+' | head -n 1 || true)"
+    name="${name:--}"
+    printf 'volume\t%s\t%s\t%s\n' "${id}" "${name#estate-}" "$(numfmt --to=iec "${size}")"
+  done < <(pvesm list hdd 2>/dev/null | awk 'NR > 1 && $NF ~ /^[0-9]+$/ { print $1, $(NF - 1), $NF }')
 }
 
 if [[ "${1:-}" == --survey ]]; then
@@ -707,6 +738,13 @@ grep -qF "\"name\":\"${vm}\"" < <(pvesh get /cluster/resources --type vm --outpu
     "One whose build did not finish goes by --remove <vmid>."
 if [[ -z "${vmid}" ]]; then
   vmid="$(pvesh get /cluster/nextid)"
+  # Past an ID whose VM is gone and left its data disk, which make proxmox-vm
+  # has asked about. Run by hand, that is refused below for the operator to say.
+  while [[ "${FROM_PI:-}" == 1 ]] && (( vmid < 999999999 )) &&
+    { qm status "${vmid}" >/dev/null 2>&1 || [[ -e "/etc/pve/lxc/${vmid}.conf" ]] ||
+      awk 'NR > 1 { f = 1 } END { exit !f }' < <(pvesm list hdd --vmid "${vmid}" 2>/dev/null); }; do
+    vmid=$(( vmid + 1 ))
+  done
 fi
 [[ "${vmid}" =~ ^[1-9][0-9]{2,8}$ ]] || die "'${vmid}' is no VM ID."
 qm status "${vmid}" >/dev/null 2>&1 && die "VM ${vmid} exists already: name a free one with --vmid."
@@ -748,9 +786,8 @@ if [[ -n "${data_disk}" ]]; then
   [[ -z "${in_use}" ]] || die "${real} holds ${in_use}, which the host takes up at boot. Clear it first, if nothing on it is wanted: wipefs -a ${real}."
   in_use="$(grep -m 1 -vxE 'disk|part' < <(lsblk -nro TYPE "${real}") || true)"
   [[ -z "${in_use}" ]] || die "The host has ${real} open as ${in_use}, so it is not free to give the VM."
-  if other="$(used_by "(^|[ =:,])(${data_disk}|${real})(,|$)")"; then
-    die "VM ${other} has ${data_disk} already."
-  fi
+  other="$(guest_of "${real}")" || exit 1
+  [[ -z "${other}" ]] || die "VM ${other} has ${data_disk} already."
   disk_opts="backup=0,iothread=1"
   [[ "$(lsblk -ndro ROTA "${real}")" != 0 ]] || disk_opts+=",discard=on,ssd=1"
 fi
@@ -1011,12 +1048,27 @@ qm shutdown "${vmid}" --timeout 300 >/dev/null || { echo "VM ${vmid} did not shu
 qm set "${vmid}" --delete ide2,cicustom,serial0 >/dev/null
 qm set "${vmid}" --onboot "${onboot}" >/dev/null
 rm -f -- "${user_file:?}" "${network_file:?}"
-[[ -z "${data_disk}" ]] || qm set "${vmid}" --scsi1 "${data_disk},${disk_opts}" >/dev/null
+# Debian is made by now, so what cannot be attached is named, with the command
+# that attaches it by hand.
+attach() {
+  local what="$1"
+  shift
+  qm set "${vmid}" "$@" >/dev/null && return 0
+  echo "VM ${vmid} did not get ${what}, for the reason qm gives above. Debian is made all the same, and the VM is off." >&2
+  echo "Once that is put right: qm set ${vmid} $* && qm start ${vmid}" >&2
+  exit 1
+}
+[[ -z "${data_disk}" ]] || attach "its library disk" --scsi1 "${data_disk},${disk_opts}"
 # Discard hands what the guest frees back to the HDD's pool. No SSD
 # emulation: the disk under it turns.
-(( hdd_gib == 0 )) || qm set "${vmid}" --scsi1 "hdd:${hdd_gib},backup=0,iothread=1,discard=on" >/dev/null
-[[ -z "${hdd_kept}" ]] || qm set "${vmid}" --scsi1 "${hdd_kept},backup=0,iothread=1,discard=on" >/dev/null
-[[ -z "${slot}" ]] || qm set "${vmid}" --hostpci0 "${slot},pcie=1" >/dev/null
+(( hdd_gib == 0 )) || attach "its data disk" --scsi1 "hdd:${hdd_gib},backup=0,iothread=1,discard=on"
+[[ -z "${hdd_kept}" ]] || attach "its data disk" --scsi1 "${hdd_kept},backup=0,iothread=1,discard=on"
+# Named on the volume, so that a survey can say whose it was once its VM is gone.
+if (( hdd_gib )) || [[ -n "${hdd_kept}" ]]; then
+  volume="$(qm config "${vmid}" | sed -n 's/^scsi1: hdd:\([^,]*\).*/\1/p')"
+  [[ -z "${volume}" ]] || lvchange --addtag "estate-${vm}" "hdd/${volume}" >/dev/null 2>&1 || true
+fi
+[[ -z "${slot}" ]] || attach "the card at ${slot}" --hostpci0 "${slot},pcie=1"
 
 start_rc=0
 said="$(qm start "${vmid}" 2>&1)" || start_rc=$?

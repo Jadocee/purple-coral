@@ -636,8 +636,9 @@ unless an alias named `local_network` says otherwise. So:
      arrive, and with them every request through `pve.${DOMAIN}`. A WireGuard
      peer is dropped on the Pi before it reaches the host
      (docs/02-networking.md).
-   - **The firewall** is on. The input policy stays DROP, and the node's own
-     Firewall option is already Yes. The VMs are unaffected: each VM's
+   - **The firewall** is on, its input policy DROP, set back where the file
+     says ACCEPT. The node's own Firewall option is Yes unless
+     `/etc/pve/local/host.fw` turns it off, which the script names. The VMs are unaffected: each VM's
      firewall is a separate switch, off until its guest asks for one. Each VM
      asks once it runs: its `make proxmox-firewall` prints the file
      (docs/01-proxmox.md §6 in media/, apps/ and personal/, §5 in renovate/).
@@ -649,6 +650,11 @@ unless an alias named `local_network` says otherwise. So:
    firewall that is off and fails one on whose alias is missing or wider than
    the host, and `--check --firewall` compares it to the entries.
    **Datacenter > Firewall** shows the alias, the set and the option.
+
+   Either also names each guest whose port on `vmbr0` has no VLAN tag. On a
+   VLAN-aware bridge such a port carries every VLAN, the DMZ's among them, so
+   root in that guest reaches the DMZ past the Pi. A guest that belongs on the
+   LAN takes tag 1.
 3. **Prove it:**
    - over SSH, `pve-firewall localnet` reports `local_network` as user
      defined.
@@ -842,7 +848,18 @@ The gateway's setup offers the first as its `vms` step, after the host's own
    keeps what the VM holds. Then the operator's password on each VM made before,
    and on the media VM where its dashboard is to link one taken. Last, where
    this Pi's own sudo wants a password, it asks for that, and keeps the login
-   fresh until the run ends. It says the plan back, and asks to go ahead.
+   fresh until the run ends.
+
+   Where storage `hdd` holds the data disk of an apps or personal VM now gone,
+   as a lost SSD leaves each, it asks whether the VM of that name takes it, no
+   by default. The disk goes with its VM's ID and the archives on it, which that
+   VM's `make restore` reads (§12). A disk made before each carried its VM's
+   name is offered to both in turn.
+
+   It says the plan back, and asks to go ahead. New addresses have the Pi's own
+   firewall ask for `y` and `keep` once the VMs are made, which the plan says.
+   The run ends with its SSH session, so outside tmux or screen it says how to
+   run it in tmux.
 3. Removes each build that did not finish by `proxmox-vm.sh --remove`, and
    wipes each disk chosen for wiping by `proxmox-vm.sh --wipe`, below. Then,
    in one run of `make proxmox-host` (§6), makes `vmbr0` VLAN-aware where it
@@ -981,12 +998,14 @@ passed over. The third is the operator's account, any name but `root` and
   whether its build did not finish, each display card's maker, driver and
   boot flag and each whole disk with what holds it. For a disk nothing holds,
   it adds what the disk holds: nothing, an empty partition table, a
-  filesystem labelled `media`, or anything else, named.
+  filesystem labelled `media`, or anything else, named. Last, each data disk
+  on storage `hdd` whose VM is gone, with the VM it was made for and its size.
 - `--wipe /dev/disk/by-id/<disk>`, alone, erases every signature on a whole
   disk neither the host nor a VM holds, its partitions' first and then its
   own, so that storage `hdd` or the media VM's setup takes it as blank. It
-  refuses a disk the host has mounted or holds open, one a VM's settings name
-  and one the device mapper or a RAID holds. What it erases is beyond saving,
+  refuses a disk the host has mounted or holds open, one a VM's or a
+  container's settings name, by any of its names or by a partition, and one the
+  device mapper or a RAID holds. What it erases is beyond saving,
   so `make proxmox-vm` runs it only once the operator types `wipe`.
 - `--remove <vmid>`, alone, removes a VM whose build did not finish, with its
   snippets. Such a VM's cloud-init settings still name the script's snippets,
@@ -1379,14 +1398,16 @@ are idle, and wakes at the hours' end. A request for a guest wakes it sooner.
      last run, so a stream, a download or a seeding torrent keeps it up.
    - it has been up for at least 30 minutes since it last woke.
    - nobody is logged in, and no client but the Pi is connected to the
-     host's SSH, web UI or SPICE proxy, so a session at the host's own
-     address keeps it up as a request through Traefik does.
+     host's web UI or SPICE proxy, so a session at the host's own address
+     keeps it up as a request through Traefik does. An SSH session keeps it up
+     from the Pi too, as `make proxmox-host` or `make proxmox-vm` is at work.
    - no Proxmox task runs, such as a backup, a console or a migration, no
      apt, dpkg or unattended-upgrades runs, and no guest is locked.
    - no disk runs a self-test (§15), which a sleep would end unfinished.
    - no systemd inhibitor blocks the sleep.
    - `/run/selfhost-quiet.hold` does not exist. `touch` it to keep the host up
-     until its next boot.
+     until its next boot. `make proxmox-vm` holds the host up by it while the
+     VMs install, and removes its own at the end.
 3. **It sleeps until the hours end.** It sets the clock's wake alarm to the
    hours' end, arms Wake-on-LAN and notes the guests it stops. If systemd
    refuses the sleep, it clears the alarm, starts those guests again and asks

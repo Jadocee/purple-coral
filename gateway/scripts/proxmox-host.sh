@@ -604,6 +604,7 @@ kernel_waiting() {
 
 # --- the host's firewall ------------------------------------------------------
 CLUSTER_FW=/etc/pve/firewall/cluster.fw
+NODE_FW=/etc/pve/local/host.fw
 
 ip4_ok() {
   [[ "$1" =~ ^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})(/([0-9]{1,2}))?$ ]] || return 1
@@ -692,9 +693,10 @@ tfa_check() {
   esac
 }
 
-# What cluster.fw says of the three things --firewall sets, a line each,
-# sorted: whether the firewall is on, the local_network alias and each entry
-# of the management set.
+# What cluster.fw says of the things --firewall sets, a line each, sorted:
+# whether the firewall is on, what it does with what no rule takes, which is
+# DROP unless it says otherwise, the local_network alias and each entry of the
+# management set.
 fw_state() {
   { cat "${CLUSTER_FW}" 2>/dev/null || true; } | awk '
     /^\[/ {
@@ -704,14 +706,15 @@ fw_state() {
     }
     /^[ \t]*(#|$)/ { next }
     sec == "o" && $1 == "enable:" { on = $2 }
+    sec == "o" && $1 == "policy_in:" { policy = $2 }
     sec == "a" && tolower($1) == "local_network" { print "local_network " $2 }
     sec == "m" { print "management " $1 }
-    END { print "enable " (on == "1" ? 1 : 0) }' | LC_ALL=C sort
+    END { print "enable " (on == "1" ? 1 : 0); print "policy_in " (policy == "" ? "DROP" : policy) }' | LC_ALL=C sort
 }
 
-fw_wanted() { { echo "enable 1"; echo "local_network ${host_ip}/32"; printf 'management %s\n' "${manage[@]}"; } | LC_ALL=C sort; }
+fw_wanted() { { echo "enable 1"; echo "policy_in DROP"; echo "local_network ${host_ip}/32"; printf 'management %s\n' "${manage[@]}"; } | LC_ALL=C sort; }
 
-# cluster.fw with the three as --firewall sets them, first and as Proxmox
+# cluster.fw with them as --firewall sets them, first and as Proxmox
 # writes them, and every other section and line as it was.
 fw_text() {
   { cat "${CLUSTER_FW}" 2>/dev/null || true; } | awk -v ip="${host_ip}/32" -v set="$(IFS=,; echo "${manage[*]}")" '
@@ -721,6 +724,7 @@ fw_text() {
       if (sec == "x") rest[++nr] = $0
       next
     }
+    sec == "o" && $1 == "policy_in:" { $0 = "policy_in: DROP" }
     sec == "o" { if ($0 !~ /^[ \t]*$/ && $1 != "enable:") opt[++no] = $0; next }
     sec == "a" { if ($0 !~ /^[ \t]*$/ && tolower($1) != "local_network") al[++na] = $0; next }
     sec == "m" { next }
@@ -761,11 +765,18 @@ fw_check() {
       bad "local_network is ${alias}, not this host alone (${host_ip}/32), so the web UI and SSH answer all of it"
       wrong=1
     fi
+    if ! grep -qx 'policy_in DROP' <<<"${state}"; then
+      bad "${CLUSTER_FW} lets in what no rule takes (policy_in: $(sed -n 's/^policy_in //p' <<<"${state}")), so every device on the LAN reaches the web UI and SSH: run this script with --firewall"
+      wrong=1
+    fi
     if [[ -z "${set}" ]]; then
       bad "the firewall is on with an empty management set, so the host's own console alone reaches the web UI or SSH"
       wrong=1
     fi
     (( wrong )) || ok "the firewall is on, local_network this host alone and the management set ${set}"
+  fi
+  if awk '/^\[/ { o = tolower($0) ~ /^\[options\]/; next } o && $1 == "enable:" && $2 == 0 { f = 1 } END { exit !f }' "${NODE_FW}" 2>/dev/null; then
+    bad "the firewall is off on this node alone (${NODE_FW}), so every device on the LAN reaches the web UI and SSH: turn it on under the node's Firewall > Options"
   fi
   if command -v pve-firewall >/dev/null && ! grep -q 'enabled/running' < <(pve-firewall status 2>/dev/null); then
     bad "pve-firewall status does not say enabled/running, so ${CLUSTER_FW} is not in force"
@@ -779,6 +790,7 @@ PROC=/proc
 KVM=/dev/kvm
 VFIO_CONF=/etc/modprobe.d/selfhost-vfio.conf
 VFIO_MODULES=/etc/modules-load.d/selfhost-vfio.conf
+VFIO_PENDING=/var/lib/selfhost-proxmox/vfio-unfinished
 GRUB_DROPIN=/etc/default/grub.d/selfhost-passthrough.cfg
 SDBOOT_CMDLINE=/etc/kernel/cmdline
 BOOT_UUIDS=/etc/kernel/proxmox-boot-uuids
@@ -1127,10 +1139,11 @@ users="$(who 2>/dev/null | awk '{print $1}' | sort -u | paste -sd ' ')"
 [[ -n "${users}" ]] && held+=("${users} logged in")
 # who lists no SSH session without a terminal, and the web UI or SPICE reached
 # at the host's own address sends no request through Traefik. The Pi's own
-# connections, its probes and Traefik's, are no operator's.
+# connections to those two, its probes and Traefik's, are no operator's. Its
+# SSH session is one, make proxmox-host or make proxmox-vm at work.
 peers="$(ss -Htn state established '( sport = :22 or sport = :8006 or sport = :3128 )' 2>/dev/null | awk -v pi="$(get pi)" '
-  { p = $4; sub(/:[0-9]+$/, "", p); gsub(/\[|\]/, "", p); sub(/%.*/, "", p); sub(/^::ffff:/, "", p) }
-  p != pi && p != "127.0.0.1" && p != "::1" && !(p in seen) { seen[p]; list = list (list == "" ? "" : " ") p }
+  { ssh = $3 ~ /:22$/; p = $4; sub(/:[0-9]+$/, "", p); gsub(/\[|\]/, "", p); sub(/%.*/, "", p); sub(/^::ffff:/, "", p) }
+  (p != pi || ssh) && p != "127.0.0.1" && p != "::1" && !(p in seen) { seen[p]; list = list (list == "" ? "" : " ") p }
   END { print list }')"
 [[ -n "${peers}" ]] && held+=("${peers} connected to its SSH, web UI or SPICE proxy")
 # Proxmox names each task's worker "task UPID:node:pid:pstart:start:type:id:user:"
@@ -1328,9 +1341,11 @@ power_check() {
   else
     bad "selfhost-quiet or its units are not as this script writes them: run it with --quiet-hours <domain>"
   fi
-  systemctl is-enabled --quiet selfhost-quiet.timer 2>/dev/null || bad "selfhost-quiet.timer is not enabled, so the host never sleeps"
+  systemctl is-enabled --quiet selfhost-quiet.timer 2>/dev/null || bad "selfhost-quiet.timer is not enabled, so the host never sleeps: run this script with --quiet-hours <domain>"
+  systemctl is-enabled --quiet selfhost-wake.service 2>/dev/null || bad "selfhost-wake.service is not enabled, so the guests a sleep stops stay stopped: run this script with --quiet-hours <domain>"
   [[ -w "${RTC}" ]] || bad "the clock has no wake alarm here (${RTC}), so the host would not wake by itself at the hours' end"
-  w="$(ethtool "${nic}" 2>/dev/null | sed -n 's/^[[:space:]]*Wake-on: //p')"
+  # A port that is gone fails it, and the message below names that.
+  w="$({ ethtool "${nic}" 2>/dev/null || true; } | sed -n 's/^[[:space:]]*Wake-on: //p')"
   if [[ "${w}" == *g* ]]; then ok "Wake-on-LAN is armed on ${nic}, whose address, the Pi's PROXMOX_MAC, is $(nic_mac "${nic}")"
   else bad "Wake-on-LAN is not armed on ${nic:-no port} (Wake-on: ${w:-unknown}), so the Pi's magic packet wakes nothing"; fi
   if out="$("${QUIET_BIN}" --dry-run 2>&1)"; then ok "selfhost-quiet --dry-run: ${out//$'\n'/ }"
@@ -1486,6 +1501,24 @@ bridge_make() {
   fi
   rm -f "${backup:?}"
   echo "${BRIDGE} is VLAN-aware now, so each LAN VM's VLAN tag 1 keeps it on the LAN, untagged on the wire."
+  untagged_guests | while read -r guest; do echo "Note: ${guest}"; done
+}
+
+# Each guest with a port on the bridge and no VLAN tag: on a VLAN-aware bridge
+# such a port carries every VLAN, the DMZ's among them. A snapshot's settings
+# follow a heading, and are no guest's.
+untagged_guests() {
+  local f id kind net
+  for f in "${VM_CONFS}"/*.conf "${CT_CONFS}"/*.conf; do
+    [[ -e "${f}" ]] || continue
+    id="${f##*/}" id="${id%.conf}" kind="qm set"
+    [[ "${f}" != "${CT_CONFS}"/* ]] || kind="pct set"
+    while read -r net; do
+      echo "guest ${id}'s ${net} on ${BRIDGE} has no VLAN tag, so root in it reaches the DMZ's VLAN past the Pi: give it tag 1 under its Hardware or Network, or with ${kind} ${id} --${net} and its line with ,tag=1 added"
+    done < <(awk -v b="${BRIDGE}" '
+      /^\[/ { exit }
+      /^net[0-9]+:/ && "," $2 "," ~ ",bridge=" b "," && $2 !~ /(^|,)(tag|trunks)=/ { sub(/:.*/, "", $1); print $1 }' "${f}")
+  done
 }
 
 bridge_check() {
@@ -1497,6 +1530,7 @@ bridge_check() {
     bad "${BRIDGE} is VLAN-aware until the next boot alone, as ${IFACES} does not say so: this script without --check writes it"
   else
     ok "${BRIDGE} is VLAN-aware, so each LAN VM's VLAN tag 1 keeps it on the LAN"
+    while read -r guest; do bad "${guest}"; done < <(untagged_guests)
   fi
 }
 
@@ -2076,7 +2110,9 @@ elif ! alert_on; then
 fi
 if [[ -n "${firewall}" && "$(fw_state)" != "$(fw_wanted)" ]]; then
   mkdir -p "${CLUSTER_FW%/*}"
+  policy_was="$(fw_state | sed -n 's/^policy_in //p' | grep -vx DROP || true)"
   put_pve "${CLUSTER_FW}" "$(fw_text)"
+  [[ -z "${policy_was}" ]] || echo "Its input policy was ${policy_was}, which let every device in, and is DROP now."
   echo "The firewall is on, and within 10 seconds the web UI, SSH and the consoles answer ${firewall} alone."
   echo "Prove it from a machine outside them (docs/08-proxmox.md §8)."
   changed=1
@@ -2165,10 +2201,18 @@ if [[ -n "${slot}" ]]; then
     install -d -m 0755 "${GRUB_DROPIN%/*}"
     put_file "${GRUB_DROPIN}" "$(grub_text)" && boot=1
   fi
+  # The marker stands until each tool has passed, so a run after one that
+  # failed, whose files are then as they should be, makes them again.
+  if (( initramfs || boot )); then
+    install -D -m 0644 /dev/null "${VFIO_PENDING}"
+  elif [[ -e "${VFIO_PENDING}" ]]; then
+    initramfs=1 boot=1
+  fi
   (( initramfs )) && quietly update-initramfs -u -k all
   if (( boot )); then
     if [[ -s "${BOOT_UUIDS}" ]]; then quietly proxmox-boot-tool refresh; else quietly update-grub; fi
   fi
+  rm -f "${VFIO_PENDING:?}"
   # Handed over by this run, or by an earlier one that no boot has followed:
   # a card a driver took despite the files is --check's to name.
   since="$(awk '/^btime / {print $2}' "${PROC}/stat" 2>/dev/null)"
@@ -2226,16 +2270,20 @@ elif [[ -n "${quiet}" ]]; then
   put_file "${WAKE_UNIT}" "$(wake_unit_text)" && quiet_changed=1
   put_file "${SLEEP_HOOK}" "$(sleep_hook_text)" && quiet_changed=1
   chmod 0755 "${QUIET_BIN}" "${SLEEP_HOOK}"
+  # Not on the files alone: a run that failed here left them as they should be.
+  for f in selfhost-quiet.timer selfhost-wake.service; do
+    systemctl is-enabled --quiet "${f}" 2>/dev/null || quiet_changed=1
+  done
   if (( quiet_changed )); then
-    systemctl daemon-reload
-    systemctl enable --now selfhost-quiet.timer >/dev/null 2>&1
-    systemctl enable selfhost-wake.service >/dev/null 2>&1
+    quietly systemctl daemon-reload
+    quietly systemctl enable --now selfhost-quiet.timer
+    quietly systemctl enable selfhost-wake.service
     echo "Within the quiet hours wake.${quiet} names, the host now sleeps (${quiet_sleep}) once its guests are idle,"
     echo "and wakes at their end or by its magic packet on ${quiet_nic}. selfhost-quiet --dry-run says what it would do now."
     [[ -z "$(nic_mac "${quiet_nic}")" ]] || echo "The Pi's PROXMOX_MAC is $(nic_mac "${quiet_nic}"), ${quiet_nic}'s address."
     changed=1
   fi
-  supports="$(ethtool "${quiet_nic}" 2>/dev/null | sed -n 's/^[[:space:]]*Supports Wake-on: //p')"
+  supports="$({ ethtool "${quiet_nic}" 2>/dev/null || true; } | sed -n 's/^[[:space:]]*Supports Wake-on: //p')"
   [[ "${supports}" == *g* ]] ||
     echo "${quiet_nic} offers no wake by magic packet (Supports Wake-on: ${supports:-nothing}): the firmware's Wake on LAN may be off (docs/08-proxmox.md §2)." >&2
   ethtool -s "${quiet_nic}" wol g 2>/dev/null || echo "Wake-on-LAN could not be armed on ${quiet_nic}." >&2

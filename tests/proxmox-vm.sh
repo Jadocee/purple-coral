@@ -832,7 +832,23 @@ disk_is
 printf '{"name": "old-media", "scsi1": "%s,backup=0,iothread=1,size=20G", "net0": "virtio=BC:24:11:00:00:02,bridge=vmbr0"}\n' "${DISK}" >"${FAKE}/107.json"
 out="$(applyf media "${NET[@]}" alex --data-disk "${DISK}")"; rc=$?
 expect "a disk another VM has: refused" has "${out}" "VM 107 has ${DISK} already"
+ln -sfn ../../sdx /dev/disk/by-id/wwn-0xDATA
+printf '{"name": "old-media", "scsi1": "/dev/disk/by-id/wwn-0xDATA,backup=0", "net0": "virtio=BC:24:11:00:00:02,bridge=vmbr0"}\n' >"${FAKE}/107.json"
+out="$(applyf media "${NET[@]}" alex --data-disk "${DISK}")"; rc=$?
+expect "... by another of its names: refused" has "${out}" "VM 107 has ${DISK} already"
+mkdir -p /fake/lsblk/sdx1
+echo sdx >/fake/lsblk/sdx1/PKNAME
+mknod /dev/sdx1 b 8 241 2>/dev/null || true
+printf '{"name": "old-media", "scsi1": "/dev/sdx1,backup=0", "net0": "virtio=BC:24:11:00:00:02,bridge=vmbr0"}\n' >"${FAKE}/107.json"
+out="$(applyf media "${NET[@]}" alex --data-disk "${DISK}")"; rc=$?
+expect "... a partition of it: refused" has "${out}" "VM 107 has ${DISK} already"
 rm -f "${FAKE}/107.json"
+mkdir -p /etc/pve/lxc
+printf 'hostname: files\nmp0: /dev/sdx1,mp=/srv\n[old]\nmp1: /dev/sdy1,mp=/old\n' >/etc/pve/lxc/120.conf
+out="$(applyf media "${NET[@]}" alex --data-disk "${DISK}")"; rc=$?
+expect "... a container's: refused" has "${out}" "VM 120 has ${DISK} already"
+rm -f /etc/pve/lxc/120.conf /dev/disk/by-id/wwn-0xDATA
+rm -rf /fake/lsblk/sdx1
 expect "no VM made by any of them" test "$(pvesh get /cluster/resources --type vm --output-format json)" = "[]"
 
 # What scripts/vm-install.sh asks of the host before it asks the operator
@@ -1001,6 +1017,11 @@ out="$(bash -s -- --remove 1o1 <"${S}" 2>&1)"; rc=$?
 expect "--remove: no VM ID, the usage" bash -c '[[ $1 -eq 2 && "$2" == *"proxmox-vm.sh --remove <vmid>"* ]]' _ "${rc}" "${out}"
 : >"${FAKE}/hdd"
 : >"${FAKE}/hdd-vm-102-disk-0.raw"
+: >"${FAKE}/hdd-vm-131-disk-0.raw"
+: >"${FAKE}/hdd-vm-101-disk-0.raw"
+expect "--survey: a data disk whose VM is gone, and not one whose VM is here" bash -c 'grep -qx "volume	131	-	0" <<<"$1" && ! grep -q "^volume	101" <<<"$1"' \
+  _ "$(bash -s -- --survey <"${S}" 2>&1)"
+rm -f "${FAKE}/hdd-vm-101-disk-0.raw" "${FAKE}/hdd-vm-131-disk-0.raw"
 printf '{"name": "personal", "cicustom": "user=local:snippets/estate-personal-user.yaml,network=local:snippets/estate-personal-network.yaml", "unused0": "hdd:vm-102-disk-0,size=64G", "net0": "virtio=BC:24:11:00:00:07,bridge=vmbr0"}\n' >"${FAKE}/102.json"
 out="$(bash -s -- --remove 102 <"${S}" 2>&1)"; rc=$?
 expect "--remove: one holding a volume on storage hdd, refused, naming it" bash -c '[[ $1 -eq 1 && "$2" == *"$3"* ]]' _ "${rc}" "${out}" \

@@ -107,6 +107,9 @@ WRITER="scripts/vm-install.sh, make proxmox-vm"
 FIREWALL_WAIT=20
 # How long a VM that starts is given until its guest agent answers.
 AGENT_WAIT=300
+# What keeps the Proxmox host up through its quiet hours (scripts/proxmox-host.sh).
+HOST_HOLD=/run/selfhost-quiet.hold
+host_held=0
 
 die() { printf '%s\n' "$*" >&2; exit 1; }
 # step WHO WHAT [AGAIN]: a step's heading, kept for the last words of a run
@@ -116,9 +119,8 @@ step() {
   at="$1" doing="$2" again="${3:-}"
   printf '\n== %s: %s\n' "${WHAT[$1]:-$1}" "$2"
 }
-env_value() { sed -n "s/^${1}=//p" .env | tail -n 1; }
-host_ssh() { ssh -n -o ConnectTimeout=10 -o BatchMode=yes root@"${host}" "$@"; }
-host_run() { ssh -o ConnectTimeout=10 -o BatchMode=yes root@"${host}" "$@"; }
+host_ssh() { ssh -n "${SSH_ALIVE[@]}" -o ConnectTimeout=10 -o BatchMode=yes root@"${host}" "$@"; }
+host_run() { ssh "${SSH_ALIVE[@]}" -o ConnectTimeout=10 -o BatchMode=yes root@"${host}" "$@"; }
 # A command run in a VM by its guest agent, from root on the host, passing or
 # failing as the command's own exit code does, and 2 where there is none: the
 # agent does not answer, as a stopped VM's cannot, or the command does not end
@@ -150,7 +152,7 @@ vm_ssh() {
   local vm="$1" opts=()
   shift
   while [[ "$1" == -* ]]; do opts+=("$1"); shift; done
-  ssh "${opts[@]}" -o ConnectTimeout=10 -o BatchMode=yes "${account}@${addr[${vm}]}" "$@"
+  ssh "${SSH_ALIVE[@]}" "${opts[@]}" -o ConnectTimeout=10 -o BatchMode=yes "${account}@${addr[${vm}]}" "$@"
 }
 in_list() { [[ ",$2," == *",$1,"* ]]; }
 
@@ -260,6 +262,7 @@ finish() {
     ! firewall_back || echo "${first} is as it was, as the run ended before a fresh login had passed through the new one." >&2
   fi
   [[ -z "${building}" ]] || read_build
+  (( ! host_held )) || timeout -s KILL 30 ssh -n -o ConnectTimeout=10 -o BatchMode=yes root@"${host}" "rm -f ${HOST_HOLD}" >/dev/null 2>&1 || true
   if (( begun )); then
     printf '\n== the VMs, and what is next for each\n'
     for vm in "${chosen[@]}"; do
@@ -303,11 +306,11 @@ trap finish EXIT
 # name, with its kernel's name, size and model, use, and what it holds, as a
 # class and in words.
 declare -A on_host=() off=() left=() left_state=() disk_kernel=() disk_about=() disk_use=() disk_class=() disk_holds=()
-cards=() disks=() hdd=no kvm=yes kvm_why="" bridge=yes bridge_why=""
+cards=() disks=() volumes=() hdd=no kvm=yes kvm_why="" bridge=yes bridge_why=""
 survey() {
   local kind a b c d e f facts
   facts="$(host_run bash -s -- --survey <scripts/proxmox-vm.sh)" || die "proxmox-vm.sh --survey failed on root@${host}, as it says above."
-  on_host=() off=() left=() left_state=() cards=() disks=() disk_kernel=() disk_about=() disk_use=() disk_class=() disk_holds=()
+  on_host=() off=() left=() left_state=() cards=() disks=() volumes=() disk_kernel=() disk_about=() disk_use=() disk_class=() disk_holds=()
   hdd=no kvm=yes kvm_why="" bridge=yes bridge_why=""
   while IFS=$'\t' read -r kind a b c d e f; do
     case "${kind}" in
@@ -323,6 +326,7 @@ survey() {
         disk_kernel["${a}"]="${b}" disk_about["${a}"]="${c}" disk_use["${a}"]="${d}"
         disk_class["${a}"]="${e:-other}" disk_holds["${a}"]="${f:-what the survey did not say}" ;;
       hdd) hdd="${a}" ;;
+      volume) volumes+=("${a}|${b}|${c}") ;;
     esac
   done <<<"${facts}"
 }
@@ -675,6 +679,21 @@ if (( ${#pool_for[@]} )) && [[ "${hdd}" != yes ]]; then
     pool="${picked}" pool_wipe="${wiped}"
   fi
 fi
+# A data disk whose VM is gone, as a lost SSD leaves each, archives and all. One
+# that says whose it was is offered to that VM alone.
+declare -A disk_kept=()
+for vm in "${pool_for[@]}"; do
+  for c in "${volumes[@]}"; do
+    IFS='|' read -r a b size <<<"${c}"
+    [[ "${b}" == - || "${b}" == "${vm}" ]] && [[ " ${disk_kept[*]} " != *" ${a} "* ]] || continue
+    whose="which does not say whose it was"
+    [[ "${b}" == - ]] || whose="${WHAT[${vm}]}'s"
+    read -r -p "Storage hdd keeps the ${size} data disk of a VM ${a} now gone, ${whose}. Give it to ${WHAT[${vm}]}, with the archives on it? [y/N] " picked || picked=n
+    [[ "${picked,,}" == y* ]] || continue
+    disk_kept["${vm}"]="${a}"
+    break
+  done
+done
 # A media VM made before keeps the WireGuard key Mullvad registered for it,
 # so the account's number is asked for again only once the operator says the
 # account has changed. Its mullvad.sh --replace then registers a new key on
@@ -818,6 +837,18 @@ later="nothing more is asked"
 for vm in "${chosen[@]}"; do
   [[ -z "${on_host[${vm}]:-}" || -n "${pass[${vm}]}" ]] || later="the VMs ask for what was left to type"
 done
+# The Pi's own firewall names each VM's address, so new ones have it ask once
+# the builds are done.
+new_addr=0
+for vm in "${chosen[@]}"; do [[ "$(env_value "VM_${vm^^}_HOST")" == "${addr[${vm}]}" ]] || new_addr=1; done
+if (( new_addr )); then
+  echo "The Pi's firewall takes in the new addresses once the VMs are made, and asks here for y, then for keep within two minutes. Nothing is installed until it has them."
+  [[ "${later}" != "nothing more is asked" ]] || later="only that is asked"
+fi
+session_read
+if [[ -n "${SESSION_ADDR}" && -z "${MULTIPLEXER}" ]]; then
+  echo "This run ends if this SSH session does, as when a laptop sleeps. To keep it, answer n, then: sudo apt install -y tmux, tmux new -s vms, and make proxmox-vm there. tmux attach -t vms comes back to it."
+fi
 read -r -p "Go ahead? Each VM takes 20 minutes to an hour, and ${later}. [Y/n] " a || a=n
 [[ "${a,,}" != n* ]] || { echo "Nothing was done."; exit 0; }
 
@@ -901,6 +932,7 @@ for vm in "${chosen[@]}"; do
       ! in_list convert "${apps_profiles}" || opts+=(--convert)
       ! in_list omada "${apps_profiles}" || opts+=(--omada) ;;
   esac
+  [[ -z "${disk_kept[${vm}]:-}" ]] || opts+=(--vmid "${disk_kept[${vm}]}" --hdd keep)
   step "${vm}" "made on the host by proxmox-vm.sh"
   rc=0 out="" building="${vm}"
   # The build's output shown as it comes, through a copy of this shell's own
@@ -924,6 +956,12 @@ for vm in "${chosen[@]}"; do
     break
   fi
 done
+
+# The installs run over SSH to each VM, which the host does not see, so its
+# quiet hours are held off until the run ends.
+if [[ "$(host_ssh "if [ -e ${HOST_HOLD} ]; then echo kept; else touch ${HOST_HOLD} && echo ours; fi" 2>/dev/null || true)" == ours ]]; then
+  host_held=1
+fi
 
 # The VM's post-quantum host key through the guest agent, from root on the
 # host, whose own key this account's ssh holds.

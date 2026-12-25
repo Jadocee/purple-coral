@@ -42,7 +42,6 @@ BOOT_ID=/proc/sys/kernel/random/boot_id
 RESTART_WAIT=900
 
 [[ -f .env ]] || { echo "Missing ${ROOT}/.env: copy .env.example" >&2; exit 1; }
-env_value() { sed -n "s/^${1}=//p" .env | tail -n 1; }
 host="$(env_value PROXMOX_HOST)"
 [[ -n "${host}" ]] || { echo "PROXMOX_HOST is empty in .env: set it to the host's address (docs/08-proxmox.md §1)." >&2; exit 1; }
 [[ "${host}" =~ ^[A-Za-z0-9][A-Za-z0-9.:-]*$ ]] ||
@@ -189,7 +188,7 @@ remote="bash -s --"
 if (( ${#opts[@]} )); then remote+="$(printf ' %q' "${opts[@]}")"; fi
 set +e
 { printf 'ALERT_URL=%q\nFROM_PI=1\n' "${alert}"; cat scripts/proxmox-host.sh; } |
-  ssh -o ConnectTimeout=10 root@"${host}" "${remote}" | tee "${work}/run"
+  ssh "${SSH_ALIVE[@]}" -o ConnectTimeout=10 root@"${host}" "${remote}" | tee "${work}/run"
 status=("${PIPESTATUS[@]}")
 set -e
 rc="${status[1]}"
