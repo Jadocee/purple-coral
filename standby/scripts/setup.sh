@@ -1,13 +1,12 @@
 #!/usr/bin/env bash
 # The standby's install order, in one place.
 #
-# Bringing the standby up means running twelve steps in an order that matters:
-# Podman and the rest of the packages come first, at their floors. Podman's
-# settings and the sb_dns bridge must exist before the firewall names the
-# bridge.
-# The firewall comes BEFORE the stack, the reverse of the gateway's order, so
-# that AdGuard's first-run setup wizard, which hands the resolver to whoever
-# completes it, with no login. Is never reachable from the LAN, and the
+# Bringing the standby up means running the steps below in an order that
+# matters: Podman and the rest of the packages come first, at their floors.
+# Podman's settings and the sb_dns bridge must exist before the firewall names
+# the bridge. The firewall comes BEFORE the stack, the reverse of the gateway's
+# order, so that AdGuard's first-run setup wizard, which hands the resolver to
+# whoever completes it, with no login, is never reachable from the LAN. The
 # adguard step completes it host-locally straight after. keepalived must not
 # advertise for DNS_VIP until this AdGuard carries the rewrite and upstream it
 # will serve, and the schedule watches all of it.

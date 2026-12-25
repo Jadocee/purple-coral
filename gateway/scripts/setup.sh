@@ -1019,8 +1019,8 @@ reader_state() {
 # not name, one per line. Nothing when it names them all or is not loaded.
 # forward drops every bridge it does not name, the traffic between containers
 # on one bridge included, so containers moved onto a new network by the stack
-# step would be cut off until the firewall step, four steps on, loaded rules
-# that name it, and for good if those rules were then reverted.
+# step would be cut off until the firewall step, further on, loaded rules that
+# name it, and for good if those rules were then reverted.
 bridges_unknown() {
   local loaded bridge
   loaded="$(as_root nft list table inet gateway 2>/dev/null)" || return 0
@@ -1159,8 +1159,8 @@ firewall_current() {
 
 # Set once dmz-setup.sh has run here. The stack step runs the firewall step
 # ahead of itself when the loaded ruleset leaves out a bridge, and an install's
-# own firewall step, four steps on, would otherwise apply the same rules again
-# and ask for 'keep' a second time.
+# own firewall step, further on, would otherwise apply the same rules again and
+# ask for 'keep' a second time.
 FIREWALL_RAN=0
 
 step_firewall() {
