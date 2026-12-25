@@ -50,7 +50,7 @@ refused() { ! "$@" && [[ ! -e "${work}/media/.env" ]]; }
 for vm in media apps personal renovate; do
   expect "${vm}: the Pi's values arrive, into a .env made from .env.example" bash -c "$(declare -f send take); work='${work}'; send ${vm} | take ${vm}"
   expect "${vm}: its .env is at mode 600" mode "${vm}"
-  expect "${vm}: a second run changes nothing" bash -c "$(declare -f send take); work='${work}'; send ${vm} | take ${vm} | grep -q '^0 of'"
+  expect "${vm}: a second run changes nothing" bash -c "$(declare -f send take); work='${work}'; send ${vm} | take ${vm} | grep -q 'were here already, so nothing changed\.$'"
 done
 
 expect "media: DOMAIN is the Pi's" has media "DOMAIN=$(pi DOMAIN)"
