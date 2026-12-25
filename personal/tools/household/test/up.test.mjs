@@ -1,33 +1,22 @@
-// Up's feed, end to end: up-fetch against a fake of Up's API, then the job's
-// feeds and mirror against a real actual-server at the pinned version, with
-// two budgets made through the API as household.test.mjs makes them. The
-// fake serves what Up publishes (github.com/up-banking/api): listings two to
-// a page, followed by their next links, behind each partner's bearer token.
-// Settled and held transactions, a hold settling at another amount,
-// transfers and Round Ups between the owner's accounts, cashback, a foreign
-// amount, a note and a message. The steps run in order and build on each
-// other, as the household's own use would. Each check that guards something
-// is also made to fail here, on purpose. up-fetch is the Rust build in
-// ../up-fetch, made there first with cargo build --release.
-//
-//   npm test                                     the job from src/, with node
-//   HOUSEHOLD_TEST_IMAGE=personal-household:26.12.0 npm test
-//                                                the job in its built image
-//   HOUSEHOLD_TEST_UP_FETCH_IMAGE=personal-up-fetch:<tag> npm test
-//                                                up-fetch in its built image
+// Up's feed, end to end: up-fetch against the stand-in for Up's API
+// (up-api.mjs), then the job's feeds and mirror against a real actual-server
+// at the pinned version, with two budgets made through the API as
+// household.test.mjs makes them. The stand-in holds settled and held
+// transactions, a hold settling at another amount, transfers and Round Ups
+// between the owner's accounts, cashback, a foreign amount, a note and a
+// message. The steps run in order and build on each other, as the
+// household's own use would. Each check that guards something is also made
+// to fail here, on purpose. up-fetch is the Rust build in ../up-fetch, made
+// there first with cargo build --release.
 
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
-import os from 'node:os';
 import path from 'node:path';
-import { setTimeout as sleep } from 'node:timers/promises';
-import { fileURLToPath } from 'node:url';
 import api from '@actual-app/api';
-import { quietConsole } from '../src/log.js';
-import { ENGINE, OWN_IDS, startServer, stopServers } from './server.mjs';
+import { begin, day, feedFiles, finish, headroom, needUpFetch, openApi, runJob, runUpFetch, work } from './harness.mjs';
+import { add, serveUp, settled, up } from './up-api.mjs';
 
 // Where the household lives, for the harness's days as for the job's:
 // Sydney, whose offset moves with daylight saving, so each time Up gives
@@ -36,43 +25,17 @@ import { ENGINE, OWN_IDS, startServer, stopServers } from './server.mjs';
 const TZ = 'Australia/Sydney';
 process.env.TZ = TZ;
 
-const here = path.dirname(fileURLToPath(import.meta.url));
-const MAIN = path.join(here, '..', 'src', 'main.js');
-const FETCH = process.env.HOUSEHOLD_TEST_UP_FETCH || path.resolve(here, '..', '..', 'up-fetch', 'target', 'release', 'up-fetch');
-const FETCH_IMAGE = process.env.HOUSEHOLD_TEST_UP_FETCH_IMAGE || '';
-const CONFIG = path.resolve(here, '..', '..', '..', 'config', 'static', 'household');
-const IMAGE = process.env.HOUSEHOLD_TEST_IMAGE || '';
-const PREFIX = process.env.HOUSEHOLD_TEST_PREFIX || 'household-up-test';
 const A = 'Up test A';
 const B = 'Up test B';
 const TOKEN = { A: 'up:yeah:alice-test-token', B: 'up:yeah:bob-test-token' };
 
-/** n days ago, local time, as Actual writes dates. */
-function day(n) {
-  const d = new Date();
-  d.setDate(d.getDate() - n);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-}
-
-// --- the fake of Up's API -----------------------------------------------------
-
-// Each partner's accounts, every transaction by its ID, which tokens it
-// takes, how it misbehaves when told to, and every request it was sent.
-const up = {
-  tokens: { ...TOKEN },
-  accounts: {
-    A: [{ id: 'a-spend', name: 'Spending', opening: 100000 }, { id: 'a-save', name: 'Saver', opening: 500000 }, { id: 'a-joint', name: '2Up Spending', opening: 0 }],
-    B: [{ id: 'b-spend', name: 'Spending', opening: 50000 }],
-  },
-  transactions: new Map(),
-  mode: {},
-  requests: [],
-};
-
-/** A transaction as the fake keeps it, amounts in cents and the day as days ago. */
-function add(id, account, fields) {
-  up.transactions.set(id, { id, account, status: 'SETTLED', time: '12:00:00', rawText: null, message: null, note: null, category: null, transfer: null, cashback: null, foreign: null, ...fields });
-}
+up.tokens = { ...TOKEN };
+Object.assign(up.accounts, {
+  'a-spend': { name: 'Spending', opening: 100000, seen: ['A'] },
+  'a-save': { name: 'Saver', opening: 500000, seen: ['A'] },
+  'a-joint': { name: '2Up Spending', opening: 0, seen: ['A'] },
+  'b-spend': { name: 'Spending', opening: 50000, seen: ['B'] },
+});
 
 add('a-old', 'a-spend', { day: 45, amount: -2000, description: 'Coles', rawText: 'COLES 0423' });
 add('a-ikea', 'a-spend', { day: 20, amount: -6000, description: 'IKEA Tempe', rawText: 'IKEA TEMPE NSW', category: 'homeware' });
@@ -91,152 +54,22 @@ add('b-sushi', 'b-spend', { day: 9, amount: -8500, description: 'Sushi Train', r
 add('b-settle', 'b-spend', { day: 5, amount: -6600, description: 'Alice Smith', message: 'household settle 3' });
 add('b-servo', 'b-spend', { day: 1, amount: -999, description: 'Ampol', status: 'HELD' });
 
-/** A wall-clock time in TZ on a YYYY-MM-DD date, with the offset Up gives it then. */
-function upTime(date, time) {
-  const offset = -new Date(`${date}T${time}`).getTimezoneOffset();
-  const abs = Math.abs(offset);
-  return `${date}T${time}${offset < 0 ? '-' : '+'}${String(Math.floor(abs / 60)).padStart(2, '0')}:${String(abs % 60).padStart(2, '0')}`;
-}
-const createdAt = (t) => upTime(day(t.day), t.time);
-const money = (cents, code = 'AUD') => ({ currencyCode: code, value: (cents / 100).toFixed(2), valueInBaseUnits: cents });
-const owned = (accountId) => [...up.transactions.values()].filter((t) => t.account === accountId);
-/** Up's balance: everything, held included, and the cashback paid in. */
-const upBalance = (accountId) => [...up.accounts.A, ...up.accounts.B].find((a) => a.id === accountId).opening
-  + owned(accountId).reduce((sum, t) => sum + t.amount + (t.cashback?.amount ?? 0), 0);
-const held = (accountId) => owned(accountId).filter((t) => t.status === 'HELD').reduce((sum, t) => sum + t.amount, 0);
-
-function accountResource(a, base) {
-  return {
-    type: 'accounts',
-    id: a.id,
-    attributes: { displayName: a.name, accountType: 'TRANSACTIONAL', ownershipType: 'INDIVIDUAL', balance: money(upBalance(a.id)), createdAt: upTime('2024-01-01', '09:00:00') },
-    relationships: { transactions: { links: { related: `${base}/api/v1/accounts/${a.id}/transactions` } } },
-    links: { self: `${base}/api/v1/accounts/${a.id}` },
-  };
-}
-
-function transactionResource(t, base) {
-  const ref = (type, id) => ({ data: id ? { type, id } : null });
-  return {
-    type: 'transactions',
-    id: t.id,
-    attributes: {
-      status: t.status,
-      rawText: t.rawText,
-      description: t.description,
-      message: t.message,
-      isCategorizable: !t.transfer,
-      holdInfo: null,
-      roundUp: null,
-      cashback: t.cashback && { description: t.cashback.description, amount: money(t.cashback.amount) },
-      amount: money(t.amount),
-      foreignAmount: t.foreign && money(t.foreign.cents, t.foreign.code),
-      cardPurchaseMethod: null,
-      settledAt: t.status === 'SETTLED' ? createdAt(t) : null,
-      createdAt: createdAt(t),
-      transactionType: null,
-      note: t.note && { text: t.note },
-      performingCustomer: { displayName: 'Test' },
-      deepLinkURL: `up://transaction/${t.id}`,
-    },
-    relationships: {
-      account: ref('accounts', t.account),
-      transferAccount: ref('accounts', t.transfer),
-      category: ref('categories', t.category),
-      parentCategory: ref('categories', null),
-      tags: { data: [] },
-      attachment: ref('attachments', null),
-    },
-    links: { self: `${base}/api/v1/transactions/${t.id}` },
-  };
-}
-
-function serveUp(req, res) {
-  const base = `http://${req.headers.host}`;
-  const url = new URL(req.url, base);
-  up.requests.push({ path: url.pathname, query: Object.fromEntries(url.searchParams), auth: req.headers.authorization });
-  const send = (status, body, headers = {}) => {
-    res.writeHead(status, { 'content-type': 'application/json', ...headers });
-    res.end(typeof body === 'string' ? body : JSON.stringify(body));
-  };
-  const who = Object.keys(up.tokens).find((k) => req.headers.authorization === `Bearer ${up.tokens[k]}`);
-  if (!who) return send(401, { errors: [{ status: '401', title: 'Not Authorized', detail: 'The request was not authenticated.' }] });
-  const mode = up.mode[who];
-  if (mode === 'down') return send(503, { errors: [{ status: '503', title: 'Service Unavailable' }] }, { 'retry-after': '1' });
-  if (mode === 'not-json') return send(200, '<html>maintenance</html>');
-
-  let items;
-  const listing = url.pathname.match(/^\/api\/v1\/accounts\/([^/]+)\/transactions$/);
-  if (url.pathname === '/api/v1/accounts') {
-    items = up.accounts[who].map((a) => accountResource(a, base));
-  } else if (listing && up.accounts[who].some((a) => a.id === listing[1])) {
-    const status = url.searchParams.get('filter[status]');
-    const since = url.searchParams.get('filter[since]');
-    items = owned(listing[1])
-      .filter((t) => (!status || t.status === status) && (!since || Date.parse(createdAt(t)) >= Date.parse(since)))
-      .sort((x, y) => Date.parse(createdAt(y)) - Date.parse(createdAt(x)))
-      .map((t) => transactionResource(t, base));
-    if (mode === 'malformed' && items.length) items[0].attributes.amount.valueInBaseUnits = String(items[0].attributes.amount.valueInBaseUnits);
-  } else {
-    return send(404, { errors: [{ status: '404', title: 'Not Found' }] });
-  }
-  // Two to a page, whatever size was asked, so every listing longer than
-  // that is followed by its next link.
-  const from = Number(url.searchParams.get('page[after]') || 0);
-  let next = null;
-  if (from + 2 < items.length) {
-    const link = new URL(url);
-    link.searchParams.set('page[after]', String(from + 2));
-    next = mode === 'off-host' ? link.href.replace(url.host, `up.example:${url.port}`) : link.href;
-  }
-  return send(200, { data: items.slice(from, from + 2), links: { prev: null, next } });
-}
-
 // --- the harness --------------------------------------------------------------
 
-let server;
-let upServer;
-let upURL;
-let work;
 let feeds;
 let lib;
 const syncId = {};
 let env;
 let fetchEnv;
 
-// As household.test.mjs: on SIGINT or SIGTERM the server and the work
-// directory go first, and the process then ends by that signal.
-function onSignal(signal) {
-  stopServers();
-  if (work) fs.rmSync(work, { recursive: true, force: true });
-  process.off('SIGINT', onSignal).off('SIGTERM', onSignal);
-  process.kill(process.pid, signal);
-}
-process.on('SIGINT', onSignal).on('SIGTERM', onSignal);
-for (const stream of [process.stdout, process.stderr]) stream.on('error', () => {});
-
 before(async () => {
-  if (!FETCH_IMAGE && !fs.existsSync(FETCH)) {
-    throw new Error(`${FETCH} is missing: run cargo build --release in tools/up-fetch, or name a build with HOUSEHOLD_TEST_UP_FETCH`);
-  }
-  quietConsole(false);
-  server = await startServer(PREFIX);
-  upServer = http.createServer(serveUp);
-  await new Promise((resolve) => upServer.listen(0, '127.0.0.1', resolve));
-  upURL = `http://127.0.0.1:${upServer.address().port}`;
-  work = fs.mkdtempSync(path.join(os.tmpdir(), 'household-up-test-'));
-  fs.mkdirSync(path.join(work, 'job'));
-  fs.mkdirSync(path.join(work, 'harness'));
-  // As host-prep.sh makes it, before Docker could make it as root.
+  needUpFetch();
+  const given = await begin('household-up-test');
   feeds = path.join(work, 'job', 'feeds');
-  fs.mkdirSync(feeds, { mode: 0o750 });
   const fed = { HOUSEHOLD_A_UP_ACCOUNTS: 'Spending=Up Spending,Saver=Up Saver', HOUSEHOLD_A_UP_SINCE: day(40), HOUSEHOLD_B_UP_ACCOUNTS: 'Spending=B Up', HOUSEHOLD_B_UP_SINCE: day(40) };
   env = {
+    ...given,
     TZ,
-    ACTUAL_SERVER_URL: server.url,
-    HOUSEHOLD_TOKEN: server.token,
-    HOUSEHOLD_DATA_DIR: path.join(work, 'job'),
-    HOUSEHOLD_CONFIG_DIR: CONFIG,
     HOUSEHOLD_SINCE: day(60),
     HOUSEHOLD_SPLIT: '60',
     HOUSEHOLD_A_NAME: 'Alice',
@@ -253,7 +86,7 @@ before(async () => {
   // What the stack gives up-fetch, and nothing of Actual's.
   fetchEnv = {
     TZ,
-    HOUSEHOLD_UP_API_URL: `${upURL}/api/v1`,
+    HOUSEHOLD_UP_API_URL: await serveUp(),
     HOUSEHOLD_FEEDS_DIR: feeds,
     HOUSEHOLD_A_NAME: 'Alice',
     HOUSEHOLD_A_UP_TOKEN: TOKEN.A,
@@ -261,7 +94,7 @@ before(async () => {
     HOUSEHOLD_B_UP_TOKEN: TOKEN.B,
     ...fed,
   };
-  lib = await api.init({ serverURL: server.url, dataDir: path.join(work, 'harness'), sessionToken: server.token });
+  lib = await openApi();
   // Each account as the household had it at the cut-over, imported by hand
   // from its statements: what the account held, and the last purchase before.
   for (const [name, accounts] of [
@@ -280,68 +113,11 @@ before(async () => {
   assert.ok(syncId[A] && syncId[B], 'both test budgets reached the server');
 });
 
-after(async () => {
-  let timer;
-  try {
-    await Promise.race([api.shutdown(), new Promise((resolve) => { timer = setTimeout(resolve, 60_000); })]);
-  } finally {
-    clearTimeout(timer);
-    upServer?.closeAllConnections();
-    upServer?.close();
-    stopServers();
-    if (work) fs.rmSync(work, { recursive: true, force: true });
-  }
-});
+after(finish);
 
-function run(command, argv, vars) {
-  return new Promise((resolve, reject) => {
-    const child = spawn(command, argv, { env: vars });
-    let out = '';
-    child.stdout.on('data', (d) => { out += d; });
-    child.stderr.on('data', (d) => { out += d; });
-    child.on('error', reject);
-    child.on('close', (code) => resolve({ code, out }));
-  });
-}
+const job = (args, extra = {}) => runJob(args, { ...env, ...extra });
+const fetchUp = (extra = {}) => runUpFetch({ ...fetchEnv, ...extra });
 
-const contained = ['--user', `${process.getuid()}:${process.getgid()}`, '--read-only', '--tmpfs', '/tmp', '--cap-drop', 'ALL',
-  '--security-opt', 'no-new-privileges:true', '--init'];
-
-/** Runs the job and resolves to its exit code and everything it printed. */
-function job(args, extra = {}) {
-  const vars = { ...env, ...extra };
-  if (!IMAGE) return run(process.execPath, [MAIN, ...args], { ...process.env, ...vars });
-  // As the stack runs it, sharing the server's network namespace instead of
-  // personal_apps. Values reach the engine through its environment, not argv.
-  vars.ACTUAL_SERVER_URL = 'http://127.0.0.1:5006';
-  vars.HOUSEHOLD_DATA_DIR = '/data';
-  vars.HOUSEHOLD_CONFIG_DIR = '/config';
-  return run(ENGINE, ['run', '--rm', ...OWN_IDS, '--network', `container:${server.name}`, ...contained,
-    '-v', `${path.join(work, 'job')}:/data`, '-v', `${CONFIG}:/config:ro`,
-    ...Object.keys(vars).flatMap((k) => ['-e', k]), IMAGE, ...args], { ...process.env, ...vars });
-}
-
-/**
- * Runs up-fetch with what the stack gives it alone: no Actual URL, token or
- * password reaches it. From its build, its environment is that and PATH. In
- * the image, it is the values named with -e.
- */
-function fetchUp(extra = {}) {
-  const vars = { ...fetchEnv, ...extra };
-  if (!FETCH_IMAGE) return run(FETCH, [], { PATH: process.env.PATH, ...vars });
-  // On the host's network, where the fake listens, for personal_direct.
-  vars.HOUSEHOLD_FEEDS_DIR = '/feeds';
-  return run(ENGINE, ['run', '--rm', ...OWN_IDS, '--network', 'host', ...contained, '-v', `${feeds}:/feeds`,
-    ...Object.keys(vars).flatMap((k) => ['-e', k]), FETCH_IMAGE], { ...process.env, ...vars });
-}
-
-const feedFiles = (key) => {
-  try {
-    return fs.readdirSync(path.join(feeds, key)).filter((f) => /^up-.*\.json$/.test(f)).sort();
-  } catch {
-    return [];
-  }
-};
 const readFeed = (key) => JSON.parse(fs.readFileSync(path.join(feeds, key, feedFiles(key).at(-1)), 'utf8'));
 const statePath = (key) => path.join(feeds, key, '.state.json');
 const readState = (key) => JSON.parse(fs.readFileSync(statePath(key), 'utf8'));
@@ -380,21 +156,11 @@ async function snapshot(name, accounts) {
   return out;
 }
 
-/** As household.test.mjs: waits, if need be, for the server's rate limit. */
-async function headroom(requests) {
-  const r = await fetch(`${server.url}/health`);
-  await r.arrayBuffer();
-  if (Number(r.headers.get('ratelimit-remaining')) < requests) await sleep((Number(r.headers.get('ratelimit-reset')) + 1) * 1000);
-}
-
 // No line either prints may carry an amount or a merchant.
 const quiet = (out) => {
   assert.doesNotMatch(out, /\d+\.\d\d/, 'printed an amount');
   assert.doesNotMatch(out, /COLES|IKEA|WOOLWORTHS|DOMINO|STEAM|NIGHT OWL|HOTEL|COFFEE|SUSHI|AMPOL|PERK-UP|BAKERY|SAM\b/i, 'printed a payee or a note');
 };
-
-/** What the job's balance check compares: Up's balance without its holds. */
-const settled = (accountId) => upBalance(accountId) - held(accountId);
 
 // --- the steps ----------------------------------------------------------------
 
@@ -832,13 +598,13 @@ test('up-fetch: an account Up does not have, or has twice, is named with the one
   let r = await fetchUp({ ...alone, HOUSEHOLD_A_UP_ACCOUNTS: 'Spending=Up Spending,Holiday=Up Saver' });
   assert.equal(r.code, 1, r.out);
   assert.match(r.out, /^FAIL  Alice's Up has no account named Holiday: its accounts are Spending, Saver, 2Up Spending \(HOUSEHOLD_A_UP_ACCOUNTS\)$/m);
-  up.accounts.A[2].name = 'Saver';
+  up.accounts['a-joint'].name = 'Saver';
   try {
     r = await fetchUp(alone);
     assert.equal(r.code, 1, r.out);
     assert.match(r.out, /^FAIL  Alice's Up has two accounts named Saver, so rename one in the Up app: its accounts are Spending, Saver \(HOUSEHOLD_A_UP_ACCOUNTS\)$/m);
   } finally {
-    up.accounts.A[2].name = '2Up Spending';
+    up.accounts['a-joint'].name = '2Up Spending';
   }
 });
 
@@ -936,7 +702,7 @@ test('a fed account renamed in Actual is refused by name, and nothing comes in o
 test('an account the map gains is made and filled, and filled again once it is deleted in Actual', async () => {
   await headroom(200);
   const longRead = () => fs.writeFileSync(statePath('A'), JSON.stringify({ ...readState('A'), lastLong: new Date(Date.now() - 25 * 3_600_000).toISOString() }));
-  up.accounts.A[2].opening = 70000;
+  up.accounts['a-joint'].opening = 70000;
   add('a-two', 'a-joint', { day: 2, amount: -300, description: 'Bakery' });
   // The Saver taken out as the third is added: which of the two it is, the
   // job cannot tell, so a person makes it.
@@ -974,7 +740,7 @@ test('an account fed later joins the transfers the first already holds, and doub
   await headroom(250);
   // Alice's Bills, in Up all along and not fed until now. What she moved
   // into it has come into Up Spending as ordinary rows.
-  up.accounts.A.push({ id: 'a-bills', name: 'Bills', opening: 20000 });
+  up.accounts['a-bills'] = { name: 'Bills', opening: 20000, seen: ['A'] };
   const moved = (id, fields, cents) => {
     add(`a-${id}`, 'a-spend', { ...fields, amount: -cents, description: 'Transfer to Bills', transfer: 'a-bills' });
     add(`a-${id}-b`, 'a-bills', { ...fields, amount: cents, description: 'Transfer from Spending', transfer: 'a-spend' });
@@ -1060,7 +826,7 @@ test('an account fed later joins the transfers the first already holds, and doub
 
 test("a statement's rows from before the cut-over take none of Up's purchases after it, and a typed one still does", async () => {
   await headroom(200);
-  up.accounts.A.push({ id: 'a-trip', name: 'Holiday', opening: 90000 });
+  up.accounts['a-trip'] = { name: 'Holiday', opening: 90000, seen: ['A'] };
   const trip = (id, n, amount, description) => add(id, 'a-trip', { day: n, amount, description, rawText: description.toUpperCase() });
   // Two purchases before the cut-over, ten days ago, and one of each amount after.
   trip('a-t1', 12, -500, 'Corner Cafe');

@@ -9,32 +9,19 @@
 // rentbook.js makes of the payments it should find, so a row found wrongly,
 // or missed, changes a card. The steps run in order and build on each other,
 // as the household's own use would.
-//
-//   npm test                                     the job from src/, with node
-//   HOUSEHOLD_TEST_IMAGE=personal-household:26.12.0 npm test
-//                                                the job in its built image
 
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
-import { setTimeout as sleep } from 'node:timers/promises';
-import { fileURLToPath } from 'node:url';
 import api from '@actual-app/api';
-import { quietConsole } from '../src/log.js';
 import { HISTORY, OVERVIEW, bothBodies, historyCard, longDate, overview, rentBook } from '../src/rentbook.js';
-import { ENGINE, OWN_IDS, startServer, stopServers } from './server.mjs';
+import { begin, day, feedFiles, finish, headroom, openApi, runJob, work } from './harness.mjs';
+import { upTime } from './up-api.mjs';
 
 const TZ = 'Australia/Sydney';
 process.env.TZ = TZ;
 
-const here = path.dirname(fileURLToPath(import.meta.url));
-const MAIN = path.join(here, '..', 'src', 'main.js');
-const CONFIG = path.resolve(here, '..', '..', '..', 'config', 'static', 'household');
-const IMAGE = process.env.HOUSEHOLD_TEST_IMAGE || '';
-const PREFIX = process.env.HOUSEHOLD_TEST_PREFIX || 'household-rent-test';
 const A = 'Rent test A';
 const B = 'Rent test B';
 const REFERENCE = 'RENT4711';
@@ -44,20 +31,6 @@ const OTHER = 'RENT4711NR';
 const SCHEDULE = 'Rent due';
 const PAGE = 'Rent';
 const LAYOUT = { [OVERVIEW]: { x: 0, y: 0, width: 6, height: 7 }, [HISTORY]: { x: 6, y: 0, width: 6, height: 7 } };
-
-/** n days ago, local time, as Actual writes dates. */
-function day(n) {
-  const d = new Date();
-  d.setDate(d.getDate() - n);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-}
-
-/** A wall-clock time in TZ on a YYYY-MM-DD date, with the offset Up gives it then. */
-function upTime(date, time) {
-  const offset = -new Date(`${date}T${time}`).getTimezoneOffset();
-  const abs = Math.abs(offset);
-  return `${date}T${time}${offset < 0 ? '-' : '+'}${String(Math.floor(abs / 60)).padStart(2, '0')}:${String(abs % 60).padStart(2, '0')}`;
-}
 
 // The statement: 1,500.00 owed on its day, at 455.00 a week charged on
 // Mondays and paid each fortnight. The three payments since it come to less
@@ -71,41 +44,16 @@ const RENT = ['csv-pre', 'csv-p1', 'csv-p2', 'up:up-rent-1'];
 const NON_RENT = ['csv-nr'];
 const UP_OPENING = 200000;
 
-let server;
-let work;
-let feeds;
 let lib;
 const syncId = {};
 let env;
 
-// As household.test.mjs: on SIGINT or SIGTERM the server and the work
-// directory go first, and the process then ends by that signal.
-function onSignal(signal) {
-  stopServers();
-  if (work) fs.rmSync(work, { recursive: true, force: true });
-  process.off('SIGINT', onSignal).off('SIGTERM', onSignal);
-  process.kill(process.pid, signal);
-}
-process.on('SIGINT', onSignal).on('SIGTERM', onSignal);
-for (const stream of [process.stdout, process.stderr]) stream.on('error', () => {});
-
 const row = (importedId, n, amount, fields = {}) => ({ date: day(n), amount, payee_name: 'Housing Co', imported_id: importedId, ...fields });
 
 before(async () => {
-  quietConsole(false);
-  server = await startServer(PREFIX);
-  work = fs.mkdtempSync(path.join(os.tmpdir(), 'household-rent-test-'));
-  fs.mkdirSync(path.join(work, 'job'));
-  fs.mkdirSync(path.join(work, 'harness'));
-  // As host-prep.sh makes it, before Docker could make it as root.
-  feeds = path.join(work, 'job', 'feeds');
-  fs.mkdirSync(feeds, { mode: 0o750 });
   env = {
+    ...await begin('household-rent-test'),
     TZ,
-    ACTUAL_SERVER_URL: server.url,
-    HOUSEHOLD_TOKEN: server.token,
-    HOUSEHOLD_DATA_DIR: path.join(work, 'job'),
-    HOUSEHOLD_CONFIG_DIR: CONFIG,
     HOUSEHOLD_A_NAME: 'Alice',
     HOUSEHOLD_A_BUDGET: A,
     HOUSEHOLD_B_NAME: 'Bob',
@@ -121,7 +69,7 @@ before(async () => {
     HOUSEHOLD_RENT_OTHER_OWING: '120.00',
     HOUSEHOLD_RENT_OTHER_WEEKLY: '20.00',
   };
-  lib = await api.init({ serverURL: server.url, dataDir: path.join(work, 'harness'), sessionToken: server.token });
+  lib = await openApi();
 
   await lib.send('create-budget', { budgetName: A });
   const id = {};
@@ -164,7 +112,8 @@ before(async () => {
 
   // What up-fetch would have written of Alice's Spending: a payment whose
   // message carries the reference, as a payment made in the Up app does.
-  fs.mkdirSync(path.join(feeds, 'A'), { mode: 0o750 });
+  const feeds = path.join(work, 'job', 'feeds', 'A');
+  fs.mkdirSync(feeds, { mode: 0o750 });
   const at = upTime(day(2), '12:00:00');
   const feed = {
     version: 1,
@@ -180,66 +129,12 @@ before(async () => {
       }],
     }],
   };
-  fs.writeFileSync(path.join(feeds, 'A', 'up-20260101T000000Z-0000abcd.json'), JSON.stringify(feed), { mode: 0o600 });
+  fs.writeFileSync(path.join(feeds, 'up-20260101T000000Z-0000abcd.json'), JSON.stringify(feed), { mode: 0o600 });
 });
 
-after(async () => {
-  let timer;
-  try {
-    await Promise.race([api.shutdown(), new Promise((resolve) => { timer = setTimeout(resolve, 60_000); })]);
-  } finally {
-    clearTimeout(timer);
-    stopServers();
-    if (work) fs.rmSync(work, { recursive: true, force: true });
-  }
-});
+after(finish);
 
-function run(command, argv, vars) {
-  return new Promise((resolve, reject) => {
-    const child = spawn(command, argv, { env: vars });
-    let out = '';
-    child.stdout.on('data', (d) => { out += d; });
-    child.stderr.on('data', (d) => { out += d; });
-    child.on('error', reject);
-    child.on('close', (code) => resolve({ code, out }));
-  });
-}
-
-const contained = ['--user', `${process.getuid()}:${process.getgid()}`, '--read-only', '--tmpfs', '/tmp', '--cap-drop', 'ALL',
-  '--security-opt', 'no-new-privileges:true', '--init'];
-
-/** Runs the job and resolves to its exit code and everything it printed. */
-function job(args, extra = {}) {
-  const vars = { ...env, ...extra };
-  if (!IMAGE) return run(process.execPath, [MAIN, ...args], { ...process.env, ...vars });
-  // As the stack runs it, sharing the server's network namespace instead of
-  // personal_apps. Values reach the engine through its environment, not argv.
-  vars.ACTUAL_SERVER_URL = 'http://127.0.0.1:5006';
-  vars.HOUSEHOLD_DATA_DIR = '/data';
-  vars.HOUSEHOLD_CONFIG_DIR = '/config';
-  return run(ENGINE, ['run', '--rm', ...OWN_IDS, '--network', `container:${server.name}`, ...contained,
-    '-v', `${path.join(work, 'job')}:/data`, '-v', `${CONFIG}:/config:ro`,
-    ...Object.keys(vars).flatMap((k) => ['-e', k]), IMAGE, ...args], { ...process.env, ...vars });
-}
-
-/**
- * As household.test.mjs: waits, if need be, for the server to allow the
- * requests a step makes, from the harness's address and, for the job in its
- * image, from the server's own loopback.
- */
-async function headroom(requests) {
-  const r = await fetch(`${server.url}/health`);
-  await r.arrayBuffer();
-  const counts = [[r.headers.get('ratelimit-remaining'), r.headers.get('ratelimit-reset')]];
-  if (IMAGE) counts.push(execFileSync(ENGINE, ['exec', server.name, 'node', '-e', ASK_LOOPBACK], { encoding: 'utf8' }).trim().split(' '));
-  const wait = Math.max(0, ...counts.filter(([left]) => Number(left) < requests).map(([, reset]) => Number(reset) + 1));
-  if (wait) await sleep(wait * 1000);
-}
-
-const ASK_LOOPBACK = `fetch('http://127.0.0.1:5006/health').then(async (a) => {
-  await a.arrayBuffer();
-  console.log(a.headers.get('ratelimit-remaining'), a.headers.get('ratelimit-reset'));
-});`;
+const job = (args, extra = {}) => runJob(args, { ...env, ...extra });
 
 /** Opens budget A in the harness's own copy, synced with what the job wrote. */
 async function openA() {
@@ -382,7 +277,7 @@ test('a rent configuration that cannot work is refused before anything connects'
     assert.match(r.out, /^usage: household .* \| rent \[--show\] \[--dry-run\]( \|.*)?$/m);
   }
   assert.ok(!fs.existsSync(RENT_JSON()), 'a refused run wrote nothing');
-  assert.equal(fs.readdirSync(path.join(feeds, 'A')).length, 1, 'nor imported the feed');
+  assert.equal(feedFiles('A').length, 1, 'nor imported the feed');
 });
 
 test('the first run imports the feed, finds the payments and keeps the schedule, the page and rent.json', async () => {

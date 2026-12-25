@@ -6,74 +6,25 @@
 // cut-over date, the balance read, and purchases categorised after their
 // import split by the job as the rules split their twins. Each check that
 // guards something is also made to fail here, on purpose.
-//
-//   npm test                                     the job from src/, with node
-//   HOUSEHOLD_TEST_IMAGE=personal-household:26.12.0 npm test
-//                                                the job in its built image
 
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
-import { setTimeout as sleep } from 'node:timers/promises';
-import { fileURLToPath } from 'node:url';
 import api from '@actual-app/api';
-import { quietConsole } from '../src/log.js';
-import { ENGINE, OWN_IDS, startServer, stopServers } from './server.mjs';
+import { begin, day, finish, headroom, openApi, runJob } from './harness.mjs';
 
-const here = path.dirname(fileURLToPath(import.meta.url));
-const MAIN = path.join(here, '..', 'src', 'main.js');
-const CONFIG = path.resolve(here, '..', '..', '..', 'config', 'static', 'household');
-const IMAGE = process.env.HOUSEHOLD_TEST_IMAGE || '';
-const PREFIX = process.env.HOUSEHOLD_TEST_PREFIX || 'household-test';
 const A = 'Household test A';
 const B = 'Household test B';
 
-/** n days ago, local time, as Actual writes dates. */
-function day(n) {
-  const d = new Date();
-  d.setDate(d.getDate() - n);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-}
-
-let server;
-let work;
 let lib;
 const syncId = {};
 const password = {};
 let env;
 
-// Ctrl-C reaches every process of the run, and this file's own, unlike
-// node --test's, has no handler for it: it would end where it stood, after()
-// never run and its server left running. On SIGINT or SIGTERM the server and
-// the work directory go first, and the process then ends by that signal. Set
-// before before(), whose server starts while this file is still loading, and
-// kept until then: node --test answers the same signal by sending this
-// process SIGTERM, which would otherwise end it halfway through. node --test
-// also exits at once, and the next report this process writes it fails on a
-// pipe no one reads. Unheeded, that failure ends the process first.
-function onSignal(signal) {
-  stopServers();
-  if (work) fs.rmSync(work, { recursive: true, force: true });
-  process.off('SIGINT', onSignal).off('SIGTERM', onSignal);
-  process.kill(process.pid, signal);
-}
-process.on('SIGINT', onSignal).on('SIGTERM', onSignal);
-for (const stream of [process.stdout, process.stderr]) stream.on('error', () => {});
-
 before(async () => {
-  quietConsole(false);
-  server = await startServer(PREFIX);
-  work = fs.mkdtempSync(path.join(os.tmpdir(), 'household-test-'));
-  fs.mkdirSync(path.join(work, 'job'));
-  fs.mkdirSync(path.join(work, 'harness'));
   env = {
-    ACTUAL_SERVER_URL: server.url,
-    HOUSEHOLD_TOKEN: server.token,
-    HOUSEHOLD_DATA_DIR: path.join(work, 'job'),
-    HOUSEHOLD_CONFIG_DIR: CONFIG,
+    ...await begin('household-test'),
     HOUSEHOLD_SINCE: day(60),
     HOUSEHOLD_SPLIT: '60',
     HOUSEHOLD_A_NAME: 'Alice',
@@ -85,7 +36,7 @@ before(async () => {
     HOUSEHOLD_B_ACCOUNTS: 'B Everyday',
     HOUSEHOLD_B_SETTLE_MATCH: 'ALICE SMITH',
   };
-  lib = await api.init({ serverURL: server.url, dataDir: path.join(work, 'harness'), sessionToken: server.token });
+  lib = await openApi();
   for (const [name, accounts] of [[A, ['A Everyday', 'A Credit', 'A Other']], [B, ['B Everyday']]]) {
     await lib.send('create-budget', { budgetName: name });
     for (const account of accounts) await api.createAccount({ name: account, offbudget: false }, 0);
@@ -100,47 +51,9 @@ before(async () => {
   assert.ok(syncId[A] && syncId[B], 'both test budgets reached the server');
 });
 
-after(async () => {
-  // The server goes whatever became of before() and of the API: a shutdown
-  // that never settles is given up after a minute, and stopServers() also
-  // reaches a server whose startServer() never returned.
-  let timer;
-  try {
-    await Promise.race([api.shutdown(), new Promise((resolve) => { timer = setTimeout(resolve, 60_000); })]);
-  } finally {
-    clearTimeout(timer);
-    stopServers();
-    if (work) fs.rmSync(work, { recursive: true, force: true });
-  }
-});
+after(finish);
 
-/** Runs the job and resolves to its exit code and everything it printed. */
-function job(args, extra = {}) {
-  const vars = { ...env, ...extra };
-  let command = process.execPath;
-  let argv = [MAIN, ...args];
-  if (IMAGE) {
-    // As the stack runs it, sharing the server's network namespace instead
-    // of personal_apps. Values reach the engine through its environment, not
-    // argv.
-    vars.ACTUAL_SERVER_URL = 'http://127.0.0.1:5006';
-    vars.HOUSEHOLD_DATA_DIR = '/data';
-    vars.HOUSEHOLD_CONFIG_DIR = '/config';
-    command = ENGINE;
-    argv = ['run', '--rm', ...OWN_IDS, '--network', `container:${server.name}`, '--user', `${process.getuid()}:${process.getgid()}`,
-      '--read-only', '--tmpfs', '/tmp', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges:true', '--init',
-      '-v', `${path.join(work, 'job')}:/data`, '-v', `${CONFIG}:/config:ro`,
-      ...Object.keys(vars).flatMap((k) => ['-e', k]), IMAGE, ...args];
-  }
-  return new Promise((resolve, reject) => {
-    const child = spawn(command, argv, { env: { ...process.env, ...vars } });
-    let out = '';
-    child.stdout.on('data', (d) => { out += d; });
-    child.stderr.on('data', (d) => { out += d; });
-    child.on('error', reject);
-    child.on('close', (code) => resolve({ code, out }));
-  });
-}
+const job = (args, extra = {}) => runJob(args, { ...env, ...extra });
 
 /** Opens a budget in the harness's own copy, synced with what the job wrote. */
 async function open(name) {
@@ -171,30 +84,6 @@ async function ledger(iouA = 'IOU Bob', iouB = 'IOU Alice') {
   }
   return sides;
 }
-
-/**
- * Waits, if need be, for the server to allow the requests a step makes.
- * actual-server allows one address 500 requests a minute (26.12.0), and says
- * how many are left in every answer. The harness and the job run from source
- * are one address, and the steps above use most of a minute's. The job in its
- * image shares the server's network namespace, so its requests come from that
- * namespace's loopback, another address, asked from inside it: unwatched, it
- * ran out of requests there on 2026-12-02, and three steps failed.
- */
-async function headroom(requests) {
-  const r = await fetch(`${server.url}/health`);
-  await r.arrayBuffer();
-  const counts = [[r.headers.get('ratelimit-remaining'), r.headers.get('ratelimit-reset')]];
-  if (IMAGE) counts.push(execFileSync(ENGINE, ['exec', server.name, 'node', '-e', ASK_LOOPBACK], { encoding: 'utf8' }).trim().split(' '));
-  const wait = Math.max(0, ...counts.filter(([left]) => Number(left) < requests).map(([, reset]) => Number(reset) + 1));
-  if (wait) await sleep(wait * 1000);
-}
-
-/** What headroom() runs inside the server's container: its loopback's count and reset, in seconds. */
-const ASK_LOOPBACK = `fetch('http://127.0.0.1:5006/health').then(async (a) => {
-  await a.arrayBuffer();
-  console.log(a.headers.get('ratelimit-remaining'), a.headers.get('ratelimit-reset'));
-});`;
 
 // No line the job prints may carry an amount or a merchant.
 const quiet = (out) => {
@@ -233,7 +122,7 @@ test('converge creates the model in both budgets', async () => {
     const account = (await api.getAccounts()).find((x) => x.name === iou);
     assert.equal(account.offbudget, false, `${iou} is on budget`);
     const group = (await api.getCategoryGroups()).find((g) => g.name === 'Shared');
-    const listed = fs.readFileSync(path.join(CONFIG, 'categories.txt'), 'utf8').split('\n').filter((l) => l && !l.startsWith('#'));
+    const listed = fs.readFileSync(path.join(env.HOUSEHOLD_CONFIG_DIR, 'categories.txt'), 'utf8').split('\n').filter((l) => l && !l.startsWith('#'));
     assert.deepEqual((await api.getCategories()).filter((c) => c.group_id === group.id).map((c) => c.name).sort(), [...listed].sort());
     const payee = (await api.getPayees()).find((p) => p.transfer_acct === account.id).id;
     const rules = await api.getRules();
