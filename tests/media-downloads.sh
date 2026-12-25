@@ -884,6 +884,18 @@ run()
 check("a site with no account that answers 403 is noted alone", last["status"] == 0 and
       named(SILENT, "Nyaa gave Prowlarr nothing", "Forbidden"))
 sites(None)
+def switched_off(d):
+    newznab(d)
+    d["indexers"]["news"]["enable"] = False
+declare(switched_off)
+run()
+prowlarr.failed["News Index"] = stamp(-60)
+for args in ((), ("--check",)):
+    run(*args)
+    check("one the file switches off is not asked, and nothing is said of its site, %s" % (
+        " ".join(args) or "in a converge"), last["status"] == 0 and not asked and [
+            x for x in last["text"].splitlines() if "News Index" in x] == ["OK    Prowlarr holds News Index switched off"])
+prowlarr.failed.pop("News Index")
 declare()
 run()
 check("one the file no longer names is removed, with its copies", last["status"] == 0 and held("News Index") is None and

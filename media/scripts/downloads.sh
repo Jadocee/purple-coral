@@ -1452,6 +1452,8 @@ try:
                 continue
             if not wrong:
                 say("OK", what)
+                if not have["enable"]:
+                    continue    # nobody asks its site
                 rest = resting.get(have["id"])
                 if rest and check:
                     say("note", "%s gave Prowlarr nothing at %s, and Prowlarr asks it again by itself from %s%s" % (
