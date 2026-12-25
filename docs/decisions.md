@@ -707,7 +707,15 @@ place whose new image cannot be pulled or built goes on as it was. A new one is
 left out, and with it each that requires it. So is each container
 `STACK_WITHOUT` names, or it goes on as it was where it runs. The media VM's
 `stack` step names there each app whose first account it could not make. `up`
-says which it left and exits 3.
+says which it left and exits 3. Those it names stay out of each later `up`, one
+of another service included, until a run that sets it again. A service in place
+that would newly wait for one left out goes on as it was, and a new one starts
+without it.
+
+One `install` or `up` of a stack runs at a time. A second says that it waits,
+and goes on once the first has put its units in place and queued their starts,
+not once they are up. What a run changed and was stopped before it restarted,
+the next `up` restarts: a unit whose own files are newer than its container.
 
 `tools/setup-vm.sh` drives each VM's `scripts/setup.sh`. A `stack` step that
 exits 3 does not stop the run. Nor does a step in the directory's `LATE`, one
@@ -729,7 +737,9 @@ exits 1. `tools/reinstall.sh` goes on from a 3 to the restore, and exits 3 too.
   an image it cannot have is stopped for nothing.
 - A registry that refuses one image for its limit on pulls refuses the next as
   well, each after two minutes of Podman's own tries. So it is asked for no
-  other in the same run.
+  other in the same run, nor is one that does not answer, and no image twice.
+- A run makes its units before it pulls. Two at once, and one that waited long
+  for an image put its older units over those the other had just put there.
 - An image made here can take 41 files from npm and GitHub, one by one. Podman
   asks again after a lost connection, and never after a 429 or a 503 (observed,
   buildah 1.39.4). So a build is tried three times, 10 and 30 seconds apart,

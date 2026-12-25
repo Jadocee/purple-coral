@@ -233,6 +233,6 @@ restore_pg dispatcharr-db media-dispatcharr-db "${scratch}/postgres/dispatcharr.
 # A database restored from before the homarr profile was on has no account,
 # and Homarr would offer its onboarding to the first person through Authentik.
 "${ROOT}/scripts/homarr.sh" --bootstrap
-"${ROOT}/../tools/stack.sh" "${ROOT}" up
+STACK_WITHOUT='' "${ROOT}/../tools/stack.sh" "${ROOT}" up
 rm -f "${MEDIA_RESTORE_STATE}"
 echo "Restored. Check the apps, then remove ${aside} once satisfied."

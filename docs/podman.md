@@ -72,8 +72,9 @@ Debian 13's Podman under systemd.
   what is missing before it changes a unit. A service in place whose new image
   cannot be pulled or built goes on as it was, a new one is left out, and both
   are named at the end. An app of the media VM's whose first account could not
-  be made is held the same way ([decisions.md](decisions.md), One service that
-  cannot start costs itself alone).
+  be made is held the same way. A second `make up` waits until the first has
+  queued its starts ([decisions.md](decisions.md), One service that cannot
+  start costs itself alone).
 - **Dependencies.** A dependency the stacks mark `restart: true` restarts its
   dependents with it. Any other is wanted, not required, so one service's
   restart takes no other down. gluetun's members follow it, and

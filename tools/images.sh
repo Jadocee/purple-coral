@@ -123,15 +123,19 @@ fi
 # given, each argument as the stacks give it, a doubled $ one $. A rootless
 # account cannot read an operator's checkout, so its context is a copy of its
 # own, made and removed here.
+stage=""
+trap '[[ -z "${stage}" ]] || rm -rf -- "${stage}"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 build_image() {
-  local tag="$1" context="$2" dockerfile="$3" args="$4" stage="" rc=0 build_args=() kv pairs
+  local tag="$1" context="$2" dockerfile="$3" args="$4" rc=0 build_args=() kv pairs
   if [[ -n "${args}" ]]; then
     IFS=$'\t' read -r -a pairs <<<"${args}"
     for kv in "${pairs[@]}"; do build_args+=(--build-arg "${kv//\$\$/\$}"); done
   fi
   if [[ "${STACK_ROOTLESS:-0}" == 1 ]]; then
-    stage="$(mktemp -d)"
-    cp -R "${context}/." "${stage}/"
+    stage="$(mktemp -d)" || return 1
+    cp -R "${context}/." "${stage}/" || { rm -rf -- "${stage}"; stage=""; return 1; }
     # By name: chown finds the login group a trailing colon asks for only
     # through a name, and refuses a bare UID's, "invalid spec" (observed).
     chown -R "$(stack_account):" "${stage}"
@@ -141,6 +145,7 @@ build_image() {
   fi
   pm build --quiet --platform "${platform}" --tag "${tag}" --file "${dockerfile}" "${build_args[@]}" "${context}" >/dev/null || rc=$?
   [[ -z "${stage}" ]] || rm -rf "${stage:?}"
+  stage=""
   return "${rc}"
 }
 

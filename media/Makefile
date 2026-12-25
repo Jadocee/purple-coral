@@ -45,7 +45,7 @@ restart: tunnel-key ## Recreate every container
 	@sudo ./scripts/aurral.sh --onboard
 	@sudo ./scripts/audiobookshelf.sh --init
 	@sudo ./scripts/dispatcharr-db.sh
-	$(STACK) install
+	@sudo env STACK_WITHOUT= $(STACK) install
 	$(STACK) restart
 
 # Dispatcharr's Postgres starts only once its directory exists, which this

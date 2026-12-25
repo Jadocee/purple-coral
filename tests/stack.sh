@@ -11,11 +11,14 @@
 # that needs it, and one that never starts is given up, while all else is
 # waited for until it is up. First, by themselves, what tools/stack-why.py
 # hides, what it leaves as it is and what it takes from AppArmor's records.
-# Last, tools/images.sh past a download that fails once and one that fails each
-# time. Each case states what it expects, and the run exits 1 if any does not
-# hold. Run it when tools/stack.sh's up, the units' install or the wait in
-# tools/podman.sh, tools/stack-why.py or tools/images.sh changes (the estate's
-# AGENTS.md, section 6).
+# Then tools/images.sh past a download that fails once and one that fails each
+# time. Last, a second up waits for the first, one cut short leaves no secret
+# behind, and what it had not restarted yet the next one does. A registry that
+# refuses for its limit is asked for no other image, and none is asked twice
+# for the same one. Each case states what it expects, and the run exits 1 if
+# any does not hold. Run it when tools/stack.sh's up, the units' install or
+# the wait in tools/podman.sh, tools/stack-why.py or tools/images.sh changes
+# (the estate's AGENTS.md, section 1).
 #
 #   sudo tests/stack.sh   needs root's Podman and the image tests/sandbox.sh
 #                         build makes, and no network
@@ -36,7 +39,7 @@ if [[ "${1:-}" != --inside ]]; then
   # With it, tests/sandbox/boot.sh lifts the limits the box's Podman cannot set.
   echo 'BOX_NETWORK=none' >"${work}/box.env"
   podman run -d --rm --name "${BOX}" --hostname plant --privileged --systemd=always --network none \
-    -v /var/lib/containers -v /var/lib/plant -v /var/lib/plant2 -v "${work}/box.env:/etc/estate-sandbox/box.env:ro" \
+    -v /var/lib/containers -v /var/lib/plant -v /var/lib/plant2 -v "${work}/box.env:/etc/estate-sandbox/box.env:ro" -v "${work}:/run/plant" \
     -v "${ROOT}:/tree:ro" "${IMAGE}" >/dev/null || exit 2
   # Only now, as a box of that name before was another run's.
   trap 'podman stop -t 10 "${BOX}" >/dev/null 2>&1; rm -rf -- "${work:?}"' EXIT
@@ -46,7 +49,10 @@ if [[ "${1:-}" != --inside ]]; then
   done
   podman exec -i "${BOX}" systemd-run --pipe --quiet --wait --collect -p KillMode=process \
     bash /tree/tests/stack.sh --inside
-  exit $?
+  rc=$?
+  # Podman's exec gives 0 for a box that is stopped under it.
+  [[ -e "${work}/ended" ]] || { echo "The box went away before the test ended." >&2; exit 2; }
+  exit "${rc}"
 fi
 
 # --- inside the box, as root --------------------------------------------------
@@ -388,8 +394,13 @@ missing() {
   sed -i "s|container_name: ${p}-steady,|& command: [\"/bin/sleep\", \"3601\"],|" "${PLANT}/${p}/compose.yaml"
   STACK_WITHOUT="${p}-made ${p}-steady ${p}-wants" whole barred
   id >"${PLANT}/${p}-barred.ids"
+  # An up of another service after it, as a script of a later step runs one.
+  timeout 400 "${PLANT}/tools/stack.sh" "${PLANT}/${p}" up moves >"${PLANT}/${p}-one.log" 2>&1
+  echo "$?" >"${PLANT}/${p}-one.rc"
+  id >"${PLANT}/${p}-one.ids"
+  ROOT="${PLANT}/${p}" bash -c "${lib}; ls \"\$(stack_unit_dir)\"" >"${PLANT}/${p}-one.units"
   echo 'COMPOSE_PROFILES=broken' >>"${PLANT}/${p}/.env"
-  whole broken
+  STACK_WITHOUT='' whole broken
   id >"${PLANT}/${p}-broken.ids"
 }
 for p in ph rh; do missing "${p}" & done
@@ -403,33 +414,142 @@ for one in never once plain; do
   printf '  %s: {image: "plant-%s:1", build: {context: ./%s}}\n' "${one}" "${one}" "${one}" >>"${PLANT}/pi/compose.yaml"
   printf 'FROM scratch\nADD http://127.0.0.1:8998/%s /file\n' "${one}" >"${PLANT}/pi/${one}/Dockerfile"
 done
+# It is a registry too, which holds nothing: it answers for one image after ten
+# seconds, for one never and for any limited with its limit on pulls.
 cat >"${PLANT}/server.py" <<'PY'
 import http.server
+import time
 asked = []
 
 
 class Server(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         asked.append(self.path)
+        print(self.path, flush=True)
+        if self.path.startswith("/v2/"):
+            return self.registry(self.path.split("/")[2])
+        if self.path == "/stalls":
+            time.sleep(300)
         ok = self.path == "/plain" or self.path == "/once" and asked.count("/once") > 1
         self.send_response(200 if ok else 503)
         self.end_headers()
         self.wfile.write(b"a file\n" if ok else b"")
 
+    def registry(self, image):
+        time.sleep({"slow": 10, "stalls": 300}.get(image, 0))
+        code, why = (200, "") if not image else (429, "TOOMANYREQUESTS") if image.startswith("limited") else (404, "MANIFEST_UNKNOWN")
+        self.send_response(code)
+        self.send_header("Docker-Distribution-Api-Version", "registry/2.0")
+        self.send_header("Content-Type", "application/json")
+        if code == 429:
+            self.send_header("Retry-After", "0")
+        self.end_headers()
+        self.wfile.write(b"{}" if not why else b'{"errors": [{"code": "%s", "message": "none"}]}' % why.encode())
+
     def log_message(self, *_):
-        print(self.path, flush=True)
+        pass
 
 
 http.server.ThreadingHTTPServer(("127.0.0.1", 8998), Server).serve_forever()
 PY
+# One more, whose download never answers, stopped as Ctrl-C at a terminal stops
+# it: the signal reaches the whole process group.
+mkdir -p "${PLANT}/pj/scripts" "${PLANT}/pj/stalls"
+cp "${PLANT}/pi/.env" "${PLANT}/pj/"
+cp "${PLANT}/pi/scripts/lib.sh" "${PLANT}/pj/scripts/"
+printf 'name: pj\nservices:\n  stalls: {image: "plant-stalls:1", build: {context: ./stalls}}\n' >"${PLANT}/pj/compose.yaml"
+printf 'FROM scratch\nADD http://127.0.0.1:8998/stalls /file\n' >"${PLANT}/pj/stalls/Dockerfile"
+cat >"${PLANT}/stop.py" <<'PY'
+import os, signal, subprocess, sys, time
+log, awaited = sys.argv[1:3]
+run = subprocess.Popen(sys.argv[3:], start_new_session=True,
+                       preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
+for _ in range(300):
+    if awaited in open(log).read().split("\n"):
+        break
+    time.sleep(0.2)
+time.sleep(1)
+os.killpg(run.pid, signal.SIGINT)
+try:
+    sys.exit(run.wait(20))
+except subprocess.TimeoutExpired:
+    os.killpg(run.pid, signal.SIGKILL)
+    sys.exit("twenty seconds after the signal it still ran")
+PY
 python3 -I "${PLANT}/server.py" >"${PLANT}/server.log" 2>&1 &
 server=$!
+# No wait below waits for it.
+disown "${server}"
 {
   timeout 400 "${PLANT}/tools/images.sh" "${PLANT}/pi" >"${PLANT}/pi.log" 2>&1
   echo "$?" >"${PLANT}/pi.rc"
-  kill "${server}"
+  python3 -I "${PLANT}/stop.py" "${PLANT}/server.log" /stalls "${PLANT}/tools/images.sh" "${PLANT}/pj" >"${PLANT}/pj.log" 2>&1
+  echo "$?" >"${PLANT}/pj.rc"
+} &
+
+# A stack whose images come from that registry, by two of its names, so that
+# the limit of the one is not the other's.
+mkdir -p "${PLANT}/pt/scripts" "${PLANT}/pt-tmp"
+sed 's/STACK_PROJECT=pl/STACK_PROJECT=pt/; s/selfhost-pl/selfhost-pt/' "${PLANT}/pl/scripts/lib.sh" >"${PLANT}/pt/scripts/lib.sh"
+for one in holds limits; do
+  echo "127.0.0.1 ${one}.test" >>/etc/hosts
+  printf '[[registry]]\nlocation = "%s.test:8998"\ninsecure = true\n' "${one}" >>/etc/containers/registries.conf.d/planted.conf
+done
+# What web is told, then any services beside it.
+defined() {
+  printf 'TURN=%s\nPLANT_PASSWORD=%s\n' "$1" "${SECRET}" >"${PLANT}/pt/.env"
+  shift
+  cat >"${PLANT}/pt/compose.yaml" <<YAML
+name: pt
+x-planted: &planted
+  image: sb.test/plant
+  network_mode: none
+  restart: unless-stopped
+  command: ["/bin/sleep", "3600"]
+  environment: {TURN: "\${TURN}", DB_PASSWORD: "\${PLANT_PASSWORD}"}
+  healthcheck: {test: ["CMD", "/bin/sh", "-c", "exit 0"], interval: 1s, timeout: 3s}
+services:
+YAML
+  printf '  %s\n' "$@" >>"${PLANT}/pt/compose.yaml"
+}
+web='web: {<<: *planted, container_name: pt-web}'
+turn() { podman container inspect -f '{{.Id}} {{range .Config.Env}}{{println .}}{{end}}' pt-web 2>/dev/null | grep -oE '^[0-9a-f]{12}|TURN=.*' | xargs; }
+stack_pt() {
+  timeout 400 "${PLANT}/tools/stack.sh" "${PLANT}/pt" "${@:2}" >"${PLANT}/pt-$1.log" 2>&1
+  echo "$?" >"${PLANT}/pt-$1.rc"
+  turn >"${PLANT}/pt-$1.turn"
+}
+{
+  # The first has made its render, and waits ten seconds for an image, as the
+  # second starts with a later one.
+  defined first "${web}" 'slow: {<<: *planted, container_name: pt-slow, image: "holds.test:8998/slow:1"}'
+  stack_pt first up &
+  for _ in $(seq 300); do ! grep -qx /v2/slow/manifests/1 "${PLANT}/server.log" || break; sleep 0.2; done
+  defined second "${web}"
+  stack_pt second up web
+  wait "$!"
+  turn >"${PLANT}/pt-both.turn"
+  # One put in place by a run that restarted nothing, as one cut short had.
+  defined third "${web}"
+  stack_pt placed install
+  stack_pt third up
+  # Cut short while it waits for an image, with a folder for what it leaves.
+  defined fourth "${web}" 'stalls: {<<: *planted, container_name: pt-stalls, image: "holds.test:8998/stalls:1"}'
+  TMPDIR="${PLANT}/pt-tmp" timeout 100 python3 -I "${PLANT}/stop.py" "${PLANT}/server.log" /v2/stalls/manifests/1 \
+    "${PLANT}/tools/stack.sh" "${PLANT}/pt" up >"${PLANT}/pt-cut.log" 2>&1
+  { grep -rlF "${SECRET}" "${PLANT}/pt-tmp"; flock -n /run/selfhost-pt.lock true || echo "the lock is held"; } >"${PLANT}/pt-cut.left" 2>&1
+  # One in place that is to wait for one with no image, and that one by name.
+  defined third 'web: {<<: *planted, container_name: pt-web, depends_on: {gone: {condition: service_started}}}' \
+    'gone: {<<: *planted, container_name: pt-gone, image: "holds.test:8998/gone:1"}' \
+    'also: {<<: *planted, container_name: pt-also, image: "holds.test:8998/gone:1"}'
+  stack_pt gone up
+  stack_pt named up gone
+  defined third "${web}" 'a: {<<: *planted, container_name: pt-a, image: "limits.test:8998/limited-a:1"}' \
+    'b: {<<: *planted, container_name: pt-b, image: "limits.test:8998/limited-b:1"}'
+  stack_pt limited pull
 } &
 wait
+kill "${server}"
 told() { out="$(cat "${PLANT}/$1.log")"; rc="$(cat "${PLANT}/$1.rc")"; }
 often='\([0-9]+ times\)$'
 
@@ -545,6 +665,11 @@ for p in ph rh; do
   expect "... no image said to be missing" lacks "for want of its image"
   expect "... and the containers of the rest, and of the one that stays, the same" is "$(cat "${PLANT}/${p}-barred.ids")" \
     "$(grep -v -e -made -e -requires -e -wants "${PLANT}/${p}-here.ids")"
+  told "${p}-one"
+  expect "${p}: an up of another service after it passes, and starts none of them" is \
+    "${rc} $(cat "${PLANT}/${p}-one.ids")" "0 $(cat "${PLANT}/${p}-barred.ids")"
+  out="$(cat "${PLANT}/${p}-one.units")"
+  expect "... nor puts back a unit of theirs, which the next boot would start" lacks "${p}-made" "${p}-requires" "${p}-wants"
 done
 
 section "5. one service that never starts, among others"
@@ -565,10 +690,46 @@ told pi
 expect "a build whose download fails each time fails the run" is "${rc}" 1
 expect "... and is named, after three tries" like '^never: plant-never:1 could not be built' \
   '^The build failed, as above\. It is tried again in 10 seconds\.$' '^The build failed, as above\. It is tried again in 30 seconds\.$'
-out="$(sort "${PLANT}/server.log" | uniq -c | xargs)"
-expect "... the server asked three times, twice for the one that failed once and once for the rest" is "${out}" "3 /never 2 /once 1 /plain"
+out="$(grep -v '^/v2/' "${PLANT}/server.log" | sort | uniq -c | xargs)"
+expect "... the server asked three times, twice for the one that failed once and once for the rest" is "${out}" "3 /never 2 /once 1 /plain 1 /stalls"
+told pj
+expect "Ctrl-C at a build ends the run with 130, and it is not tried again" is "${rc} $(grep -c 'tried again' <<<"${out}")" "130 0"
 out="$(podman images --format '{{.Repository}}:{{.Tag}}' | grep '^localhost/plant-' | sort | xargs)"
 expect "... and the other two are here" is "${out}" "localhost/plant-made:1 localhost/plant-once:1 localhost/plant-plain:1"
 
+section "7. two at once, one cut short and a registry that refuses"
+told pt-second
+expect "an up while another runs says that it waits, and passes" is "${rc}" 0
+expect "... having waited" like "^Another up or install of pt's runs, so this one waits for it\.$"
+expect "... and its own definition is the one that runs, not the one the first had rendered" is \
+  "$(cut -d ' ' -f 2 "${PLANT}/pt-both.turn")" TURN=second
+told pt-placed
+expect "an install restarts nothing" is "${rc} $(cat "${PLANT}/pt-placed.turn")" "0 $(cat "${PLANT}/pt-both.turn")"
+told pt-third
+expect "... and the next up restarts what it changed" like '^Restarting what changed: pt-web$'
+expect "... which then runs as defined" is "${rc} $(cut -d ' ' -f 2 "${PLANT}/pt-third.turn")" "0 TURN=third"
+out="$(cat "${PLANT}/pt-cut.log")"
+expect "Ctrl-C during a pull ends the run" lacks "still ran"
+out="$(cat "${PLANT}/pt-cut.left")"
+expect "... and leaves no secret of its render, nor the lock held" is "${out}" ""
+told pt-gone
+expect "an image two services name is asked for once" is "$(grep -c '^could not pull holds\.test:8998/gone:1: ' <<<"${out}")" 1
+expect "... and each is left out" like '^pt-gone is left out, as its image is not here: holds\.test:8998/gone:1$' \
+  '^pt-also is left out, as its image is not here: holds\.test:8998/gone:1$'
+expect "... while one that runs, and is now to wait for it, runs on as it was" is "${rc} $(cat "${PLANT}/pt-gone.turn")" \
+  "3 $(cat "${PLANT}/pt-third.turn")"
+expect "... and is said to" like '^pt-web stays as it is, as its new unit needs pt-gone, which is left out$'
+told pt-named
+expect "one left out, asked for by name, is named for want of its image and is no error" like \
+  '^Not started, or left as it was, for want of its image: pt-gone\.'
+expect "... with 3" is "${rc}" 3
+told pt-limited
+expect "a registry that refuses for its limit fails the pull" is "${rc}" 1
+expect "... named with what it said, and the next image for the same reason" like \
+  '^could not pull limits\.test:8998/limited-a:1: .*(toomanyrequests|too many requests)' \
+  '^could not pull limits\.test:8998/limited-b:1: limits\.test:8998 refuses or does not answer, as above$'
+expect "... for which it is not asked" is "$(grep -c limited-b "${PLANT}/server.log")" 0
+
 printf '\n%d passed, %d failed\n' "${passed}" "${failed}"
+: >/run/plant/ended
 (( failed == 0 ))

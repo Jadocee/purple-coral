@@ -26,9 +26,10 @@
 #                                           is not here and cannot be pulled
 #                                           stays as it is, or out where it is
 #                                           new, and so does each container
-#                                           STACK_WITHOUT names. It exits 3
-#                                           where any is not up or not moved,
-#                                           and all else is
+#                                           STACK_WITHOUT names, in this run
+#                                           and each after it that does not set
+#                                           it. It exits 3 where any is not up
+#                                           or not moved, and all else is
 #   tools/stack.sh <dir> down [service...]  stop the target, or the services named
 #   tools/stack.sh <dir> restart [service...]
 #   tools/stack.sh <dir> ps                 each unit's state and its container's
@@ -66,6 +67,20 @@ fi
 source "${ROOT}/scripts/lib.sh"
 cd "${ROOT}"
 
+# One install at a time, up's among them: a render made before a slow pull would
+# else take the place of the units a later run has put there. tools/podman.sh's
+# pm closes the file in what it runs, so nothing Podman leaves running holds the
+# lock. up lets it go once its starts are queued, as its wait can last an hour.
+if [[ "${cmd}" == @(install|up) ]]; then
+  exec 9>"/run/selfhost-${STACK_PROJECT}.lock"
+  flock -n 9 || { echo "Another up or install of ${STACK_PROJECT}'s runs, so this one waits for it." >&2; flock 9; }
+fi
+
+# The render's folder, with every environment file in it, goes on each way out:
+# Ctrl-C while up waits minutes for a pull among them.
+STACK_SCRATCH=""
+trap '[[ -z "${STACK_SCRATCH}" ]] || rm -rf -- "${STACK_SCRATCH}"' EXIT
+
 case "${cmd}" in
   install)
     stack_install || exit 1
@@ -73,8 +88,17 @@ case "${cmd}" in
     ;;
   up)
     stack_install || exit 1
-    want=()
-    for s in "$@"; do want+=("$(stack_container "${s}")"); done
+    # One named that was left out just now has no unit to start or wait for.
+    want=() here=()
+    for s in "$@"; do
+      if u="$(stack_container "${s}" 2>/dev/null)"; then
+        here+=("${u}")
+      else
+        for h in "${STACK_HELD[@]}"; do [[ "${h}" != "${s}" && "${h#*-}" != "${s}" ]] || u="${h}"; done
+        [[ -n "${u}" ]] || { stack_container "${s}" || exit 1; }
+      fi
+      want+=("${u}")
+    done
     # A one-shot that has run, config-render, runs again first, as each up of
     # Compose's ran it: its unit stays active once it has finished, and a
     # start alone would leave its output as it was. Those the services named
@@ -84,7 +108,7 @@ case "${cmd}" in
       grep -qx 'Type=oneshot' "$(stack_unit_dir)/${u}.container" || continue
       if (( $# )); then
         asked=0
-        for w in "${want[@]}"; do
+        for w in "${here[@]}"; do
           grep -qx "Wants=${u}.service" "$(stack_unit_dir)/${w}.container" && asked=1
         done
         [[ " ${want[*]} " == *" ${u} "* ]] && asked=1
@@ -113,13 +137,14 @@ case "${cmd}" in
     # minutes of health checks.
     # shellcheck disable=SC2034  # read by tools/podman.sh's waits
     STACK_SINCE=${SECONDS}
-    stack_queue start "$@"
+    (( $# && ${#here[@]} == 0 )) || stack_queue start "${here[@]}"
     if (( ${#restart[@]} )); then
       echo "Restarting what changed: ${restart[*]}"
       stack_queue restart "${restart[@]}"
     fi
+    exec 9>&-
     rc=0
-    stack_wait 3600 "${want[@]}" || rc=3
+    (( $# && ${#here[@]} == 0 )) || stack_wait 3600 "${here[@]}" || rc=3
     held=() barred=()
     for u in "${STACK_HELD[@]}"; do
       (( $# == 0 )) || [[ " ${want[*]} " == *" ${u} "* ]] || continue

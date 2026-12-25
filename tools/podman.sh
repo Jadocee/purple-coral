@@ -57,10 +57,10 @@ as_account() {
 # whoever calls it. This and pm_ctl say return $?, since a bare return run
 # from a trap gives the status the trap began with, not the command's.
 pm() {
-  [[ "${STACK_ROOTLESS:-0}" == 1 ]] || { podman "$@"; return $?; }
+  [[ "${STACK_ROOTLESS:-0}" == 1 ]] || { podman "$@" 9>&-; return $?; }
   local uid
   uid="$(stack_uid)" || return 1
-  if [[ "$(id -u)" == "${uid}" ]]; then podman "$@"; else as_account podman "$@"; fi
+  if [[ "$(id -u)" == "${uid}" ]]; then podman "$@" 9>&-; else as_account podman "$@" 9>&-; fi
 }
 
 # systemctl for the stacks' units: the system's, or the account's manager.
@@ -153,6 +153,8 @@ stack_install() {
   local rendered units env_dir target owner
   STACK_CHANGED=()
   rendered="$(mktemp -d)"
+  # shellcheck disable=SC2034  # what tools/stack.sh removes on each way out
+  STACK_SCRATCH="${rendered}"
   stack_render "${rendered}" "$@" >/dev/null || { rm -rf "${rendered:?}"; return 1; }
   units="$(stack_unit_dir)"
   target="$(stack_target_dir)"
@@ -220,8 +222,17 @@ stack_out() {
 # unit it has does not. STACK_HELD names them all, and STACK_BARRED those that
 # STACK_WITHOUT kept out.
 stack_hold() {
-  local rendered="$1" units="$2" f name image needs more=1
+  local rendered="$1" units="$2" f name image how needs more=1
   STACK_HELD=() STACK_BARRED=()
+  # The list holds until a caller gives another, empty once each is made:
+  # an up without one, as firstrun's of Janitorr or one by hand, reads it.
+  local list="${STACK_ENV_DIR%/*}/without"
+  if [[ -v STACK_WITHOUT ]]; then
+    printf '%s\n' "${STACK_WITHOUT}" >"${list}"
+  else
+    local STACK_WITHOUT=""
+    [[ ! -f "${list}" ]] || STACK_WITHOUT="$(<"${list}")"
+  fi
   for f in "${rendered}"/*.container; do
     [[ -e "${f}" ]] || continue
     name="$(basename "${f}" .container)"
@@ -255,8 +266,15 @@ stack_hold() {
     for f in "${rendered}"/*.container; do
       name="$(basename "${f}" .container)"
       [[ -e "${f}" && " ${STACK_HELD[*]} " != *" ${name} "* ]] || continue
-      while IFS= read -r needs; do
+      while IFS='=' read -r how needs; do
+        needs="${needs%.service}"
         [[ " ${STACK_HELD[*]} " == *" ${needs} "* && ! -e "${units}/${needs}.container" ]] || continue
+        # One that only waits on it starts without it, as at a boot. One in
+        # place whose unit does not name it runs on instead.
+        if [[ "${how}" == Wants ]]; then
+          [[ -e "${units}/${name}.container" ]] || continue
+          ! grep -qE "^(Requires|Wants)=${needs}[.]service$" "${units}/${name}.container" || continue
+        fi
         STACK_HELD+=("${name}")
         [[ " ${STACK_BARRED[*]} " != *" ${needs} "* ]] || STACK_BARRED+=("${name}")
         more=1
@@ -267,7 +285,7 @@ stack_hold() {
           echo "${name} is left out with ${needs}, which it needs" >&2
         fi
         break
-      done < <(sed -n 's/^Requires=\(.*\)\.service$/\1/p' "${f}")
+      done < <(grep -E '^(Requires|Wants)=.*\.service$' "${f}")
     done
   done
   for name in "${STACK_HELD[@]}"; do rm -f -- "${rendered:?}/${name}.container" "${rendered:?}/env/${name}.env"; done
@@ -390,7 +408,10 @@ stack_stale() {
     fi
     started="$(pm inspect -f '{{.State.StartedAt.Unix}}' "${s}" 2>/dev/null)" || continue
     [[ "${started}" =~ ^[0-9]+$ ]] || continue
-    if (( started < since )); then
+    # Its unit or its environment file is written only when it changes, so one
+    # newer than its container was put in place by a run that did not restart it.
+    newest="$(stat -c %Y "$(stack_unit_dir)/${s}.container" "${STACK_ENV_DIR:?}/${s}.env" 2>/dev/null | sort -n | tail -n1)" || true
+    if (( started < since || started < ${newest:-0} )); then
       printf '%s\n' "${s}"
       continue
     fi
@@ -495,8 +516,8 @@ STACK_SETTLE=45
 declare -gA STACK_BASE=() STACK_NEEDS=() STACK_CHECKED=()
 stack_poll() {
   local s line id="" a="" r="" j="" g="" t="" e="" l="" n age state
-  local -A active=() restarts=() job=() group=() begun=() entered=() load=()
-  local -a restarted=() rest=() running=()
+  local -A active=() restarts=() job=() group=() begun=() entered=() load=() health=()
+  local -a restarted=() rest=() running=() up=()
   STACK_LOOPING=() STACK_FAILED=() STACK_TRIED=() STACK_IDLE=()
   # One block a unit, a service's properties ahead of a unit's, so each is
   # read whole. Job is there only while one is queued.
@@ -525,6 +546,9 @@ stack_poll() {
     esac
   done < <(pm_ctl show --timestamp=unix -p Id -p ActiveState -p SubState -p LoadState -p NRestarts -p Job \
              -p ControlGroup -p InactiveExitTimestamp -p ActiveEnterTimestamp "${@/%/.service}" 2>/dev/null; echo)
+  for s in "$@"; do [[ "${active[${s}]:-}" != active ]] || up+=("${s}"); done
+  (( ${#up[@]} == 0 )) || while read -r s state; do health[${s}]="${state}"; done < <(
+    pm container inspect -f '{{.Name}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "${up[@]}" 2>/dev/null)
   for s in "$@"; do
     r="${restarts[${s}]:-0}"
     [[ "${r}" =~ ^[0-9]+$ ]] || r=0
@@ -542,7 +566,7 @@ stack_poll() {
     case "${a}" in
       exited) continue ;;
       active)
-        state="$(pm inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "${s}" 2>/dev/null)" || state="no container"
+        state="${health[${s}]:-no container}"
         [[ "${state}" == healthy ]] && continue
         if [[ "${state}" == none ]]; then
           e="${entered[${s}]}"
@@ -705,17 +729,20 @@ stack_wait() {
 # its limit on pulls is asked for no other in the same run: it would refuse
 # those too, each after two minutes of Podman's own tries.
 STACK_REFUSED=()
+declare -gA STACK_MISSED=()
 stack_fetch() {
   local image="$1" registry="${1%%/*}" why
+  [[ -z "${STACK_MISSED[${image}]:-}" ]] || return 1
   pm image exists "${image}" && return 0
+  STACK_MISSED["${image}"]=1
   if [[ " ${STACK_REFUSED[*]} " == *" ${registry} "* ]]; then
-    echo "could not pull ${image}: ${registry}'s limit on pulls, as above" >&2
+    echo "could not pull ${image}: ${registry} refuses or does not answer, as above" >&2
     return 1
   fi
-  why="$(pm pull -q "${image}" 2>&1 >/dev/null </dev/null)" && return 0
+  why="$(pm pull -q "${image}" 2>&1 >/dev/null </dev/null)" && { unset "STACK_MISSED[${image}]"; return 0; }
   why="${why##*$'\n'}"
   echo "could not pull ${image}: ${why#Error: }" >&2
-  [[ "${why}" != *toomanyrequests* ]] || STACK_REFUSED+=("${registry}")
+  case "${why,,}" in *toomanyrequests* | *"too many requests"* | *"i/o timeout"*) STACK_REFUSED+=("${registry}") ;; esac
   return 1
 }
 
