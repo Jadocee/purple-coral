@@ -5,10 +5,11 @@
 # refuses to start, one that dies between two looks, one that never turns
 # healthy, with and without a service that waits for it, a one-shot that fails
 # when it runs again and one that logs its own secret are each named with the
-# lines that say why, and one that stays up at its third start passes. First,
-# by themselves, what tools/stack-why.py hides, what it leaves as it is and
-# what it takes from AppArmor's records. Each case states what it expects, and
-# the run exits 1 if any does not hold. Run it when the wait in
+# lines that say why. One that stays up at its third start passes, and one
+# changed while it was still starting is restarted. First, by themselves, what
+# tools/stack-why.py hides, what it leaves as it is and what it takes from
+# AppArmor's records. Each case states what it expects, and the run exits 1 if
+# any does not hold. Run it when tools/stack.sh's up, the wait in
 # tools/podman.sh or tools/stack-why.py changes (the estate's AGENTS.md,
 # section 6).
 #
@@ -215,6 +216,9 @@ YAML
   service sick unwell '"/bin/sh", "/plant.sh", "never"'
   service never unwell '"/bin/sh", "/plant.sh", "never"'
   service waits planted '"/bin/sleep", "3600"' 'depends_on: {never: {condition: service_healthy}}'
+  # Not healthy until it is defined anew.
+  service turns unwell '"/bin/sh", "/plant.sh", "never"'
+  service follows planted '"/bin/sleep", "3600"' 'depends_on: {turns: {condition: service_healthy}}'
   # Twenty seconds to turn healthy, where a service of the estate has 300.
   d="/etc/systemd/$([[ ${p} == pl ]] && echo system || echo user)/${p}-never.service.d"
   mkdir -p "${d}"
@@ -335,6 +339,19 @@ expect "pl-tells: its secret hidden where it logs it, across the pieces of a lon
 expect "... in an address, and one the host never gave it" like \
   "^    postgres://app:\[hidden\]@db/app refused ${often}" "^    session key: \[hidden\] ${often}"
 expect "... and no part of either anywhere" lacks horse battery staple aB3dE5
+
+# A start queued for a unit whose own is still under way joins it, and would
+# leave the container of the old definition there until its 300 seconds end.
+timeout 400 "${PLANT}/tools/stack.sh" "${PLANT}/pl" up follows >/dev/null 2>&1 &
+for _ in $(seq 300); do
+  [[ "$(podman container inspect -f '{{.State.Running}}' pl-turns 2>/dev/null)" != true ]] || break
+  sleep 0.2
+done
+sed -i "s/echo 'no answer on 5432' >&2; exit 1/exit 0/" "${PLANT}/pl/compose.yaml"
+out="$(timeout 150 "${PLANT}/tools/stack.sh" "${PLANT}/pl" up turns follows 2>&1)"
+expect "pl-turns, changed while it was still starting: up passes" is "$?" 0
+expect "... as it restarts it" like '^Restarting what changed: pl-turns$'
+wait
 
 section "3. rootless, as a service account"
 cases rl 'sudo journalctl _SYSTEMD_USER_UNIT=NAME\.service \+ USER_UNIT=NAME\.service'
