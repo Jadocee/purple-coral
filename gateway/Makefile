@@ -16,7 +16,7 @@ help:
 setup: ## Install or resume the whole gateway (scripts/setup.sh --list for steps)
 	@./scripts/setup.sh
 
-packages: ## Podman and Debian's other packages at their floors, and age built at its pin
+packages: ## Podman and Debian's other packages at their floors, and age and age-keygen built at their pin
 	@./scripts/setup.sh --only packages
 
 # setup.sh's own order with the install-only steps left out, so the order stays

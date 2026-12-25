@@ -8,12 +8,10 @@
 # either way, empty or not, and runs it: docs/sandbox.md. Built with neither
 # list, it is the same box with only Podman's stack and systemd.
 #
-# Beside what a host holds, the box has three things testing needs. One is
+# Beside what a host holds, the box has two things testing needs. One is
 # ShellCheck at the pin CI's workflow installs, passed as SHELLCHECK_PY, in
-# place of Debian's older one. Another is e2fsprogs' chattr, for the stand-in
-# remote that cannot delete (tests/sandbox.sh offbox). The last is age-keygen
-# at age's own pin, kept off PATH in /usr/local/libexec/estate-sandbox, since
-# no host makes an age key.
+# place of Debian's older one. The other is e2fsprogs' chattr, for the
+# stand-in remote that cannot delete (tests/sandbox.sh offbox).
 FROM docker.io/library/debian:trixie@sha256:db311a288aef4e4e0a3c2c1de9a948150774c7a16ac449fc117c899faff8902c
 
 ARG PACKAGES=""
@@ -45,11 +43,8 @@ RUN if [ -n "${BACKPORTS}" ]; then \
     fi && \
     rm -rf /tmp/estate-tools /tmp/estate-host && apt-get clean && rm -rf /var/lib/apt/lists/*
 
-# The commands tools/host-packages.sh builds from source, where it puts them,
-# and age-keygen, built beside age for the box alone, off PATH.
+# The commands tools/host-packages.sh builds from source, where it puts them.
 COPY --from=gobin . /usr/local/bin/
-RUN mkdir -p /usr/local/libexec/estate-sandbox && \
-    if [ -e /usr/local/bin/age-keygen ]; then mv /usr/local/bin/age-keygen /usr/local/libexec/estate-sandbox/; fi
 
 # ShellCheck as CI installs it, from PyPI into a virtual environment. A
 # certificate given with --ca is the one pip trusts.

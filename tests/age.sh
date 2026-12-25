@@ -5,10 +5,10 @@
 # an archive encrypted to its recipient opens again, and
 # tools/age_recipient.py takes the recipient and refuses every other kind.
 # Last, tools/host-packages.sh --check, in a Debian 13 container, reports age
-# missing, at another version and at its pin. Each case states what it
-# expects, and the run exits 1 if any does not hold. Run it when age's pin,
-# tools/go/Containerfile or the recipient check changes (the estate's
-# AGENTS.md, section 6).
+# on a VM and age-keygen on the Pi missing, at another version and at their
+# pin. Each case states what it expects, and the run exits 1 if any does not
+# hold. Run it when age's pin, tools/go/Containerfile or the recipient check
+# changes (the estate's AGENTS.md, section 6).
 #
 #   tests/age.sh             needs Podman, and Debian's archive and Go's
 #                            module proxy
@@ -48,6 +48,7 @@ expect() {
   fi
 }
 has() { grep -qF -- "$2" <<<"$1"; }
+lacks() { ! grep -qF -- "$2" <<<"$1"; }
 taken() { out="$(printf '%s\n' "$1" | python3 -I "${ROOT}/tools/age_recipient.py")"; }
 refused() { ! taken "$1" && has "${out}" "$2"; }
 
@@ -138,17 +139,25 @@ mkdir "${work}/host" "${work}/old"
 printf '#!/bin/sh\necho v1.3.0\n' >"${work}/old/age"
 chmod 755 "${work}/old/age"
 check() {
-  podman run --rm --network none --user 65534:65534 -v "${ROOT}/tools:/tools:ro" -v "${work}/host:/x/media:ro" "$@" \
-    "${IMAGE}" bash /tools/host-packages.sh /x/media --check 2>&1 | grep -E '\bage\b'
+  local host="$1"
+  shift
+  podman run --rm --network none --user 65534:65534 -v "${ROOT}/tools:/tools:ro" -v "${work}/host:/x/${host}:ro" "$@" \
+    "${IMAGE}" bash /tools/host-packages.sh "/x/${host}" --check 2>&1 | grep -E '\bage\b'
 }
-out="$(check)"
+out="$(check media)"
 expect "age missing: FAIL, naming make packages and the module" \
   has "${out}" "FAIL  age is not in /usr/local/bin, and tools/host-packages.txt pins it at ${ver}: make packages builds it from ${mod}"
-out="$(check -v "${work}/old/age:/usr/local/bin/age:ro")"
+out="$(check media -v "${work}/old/age:/usr/local/bin/age:ro")"
 expect "age at another version: FAIL, naming both" \
   has "${out}" "FAIL  age is v1.3.0, and tools/host-packages.txt pins it at ${ver}: make packages builds it from ${mod}"
-out="$(check -v "${work}/bin/age:/usr/local/bin/age:ro")"
+out="$(check media -v "${work}/bin/age:/usr/local/bin/age:ro")"
 expect "the build in /usr/local/bin: OK, at its pin" has "${out}" "OK    age at its pin, ${ver}, built from ${mod}"
+expect "... and no age-keygen asked of a VM" lacks "${out}" age-keygen
+out="$(check gateway -v "${work}/bin/age:/usr/local/bin/age:ro")"
+expect "the Pi without age-keygen: FAIL, naming make packages" \
+  has "${out}" "FAIL  age-keygen is not in /usr/local/bin, and tools/host-packages.txt pins it at ${ver}: make packages builds it from ${mod}"
+out="$(check gateway -v "${work}/bin/age:/usr/local/bin/age:ro" -v "${work}/bin/age-keygen:/usr/local/bin/age-keygen:ro")"
+expect "... and with it: OK, at age's own pin" has "${out}" "OK    age-keygen at its pin, ${ver}, built from ${mod}"
 
 printf '\n%d passed, %d failed\n' "${passed}" "${failed}"
 (( failed == 0 ))

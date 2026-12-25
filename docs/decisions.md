@@ -470,7 +470,8 @@ reads them.
   `floors --write` raises the floors (2026-11-20).
 - **age**, where Debian builds no release the estate needs, is built from
   its Go module's source at an exact version and installed in
-  `/usr/local/bin` (2026-12-07). Renovate proposes each release.
+  `/usr/local/bin` (2026-12-07), and age-keygen, the module's other command,
+  beside it on the Pi alone (2026-12-25). Renovate proposes each release.
 
 **Why.**
 
@@ -1263,8 +1264,8 @@ ML-KEM-768 joined to X25519, `age1pq1` and 1952 more characters. Each
 `validate.sh` asks `tools/age_recipient.py`, which refuses an X25519
 recipient, a plugin's, a private key and a mistyped one by its checksum. The
 `packages` step builds age at v1.4.0 from its module's source
-(`tools/host-packages.txt`, `tools/go/Containerfile`), and age alone: keys are
-made on a machine of the operator's own, never on a host.
+(`tools/host-packages.txt`, `tools/go/Containerfile`), and on the Pi
+age-keygen with it.
 
 **Why.**
 

@@ -1125,6 +1125,13 @@ def cmd_packages():
                 if e["pkg"] in seen:
                     report("error", rel, e["line"], "%s is listed for %s at line %d too" % (e["pkg"], host, seen[e["pkg"]]))
                 seen[e["pkg"]] = e["line"]
+    modules = {}
+    for e in entries:
+        if e["src"] == "go":
+            first = modules.setdefault(e["module"], e)
+            if e["ver"] != first["ver"]:
+                report("error", rel, e["line"], "%s is at %s, and %s of the same module, %s, at %s: one release builds both" % (
+                    e["pkg"], e["ver"], first["pkg"], e["module"], first["ver"]))
     rootless = rootless_hosts()
     for host in DIRS:
         listed = {e["pkg"] for e in entries if host in e["hosts"] and not e["when"]}

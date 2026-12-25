@@ -35,8 +35,10 @@
 #          checksum database, by Debian's Go from trixie-backports in a
 #          throwaway container (tools/go/Containerfile), and installed in
 #          /usr/local/bin. Taken where Debian builds no release the estate
-#          needs: age's, for its post-quantum recipients
-#          (docs/decisions.md). Renovate proposes each move.
+#          needs: age's, for its post-quantum recipients, and age-keygen's
+#          on the Pi, whose make age-key makes the key pair they come from
+#          (docs/decisions.md). Commands of one module are at one version.
+#          Renovate proposes each move.
 # hosts    the directories that run it, comma-separated, or all
 # when     only while that variable is set in the host's .env, or, as
 #          <VAR>=<value>, while it holds that value
@@ -94,6 +96,7 @@ debian   keepalived                          >=1:2.3.3-1                    stan
 debian   keepalived                          >=1:2.3.3-1                    gateway  when=DNS_VIP
 debian   iputils-arping                      >=3:20240905-3                 gateway,standby
 go       age                                 =v1.4.0                        gateway,media,apps,personal  mod=filippo.io/age
+go       age-keygen                          =v1.4.0                        gateway                      mod=filippo.io/age
 debian   rclone                              >=1.60.1+dfsg-4                gateway,media,apps,personal
 debian   qemu-guest-agent                    >=1:10.0.13+ds-0+deb13u1       media,apps,personal,renovate
 debian   kmod                                >=34.2-2                       gateway,apps,personal

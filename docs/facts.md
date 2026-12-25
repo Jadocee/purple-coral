@@ -162,6 +162,7 @@ from its Go module's source at that version, in `/usr/local/bin`.
 | keepalived | debian | `>=1:2.3.3-1` | gateway (while `DNS_VIP` is set) | packages step |
 | iputils-arping | debian | `>=3:20240905-3` | gateway, standby | packages step |
 | age | go, `filippo.io/age` | `=v1.4.0` | gateway, media, apps, personal | packages step |
+| age-keygen | go, `filippo.io/age` | `=v1.4.0` | gateway | packages step |
 | rclone | debian | `>=1.60.1+dfsg-4` | gateway, media, apps, personal | packages step |
 | qemu-guest-agent | debian | `>=1:10.0.13+ds-0+deb13u1` | media, apps, personal, renovate | packages step |
 | kmod | debian | `>=34.2-2` | gateway, apps, personal | packages step |

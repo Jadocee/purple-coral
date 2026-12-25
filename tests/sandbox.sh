@@ -308,9 +308,7 @@ cmd_build() {
   old="$(podman image inspect -f '{{.Id}}' "${IMAGE}" 2>/dev/null)"
   packages="$(awk '$1 == "debian" { print $2 }' "${ROOT}/tools/host-packages.txt" | sort -u | paste -sd ' ')"
   backports="$(awk '$1 == "backports" { print $2 }' "${ROOT}/tools/host-packages.txt" | sort -u | paste -sd ' ')"
-  gopkgs="$(awk '$1 == "go" { for (i = 5; i <= NF; i++) if ($i ~ /^mod=/) {
-      print substr($i, 5) "/cmd/" $2 "@" substr($3, 2)
-      if ($2 == "age") print substr($i, 5) "/cmd/age-keygen@" substr($3, 2) } }' \
+  gopkgs="$(awk '$1 == "go" { for (i = 5; i <= NF; i++) if ($i ~ /^mod=/) print substr($i, 5) "/cmd/" $2 "@" substr($3, 2) }' \
     "${ROOT}/tools/host-packages.txt" | sort -u | paste -sd ' ')"
   scpin="$(shellcheck_pin)"
   [[ "${scpin}" =~ ^[0-9][0-9.]*$ ]] ||
@@ -956,7 +954,7 @@ cmd_offbox() {
   fi
   [[ -z "${2:-}" ]] || { rm -f -- "${work}"; die "Unknown option for offbox: $2"; }
   recipient="$(podman exec "${name}" sh -ec "
-    keygen=/usr/local/libexec/estate-sandbox/age-keygen
+    keygen=/usr/local/bin/age-keygen
     [ -x \"\${keygen}\" ] || { echo 'The box image has no age-keygen: tests/sandbox.sh build, then make the box again.' >&2; exit 1; }
     mountpoint -q ${OFFBOX} || { mkdir -p ${OFFBOX} && mount -t tmpfs -o mode=0700,size=2g estate-sandbox-offbox ${OFFBOX}; }
     mkdir -p ${OFFBOX}/${host}
