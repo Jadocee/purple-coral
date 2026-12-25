@@ -1400,7 +1400,11 @@ for entry in "${SELECTED[@]}"; do
 done
 [[ ${status} -eq 0 ]] && progress_end "done"
 
-if [[ ${status} -eq 0 && ${RELOAD} -eq 1 ]]; then
+# With VM_INSTALL=1 scripts/vm-install.sh runs this. It gives the VMs their
+# values itself, and says as it ends what is left by hand.
+if [[ ${status} -eq 0 && ${RELOAD} -eq 1 && "${VM_INSTALL:-}" == 1 ]]; then
+  echo "Reload complete."
+elif [[ ${status} -eq 0 && ${RELOAD} -eq 1 ]]; then
   cat <<'RELOADED'
 
 Reload complete. What .env also names, and no script here can change:

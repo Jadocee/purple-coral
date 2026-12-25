@@ -657,8 +657,11 @@ EOF
 }
 
 show_passwords() {
+  local once="They are shown this once"
+  # The Pi's make proxmox-vm shows each build's passwords again as it ends.
+  [[ "${FROM_PI:-}" != 1 ]] || once="They are shown once more, as this run ends"
   echo
-  echo "Keep these in the password manager. They are shown this once:"
+  echo "Keep these in the password manager. ${once}:"
   echo "  ${user}'s password, for sudo:          ${operator_password}"
   echo "  root's password, for the console alone: ${root_password}"
 }

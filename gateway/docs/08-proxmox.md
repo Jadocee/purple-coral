@@ -817,7 +817,9 @@ The gateway's setup offers the first as its `vms` step, after the host's own
    key, and a Renovate VM made before whose `.env` holds a well-formed token, as
    the guest agent finds them, it asks instead whether the account or the token
    has changed, no by default, and asks for the new one only then. Enter there
-   keeps what the VM holds. It says the plan back, and asks to go ahead.
+   keeps what the VM holds. Last, where this Pi's own sudo wants a password, it
+   asks for that, and keeps the login fresh until the run ends. It says the plan
+   back, and asks to go ahead.
 3. Removes each build that did not finish by `proxmox-vm.sh --remove`, and
    wipes each disk chosen for wiping by `proxmox-vm.sh --wipe`, below. Then,
    in one run of `make proxmox-host` (§6), makes `vmbr0` VLAN-aware where it
@@ -838,10 +840,10 @@ The gateway's setup offers the first as its `vms` step, after the host's own
    `MEDIA_PROFILES` has `logs`. Then `make reload`, so the Pi routes and answers
    the VMs before they install.
 7. Clones the repository into each VM's `/opt/selfhost`, its directory and
-   `tools/` alone, on the Pi's branch. A checkout made before is
-   fast-forwarded to the Pi's revision instead, so a fix pulled on the Pi
-   reaches the VM. One git cannot fast-forward is left as it is, and the run
-   names both revisions. Then pipes `make vm-env` into its
+   `tools/` alone, on the Pi's branch. A checkout behind the Pi's is
+   fast-forwarded to its revision, so a fix pulled on the Pi reaches a VM made
+   before. One ahead of the Pi's, or one git cannot fast-forward, is left as it
+   is, and the run names both revisions. Then pipes `make vm-env` into its
    `make env-import`, and writes the operator's values into its `.env`.
 8. Runs its `make setup` over SSH. For a media VM whose Mullvad account has
    changed, it runs `./scripts/mullvad.sh --replace` first, which registers a
@@ -858,12 +860,17 @@ The gateway's setup offers the first as its `vms` step, after the host's own
 10. Runs its `make smoke`. For the media VM with its card, `make transcode`,
     then sets **Start at boot**.
 
-It ends with each VM's address and MAC, for the router's reservation, the one
-step left by hand (docs/05-router.md §1). Then the passwords each build
-showed, and the Pi's `make smoke`. With the Renovate VM installed, the
+A media VM made before and not taken in the run is given the apps and personal
+VMs just installed, for its dashboard to link, and reloaded. Once every VM taken
+is installed, the Pi's `make smoke` runs. With the Renovate VM installed, the
 dashboard's summary of the pins runs first, a few minutes, since its last run
-asked the VM before it held the Pi's key. A step that fails stops its VM alone,
-but for those step 3 and step 4 name.
+asked the VM before it held the Pi's key.
+
+However the run went, it ends with a line for each VM taken. One installed has
+its address and MAC, for the router's reservation, the one step left by hand
+(docs/05-router.md §1). One that stopped has the step it stopped at and the
+command that goes on. The passwords each build showed come after. A step that
+fails stops its VM alone, but for those step 3 and step 4 name.
 `make proxmox-vm VM=<vm>` takes each step again, every one safe to repeat, and
 asks for the operator's password on a VM made before. `tests/vm-install.sh`
 runs it against a stand-in host and four stand-in VMs (records.md).
@@ -978,15 +985,15 @@ It:
    same, and the script says whether its agent answered or it stopped.
 
 It ends by printing the VM's host keys as `known_hosts` takes them, then two
-passwords, shown this once: the operator's, which sudo asks for, and root's,
-which opens the VM's Console alone, the way back in should sudo or SSH ever
-fail. A VM whose restart fails at step 7 or 8 still shows them, and the script
-exits 1. Keep both in the password manager. Then `make proxmox-vm VM=<vm>`
-installs it, as above. By hand instead, log in as the operator, clone the
-repository and follow the VM's docs/02-install.md. Once it runs, its
-`make proxmox-firewall` prints Proxmox's firewall around it, for
-`/etc/pve/firewall/<vmid>.fw`, which needs §8 here. What the gateway expects of
-each VM is in docs/04-services.md.
+passwords, shown this once, though `make proxmox-vm` shows them again as it
+ends: the operator's, which sudo asks for, and root's, which opens the VM's
+Console alone, the way back in should sudo or SSH ever fail. A VM whose restart
+fails at step 7 or 8 still shows them, and the script exits 1. Keep both in the
+password manager. Then `make proxmox-vm VM=<vm>` installs it, as above. By hand
+instead, log in as the operator, clone the repository and follow the VM's
+docs/02-install.md. Once it runs, its `make proxmox-firewall` prints Proxmox's
+firewall around it, for `/etc/pve/firewall/<vmid>.fw`, which needs §8 here. What
+the gateway expects of each VM is in docs/04-services.md.
 
 **The media VM** is made with `--gpu` and `--data-disk` once
 `proxmox-host.sh --check` passes with the card handed over (§6), and its

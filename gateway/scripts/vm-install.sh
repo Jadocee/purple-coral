@@ -10,12 +10,13 @@
 # surveys the host first, proxmox-vm.sh --survey, and stops there if the host
 # can start no VM or has no vmbr0. Then it asks at once all it needs, so the
 # long work runs unattended: the account, each VM's address, the media VM's
-# card and library disk, storage hdd's disk where the host has none and the
-# values only the operator has. Those are Mullvad's account number for the
-# media VM, SearXNG's contact for the apps VM and the token for the Renovate
-# VM. Each disk offered shows what it holds, and one that holds what its use
-# refuses is taken only once the operator types wipe. A VM whose build did not
-# finish is offered afresh, removed first. Then:
+# card and library disk, storage hdd's disk where the host has none, the
+# values only the operator has and this Pi's own sudo password where sudo asks
+# for one. Those values are Mullvad's account number for the media VM,
+# SearXNG's contact for the apps VM and the token for the Renovate VM. Each
+# disk offered shows what it holds, and one that holds what its use refuses is
+# taken only once the operator types wipe. A VM whose build did not finish is
+# offered afresh, removed first. Then:
 #
 #  1. a VM whose build did not finish is removed, each disk chosen for wiping
 #     wiped, vmbr0 made VLAN-aware where it is not, storage hdd made on the
@@ -29,8 +30,8 @@
 #     each VM with logs on in DOZZLE_REMOTE_AGENTS, then make reload, so the
 #     Pi routes and answers the VMs before they install
 #  5. in each VM, the guest agent makes /opt/selfhost the operator's, and the
-#     repository is cloned there, the VM's directory and tools alone. A
-#     checkout made before is fast-forwarded to the Pi's revision instead
+#     repository is cloned there, the VM's directory and tools alone. The
+#     checkout is then fast-forwarded to the Pi's revision where it is behind
 #  6. make vm-env here piped into its make env-import, and the operator's
 #     values written into its .env through ssh's input
 #  7. its make setup, under scripts/vm-drive.py, which answers sudo, the
@@ -41,16 +42,19 @@
 #     passes through it, then its make smoke
 #  9. for the media VM with its card, make transcode, then Start at boot
 #
-# It ends with each VM's address and MAC for the router's reservation, the
-# one step left by hand, and the passwords each build showed. A step that
-# fails stops its VM alone, but for three. vmbr0 that is still not VLAN-aware
-# stops every build, and storage hdd chosen but not made stops the apps and
-# personal VMs, which would lack their data disks. A first boot that finds the
-# LAN out of reach stops each build after it, as each would meet the same
-# fault. Run again, it takes each step again, every one
-# of them safe to repeat, and asks for the operator's password on a VM made
-# before. A secret travels on ssh's input or a terminal, never on a command
-# line, and none is written to disk here.
+# Then this Pi's make smoke, once every VM taken is installed. However the
+# run went, it ends with one line for each VM and the passwords each build
+# showed. A VM's line gives its address and MAC for the router's reservation,
+# the one step left by hand, or where it stopped and how to go on.
+#
+# A step that fails stops its VM alone, but for three. vmbr0 that is still not
+# VLAN-aware stops every build, and storage hdd chosen but not made stops the
+# apps and personal VMs, which would lack their data disks. A first boot that
+# finds the LAN out of reach stops each build after it, as each would meet the
+# same fault. Run again, it takes each step again, every one of them safe to
+# repeat, and asks for the operator's password on a VM made before. A secret
+# travels on ssh's input or a terminal, never on a command line, and none is
+# written to disk here.
 set -euo pipefail
 umask 077
 
@@ -61,6 +65,8 @@ cd "${ROOT}"
 source "${ROOT}/scripts/lib.sh"
 # shellcheck source=scripts/ssh-hold.sh
 source "${ROOT}/scripts/ssh-hold.sh"
+# shellcheck source=../tools/progress.sh
+source "${ROOT}/../tools/progress.sh"
 
 VMS=(media apps personal renovate)
 # The last part of each VM's address in docs/08-proxmox.md §1's plan.
@@ -143,12 +149,25 @@ fi
   echo "This account's ssh still takes the host's Ed25519 key: make proxmox-host holds it to the post-quantum one."
 
 work="$(mktemp -d)"
-declare -A addr=() vmid=() pass=() rootpw=() hostkey=() result=()
-built=()
-# Each build's passwords, shown again as the run ends, however it ends.
+declare -A addr=() vmid=() mac=() pass=() rootpw=() hostkey=() result=()
+chosen=() built=() after=()
+begun=0
+# The run's last words, however it ends: a line for each VM taken, with what
+# is next for it, whatever else is left, and each build's passwords.
 finish() {
   local vm
   rm -rf "${work:?}"
+  if (( begun )); then
+    printf '\n== the VMs, and what is next for each\n'
+    for vm in "${chosen[@]}"; do
+      case "${result[${vm}]:-}" in
+        ok) echo "${WHAT[${vm}]^}, VM ${vmid[${vm}]}, is installed at ${addr[${vm}]}. Reserve that address for ${mac[${vm}]:-its MAC} on the router (docs/05-router.md §1)." ;;
+        "") echo "${WHAT[${vm}]^} was not finished, as the run ended before it. make proxmox-vm VM=${vm} on this Pi takes its steps again." ;;
+        *) echo "${WHAT[${vm}]^} stopped at ${result[${vm}]}. Once that is put right, make proxmox-vm VM=${vm} on this Pi takes its steps again." ;;
+      esac
+    done
+    (( ! ${#after[@]} )) || printf '%s\n' "${after[@]}"
+  fi
   (( ${#built[@]} )) || return 0
   echo
   echo "Each VM's passwords, as its build showed them. Keep them in the password manager:"
@@ -250,7 +269,6 @@ afresh() {
 }
 
 # --- which VMs ----------------------------------------------------------------
-chosen=()
 if (( $# )); then
   for arg in "$@"; do
     read -ra words <<<"${arg}"
@@ -467,6 +485,12 @@ for vm in "${chosen[@]}"; do
   echo
   pass["${vm}"]="${p}"
 done
+# This Pi's sudo, which its reload and the run's last steps need long after the
+# go-ahead: asked for with the rest where it wants a password, then kept fresh.
+if (( EUID )) && ! sudo -n true 2>/dev/null; then
+  echo "This Pi's own sudo, for its make reload and the checks at the end:"
+  sudo -v || die "sudo on this Pi took no password, so nothing was changed."
+fi
 
 echo
 (( ! library_wipe )) || echo "${library} wiped first, erasing ${disk_holds[${library}]}, for the media VM's library."
@@ -502,6 +526,8 @@ read -r -p "Go ahead? Each VM takes 20 minutes to an hour, and ${later}. [Y/n] "
 [[ "${a,,}" != n* ]] || { echo "Nothing was done."; exit 0; }
 
 # --- the work ---------------------------------------------------------------------
+begun=1
+progress_keep_sudo
 fail() { result["$1"]="$2"; printf '%s\n' "${WHAT[$1]^} stopped at ${2}." >&2; }
 pending() { [[ -z "${result[$1]:-}" ]]; }
 
@@ -559,7 +585,7 @@ if (( handover )) && pending media; then
   for c in "${cards[@]}"; do [[ "${c%%|*}" != "${card}" ]] || { IFS='|' read -r _ _ driver _ <<<"${c}"; }; done
   if [[ "${driver}" != vfio-pci ]]; then
     echo "The card at ${card} is on ${driver:-no driver}, not vfio-pci, after the restart, so the media VM is made without it." >&2
-    echo "make proxmox-host CHECK=1 says why. Once it passes, media/docs/01-proxmox.md §3 attaches the card to the VM." >&2
+    after+=("The card at ${card} is not the media VM's yet. make proxmox-host CHECK=1 says why, and once it passes media/docs/01-proxmox.md §3 attaches it.")
     card=""
   fi
 fi
@@ -653,8 +679,8 @@ for vm in "${chosen[@]}"; do
 done
 if (( changed )); then
   printf '\n== the Pi: make reload, so it routes and answers the VMs before they install\n'
-  if ! ./scripts/setup.sh --reload; then
-    for vm in "${chosen[@]}"; do pending "${vm}" && result["${vm}"]="the Pi's make reload, which says why above"; done
+  if ! VM_INSTALL=1 ./scripts/setup.sh --reload; then
+    for vm in "${chosen[@]}"; do pending "${vm}" && result["${vm}"]="the Pi's make reload, which says above what failed and how to finish it"; done
   fi
 fi
 
@@ -704,7 +730,7 @@ drive() {
   shift
   VM_NAME="${WHAT[${vm}]}" VM_SUDO_PASSWORD="${pass[${vm}]:-}" \
     VM_MULLVAD_ACCOUNT="$([[ "${vm}" != media ]] || printf '%s' "${mullvad}")" \
-    python3 -I scripts/vm-drive.py "${account}@${addr[${vm}]}" "${CHECKOUT}/${vm}" "$@"
+    python3 -I scripts/vm-drive.py "${account}@${addr[${vm}]}" "${CHECKOUT}/${vm}" env FROM_PI=1 "$@"
 }
 
 # Proxmox's firewall around the VM, printed by the VM directory's own
@@ -716,8 +742,8 @@ render_firewall() {
   local vm="$1" t="${work}/fw"
   rm -rf "${t:?}"
   mkdir -p "${t}" && cp -a "../${vm}" ../tools "${t}/" && rm -f "${t}/${vm}/.env" || return 1
-  python3 -I ../tools/vm-env.py export "${vm}" | (cd "${t}/${vm}" && python3 -I ../tools/vm-env.py import >/dev/null) ||
-    return 1
+  python3 -I ../tools/vm-env.py export "${vm}" 2>"${work}/fw.err" |
+    (cd "${t}/${vm}" && python3 -I ../tools/vm-env.py import >/dev/null) || { cat "${work}/fw.err" >&2; return 1; }
   # The stacks require the VM's own secrets, which never leave it, so each
   # value they require and the Pi does not send is a placeholder here. The
   # ports a printer reads come from the stacks and the profiles alone.
@@ -772,27 +798,29 @@ firewall() {
 }
 
 install() {
-  local vm="$1" dir="${CHECKOUT}/$1" now moved b="" fresh=0
-  step "${vm}" "the repository cloned to ${CHECKOUT}"
+  local vm="$1" dir="${CHECKOUT}/$1" now moved b=""
+  step "${vm}" "its checkout of the repository, ${CHECKOUT}"
   if ! vm_ssh "${vm}" -n test -d "${CHECKOUT}/.git"; then
     agent_run "${vmid[${vm}]}" sh -c 'install -d -m 0755 "$1" && chown "$2": "$1"' sh "${CHECKOUT}" "${account}" ||
       { echo "The guest agent of VM ${vmid[${vm}]} could not make ${CHECKOUT} ${account}'s." >&2; fail "${vm}" "its checkout"; return 1; }
     [[ -z "${branch}" ]] || b="--branch $(printf '%q' "${branch}")"
     vm_ssh "${vm}" -n "git clone -q --filter=blob:none --sparse ${b} $(printf '%q' "${url}") ${CHECKOUT}" ||
       { fail "${vm}" "its checkout, which git explains above"; return 1; }
-    fresh=1
   fi
   vm_ssh "${vm}" -n "git -C ${CHECKOUT} sparse-checkout set ${vm} tools" || { fail "${vm}" "its checkout's directories"; return 1; }
   now="$(vm_ssh "${vm}" -n git -C "${CHECKOUT}" rev-parse HEAD 2>/dev/null)" || now=""
-  # A checkout made before follows the Pi's to its revision, where git can
-  # fast-forward it there, so that a fix pulled on the Pi reaches the VM.
-  if (( ! fresh )) && [[ -n "${rev}" && -n "${now}" && "${now}" != "${rev}" ]] &&
-    moved="$(vm_ssh "${vm}" -n "git -C ${CHECKOUT} fetch -q origin && git -C ${CHECKOUT} merge -q --ff-only ${rev} && git -C ${CHECKOUT} rev-parse HEAD")"; then
-    [[ "${moved}" != "${rev}" ]] || echo "Its checkout moved from ${now:0:12} to the Pi's ${rev:0:12}."
-    now="${moved}"
+  # Its checkout follows the Pi's to its revision, where git can fast-forward
+  # it there, so that a fix pulled on the Pi reaches the VM. git's hint to
+  # merge or rebase there would keep the two apart, so it is left out.
+  if [[ -n "${rev}" && -n "${now}" && "${now}" != "${rev}" ]]; then
+    if ! moved="$(vm_ssh "${vm}" -n "git -C ${CHECKOUT} fetch -q origin && git -C ${CHECKOUT} -c advice.diverging=false merge -q --ff-only ${rev} && git -C ${CHECKOUT} rev-parse HEAD")"; then
+      echo "Its checkout stays at ${now:0:12}, as git says above why it cannot move to the Pi's ${rev:0:12}."
+    elif [[ "${moved}" == "${rev}" ]]; then
+      echo "Its checkout moved from ${now:0:12} to the Pi's ${rev:0:12}."
+    else
+      echo "Its checkout is at ${moved:0:12}, ahead of the Pi's ${rev:0:12}: git pull on the Pi, then make reload, brings the Pi to it."
+    fi
   fi
-  [[ -z "${rev}" || "${now}" == "${rev}" ]] ||
-    echo "Its checkout is at ${now:0:12} and the Pi's at ${rev:0:12}: git pull on both keeps them alike."
 
   step "${vm}" "the Pi's values and the operator's in its .env"
   python3 -I ../tools/vm-env.py export "${vm}" | vm_ssh "${vm}" "cd ${dir} && make -s env-import" ||
@@ -808,7 +836,7 @@ install() {
   fi
 
   step "${vm}" "make setup, its questions answered from here"
-  drive "${vm}" make setup || { fail "${vm}" "make setup, which says above how to resume"; return 1; }
+  drive "${vm}" make setup || { fail "${vm}" "make setup, which says above what failed"; return 1; }
 
   step "${vm}" "Proxmox's firewall around it, /etc/pve/firewall/${vmid[${vm}]}.fw"
   firewall "${vm}" || { fail "${vm}" "Proxmox's firewall around it"; return 1; }
@@ -821,6 +849,7 @@ install() {
     host_ssh qm set "${vmid[media]}" --onboot 1 >/dev/null || { fail media "Start at boot"; return 1; }
     echo "VM ${vmid[media]} starts at boot from now on, its card proved."
   fi
+  mac["${vm}"]="$(host_ssh qm config "${vmid[${vm}]}" 2>/dev/null | sed -n 's/^net0: [a-z0-9]*=\([0-9A-Fa-f:]*\),.*/\1/p')" || true
   result["${vm}"]=ok
 }
 
@@ -829,31 +858,26 @@ for vm in "${chosen[@]}"; do
   install "${vm}" || true
 done
 
+status=0
 # A media VM installed before, not in this run, whose dashboard now has the
 # apps or personal VM to link.
 if [[ " ${chosen[*]} " != *" media "* && -n "$(env_value VM_MEDIA_HOST)" ]] &&
   [[ "${result[apps]:-}" == ok || "${result[personal]:-}" == ok ]]; then
   addr[media]="$(env_value VM_MEDIA_HOST)"
   printf '\n== the media VM: its dashboard given the VMs it links\n'
-  if python3 -I ../tools/vm-env.py export media | vm_ssh media "cd ${CHECKOUT}/media && make -s env-import"; then
-    drive media make reload || echo "The media VM's make reload failed, as it says above: run it there." >&2
-  else
-    echo "The media VM's make env-import failed, as it says above: media/docs/02-install.md §3 runs it by hand." >&2
+  if ! python3 -I ../tools/vm-env.py export media | vm_ssh media "cd ${CHECKOUT}/media && make -s env-import" ||
+    ! drive media make reload; then
+    status=1
+    after+=("The media VM's dashboard does not link the new VMs yet, for the reason given above. Once that is put right, make proxmox-vm VM=media on this Pi takes its steps again.")
   fi
 fi
 
-echo
-status=0
-for vm in "${chosen[@]}"; do
-  if [[ "${result[${vm}]:-}" == ok ]]; then
-    m="$(host_ssh qm config "${vmid[${vm}]}" 2>/dev/null | sed -n 's/^net0: [a-z0-9]*=\([0-9A-Fa-f:]*\),.*/\1/p')" || m=""
-    echo "${WHAT[${vm}]^}, VM ${vmid[${vm}]}, is installed at ${addr[${vm}]}. Reserve that address for ${m:-its MAC} on the router (docs/05-router.md §1)."
-  else
-    status=1
-    echo "${WHAT[${vm}]^} stopped at ${result[${vm}]:-a step that did not finish}. make proxmox-vm VM=${vm} takes its steps again."
-  fi
-done
-if (( ! status )); then
+stopped=0
+for vm in "${chosen[@]}"; do [[ "${result[${vm}]:-}" == ok ]] || stopped=1; done
+if (( stopped )); then
+  status=1
+  after+=("This Pi's make smoke was left out. It runs once every VM taken is installed.")
+else
   # The dashboard's Renovate tiles show what the summary of the pins last read
   # there, and it last ran at the reload above, before the VM held this Pi's
   # key. Its timer runs it every six hours. Once now, so the smoke reads what
@@ -865,6 +889,6 @@ if (( ! status )); then
       echo "gateway-updates-summary.service failed: journalctl -u gateway-updates-summary.service says why." >&2
   fi
   printf '\n== the Pi: make smoke, which now checks the VMs as well\n'
-  sudo ./scripts/smoke.sh || status=1
+  sudo ./scripts/smoke.sh || { status=1; after+=("This Pi's make smoke failed, as it says above."); }
 fi
 exit "${status}"

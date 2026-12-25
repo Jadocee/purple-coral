@@ -2003,12 +2003,12 @@ there.
 ### The LAN VMs made and installed from the Pi (2026-12-25)
 
 `tests/vm-install.sh` ran `make proxmox-vm` and the gateway setup's `vms` step
-as an account of the Pi's in a Debian 13 container: 125 of 125. Earlier that
-day, before the terminal showed a line in place of sudo's prompt, 116 of 116.
-Before a VM made before was asked whether Mullvad's account or Renovate's token
-had changed, 107 of 107, and before installs that did not finish were offered
-again, the dashboard's summary and the order of the driver's lines, 103 of 103.
-On 2026-12-24,
+as an account of the Pi's in a Debian 13 container: 140 of 140. Earlier that
+day, before the terminal showed a line in place of sudo's prompt and each run
+ended with a line for each VM, 116 of 116. Before a VM made before was asked
+whether Mullvad's account or Renovate's token had changed, 107 of 107, and
+before installs that did not finish were offered again, the dashboard's summary
+and the order of the driver's lines, 103 of 103. On 2026-12-24,
 without the sentence naming the operator's values, 102 of 102. Earlier that
 day, before the checkouts' fast-forward, the restart that did not come back and
 the missing token, 92 of 92, before and after setup gained its `accounts` step.
@@ -2040,9 +2040,9 @@ personal VM.
   `keep` and the question after it were answered once a fresh login passed, the
   driver's line on the line after each answer. The firewall, printed on the Pi,
   was kept after a fresh login through it. Then `make smoke` and
-  `make transcode` as root, Start at boot, the router's reservation with the
-  VM's MAC, the passwords again and the Pi's `make smoke`, with no summary of
-  the pins run first, as no Renovate VM was installed.
+  `make transcode` as root, Start at boot and the Pi's `make smoke`, with no
+  summary of the pins run first, as no Renovate VM was installed. The run ended
+  with the router's reservation with the VM's MAC and the passwords again.
 - The apps, Renovate and personal VMs in one run: each build took its own
   options, `--convert --omada` for the apps VM. The apps VM's `.env` took
   SearXNG's contact and the Omada devices, which a sentence after the Pi's
@@ -2057,7 +2057,8 @@ personal VM.
   who typed it at a prompt naming the account and the VM. A fresh login refused
   through the personal VM's firewall took the file away again. The media VM,
   outside the run, was given the apps VM to link. No Pi smoke followed the
-  failures, and `make` exited 2.
+  failures. The run ended with where each of the two stopped and the command
+  that goes on, and `make` exited 2.
 - Run again over the Renovate and apps VMs, once a pull on the Pi had taken a
   new commit: nothing was made and the Renovate VM's host key came from the
   guest agent. Asked whether its token had changed, Enter said no, and no
@@ -2121,6 +2122,10 @@ personal VM.
   each VM made. A VM whose smoke timer was not yet enabled, as an install that
   did not finish leaves it, was offered again and its steps taken again once
   taken up. One whose guest agent was silent was named and left alone.
+- Each VM's own setup, stopped at preflight, named the Pi's `make proxmox-vm`
+  where the Pi ran it, and its own command where it did not.
+- The host lost once the go-ahead was given: the run ended with a line for the
+  VM it had not finished, and the command that goes on.
 - The first runs found five faults, each fixed. `tee /dev/stderr` could not open
   another account's terminal. The apps VM's printer reads its ports through the
   whole model, which needs secrets only the VM holds, so the Pi gives those

@@ -25,7 +25,7 @@
 #
 #   4. vm-drive.py alone, sudo's prompt cut at every byte, quoted in other
 #      text, refused and left to the operator
-#   5. setup.sh's vms step
+#   5. setup.sh's vms step, and what each VM's own setup says once it stops
 #   6. the apps VM made afresh on a host whose vmbr0 is not VLAN-aware, with
 #      storage hdd's disk holding ext4: wiped once wipe is typed, then the
 #      bridge and the pool made in one run of the host's script
@@ -39,6 +39,7 @@
 #   12. the media VM made before, holding Mullvad's key, the account changed:
 #      a new key by its mullvad.sh --replace, the new number answered
 #   13. the media VM again, the account not changed: nothing asked of it
+#   14. the host lost part-way, so the run ends before its VM is finished
 #
 # Each case states what it expects, and the run exits 1 if any does not
 # hold. Run it when vm-install.sh, vm-drive.py, ssh-hold.sh or the vms step
@@ -118,9 +119,6 @@ as_op ssh-keygen -q -t ed25519 -N '' -C op@pi -f "${OH}/.ssh/id_ed25519"
 install -d -m 0700 /root/.ssh
 cp "${OH}/.ssh/id_ed25519.pub" /root/.ssh/authorized_keys
 install -m 0644 "${OH}/.ssh/id_ed25519.pub" /etc/ssh/op.keys
-printf 'op ALL=(root) NOPASSWD: %s/gateway/scripts/smoke.sh\n' "${PC}" >/etc/sudoers.d/pi-smoke
-printf 'op ALL=(root) NOPASSWD: /usr/local/sbin/systemctl restart gateway-updates-summary.service\n' >>/etc/sudoers.d/pi-smoke
-chmod 0440 /etc/sudoers.d/pi-smoke
 # The Pi's systemd, which runs the dashboard's summary of the pins on request.
 printf '#!/bin/sh\necho "systemctl $* uid=$(id -u)" >>/tmp/log/pi\n' >/usr/local/sbin/systemctl
 chmod 0755 /usr/local/sbin/systemctl
@@ -251,6 +249,7 @@ cat >/tmp/src/gateway/scripts/proxmox-vm.sh <<'FAKE'
 # with.
 set -u
 holds() { if [[ -s "/var/lib/fakeqm/holds-$1" ]]; then cat "/var/lib/fakeqm/holds-$1"; else printf 'blank\t-'; fi; }
+[[ ! -e /var/lib/fakeqm/host-gone ]] || { echo "The host shuts down." >&2; exit 1; }
 if [[ "${1:-}" == --survey ]]; then
   if [[ -s /var/lib/fakeqm/kvm ]]; then printf 'kvm\tno\t%s\n' "$(cat /var/lib/fakeqm/kvm)"; else printf 'kvm\tyes\n'; fi
   if [[ -s /var/lib/fakeqm/bridge ]]; then printf 'bridge\t%s\n' "$(cat /var/lib/fakeqm/bridge)"; else printf 'bridge\tyes\n'; fi
@@ -315,7 +314,7 @@ keys() {
   echo "${user} logs in over SSH with its key. Its host keys, for known_hosts:"
   for k in mldsa44_ed25519 ed25519; do printf '  %s %s\n' "${ip}" "$(cut -d' ' -f1,2 "/etc/ssh/ssh_host_${k}_key.pub")"; done
   echo
-  echo "Keep these in the password manager. They are shown this once:"
+  echo "Keep these in the password manager. They are shown once more, as this run ends:"
   echo "  ${user}'s password, for sudo:          ${pw}"
   echo "  root's password, for the console alone: root-${vm}-pw"
 }
@@ -335,12 +334,14 @@ cat >/tmp/src/gateway/scripts/proxmox-ssh.sh <<'FAKE'
 #!/usr/bin/env bash
 # The test's stand-in for proxmox-ssh.sh: the card handed over, as a restart
 # leaves it, or else vmbr0 made VLAN-aware, unless bridge-stays says it is
-# not, and storage hdd made, unless hdd-fails says it is not.
+# not, and storage hdd made, unless hdd-fails says it is not. With host-goes
+# the host answers no survey after it.
 printf 'PROXMOX_RESTART=%s %s\n' "${PROXMOX_RESTART:-}" "$*" >>/tmp/log/proxmox-ssh
 case " $* " in
   *" --gpu "*) ssh -n root@192.0.2.9 'echo vfio-pci >/var/lib/fakeqm/nvidia' ;;
   *)
-    ssh -n root@192.0.2.9 '[ -e /var/lib/fakeqm/bridge-stays ] || rm -f /var/lib/fakeqm/bridge'
+    ssh -n root@192.0.2.9 '[ -e /var/lib/fakeqm/bridge-stays ] || rm -f /var/lib/fakeqm/bridge
+      [ ! -e /var/lib/fakeqm/host-goes ] || touch /var/lib/fakeqm/host-gone'
     case " $* " in
       *" --hdd "*)
         if ssh -n root@192.0.2.9 'test -e /var/lib/fakeqm/hdd-fails'; then
@@ -351,7 +352,7 @@ case " $* " in
     esac ;;
 esac
 FAKE
-printf '#!/usr/bin/env bash\necho "setup $*" >>/tmp/log/pi\n' >/tmp/src/gateway/scripts/setup.sh
+printf '#!/usr/bin/env bash\necho "setup $* VM_INSTALL=${VM_INSTALL:-}" >>/tmp/log/pi\n' >/tmp/src/gateway/scripts/setup.sh
 printf '#!/usr/bin/env bash\necho "smoke uid=$(id -u)" >>/tmp/log/pi\n' >/tmp/src/gateway/scripts/smoke.sh
 for vm in "${VMS[@]}"; do
   printf '#!/usr/bin/env bash\necho "smoke uid=$(id -u)" >>/tmp/log/vm-%s\n' "${vm}" >"/tmp/src/${vm}/scripts/smoke.sh"
@@ -371,8 +372,9 @@ setup_fake() {
   cat <<SETUP
 #!/usr/bin/env bash
 L=/tmp/log/vm-${vm}
-if [[ "\${1:-}" == --reload ]]; then echo reload >>"\${L}"; exit 0; fi
+if [[ "\${1:-}" == --reload ]]; then echo reload >>"\${L}"; [[ ! -e /tmp/log/reload-fails ]]; exit; fi
 echo "prompt=\${SUDO_PROMPT:-}" >>"\${L}"
+echo "from_pi=\${FROM_PI:-}" >>"\${L}"
 ${sudo} -k
 if ${sudo} true; then echo "sudo ok" >>"\${L}"; else echo "sudo refused" >>"\${L}"; exit 1; fi
 ${extra}
@@ -489,15 +491,18 @@ if code is None:
         log.write(("\n[answer.py] ended before: %s\n" % steps[step][0].pattern).encode())
 sys.exit(code if code >= 0 else 128 - code)
 ANSWER
-# make proxmox-vm as op on a terminal, the steps on standard input.
+# make proxmox-vm as op on a terminal, the steps on standard input, with this
+# Pi's sudo password ahead of each go-ahead, where the run asks for it.
 pi_run() {
-  cat >/tmp/steps
+  sed 's/^Go ahead/This Pi.s own sudo, .*password for op: $\nop-sudo-pw\n&/' >/tmp/steps
   python3 -I /usr/local/lib/answer.py /tmp/steps /tmp/transcript op \
     make -s --no-print-directory -C "${PC}/gateway" proxmox-vm "$@"
   rc=$?
   cat /tmp/transcript >>/tmp/transcripts
   out="$(tr -d '\r' </tmp/transcript)"
 }
+# The run's last part, from the heading over its line for each VM.
+ending() { sed -n '/^== the VMs, and what is next for each$/,$p' <<<"${out}"; }
 log() { cat "${L}/$1" 2>/dev/null; }
 fw() { [[ -f "/etc/pve/firewall/$1.fw" ]]; }
 
@@ -563,7 +568,10 @@ expect "... the VM made with its card, its disk and the Pi's resolver, from the 
   "FROM_PI=1 media 192.0.2.22/24 op --dns 192.0.2.53 --gpu 0000:01:00 --data-disk /dev/disk/by-id/ata-LIBRARY"
 expect "... its address in the Pi's .env" line_is "${PC}/gateway/.env" VM_MEDIA_HOST 192.0.2.22
 expect "... its Dozzle agent too, with logs among its profiles" line_is "${PC}/gateway/.env" DOZZLE_REMOTE_AGENTS "192.0.2.22:7007|media"
-expect "... the Pi reloaded once, before the VM installs" times "$(log pi)" "setup --reload" 1
+expect "... the Pi reloaded once, before the VM installs, told the VM install runs it" times "$(log pi)" "setup --reload VM_INSTALL=1" 1
+expect "... this Pi's sudo asked once, before anything changes" python3 -I -c 'import sys
+t = sys.argv[1]
+sys.exit(0 if t.count("password for op") == 1 and -1 < t.find("[sudo] password for op: ") < t.find("Go ahead?") else 1)' "${out}"
 g="$(as_op ssh -G 192.0.2.22)"
 expect "op's ssh takes the VM's post-quantum host key alone" grep -qx 'hostkeyalgorithms ssh-mldsa44-ed25519' <<<"${g}"
 expect "... from its own hold, included first" test "$(head -n 1 "${OH}/.ssh/config")" = "Include config.d/selfhost-media.conf"
@@ -575,8 +583,9 @@ expect "... its .env op's alone, with the Pi's values" bash -c '[[ "$(stat -c "%
   grep -qx DNS_SERVERS=192.0.2.53 /vm/media/media/.env'
 v="$(log vm-media)"
 expect "its setup's sudo answered on a prompt of the run's own" bash -c '[[ "$1" =~ prompt=\[estate-[0-9a-f]{16}\]\ password:\  &&
-  "$1" == *"sudo ok"* ]]' _ "${v}"
+  "$1" == *"sudo ok"* && "$1" == *"from_pi=1"* ]]' _ "${v}"
 expect "... a line shown in that prompt's place" grep -qx '\[vm-drive\] sudo was given the password\.' <<<"${out}"
+expect "... the values the Pi leaves the VM named once" times "${out}" "so the VM keeps its own: " 1
 expect "... Mullvad's number given, without its spaces" has "${v}" "mullvad=1234567890123456"
 expect "... and shown nowhere" bash -c '[[ "$1" != *1234567890123456* && "$1" != *"1234 5678"* ]]' _ "${out}"
 expect "... keep and the fresh login's question answered once a fresh login passed" bash -c '[[ "$1" == *keep=keep* &&
@@ -589,12 +598,15 @@ expect "its firewall on the host, printed on the Pi by the media VM's own printe
 expect "... kept once a fresh login passed through it" has "${out}" "A fresh login passed through it, so it stays."
 expect "its smoke and transcode as root, then Start at boot" bash -c '[[ "$1" == *"smoke uid=0"* && "$1" == *"transcode uid=0"* ]] &&
   grep -qx "onboot: 1" /etc/pve/qemu-server/108.conf' _ "${v}"
-expect "the reservation it leaves, with the VM's MAC" has "${out}" \
-  "The media VM, VM 108, is installed at 192.0.2.22. Reserve that address for BC:24:11:00:01:6C on the router (docs/05-router.md §1)."
-expect "... the build's passwords shown again at the end" bash -c '[[ "$1" == *"Each VM'"'"'s passwords"* &&
-  "$1" == *"root'"'"'s, for its Console alone: root-media-pw"* ]]' _ "${out}"
-expect "... and the Pi's make smoke after, with no Renovate VM installed to read" bash -c '[[ "$(grep -c "smoke uid=0" <<<"$1")" == 1 &&
+expect "then the Pi's make smoke, with no Renovate VM installed to read" bash -c '[[ "$(grep -c "smoke uid=0" <<<"$1")" == 1 &&
   "$1" != *gateway-updates-summary* ]]' _ "$(log pi)"
+expect "the run ends with the reservation it leaves, with the VM's MAC, and the build's passwords" test "$(ending)" = \
+"== the VMs, and what is next for each
+The media VM, VM 108, is installed at 192.0.2.22. Reserve that address for BC:24:11:00:01:6C on the router (docs/05-router.md §1).
+
+Each VM's passwords, as its build showed them. Keep them in the password manager:
+  the media VM, VM 108: op's, for sudo: op-sudo-pw
+    root's, for its Console alone: root-media-pw"
 
 # --- 2. three VMs named -------------------------------------------------------------
 section "2. make proxmox-vm VM='apps renovate personal', two failing"
@@ -651,7 +663,7 @@ expect "the Renovate VM's .env holds the token, and the Pi's public key" bash -c
 expect "... the token shown nowhere" lacks "${out}" github_pat_TESTTOKEN123
 expect "... its setup's keep refused when a fresh login fails, so the change reverts" bash -c '[[ "$1" == *"a fresh login failed, so the change reverts"* ]] &&
   grep -qx "keep=" "$2"' _ "${out}" "${L}/vm-renovate"
-expect "... and it stops there, no firewall written" bash -c '[[ "$1" == *"The Renovate VM stopped at make setup, which says above how to resume. make proxmox-vm VM=renovate takes its steps again."* ]] &&
+expect "... and it stops there, no firewall written" bash -c '[[ "$1" == *"The Renovate VM stopped at make setup, which says above what failed."* ]] &&
   test ! -e /etc/pve/firewall/111.fw' _ "${out}"
 v="$(log vm-personal)"
 expect "the personal VM's sudo-rs prompt read, the build's wrong password noticed" bash -c '[[ "$1" == *"sudo refused the password given, so it is yours to type."* &&
@@ -661,6 +673,13 @@ expect "... its firewall put back when a fresh login fails through it" bash -c '
 expect "the media VM's dashboard given the apps VM to link" bash -c 'grep -qx LINK_APPS=apps,convert,omada /vm/media/media/.env &&
   [[ "$(grep -c "^reload$" /tmp/log/vm-media)" == 1 ]]'
 expect "... and no Pi smoke after a failure" times "$(log pi)" "smoke uid=0" 1
+expect "the run ends with a line for each VM, saying what is next for it" bash -c '[[ "$1" == "$2"* ]]' _ "$(ending)" \
+"== the VMs, and what is next for each
+The apps VM, VM 109, is installed at 192.0.2.21. Reserve that address for BC:24:11:00:01:6D on the router (docs/05-router.md §1).
+The Renovate VM stopped at make setup, which says above what failed. Once that is put right, make proxmox-vm VM=renovate on this Pi takes its steps again.
+The personal VM stopped at Proxmox's firewall around it. Once that is put right, make proxmox-vm VM=personal on this Pi takes its steps again.
+This Pi's make smoke was left out. It runs once every VM taken is installed.
+"
 
 # --- 3. the Renovate and apps VMs again ------------------------------------------------
 section "3. make proxmox-vm VM='renovate apps', both made before, their steps taken again"
@@ -701,7 +720,7 @@ expect "... the apps VM's firewall as it was, its devices kept" bash -c '[[ "$1"
   grep -qx "OMADA_DEVICES=192.0.2.4, 192.0.2.5" /vm/apps/apps/.env && [[ "$(grep -c "^smoke uid=0$" /tmp/log/vm-apps)" == 2 ]]' _ "${out}"
 expect "... its host key read through the guest agent" grep -qx 'guest exec 111 --timeout 30 -- cat /etc/ssh/ssh_host_mldsa44_ed25519_key.pub' "${L}/qm"
 expect "... each checkout made before moved to the Pi's revision" bash -c '[[ "$(grep -c "^Its checkout moved from [0-9a-f]\{12\} to the Pi'"'"'s ${2:0:12}\.$" <<<"$1")" == 2 &&
-  "$1" != *"keeps them alike"* && "$3" == "$2" && "$4" == "$2" ]] && test -s /vm/apps/tools/moved.txt -a -s /vm/renovate/tools/moved.txt' \
+  "$3" == "$2" && "$4" == "$2" ]] && test -s /vm/apps/tools/moved.txt -a -s /vm/renovate/tools/moved.txt' \
   _ "${out}" "${rev}" "$(as_op git -C /vm/apps rev-parse HEAD)" "$(as_op git -C /vm/renovate rev-parse HEAD)"
 expect "... the Renovate VM's own change to its checkout kept" grep -q wider /vm/renovate/renovate/scripts/proxmox-firewall.sh
 expect "... its token kept" line_is /vm/renovate/renovate/.env RENOVATE_TOKEN github_pat_TESTTOKEN123
@@ -895,7 +914,7 @@ out="$(as_op python3 -I "${PC}/gateway/scripts/vm-drive.py" op@192.0.2.98 /opt/s
 expect "ssh's own error shown, and its 255" bash -c '[[ "$1" == 255 && "$2" == *"Connection refused"* ]]' _ "${rc}" "${out}"
 
 # --- 5. setup.sh's vms step ---------------------------------------------------------------
-section "5. the gateway setup's vms step"
+section "5. the gateway setup's vms step, and each VM's own setup stopped"
 cp -p "${PC}/gateway/.env" /tmp/real/gateway/.env
 real() { (cd /tmp/real/gateway && as_op ./scripts/setup.sh --only vms "$@" 2>&1); }
 out="$(real --dry-run)"
@@ -923,6 +942,8 @@ The personal VM's address \[192\.0\.2\.23\]: $
 
 op's password on the personal VM, which its build showed, or Enter to type it at each sudo: $
 
+This Pi's own sudo, .*password for op: $
+op-sudo-pw
 Go ahead\?.*\[Y/n\] $
 n
 STEPS
@@ -939,6 +960,14 @@ expect "... an install that did not finish offered again, its steps taken again 
   "$1" == *"The personal VM at 192.0.2.23, VM 110 on the host already: its steps taken again."* && "$1" == *"Nothing was done."* ]]' _ "${out}"
 expect "... a VM whose guest agent is silent named, and left alone" has "${out}" \
   "The Renovate VM is on the host, as VM 111, and its guest agent did not answer, so whether it was installed is not known: make proxmox-vm VM=renovate takes its steps again."
+# No Podman here, so each VM's own setup stops at its preflight step.
+for vm in "${VMS[@]}"; do
+  out="$(cd "/tmp/real/${vm}" && as_op ./scripts/setup.sh --only preflight 2>&1)"
+  expect "the ${vm} VM's own setup, stopped, gives its resume command" has "${out}" \
+    "Step 'preflight' failed. Fix it, then: ./scripts/setup.sh --from preflight"
+  out="$(cd "/tmp/real/${vm}" && as_op env FROM_PI=1 ./scripts/setup.sh --only preflight 2>&1)"
+  expect "... and the Pi's when the Pi runs it" has "${out}" "Step 'preflight' failed. Fix it, then: make proxmox-vm VM=${vm}, on the Pi"
+done
 
 # --- 6. vmbr0 and storage hdd's disk put right first ------------------------------------
 section "6. the apps VM afresh, vmbr0 made VLAN-aware and storage hdd's disk wiped first"
@@ -1021,7 +1050,7 @@ expect "... make proxmox-host's refusal shown" has "${out}" "ata-SPARE holds ext
 expect "... the apps VM not made without its data disk, saying how to go on" bash -c '[[
   "$1" == *"The host has no storage hdd, so no VM that keeps its data there is made without its data disk."* &&
   "$1" == *"make proxmox-host ARGS='"'"'--hdd <disk>'"'"' makes it on a blank disk, and make proxmox-vm then makes the apps VM."* &&
-  "$1" == *"The apps VM stopped at storage hdd, which was not made for its data disk. make proxmox-vm VM=apps takes its steps again."* ]]' _ "${out}"
+  "$1" == *"The apps VM stopped at storage hdd, which was not made for its data disk. Once that is put right, make proxmox-vm VM=apps on this Pi"* ]]' _ "${out}"
 expect "... no build tried" test "$(log builds)" = "${builds}"
 rm -f /var/lib/fakeqm/hdd-fails
 touch /var/lib/fakeqm/hdd
@@ -1054,6 +1083,7 @@ expect "... the personal VM's build not tried, saying why" bash -c '[[
   [[ "$(tail -n 1 "$2")" == "FROM_PI=1 apps 192.0.2.21/24 op --dns 192.0.2.53 --convert --omada" ]]' _ "${out}" "${L}/builds"
 rm -f /var/lib/fakeqm/fails-apps
 echo 3 >/var/lib/fakeqm/fails-personal
+touch "${L}/reload-fails"
 pi_run "VM=apps personal" <<'STEPS'
 The apps VM is on the host as VM 109, a build that did not finish\. Remove it and make the apps VM afresh\? \[Y/n\] $
 y
@@ -1073,7 +1103,9 @@ STEPS
 expect "the personal VM's first boot reaching nothing after the apps VM's build: the run fails" test "${rc}" = 2
 expect "... the apps VM, made before it, installed all the same" bash -c '[[ "$1" == *"The apps VM, VM 109, is installed at 192.0.2.21."* &&
   "$1" != *"The apps VM stopped"* && "$1" == *"The personal VM stopped at its build, which proxmox-vm.sh explains above."* ]]' _ "${out}"
-rm -f /var/lib/fakeqm/fails-personal
+expect "... and the media VM's reload, which failed, among what is left" bash -c '[[ "$1" == *"$2"* ]]' _ "$(ending)" \
+  "The media VM's dashboard does not link the new VMs yet, for the reason given above. Once that is put right, make proxmox-vm VM=media on this Pi"
+rm -f /var/lib/fakeqm/fails-personal "${L}/reload-fails"
 
 # --- 9. vmbr0 that stays as it was ---------------------------------------------------------
 section "9. vmbr0 still not VLAN-aware after the host's run, so no VM is made"
@@ -1122,6 +1154,11 @@ expect "... and nothing after its build taken" bash -c '[[ "$1" != *"== the pers
 section "11. the Renovate VM made before, its .env holding no token"
 # As an install that stopped before its .env step leaves it.
 as_op sed -i 's/^RENOVATE_TOKEN=.*$/RENOVATE_TOKEN=/' /vm/renovate/renovate/.env
+# Its checkout pulled past the Pi's.
+printf 'ahead\n' >/tmp/src/tools/moved.txt
+as_op "${G[@]}" -C /tmp/src commit -q -a -m ahead
+as_op git -C /vm/renovate pull -q --ff-only
+ahead="$(as_op git -C /vm/renovate rev-parse HEAD)"
 pi_run "VM=renovate" <<'STEPS'
 account on the VMs \[op\]: $
 
@@ -1138,11 +1175,16 @@ y
 STEPS
 expect "the run passes" test "${rc}" = 0
 expect "... Enter not offered to keep a token, and refused" bash -c '[[ "$1" != *"or Enter to keep the VM"* && "$1" == *"That is no GitHub token"* ]]' _ "${out}"
+expect "... its checkout, ahead of the Pi's, left there and said" bash -c '[[ "$1" == *"$2"* ]]' _ "${out}" \
+  "Its checkout is at ${ahead:0:12}, ahead of the Pi's ${rev:0:12}: git pull on the Pi, then make reload, brings the Pi to it."
 expect "... the token typed written to its .env" line_is /vm/renovate/renovate/.env RENOVATE_TOKEN github_pat_NEWTOKEN456
 expect "... the VM's .env read through the guest agent" grep -qxF 'guest exec 111 --timeout 60 -- grep -Eq ^RENOVATE_TOKEN=(github_pat_|ghp_)[A-Za-z0-9_-]{8,}$ /opt/selfhost/renovate/.env' "${L}/qm"
 
 # --- 12. Mullvad's account changed --------------------------------------------------
 section "12. the media VM made before, holding Mullvad's key, the account changed"
+# Its checkout holds a commit of its own, which the Pi's lacks.
+as_op "${G[@]}" -C /vm/media commit -q --allow-empty -m own
+own="$(as_op git -C /vm/media rev-parse HEAD)"
 pi_run "VM=media" <<'STEPS'
 account on the VMs \[op\]: $
 
@@ -1161,6 +1203,10 @@ y
 STEPS
 v="$(log vm-media)"
 expect "the run passes" test "${rc}" = 0
+expect "... its checkout, with a commit of its own, left there and said, after git's reason without its hint" bash -c '[[
+  "$1" == *"Not possible to fast-forward"*"$2"* && "$1" != *"hint:"* ]] &&
+  [[ "$(runuser -u op -- git -C /vm/media rev-parse HEAD)" == "$3" ]]' _ "${out}" \
+  "Its checkout stays at ${own:0:12}, as git says above why it cannot move to the Pi's ${rev:0:12}." "${own}"
 expect "... the number not asked for before the question" lacks "${out}" "Enter to type it when the VM asks"
 expect "... the plan names the new key" has "${out}" \
   "The media VM at 192.0.2.22, VM 108 on the host already: its steps taken again, with a new key on the Mullvad account given."
@@ -1188,6 +1234,26 @@ v="$(log vm-media)"
 expect "the run passes" test "${rc}" = 0
 expect "... no number asked, no new key" bash -c '[[ "$1" != *"account number"* && "$1" != *"account'"'"'s number"* && "$1" != *"with a new key"* &&
   "$(grep -c "^mullvad.sh" <<<"$2")" == 1 && "$(grep -c "^mullvad=" <<<"$2")" == 1 ]]' _ "${out}" "${v}"
+
+# --- 14. the host lost part-way -------------------------------------------------------
+section "14. the host lost part-way, so the run ends before its VM is finished"
+rm -f /etc/pve/qemu-server/110.conf
+printf 'unaware\tvmbr0 is not VLAN-aware' >/var/lib/fakeqm/bridge
+touch /var/lib/fakeqm/host-goes
+pi_run "VM=personal" <<'STEPS'
+account on the VMs \[op\]: $
+
+The personal VM's address \[192\.0\.2\.23\]: $
+
+Go ahead\?.*\[Y/n\] $
+y
+STEPS
+rm -f /var/lib/fakeqm/host-goes /var/lib/fakeqm/host-gone /var/lib/fakeqm/bridge
+expect "the run fails" test "${rc}" = 2
+expect "... and ends with a line for its VM all the same" test "$(ending)" = \
+"== the VMs, and what is next for each
+The personal VM was not finished, as the run ended before it. make proxmox-vm VM=personal on this Pi takes its steps again.
+make: *** [Makefile:$(grep -n 'vm-install.sh' "${PC}/gateway/Makefile" | cut -d: -f1): proxmox-vm] Error 1"
 
 out=""
 expect "in none of these runs did the terminal show the marker of sudo's prompt" bash -c '[[ -s "$1" ]] && ! grep -q "\[estate-" "$1"' _ /tmp/transcripts

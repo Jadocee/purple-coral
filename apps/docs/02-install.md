@@ -142,7 +142,8 @@ make setup
 
 At the `firewall` step, open a second SSH session before typing `keep`: if the
 new session cannot connect, let the 120 seconds run out and the previous table
-comes back. A step that fails names the command that resumes from it.
+comes back. A step that fails names the command that resumes from it, which is
+the Pi's `make proxmox-vm` where that ran it.
 
 Setup does not run the smoke test. On a first install `sudo make smoke`
 fails on one thing that only you can settle, and says so: **Proxmox's

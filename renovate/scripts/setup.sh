@@ -146,9 +146,14 @@ elif [[ -n "${from}" ]]; then
   while [[ "${run[0]}" != "${from}" ]]; do run=("${run[@]:1}"); done
 fi
 
+# With FROM_PI=1 the Pi's make proxmox-vm runs this. It is what to run again
+# after a failure, and it runs the smoke test next itself.
 step_failed() {
+  local again="./scripts/setup.sh --from ${s}"
+  [[ "${mode}" != reload ]] || again+=" --reload"
+  [[ "${FROM_PI:-}" != 1 ]] || again="make proxmox-vm VM=renovate, on the Pi"
   progress_fail "stopped at ${s}"
-  echo "Step '${s}' failed. Fix it, then: ./scripts/setup.sh --from ${s}$([[ "${mode}" == reload ]] && echo ' --reload')" >&2
+  echo "Step '${s}' failed. Fix it, then: ${again}" >&2
 }
 progress_start "${#run[@]}"
 for s in "${run[@]}"; do
@@ -161,4 +166,4 @@ for s in "${run[@]}"; do
   trap - EXIT
 done
 progress_end "done"
-[[ -n "${only}" ]] || ${dry} || echo "Next: sudo make smoke proves the result, and its daily timer runs it from now on."
+[[ -n "${only}" || "${FROM_PI:-}" == 1 ]] || ${dry} || echo "Next: sudo make smoke proves the result, and its daily timer runs it from now on."
