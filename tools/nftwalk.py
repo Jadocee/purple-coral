@@ -68,7 +68,7 @@ class Table:
                 self.rules.setdefault(node["chain"]["name"], [])
             elif isinstance(node, dict) and "rule" in node:
                 self.rules.setdefault(node["rule"]["chain"], []).append(node["rule"])
-        self.walked, self.hooks = {}, {}
+        self.walked, self.hooks, self.met, self.source = {}, {}, set(), {}
         for name, chain in self.chains.items():
             if "hook" in chain:
                 self.hooks.setdefault(chain["hook"], []).append(chain)
@@ -76,6 +76,7 @@ class Table:
             for rule in self.rules[name]:
                 try:
                     self.walked[name].append(self.readable(rule))
+                    self.source[name, len(self.walked[name]) - 1] = rule
                 except Unreadable as e:
                     fail(f"the walk cannot read a rule in {label}'s chain {name}: it {e}: "
                          f"{json.dumps(rule.get('expr'))[:160]}")
@@ -216,9 +217,10 @@ class Table:
         return tests, verdict
 
     def run(self, name, f, depth=0):
-        for tests, verdict in self.walked[name]:
+        for n, (tests, verdict) in enumerate(self.walked[name]):
             if verdict is None or not all(t(f) for t in tests):
                 continue
+            self.met.add((name, n))
             kind, target = verdict
             if kind != "jump" and kind != "goto":
                 return {"accept": "pass", "return": None}.get(kind, "drop")
@@ -236,6 +238,24 @@ class Table:
             if (self.run(chain["name"], f) or {"accept": "pass"}.get(chain.get("policy", "accept"), "drop")) != "pass":
                 return "drop"
         return "pass"
+
+    def untried(self):
+        """Each accept no walked flow met, which no expectation has judged: an
+        opening keyed on what no flow carries, such as a source and a
+        destination port together, passes otherwise. Loopback's and those of
+        a connection already open are left out."""
+        for (name, n), rule in self.source.items():
+            if (name, n) in self.met or (self.walked[name][n][1] or ("",))[0] != "accept":
+                continue
+            matches = [e["match"] for e in rule["expr"] if "match" in e]
+            key = lambda m, kind: (m["left"].get(kind) or {}).get("key") if isinstance(m["left"], dict) else None
+            if any(key(m, "ct") == "state" and m["op"] in ("==", "in") and
+                   set(self.strings(m["right"])) <= {"established", "related"} for m in matches):
+                continue
+            if any(key(m, "meta") in ("iif", "iifname") and m["op"] == "==" and m["right"] == "lo" for m in matches):
+                continue
+            yield f"no walked flow meets an accept in {self.label}'s chain {name}, so nothing judges it: " \
+                  f"{json.dumps(rule['expr'])[:200]}"
 
     def named(self):
         """Every address and port the table names, walked at its edges and

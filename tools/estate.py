@@ -930,6 +930,24 @@ HEALTH_TIMED = {"valkey-cli", "ollama"}
 HEALTH_LIMITS = {"node": "AbortSignal.timeout(", "python3": "timeout="}
 # Dozzle's sets none, and its image holds nothing else that could.
 HEALTH_ENDLESS = {"/dozzle"}
+# Services with no check in their stack, each for a reason of its own. Podman
+# reads an image's own check from Docker's format alone, so none of these has
+# one, whatever its image declares (docs/decisions.md, A health check ends by
+# itself).
+HEALTH_NONE = {
+    "gateway/config-render": "a job", "media/config-render": "a job", "personal/household": "a job",
+    "personal/up-fetch": "a job", "personal/opennutrition-seed": "a job", "renovate/renovate": "a job",
+    "renovate/trivy": "a job",
+    "gateway/authentik-server": "smoke and Uptime Kuma ask it, and a first start's migrations take many minutes",
+    "gateway/authentik-worker": "as Authentik's server",
+    "gateway/wg-easy": "Uptime Kuma asks its page", "gateway/squid": "smoke asks it through a denied and a held name",
+    "gateway/cloudflare-ddns": "smoke compares the record", "gateway/adguardhome-sync": "each sync reports itself",
+    "gateway/docker-socket-proxy": "nothing in its image asks", "gateway/dashboard-socket-proxy": "as the other proxies",
+    "gateway/dozzle-socket-proxy": "as the other proxies", "media/dozzle-socket-proxy": "as the other proxies",
+    "media/unpackerr": "it serves nothing", "media/decluttarr": "it serves nothing", "media/soularr": "it serves nothing",
+    "media/tdarr": "Uptime Kuma asks its page", "media/jellystat": "Uptime Kuma asks its page",
+    "media/dispatcharr": "Uptime Kuma asks its page", "media/dispatcharr-celery": "it serves nothing",
+}
 
 
 def cmd_postgres():
@@ -1015,6 +1033,10 @@ def cmd_health():
                 test = hc.get("test") or []
                 first = test[0] if isinstance(test, list) and test else test
                 if hc.get("disable") or not test or str(first).upper() == "NONE":
+                    if "%s/%s" % (d, name) not in HEALTH_NONE:
+                        found += 1
+                        report("error", rel, 1, "%s has no health check, and Podman reads none of its image's: declare one,"
+                               " or give HEALTH_NONE its reason" % name)
                     continue
                 total += 1
                 every, start = duration(hc.get("interval") or "30s"), duration(hc.get("start_interval"))
