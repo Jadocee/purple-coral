@@ -515,12 +515,12 @@ passes and the CrowdSec whitelist covers it. Nothing fails. You simply stop
 being able to tell which device did anything.
 
 AdGuard's rate limit is per device only by a setting. `ratelimit` (20 queries
-per second by default) buckets clients by masked prefix rather than by address.
-`ratelimit_subnet_len_ipv4` defaults to 24, which puts every device in
+a second by default, 1000 here) buckets clients by masked prefix rather than by
+address. `ratelimit_subnet_len_ipv4` defaults to 24, which puts every device in
 `${LAN_SUBNET}` in one budget whether the downstream box NATs or not. It is 32
 here, so the limit is per address. Bridging is what makes an address a device.
-`adguard-setup.sh` holds it there (01-install.md, Post-install), the sync
-mirrors it to the standby and `make smoke` checks it. The limit applies to UDP
+`adguard-setup.sh` holds both (01-install.md, Post-install), the sync mirrors
+them to the standby and `make smoke` checks them. The limit applies to UDP
 only, so a client that falls back to TCP is not limited at all.
 `ratelimit_whitelist` exempts the addresses it lists
 (`internal/dnsforward/config.go` at the pinned release). List only a host that

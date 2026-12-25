@@ -2928,6 +2928,34 @@ by 900.
 - The sign-in page drew as before.
 - Not run: in Safari or Firefox, on a phone or on the Pi.
 
+### AdGuard's rate limit (2026-12-25)
+
+AdGuard Home v1.0.3 at its pinned digest in scratch containers under Podman
+4.9.3, each set up by `adguard-setup.sh` from its wizard. A script sent UDP
+queries from one socket for new names under the rewrite, each asked once for
+each type. It counted the answers that came within 3 seconds of the last send,
+and the names AdGuard's query log held a second later.
+
+- At AdGuard's own 20 a second, with `ratelimit_subnet_len_ipv4` 32: 8 names as
+  A and AAAA in half a second were all answered. 30 names as A and AAAA in half
+  a second, 120 a second, had 40 of 60 unanswered. 60 names as A, AAAA and
+  HTTPS in one second had 160 of 180 unanswered. The query log held only the 20
+  answered each time.
+- `adguard-setup.sh` over that AdGuard set `ratelimit` to 1000, and `--check`
+  passed. From the wizard on a second AdGuard, it set both settings.
+- At 1000, the same bursts were answered in full, and so were 300 names as A,
+  AAAA and HTTPS in one second, 900 a second. 5100 sent from one socket as fast
+  as it could, in 18 milliseconds, had 1000 answered. The query log held every
+  answered query and no other.
+- Both hosts' smoke checks, run over these AdGuards' own answers, passed at
+  1000 and failed at 20, each naming its fix.
+- systemd v263's resolved, read from its source: a query left unanswered is
+  retried on the link's next server, which stays the current one
+  (`dns_transaction_retry` in `src/resolve/resolved-dns-transaction.c`). Each
+  loss also counts against the server, logged as `Using degraded feature set`.
+- Not run: on the Pi, with a browser's own page loads or over TCP, which AdGuard
+  never limits.
+
 ### adguardhome-sync (2026-12-14)
 
 - On 2026-12-14, v0.10.3, read against v0.10.2 and taken before the three days

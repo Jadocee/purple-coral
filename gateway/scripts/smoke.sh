@@ -800,10 +800,15 @@ check(dns.get("cache_optimistic") is False,
       "cache_optimistic is off",
       "cache_optimistic is %s: AdGuard serves expired answers, so a dead Unbound looks alive"
       % json.dumps(dns.get("cache_optimistic")))
+check(dns.get("ratelimit") == 1000,
+      "ratelimit is 1000 queries a second for each device",
+      "ratelimit is %r, not 1000: AdGuard drops a device's queries over it with no answer and no line in "
+      "its query log, so a browser's page load stalls and a device given a second resolver keeps to it: "
+      "make adguard" % dns.get("ratelimit"))
 check(dns.get("ratelimit_subnet_len_ipv4") == 32,
       "ratelimit_subnet_len_ipv4 is 32, so each device has its own rate limit",
-      "ratelimit_subnet_len_ipv4 is %r, not 32: every device in that prefix shares one 20 qps "
-      "budget, and DNS goes intermittent for all of them under load" % dns.get("ratelimit_subnet_len_ipv4"))
+      "ratelimit_subnet_len_ipv4 is %r, not 32: every device in that prefix shares one budget, "
+      "and DNS goes intermittent for all of them under load" % dns.get("ratelimit_subnet_len_ipv4"))
 check(dns.get("upstream_dns") == ["172.28.1.53:53"],
       "the upstream is Unbound by address, 172.28.1.53:53",
       "upstream_dns is %s, not [\"172.28.1.53:53\"]: AdGuard resolves an upstream name through "

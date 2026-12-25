@@ -1588,9 +1588,11 @@ make pg-upgrade DROP_OLD=1
      resolvers. No network here has a name service either (docs/decisions.md,
      AdGuard's upstream is Unbound by fixed address). The standby's Unbound has
      the same address, so the value is right there too when the sync copies it.
-   - **`ratelimit_subnet_len_ipv4` 32**, the IPv4 prefix length AdGuard's rate
-     limit counts by. At the default of 24, every device on the LAN shares one
-     budget of 20 queries a second.
+   - **`ratelimit` 1000 with `ratelimit_subnet_len_ipv4` 32**, so each device
+     may ask 1000 queries a second. AdGuard's defaults give every device in a
+     `/24` one shared budget of 20, which one browser's page load passes, and a
+     query over it gets no answer (docs/decisions.md, AdGuard answers 1000
+     queries a second from each device).
    - **`cache_ttl_min` 0**, the minimum-TTL override, with optimistic caching
      off. keepalived's Unbound probe is a TTL-0 record, and either setting
      would let AdGuard answer it from cache after Unbound had died.

@@ -284,7 +284,7 @@ def check(ok, good, bad):
 # but until it runs, and whenever it stops, these are what this standby serves.
 check(dns.get("upstream_dns") == ["172.28.1.53:53"],
       "the upstream is Unbound by address, 172.28.1.53:53",
-      "upstream_dns is %s, not [\"172.28.1.53:53\"] - AdGuard resolves an upstream name through its "
+      "upstream_dns is %s, not [\"172.28.1.53:53\"]: AdGuard resolves an upstream name through its "
       "public bootstrap servers, never a network's name service" % json.dumps(dns.get("upstream_dns")))
 check(dns.get("cache_ttl_min") == 0,
       "cache_ttl_min is 0, so the TTL-0 probes are never answered from cache",
@@ -294,6 +294,11 @@ check(dns.get("cache_optimistic") is False,
       "cache_optimistic is off",
       "cache_optimistic is %s: AdGuard serves expired answers, so a dead Unbound looks alive"
       % json.dumps(dns.get("cache_optimistic")))
+check(dns.get("ratelimit") == 1000,
+      "ratelimit is 1000 queries a second for each device",
+      "ratelimit is %r, not 1000: once this standby serves the LAN, it drops a busy device's queries "
+      "over it with no answer. It is the gateway's, mirrored: make adguard there, then make standby-sync"
+      % dns.get("ratelimit"))
 check(dns.get("ratelimit_subnet_len_ipv4") == 32,
       "ratelimit_subnet_len_ipv4 is 32, so each device has its own rate limit",
       "ratelimit_subnet_len_ipv4 is %r, not 32: every device in that prefix shares one budget, and "
