@@ -17,7 +17,8 @@
 #   1. the media VM offered and made, its card handed over first, then
 #      installed with Mullvad's number, its firewall, its card proved before
 #      Start at boot, and its smoke test
-#   1b. the personal VM named while .env holds no recipient for the backups:
+#   1b. the personal VM named while .env holds no recipient for the backups
+#      and age-keygen is not there: the packages step run first, and the VM
 #      left out, alone and beside the apps VM. Ctrl-C at the question ends the
 #      run, and a recipient that is refused stops it for any VM
 #   2. the apps, Renovate and personal VMs named, the recipient given first:
@@ -417,7 +418,21 @@ case " $* " in
     esac ;;
 esac
 FAKE
-printf '#!/usr/bin/env bash\necho "setup $* VM_INSTALL=${VM_INSTALL:-}" >>/tmp/log/pi\n[[ ! -e /tmp/log/pi-reload-fails ]] || exit 1\nrm -f .reload-due\n' >/tmp/src/gateway/scripts/setup.sh
+# The Pi's setup, whose packages step builds age-keygen, which a Pi set up
+# before that step did lacks.
+cat >/tmp/src/gateway/scripts/setup.sh <<'FAKE'
+#!/usr/bin/env bash
+echo "setup $* VM_INSTALL=${VM_INSTALL:-}" >>/tmp/log/pi
+if [[ "$*" == "--only packages" ]]; then
+  [[ ! -e /tmp/log/packages-fails ]] || exit 1
+  printf '#!/bin/sh\nexit 1\n' >/tmp/log/age-keygen
+  chmod 0755 /tmp/log/age-keygen
+  exit 0
+fi
+[[ ! -e /tmp/log/pi-reload-fails ]] || exit 1
+rm -f .reload-due
+FAKE
+ln -s /tmp/log/age-keygen /usr/local/bin/age-keygen
 printf '#!/usr/bin/env bash\n. /usr/local/lib/hold.sh; hold smoke\necho "smoke uid=$(id -u)" >>/tmp/log/pi\n[[ ! -e /tmp/log/smoke-fails ]]\n' \
   >/tmp/src/gateway/scripts/smoke.sh
 cat >/tmp/src/gateway/scripts/uptime-kuma.sh <<'FAKE'
@@ -722,16 +737,20 @@ Each VM's passwords, as its build showed them. Keep them in the password manager
 section "1b. the personal VM named while .env holds no BACKUP_AGE_RECIPIENT"
 before="$(sha256sum <"${PC}/gateway/.env")"
 builds="$(log builds)"
+touch "${L}/packages-fails"
 pi_run "VM=personal" <<'STEPS'
 Which\? \[0\] $
 
 STEPS
-expect "asked before anything else, and Enter leaves the personal VM out" bash -c '[[ "$1" == 0 && "$2" == *"$3"* &&
-  "$2" == *"No VM is left to make, so nothing was done."* && "$2" != *"account on the VMs"* ]]' _ "${rc}" "${out}" \
-  "The personal VM is left out, as its validate step requires BACKUP_AGE_RECIPIENT: make age-key, then make proxmox-vm VM=personal."
+rm -f "${L}/packages-fails"
+expect "asked before anything else, once the Pi's packages step was tried for age-keygen, and Enter leaves the personal VM out" bash -c '[[ "$1" == 0 &&
+  "$2" == *"== the Pi: its packages step, which builds age-keygen for the question after it, in a few minutes"*"Which? [0] "*"$3"*"No VM is left to make, so nothing was done."* &&
+  "$2" != *"account on the VMs"* && "$4" == "setup --only packages VM_INSTALL=" ]]' _ "${rc}" "${out}" \
+  "The personal VM is left out, as its validate step requires BACKUP_AGE_RECIPIENT: make packages, make age-key, then make proxmox-vm VM=personal." \
+  "$(log pi | tail -n 1)"
 pi_run "VM=personal apps" <<'STEPS'
 Which\? \[0\] $
-
+1
 account on the VMs \[op\]: $
 
 The apps VM's address \[192\.0\.2\.21\]: $
@@ -745,6 +764,9 @@ op-sudo-pw
 Go ahead\?.*\[Y/n\] $
 n
 STEPS
+expect "a pair made here, once that step has built age-keygen, up to the terminal that cannot take one off its screen" bash -c '[[
+  "$1" == *"== the Pi: its packages step"*"This terminal cannot take a key off its screen again"* && "$1" != *"There is no /usr/local/bin/age-keygen"* &&
+  "$1" == *"requires BACKUP_AGE_RECIPIENT: make age-key, then make proxmox-vm VM=personal."* ]]' _ "${out}"
 expect "... the VM named with it going on without it" bash -c '[[ "$1" == 0 && "$2" == *"The apps VM at 192.0.2.21"* &&
   "$2" != *"The personal VM at 192.0.2.23"* ]]' _ "${rc}" "${out}"
 pi_run "VM=personal apps" <<'STEPS'
@@ -754,6 +776,7 @@ STEPS
 expect "Ctrl-C at that question ends the run, not the personal VM's part in it" bash -c '[[ "$1" != 0 &&
   "$2" == *"No VM was changed, as the run ended before the go-ahead."*"proxmox-vm] Error 130" && "$2" != *"is left out"* && "$2" != *"account on the VMs"* ]]' \
   _ "${rc}" "${out}"
+expect "... the packages step not taken again, as age-keygen is there" lacks "${out}" "its packages step"
 expect "... .env as it was" test "$(sha256sum <"${PC}/gateway/.env")" = "${before}"
 sed -i 's/^BACKUP_AGE_RECIPIENT=.*/BACKUP_AGE_RECIPIENT=age1ej70ugnd64m254rfzmexnlz52epe4smf2n65fn0h6j2ltg05f49qfk9g0d/' "${PC}/gateway/.env"
 pi_run "VM=apps" <<'STEPS'

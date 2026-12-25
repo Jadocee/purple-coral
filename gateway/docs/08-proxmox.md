@@ -806,17 +806,18 @@ The gateway's setup offers the first as its `vms` step, after the host's own
    test's timer is not yet enabled. One whose agent does not answer is named and
    left to `make proxmox-vm`. With the personal VM chosen, and no
    `BACKUP_AGE_RECIPIENT` in this `.env` or that VM's, `make age-key`'s question
-   comes first ([01-install.md](01-install.md#the-backups-key-pair)), and
-   without an answer that VM is left out. One here that `make validate` refuses
-   is asked about whichever VM is chosen, and stops the run if it stays. Then
-   the media VM's card and library disk, and a disk for storage `hdd` where the
-   host has none and the apps or personal VM is to be made. Each disk offered
-   shows what it holds. The library takes a blank disk or one with a filesystem
-   labelled `media`, and storage `hdd` a blank disk or one with an empty
-   partition table. A disk that holds anything else is taken only once the
-   operator types `wipe`, and Enter chooses again. Then Mullvad's account
-   number, SearXNG's contact for the apps VM, the Renovate VM's GitHub token
-   and, with `omada` in `APPS_PROFILES`, the Omada devices.
+   comes first ([01-install.md](01-install.md#the-backups-key-pair)), after the
+   `packages` step on a Pi with no `age-keygen` yet, and without an answer that
+   VM is left out. One here that `make validate` refuses is asked about
+   whichever VM is chosen, and stops the run if it stays. Then the media VM's
+   card and library disk, and a disk for storage `hdd` where the host has none
+   and the apps or personal VM is to be made. Each disk offered shows what it
+   holds. The library takes a blank disk or one with a filesystem labelled
+   `media`, and storage `hdd` a blank disk or one with an empty partition table.
+   A disk that holds anything else is taken only once the operator types `wipe`,
+   and Enter chooses again. Then Mullvad's account number, SearXNG's contact for
+   the apps VM, the Renovate VM's GitHub token and, with `omada` in
+   `APPS_PROFILES`, the Omada devices.
    The number and the token are not shown as they are typed, and are kept
    nowhere on the Pi. For a media VM made before whose `.env` holds Mullvad's
    key, and a Renovate VM made before whose `.env` holds a well-formed token, as

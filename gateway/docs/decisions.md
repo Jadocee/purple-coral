@@ -8028,6 +8028,8 @@ SSH (docs/08-proxmox.md §10).
   and one the backups refuse stops the run before anything is made
   (the estate's
   [docs/decisions.md](../../docs/decisions.md#the-pis-setup-settles-the-backups-key-pair-2026-12-25)).
+  A Pi set up before its packages step built `age-keygen` cannot make a pair, so
+  the run takes that step first, which one resumed at the VMs passes over.
 - **An answer is given only when it is true.** sudo is answered on a prompt
   the run makes up for the purpose, with a new nonce for each command, so no
   other question gets the password. Text that quotes the prompt gets none

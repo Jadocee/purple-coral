@@ -14,16 +14,16 @@
 # surveys the host first, proxmox-vm.sh --survey, and stops there if the host
 # can start no VM or has no vmbr0. Then it asks at once all it needs, so the
 # long work runs unattended: the recipient the backups are encrypted to, where
-# the personal VM needs one and .env holds none (scripts/age-key.sh), the
-# account, each VM's address, the media VM's card and library disk, storage
-# hdd's disk where the host has none, the values only the operator has, the
-# account's password on each VM made before, and on the media VM where its
-# dashboard is to link one taken, and this Pi's own sudo password where sudo
-# asks for one. Those values are Mullvad's account number for the media VM,
-# SearXNG's contact for the apps VM and the token for the Renovate VM. Each
-# disk offered shows what it holds, and one that holds what its use refuses is
-# taken only once the operator types wipe. A VM whose build did not finish is
-# offered afresh, removed first. Then:
+# the personal VM needs one and .env holds none (scripts/age-key.sh, after the
+# packages step where this Pi has no age-keygen yet), the account, each VM's
+# address, the media VM's card and library disk, storage hdd's disk where the
+# host has none, the values only the operator has, the account's password on
+# each VM made before, and on the media VM where its dashboard is to link one
+# taken, and this Pi's own sudo password where sudo asks for one. Those values
+# are Mullvad's account number for the media VM, SearXNG's contact for the apps
+# VM and the token for the Renovate VM. Each disk offered shows what it holds,
+# and one that holds what its use refuses is taken only once the operator types
+# wipe. A VM whose build did not finish is offered afresh, removed first. Then:
 #
 #  1. a VM whose build did not finish is removed, each disk chosen for wiping
 #     wiped, vmbr0 made VLAN-aware where it is not, storage hdd made on the
@@ -465,12 +465,21 @@ personal_lacks() {
 }
 if ! ./scripts/age-key.sh --check >/dev/null &&
   { [[ -n "$(env_value BACKUP_AGE_RECIPIENT)" ]] || personal_lacks; }; then
+  # A pair is made with age-keygen, which the packages step builds. A Pi set up
+  # before that step built it has none, and nothing else here takes the step.
+  keygen=/usr/local/bin/age-keygen
+  if [[ ! -x "${keygen}" ]]; then
+    step "the Pi" "its packages step, which builds age-keygen for the question after it, in a few minutes"
+    ./scripts/setup.sh --only packages || true
+  fi
   # It takes Ctrl-C itself and exits, which bash alone would go on from.
   ./scripts/age-key.sh || { rc=$?; (( rc < 128 )) || exit "${rc}"; }
   if ! ./scripts/age-key.sh --check >/dev/null; then
     [[ -z "$(env_value BACKUP_AGE_RECIPIENT)" ]] ||
       die "make validate refuses that BACKUP_AGE_RECIPIENT here and on each VM, so nothing was done."
-    after+=("The personal VM is left out, as its validate step requires BACKUP_AGE_RECIPIENT: make age-key, then make proxmox-vm VM=personal.")
+    first=""
+    [[ -x "${keygen}" ]] || first="make packages, "
+    after+=("The personal VM is left out, as its validate step requires BACKUP_AGE_RECIPIENT: ${first}make age-key, then make proxmox-vm VM=personal.")
     echo "${after[0]}"
     mapfile -t chosen < <(printf '%s\n' "${chosen[@]}" | grep -vx personal)
     mapfile -t remove < <(printf '%s\n' "${remove[@]}" | grep -vxE 'personal|')

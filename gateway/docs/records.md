@@ -2107,7 +2107,7 @@ there.
 ### The LAN VMs made and installed from the Pi (2026-12-25)
 
 `tests/vm-install.sh` ran `make proxmox-vm` and the gateway setup's `vms` and
-`monitors` steps as an account of the Pi's in a Debian 13 container: 200 of 200.
+`monitors` steps as an account of the Pi's in a Debian 13 container: 202 of 202.
 A stand-in Proxmox host answered root's SSH with stand-ins for `qm`, `pvesm` and
 `pve-firewall`. Four stand-in VMs answered the operator's, each an sshd in a
 mount namespace of its own offering ML-DSA-44 and Ed25519 host keys. The host's
@@ -2137,12 +2137,15 @@ mount namespace of its own offering ML-DSA-44 and Ed25519 host keys. The host's
   the pins run first, as no Renovate VM was installed. The run ended with what
   Uptime Kuma finds, the router's reservation with the VM's MAC and the
   passwords again.
-- The personal VM named while the Pi's `.env` held no `BACKUP_AGE_RECIPIENT`:
-  it was asked for before anything else, and Enter left that VM out, the apps VM
-  named with it going on and the run's last lines saying so again. Ctrl-C at the
-  question ended the run, and an X25519 recipient stopped it for any VM. None of
-  these made anything or touched `.env`. One in the personal VM's own `.env` was
-  enough for a VM made before.
+- The personal VM named while the Pi's `.env` held no `BACKUP_AGE_RECIPIENT`, on
+  a Pi with no `age-keygen`: its packages step ran, then the recipient was asked
+  for before anything else. Where that step failed, Enter left the VM out, and
+  the line that says so named `make packages` before `make age-key`. Where it
+  passed, the question made a pair, up to a terminal that could not take a key
+  off its screen. The apps VM named with it went on, the run's last lines saying
+  again what was left out. Ctrl-C at the question ended the run, and an X25519
+  recipient stopped it for any VM. None of these made anything or touched
+  `.env`. One in the personal VM's own `.env` was enough for a VM made before.
 - The apps, Renovate and personal VMs in one run, the recipient given at that
   question and then in both VMs' `.env` that take one: each build took its own
   options, `--convert --omada` for the apps VM. The apps VM's `.env` took
