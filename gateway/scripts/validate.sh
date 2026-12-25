@@ -778,6 +778,10 @@ else
   (( send_ok == 0 )) ||
     pass "password recovery mails from ${send_from} through Cloudflare, with a token of its own, which make email keeps Email Sending to"
 fi
+# smtplib verifies no certificate unless it is given a context.
+if grep -hE 'SMTP_SSL\(|\.starttls\(' "${ROOT}"/scripts/*.sh | grep -qv 'context=ssl.create_default_context()'; then
+  bad "a script reaches a mail server without ssl.create_default_context(), so it would send CF_EMAIL_SEND_TOKEN to whatever answers for Cloudflare's relay"
+fi
 
 if [[ ! "${LOG_RETENTION_DAYS:-}" =~ ^[0-9]+$ ]]; then
   bad "LOG_RETENTION_DAYS must be a whole number of days"

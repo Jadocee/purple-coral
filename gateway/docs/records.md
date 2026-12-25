@@ -2925,6 +2925,12 @@ Beside it:
   reach. `members` printed each active account's address, the deactivated one
   left out, and refused a terminal. `test` sent Authentik's test message, and
   with the token refused gave the worker's timeout and the relay's answer.
+- On 2026-12-25, `scripts/recovery-mail.sh relay` met relays that were not
+  Cloudflare's, by their certificates. One that signed itself, and one from a CA
+  the worker trusted for another name, each failed it, saying which, and was
+  sent nothing. One from that CA for the relay's own name passed. Before the
+  command checked the certificate, the first was sent `api_token` and the token,
+  and the command passed.
 
 Not run: Cloudflare's relay and Email Sending themselves, a real mailbox, a
 phone's browser and the Pi.

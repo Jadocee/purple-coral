@@ -47,6 +47,8 @@ members() {
 
 # Python in the worker, which holds the token's file and sends the mail, so
 # the check takes the same route, certificate store and file Authentik does.
+# smtplib checks no certificate unless it is given a context, and the token goes
+# to whatever answers.
 relay() {
   if [[ -z "${EMAIL_SEND_FROM:-}" ]]; then
     printf 'note\tEMAIL_SEND_FROM is empty, so Authentik sends no mail to check\n'
@@ -55,6 +57,7 @@ relay() {
   local out
   if ! out="$(pm exec -i gw-authentik-worker python3 -I - "${EMAIL_SEND_FROM}" 2>/dev/null <<'PY'
 import smtplib
+import ssl
 import sys
 
 try:
@@ -64,7 +67,10 @@ except OSError as err:
     print("file\t%s" % err.strerror)
     sys.exit(0)
 try:
-    relay = smtplib.SMTP_SSL("smtp.mx.cloudflare.net", 465, timeout=20)
+    relay = smtplib.SMTP_SSL("smtp.mx.cloudflare.net", 465, timeout=20, context=ssl.create_default_context())
+except ssl.SSLCertVerificationError as err:
+    print("certificate\t%s" % err.verify_message)
+    sys.exit(0)
 except (OSError, smtplib.SMTPException) as err:
     print("unreachable\t%s" % err)
     sys.exit(0)
@@ -93,6 +99,7 @@ PY
     535) printf 'bad\tCloudflare refuses CF_EMAIL_SEND_TOKEN at its relay (%s): make a token as docs/secrets.md says, then make reload\n' "${said% }" ;;
     550) printf 'bad\tCloudflare refuses EMAIL_SEND_FROM as a sender (%s): make email sets up Email Sending for its domain\n' "${said% }" ;;
     file) printf "bad\tthe worker cannot read its token's file (%s): make reload writes it\n" "${said% }" ;;
+    certificate) printf "bad\twhat answers the worker as Cloudflare's relay has a certificate that is not the relay's (%s), so the token was not sent and no mail is either: find what answers for smtp.mx.cloudflare.net\n" "${said% }" ;;
     unreachable) printf "note\tCloudflare's relay could not be reached from the worker (%s), so its login is unchecked\n" "${said% }" ;;
     *) printf "bad\tCloudflare's relay answered the worker %s %s\n" "${code}" "${said% }" ;;
   esac
