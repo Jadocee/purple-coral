@@ -797,7 +797,8 @@ The gateway's setup offers the first as its `vms` step, after the host's own
    VM and whether `vmbr0` carries one, the VMs it holds and which are builds
    that did not finish, its display cards and their drivers, its whole disks
    with what each holds and its storage `hdd`. A host that can start no VM, or
-   has no `vmbr0`, stops the run here, before any question.
+   has no `vmbr0`, stops the run here, before any question. So does another run
+   already under way on this Pi, the setup's `vms` step among them.
 2. Asks for everything before it changes anything: the VMs, the operator's
    account on them and each VM's address, §1's plan by default. A VM whose build
    did not finish is offered afresh, removed first. A VM on the host and in

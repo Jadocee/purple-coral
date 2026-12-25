@@ -75,6 +75,7 @@
 #      firewall is on trial, at the Pi's smoke test and at a hidden question,
 #      and a session lost with a firewall on trial: the run ends there, says
 #      how far each VM came and leaves nothing half done
+#   21b. a second run while one is under way, which asks and does nothing
 #   22. the media VM made afresh, its card kept back, so without the ollama
 #      profile, there and on the Pi
 #   23. and again, its card given but still on the host's driver after the
@@ -2079,6 +2080,25 @@ op's password on the Renovate VM, which its build showed, or Enter to type it at
 STEPS
 expect "at a hidden question, no VM is changed" bash -c '[[ "$1" == *"No VM was changed, as the run ended before the go-ahead."*"Error 130" ]]' _ "${out}"
 
+# --- 21b. two runs ---------------------------------------------------------------------------
+section "21b. a second run while one is under way on this Pi"
+run="${PC}/gateway/.vm-install.run"
+as_op bash -c 'echo $$ >"$1"; exec -a ./scripts/vm-install.sh sleep 300' _ "${run}" &
+first=$!
+for _ in $(seq 50); do [[ ! -s "${run}" ]] || break; sleep 0.1; done
+other="$(cat "${run}")"
+pi_run "VM=media" </dev/null
+expect "it names the first and does nothing" bash -c '[[ "$1" == 2 && "$2" == "$3" && "$(cat "$4")" == "$5" ]]' _ "${rc}" "${out}" \
+"Another make proxmox-vm, or another setup at its vms step, is under way on this Pi as process ${other}, so nothing was asked or done. One whose SSH session was lost ends by itself within a few minutes.
+$(errs 1)" "${run}" "${other}"
+kill "${other}"
+wait "${first}"
+pi_run "VM=media" <<'STEPS'
+account on the VMs \[op\]: $
+^C
+STEPS
+expect "... and one that ended without a word is no hindrance, nor spoken of" bash -c '[[ "$1" == "The operator"* && "$1" == *"No VM was changed"* ]] && test ! -e "$2"' _ "${out}" "${run}"
+
 # --- 22. a media VM without its card --------------------------------------------------------
 section "22. the media VM made afresh, its card kept back"
 # The VM deleted from the host, its card back on the host's own driver.
@@ -2137,6 +2157,7 @@ $(errs 3)"
 
 out=""
 expect "none of these runs left its terminal changed" bash -c '! grep -q "the terminal is not as it was" /tmp/transcripts'
+expect "... nor its mark that one is under way" test ! -e "${PC}/gateway/.vm-install.run"
 expect "... nor its work folder" bash -c '[[ -z "$(find /tmp -maxdepth 1 -name "tmp.*" -user op)" ]]'
 expect "... nor a command at work on the host, a VM or this Pi" let_go
 

@@ -8146,6 +8146,25 @@ any other run does, with a line for each VM and the passwords each build showed
 lets a second signal cut it short. Taking the VM's own status for a step stopped
 by Ctrl-C reads a command that ends well after it as done, and the run goes on.
 
+### One run over the LAN VMs at a time (2026-12-25)
+
+A second `make proxmox-vm`, or a setup that reaches its `vms` step, does nothing
+while one is under way on the Pi, and names its process.
+
+**Why.** An operator whose session drops types the command again. The first run
+may still be at work, for minutes where nothing told it that its session went.
+Two at once drive the same VM's setup, offer to remove the build the other is
+at, and take a firewall the other has on trial for one in place.
+
+The first run's process is in `.vm-install.run` beside `.env`, and `/proc` says
+whether it is still that script. So a run cut off by a power cut, which leaves
+the file, holds up nobody.
+
+**What a naive change would break.** A lock on an open descriptor is inherited
+by whatever the run starts, and an ssh left behind by a killed run would hold
+it. A file read without asking `/proc` refuses each run after a power cut until
+someone removes it.
+
 ### A VM not installed yet is told apart from one that is down (2026-12-25)
 
 The monitors step gives a VM not installed yet one line in place of its

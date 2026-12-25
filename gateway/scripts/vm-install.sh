@@ -14,9 +14,9 @@
 # run from here left something or was cut short: a VM taken has a mark here,
 # .vm-left-<vm>, until all of it is in place. It surveys the host first,
 # proxmox-vm.sh --survey, and stops there if the host can start no VM or has no
-# vmbr0. A VM taken that is off is started, and one whose guest agent then
-# never answers is left out. Then it asks at once all it needs, so the long work
-# runs unattended:
+# vmbr0, or if another run is under way on this Pi. A VM taken that is off is
+# started, and one whose guest agent then never answers is left out. Then it
+# asks at once all it needs, so the long work runs unattended:
 # the recipient the backups are encrypted to, where the personal VM needs one
 # and .env holds none (scripts/age-key.sh, after the packages step where this
 # Pi has no age-keygen yet), the account, each VM's address, the media VM's
@@ -212,6 +212,8 @@ leave() { todo["$1"]+="$(printf '  %-10s  %s' "$2" "$3")"$'\n'; }
 # holds a line for each thing left, so that a run with no VM named offers the
 # VM again, though it is installed.
 VM_LEFT=.vm-left
+# This run's process, while it is under way.
+RUNNING=.vm-install.run
 keep_left() {
   local lines="${todo[$1]:-}"
   [[ "$1" != "${at}" || -z "${rest}" ]] || lines+="$(printf '  %-10s  %s' "to come" "${rest}")"$'\n'
@@ -250,6 +252,7 @@ finish() {
   ended=1
   trap '' HUP INT QUIT TERM
   rm -rf "${work:?}"
+  [[ "$(cat "${RUNNING}" 2>/dev/null)" != "$$" ]] || rm -f "${RUNNING}"
   # Both before a word is said, as the terminal may be gone.
   (( ! begun )) || for vm in "${chosen[@]}"; do keep_left "${vm}" || true; done
   if [[ -n "${trial}" ]]; then
@@ -366,6 +369,15 @@ stoppable() {
   (( rc != 130 && rc != 131 )) || stop "${rc}"
   return "${rc}"
 }
+
+# One run at a time on this Pi. A second would drive the same VMs beside the
+# first, offer to remove the build that one is at, and take a firewall on trial
+# for one in place.
+if other="$(cat "${RUNNING}" 2>/dev/null)" && [[ "${other}" =~ ^[1-9][0-9]*$ ]] &&
+  [[ "$(tr '\0' ' ' 2>/dev/null <"/proc/${other}/cmdline")" == *scripts/vm-install.sh* ]]; then
+  die "Another make proxmox-vm, or another setup at its vms step, is under way on this Pi as process ${other}, so nothing was asked or done. One whose SSH session was lost ends by itself within a few minutes."
+fi
+echo "$$" >"${RUNNING}"
 
 survey
 [[ "${kvm}" == yes ]] ||
