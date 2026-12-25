@@ -701,8 +701,16 @@ commands stand-ins that logged each call and exited as each case set:
 - With `wg-easy-totp.sh` failing, it still offered `akadmin`'s command and ran
   it on Enter, then failed, naming `--only accounts` to resume.
 - A check that could not tell skipped, saying so, and `--dry-run` ran nothing.
+- On 2026-12-25, with `account_offer` alone and a check whose words broke
+  between `make` and `authentik-password`, as `authentik-password.sh --check`
+  wrapped them before: the words were read as one line and folded at 74
+  columns with the command kept whole, and the command ran. The operator's run
+  that day had printed the words and offered nothing. The check now prints a
+  line alone.
 - Not run: the step against a live wg-easy and Authentik, whose checks ran
-  apart from it (`akadmin`'s password by command).
+  apart from it (`akadmin`'s password by command). Nor the blueprint check
+  naming a superuser with no second factor apart from the blueprints, or the
+  apply's note of it, against a live Authentik.
 
 ### Every host's health checks at two minutes, and the Pi's radios (2026-12-12)
 

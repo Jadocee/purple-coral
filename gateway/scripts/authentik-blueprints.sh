@@ -59,8 +59,9 @@
 # disabled stops the worker applying it on its own, not Authentik's events
 # blueprint applying it on an upgrade that changes that file, and then it makes
 # a missing akadmin again. So every account that can sign in as a superuser must
-# be in gateway-admins, and with --check have a second factor too. akadmin is
-# deactivated, never deleted or renamed. Membership of the groups is Authentik's
+# be in gateway-admins and have a second factor too: an apply notes one that has
+# none, and make smoke fails it. akadmin is deactivated, never deleted or
+# renamed. Membership of the groups is Authentik's
 # to keep, and is not compared. Their parents are, so one added in the UI is
 # named until it is removed there or declared.
 #
@@ -81,7 +82,8 @@
 #   (none)      apply the blueprints Authentik differs from
 #   --force     apply all of them whether or not it differs
 #   --check     compare only, and change nothing. What make smoke runs.
-#               Exits 1 when Authentik differs, 2 when it could not be read
+#               Exits 1 when Authentik differs, 2 when it could not be read,
+#               3 when only a superuser with no second factor is named
 #   --expected  print what the blueprints declare, as JSON, without Podman.
 #               What validate.sh reads
 #
@@ -879,12 +881,22 @@ def gate_drift(where, want, have, out, label):
             out.append((label, "the code of %s, which decides whether %s runs, is not what is declared" % (name, what)))
 
 
+def unsecured(have):
+    """What an install leaves until its first sign-in: a superuser that has
+    no second factor enrolled, akadmin as the bootstrap makes it. Only a
+    person puts it right, and no blueprint declares it."""
+    return ["%s can sign in as a superuser and has no second factor enrolled, so whoever signs in first with its "
+            "password enrols one: sign in as it and enrol, or deactivate it" % su["username"]
+            for su in have["superusers"]
+            if (su["gateway_admin"] or "gateway-admins" not in have["groups"]) and not su["device"]]
+
+
 def compare(want, have, check=False):
     """Each difference, as (the blueprint that declares it, bootstrap for the
     one the script puts right itself, or "-" for one only a person can, and
-    what it means). With check, also what an install leaves until its first
-    sign-in, and upstream code a copy here has fallen behind, which make smoke
-    reports and a converge must not stop at."""
+    what it means). With check, also upstream code a copy here has fallen
+    behind, which make smoke reports and a converge must not stop at, and each
+    account unsecured() names, as account."""
     out = []
     auth = (want["outpost"] or {}).get("authentik_host") or "auth.<domain>"
     # Each blueprint as the worker last left it. An apply that failed, or one
@@ -937,10 +949,8 @@ def compare(want, have, check=False):
                              "bootstrap blueprint made again would be: if it is not meant, deactivate it under "
                              "Directory, Users, never delete or rename it. If it is, add it to gateway-admins"
                         % su["username"]))
-        elif check and not su["device"]:
-            out.append(("-", "%s can sign in as a superuser and has no second factor enrolled, so whoever signs in "
-                             "first with its password enrols one: sign in as it and enrol, or deactivate it"
-                        % su["username"]))
+    if check:
+        out.extend(("account", line) for line in unsecured(have))
     for names in have.get("same_name") or []:
         out.append(("-", "the users %s differ only in case, and Jellyfin's SSO plugin signs them all in as one "
                          "Jellyfin account: rename all but one in Authentik" % ", ".join(names)))
@@ -1360,6 +1370,8 @@ if sys.argv[1] == "declared":
     print(json.dumps(declared(), indent=2, sort_keys=True))
 elif sys.argv[1] == "settings":
     print(json.dumps(declared()["settings"]))
+elif sys.argv[1] == "unsecured":
+    print("\n".join(unsecured(json.loads(open(sys.argv[2]).read()))))
 else:
     drift = compare(declared(), json.loads(open(sys.argv[2]).read()), sys.argv[3:] == ["check"])
     print("\n".join("%s\t%s" % d for d in drift))
@@ -1811,12 +1823,16 @@ unread() {
   echo "${last:-no error was printed}" | cut -c1-240
 }
 
+# Each difference on a line of its own, then each account an install leaves
+# until its first sign-in led by "account: ", which no blueprint declares.
+# Exits 1 for a difference, or 3 for such accounts alone.
 if [[ ${MODE} == check ]]; then
   live_state "${state}" || { echo "could not read Authentik: $(unread)"; exit 2; }
   drift="$(declared_py compare "${state}" check)" || { echo "could not compare Authentik with the blueprints"; exit 2; }
   [[ -z "${drift}" ]] && exit 0
-  cut -f2- <<<"${drift}"
-  exit 1
+  awk -F'\t' '$1 != "account"' <<<"${drift}" | cut -f2-
+  awk -F'\t' '$1 == "account" { print "account: " $2 }' <<<"${drift}"
+  awk -F'\t' '$1 != "account" { found = 1 } END { exit found ? 1 : 3 }' <<<"${drift}"
 fi
 
 # The embedded outpost and the signing key are created as Authentik starts,
@@ -1974,6 +1990,12 @@ if (( $(pending unapplied) > 0 || $(pending applying) > 0 )); then
 fi
 
 drift="$(declared_py compare "${state}")" || { echo "    could not compare Authentik with the blueprints" >&2; exit 1; }
+# No blueprint declares these, so they are said apart from the blueprints, and
+# make smoke fails until they are put right.
+unsecured="$(declared_py unsecured "${state}")" || unsecured=""
+if [[ -n "${unsecured}" ]]; then
+  sed 's/^/    note: /' <<<"${unsecured}"
+fi
 if [[ -n "${drift}" ]]; then
   echo "    Authentik differs from the blueprints:"
   cut -f2- <<<"${drift}" | sed 's/^/      /'

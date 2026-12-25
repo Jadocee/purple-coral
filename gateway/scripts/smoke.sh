@@ -2467,8 +2467,11 @@ esac
 # blueprint runs and no account has that name.
 # ---------------------------------------------------------------------------
 akcheck="$("${ROOT}/scripts/authentik-blueprints.sh" --check 2>&1)"
-case $? in
-  0) pass "Authentik holds what its blueprints declare: every route's access, Jellyfin's and Homarr's clients, invitations and a second factor for every login" ;;
+akrc=$?
+akaccounts="$(sed -n 's/^account: //p' <<<"${akcheck}")"
+akcheck="$(grep -v '^account: ' <<<"${akcheck}")"
+case ${akrc} in
+  0|3) pass "Authentik holds what its blueprints declare: every route's access, Jellyfin's and Homarr's clients, invitations and a second factor for every login" ;;
   2) bad "${akcheck}" ;;
   *) bad "Authentik differs from its blueprints:"
      printf '%s\n' "${akcheck}" | sed 's/^/      /'
@@ -2476,6 +2479,9 @@ case $? in
      printf '      instead. A binding named above as one no blueprint declares is removed in Authentik: an\n'
      printf '      apply never removes one.\n' ;;
 esac
+while IFS= read -r akaccount; do
+  [[ -n "${akaccount}" ]] && bad "${akaccount}"
+done <<<"${akaccounts}"
 # akadmin is the superuser the bootstrap made, and its password is .env's
 # AUTHENTIK_BOOTSTRAP_PASSWORD until make authentik-password replaces it. That
 # copy is in every backup of .env and in the worker's environment, which Dozzle

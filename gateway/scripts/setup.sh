@@ -1101,14 +1101,17 @@ step_email() {
 
 # Offers make <target> while the check that follows says a password others
 # can read opens <account>, and names make <target> as the way to close it.
-# Otherwise the check's own words say what to do.
+# Otherwise the check's own words say what to do. They are read as one line
+# and folded at 74 columns, never inside a make command they name.
 account_offer() {
   local who="$1" target="$2" what="$3" said rc yes
   shift 3
   said="$(as_root "$@" 2>&1)"; rc=$?
+  said="$(tr -s ' \n' ' ' <<<"${said}")"
   case "${rc}" in
     0) echo "    ${who}: no password others can read opens it."; return 0 ;;
-    1) printf '%s\n' "${said}" | fold -s -w 74 | sed 's/ *$//; s/^/    /' ;;
+    1) printf '%s\n' "${said% }" | sed -E 's/\bmake ([a-z][a-z0-9-]*)/make\x01\1/g' | fold -s -w 74 |
+         sed 's/ *$//; s/\x01/ /g; s/^/    /' ;;
     *) skip "whether a password others can read opens ${who} could not be told. sudo make smoke says once it can"; return 0 ;;
   esac
   [[ "${said}" == *"make ${target}"* ]] || return 0
