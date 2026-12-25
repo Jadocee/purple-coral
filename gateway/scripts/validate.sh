@@ -6881,6 +6881,32 @@ for method, path, refused in (
         problems.append("%s is refused by router %s: Ghostfolio's own pages and sign-in are refused with it"
                         % (what, winner[0]))
 
+# Jellyfin's startup API makes the administrator for whoever asks while its
+# wizard is not complete, in any case, as ASP.NET Core routes it
+# (StartupController.cs at v12.4). The media VM completes it on its own port,
+# so each request below must be taken on media.${DOMAIN} by a router on
+# noop@internal, and Jellyfin's own pages, API and sign-in by none.
+jellyfin_host = "media.%s" % domain
+for method, path, refused in (
+        ("POST", "/Startup/User", True), ("POST", "/startup/user", True), ("GET", "/STARTUP/FirstUser/", True),
+        ("POST", "/Startup/Complete", True), ("GET", "/Startup", True),
+        ("GET", "/", False), ("GET", "/web/", False), ("GET", "/System/Info/Public", False),
+        ("POST", "/Users/AuthenticateByName", False), ("GET", "/sso/OID/redirect/authentik", False),
+        ("GET", "/StartupX", False), ("GET", "/web/startup", False)):
+    if not os.environ.get("VM_MEDIA_HOST") or jellyfin_host in waiting:
+        break
+    what = "%s %s on %s" % (method, path, jellyfin_host)
+    winner, why = taken({"host": jellyfin_host, "path": path, "method": method, "headers": {}})
+    if winner is None:
+        problems.append("whether %s is %s cannot be read from Traefik's routers: %s"
+                        % (what, "refused" if refused else "Jellyfin's", why))
+    elif refused and winner[1] != "noop@internal":
+        problems.append("%s reaches router %s, not a refusal on noop@internal: Jellyfin's startup API makes the "
+                        "administrator for whoever asks while its wizard is not complete" % (what, winner[0]))
+    elif not refused and winner[1] == "noop@internal":
+        problems.append("%s is refused by router %s: Jellyfin's own pages, API and sign-in are refused with it"
+                        % (what, winner[0]))
+
 # Aurral's onboarding makes an administrator of whoever completes it while
 # Aurral has none, and links Aurral to an aurral.org account
 # (backend/routes/onboarding.ts at v3.5.2). The media VM completes it before

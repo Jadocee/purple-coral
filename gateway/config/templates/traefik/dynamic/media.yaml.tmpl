@@ -27,6 +27,28 @@ http:
             sans:
               - '*.${DOMAIN}'
 
+    # Refused to everyone: Jellyfin's startup API, which makes the
+    # administrator for whoever asks first while its wizard is not complete
+    # (Jellyfin.Api/Controllers/StartupController.cs at v12.4).
+    # media/scripts/jellyfin-setup.sh completes the wizard on the VM's own
+    # port, so no page here needs it, and a Jellyfin that lost its
+    # configuration never offers it through the gateway. noop@internal
+    # answers 418, above Jellyfin's own router.
+    jellyfin-refused:
+      rule: 'Host(`media.${DOMAIN}`) && PathRegexp(`(?i)^/startup(/|$)`)'
+      entryPoints:
+        - websecure
+      service: noop@internal
+      middlewares:
+        - chain-internal
+      priority: 500
+      tls:
+        certResolver: letsencrypt
+        domains:
+          - main: '${DOMAIN}'
+            sans:
+              - '*.${DOMAIN}'
+
     # qBittorrent's address, which qui answers, the household's frontend for
     # it, with the qui profile on. While qui does not answer its health
     # check, off or down, qBittorrent's own page does, within seconds.

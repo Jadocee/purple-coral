@@ -3273,6 +3273,23 @@ made for it, which curl verified on every request:
 Not run: through the Pi, or from a phone on the LAN and the VPN
 (personal/docs/gaps.md, item 54).
 
+### Jellyfin's first-run API at the gateway (2026-12-25)
+
+Traefik v3.8.3 on the tree rendered for the tests, with nothing behind
+`media.${DOMAIN}`. `/Startup/User`, `/startup/configuration/`,
+`/%53tartup/User`, `//Startup/User`, `/x/../Startup/User` and
+`/./startup/Complete` each answered 418 from `jellyfin-refused`. `/`, `/web/`,
+`/System/Info/Public`, `/StartupX`, `/sso/OID/redirect/authentik` and
+`/Startup%2FUser`, one segment to Jellyfin, reached `jellyfin`.
+
+`make validate`'s walk of the routes passed, and failed by name with the router
+on another host, its rule without `(?i)` and its priority at 1. `make smoke`'s
+three first runs passed against that Traefik, and named each router when it was
+gone.
+
+Not run: a Jellyfin without its configuration behind it, or `make smoke` on the
+Pi itself.
+
 ### Audiobookshelf's routes and client (2026-12-22)
 
 Traefik v3.8.3 on `media.yaml.tmpl` as rendered, without `wake`, in front of

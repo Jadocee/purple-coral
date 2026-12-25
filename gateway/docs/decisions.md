@@ -4055,6 +4055,29 @@ but this one, the chain unless it is `chain-internal`'s with the variant in its
 place, and any router on it but `jellyfin`. The media VM's `make smoke` fails a
 gateway that refuses the frame.
 
+### Jellyfin's first run is refused at the gateway (2026-12-25)
+
+`jellyfin-refused`, on Traefik's `noop@internal` and `chain-internal` at
+priority 500, answers 418 at `media.${DOMAIN}` to `/Startup` and everything
+under it, in any case.
+
+**Why.** Until its wizard is complete, Jellyfin's startup API gives the
+administrator's name and password to whoever sets them first
+(`StartupController.cs` at v12.4). The media VM's `jellyfin` step completes the
+wizard on the VM's own port, seconds after the install starts Jellyfin. But a
+Jellyfin whose configuration is lost later starts at its wizard again, and until
+that step runs, the first phone or television to ask would choose the account
+Seerr, Homarr and the plugins trust. No page here needs the wizard, as none
+needs Aurral's onboarding or Audiobookshelf's `/init`.
+
+**What a naive change would break.** Dropping `jellyfin-refused`: as above. A
+rule without `(?i)` or `(/|$)`: a spelling in another case reaches Jellyfin, or
+a path of its own that starts the same is refused. Setting Jellyfin up again
+from a browser cannot work through the gateway: `make jellyfin` on the media VM
+does it. `make validate` walks refused spellings and Jellyfin's own pages, API
+and sign-in against the routers, and `make smoke` asks two spellings from the
+Pi.
+
 ### Homarr is behind forward auth as well as its own sign-in (2026-10-04)
 
 Homarr, the household's dashboard at `mediahub.${DOMAIN}`, is on

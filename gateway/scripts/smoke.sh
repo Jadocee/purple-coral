@@ -980,46 +980,21 @@ elif need curl; then
   fi
 fi
 
-# Aurral's onboarding, which makes an administrator for whoever finishes it
-# while Aurral has none, is Traefik's to answer, 418 from aurral-refused,
-# whatever its case and whether or not Aurral runs: the media VM onboards it
-# on its own port before it serves anyone.
+# The first run of Jellyfin, Aurral and Audiobookshelf, which makes an
+# administrator for whoever asks first while the application has none, is
+# Traefik's to answer, 418 from a router of its own, whatever its case and
+# whether or not the application runs: the media VM completes each itself, on
+# its own side of the gateway.
 if [[ -z "${VM_MEDIA_HOST:-}" ]]; then
-  skip "Aurral's refused onboarding: VM_MEDIA_HOST is empty, so no media route is rendered"
+  skip "the refused first runs of Jellyfin, Aurral and Audiobookshelf: VM_MEDIA_HOST is empty, so no media route is rendered"
 elif need curl; then
-  au_wrong=()
-  for au_probe in "POST /api/onboarding/complete" "GET /API/Onboarding/"; do
-    read -r au_method au_path <<<"${au_probe}"
-    au_args=(-X "${au_method}")
-    [[ "${au_method}" == POST ]] && au_args+=(-H 'Content-Type: application/json' -d '{}')
-    code="$(http 8 -k --resolve "music.${DOMAIN}:443:${PI_LAN_IP}" "${au_args[@]}" "https://music.${DOMAIN}${au_path}")"
-    [[ "${code}" == 418 ]] || au_wrong+=("${au_method} ${au_path} -> ${code}")
-  done
-  if (( ${#au_wrong[@]} == 0 )); then
-    pass "Traefik refuses Aurral's onboarding at music.${DOMAIN} in any case (418, asked from ${PI_LAN_IP})"
-  else
-    bad "music.${DOMAIN} answered ${au_wrong[*]}, not Traefik's 418: aurral-refused is not loaded, or not ahead of Aurral's route"
-  fi
-fi
-
-# Audiobookshelf's /init, which makes a root account for whoever asks while it
-# has none, is Traefik's to answer, 418 from audiobookshelf-refused, whatever
-# its case and whether or not Audiobookshelf runs: the media VM makes that
-# account on a one-off that publishes no port, before it serves anyone.
-if [[ -z "${VM_MEDIA_HOST:-}" ]]; then
-  skip "Audiobookshelf's refused /init: VM_MEDIA_HOST is empty, so no media route is rendered"
-elif need curl; then
-  ab_wrong=()
-  for ab_path in /init /INIT/; do
-    code="$(http 8 -k --resolve "audiobooks.${DOMAIN}:443:${PI_LAN_IP}" -X POST -H 'Content-Type: application/json' \
-      -d '{}' "https://audiobooks.${DOMAIN}${ab_path}")"
-    [[ "${code}" == 418 ]] || ab_wrong+=("POST ${ab_path} -> ${code}")
-  done
-  if (( ${#ab_wrong[@]} == 0 )); then
-    pass "Traefik refuses Audiobookshelf's /init at audiobooks.${DOMAIN} in any case (418, asked from ${PI_LAN_IP})"
-  else
-    bad "audiobooks.${DOMAIN} answered ${ab_wrong[*]}, not Traefik's 418: audiobookshelf-refused is not loaded, or not ahead of Audiobookshelf's routes"
-  fi
+  first="whoever asks first makes the administrator while there is none"
+  refused_probes "media.${DOMAIN}" jellyfin-refused Jellyfin "Jellyfin's first-run API" "${first}" \
+    "POST /Startup/User" "GET /startup/configuration/"
+  refused_probes "music.${DOMAIN}" aurral-refused Aurral "Aurral's onboarding" "${first}" \
+    "POST /api/onboarding/complete" "GET /API/Onboarding/"
+  refused_probes "audiobooks.${DOMAIN}" audiobookshelf-refused Audiobookshelf "Audiobookshelf's /init" "${first}" \
+    "POST /init" "POST /INIT/"
 fi
 
 # Ghostfolio's token sign-in, POST /api/v1/auth/anonymous, signs in as any

@@ -157,7 +157,7 @@ flowchart TB
 
 | Concern | The gateway | media/ |
 |---|---|---|
-| Routes | `config/templates/traefik/dynamic/media.yaml.tmpl`: Jellyfin on `chain-internal-sameorigin`, `chain-internal` framed by its own origin for its sign-in, Seerr on `chain-internal`, Aurral on `chain-internal` with its onboarding refused by `aurral-refused` ahead of it and its Subsonic API on `aurral-subsonic`, which writes no access log, Audiobookshelf on `chain-internal` with its `/init` refused by `audiobookshelf-refused` ahead of it and each request with a token in its query on `audiobookshelf-token`, which writes no access log, Homarr on `chain-household`, whose provider in `access.yaml` is unbound like the DMZ API's, with its MCP endpoints and any request carrying an API key refused by `homarr-refused` ahead of it, Ollama's API on `chain-personal-vm`, the personal VM's address alone, for its Inbox Zero, while `VM_PERSONAL_HOST` is set, every other UI on `chain-admin`, whose providers and `gateway-admins` bindings are in `access.yaml` | publishes each on `${VM_MEDIA_HOST}` and nowhere else |
+| Routes | `config/templates/traefik/dynamic/media.yaml.tmpl`: Jellyfin on `chain-internal-sameorigin`, `chain-internal` framed by its own origin for its sign-in, with its first-run API refused by `jellyfin-refused` ahead of it, Seerr on `chain-internal`, Aurral on `chain-internal` with its onboarding refused by `aurral-refused` ahead of it and its Subsonic API on `aurral-subsonic`, which writes no access log, Audiobookshelf on `chain-internal` with its `/init` refused by `audiobookshelf-refused` ahead of it and each request with a token in its query on `audiobookshelf-token`, which writes no access log, Homarr on `chain-household`, whose provider in `access.yaml` is unbound like the DMZ API's, with its MCP endpoints and any request carrying an API key refused by `homarr-refused` ahead of it, Ollama's API on `chain-personal-vm`, the personal VM's address alone, for its Inbox Zero, while `VM_PERSONAL_HOST` is set, every other UI on `chain-admin`, whose providers and `gateway-admins` bindings are in `access.yaml` | publishes each on `${VM_MEDIA_HOST}` and nowhere else |
 | Who reaches a published port | Traefik, and Dozzle for the agent's 7007, each as `${PI_LAN_IP}` | its firewall admits `${PI_LAN_IP}` alone, SSH from `${ADMIN_SUBNET}` too |
 | WireGuard peers | `forward` drops `wg0` to every private address, `${VM_MEDIA_HOST}` and SSH included | cannot tell a peer from Traefik: both arrive as `${PI_LAN_IP}` |
 | Names | AdGuard's `*.${DOMAIN}` rewrite sends every name to the Pi, and nothing else resolves them | the VPN namespace resolves through its tunnel, and `media_direct` through `DNS_SERVERS`, the Pi's AdGuard by default. `media_ingress` and the internal networks resolve container names alone, so Homarr and qui pin `auth.${DOMAIN}` to `${PI_LAN_IP}` |
@@ -227,10 +227,11 @@ Consequences, accepted deliberately:
 - Jellyfin's **Known proxies** must hold `${PI_LAN_IP}`, or its logs and
   session list attribute every client to the Pi. The media VM's `seed` step
   sets it.
-- No router splits Jellyfin by path. An exempted prefix would exist only to let
-  non-browser clients past forward auth, and Jellyfin's chain has none to get
-  past. Each such prefix would be trusted to the application and liable to drift
-  between releases.
+- No router splits Jellyfin by path, but for `jellyfin-refused`, which refuses
+  its first-run API. An exempted prefix would exist only to let non-browser
+  clients past forward auth, and Jellyfin's chain has none to get past. Each
+  such prefix would be trusted to the application and liable to drift between
+  releases.
 - Making Jellyfin public would reverse a decision, not edit one
   (docs/decisions.md, Nothing is public but WireGuard). Moving the VM to the DMZ
   would not do it. Its Authentik sign-in is already in place. Do not reach for
