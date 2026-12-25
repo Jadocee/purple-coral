@@ -1034,9 +1034,9 @@ bridges_unknown() {
 }
 
 step_stack() {
-  local before after state_before state_after line svc seen start_ns stale=() why=() unknown
+  local before after state_before state_after line svc seen start_ns stale=() why=() unknown rc=0
   if [[ ${DRY_RUN} -eq 1 ]]; then
-    printf '    would run: scripts/secret-files.sh, scripts/pg-upgrade.sh, ../tools/stack.sh . up, then restart any of %s still running on older files, the firewall step first if the loaded ruleset does not name every bridge\n' "${TRACKED[*]}"
+    printf '    would run: scripts/secret-files.sh, scripts/pg-upgrade.sh, scripts/wg-easy-config.sh --first-start, ../tools/stack.sh . up, then restart any of %s still running on older files, the firewall step first if the loaded ruleset does not name every bridge\n' "${TRACKED[*]}"
     return 0
   fi
   # The host step writes them too, but --only stack and --from stack leave it out.
@@ -1059,6 +1059,11 @@ step_stack() {
   # when an older one holds it, before the units name the new image: it
   # refuses to start beside an older cluster (scripts/pg-upgrade.sh).
   as_root ./scripts/pg-upgrade.sh || return
+  # wg-easy would exit at each start until the hooks its first one seeds are
+  # emptied, and up would give it up before the vpn step came to them. It says
+  # why where it cannot, and up then waits for the rest.
+  as_root ./scripts/wg-easy-config.sh --first-start || rc=$?
+  (( rc < 128 )) || return "${rc}"
   # The units, rendered from the stacks and .env: those of services
   # COMPOSE_PROFILES no longer enables stopped and removed, the DDNS updater
   # whose token was cleared among them, config-render run again, the rest

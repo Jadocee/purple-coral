@@ -668,10 +668,22 @@ calls iptables only to remove its per-client firewall's rules, and tolerates
 each failure. The hooks are emptied in the database with wg-easy stopped,
 because while they fail wg-easy exits before its API can change them.
 
+On a new volume the vpn step comes too late. The stack step before it waits for
+every unit, and gives up one that systemd has restarted five times. So it runs
+`wg-easy-config.sh --first-start` ahead of that wait: wg-easy starts once to
+make its database, and the hooks it seeded are emptied. The stack step after a
+restore does the same for a backup that held no database of wg-easy's, or one
+from before. It knows the seeded hooks by their text and leaves any other to the
+vpn step, so on a gateway whose hooks are empty it says nothing and stops
+nothing. Where wg-easy has made no database in three minutes, it says so and the
+wait goes on.
+
 **What a naive change would break.** Putting the seeded hooks back, or adding
 one in Admin > Hooks that runs iptables, stops wg-easy at its next start on the
 Pi, and `make smoke` fails hooks that are not empty. Turning on wg-easy's
-per-client firewall does the same, since it is built on iptables.
+per-client firewall does the same, since it is built on iptables. Leaving the
+seeded hooks to the vpn step stops a first install at its stack step, and again
+at each run from there.
 
 ### wg-easy's routing table is off (2026-12-22)
 

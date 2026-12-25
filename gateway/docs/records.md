@@ -1147,6 +1147,29 @@ network namespace outlived it and whose `src_valid_mark` was 1, as
   with IPv6 or with a peer away from home. The cleared fwmark should cut such a
   peer off.
 
+### wg-easy's first start (2026-12-25)
+
+In an isolated box of Debian 13 with the whole gateway up, wg-easy's volume was
+made anew and `setup.sh` went on from the stack step. The seeded hooks fail
+there as on the Pi. This kernel has legacy iptables, which the unit's
+`NET_ADMIN` alone does not open, and the Pi's has none.
+
+- As it stood, the step failed after 96 seconds with all else up. wg-easy had
+  exited at each of six starts, at the seeded hooks' iptables, and `up` gave it
+  up. The steps after it, the vpn step that empties the hooks among them, never
+  ran.
+- With `wg-easy-config.sh --first-start` ahead of `up`, over the hooks that run
+  had left, the step passed. On a new volume it passed too: 23 seconds after
+  wg-easy's first start its hooks were empty, its routing table was `off` and it
+  was starting again, with `wg0` up from then on. No other container was started
+  again for it.
+- Once more, it said nothing of wg-easy and started nothing.
+- From a new volume, each of the 16 steps from the stack step on passed, with
+  wg-easy's TOTP turned on in the accounts step, and `--check` was clean.
+- `tests/wg-easy.sh` passed its 25 cases on wg-easy 15.5.0, and each of six
+  faults planted in the script or the step failed it.
+- Not run: on the Pi, or after a restore onto a new card.
+
 ### The endpoint's address, `make wan` (2026-12-11)
 
 On a Debian 13 test host behind a provider's NAT, with no `.env`:
