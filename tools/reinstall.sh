@@ -469,6 +469,9 @@ PLAN
   echo
   if [[ ${MODE} == restore ]]; then
     echo "Reinstalled, with $(basename "${ARCHIVE}") put back."
+  elif [[ "${DIR}" == standby ]]; then
+    echo "Reinstalled from nothing. The Pi's next sync, within 15 minutes, pushes its settings here again."
+    echo "make standby-sync on the Pi does so now."
   else
     echo "Reinstalled from nothing: every app starts empty, as on a first install (docs/02-install.md)."
     if [[ -n "${ARCHIVE}" ]]; then
