@@ -160,8 +160,7 @@ from its Go module's source at that version, in `/usr/local/bin`.
 | qrencode | debian | `>=4.1.1-2` | gateway | packages step |
 | keepalived | debian | `>=1:2.3.3-1` | standby | packages step |
 | keepalived | debian | `>=1:2.3.3-1` | gateway (while `DNS_VIP` is set) | packages step |
-| iputils-arping | debian | `>=3:20240905-3` | standby | packages step |
-| iputils-arping | debian | `>=3:20240905-3` | gateway (while `DNS_VIP` is set) | packages step |
+| iputils-arping | debian | `>=3:20240905-3` | gateway, standby | packages step |
 | age | go, `filippo.io/age` | `=v1.4.0` | gateway, media, apps, personal | packages step |
 | rclone | debian | `>=1.60.1+dfsg-4` | gateway, media, apps, personal | packages step |
 | qemu-guest-agent | debian | `>=1:10.0.13+ds-0+deb13u1` | media, apps, personal, renovate | packages step |

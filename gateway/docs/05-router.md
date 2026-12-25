@@ -18,7 +18,7 @@ vocabulary. If a click path has drifted, the verification still holds.
 | Setting | Value | Why |
 |---|---|---|
 | LAN interface | `${ROUTER_IP}` on `${LAN_SUBNET}` | the Pi's `12-lan.network` sets this as its gateway |
-| DHCP pool | excluding `${PI_LAN_IP}`, `${STANDBY_LAN_IP}`, `${DNS_VIP}`, the servers' fixed addresses `${PROXMOX_HOST}`, `${VM_APPS_HOST}`, `${VM_MEDIA_HOST}` and `${VM_PERSONAL_HOST}`, **and all of `${ADMIN_SUBNET}`** | a lease on any of them breaks DNS, a VM or the admin range (below) |
+| DHCP pool | excluding `${PI_LAN_IP}`, `${STANDBY_LAN_IP}`, `${DNS_VIP}`, the servers' fixed addresses `${PROXMOX_HOST}`, `${VM_APPS_HOST}`, `${VM_MEDIA_HOST}`, `${VM_PERSONAL_HOST}` and `${VM_RENOVATE_HOST}`, **and all of `${ADMIN_SUBNET}`** | a lease on any of them breaks DNS, a VM or the admin range (below) |
 | Address reservation | reserve `${PI_LAN_IP}` to the Pi's MAC | belt and braces, and it documents the address in the router's own UI |
 | Address reservation | reserve `${PROXMOX_HOST}` to the MAC of the host's `vmbr0`, and `${VM_APPS_HOST}`, `${VM_MEDIA_HOST}`, `${VM_PERSONAL_HOST}` and `${VM_RENOVATE_HOST}` to their VMs'. `make proxmox-vm` prints each VM's MAC | the host is static from its installer. Every route and monitor here names these addresses, and the firewall names the VMs' (docs/08-proxmox.md §1) |
 | Address reservation | reserve `${STANDBY_LAN_IP}` to the standby's MAC: the Pi Zero 2 W's USB Ethernet adapter | the standby takes its first address from DHCP, until its `firewall-setup.sh` makes that address static. The reservation keeps an SSH session alive through the switch |
@@ -35,9 +35,10 @@ healthy, so a lease on any of the three is a slow-motion outage. Keep
 Pi's firewall and keepalived accept VRRP from that address, so whatever holds it
 can bid for `${DNS_VIP}`. A VM's address leased to another device makes that
 device the VM to the Pi: `recovery-refused` answers it 418 at the recovery
-tools, and `input` drops it from SSH and wg-easy's API. `${ADMIN_SUBNET}` is
-what `chain-admin` enforces, so a lease inside it hands out administrative
-reach.
+tools, and `input` drops it from SSH and wg-easy's API. `make smoke` fails a
+VM's address that a device other than a Proxmox guest answers ARP for, or that
+two devices answer for. `${ADMIN_SUBNET}` is what `chain-admin` enforces, so a
+lease inside it hands out administrative reach.
 
 ### ARP defences
 
@@ -154,7 +155,11 @@ Exempting `${DNS_VIP}` does nothing. keepalived adds it as a secondary address,
 which is never chosen as a source, so no query to an outside resolver is ever
 sent from it.
 
-Verify from a LAN client:
+`make smoke` asks the LAN's DHCP for an offer, from the Pi's own MAC with no
+lease taken, and fails one that hands out more or other than that one address.
+It fails a second DHCP server too, since a box answering beside the router
+hands out its own resolver. What a device does with what it was handed shows
+only on the device. Verify from a LAN client:
 
 ```bash
 nslookup traefik.${DOMAIN}      # Server: ${DNS_VIP} (${PI_LAN_IP} with failover off), answering ${PI_LAN_IP}

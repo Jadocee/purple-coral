@@ -584,7 +584,7 @@ else
     # Other arping implementations give -D a different meaning.
     if [[ ${holds} -eq 1 ]]; then
       if ! need arping; then
-        skip "a second holder of DNS_VIP: arping is not installed (apt install iputils-arping)"
+        skip "a second holder of DNS_VIP: arping is not installed (make reload installs iputils-arping)"
       elif ! grep -qi iputils < <(arping -V 2>&1); then
         skip "a second holder of DNS_VIP: this arping is not iputils', and its -D means something else"
       else
@@ -598,6 +598,77 @@ else
       fi
     fi
   fi
+fi
+
+# ---------------------------------------------------------------------------
+# What the LAN's DHCP hands each device, asked from the Pi with a DISCOVER
+# that no server leases on (../tools/dhcp-offers.py). A resolver beside
+# AdGuard's address, or a second server handing out its own, sends some of a
+# device's lookups past AdGuard's rewrite, and every name under DOMAIN then
+# fails on that device alone (docs/05-router.md §2). client-check.sh sees the
+# same from a device.
+# ---------------------------------------------------------------------------
+dhcp_want="${DNS_VIP:-${PI_LAN_IP}}"
+if [[ "${EUID}" -ne 0 ]]; then
+  skip "what the LAN's DHCP hands devices: a DISCOVER needs root, as make smoke has"
+elif ! offers="$(python3 -I "${ROOT}/../tools/dhcp-offers.py" "${LAN_IF}" 4 2>&1)"; then
+  skip "what the LAN's DHCP hands devices: ${offers}"
+elif [[ -z "${offers}" ]]; then
+  note "no DHCP server answered a DISCOVER on ${LAN_IF} in 4 s, so what devices are handed is unchecked here: ./scripts/client-check.sh checks it from one"
+else
+  while read -r dhcp_server dhcp_mac dhcp_dns; do
+    dhcp_server="${dhcp_server#server=}" dhcp_mac="${dhcp_mac#mac=}" dhcp_dns="${dhcp_dns#dns=}"
+    if [[ -n "${ROUTER_IP:-}" && "${dhcp_server}" != "${ROUTER_IP}" ]]; then
+      bad "${dhcp_server} (${dhcp_mac}) answers the LAN's DHCP as well as the router, handing out DNS ${dhcp_dns:-none}:"
+      printf '      turn its DHCP server off, as an access point'"'"'s must be (docs/05-router.md §2)\n'
+    elif [[ "${dhcp_dns}" == "${dhcp_want}" ]]; then
+      pass "the router hands devices ${dhcp_want} alone as their DNS server"
+    else
+      bad "the router hands devices DNS ${dhcp_dns:-none}, not ${dhcp_want} alone: a device asks whichever it likes,"
+      printf '      and the names under %s fail on it whenever that is not AdGuard. Leave the secondary empty\n' "${DOMAIN}"
+      printf '      (docs/05-router.md §2), then renew each device'"'"'s lease\n'
+    fi
+  done <<<"${offers}"
+fi
+
+# Each VM's address held by that VM alone. A device leased one answers ARP for
+# it too, so the Pi reaches whichever answered last, and the device itself is
+# refused traefik., dns., vpn. and the Pi's sshd, as a VM is
+# (docs/05-router.md §1). Proxmox makes its guests' MACs in its own block,
+# BC:24:11, while datacenter.cfg names no other. iputils arping prints a line
+# for every reply, so two holders show as two MACs.
+vm_addrs=""
+for vm in media apps personal Renovate; do
+  vm_var="VM_${vm^^}_HOST"
+  [[ -n "${!vm_var:-}" ]] && vm_addrs+="${vm} ${!vm_var}"$'\n'
+done
+if [[ -n "${vm_addrs}" ]] && ! need arping; then
+  skip "who holds the VMs' addresses: arping is not installed (make reload installs iputils-arping)"
+elif [[ -n "${vm_addrs}" ]] && ! grep -qi iputils < <(arping -V 2>&1); then
+  skip "who holds the VMs' addresses: this arping is not iputils', whose replies this reads"
+elif [[ -n "${vm_addrs}" ]]; then
+  while read -r vm vm_ip; do
+    [[ -n "${vm}" ]] || continue
+    vm_arp="$(arping -c 2 -I "${LAN_IF}" "${vm_ip}" 2>&1)"
+    if (( $? > 1 )); then
+      skip "who holds ${vm_ip}, the ${vm} VM's address: arping could not run (it needs CAP_NET_RAW, re-run with sudo)"
+      continue
+    fi
+    vm_macs="$(grep -oE '\[[0-9A-Fa-f:]{17}\]' <<<"${vm_arp}" | tr -d '[]' | tr '[:lower:]' '[:upper:]' | sort -u)"
+    vm_n="$(grep -c . <<<"${vm_macs}")"
+    if (( vm_n == 0 )); then
+      note "nothing answers ARP for ${vm_ip}, the ${vm} VM's address: the VM is off, or Proxmox asleep"
+    elif (( vm_n > 1 )); then
+      bad "${vm_n} devices answer ARP for ${vm_ip}, the ${vm} VM's address: ${vm_macs//$'\n'/, }. Reserve it for the"
+      printf '      VM'"'"'s MAC outside the DHCP pool, then renew the other'"'"'s lease (docs/05-router.md §1)\n'
+    elif [[ "${vm_macs}" != BC:24:11:* ]]; then
+      bad "${vm_ip}, the ${vm} VM's address, is held by ${vm_macs}, not a Proxmox guest: that device is refused traefik.,"
+      printf '      dns. and vpn. as the VM would be. Reserve the address for the VM'"'"'s MAC outside the DHCP\n'
+      printf '      pool, then renew the device'"'"'s lease (docs/05-router.md §1)\n'
+    else
+      pass "${vm_ip}, the ${vm} VM's address, is held by one Proxmox guest, ${vm_macs}"
+    fi
+  done <<<"${vm_addrs}"
 fi
 
 # ---------------------------------------------------------------------------

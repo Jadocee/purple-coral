@@ -1399,6 +1399,35 @@ An address outside the estate at 62% passed the router's line, with a note
 naming it as a likely relay. With 300 queries counted, and with none, it
 wrote no line. Not run: against a live AdGuard, or on the Pi.
 
+### The LAN's DHCP and the VMs' addresses, from the Pi (2026-12-25)
+
+`tests/lan-smoke.sh` in a privileged Debian 13 container, with dnsmasq
+2.91-1+deb13u2 and iputils-arping 20240905-3: 19 of 19. Network namespaces stood
+in for the Pi, the LAN's switch, two DHCP servers, two VMs with Proxmox's MAC
+prefix and a device. The Pi's input chain dropped at its policy, and counted
+what it dropped on port 68.
+
+- `tools/dhcp-offers.py` printed the one server's address, its MAC and the
+  DNS server it handed out. Its packet socket saw the offer the Pi's input
+  chain dropped, and no lease was made. A second resolver was printed in the
+  offer's order, and an offer with none as an empty list. Two servers were
+  printed once each, and with none it printed nothing and passed. A missing
+  interface, no `CAP_NET_RAW` and a time that is not a number each exited 2.
+- The smoke's checks, cut from `smoke.sh` and sourced as `make smoke` runs
+  them: the router handing out the Pi alone passed, and with failover on,
+  `DNS_VIP` alone. A second resolver failed, naming both and docs/05-router.md
+  §2. A second server failed by its address and MAC, while the router's offer
+  passed.
+- With no DHCP server it noted so. A VM alone at its address passed. A device
+  at a VM's address failed as not a Proxmox guest, and a device beside a VM
+  failed, naming both MACs. An address nothing answered for was noted.
+- Two faults were found before commit, each fixed. A Pi without failover held
+  no `arping`, so the check of the VMs' addresses skipped, which the daily
+  smoke fails under `--strict`. The packages step now installs
+  `iputils-arping` on every Pi. ShellCheck 0.12.0 named a race in the test's
+  own wait for each server.
+- Not run: on the Pi, against the router and the household's devices.
+
 ### The Proxmox host's script (2026-12-24)
 
 `tests/proxmox-host.sh` ran `scripts/proxmox-host.sh` in a Debian 13 container
