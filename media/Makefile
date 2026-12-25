@@ -60,7 +60,8 @@ pull: ## Pull the pinned images
 build: ## Pull the images made here (images/) from the estate's registry, or build them
 	@sudo ../tools/images.sh .
 
-update: up ## Pull and build what the checkout now pins, then recreate whatever changed
+update: up ## Pull and build what the checkout now pins, recreate whatever changed, then remove the images it replaced
+	$(STACK) prune
 
 # gluetun reads its key from the file host-prep.sh writes, and keeps its
 # server list in the folder it makes, which the host step of make setup and

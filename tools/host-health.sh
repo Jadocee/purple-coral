@@ -109,7 +109,19 @@ while read -r mount options; do
   [[ "${mount}" == /* && ",${options}," != *,noauto,* ]] || continue
   mountpoint -q "${mount}" ||
     bad "${mount} is not mounted, though /etc/fstab mounts it at boot: its disk is missing or failed, and what is written there lands on the disk beneath"
+  [[ ",${options}," == *,ro,* || ",$(findmnt -nro OPTIONS --mountpoint "${mount}" 2>/dev/null)," != *,ro,* ]] ||
+    bad "${mount} is read-only, though /etc/fstab does not mount it so: the kernel met an error on its disk. sudo dmesg shows it"
 done < <(findmnt -s -n -l -o TARGET,OPTIONS 2>/dev/null)
+# The kernel stops an ext4 file system after an error it cannot put right, and
+# df goes on giving its size.
+for count in /sys/fs/ext4/*/errors_count; do
+  [[ -r "${count}" ]] || continue
+  errors="$(<"${count}")"
+  (( errors > 0 )) || continue
+  source="${count%/errors_count}"
+  source="/dev/${source##*/}"
+  bad "the file system on ${source}, $(findmnt -nro TARGET --source "${source}" 2>/dev/null | head -n 1), has met ${errors} error(s) since its last full check, and may refuse what is written to it. sudo dmesg shows them: copy off what can still be read, then check it unmounted with e2fsck -f"
+done
 
 total="$(awk '/^MemTotal:/ {print $2}' /proc/meminfo)"
 avail="$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo)"

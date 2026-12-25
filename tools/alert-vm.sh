@@ -50,6 +50,9 @@ unit="${1:?usage: alert.sh UNIT}"
 count=""
 if [[ " ${HELD[*]} " == *" ${unit%.service} "* ]]; then
   held="/var/lib/${STACK_PROJECT}-alert"
+  # In memory where /var/lib takes no write, as on a full or failing disk: the
+  # count would stay at one, and the alert be held for good.
+  { install -d -m 0700 "${held}" && echo >"${held}/.write"; } 2>/dev/null || held="/run/${STACK_PROJECT}-alert"
   install -d -m 0700 "${held}" 2>/dev/null || true
   count="$(cat "${held}/${unit}.failures" 2>/dev/null || echo 0)"
   [[ "${count}" =~ ^[0-9]+$ ]] || count=0

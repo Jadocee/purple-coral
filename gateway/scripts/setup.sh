@@ -381,9 +381,20 @@ LEFT
   return 10   # stop the run: the operator has to edit .env before anything else
 }
 
+# The LAN is still the example's, as after an env step that was interrupted or
+# answered no.
+env_lan_unset() {
+  local key
+  for key in LAN_IF LAN_SUBNET PI_LAN_IP ROUTER_IP ADMIN_SUBNET; do
+    [[ "$(env_value "${key}")" == "$(env_value "${key}" .env.example)" ]] || return 1
+  done
+}
+
 step_env() {
-  if [[ -f .env ]]; then
+  # A .env copied from the example by hand gets its secrets below too.
+  if [[ -f .env ]] && ! grep -q '=generate-with' .env; then
     if [[ ${DRY_RUN} -eq 0 && -n "$(env_unset)" ]] && on_terminal; then
+      ! env_lan_unset || env_detect || return 1
       echo "    .env exists, and these are still the example's: $(env_unset)"
       env_ask || return 1
       env_proxmox || return 1
@@ -397,11 +408,11 @@ step_env() {
   # The secrets below are new, and an earlier install's volumes keep state bound
   # to that install's: wg-easy's account to its WG_ADMIN_PASSWORD, Postgres's
   # role to its PG_PASS, CrowdSec's bouncers to its two keys, Uptime Kuma's
-  # account to its UPTIME_KUMA_PASSWORD. Each would refuse the new value later,
+  # account to its UPTIME_KUMA_PASSWORD, AdGuard's to its ADGUARD_PASSWORD. Each would refuse the new value later,
   # in a step that cannot see why. The volumes outlive the checkout and the
   # stack's down, which never removes one. Unable to ask Podman is not the
   # same as Podman having none, so a refusal stops here.
-  local vol vols kept=()
+  local vol vols made=0 kept=()
   if [[ ${DRY_RUN} -eq 1 ]]; then
     vols="$(as_root podman volume ls -q 2>/dev/null)" ||
       { printf '    would stop: Podman did not answer, so volumes from an earlier install cannot be looked for\n'; return 0; }
@@ -413,7 +424,7 @@ step_env() {
 NOPODMAN
     return 1
   fi
-  for vol in gw_wg_easy gw_authentik_db gw_crowdsec_data gw_uptime_kuma; do
+  for vol in gw_wg_easy gw_authentik_db gw_crowdsec_data gw_uptime_kuma gw_adguard_conf; do
     grep -qx "${vol}" <<<"${vols}" && kept+=("${vol}")
   done
   if [[ ${#kept[@]} -gt 0 ]]; then
@@ -424,17 +435,18 @@ NOPODMAN
     cat <<LEFT
     These volumes survive from an earlier install: ${kept[*]}
     They hold that install's secrets and .env would get new ones, which
-    wg-easy, Postgres, CrowdSec and Uptime Kuma would each refuse. Either put
+    wg-easy, Postgres, CrowdSec, Uptime Kuma and AdGuard would each refuse. Either put
     back the .env that made them and resume:
 
       ./scripts/setup.sh --from preflight
 
     or remove them and run this step again:
 
-      sudo podman rm -f --filter name=^gw-
+      sudo systemctl stop gateway.target 'gw-*.service'
       sudo podman volume rm ${kept[*]}
 
-    Only these need to go. Keeping gw_traefik_acme keeps the certificate, which
+    Only these need to go. gw_adguard_conf holds the clients, rules and lists
+    added by hand: ADGUARD_PASSWORD from the old .env keeps it. Keeping gw_traefik_acme keeps the certificate, which
     Let's Encrypt reissues for the same names only five times a week.
 LEFT
     return 1
@@ -447,7 +459,11 @@ LEFT
 
   # Made at 600 rather than narrowed to it: a reader that opened it while it
   # was wider would keep that descriptor, and read the secrets written below.
-  ( umask 077 && cp .env.example .env ) || { rm -f .env; return 1; }
+  # One already there keeps what it holds, and only its placeholders are filled.
+  if [[ ! -e .env ]]; then
+    made=1
+    ( umask 077 && cp .env.example .env ) || { rm -f .env; return 1; }
+  fi
   chmod 600 .env
 
   # Generated here so the placeholders validate.sh rejects are never the thing
@@ -460,7 +476,7 @@ LEFT
   # AUTHENTIK_BOOTSTRAP_PASSWORD is the dangerous one: Authentik would start
   # with its initial-setup flow open to the first visitor.
   if ! command -v openssl >/dev/null || ! command -v python3 >/dev/null; then
-    rm -f .env
+    [[ ${made} -eq 0 ]] || rm -f .env
     echo "    openssl and python3 generate the secrets. Install them and run this step again" >&2
     return 1
   fi
@@ -486,12 +502,13 @@ for key, value in (("AUTHENTIK_SECRET_KEY", secret), ("PG_PASS", pg),
                    ("AUTHENTIK_BOOTSTRAP_PASSWORD", akpw),
                    ("ADGUARD_PASSWORD", agpw),
                    ("UPTIME_KUMA_PASSWORD", kuma)):
-    s = re.sub(r"(?m)^%s=.*$" % key, lambda _: "%s=%s" % (key, value), s)
+    s = re.sub(r"(?m)^%s=(generate-with.*)?$" % key, lambda _: "%s=%s" % (key, value), s)
 p.write_text(s)
 ' && written=1
   for value in "$secret" "$pg" "$csb" "$csf" "$wgpw" "$akpw" "$agpw" "$kuma"; do
     [[ -n "${value}" ]] || written=0
   done
+  env_put .env SECURITY_EXPIRES "$(date -u -d '+360 days' +%Y-%m-%dT00:00:00Z)" || written=0
   # Each VM's seed, and every OpenID client's secret derived from it, by the
   # tool the sso step and the VMs use, so each side computes the same value.
   if [[ ${written} -eq 1 ]] && ! python3 -I ../tools/sso-secret.py gateway .env >/dev/null; then
@@ -506,8 +523,12 @@ p.write_text(s)
      ! grep -qE '^AUTHENTIK_BOOTSTRAP_PASSWORD=.' .env ||
      ! grep -qE '^OPENGYM_OIDC_CLIENT_SECRET=.' .env ||
      ! grep -qE '^DOZZLE_AGENT_KEY=.' .env; then
-    rm -f .env
-    echo "    the secrets were not all generated and written, so .env was removed. Run this step again" >&2
+    if [[ ${made} -eq 1 ]]; then
+      rm -f .env
+      echo "    the secrets were not all generated and written, so .env was removed. Run this step again" >&2
+    else
+      echo "    .env was there already, and not all of its secrets could be written. Run this step again" >&2
+    fi
     return 1
   fi
 

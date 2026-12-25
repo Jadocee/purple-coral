@@ -105,8 +105,8 @@ changedetection.io 1.66 GB, the Omada controller 947 MB and ConvertX 5.59 GB
 on its own. Building BentoPDF's keeps some 0.6 GB of npm's packages, its
 fonts and its working copy in the build's cached layers, which
 `../tools/stack.sh . podman image prune -a` frees with the stack up, and the
-next build takes back. An image a pin moved away from stays until removed the
-same way (docs/05-operations.md). ConvertX also keeps each upload and its
+next build takes back. An image a pin moved away from goes with
+`make update` (docs/05-operations.md). ConvertX also keeps each upload and its
 result in `CONFIG_ROOT/convertx` for a day, so a few large videos converted
 at once take gigabytes there, on the OS disk. `df -h /` shows what is left
 there, and `df -h /var/lib/selfhost-apps/podman` on the data disk.

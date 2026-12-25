@@ -776,10 +776,10 @@ Restored. Three things are not in the backup and may need attention:
   - the router's configuration, which lives on the router: router.age, when
     MANIFEST records one, is its last export (age -d -i <key> router.age >
     router.cfg, then restore it in the router's UI, docs/05-router.md §11)
-  - the host firewall, bouncer and floating DNS address, which live outside
-    the stack:
-    sudo ./scripts/dmz-setup.sh && sudo ./scripts/bouncer-setup.sh &&
-      sudo ./scripts/failover-setup.sh
+  - what lives outside the stack: the host firewall, the bouncer, the floating
+    DNS address, Uptime Kuma's monitors and the timers, the nightly backup's
+    and every alert's among them. This makes them all:
+    make reload
 
 And, with failover on, push the restored AdGuard settings to the standby, which
 also proves the restored AdGuard still accepts ADGUARD_USER/ADGUARD_PASSWORD.

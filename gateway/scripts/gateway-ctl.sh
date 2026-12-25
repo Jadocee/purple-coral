@@ -333,7 +333,9 @@ remove_all() {
   as_root systemctl daemon-reload
   as_root systemctl reset-failed 'gateway-*' 2>/dev/null || true
   as_root rm -rf /var/lib/gateway-alert /var/lib/gateway-heartbeat /var/lib/gateway-smoke \
-    /var/lib/gateway-adguard-theme /var/lib/gateway-pg-upgrade
+    /var/lib/gateway-adguard-theme /var/lib/gateway-pg-upgrade /var/lib/gateway-wake
+  # Each service's secrets and Dozzle's pair, which the host step writes from .env.
+  as_root rm -rf /etc/selfhost-gateway/secrets /etc/selfhost-gateway/dozzle-pair
   as_root find "${ROOT}/config/rendered" -mindepth 1 ! -type d ! -name .gitkeep -delete
   as_root find "${ROOT}/config/rendered" -mindepth 1 -type d -empty -delete
   note "$(count "${units}" "unit file") and links removed"
@@ -364,7 +366,8 @@ leftovers() {
 
 REMOVED_LIST="every gw- container and gw_ network, every gw_ volume not kept
             below, the stack's units, the schedule's units, the failure
-            counters, the rendered configuration and AdGuard's theme"
+            counters, the rendered configuration, the services' secret files
+            and AdGuard's theme"
 KEPT_LIST=".env, the backups in ${DEST}, $([[ ${ACME} -eq 1 ]] || echo "gw_traefik_acme, ")the
             firewall and the network units, the standby sync's record with
             the LAN inventory's baseline and the geoblock's list, the images
@@ -476,7 +479,11 @@ reinstall_exit() {
     echo
     echo "The reinstall stopped part way (exit ${rc}). Put right what failed above,"
     echo "then run it again from the same starting point:"
-    echo "  $(resume_line "${MODE}" "${BACKUP:-none}")"
+    if as_root test -f /var/lib/gateway-restore/unfinished; then
+      echo "  sudo ./scripts/restore.sh --from ${BACKUP} --yes && make reload && sudo rm ${STATE}"
+    else
+      echo "  $(resume_line "${MODE}" "${BACKUP:-none}")"
+    fi
     if [[ ${FAILOVER} -eq 1 ]]; then
       echo "Meanwhile the standby holds DNS_VIP, until keepalived runs here again."
     fi

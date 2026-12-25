@@ -30,9 +30,8 @@ runs cannot differ.
 | `renovate-health.timer` | every five minutes | `../tools/host-health.sh`, as on every host |
 
 The run, the scan, the smoke test and the health check report a failure
-to `ALERT_URL` through `scripts/alert.sh`. The run's time sits inside Monday's
-first six hours in Sydney, where `renovate.json5` schedules the week's
-digest refresh, and `make validate` holds the two together. Every other
+to `ALERT_URL` through `scripts/alert.sh`. The run is on Monday in Sydney,
+the day `renovate.json5` gives the week's digest refresh, and `make validate` holds the two together. Every other
 timer keeps `TZ`'s time ([the estate's decisions](../docs/decisions.md)).
 
 ## How it fits together

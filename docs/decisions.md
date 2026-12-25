@@ -1954,7 +1954,7 @@ fallback. Placement is argued in renovate/docs/decisions.md.
   Renovate moves the Actions' pins.
 - Give the workflow a schedule again. Two Renovates would push over each
   other's branches.
-- Move the VM's run out of Monday's first six hours in Sydney. The week's
+- Move the VM's run off Monday in Sydney. The week's
   digest refresh, scheduled there, would never be proposed.
 - Move it onto another host. The token would sit beside services that fetch
   untrusted content, or beside the boundary.

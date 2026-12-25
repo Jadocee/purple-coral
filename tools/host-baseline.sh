@@ -79,6 +79,7 @@ source "${TOOLS}/apt-lock.sh"
 DROPIN=/etc/ssh/sshd_config.d/00-selfhost.conf
 UUCONF=/etc/apt/apt.conf.d/52selfhost-unattended-upgrades
 STAMP=/var/lib/apt/periodic/upgrade-stamp
+LISTS_STAMP=/var/lib/apt/periodic/update-stamp
 SSHD=/usr/sbin/sshd
 KERNEL_CONF=/etc/sysctl.d/zz-selfhost-hardening.conf
 # Its name before 2026-12-25, which a boot read before Raspberry Pi OS's own
@@ -551,8 +552,8 @@ if [[ "${mode}" == --check ]]; then
     eval "$(apt-config shell lists APT::Periodic::Update-Package-Lists runs APT::Periodic::Unattended-Upgrade)"
     if [[ "${lists:-0}" == 0 || "${runs:-0}" == 0 ]]; then
       bad "unattended-upgrades is installed and switched off (APT::Periodic::Unattended-Upgrade '${runs:-0}'). Make setup's host step switches it on"
-    elif [[ "$(systemctl is-enabled apt-daily-upgrade.timer 2>/dev/null)" != enabled ]]; then
-      bad "apt-daily-upgrade.timer, which runs unattended-upgrades, is not enabled: systemctl enable --now apt-daily.timer apt-daily-upgrade.timer"
+    elif [[ "$(systemctl is-enabled apt-daily.timer apt-daily-upgrade.timer 2>/dev/null | sort -u)" != enabled ]]; then
+      bad "apt-daily.timer or apt-daily-upgrade.timer, which fetch and install the updates, is not enabled: systemctl enable --now apt-daily.timer apt-daily-upgrade.timer"
     elif [[ ! -e "${STAMP}" ]]; then
       if [[ -e "${UUCONF}" && $(( $(date +%s) - $(stat -c %Y "${UUCONF}") )) -lt 172800 ]]; then
         note "unattended-upgrades has not finished a run yet, and was set up less than two days ago"
@@ -567,6 +568,11 @@ if [[ "${mode}" == --check ]]; then
         ok "unattended-upgrades last finished a run ${hours}h ago"
       else
         bad "unattended-upgrades last finished a run ${hours}h ago: security updates have stopped. journalctl -u apt-daily-upgrade.service says why"
+      fi
+      if [[ -e "${LISTS_STAMP}" ]]; then
+        hours=$(( ($(date +%s) - $(stat -c %Y "${LISTS_STAMP}")) / 3600 ))
+        (( hours < 50 )) ||
+          bad "apt last fetched every package list ${hours}h ago, so no newer update reaches this host: sudo apt-get update says which source fails"
       fi
     fi
   fi
@@ -662,6 +668,8 @@ tmp="$(mktemp "${UUCONF}.XXXXXX")"
   echo "// run of setup's host step: set HOST_REBOOT_TIME there, not here."
   echo 'APT::Periodic::Update-Package-Lists "1";'
   echo 'APT::Periodic::Unattended-Upgrade "1";'
+  echo "// A source that cannot be fetched fails the update, so its stamp stays old."
+  echo 'APT::Update::Error-Mode "any";'
   echo "Unattended-Upgrade::Automatic-Reboot \"${reboot}\";"
   [[ -z "${reboot_at}" ]] || echo "Unattended-Upgrade::Automatic-Reboot-Time \"${reboot_at}\";"
   echo "// Debian's backports, from which apt takes only what tools/host-packages.sh"
@@ -677,7 +685,13 @@ tmp="$(mktemp "${UUCONF}.XXXXXX")"
   echo '};'
 } >"${tmp}"
 chmod 0644 "${tmp}"
-mv -f "${tmp}" "${UUCONF}"
+if [[ "$(tail -n 1 "${tmp}")" == '};' ]]; then
+  mv -f "${tmp}" "${UUCONF}"
+else
+  rm -f "${tmp}"
+  echo "Could not write ${UUCONF}, so it stays as it was: df -h /etc says whether the disk is full." >&2
+  exit 1
+fi
 systemctl enable --now apt-daily.timer apt-daily-upgrade.timer >/dev/null 2>&1 ||
   echo "note: could not enable apt-daily-upgrade.timer, which runs unattended-upgrades" >&2
 if [[ -n "${reboot_at}" ]]; then
@@ -764,8 +778,10 @@ ssh_on && was_on=1
 getent group "${SSH_GROUP}" >/dev/null || groupadd --system "${SSH_GROUP}"
 if [[ ! -x "${SSHD}" ]]; then
   install -d -m 0755 /etc/ssh/sshd_config.d
-  policy >"${DROPIN}"
-  chmod 0644 "${DROPIN}"
+  if ! { policy >"${DROPIN}" && chmod 0644 "${DROPIN}" && cmp -s "${DROPIN}" <(policy); }; then
+    echo "Could not write the SSH policy, so no SSH server is installed: df -h /etc says whether the disk is full." >&2
+    exit 1
+  fi
   echo "Installing the SSH server, which takes keys alone from its first start"
   install_package openssh-server
 fi
@@ -887,8 +903,13 @@ put_back() {
 }
 changed=0
 tmp="$(mktemp "${DROPIN}.XXXXXX")"
-policy >"${tmp}"
-chmod 0644 "${tmp}"
+# A full disk cuts what is written, and an empty policy is one sshd takes, with
+# passwords let in again.
+if ! { policy >"${tmp}" && chmod 0644 "${tmp}" && sync "${tmp}" && cmp -s "${tmp}" <(policy); }; then
+  rm -f "${tmp}" "${old}"
+  echo "Could not write the SSH policy, so it stays as it was: df -h /etc says whether the disk is full." >&2
+  exit 1
+fi
 if cmp -s "${tmp}" "${DROPIN}"; then
   rm -f "${tmp}"
 else

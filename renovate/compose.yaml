@@ -34,6 +34,8 @@ services:
       RENOVATE_REPOSITORIES: ${RENOVATE_REPOSITORY:?RENOVATE_REPOSITORY must be set in .env}
       RENOVATE_ONBOARDING: "false"
       RENOVATE_REQUIRE_CONFIG: required
+      # A run given up on part way fails its unit, which alerts.
+      RENOVATE_EXIT_CODE_FOR_ERRORS: "true"
       # The three tasks renovate.json5 runs after a move, and nothing else.
       RENOVATE_ALLOWED_COMMANDS: '["^python3 tools/estate\\.py (sync-local-tags|facts --write|vm-image --write)$$"]'
       LOG_LEVEL: ${RENOVATE_LOG_LEVEL:-info}

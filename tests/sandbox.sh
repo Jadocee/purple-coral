@@ -603,7 +603,7 @@ cmd_rm() {
 # are pulled here, into the store the box reads, as tests/validate.sh --pull
 # pulls them on CI's runner.
 cmd_check() {
-  local runs=() opts=() mounts=() n=0 name=estate-sb-check vol=estate-sb-check-containers cfg images image rc
+  local runs=() opts=() mounts=() n=0 name="estate-sb-check-$$" vol="estate-sb-check-$$-containers" common cfg images image rc
   local sc=0 est=0 val=0 vruns=() r
   while (($#)); do
     case "$1" in
@@ -626,8 +626,13 @@ cmd_check() {
   done
   ((${#runs[@]})) || sc=1 est=1 val=1
   podman image exists "${IMAGE}" || die "No box image yet: tests/sandbox.sh build"
-  podman rm -f "${name}" >/dev/null 2>&1
-  podman volume rm -f "${vol}" >/dev/null 2>&1
+  # Named for this run, so two go side by side, and gone however it ends.
+  # shellcheck disable=SC2064  # both names as they are now
+  trap "podman rm -f -t 10 '${name}' >/dev/null 2>&1; podman volume rm -f '${vol}' >/dev/null 2>&1" EXIT
+  trap 'exit 130' INT TERM
+  # A linked worktree's git directory is elsewhere.
+  common="$(cd "${ROOT}" && realpath -- "$(git rev-parse --git-common-dir)")"
+  [[ "${common}" == "${ROOT}"/* ]] || mounts+=(-v "${common}:${common}:ro")
   podman create -q --name "${name}" --hostname check --privileged --systemd=always --network none \
     -v "${vol}:/var/lib/containers" -v "$(graphroot):/var/lib/estate-sandbox/images:ro" \
     -v "${ROOT}:/tree:ro" "${mounts[@]}" "${IMAGE}" >/dev/null || die "Could not make ${name}."
@@ -660,10 +665,6 @@ cmd_check() {
     if [[ "${est}" == 1 ]]; then echo "== tools/estate.py check"; python3 tools/estate.py check || status=1; fi
     if [[ "${val}" == 1 ]]; then echo "== tests/validate.sh --strict"; tests/validate.sh --strict "$@" || status=1; fi
     exit "${status}"' check "${sc}" "${est}" "${val}" "${opts[@]}" "${vruns[@]}"
-  rc=$?
-  podman rm -f -t 10 "${name}" >/dev/null 2>&1
-  podman volume rm -f "${vol}" >/dev/null 2>&1
-  return "${rc}"
 }
 
 # What a step asks, answered as the operator would: the standby's firewall

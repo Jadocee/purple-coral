@@ -44,7 +44,8 @@ pull: ## Pull the pinned images
 build: ## Pull the images made here, Wallos's and the household job's when jobs is on, from the estate's registry, or build them
 	@sudo ../tools/images.sh .
 
-update: up ## Pull and build what the checkout now pins, then recreate whatever changed
+update: up ## Pull and build what the checkout now pins, recreate whatever changed, then remove the images it replaced
+	$(STACK) prune
 
 logs: ## Follow every container's logs in the journal
 	@$(STACK) logs

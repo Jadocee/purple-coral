@@ -54,7 +54,7 @@ fi
 # Clearing the consecutive-failure counter, and the record of the last report,
 # belongs on success. For Type=oneshot ExecStartPost only runs once ExecStart
 # has succeeded, so this is the reset, and the next takeover is reported afresh.
-CLEARCOUNT="ExecStartPost=-/bin/rm -f /var/lib/standby-alert/%n.failures /var/lib/standby-alert/%n.sent"
+CLEARCOUNT="ExecStartPost=-/bin/rm -f /var/lib/standby-alert/%n.failures /var/lib/standby-alert/%n.sent /run/standby-alert/%n.failures /run/standby-alert/%n.sent"
 
 # Every five minutes, no catch-up: a missed run is simply the next one. The
 # timeout is far above the two dig probes and one arping it makes, and exists

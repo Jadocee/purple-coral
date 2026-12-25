@@ -88,6 +88,10 @@ case "${UNIT}" in
     ;;
 esac
 
+# In memory where /var/lib takes no write, as on a disk that is full or that
+# the kernel has made read-only: the count would stay at one, and the alert be
+# held for good.
+{ mkdir -p "${STATE_DIR}" && echo >"${STATE_DIR}/.write"; } 2>/dev/null || STATE_DIR=/run/standby-alert
 mkdir -p "${STATE_DIR}" 2>/dev/null || true
 counter="${STATE_DIR}/${UNIT}.failures"
 sent="${STATE_DIR}/${UNIT}.sent"
@@ -112,8 +116,8 @@ fi
 # How long this standby has been serving, from standby-watch's own record, so
 # the reader can tell the first report from a reminder.
 since=""
-if [[ "${UNIT}" == standby-watch.service && -r "${STATE_DIR}/vip-since" ]]; then
-  first="$(cat "${STATE_DIR}/vip-since" 2>/dev/null)"
+if [[ "${UNIT}" == standby-watch.service && -r "/var/lib/standby-alert/vip-since" ]]; then
+  first="$(cat "/var/lib/standby-alert/vip-since" 2>/dev/null)"
   [[ "${first}" =~ ^[0-9]+$ ]] &&
     since="$(printf '\nholding DNS_VIP since: %s (%s min)' "$(date -d "@${first}" '+%F %H:%M')" "$(( (now - first) / 60 ))")"
 fi

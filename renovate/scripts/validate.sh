@@ -256,7 +256,7 @@ if s.get("tmpfs"):
 if not clone_in_memory:
     out.append("FAIL Renovate'"'"'s clone, whose remote carries the token, is not on a tmpfs at /tmp/renovate/repos, so a run killed partway leaves the token on the disk")
 env = s.get("environment") or {}
-want = {"RENOVATE_PLATFORM": "github", "RENOVATE_ONBOARDING": "false", "RENOVATE_REQUIRE_CONFIG": "required",
+want = {"RENOVATE_PLATFORM": "github", "RENOVATE_EXIT_CODE_FOR_ERRORS": "true", "RENOVATE_ONBOARDING": "false", "RENOVATE_REQUIRE_CONFIG": "required",
         "RENOVATE_ALLOWED_COMMANDS": "[\"^python3 tools/estate\\\\.py (sync-local-tags|facts --write|vm-image --write)$\"]"}
 # The model prints an escaped dollar as written, and the container gets one.
 for k, v in want.items():
@@ -354,8 +354,8 @@ else
 fi
 
 # --- the schedule -----------------------------------------------------------
-# Monday's first six hours in Sydney are when renovate.json5 lets the week's
-# digest refresh be proposed. A run outside them never proposes it. The
+# Monday in Sydney is when renovate.json5 lets the week's digest refresh be
+# proposed. A run on another day never proposes it. The
 # timer's time, its weekday and its zone are held to renovate.json5's.
 json5=../renovate.json5
 if [[ ! -f "${json5}" ]]; then
@@ -380,7 +380,7 @@ if not rule:
     out.append("FAIL renovate.json5 has no schedule for its digest group, which the run's time is held to")
 else:
     f = rule.group(1).split()
-    lo, _, hi = f[1].partition("-")
+    lo, _, hi = ("0-23" if f[1] == "*" else f[1]).partition("-")
     if len(f) != 5 or f[4] != "1" or not (int(lo) <= hour <= int(hi or lo)):
         out.append(f"FAIL the run, Monday at {hour:02d}:{m.group(2)}, falls outside the digest group's schedule, {rule.group(1)!r}")
 print("\n".join(out) if out else f"OK Renovate runs on Mondays at {hour:02d}:{m.group(2)} in {zone}, inside the hours "

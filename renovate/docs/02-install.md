@@ -144,7 +144,7 @@ key, which the Pi then refuses until `RENOVATE_HOST_KEY` is the new one.
   accepted. Then revoke the old one in GitHub. Nothing needs a restart: the
   next run reads `.env` afresh.
 - **The run's time**: `RENOVATE_RUN_AT` in `scripts/lib.sh`, which
-  `validate.sh` holds inside Monday's first six hours in Sydney, the hours
+  `validate.sh` holds to Monday in Sydney, the day
   `renovate.json5` gives the week's digest refresh. Move both together, or
   neither.
 - **The scan's time**: `RENOVATE_SCAN_AT` in `scripts/lib.sh`, which

@@ -66,9 +66,9 @@ PVEFW
 }
 
 # The one schedule this VM keeps, in the zone renovate.json5 reads its own
-# schedule in: Monday 04:47 in Sydney, in either season, inside the first six
-# hours of Monday that renovate.json5 gives the week's digest refresh, so
-# that each week's run proposes it. schedule.sh installs it. validate.sh
+# schedule in: Monday 04:47 in Sydney, in either season. renovate.json5
+# gives the week's digest refresh the whole of Monday, so that a run the
+# host's quiet hours made late proposes it too. schedule.sh installs it. validate.sh
 # holds it to renovate.json5's timezone and digest schedule.
 # shellcheck disable=SC2034  # read by schedule.sh and validate.sh
 RENOVATE_RUN_AT="Mon *-*-* 04:47:00 Australia/Sydney"

@@ -116,8 +116,8 @@ retire() {
 # The line a unit alert.sh holds the first failure of takes, so that a
 # success clears the count alert.sh keeps.
 clears_alert() {
-  local kept="/var/lib/${STACK_PROJECT}-alert/%n"
-  echo "ExecStartPost=-/bin/rm -f ${kept}.failures ${kept}.sent"
+  local kept="${STACK_PROJECT}-alert/%n"
+  echo "ExecStartPost=-/bin/rm -f /var/lib/${kept}.failures /var/lib/${kept}.sent /run/${kept}.failures /run/${kept}.sent"
 }
 
 # Resources every five minutes, by host-health.sh: each filesystem's space and

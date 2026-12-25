@@ -885,6 +885,39 @@ stack_pull() {
   return "${failed}"
 }
 
+# The images an earlier pin named, which carry a digest and so never dangle:
+# each of a name the stacks use, whatever its profile, that is not the image
+# they name now. One a container uses stays, and so does any other name's.
+stack_prune() {
+  local names old id gone=0
+  names="$(python3 "${STACK_TOOLS}/quadlet.py" config "${ROOT}" --profile '*' --images)" && [[ -n "${names}" ]] ||
+    { echo "The stacks name no image, so none was removed." >&2; return 1; }
+  old="$(pm image ls --format json | python3 -I -c '
+import json, sys
+def name(ref):
+    ref = ref.split("@")[0]
+    head, _, last = ref.rpartition("/")
+    return (head + "/" if head else "") + last.split(":")[0]
+def digest(ref):
+    return name(ref) + "@" + ref.split("@")[1] if "@" in ref else ref
+wanted = sys.argv[2].split()
+now, names = {digest(ref) for ref in wanted}, {name(ref) for ref in wanted}
+keep, others = set(), {}
+for image in json.load(sys.stdin):
+    refs = [r for key in ("Names", "RepoTags", "RepoDigests") for r in image.get(key) or []]
+    if any(ref in now or digest(ref) in now for ref in refs):
+        keep.add(image["Id"])
+    elif refs and all(name(ref) in names or ref.startswith(sys.argv[1] + "/") for ref in refs):
+        others[image["Id"]] = 1
+print("\n".join(i for i in others if i not in keep))
+' "${IMAGE_REGISTRY:-ghcr.io/jadocee/purple-coral}" "${names}")" || return 1
+  for id in ${old}; do
+    ! pm image rm "${id}" >/dev/null 2>&1 || (( ++gone ))
+  done
+  pm image prune -f >/dev/null || return 1
+  echo "${gone} images no pin names any more removed, and every dangling one."
+}
+
 # The address a service fixes on a network, by the network's own name, as
 # the stacks give it, every profile on: nothing when it fixes none.
 stack_fixed_address() {
@@ -920,8 +953,10 @@ print(("localhost/" if svc.get("build") or svc.get("image") in built else "") + 
 #
 #   stack_run SERVICE [ARG...]
 #   stack_run -i -e KEY=VALUE -- SERVICE [ARG...]
-stack_run() {
-  local envf rc one image work args=() extra=() opts=() run=(--rm)
+# In a shell of its own, whose end removes the file of secrets however the run
+# ends, a stopped timer's included.
+stack_run() (
+  local envf one image work args=() extra=() opts=() run=(--rm)
   if [[ "${1:-}" == -* ]]; then
     while (( $# )) && [[ "$1" != -- ]]; do opts+=("$1"); shift; done
     (( $# )) || { echo "stack_run: options end with --, then the service" >&2; return 2; }
@@ -930,33 +965,28 @@ stack_run() {
   local svc="${1:?a service}"
   shift
   envf="$(mktemp)"
-  python3 "${STACK_TOOLS}/quadlet.py" env "${ROOT}" "${svc}" > "${envf}" || { rm -f -- "${envf}"; return 1; }
+  trap 'rm -f -- "${envf}"' EXIT
+  python3 "${STACK_TOOLS}/quadlet.py" env "${ROOT}" "${svc}" > "${envf}" || return 1
   [[ "${STACK_ROOTLESS:-0}" == 1 && "$(id -u)" != "$(stack_uid)" ]] && chown "$(stack_uid)" "${envf}"
   [[ "${STACK_ROOTLESS:-0}" == 1 || "$(id -u)" != 0 ]] && extra+=(--rootless)
   [[ -n "${STACK_RUN_AS:-}" ]] && extra+=(--name "${STACK_RUN_AS}")
   (( $# )) && extra+=(--no-command)
   mapfile -d '' -t args < <(python3 "${STACK_TOOLS}/quadlet.py" run-args "${ROOT}" "${svc}" --env-file "${envf}" "${extra[@]}")
-  if (( ${#args[@]} == 0 )); then
-    rm -f -- "${envf}"
-    return 1
-  fi
+  (( ${#args[@]} )) || return 1
   # Its image's files copied as up copies a unit's. podman run would do it
   # without a word and with a flush for each file, which took eleven minutes
   # for openNutrition's 42,000 on a disk as slow as the host's HDD.
   for one in "${args[@]}"; do
     [[ "${one}" == keep-id:uid=* ]] || continue
     image="$(stack_image "${svc}")"
-    [[ "${image}" == localhost/* ]] || stack_fetch "${image}" || { rm -f -- "${envf}"; return 125; }
+    [[ "${image}" == localhost/* ]] || stack_fetch "${image}" || return 125
     work="$(mktemp -d)"
     printf 'Image=%s\nUserNS=%s\n' "${image}" "${one}" >"${work}/${svc}.container"
     stack_copy "${work}"
     rm -rf -- "${work:?}"
   done >&2
   pm run "${run[@]}" "${opts[@]}" "${args[@]}" "$@"
-  rc=$?
-  rm -f -- "${envf}"
-  return "${rc}"
-}
+)
 
 # The ranges of subordinate IDs a rootless account maps its containers' users
 # onto: 65536 of each, after any range already given, so no two accounts

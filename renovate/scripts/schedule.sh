@@ -36,8 +36,8 @@ session="user@$(stack_uid).service"
 # nothing but ask GitHub and the registries. A run that ended well leaves a
 # stamp, which smoke.sh and alert.sh read for how long ago Renovate last ran
 # to the end. Persistent= runs a week the VM slept through at its next boot.
-# Outside Monday's first six hours that run proposes everything but the week's
-# digests, which wait for the next Monday.
+# After Monday that run proposes everything but the week's digests, which wait
+# for the next Monday.
 #
 # ExecStopPost= refreshes what the run proposed, for the gateway's dashboard,
 # whether it ended well or not. A refresh that fails changes nothing about

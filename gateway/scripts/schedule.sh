@@ -73,7 +73,7 @@ fi
 # Clearing the consecutive-failure counter belongs on success. For Type=oneshot
 # ExecStartPost only runs once ExecStart has succeeded, so this is the reset.
 # The .sent time goes with it, so the next outage alerts from its start.
-CLEARCOUNT="ExecStartPost=-/bin/rm -f /var/lib/gateway-alert/%n.failures /var/lib/gateway-alert/%n.sent"
+CLEARCOUNT="ExecStartPost=-/bin/rm -f /var/lib/gateway-alert/%n.failures /var/lib/gateway-alert/%n.sent /run/gateway-alert/%n.failures /run/gateway-alert/%n.sent"
 # The other half: a job that stops running fails nothing, so each also tells
 # its push monitor in Uptime Kuma that it succeeded, and silence past the
 # monitor's interval is the alert. The leading '-' keeps Kuma being down from

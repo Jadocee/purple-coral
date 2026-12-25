@@ -185,10 +185,10 @@
       versioning: "regex:^qemu-v(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)$",
     },
     {
-      description: "A tag rebuilt upstream, its release unchanged: one pull request a week for all of them, on the Monday morning Renovate's VM runs it.",
+      description: "A tag rebuilt upstream, its release unchanged: one pull request a week for all of them, on the Monday Renovate's VM runs it, however late.",
       matchUpdateTypes: ["digest"],
       groupName: "digests of images rebuilt under their tags",
-      schedule: ["* 0-5 * * 1"],
+      schedule: ["* * * * 1"],
     },
     {
       description: "A Debian archive dates no release, so the three days' age cannot be counted: the request is proposed at once, and waits for a person, who merges it.",
@@ -214,7 +214,7 @@
     },
     {
       matchDatasources: ["github-releases"],
-      matchPackageNames: ["nvidia-container-toolkit-base"],
+      matchDepNames: ["nvidia-container-toolkit-base"],
       labels: ["pins", "read-the-notes"],
       prBodyNotes: ["The media VM's gpu step installs this pin at its next make reload with GPU=nvidia, from nvidia.github.io/libnvidia-container/stable/deb/amd64/, whose Packages must list it first: a release on GitHub can come before the package. Its nvidia-cdi-refresh service writes the card's spec for Podman, so read the release's notes for CDI before merging, and run tests/media-vm.sh on the branch: a hook that writes in a new folder stops media-ollama, whose root is read-only."],
     },
@@ -231,7 +231,7 @@
     },
     {
       description: "The hub and the media VM's agent move together, as the gateway's validate.sh holds them to one release.",
-      matchPackageNames: ["amir20/dozzle", "docker.io/amir20/dozzle"],
+      matchPackageNames: ["docker.io/amir20/dozzle"],
       groupName: "Dozzle, the hub and the media VM's agent",
     },
     {
@@ -242,11 +242,11 @@
     {
       description: "Read before merging: what each guards is the boundary itself.",
       matchPackageNames: [
-        "traefik",
+        "docker.io/library/traefik",
         "ghcr.io/goauthentik/server",
-        "crowdsecurity/crowdsec",
-        "adguard/adguardhome",
-        "klutchell/unbound",
+        "docker.io/crowdsecurity/crowdsec",
+        "docker.io/adguard/adguardhome",
+        "docker.io/klutchell/unbound",
         "ghcr.io/wg-easy/wg-easy",
         "github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin",
       ],
@@ -254,7 +254,7 @@
       prBodyNotes: ["This pin guards the boundary: read its release notes and the source of what changed before merging."],
     },
     {
-      matchPackageNames: ["traefik"],
+      matchPackageNames: ["docker.io/library/traefik"],
       prBodyNotes: ["Move the gw-traefik tag in gateway/stacks/core.yaml with this pin: gateway/images/traefik/Dockerfile builds it."],
     },
     {
@@ -262,7 +262,7 @@
       prBodyNotes: ["gateway/images/traefik/Dockerfile's build fails until its ADD carries this release's sha256: fetch the archive its address names, read it against the release's tag, and set the checksum it hashes to."],
     },
     {
-      matchPackageNames: ["adguard/adguardhome", "klutchell/unbound"],
+      matchPackageNames: ["docker.io/adguard/adguardhome", "docker.io/klutchell/unbound"],
       prBodyNotes: ["The Pi runs this pin, and so does the standby where failover is on. CI and the gateway's validate.sh hold the two equal. With a standby, move it first, then the Pi (gateway/docs/07-standby.md)."],
     },
     {
@@ -304,7 +304,7 @@
     },
     {
       description: "Held, as each check-tags.sh holds it: a Postgres major moves once its data is carried to a new cluster, not with a tag.",
-      matchPackageNames: ["postgres", "docker.io/library/postgres"],
+      matchPackageNames: ["docker.io/library/postgres", "docker.io/postgis/postgis"],
       matchUpdateTypes: ["major"],
       enabled: false,
     },
@@ -353,7 +353,7 @@
       // a major, and the listing dates none.
       description: "Debian's cloud image, built weekly: the newest proposed in a month's first week, since each VM upgrades its packages on its first boot. The move's IMAGE_SHA512 is set from Debian's SHA512SUMS beside it.",
       matchDepNames: ["debian-cloud-image"],
-      schedule: ["* 0-5 1-7 * 1"],
+      schedule: ["* * 1-7 * 1"],
       minimumReleaseAgeBehaviour: "timestamp-optional",
       dependencyDashboardApproval: false,
       postUpgradeTasks: {

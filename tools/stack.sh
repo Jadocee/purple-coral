@@ -51,7 +51,7 @@
 #                                           run --rm ran it, removed when it ends
 #   tools/stack.sh <dir> pull [profile...]  every image the enabled services pull, or
 #                                           those of the profiles named
-#   tools/stack.sh <dir> prune              dangling images, those no tag names
+#   tools/stack.sh <dir> prune              removes the images earlier pins named
 #   tools/stack.sh <dir> podman <args...>   podman itself, as the stacks run it:
 #                                           root's, or the service account's
 #
@@ -229,7 +229,7 @@ case "${cmd}" in
     stack_run "${svc}" "$@"
     ;;
   pull) stack_pull "$@" ;;
-  prune) pm image prune -f ;;
+  prune) stack_prune ;;
   podman)
     [[ $# -ge 1 ]] || usage
     pm "$@"

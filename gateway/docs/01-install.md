@@ -936,7 +936,9 @@ What stays, either way:
 The rest goes: every `gw-` container, `gw_` volume and `gw_` network, the
 `gateway-*` units and the logrotate file `schedule.sh` installed, the
 failure counters, the heartbeat's and the smoke test's state, the dumps a
-Postgres upgrade kept and the rendered configuration. AppArmor's profile for
+Postgres upgrade kept, the rendered configuration and the secret files under
+`/etc/selfhost-gateway`. `.env` and the backups still hold every secret, so wipe
+the card of a Pi leaving service. AppArmor's profile for
 crun comes back on, if the host step turned it off.
 
 With failover on, the standby answers the LAN from the stop until this Pi's
@@ -950,8 +952,10 @@ With failover off, the LAN has no DNS from the stop until AdGuard answers.
 in `/var/lib/gateway-reinstall/unfinished` with the backup it took. Run
 again without that, `make reinstall` refuses, since a new backup would hold
 what the first run left rather than what it removed. `FROM=` that backup
-goes on, and so does `NO_BACKUP=1` for a run that took none. Finished by hand
-instead, remove the record.
+goes on, and so does `NO_BACKUP=1` for a run that took none. One whose restore
+stopped part way prints that restore's own command. Once the removal is done,
+`setup.sh` is the way on, which it prints, and a whole run of it removes the
+record. Finished by hand instead, remove the record.
 
 `make purge` is the removal alone, leaving the gateway uninstalled: for a Pi
 leaving service, or before a new `.env`. It takes no backup, and keeps what
@@ -959,7 +963,7 @@ the table keeps, `ACME=1` aside.
 
 ### A new `.env` over an old install
 
-A new `.env` gets new secrets, and four volumes keep state bound to the old
+A new `.env` gets new secrets, and five volumes keep state bound to the old
 ones:
 
 | Volume | Holds | Bound to |
@@ -968,6 +972,7 @@ ones:
 | `gw_authentik_db` | the Postgres role Authentik logs in as | `PG_PASS` |
 | `gw_crowdsec_data` | the `traefik` and `firewall` bouncers | the two bouncer keys |
 | `gw_uptime_kuma` | Uptime Kuma's `admin` account | `UPTIME_KUMA_PASSWORD` |
+| `gw_adguard_conf` | AdGuard's `admin` account, with its clients and the rules and lists added by hand | `ADGUARD_PASSWORD` |
 
 A new `.env` also has new seeds, and so new client secrets, while each VM keeps
 the ones it derived from the old seed. Either put each VM's `SSO_SEED` back as

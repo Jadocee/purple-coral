@@ -57,10 +57,11 @@ was made under is set, so a change of password signs every member out, and a
 notification that fails is tried again over two hours, then kept 15 days
 among its failed notifications for a retry.
 
-An image a pin moved away from stays on the data disk, and ConvertX's alone
-is 5.6 GB. Once `make smoke` passes, with the stack up,
+`make update` ends by removing the images earlier pins named, ConvertX's
+alone being 5.6 GB. After a `make reload`, `../tools/stack.sh . prune` does
+the same. For the rest, once `make smoke` passes, with the stack up,
 `../tools/stack.sh . podman image prune -a` removes every image no
-container uses, the replaced ones among them. An image still pinned that it
+container uses. An image still pinned that it
 removes, an optional service's switched off or the smoke test's probe, comes
 back with the next `make reload` or `make update`, which pull and build
 what is enabled, and the probe with the next `make smoke`. Never run it with
@@ -294,7 +295,7 @@ same figures, and fails while the timer is not running.
 | `backup.sh` or `make smoke` says the Omada controller has written no backup | **Backup Schedule** is off, or has not run since it was turned on. It writes to `CONFIG_ROOT/omada/data/autobackup` (docs/03-services.md, The Omada controller) |
 | The Omada controller stops at its start after its pin moved, its log saying the upgrade precheck failed | It was not run on the release before long enough to write `CONFIG_ROOT/omada/data/db/upgrade_precheck.json`, or that file counts devices whose firmware the new release drops. Move the pin back, start it, update those devices' firmware from it, then move the pin again. Its data is left as it was |
 | Stopping the Omada controller takes the whole minute | Its own scheduler holds the stop after its database has closed, and Podman kills it at the grace period. Its MongoDB logs its shutdown in `CONFIG_ROOT/omada/logs/mongod.log` first (docs/records.md) |
-| The disk fills | Superseded images (`../tools/stack.sh . podman image prune -a`, under Updating), a day of ConvertX's uploads and results, or `BACKUP_KEEP` archives that have grown. `df -h /`, `../tools/stack.sh . podman system df` and `sudo du -sh CONFIG_ROOT BACKUP_DEST` say which |
+| The disk fills | Superseded images (`../tools/stack.sh . prune`, under Updating), a day of ConvertX's uploads and results, or `BACKUP_KEEP` archives that have grown. `df -h /`, `../tools/stack.sh . podman system df` and `sudo du -sh CONFIG_ROOT BACKUP_DEST` say which |
 | `make up` or the `stack` step says a service is left out, or stays as it is, as its image is not here | The registry refused the image, holds none or did not answer: the lines above say which. Docker Hub limits anonymous pulls by address, and a pull tried again later passes. `make up` tries each again, and builds one made here (docs/registry.md at the root) |
 | Every command that renders the stacks stops with `required variable ... is missing a value` | `.env` lacks a variable a newer stack requires: `make reload` generates the secrets. Anything else, copy from `.env.example` |
 | `sudo nft list tables` names no `inet apps` after firewall work | Something flushed the whole ruleset, and the VM's own table went with it: the hold on what reaches the published ports and on the account's egress. The containers run on, as their rules are in the account's own namespace. `sudo systemctl restart nftables` loads it again. `firewall.sh` never flushes, and its drop-in stops `systemctl restart nftables` doing it |

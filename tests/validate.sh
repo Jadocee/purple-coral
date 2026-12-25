@@ -145,13 +145,13 @@ work="${scratch}/tree"
 mkdir "${work}"
 (cd "${ROOT}" && git ls-files -z --cached --others --exclude-standard | tar --null -T - -cf -) |
   tar -xf - -C "${work}"
-for d in "${DIRS[@]}"; do
-  install -m 600 "${ROOT}/tests/fixtures/${d}.env" "${work}/${d}/.env"
-done
 for patch in "${patches[@]}"; do
   (cd "${work}" && git apply --whitespace=nowarn "${patch}") ||
     { echo "${patch} does not apply to the tree as it is." >&2; exit 2; }
   echo "== planted: ${patch}"
+done
+for d in "${DIRS[@]}"; do
+  install -m 600 "${work}/tests/fixtures/${d}.env" "${work}/${d}/.env"
 done
 
 failover_env() {
@@ -161,8 +161,8 @@ failover_env() {
     -addext "subjectAltName=IP:192.168.0.3" -addext "basicConstraints=critical,CA:FALSE" \
     -addext "keyUsage=critical,digitalSignature" -addext "extendedKeyUsage=serverAuth" 2>/dev/null
   chmod 644 "${cert}"
-  install -m 600 "${ROOT}/tests/fixtures/gateway.env" "${work}/gateway/.env"
-  overlay_env "${work}/gateway/.env" "${ROOT}/tests/fixtures/gateway-failover.env"
+  install -m 600 "${work}/tests/fixtures/gateway.env" "${work}/gateway/.env"
+  overlay_env "${work}/gateway/.env" "${work}/tests/fixtures/gateway-failover.env"
   sed -i '/^STANDBY_ADGUARD_CERT=/d' "${work}/gateway/.env"
   printf 'STANDBY_ADGUARD_CERT=%s\n' "${cert}" >>"${work}/gateway/.env"
 }
@@ -181,7 +181,7 @@ fi
 is_install() { [[ " ${INSTALLS[*]} " == *" $1 "* ]]; }
 for run in "${runs[@]}"; do
   if is_install "${run}"; then
-    "${ROOT}/tests/install-env.sh" "${scratch}/installs" "${work}" >"${scratch}/installs.out" 2>&1 ||
+    "${work}/tests/install-env.sh" "${scratch}/installs" "${work}" >"${scratch}/installs.out" 2>&1 ||
       { cat "${scratch}/installs.out"; echo "== an install stopped before its validate step, as above, so nothing ran"; exit 1; }
     break
   fi
@@ -202,7 +202,7 @@ for run in "${runs[@]}"; do
   elif [[ "${run}" == gateway-failover ]]; then
     failover_env
   elif [[ "${run}" == gateway || "${run}" == gateway-pi ]]; then
-    install -m 600 "${ROOT}/tests/fixtures/gateway.env" "${work}/gateway/.env"
+    install -m 600 "${work}/tests/fixtures/gateway.env" "${work}/gateway/.env"
     if [[ "${run}" == gateway-pi ]]; then
       sed -i -E 's/^(PROXMOX_HOST|VM_[A-Z0-9_]+_HOST|DMZ_(WEB|API)_HOST)=.*/\1=/' "${work}/gateway/.env"
     fi

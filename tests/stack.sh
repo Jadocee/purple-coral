@@ -21,7 +21,9 @@
 # that a rootless service runs under a user of its own are copied for it once,
 # before its unit starts or before a one-off run of it, and by that start
 # where the copy fails. A down returns once every container has stopped, and
-# passes where none is installed. Each case states what it expects, and the
+# passes where none is installed. A prune removes the image a pin moved away
+# from and no other, and a one-off run that is stopped leaves no secret in a
+# file. Each case states what it expects, and the
 # run exits 1 if any does not hold. Run it when tools/stack.sh's up or down,
 # the units' install or the wait in tools/podman.sh, health_cmd in
 # tools/quadlet.py, tools/stack-why.py or tools/images.sh changes (the
@@ -39,7 +41,7 @@ set -uo pipefail
 source "$(dirname "$0")/lib.sh"
 if [[ "${1:-}" != --inside ]]; then
   IMAGE=localhost/estate-sandbox:trixie
-  BOX=estate-stack-test
+  BOX="estate-stack-$$"
   [[ $EUID -eq 0 ]] || { echo "Run it as root: a box is a privileged container." >&2; exit 2; }
   podman image exists "${IMAGE}" || { echo "No box image yet: tests/sandbox.sh build" >&2; exit 2; }
   work="$(mktemp -d)"
@@ -916,6 +918,34 @@ expect "one that fails to copy them says so once, and passes as a unit's own sta
 told rk-once
 expect "a one-off for another user has them copied before it runs, says so and uses that copy" is \
   "${rc} $(copying once) ${out##*$'\n'}" "0 3 1 ran"
+
+section "9. what an update leaves behind"
+for p in pl rl; do
+  mkdir -p "${PLANT}/old-${p}"
+  date >"${PLANT}/old-${p}/older"
+  old="$(tar -C "${PLANT}/old-${p}" -cf - . | "${PLANT}/tools/stack.sh" "${PLANT}/${p}" podman import -q - "sb.test/plant:${p}")"
+  date +%N >"${PLANT}/old-${p}/older"
+  tar -C "${PLANT}/old-${p}" -cf - . | "${PLANT}/tools/stack.sh" "${PLANT}/${p}" podman import -q - "other.test/kept:${p}" >/dev/null
+  out="$("${PLANT}/tools/stack.sh" "${PLANT}/${p}" prune 2>&1)"
+  expect "${p}: prune removes the image a pin moved away from" is "$?|${out%%,*}" "0|1 images no pin names any more removed"
+  for one in "${old} 1" "other.test/kept:${p} 0" "sb.test/plant 0"; do
+    "${PLANT}/tools/stack.sh" "${PLANT}/${p}" podman image exists "${one% *}"
+    expect "... and $([[ ${one#* } == 1 ]] && echo "it is gone" || echo "${one% *} stays")" is "$?" "${one#* }"
+  done
+done
+export TMPDIR="${PLANT}/tmp-run"
+mkdir -p "${TMPDIR}"
+"${PLANT}/tools/stack.sh" "${PLANT}/pl" run held >/dev/null 2>&1 &
+run=$!
+for _ in {1..60}; do [[ ! -s "$(ls "${TMPDIR}"/tmp.* 2>/dev/null | head -n 1)" ]] || break; sleep 0.5; done
+expect "a one-off run has its environment in a file" is "$(find "${TMPDIR}" -type f | wc -l)" 1
+sleep 2
+pkill -TERM -P "${run}"
+kill -TERM "${run}" 2>/dev/null
+wait "${run}" 2>/dev/null
+for _ in {1..40}; do [[ -n "$(find "${TMPDIR}" -type f)" ]] || break; sleep 0.5; done
+expect "... which goes when the run is stopped" is "$(find "${TMPDIR}" -type f | wc -l)" 0
+unset TMPDIR
 
 : >/run/plant/ended
 finish

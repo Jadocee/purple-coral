@@ -272,7 +272,9 @@ apt_update() {
   (( updated )) && return 0
   wait_for_apt || exit 1
   echo "Fetching apt's package lists"
-  apt-get update -q >/dev/null || die "apt-get update failed, as it says above."
+  # A source that is away for a moment does not matter here, though the daily
+  # run counts it (tools/host-baseline.sh).
+  apt-get update -q -o APT::Update::Error-Mode=persistent >/dev/null || die "apt-get update failed, as it says above."
   updated=1
 }
 apt_install() {

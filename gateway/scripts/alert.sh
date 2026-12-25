@@ -71,6 +71,10 @@ if [[ "${UNIT}" == gateway-standby-sync.service || "${UNIT}" == gateway-heartbea
   repeat_secs=3600
 fi
 
+# In memory where /var/lib takes no write, as on a disk that is full or that
+# the kernel has made read-only: the count would stay at one, and the alert be
+# held for good.
+{ mkdir -p "${STATE_DIR}" && echo >"${STATE_DIR}/.write"; } 2>/dev/null || STATE_DIR=/run/gateway-alert
 mkdir -p "${STATE_DIR}" 2>/dev/null || true
 counter="${STATE_DIR}/${UNIT}.failures"
 count=$(( $(cat "${counter}" 2>/dev/null || echo 0) + 1 ))
