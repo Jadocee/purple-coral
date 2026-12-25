@@ -141,7 +141,7 @@ Not run: the whole of this VM's `setup.sh` after a purge.
 
 `tests/media-vm.sh` ran the `storage` and `gpu` steps in a privileged
 container of the pinned `debian:trixie` image, with trixie's own archive, on
-kernel 6.18: 93 passed, 0 failed, 0 skipped. The container's sources were
+kernel 6.18: 104 passed, 0 failed, 0 skipped. The container's sources were
 the cloud image's, naming the archive in mirror lists.
 
 - `storage`, on loop disks. With no disk it changed nothing and said so. A
@@ -171,7 +171,7 @@ the cloud image's, naming the archive in mirror lists.
   named `compose.gpu-intel.yaml`.
 - NVIDIA's card: `contrib` and `non-free` joined the sources, and the
   driver's packages were installed at 550.163.01-2. DKMS 3.2.2 built the
-  module for `linux-headers-amd64` 6.12.121-1. With Secure Boot on, DKMS's
+  module for `linux-headers-amd64` 6.12.122-1. With Secure Boot on, DKMS's
   key was queued with a one-time password given twice and printed, and the
   step stopped. `nouveau` holding the card and a module that would not load
   were each refused, the second showing what DKMS built. NVIDIA's
@@ -181,15 +181,23 @@ the cloud image's, naming the archive in mirror lists.
   ran. A second run installed and changed nothing. `--check` failed a
   missing spec and a refresh disabled, and the step refused a refresh that
   failed.
+- The toolkit wrote its own spec from those packages, and Debian's Podman
+  5.4.2 and crun 1.21 made a container on it with the root options of each
+  unit given the card. NVIDIA's hooks did their work on each: the writable
+  roots of Jellyfin, Tdarr and Dispatcharr, and Ollama's read-only one.
+  Without any one of Ollama's four tmpfs, a hook was refused by the
+  read-only root and crun made no container. Without `dev` on `/dev/dri`'s,
+  nothing could open the card's nodes. `libEGL_nvidia.so.0` answered
+  Vulkan's loader with no library of X11's.
 - On 2026-12-15, `nvidia-container-toolkit-base` 1.20.3-1, taken before the
   three days the estate waits, installed in a Debian 13 container from
   NVIDIA's repository with the key kept here. It gave its version, 1.20.3,
   and holds the same refresh units. Its changes fix CDI's refresh for a
   device group other than 0 and an iGPU's device beside a card, and limit
   the GDS udev mount to the device database.
-- Not run: a card. `modprobe`, `nvidia-smi`, `mokutil` and the refresh
-  were stood in for, the last writing a spec `nvidia-ctk` listed as
-  `nvidia.com/gpu=all` (docs/gaps.md, item 5).
+- Not run: a card. `modprobe`, `nvidia-smi`, `mokutil` and systemd were
+  stood in for, and so were the card's nodes and NVML's answers, from which
+  `nvidia-ctk` wrote the spec (docs/gaps.md, item 5).
 
 ### The card at the VM's start (2026-12-24)
 
@@ -1003,8 +1011,15 @@ nodes, the module's file under `/proc/driver` and the socket of
   write files in `/tmp` and `/ollama` alone, and it held no capability. With
   the VM's firewall loaded, its port answered the Pi's address and dropped
   another on the LAN.
+- As the server started, the loader dropped the driver's own ICD,
+  "libXext.so.6: cannot open shared object file", and opened the EGL library
+  the estate's names. Called by a small program in the same image, that
+  library looked for the module and for a card on the PCI bus, and gave up
+  for want of both. The server ran on the CPU.
 - `scripts/ollama.sh`, with a model of 270 MB pinned in `.env`, passed the
-  model, made the alias and failed the answer, as it must with no card.
+  model, made the alias and failed the answer, as it must with no card. On a
+  container made before the VM had the EGL library, it stopped at once and
+  named `make gpu`.
 - Without `compose.gpu-nvidia.yaml`, or with Intel's file, every unit
   rendered as before. Without either, Ollama's was healthy, had no node of
   the card's and answered on the CPU.

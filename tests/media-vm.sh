@@ -467,8 +467,7 @@ expect "contrib and non-free join the release's sources" \
   eval '(( $(grep -c "^Components: main non-free-firmware contrib non-free$" /etc/apt/sources.list.d/debian.sources) == 2 ))'
 expect "the driver's packages are installed" \
   installed linux-headers-amd64 nvidia-kernel-dkms nvidia-smi libcuda1 libnvcuvid1 libnvidia-encode1 nvidia-vulkan-icd \
-  nvidia-persistenced
-expect "Debian's Vulkan driver puts its ICD where the toolkit finds it" eval '[[ -s /usr/share/vulkan/icd.d/nvidia_icd.json ]]'
+  libegl-nvidia0 nvidia-persistenced
 expect "DKMS built NVIDIA's module for trixie's kernel" eval 'dkms status 2>/dev/null | grep -Eq "^nvidia-current/.*: installed"'
 # After DKMS, which must find its compiler among the driver's own packages.
 apt-get install -y -qq --no-install-recommends gcc libc6-dev >/dev/null 2>&1 &&
@@ -506,7 +505,7 @@ expect "and COMPOSE_FILE gains NVIDIA's file" eval '[[ "$(envget COMPOSE_FILE)" 
 run "${G}" --check
 expect "--check passes nvidia-smi" clean "OK    nvidia-smi names the card"
 expect "--check passes the spec" has "${out}" "OK    /var/run/cdi/nvidia.yaml gives Podman the card"
-expect "--check passes the Vulkan driver in it" has "${out}" "OK    /var/run/cdi/nvidia.yaml gives containers NVIDIA's Vulkan driver"
+expect "--check passes the EGL library in it" has "${out}" "OK    /var/run/cdi/nvidia.yaml gives containers the EGL library"
 expect "--check passes nvidia-persistenced" has "${out}" "OK    nvidia-persistenced keeps the card set up between transcodes"
 sum="$(sha256sum "${W}/.env" /etc/apt/sources.list.d/*)"
 run "${G}"
@@ -518,7 +517,7 @@ expect "and leaves nvidia-persistenced running" \
 rm -f /var/run/cdi/nvidia.yaml
 run "${G}" --check
 expect "--check fails a missing spec" has "${out}" "FAIL  /var/run/cdi/nvidia.yaml gives Podman no nvidia.com/gpu=all"
-expect "and the Vulkan driver it lacks" has "${out}" "FAIL  /var/run/cdi/nvidia.yaml gives containers no Vulkan driver"
+expect "and the EGL library it lacks" has "${out}" "FAIL  /var/run/cdi/nvidia.yaml gives containers no EGL library"
 rm -f /stub/enabled.nvidia-cdi-refresh.service
 run "${G}" --check
 expect "--check fails nvidia-cdi-refresh disabled" has "${out}" "FAIL  nvidia-cdi-refresh.service is not enabled"
@@ -538,6 +537,13 @@ section "gpu: a container on the toolkit's spec, its root as each unit's"
 apt-get install -y -qq --no-install-recommends podman crun busybox-static python3-yaml >/dev/null 2>&1 ||
   { echo "apt-get could not install Podman"; exit 2; }
 systemctl restart nvidia-cdi-refresh.service >/dev/null 2>&1
+icd() { python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["ICD"][sys.argv[2]])' "$@"; }
+ICD="${W}/config/static/ollama/nvidia_icd.json"
+VK="$(icd "${ICD}" library_path)"
+expect "Ollama's ICD file names the Vulkan version Debian's does" \
+  eval '[[ "$(icd "${ICD}" api_version)" == "$(icd /usr/share/vulkan/icd.d/nvidia_icd.json api_version)" ]]'
+expect "and ${VK}, which answers Vulkan's loader and needs no library of X11's" \
+  eval 'python3 -I -c "import ctypes, sys; ctypes.CDLL(sys.argv[1]).vk_icdGetInstanceProcAddr" "${VK}" && ! ldd "/usr/lib/x86_64-linux-gnu/nvidia/current/${VK}" | grep -q libX'
 # The module's own file, for the hook that keeps the driver in a container
 # from making nodes.
 mkdir -p /stub/driver/nvidia
@@ -574,7 +580,7 @@ made() {
       AddDevice) flags+=(--device "${value}") ;;
     esac
   done < <(sed "${2:-}" "/units/media-$1.container")
-  podman --storage-driver vfs run "${flags[@]}" --rootfs "${root}" /bin/sh /bin/hooked libcuda.so.1 || status=$?
+  podman --storage-driver vfs run "${flags[@]}" --rootfs "${root}" /bin/sh /bin/hooked "${VK}" || status=$?
   cat /stub/hooks.log
   return "${status}"
 }

@@ -27,3 +27,8 @@ services:
       - /etc:mode=0755
       - /run:mode=0755
       - /dev/dri:mode=0755,dev
+    # NVIDIA's Vulkan by its EGL library. The file the driver brings names
+    # its GLX one, which needs an X11 library the image lacks
+    # (docs/decisions.md, Ollama on the card through Vulkan).
+    volumes:
+      - ./config/static/ollama/nvidia_icd.json:/usr/share/vulkan/icd.d/nvidia_egl_icd.json:ro

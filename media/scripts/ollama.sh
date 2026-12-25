@@ -61,6 +61,10 @@ OLLAMA_NUM_CTX="${OLLAMA_NUM_CTX:-${PIN_CTX}}"
   die "OLLAMA_MODEL or OLLAMA_NUM_CTX is not as make validate holds them: a model and its tag, and a number of tokens"
 [[ "$(pm inspect -f '{{.State.Running}}' media-ollama 2>/dev/null)" == true ]] ||
   die "media-ollama is not running: sudo ../tools/stack.sh . up ollama"
+# What Vulkan reaches the card through. The gpu step brings it to the VM, and
+# the card's spec gives it to a container as that is made.
+pm exec media-ollama test -e /usr/lib/x86_64-linux-gnu/nvidia/current/libEGL_nvidia.so.0 ||
+  die "media-ollama lacks the EGL library of NVIDIA's driver, so it would answer on the CPU: make gpu, then sudo ../tools/stack.sh . restart ollama"
 
 # One call to the server, its answer on stdout. A model's first load reads
 # 2.5 GB from disk and hands it to the card, so a generate may take a minute.

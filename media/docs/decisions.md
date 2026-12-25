@@ -4796,10 +4796,12 @@ each backup carries pieces of whatever was playing.
 ### Ollama on the card through Vulkan (2026-12-15)
 
 Ollama serves the model Inbox Zero reads mail with on the 1070 Ti
-through its Vulkan backend, on Debian's 550 driver and that driver's Vulkan
-ICD, `nvidia-vulkan-icd`, which the `gpu` step installs. The model is Qwen3
-4B Instruct 2507 at Q4_K_M, pinned in `scripts/ollama.sh` by its manifest's
-digest, with 16384 tokens of context.
+through its Vulkan backend, on Debian's 550 driver. Vulkan's loader opens
+that driver by its EGL library, which
+`config/static/ollama/nvidia_icd.json` names. The `gpu` step installs it,
+`libegl-nvidia0`, beside `nvidia-vulkan-icd`. The model is Qwen3 4B Instruct
+2507 at Q4_K_M, pinned in `scripts/ollama.sh` by its manifest's digest, with
+16384 tokens of context.
 
 **Why.** Ollama's CUDA build for Linux is CUDA 12.8, and it sets aside a
 card below compute capability 7.0 while the driver is older than 570
@@ -4810,9 +4812,16 @@ alone. NVIDIA's own repository for Debian 13 starts at 590, which drives no
 Pascal card, and the 580 in its repository for Debian 12 is signed by a key
 whose self-signature is SHA-1, which trixie's apt refuses from 2026-02-01.
 Vulkan needs none of that: the image's Vulkan runner keeps the card CUDA set
-aside, and the toolkit's spec gives a container the ICD and the driver's
-libraries once Debian's package holds them (`internal/discover/graphics.go`
-at v1.20.3).
+aside, and the toolkit's spec gives a container the driver's libraries once
+Debian's packages hold them (`internal/discover/graphics.go` at v1.20.3).
+
+The spec also gives the driver's own ICD file, which names its GLX library.
+That one needs `libXext`, which Ollama's image lacks, so the loader drops
+it, and with `libXext` there it still refuses the loader without GLVND's
+`libEGL` and the driver's EGL library beside it. NVIDIA's README for
+550.163.01 names that EGL library, `libEGL_nvidia.so.0`, as the ICD where
+X11's client libraries are absent. In Ollama's image it loads by itself and
+goes straight to looking for the card.
 
 The model is the largest that leaves the card to Jellyfin as well. With
 16384 tokens of context it took 5.1 GiB, measured on Ollama 0.40.22, and
@@ -4825,8 +4834,9 @@ before any context. The context is four times Ollama's own on a card under
 rules and tools outgrows.
 
 **What a naive change would break.** CUDA asked for by a setting or a newer
-image: the 550 driver keeps the card from it all the same, and Ollama
-answers on Vulkan, or on the CPU without the ICD. NVIDIA's 580 from its
+image: the 550 driver keeps the card from it all the same. The ICD file or
+`libegl-nvidia0` dropped: the loader finds no driver it can open, and Ollama
+answers on the CPU, its log saying no more than that. NVIDIA's 580 from its
 Debian 12 repository: apt refuses its key. A larger model or context: the
 model no longer fits beside Jellyfin's transcodes, Ollama splits it onto the
 CPU, and the container's 2 GiB stops it there. The pin's digest dropped: a

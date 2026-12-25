@@ -24,11 +24,12 @@ through. What ran in its place (docs/records.md):
   the codecs it is told to as NVDEC and NVENC refuse them. The samples it
   decodes were made by the real FFmpeg for all twelve names, and the
   tone-mapping filter's options were checked against it.
-- `scripts/ollama.sh` against Ollama's pinned image on the CPU, and Debian's
-  Vulkan ICD installed by the `gpu` step.
+- `scripts/ollama.sh` against Ollama's pinned image on the CPU.
 - `media-ollama`'s unit on the spec the toolkit writes for Debian's real
   driver packages, with NVML's answers and the card's nodes stood in for. The
-  toolkit's hooks ran for real on its read-only root, and it turned healthy.
+  toolkit's hooks ran for real on its read-only root, it turned healthy, and
+  its Vulkan opened NVIDIA's driver, which looked for the card and found
+  none.
 
 The operator's installs, on 2026-12-24 and the day after, held the card on
 `vfio-pci` after the host's restart, started the VM with it, loaded NVIDIA's

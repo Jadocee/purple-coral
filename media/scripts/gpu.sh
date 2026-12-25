@@ -14,11 +14,12 @@
 #   nvidia  Debian's own driver, the 550 branch trixie carries, which still
 #           supports Pascal, from its non-free component: built by DKMS for
 #           each kernel and loaded at once, as the VM's first boot kept
-#           nouveau off the card. Its Vulkan driver beside it, which Ollama
-#           runs on, as it sets CUDA aside below the 570 branch on Pascal
-#           (docs/decisions.md, Ollama on the card through Vulkan). NVIDIA's
-#           container toolkit at ../tools/host-packages.txt's pin, whose
-#           nvidia-cdi-refresh writes the card's spec for Podman at each boot.
+#           nouveau off the card. Its Vulkan driver and its EGL library
+#           beside it, which Ollama runs on, as it sets CUDA aside below the
+#           570 branch on Pascal (docs/decisions.md, Ollama on the card
+#           through Vulkan). NVIDIA's container toolkit at
+#           ../tools/host-packages.txt's pin, whose nvidia-cdi-refresh writes
+#           the card's spec for Podman at each boot.
 #   intel   the GPU firmware Debian's non-free-firmware carries, for low-power
 #   amd     encoding, and the render node, /dev/dri/renderD128.
 #
@@ -49,7 +50,7 @@ RELEASE=trixie
 SB_VAR="${SYS}/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c"
 MODULES=/proc/modules
 DKMS_KEY=/var/lib/dkms/mok.pub
-NVIDIA_PACKAGES=(nvidia-kernel-dkms nvidia-smi libcuda1 libnvcuvid1 libnvidia-encode1 nvidia-vulkan-icd nvidia-persistenced)
+NVIDIA_PACKAGES=(nvidia-kernel-dkms nvidia-smi libcuda1 libnvcuvid1 libnvidia-encode1 nvidia-vulkan-icd libegl-nvidia0 nvidia-persistenced)
 TOOLKIT=nvidia-container-toolkit-base
 CDI_SPEC=/var/run/cdi/nvidia.yaml
 RENDER=/dev/dri/renderD128
@@ -152,12 +153,13 @@ if [[ "${mode}" == check ]]; then
     fi
     systemctl is-enabled --quiet nvidia-cdi-refresh.service 2>/dev/null ||
       bad "nvidia-cdi-refresh.service is not enabled, so no boot writes the card's spec: make gpu"
-    # The toolkit puts the ICD in the spec only while the package that makes
-    # it is installed (internal/discover/graphics.go at v1.20.3).
-    if grep -q 'vulkan/icd.d/nvidia_icd' "${CDI_SPEC}" 2>/dev/null; then
-      ok "${CDI_SPEC} gives containers NVIDIA's Vulkan driver, which Ollama runs on"
+    # The toolkit puts a library in the spec only while the package that
+    # brings it is installed (internal/discover/graphics.go at v1.20.3), and
+    # Ollama's Vulkan reaches the card through this one.
+    if grep -q '/libEGL_nvidia\.so' "${CDI_SPEC}" 2>/dev/null; then
+      ok "${CDI_SPEC} gives containers the EGL library of NVIDIA's Vulkan driver, which Ollama runs on"
     else
-      bad "${CDI_SPEC} gives containers no Vulkan driver, so Ollama would answer on the CPU: make gpu"
+      bad "${CDI_SPEC} gives containers no EGL library of NVIDIA's, so Ollama would answer on the CPU: make gpu"
     fi
   else
     if [[ -c "${RENDER}" ]]; then
